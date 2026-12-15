@@ -6,3 +6,6 @@
 
 # Shell scripts run inside Linux containers, where a carriage return breaks them.
 *.sh text eol=lf
+*.ts text eol=lf
+*.tsx text eol=lf
+*.json text eol=lf
