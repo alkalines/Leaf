@@ -34,8 +34,7 @@ services:
         condition: service_healthy
 
   # One-off Wings build with a warm Go cache. Proves the fork compiles and
-  # leaves the binary in the wings-out volume; the runtime Wings on the node is
-  # still built by scripts/setup-wsl.sh.
+  # leaves the binary in the wings-out volume, which the node service mounts.
   wings-build:
     image: golang:1.27.4-bookworm
     working_dir: /src
@@ -46,9 +45,36 @@ services:
       - go-mod-cache:/go/pkg/mod
       - wings-out:/out
 
+  # The node runtime: Incus, a nested Docker daemon for Wings, and the
+  # real-provider agent. Privileged with the host's cgroup tree and
+  # /lib/modules, because Incus manages cgroups itself — host coupling, not a
+  # security boundary. docker/node.Dockerfile boots systemd as PID 1 and its
+  # node-init unit does the bring-up, including the /dev/kvm node when the
+  # host kernel has it. Profile `node`, started with `just node-up`.
+  node:
+    build:
+      context: .
+      dockerfile: docker/node.Dockerfile
+    privileged: true
+    profiles: ["node"]
+    # cgroupns=host is the privileged/systemd arrangement: the container sees
+    # the host's cgroup tree that Incus creates instance slices in.
+    cgroup: host
+    hostname: leaf-node
+    entrypoint: ["/sbin/init"]
+    ports:
+      - "127.0.0.1:17171:7171"
+    volumes:
+      - .:/workspace
+      - incus-state:/var/lib/incus
+      - wings-out:/usr/local/bin/wings-src
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+      - /lib/modules:/lib/modules:ro
+
 volumes:
   pgdata:
   cargo-cache:
   go-build-cache:
   go-mod-cache:
   wings-out:
+  incus-state:

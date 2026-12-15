@@ -7,7 +7,7 @@ Until the API E2E change is applied, `just verify` runs only the steps that alre
 | Order | OpenSpec change | Delivers |
 |---|---|---|
 | 1 | `scaffold-monorepo` | Repository, toolchain, workspace, frontend, root files (done) |
-| 2 | `set-up-node-environment` | WSL2 node: Incus, Docker, Wings runtime (done) |
+| 2 | `set-up-node-environment` | WSL2 node: Incus, Docker, Wings runtime (done; Windows fallback) |
 | 3 | `build-domain-model` | `kernel` + `domain-*` with the server state machine |
 | 4 | `build-persistence` | Migrations, SeaORM entities, `Pg*Repository` |
 | 5 | `define-agent-protocol` | `agent.proto`, codegen, health |
@@ -19,6 +19,7 @@ Until the API E2E change is applied, `just verify` runs only the steps that alre
 | 11 | `build-web-interface` | Generated client, screens, Playwright in `just e2e` |
 | 12 | `build-real-providers` | `provider-incus`, `wings-shim` + `provider-wings` |
 | 13 | `write-project-readme` | Full README |
+| 14 | `dockerize-node-runtime` | Docker node: Incus, nested Docker and Wings in a compose service |
 
 ## Out of scope
 
