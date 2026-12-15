@@ -224,6 +224,169 @@ async fn a_node_that_hosts_a_server_cannot_be_deleted() {
     );
 }
 
+/// The allocation routes live under the same `/api/v1` prefix as the rest of the
+/// panel's surface. A client generated from the document addresses them there,
+/// so a route registered without the prefix is a 404 in production even though
+/// the handler works.
+#[tokio::test]
+async fn the_allocation_routes_are_under_the_api_prefix() {
+    let harness = Harness::new(NodeId::new());
+    harness
+        .state
+        .auth
+        .register("admin@example.com", "pw")
+        .await
+        .expect("registers");
+
+    let app = app(&harness);
+    let cookie = login(&app, "admin@example.com", "pw").await;
+
+    let created = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/nodes")
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"name":"node-a","hostname":"10.0.0.5","port":7171,"location":"rack-a"}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+
+    let body = axum::body::to_bytes(created.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let node: serde_json::Value = serde_json::from_slice(&body).expect("a node document");
+    let node_id = node["id"].as_str().expect("an id").to_owned();
+
+    let added = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/nodes/{node_id}/allocations"))
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"ip":"10.0.0.5","port":25565}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(
+        added.status(),
+        StatusCode::CREATED,
+        "the allocation is added"
+    );
+
+    let listed = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/nodes/{node_id}/allocations"))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(listed.status(), StatusCode::OK, "the list answers");
+}
+
+/// A regular user creates servers, so they need to know where one can go. The
+/// administrative list stays admin-only; this read carries no address.
+#[tokio::test]
+async fn a_regular_user_can_read_the_placement_list() {
+    let harness = Harness::new(NodeId::new());
+    harness
+        .state
+        .auth
+        .register("admin@example.com", "pw")
+        .await
+        .expect("registers");
+
+    let app = app(&harness);
+    let admin = login(&app, "admin@example.com", "pw").await;
+
+    let created = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/nodes")
+            .header("cookie", &admin)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"name":"node-a","hostname":"10.0.0.5","port":7171,"location":"rack-a"}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+
+    harness
+        .state
+        .auth
+        .register("user@example.com", "pw")
+        .await
+        .expect("registers");
+    let user = login(&app, "user@example.com", "pw").await;
+
+    let listed = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/nodes/placement")
+            .header("cookie", &user)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(listed.status(), StatusCode::OK);
+
+    let body = axum::body::to_bytes(listed.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let nodes: serde_json::Value = serde_json::from_slice(&body).expect("a list");
+    assert_eq!(nodes[0]["name"], "node-a");
+    assert!(
+        nodes[0].get("hostname").is_none(),
+        "the placement read carries no address"
+    );
+}
+
+/// The administrative list stays closed to a regular user.
+#[tokio::test]
+async fn the_administrative_node_list_stays_admin_only() {
+    let harness = Harness::new(NodeId::new());
+    harness
+        .state
+        .auth
+        .register("admin@example.com", "pw")
+        .await
+        .expect("registers");
+
+    let app = app(&harness);
+    let admin = login(&app, "admin@example.com", "pw").await;
+    let _ = admin;
+
+    harness
+        .state
+        .auth
+        .register("user@example.com", "pw")
+        .await
+        .expect("registers");
+    let user = login(&app, "user@example.com", "pw").await;
+
+    let response = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/nodes")
+            .header("cookie", &user)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
 #[tokio::test]
 async fn logging_in_and_reading_the_current_session_round_trips() {
     let harness = Harness::new(NodeId::new());

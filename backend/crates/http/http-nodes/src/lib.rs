@@ -11,7 +11,7 @@ use axum::{Json, Router};
 use domain_nodes::NodeStatus;
 use domain_servers::Allocation;
 use futures::SinkExt;
-use http_core::{AdminOnly, ApiError, AppState, Page, PageQuery};
+use http_core::{AdminOnly, ApiError, AppState, CurrentUser, Page, PageQuery};
 use leaf_kernel::id::{AllocationId, NodeId};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -96,7 +96,7 @@ pub struct CreateAllocation {
     get,
     path = "/api/v1/nodes",
     operation_id = "listNodes",
-    responses((status = 200, description = "a page of nodes"), (status = 401, description = "no session"), (status = 403, description = "refused"))
+    responses((status = 200, body = http_core::PageOf<NodeView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list(
     AdminOnly(_): AdminOnly,
@@ -118,6 +118,7 @@ pub async fn list(
     post,
     path = "/api/v1/nodes",
     operation_id = "registerNode",
+    request_body = RegisterNode,
     responses((status = 201, body = NodeView), (status = 401, description = "no session"), (status = 409, description = "refused"))
 )]
 pub async fn register(
@@ -148,6 +149,9 @@ pub async fn register(
     get,
     path = "/api/v1/nodes/{id}",
     operation_id = "getNode",
+    params(
+        ("id" = String, description = "The resource id")
+    ),
     responses((status = 200, body = NodeView), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn get(
@@ -173,6 +177,10 @@ pub async fn get(
     patch,
     path = "/api/v1/nodes/{id}",
     operation_id = "updateNode",
+    request_body = UpdateNode,
+    params(
+        ("id" = String, description = "The resource id")
+    ),
     responses((status = 200, body = NodeView), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn update(
@@ -213,6 +221,9 @@ pub async fn update(
     delete,
     path = "/api/v1/nodes/{id}",
     operation_id = "removeNode",
+    params(
+        ("id" = String, description = "The resource id")
+    ),
     responses((status = 204, description = "removed"), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn remove(
@@ -229,6 +240,51 @@ pub async fn remove(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// What a caller needs to choose where a server goes: no addresses, no
+/// certificates, only the choices.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct PlacementView {
+    /// The node id.
+    pub id: String,
+    /// Operator-facing name.
+    pub name: String,
+    /// `online`, `offline` or `maintenance`.
+    pub status: String,
+}
+
+/// `GET /nodes/placement`: the nodes a server may be created on.
+///
+/// A regular user creates servers but does not administer nodes, so this read is
+/// open to any session while the administrative list stays admin-only. It
+/// exposes nothing an address would: the panel dials the node, the browser never
+/// does.
+///
+/// # Errors
+///
+/// Returns `401` without a session.
+#[utoipa::path(
+    get,
+    path = "/api/v1/nodes/placement",
+    operation_id = "listPlacement",
+    responses((status = 200, body = Vec<PlacementView>), (status = 401, description = "no session"))
+)]
+pub async fn placement(
+    CurrentUser { .. }: CurrentUser,
+    State(state): State<AppState>,
+) -> Result<Json<Vec<PlacementView>>, ApiError> {
+    let nodes = state.nodes.list().await.map_err(ApiError::from)?;
+    let views = nodes
+        .iter()
+        .map(|node| PlacementView {
+            id: node.id().to_string(),
+            name: node.name().to_string(),
+            status: node.status().as_str().to_owned(),
+        })
+        .collect();
+
+    Ok(Json(views))
+}
+
 /// `GET /nodes/{id}/allocations`: the ports of a node.
 ///
 /// # Errors
@@ -238,7 +294,10 @@ pub async fn remove(
     get,
     path = "/api/v1/nodes/{id}/allocations",
     operation_id = "listAllocations",
-    responses((status = 200, description = "a page of allocations"), (status = 401, description = "no session"), (status = 404, description = "refused"))
+    params(
+        ("id" = String, description = "The resource id")
+    ),
+    responses((status = 200, body = http_core::PageOf<AllocationView>), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn list_allocations(
     AdminOnly(_): AdminOnly,
@@ -271,6 +330,10 @@ pub async fn list_allocations(
     post,
     path = "/api/v1/nodes/{id}/allocations",
     operation_id = "createAllocation",
+    request_body = CreateAllocation,
+    params(
+        ("id" = String, description = "The resource id")
+    ),
     responses((status = 201, body = AllocationView), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn create_allocation(
@@ -307,6 +370,9 @@ pub async fn create_allocation(
     get,
     path = "/api/v1/allocations/{id}",
     operation_id = "getAllocation",
+    params(
+        ("id" = String, description = "The resource id")
+    ),
     responses((status = 200, body = AllocationView), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn get_allocation(
@@ -334,6 +400,9 @@ pub async fn get_allocation(
     delete,
     path = "/api/v1/allocations/{id}",
     operation_id = "removeAllocation",
+    params(
+        ("id" = String, description = "The resource id")
+    ),
     responses((status = 204, description = "released"), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn remove_allocation(
@@ -451,16 +520,18 @@ fn parse_allocation(text: &str) -> Result<AllocationId, ApiError> {
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/nodes", route_get(list).post(register))
+        // Registered before the `{id}` route so the literal path wins.
+        .route("/api/v1/nodes/placement", route_get(placement))
         .route(
             "/api/v1/nodes/{id}",
             route_get(get).patch(update).delete(remove),
         )
         .route(
-            "/nodes/{id}/allocations",
+            "/api/v1/nodes/{id}/allocations",
             route_get(list_allocations).post(create_allocation),
         )
         .route(
-            "/allocations/{id}",
+            "/api/v1/allocations/{id}",
             route_get(get_allocation).delete(remove_allocation),
         )
         .route("/api/v1/nodes/{id}/stats/stream", route_get(stats_stream))
@@ -477,12 +548,20 @@ pub fn document() -> utoipa::openapi::OpenApi {
             get,
             update,
             remove,
+            placement,
             list_allocations,
             create_allocation,
             get_allocation,
             remove_allocation
         ),
-        components(schemas(NodeView, RegisterNode, UpdateNode, AllocationView, CreateAllocation))
+        components(schemas(
+            NodeView,
+            RegisterNode,
+            UpdateNode,
+            AllocationView,
+            CreateAllocation,
+            PlacementView
+        ))
     )]
     struct Document;
 

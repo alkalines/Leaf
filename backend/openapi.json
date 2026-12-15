@@ -11,6 +11,17 @@
         "summary": "`GET /allocations/{id}`: one allocation.",
         "description": "# Errors\n\nReturns `404` for an unknown allocation.",
         "operationId": "getAllocation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The resource id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -34,6 +45,17 @@
         "summary": "`DELETE /allocations/{id}`: remove an allocation.",
         "description": "# Errors\n\nReturns `404` for an unknown allocation.",
         "operationId": "removeAllocation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The resource id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "204": {
             "description": "released"
@@ -55,7 +77,13 @@
         "operationId": "listNodes",
         "responses": {
           "200": {
-            "description": "a page of nodes"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageOf_NodeView"
+                }
+              }
+            }
           },
           "401": {
             "description": "no session"
@@ -70,6 +98,16 @@
         "summary": "`POST /nodes`: register a node.",
         "description": "# Errors\n\nReturns `409` for a taken name and `422` for a blank name or hostname.",
         "operationId": "registerNode",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterNode"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "201": {
             "content": {
@@ -89,12 +127,48 @@
         }
       }
     },
+    "/api/v1/nodes/placement": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /nodes/placement`: the nodes a server may be created on.",
+        "description": "A regular user creates servers but does not administer nodes, so this read is\nopen to any session while the administrative list stays admin-only. It\nexposes nothing an address would: the panel dials the node, the browser never\ndoes.\n\n# Errors\n\nReturns `401` without a session.",
+        "operationId": "listPlacement",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PlacementView"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          }
+        }
+      }
+    },
     "/api/v1/nodes/{id}": {
       "get": {
         "tags": [],
         "summary": "`GET /nodes/{id}`: one node.",
         "description": "# Errors\n\nReturns `404` for an unknown node.",
         "operationId": "getNode",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The resource id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -118,6 +192,17 @@
         "summary": "`DELETE /nodes/{id}`: remove a node.",
         "description": "# Errors\n\nReturns `404` for an unknown node and `409` while it still hosts servers.",
         "operationId": "removeNode",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The resource id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "204": {
             "description": "removed"
@@ -135,6 +220,27 @@
         "summary": "`PATCH /nodes/{id}`: change a node.",
         "description": "# Errors\n\nReturns `404` for an unknown node and `422` for a value it rejects.",
         "operationId": "updateNode",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The resource id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateNode"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -160,9 +266,26 @@
         "summary": "`GET /nodes/{id}/allocations`: the ports of a node.",
         "description": "# Errors\n\nReturns `404` for an unknown node.",
         "operationId": "listAllocations",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The resource id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "a page of allocations"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageOf_AllocationView"
+                }
+              }
+            }
           },
           "401": {
             "description": "no session"
@@ -177,6 +300,27 @@
         "summary": "`POST /nodes/{id}/allocations`: add a port to a node.",
         "description": "# Errors\n\nReturns `404` for an unknown node and `422` for a malformed address.",
         "operationId": "createAllocation",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The resource id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAllocation"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "201": {
             "content": {
@@ -204,7 +348,13 @@
         "operationId": "listServers",
         "responses": {
           "200": {
-            "description": "a page of servers"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageOf_ServerView"
+                }
+              }
+            }
           },
           "401": {
             "description": "refused"
@@ -216,6 +366,16 @@
         "summary": "`POST /servers`: create a server and start provisioning.",
         "description": "# Errors\n\nReturns `404` for an unknown node, `409` when the node is offline, and `422`\nfor a name or spec the domain rejects.",
         "operationId": "createServer",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateServer"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "202": {
             "content": {
@@ -241,6 +401,17 @@
         "summary": "`GET /servers/{id}`: one server.",
         "description": "# Errors\n\nReturns `404` for a server the caller may not see.",
         "operationId": "getServer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The resource id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -264,6 +435,17 @@
         "summary": "`DELETE /servers/{id}`: request deletion.",
         "description": "# Errors\n\nReturns `404` for a server the caller may not see and `409` when it is\nalready being deleted.",
         "operationId": "removeServer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The resource id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "202": {
             "content": {
@@ -287,6 +469,27 @@
         "summary": "`PATCH /servers/{id}`: rename a server.",
         "description": "# Errors\n\nReturns `404` for a server the caller may not see, `409` while it is being\nworked on, and `422` for a blank name.",
         "operationId": "updateServer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The resource id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateServer"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -312,9 +515,29 @@
         "summary": "`GET /servers/{id}/power-actions`: the history.",
         "description": "# Errors\n\nReturns `404` for a server the caller may not see.",
         "operationId": "listPowerActions",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The resource id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "the history"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PowerActionView"
+                  }
+                }
+              }
+            }
           },
           "401": {
             "description": "no session"
@@ -329,6 +552,27 @@
         "summary": "`POST /servers/{id}/power-actions`: request a power action.",
         "description": "# Errors\n\nReturns `404` for a server the caller may not see, `409` when the current\nstate does not allow the action, and `422` for an action outside the set.",
         "operationId": "requestPower",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The resource id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PowerRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "202": {
             "content": {
@@ -423,7 +667,13 @@
         "operationId": "listUsers",
         "responses": {
           "200": {
-            "description": "a page of accounts"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageOf_UserView"
+                }
+              }
+            }
           },
           "401": {
             "description": "no session"
@@ -438,6 +688,16 @@
         "summary": "`POST /users`: register an account.",
         "description": "# Errors\n\nReturns `409` for a taken address, `422` for a malformed one, and `403` when\na non-administrator asks for the administrator role.",
         "operationId": "registerUser",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "201": {
             "content": {
@@ -483,6 +743,16 @@
         "summary": "`PATCH /users/me`: change the logged-in account.",
         "description": "# Errors\n\nReturns `422` for a malformed address.",
         "operationId": "updateMe",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSelf"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -508,6 +778,16 @@
         "summary": "`PUT /users/me/password`: change the password.",
         "description": "# Errors\n\nReturns `422` when the current password is wrong or the new one is blank.",
         "operationId": "changePassword",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordChange"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "204": {
             "description": "changed"
@@ -529,7 +809,13 @@
         "operationId": "beginTwoFactor",
         "responses": {
           "200": {
-            "description": "activation started"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpActivationView"
+                }
+              }
+            }
           },
           "401": {
             "description": "no session"
@@ -544,6 +830,16 @@
         "summary": "`DELETE /users/me/two-factor`: turn 2FA off.",
         "description": "# Errors\n\nReturns `422` for a code that does not verify and `409` when 2FA is not\nactive.",
         "operationId": "disableTwoFactor",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TotpCode"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "204": {
             "description": "disabled"
@@ -563,6 +859,16 @@
         "summary": "`POST /users/me/two-factor/verifications`: confirm activation.",
         "description": "# Errors\n\nReturns `422` for a code that does not verify and `409` when nothing is\npending.",
         "operationId": "confirmTwoFactor",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TotpCode"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "204": {
             "description": "confirmed"
@@ -582,6 +888,17 @@
         "summary": "`GET /users/{id}`: one account.",
         "description": "# Errors\n\nReturns `404` for an account the caller may not see.",
         "operationId": "getUser",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The resource id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -605,6 +922,17 @@
         "summary": "`DELETE /users/{id}`: remove an account.",
         "description": "# Errors\n\nReturns `404` for an account the caller may not see.",
         "operationId": "removeUser",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The resource id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "204": {
             "description": "removed"
@@ -622,6 +950,27 @@
         "summary": "`PATCH /users/{id}`: change an account.",
         "description": "# Errors\n\nReturns `404` for an invisible account, `403` when a non-administrator tries\nto change the role, and `422` for a malformed address.",
         "operationId": "updateUser",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The resource id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateUser"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -822,6 +1171,290 @@
           }
         }
       },
+      "PageMeta": {
+        "type": "object",
+        "description": "Where a page sits in the whole.",
+        "required": [
+          "page",
+          "per_page",
+          "total"
+        ],
+        "properties": {
+          "page": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The 1-based page number.",
+            "minimum": 0
+          },
+          "per_page": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Items per page.",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Items across every page.",
+            "minimum": 0
+          }
+        }
+      },
+      "PageOf_AllocationView": {
+        "type": "object",
+        "description": "A page of `T`, as `utoipa` needs it named for a response body.\n\nThe generic [`Page`] is what the handlers build; this is the schema a\nresource crate names in `#[utoipa::path]`, which is why the item type is a\nparameter rather than a field.",
+        "required": [
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "A port allocation on a node.",
+              "required": [
+                "id",
+                "node_id",
+                "ip",
+                "port"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "The allocation id."
+                },
+                "ip": {
+                  "type": "string",
+                  "description": "The address the port is bound to."
+                },
+                "node_id": {
+                  "type": "string",
+                  "description": "The node that owns the port."
+                },
+                "port": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "The port number.",
+                  "minimum": 0
+                },
+                "server_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The server holding it, or `null` while it is free."
+                }
+              }
+            },
+            "description": "The items on this page."
+          },
+          "meta": {
+            "$ref": "#/components/schemas/PageMeta",
+            "description": "Where this page sits in the whole."
+          }
+        }
+      },
+      "PageOf_NodeView": {
+        "type": "object",
+        "description": "A page of `T`, as `utoipa` needs it named for a response body.\n\nThe generic [`Page`] is what the handlers build; this is the schema a\nresource crate names in `#[utoipa::path]`, which is why the item type is a\nparameter rather than a field.",
+        "required": [
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One node as the API renders it.",
+              "required": [
+                "id",
+                "name",
+                "hostname",
+                "port",
+                "location",
+                "status"
+              ],
+              "properties": {
+                "hostname": {
+                  "type": "string",
+                  "description": "Host or IP the agent listens on."
+                },
+                "id": {
+                  "type": "string",
+                  "description": "The node id."
+                },
+                "last_seen": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "When the node last reported, RFC 3339, or `null`."
+                },
+                "location": {
+                  "type": "string",
+                  "description": "Operator-facing location label."
+                },
+                "name": {
+                  "type": "string",
+                  "description": "Operator-facing name."
+                },
+                "port": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "The agent's gRPC port.",
+                  "minimum": 0
+                },
+                "status": {
+                  "type": "string",
+                  "description": "The derived connection status."
+                }
+              }
+            },
+            "description": "The items on this page."
+          },
+          "meta": {
+            "$ref": "#/components/schemas/PageMeta",
+            "description": "Where this page sits in the whole."
+          }
+        }
+      },
+      "PageOf_ServerView": {
+        "type": "object",
+        "description": "A page of `T`, as `utoipa` needs it named for a response body.\n\nThe generic [`Page`] is what the handlers build; this is the schema a\nresource crate names in `#[utoipa::path]`, which is why the item type is a\nparameter rather than a field.",
+        "required": [
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One server as the API renders it.",
+              "required": [
+                "id",
+                "owner_id",
+                "node_id",
+                "name",
+                "kind",
+                "status",
+                "cores",
+                "memory_mb",
+                "disk_gb",
+                "image"
+              ],
+              "properties": {
+                "cores": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "Virtual CPU cores.",
+                  "minimum": 0
+                },
+                "disk_gb": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Disk, in gigabytes.",
+                  "minimum": 0
+                },
+                "error_reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Why it failed, when it did."
+                },
+                "id": {
+                  "type": "string",
+                  "description": "The server id."
+                },
+                "image": {
+                  "type": "string",
+                  "description": "The image it was created from."
+                },
+                "kind": {
+                  "type": "string",
+                  "description": "`vm`, `container` or `game`."
+                },
+                "memory_mb": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Memory, in megabytes.",
+                  "minimum": 0
+                },
+                "name": {
+                  "type": "string",
+                  "description": "The operator-facing name."
+                },
+                "node_id": {
+                  "type": "string",
+                  "description": "The node hosting it."
+                },
+                "owner_id": {
+                  "type": "string",
+                  "description": "The owning account."
+                },
+                "status": {
+                  "type": "string",
+                  "description": "The provisioning status."
+                }
+              }
+            },
+            "description": "The items on this page."
+          },
+          "meta": {
+            "$ref": "#/components/schemas/PageMeta",
+            "description": "Where this page sits in the whole."
+          }
+        }
+      },
+      "PageOf_UserView": {
+        "type": "object",
+        "description": "A page of `T`, as `utoipa` needs it named for a response body.\n\nThe generic [`Page`] is what the handlers build; this is the schema a\nresource crate names in `#[utoipa::path]`, which is why the item type is a\nparameter rather than a field.",
+        "required": [
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "description": "One account as the API renders it.",
+              "required": [
+                "id",
+                "email",
+                "is_admin",
+                "two_factor_active"
+              ],
+              "properties": {
+                "email": {
+                  "type": "string",
+                  "description": "The address the account logs in with."
+                },
+                "id": {
+                  "type": "string",
+                  "description": "The account id."
+                },
+                "is_admin": {
+                  "type": "boolean",
+                  "description": "Whether the account administers the installation."
+                },
+                "two_factor_active": {
+                  "type": "boolean",
+                  "description": "Whether 2FA is active."
+                }
+              }
+            },
+            "description": "The items on this page."
+          },
+          "meta": {
+            "$ref": "#/components/schemas/PageMeta",
+            "description": "Where this page sits in the whole."
+          }
+        }
+      },
       "PasswordChange": {
         "type": "object",
         "description": "The current password and its replacement.",
@@ -837,6 +1470,29 @@
           "new_password": {
             "type": "string",
             "description": "The password to store."
+          }
+        }
+      },
+      "PlacementView": {
+        "type": "object",
+        "description": "What a caller needs to choose where a server goes: no addresses, no\ncertificates, only the choices.",
+        "required": [
+          "id",
+          "name",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The node id."
+          },
+          "name": {
+            "type": "string",
+            "description": "Operator-facing name."
+          },
+          "status": {
+            "type": "string",
+            "description": "`online`, `offline` or `maintenance`."
           }
         }
       },
