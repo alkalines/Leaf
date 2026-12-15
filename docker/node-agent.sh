@@ -18,7 +18,7 @@ if [ ! -x "$binary" ]; then
     echo "node-agent: $binary is not built; run \`just agent-real\` (it builds first) or \`just agent-build\`" >&2
     exit 1
 fi
-if [ ! -f /var/lib/incus/unix.socket ]; then
+if [ ! -S /var/lib/incus/unix.socket ]; then
     echo "node-agent: the Incus socket is absent; is the node up (\`just node-up\`)?" >&2
     exit 1
 fi
