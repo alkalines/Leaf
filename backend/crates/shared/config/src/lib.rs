@@ -12,12 +12,20 @@ pub use panel::{ApiConfig, WorkerConfig};
 pub struct AgentConfig {
     /// Where the gRPC listener binds.
     pub bind: String,
-    /// `mock` runs the mock provider; `real` (later phases) runs the real ones.
+    /// `mock` runs the mock provider; `real` runs Incus and Wings.
     pub provider: String,
     /// Directory holding the CA and this node's certificates.
     pub pki_dir: String,
     /// The node's identity in the panel.
     pub node_id: String,
+    /// Where the Wings fork listens, for the real provider.
+    pub wings_url: String,
+    /// Where the shim answers Wings' remote calls.
+    pub shim_bind: String,
+    /// The token id Wings authenticates with, from the node's own config.
+    pub wings_token_id: String,
+    /// The token Wings authenticates with.
+    pub wings_token: String,
 }
 
 impl Default for AgentConfig {
@@ -27,6 +35,10 @@ impl Default for AgentConfig {
             provider: "mock".to_owned(),
             pki_dir: "./data/pki".to_owned(),
             node_id: "node-1".to_owned(),
+            wings_url: "http://127.0.0.1:8080".to_owned(),
+            shim_bind: "127.0.0.1:8081".to_owned(),
+            wings_token_id: "leaf-dev-node".to_owned(),
+            wings_token: "leaf-dev-token".to_owned(),
         }
     }
 }
