@@ -18,7 +18,7 @@ read -r -a docker_cmd <<< "${LEAF_DOCKER:-docker}"
 shots="frontend/screenshots"
 "${docker_cmd[@]}" compose --profile dev stop panel >/dev/null 2>&1 || true
 
-"${docker_cmd[@]}" compose up -d postgres
+"${docker_cmd[@]}" compose up -d --wait postgres
 
 "${docker_cmd[@]}" compose exec -T postgres psql -U leaf -d postgres \
     -v ON_ERROR_STOP=1 \
