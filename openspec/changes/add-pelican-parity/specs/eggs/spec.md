@@ -1,0 +1,140 @@
+# Spec Delta
+
+## Purpose
+
+Reusable game server templates that define images, startup commands, install scripts, configuration files, and validated variables.
+
+## ADDED Requirements
+
+### Requirement: Egg definition
+An administrator SHALL create, view, update, and delete eggs, each carrying a name, identifier, author, description, icon, Docker images (at least one), startup commands (at least one, distinct), install script container, entry point, privileged-script flag, and script, configuration files, startup, stop, and log configuration, features, a file denylist, a force-outgoing-IP flag, an update URL, and tags. An egg with servers using it or with child eggs SHALL NOT be deleted.
+
+#### Scenario: Egg created
+- **WHEN** an administrator creates an egg with an image and a startup command
+- **THEN** the egg is stored with its images and startup commands
+
+#### Scenario: Empty images rejected
+- **WHEN** an administrator creates an egg with no Docker image
+- **THEN** the response is 422
+
+#### Scenario: Deletion blocked by servers
+- **WHEN** an administrator deletes an egg a server uses
+- **THEN** the request fails with 409
+
+#### Scenario: Deletion blocked by children
+- **WHEN** an administrator deletes an egg another egg inherits from
+- **THEN** the request fails with 409
+
+#### Scenario: Parent configuration inherited
+- **WHEN** an egg declares a parent egg
+- **THEN** configuration and script fields the egg leaves unset come from the parent
+
+### Requirement: Egg variables
+An egg SHALL define variables with a name, description, environment name, default value, validation rules, sort order, and user-viewable and user-editable flags. Environment names SHALL be alphanumeric with dashes or underscores and SHALL NOT use reserved names such as server address, port, memory, UUID, or startup. A required rule SHALL mark the variable required.
+
+#### Scenario: Variable created
+- **WHEN** an administrator adds a variable `JAVA_VERSION` with default `21`
+- **THEN** the variable appears with its default and rules
+
+#### Scenario: Reserved environment name rejected
+- **WHEN** an administrator uses `SERVER_PORT` as an environment name
+- **THEN** the response is 422
+
+### Requirement: Egg import and export
+An administrator SHALL export an egg as a YAML or JSON document and import an egg from a document or URL. Import SHALL validate the document, rename reserved environment names and rewrite matching startup placeholders, and reject malformed documents. The panel SHALL check configured eggs for updates from their update URL and cache the available version.
+
+#### Scenario: Export then import
+- **WHEN** an administrator exports an egg and imports the document as a new egg
+- **THEN** the new egg carries the same images, startup commands, and variables
+
+#### Scenario: Reserved name rewritten on import
+- **WHEN** an imported document uses a reserved environment name
+- **THEN** the imported variable is renamed with a safe prefix and the startup command references the new name
+
+#### Scenario: Malformed document rejected
+- **WHEN** an administrator imports an invalid document
+- **THEN** the response is 422 and no egg is created
+
+#### Scenario: YAML export
+- **WHEN** an administrator exports an egg as YAML
+- **THEN** the downloaded document parses as YAML and imports back to the same egg
+
+#### Scenario: Update available reported
+- **WHEN** an egg's update URL advertises a newer version
+- **THEN** the egg reports an update available
+
+#### Scenario: No update available
+- **WHEN** the advertised version is not newer
+- **THEN** the egg reports no update
+
+### Requirement: Egg catalog and URL install
+The panel SHALL refresh an egg catalog from a configured index, search it, and import an egg from a catalog entry or a URL. An imported egg SHALL be validated like a document import.
+
+#### Scenario: Catalog entry imported
+- **WHEN** an administrator imports an egg from the catalog
+- **THEN** the egg is stored with the catalog's definition
+
+#### Scenario: URL import
+- **WHEN** an administrator imports an egg from a URL
+- **THEN** the downloaded document is validated and stored
+
+#### Scenario: Catalog unreachable
+- **WHEN** the catalog cannot be reached
+- **THEN** the request reports the failure and existing eggs are unchanged
+
+### Requirement: Egg features
+An egg SHALL declare supported features, and the panel SHALL apply each feature's validation and behavior for servers using the egg, including process limits, Steam disk space, Java version, Minecraft EULA, and GSL token where declared.
+
+#### Scenario: Feature behavior applied
+- **WHEN** a server uses an egg declaring a supported feature
+- **THEN** the feature's rules apply to that server
+
+#### Scenario: Undeclared feature not applied
+- **WHEN** a feature is not declared by the egg
+- **THEN** its rules do not apply
+
+### Requirement: Server startup and variables
+A server SHALL select an egg, a Docker image from the egg's images, a startup command, and values for the egg's variables. Startup reads SHALL show only user-viewable variables; startup edits SHALL accept only user-editable variables validated by their rules; image changes SHALL accept only the egg's images. The resolved startup command SHALL substitute server values and hide variables the caller cannot view.
+
+#### Scenario: Update variable
+- **WHEN** the owner changes a user-editable variable to a valid value
+- **THEN** the value is stored and the resolved startup reflects it
+
+#### Scenario: Read-only variable refused
+- **WHEN** the owner tries to change a variable marked not user-editable
+- **THEN** the response is 400
+
+#### Scenario: Startup read shows allowed images
+- **WHEN** the owner reads startup settings
+- **THEN** the response lists the egg's images and the resolved startup command
+
+#### Scenario: Image outside egg refused
+- **WHEN** the owner selects an image not in the egg's images
+- **THEN** the response is 422
+
+#### Scenario: Validation rules applied
+- **WHEN** a variable's rules require a number and the owner sends text
+- **THEN** the response is 422
+
+#### Scenario: Blank value stored empty
+- **WHEN** the owner submits an empty value for a user-editable variable
+- **THEN** the value is stored as empty
+
+#### Scenario: Memory and port substituted
+- **WHEN** the startup command references memory and port
+- **THEN** the resolved command contains the server's memory and primary port and any non-viewable variable appears as hidden
+
+### Requirement: Egg change and startup events
+An administrator SHALL change a server's egg, resetting image and startup to the new egg's defaults and optionally preserving variable values by environment name. Editing startup variables, the startup command, or the image SHALL record activity events.
+
+#### Scenario: Egg change resets defaults
+- **WHEN** an administrator changes a server to another egg
+- **THEN** the server uses the new egg's first image and first startup command
+
+#### Scenario: Preserve variables by name
+- **WHEN** an administrator changes the egg preserving variables
+- **THEN** values with matching environment names carry over
+
+#### Scenario: Startup edit logged
+- **WHEN** the owner changes a startup variable
+- **THEN** a startup edit activity record exists
