@@ -9,3 +9,6 @@ test-results/
 .e2e-hold
 .e2e-api-done
 *.log
+# The screenshots a capture run writes; the script that takes them is tracked.
+frontend/screenshots/
+.idea/
