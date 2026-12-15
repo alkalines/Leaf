@@ -1195,11 +1195,14 @@ name = "domain-nodes"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "domain-nodes",
  "futures",
  "jiff",
  "leaf-kernel",
  "serde",
+ "serde_json",
  "thiserror",
+ "tokio",
  "uuid",
  "workspace-hack",
 ]
@@ -1209,11 +1212,14 @@ name = "domain-servers"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "domain-servers",
  "futures",
  "jiff",
  "leaf-kernel",
  "serde",
+ "serde_json",
  "thiserror",
+ "tokio",
  "uuid",
  "workspace-hack",
 ]
@@ -1223,11 +1229,13 @@ name = "domain-users"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "domain-users",
  "futures",
  "jiff",
  "leaf-kernel",
  "serde",
  "thiserror",
+ "tokio",
  "uuid",
  "workspace-hack",
 ]
@@ -2223,6 +2231,7 @@ name = "leaf-kernel"
 version = "0.1.0"
 dependencies = [
  "jiff",
+ "leaf-kernel",
  "serde",
  "thiserror",
  "uuid",

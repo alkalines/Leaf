@@ -17,9 +17,9 @@
 
 ## 4. Servers
 
-- [ ] 4.1 Add `Server`, `ServerSpec` (builder), and `ServerStatus`, and verify the tests for spec validation pass
-- [ ] 4.2 Implement the state machine methods with `DomainError::Conflict` on invalid transitions, and verify the tests for every valid and invalid transition pass
-- [ ] 4.3 Add the `ServerRepository` and `JobQueue` ports with fakes, and verify both contract suites pass against the fakes
+- [x] 4.1 Add `Server`, `ServerSpec` (builder), and `ServerStatus`, and verify the tests for spec validation pass
+- [x] 4.2 Implement the state machine methods with `DomainError::Conflict` on invalid transitions, and verify the tests for every valid and invalid transition pass
+- [x] 4.3 Add the `ServerRepository` and `JobQueue` ports with fakes, and verify both contract suites pass against the fakes
 
 ## 5. Verification
 
