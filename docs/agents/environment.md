@@ -94,7 +94,7 @@ Accept: application/json
 ```
 
 The full endpoint list belongs in `crates/node/wings-shim/ENDPOINTS.md`, which
-Phase 10 writes. Until the shim exists, Wings boots and then retries this call
+the `build-real-providers` change writes. Until the shim exists, Wings boots and then retries this call
 with backoff, which is the expected state.
 
 ## Re-running

@@ -8,8 +8,7 @@ Hosting panel in the style of Virtualizor + Pelican: VPS (VMs and containers via
 - Current scope: no billing
 
 ## Definition of done
-
-All code is born through **TDD**. If a TDD skill is available, load it and follow it. Otherwise the cycle is: **red** (a new test failing for the right reason) → **green** (the minimum code to pass) → refactor. A bug starts with a red test that reproduces it.
+All code is born through **TDD**. If a TDD skill is available, load it and follow it. Otherwise the cycle is: **red** (a new test failing for the right reason) → **green** (the minimum code to pass) → **refactor**. A bug starts with a red test that reproduces it.
 
 Scaffolding and configuration files (Cargo.toml, configs, codegen, shadcn components) are validated by the build and by E2E, without a red cycle.
 
@@ -49,8 +48,8 @@ Ports & adapters, with dependencies pointing inward:
 ## Git
 
 - Branch per OpenSpec change off `main` (`<type>/<change-name>`), integrated through a pull request targeting `main`. Never commit directly to `main`.
-- One commit per completed item of `TODO.md` or per task group of the change, made after `just verify` is green, in Conventional Commits format (`feat(app-servers): ...`, `test(...)`, `chore(...)`).
-- The item marked `[x]` in `TODO.md` goes in the same commit.
+- One commit per completed task group of the change (`tasks.md` checkbox), made after `just verify` is green, in Conventional Commits format (`feat(app-servers): ...`, `test(...)`, `chore(...)`).
+- The task marked `[x]` in the change's `tasks.md` goes in the same commit.
 - Every AI-assisted commit ends with an `Assisted-by: <Agent>:<model>` trailer (Linux Kernel AI assistant rules). Ask the user for the exact identity when you do not know it; never invent one. Details in the `git-commits` skill.
 - Commit, push, and open a pull request only when the user asks.
 
@@ -108,7 +107,7 @@ Before using a crate's API, confirm it on docs.rs for the installed version.
 - writing a test (fakes, database, E2E) → `docs/agents/testing.md`
 - touching `node/*`, Incus or Wings → `docs/agents/node.md`
 - touching `frontend/` → `docs/agents/frontend.md`
-- picking the next task → `TODO.md` (first unchecked item; the spec of each phase is in `docs/agents/base.md`)
+- picking the next task → `openspec/changes/` (earliest unstarted change in build order; each change's `tasks.md` is the checklist, its `design.md` the how, and the merged specs in `openspec/specs/` the behavior)
 - writing any code → `code-practices` skill; writing docs/specs → `documentation` skill; committing → `git-commits` skill
 - proposing or changing a spec → `openspec-propose` / `openspec-apply-change` / `openspec-archive-change`
 

@@ -22,7 +22,7 @@ Put each fact in exactly one home and link to it from everywhere else. Duplicati
 | Bug assessment (observed vs expected, reproduction, root cause, impact) | The issue/PR or change that fixes it, plus a new or corrected scenario in the owning spec when the expected behavior was missing or wrong |
 | Function- and API-level contracts | `///` rustdoc beside the declaration in code; link to it instead of restating signatures in Markdown |
 | Crate responsibilities and dependency rules | `docs/agents/architecture.md` |
-| Phase order and the current checklist | `TODO.md` + `docs/agents/base.md` |
+| Phase order and the current checklist | `openspec/changes/` (earliest unstarted change) + `docs/agents/base.md` |
 
 If a fact is behavior, `docs/` is the wrong place for it: propose it as an OpenSpec change instead.
 
@@ -96,6 +96,6 @@ Bug assessment skeleton:
 
 - Capabilities (one spec per capability under `openspec/specs/`): `servers`, `nodes`, `users`, `sessions`, `provisioning`, `console`, `admin`. Create a capability only when the first requirement for it exists.
 - `openspec/config.yaml` carries the project context and per-artifact rules; read it before writing a change.
-- `docs/agents/` holds runbooks: `architecture.md` (crate map, dependency graph, patterns), `base.md` (phase specification), `testing.md`, `rest-api.md`, `node.md`, `frontend.md`, `environment.md` (WSL2 node setup).
+- `docs/agents/` holds runbooks: `architecture.md` (crate map, dependency graph, patterns), `base.md` (build order and what each change delivers), `testing.md`, `rest-api.md`, `node.md`, `frontend.md`, `environment.md` (WSL2 node setup).
 - Before finishing documentation work: run `openspec validate --all --strict` when specs or changes changed, re-read the diff to confirm prose is unwrapped single lines, and confirm no behavior was duplicated into `docs/`.
 - Every artifact and runbook is English-only; a Portuguese word or identifier is a defect, not a style choice.

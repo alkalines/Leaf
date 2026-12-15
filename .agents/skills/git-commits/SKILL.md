@@ -51,8 +51,8 @@ This repository's existing commits spell it `Assisted-By: Oh-My-Pi:<model>`; kee
 ## Leaf profile
 
 - Branch per OpenSpec change off `main` (`<type>/<change-name>`, e.g. `feat/server-state-machine`); integrate through pull requests targeting `main`; never commit directly to `main`.
-- One commit per completed item of `TODO.md` or per task group of the change, so history reads as proposal → implementation → verification and each commit can be reverted independently.
-- The `[x]` marking of the completed `TODO.md` item goes in the same commit.
+- One commit per completed task group of the OpenSpec change (`tasks.md` checkbox), so history reads as proposal → implementation → verification and each commit can be reverted independently.
+- The `[x]` marking of the completed task goes in the same commit.
 - Commit only after `just verify` is green (or after reporting precisely which checks are blocked and why).
 - Never commit focused tests, debugging leftovers, `#[ignore]`d tests, or generated files that a generator normally refreshes (`frontend/src/routeTree.gen.ts`, `frontend/src/client/`, `frontend/openapi.json`, `backend/crates/workspace-hack/`, `Cargo.lock`).
 - Commit messages are English-only, like everything else in the repository.

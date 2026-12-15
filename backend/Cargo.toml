@@ -50,9 +50,9 @@ all = "warn"
 pedantic = "warn"
 
 
-# Phase 0 declares the full internal dependency graph up front, so most crates
-# carry dependencies they do not use yet. Those two lints would flag that
-# deliberately. They go back on once every phase is implemented.
+# The initial scaffold declares the full internal dependency graph up front, so
+# most crates carry dependencies they do not use yet. Those two lints would flag
+# that deliberately. They go back on once every crate is implemented.
 [workspace.lints.cargo]
 unused_dependencies = "allow"
 unused_workspace_dependencies = "allow"
