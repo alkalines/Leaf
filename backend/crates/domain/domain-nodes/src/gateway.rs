@@ -30,6 +30,37 @@ pub struct NodeStats {
     pub memory_total_mb: u64,
 }
 
+/// What a node needs to know to create an instance.
+///
+/// The port takes plain values rather than the server record: `domain-nodes` and
+/// `domain-servers` are siblings, and neither may depend on the other.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstanceRequest {
+    /// The instance kind (`vm`, `container`, `game`).
+    pub kind: String,
+    /// Virtual CPU cores.
+    pub cores: u32,
+    /// Memory, in megabytes.
+    pub memory_mb: u64,
+    /// Disk, in gigabytes.
+    pub disk_gb: u64,
+    /// The image to create it from.
+    pub image: String,
+}
+
+/// A power operation a caller may request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PowerAction {
+    /// Power on.
+    Start,
+    /// Power off, waiting for a clean shutdown.
+    Stop,
+    /// Reboot.
+    Restart,
+    /// Power off immediately.
+    Kill,
+}
+
 /// Calls the panel makes to a node's agent.
 #[async_trait]
 pub trait NodeGateway: Send + Sync {
@@ -38,6 +69,24 @@ pub trait NodeGateway: Send + Sync {
 
     /// Read the node's resource usage.
     async fn stats(&self, node: NodeId) -> Result<NodeStats, DomainError>;
+
+    /// Create the instance a server describes, returning the provider's id.
+    async fn create_instance(
+        &self,
+        node: NodeId,
+        request: &InstanceRequest,
+    ) -> Result<String, DomainError>;
+
+    /// Remove an instance from the node.
+    async fn delete_instance(&self, node: NodeId, provider_id: &str) -> Result<(), DomainError>;
+
+    /// Apply a power action to an instance.
+    async fn power_instance(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        action: PowerAction,
+    ) -> Result<(), DomainError>;
 }
 
 /// Run the [`NodeGateway`] contract against one implementation.

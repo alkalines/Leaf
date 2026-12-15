@@ -147,6 +147,42 @@ impl Node {
         Ok(())
     }
 
+    /// Change the address the agent listens on.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the hostname is blank.
+    pub fn set_hostname(&mut self, hostname: String) -> Result<(), DomainError> {
+        if hostname.trim().is_empty() {
+            return Err(DomainError::validation("hostname", "blank"));
+        }
+
+        self.hostname = hostname;
+        Ok(())
+    }
+
+    /// Change the port the agent listens on.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the port is zero.
+    pub fn set_port(&mut self, port: u16) -> Result<(), DomainError> {
+        if port == 0 {
+            return Err(DomainError::validation(
+                "port",
+                "must be between 1 and 65535",
+            ));
+        }
+
+        self.port = port;
+        Ok(())
+    }
+
+    /// Change the operator-facing location label.
+    pub fn set_location(&mut self, location: String) {
+        self.location = location;
+    }
+
     /// Restore a stamp read from storage.
     ///
     /// Persistence uses this to rebuild the record; live code still reports

@@ -1,5 +1,6 @@
 //! A panel user.
 
+use leaf_kernel::error::DomainError;
 use leaf_kernel::id::UserId;
 use serde::{Deserialize, Serialize};
 
@@ -10,12 +11,19 @@ use crate::password::PasswordHash;
 ///
 /// Fields are private and only read through accessors, so a caller cannot swap
 /// the role flag or the hash without going through the domain.
+///
+/// `totp_secret` is `None` until the account activates 2FA and stays `None` while
+/// activation is pending confirmation: the secret exists before the user proved
+/// they can read codes from it, and [`User::confirm_totp`] is what makes it
+/// count.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct User {
     id: UserId,
     email: Email,
     password_hash: PasswordHash,
     is_admin: bool,
+    totp_secret: Option<String>,
+    pending_totp_secret: Option<String>,
 }
 
 impl User {
@@ -27,6 +35,8 @@ impl User {
             email,
             password_hash,
             is_admin,
+            totp_secret: None,
+            pending_totp_secret: None,
         }
     }
 
@@ -54,6 +64,18 @@ impl User {
         self.is_admin
     }
 
+    /// Whether 2FA is active, which is what makes a login need a code.
+    #[must_use]
+    pub fn totp_secret(&self) -> Option<&str> {
+        self.totp_secret.as_deref()
+    }
+
+    /// The secret awaiting confirmation, while activation is pending.
+    #[must_use]
+    pub fn pending_totp_secret(&self) -> Option<&str> {
+        self.pending_totp_secret.as_deref()
+    }
+
     /// Replace the stored hash, which happens after a password change.
     pub fn change_password(&mut self, hash: PasswordHash) {
         self.password_hash = hash;
@@ -62,6 +84,49 @@ impl User {
     /// Grant or revoke the administrative role.
     pub fn set_admin(&mut self, is_admin: bool) {
         self.is_admin = is_admin;
+    }
+
+    /// Restore the secrets read from storage.
+    pub fn set_totp_secrets(&mut self, active: Option<String>, pending: Option<String>) {
+        self.totp_secret = active;
+        self.pending_totp_secret = pending;
+    }
+
+    /// Start 2FA activation: store the secret until the user confirms a code.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when 2FA is already active, because a
+    /// second activation would silently replace a working secret.
+    pub fn begin_totp_activation(&mut self, secret: String) -> Result<(), DomainError> {
+        if self.totp_secret.is_some() {
+            return Err(DomainError::conflict("two-factor is already active"));
+        }
+
+        self.pending_totp_secret = Some(secret);
+        Ok(())
+    }
+
+    /// Finish 2FA activation after the user proved they read a code from the
+    /// pending secret.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when no activation is pending.
+    pub fn confirm_totp(&mut self) -> Result<(), DomainError> {
+        let secret = self
+            .pending_totp_secret
+            .take()
+            .ok_or_else(|| DomainError::conflict("no two-factor activation is pending"))?;
+
+        self.totp_secret = Some(secret);
+        Ok(())
+    }
+
+    /// Turn 2FA off and forget both secrets.
+    pub fn deactivate_totp(&mut self) {
+        self.totp_secret = None;
+        self.pending_totp_secret = None;
     }
 }
 
@@ -108,5 +173,62 @@ mod tests {
         user.change_password(replacement);
 
         assert_eq!(user.password_hash().as_str(), "$argon2id$new");
+    }
+
+    #[test]
+    fn two_factor_is_inactive_until_confirmed() {
+        let mut user = sample();
+        assert_eq_inactive(&user);
+
+        user.begin_totp_activation("SECRET".to_owned())
+            .expect("activation starts");
+
+        // Pending, not active: a login still needs no code.
+        assert_eq!(user.totp_secret(), None);
+        assert_eq!(user.pending_totp_secret(), Some("SECRET"));
+
+        user.confirm_totp().expect("confirmation finishes it");
+
+        assert_eq!(user.totp_secret(), Some("SECRET"));
+        assert_eq!(user.pending_totp_secret(), None);
+    }
+
+    fn assert_eq_inactive(user: &User) {
+        assert_eq!(user.totp_secret(), None);
+        assert_eq!(user.pending_totp_secret(), None);
+    }
+
+    #[test]
+    fn a_second_activation_is_refused_while_one_is_active() {
+        let mut user = sample();
+        user.begin_totp_activation("FIRST".to_owned())
+            .expect("starts");
+        user.confirm_totp().expect("confirms");
+
+        let error = user
+            .begin_totp_activation("SECOND".to_owned())
+            .expect_err("two-factor is already active");
+
+        assert!(matches!(error, DomainError::Conflict(_)), "{error}");
+        assert_eq!(user.totp_secret(), Some("FIRST"));
+    }
+
+    #[test]
+    fn confirming_without_a_pending_secret_is_refused() {
+        let error = sample().confirm_totp().expect_err("nothing is pending");
+
+        assert!(matches!(error, DomainError::Conflict(_)), "{error}");
+    }
+
+    #[test]
+    fn deactivation_forgets_both_secrets() {
+        let mut user = sample();
+        user.begin_totp_activation("SECRET".to_owned())
+            .expect("starts");
+        user.confirm_totp().expect("confirms");
+
+        user.deactivate_totp();
+
+        assert_eq_inactive(&user);
     }
 }

@@ -203,6 +203,36 @@ impl ServerRepository for PgServerRepository {
         Ok(())
     }
 
+    async fn complete_power_action(
+        &self,
+        server_id: ServerId,
+        action: PowerAction,
+        outcome: &PowerActionRecord,
+    ) -> Result<bool, DomainError> {
+        let pending = power_action::Entity::find()
+            .filter(power_action::Column::ServerId.eq(server_id.as_uuid()))
+            .filter(power_action::Column::Action.eq(action.as_str()))
+            .filter(power_action::Column::Status.eq(status_str(PowerActionStatus::Requested)))
+            .order_by_desc(power_action::Column::Id)
+            .one(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+
+        let Some(row) = pending else {
+            return Ok(false);
+        };
+
+        let mut active: power_action::ActiveModel = row.into();
+        active.status = Set(status_str(outcome.status()).to_owned());
+        active.error = Set(outcome.error().map(str::to_owned));
+        active
+            .update(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+
+        Ok(true)
+    }
+
     async fn list_power_actions(
         &self,
         server_id: ServerId,

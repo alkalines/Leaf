@@ -8,7 +8,7 @@ use leaf_kernel::id::{AllocationId, NodeId, ServerId, UserId};
 
 use crate::allocation::Allocation;
 use crate::job::{Job, JobQueue};
-use crate::power::PowerActionRecord;
+use crate::power::{PowerAction, PowerActionRecord, PowerActionStatus};
 use crate::repository::ServerRepository;
 use crate::server::Server;
 
@@ -156,6 +156,27 @@ impl ServerRepository for InMemoryServerRepository {
     async fn record_power_action(&self, record: &PowerActionRecord) -> Result<(), DomainError> {
         self.lock().power_actions.push(record.clone());
         Ok(())
+    }
+
+    async fn complete_power_action(
+        &self,
+        server_id: ServerId,
+        action: PowerAction,
+        outcome: &PowerActionRecord,
+    ) -> Result<bool, DomainError> {
+        let mut state = self.lock();
+        let pending = state.power_actions.iter_mut().rev().find(|record| {
+            record.server_id() == server_id
+                && record.action() == action
+                && record.status() == PowerActionStatus::Requested
+        });
+
+        let Some(record) = pending else {
+            return Ok(false);
+        };
+
+        *record = outcome.clone();
+        Ok(true)
     }
 
     async fn list_power_actions(

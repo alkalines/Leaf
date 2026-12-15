@@ -1,0 +1,239 @@
+//! `NodeService`: node administration and liveness.
+
+use std::sync::Arc;
+
+use domain_nodes::gateway::NodeGateway;
+use domain_nodes::{Node, NodeRepository, NodeStatus};
+use domain_servers::ServerRepository;
+use leaf_kernel::clock::Clock;
+use leaf_kernel::error::DomainError;
+use leaf_kernel::id::NodeId;
+
+/// What an administrator supplies to register a node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewNode {
+    /// Operator-facing name, unique across the installation.
+    pub name: String,
+    /// Host or IP the agent listens on.
+    pub hostname: String,
+    /// The agent's gRPC port.
+    pub port: u16,
+    /// Operator-facing location label.
+    pub location: String,
+}
+
+/// What an administrator can change about a node.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NodeChanges {
+    /// A new name, when the administrator renames it.
+    pub name: Option<String>,
+    /// A new hostname.
+    pub hostname: Option<String>,
+    /// A new port.
+    pub port: Option<u16>,
+    /// A new location label.
+    pub location: Option<String>,
+    /// The status an administrator sets, which is how maintenance is entered.
+    pub status: Option<NodeStatus>,
+}
+
+/// How long a node may stay silent before it reads offline.
+///
+/// Two minutes is two heartbeat intervals of the agent's own reporting: long
+/// enough to survive a restart, short enough that a dead node stops accepting
+/// new servers quickly.
+pub const LIVENESS_WINDOW_SECONDS: i64 = 120;
+
+/// Node administration and liveness.
+pub struct NodeService {
+    nodes: Arc<dyn NodeRepository>,
+    servers: Arc<dyn ServerRepository>,
+    gateway: Arc<dyn NodeGateway>,
+    clock: Arc<dyn Clock>,
+}
+
+impl NodeService {
+    /// Build the service over its ports.
+    #[must_use]
+    pub fn new(
+        nodes: Arc<dyn NodeRepository>,
+        servers: Arc<dyn ServerRepository>,
+        gateway: Arc<dyn NodeGateway>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        Self {
+            nodes,
+            servers,
+            gateway,
+            clock,
+        }
+    }
+
+    /// Register a node.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for a blank name or hostname, a zero
+    /// port, and [`DomainError::Conflict`] for a name another node holds.
+    pub async fn register(&self, new: NewNode) -> Result<Node, DomainError> {
+        let node = Node::new(
+            NodeId::new(),
+            new.name,
+            new.hostname,
+            new.port,
+            new.location,
+            NodeStatus::Offline,
+        )?;
+
+        self.nodes.create(&node).await?;
+
+        Ok(node)
+    }
+
+    /// Every node.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn list(&self) -> Result<Vec<Node>, DomainError> {
+        self.nodes.list().await
+    }
+
+    /// One node, with its liveness derived from its last report.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown node.
+    pub async fn get(&self, id: NodeId) -> Result<Node, DomainError> {
+        let mut node = self
+            .nodes
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("node"))?;
+
+        self.apply_liveness(&mut node);
+
+        Ok(node)
+    }
+
+    /// Change what an administrator may change about a node.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown node and
+    /// [`DomainError::Validation`] for a value the node rejects.
+    pub async fn update(&self, id: NodeId, changes: NodeChanges) -> Result<Node, DomainError> {
+        let mut node = self
+            .nodes
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("node"))?;
+
+        if let Some(name) = changes.name {
+            node.rename(name)?;
+        }
+        if let Some(hostname) = changes.hostname {
+            node.set_hostname(hostname)?;
+        }
+        if let Some(port) = changes.port {
+            node.set_port(port)?;
+        }
+        if let Some(location) = changes.location {
+            node.set_location(location);
+        }
+        if let Some(status) = changes.status {
+            node.set_status(status);
+        }
+
+        self.nodes.update(&node).await?;
+
+        Ok(node)
+    }
+
+    /// Remove a node, which a node still hosting servers refuses.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown node and
+    /// [`DomainError::Conflict`] while any server still points at it.
+    pub async fn remove(&self, id: NodeId) -> Result<(), DomainError> {
+        self.nodes
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("node"))?;
+
+        if !self.servers.list_by_node(id).await?.is_empty() {
+            return Err(DomainError::conflict("the node still hosts servers"));
+        }
+
+        self.nodes.delete(id).await
+    }
+
+    /// Record a report from a node's agent.
+    ///
+    /// The status follows the report: a node that answers is online, unless an
+    /// administrator parked it in maintenance, which only they can lift.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown node.
+    pub async fn heartbeat(&self, id: NodeId) -> Result<Node, DomainError> {
+        let mut node = self
+            .nodes
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("node"))?;
+
+        node.record_heartbeat(self.clock.as_ref());
+
+        if node.status() != NodeStatus::Maintenance {
+            node.set_status(NodeStatus::Online);
+        }
+
+        self.nodes.update(&node).await?;
+
+        Ok(node)
+    }
+
+    /// Ask the node's agent who it is, which also proves it is reachable.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown node and whatever the
+    /// gateway reports when the agent does not answer.
+    pub async fn probe(&self, id: NodeId) -> Result<domain_nodes::gateway::NodeInfo, DomainError> {
+        self.nodes
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("node"))?;
+
+        self.gateway.info(id).await
+    }
+
+    /// Whether a node can accept a new server.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown node.
+    pub async fn is_available(&self, id: NodeId) -> Result<bool, DomainError> {
+        let node = self.get(id).await?;
+
+        Ok(node.status() == NodeStatus::Online)
+    }
+
+    /// Downgrade a node whose last report is older than the liveness window.
+    fn apply_liveness(&self, node: &mut Node) {
+        let Some(last_seen) = node.last_seen() else {
+            return;
+        };
+
+        if node.status() != NodeStatus::Online {
+            return;
+        }
+
+        let age = self.clock.now().as_second() - last_seen.as_second();
+        if age > LIVENESS_WINDOW_SECONDS {
+            node.set_status(NodeStatus::Offline);
+        }
+    }
+}
