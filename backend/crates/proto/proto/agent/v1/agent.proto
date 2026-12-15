@@ -160,10 +160,17 @@ message ConsoleSize {
   uint32 rows = 2;
 }
 
+message ConsoleOpen {
+  string provider_id = 1;
+}
+
 message ConsoleInput {
+  // The first message on a stream is `open`, naming the instance; every later
+  // message carries console traffic.
   oneof payload {
-    bytes data = 1;
-    ConsoleSize resize = 2;
+    ConsoleOpen open = 1;
+    bytes data = 2;
+    ConsoleSize resize = 3;
   }
 }
 
