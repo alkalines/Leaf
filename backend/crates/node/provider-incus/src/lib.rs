@@ -1,4 +1,22 @@
 //! `IncusProvider`: `InstanceProvider` adapter over the Incus unix socket.
 //!
-//! The Incus API client only builds on unix hosts; on other platforms this crate
-//! compiles to an empty library and the mock provider is used instead.
+//! The Incus API client only builds on unix hosts; on other platforms the
+//! transport is absent and the mock provider is used instead. Everything above
+//! this crate sees only [`IncusApi`], so swapping the client is a local change.
+
+mod api;
+
+pub use api::{
+    IncusApi, IncusCreate, IncusCreateRequest, IncusError, IncusInstance, IncusKind,
+    IncusOperation, IncusStatus, IncusTransport,
+};
+
+#[cfg(unix)]
+mod socket;
+
+#[cfg(unix)]
+pub use socket::UnixSocketTransport;
+
+mod provider;
+
+pub use provider::IncusProvider;

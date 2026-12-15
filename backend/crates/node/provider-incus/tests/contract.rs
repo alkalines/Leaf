@@ -1,0 +1,200 @@
+//! The `InstanceProvider` contract over Incus, with a fake transport.
+//!
+//! The fake stands in for the daemon, so the contract proves the provider's own
+//! behavior: naming, the create/start/stop/delete flow, and the state it reports.
+//! The real socket is exercised on the node, not here.
+
+use std::sync::{Arc, Mutex};
+
+use agent_core::kind::InstanceKind;
+use agent_core::provider::{ExternalId, InstanceProvider, run_contract};
+use agent_core::state::InstanceState;
+use async_trait::async_trait;
+use provider_incus::{
+    IncusApi, IncusCreateRequest, IncusError, IncusInstance, IncusOperation, IncusProvider,
+    IncusStatus, IncusTransport,
+};
+
+/// A daemon that keeps instances in a map, like Incus does.
+#[derive(Clone, Default)]
+struct FakeIncus {
+    instances: Arc<Mutex<Vec<IncusInstance>>>,
+    created: Arc<Mutex<Vec<IncusCreateRequest>>>,
+}
+
+impl FakeIncus {
+    fn find(&self, name: &str) -> Option<IncusInstance> {
+        self.instances
+            .lock()
+            .expect("not poisoned")
+            .iter()
+            .find(|instance| instance.name == name)
+            .cloned()
+    }
+
+    fn set(&self, name: &str, status: IncusStatus) {
+        let mut instances = self.instances.lock().expect("not poisoned");
+
+        match instances.iter_mut().find(|instance| instance.name == name) {
+            Some(instance) => instance.status = status,
+            None => instances.push(IncusInstance {
+                name: name.to_owned(),
+                status,
+            }),
+        }
+    }
+}
+
+#[async_trait]
+impl IncusTransport for FakeIncus {
+    async fn create(&self, request: &IncusCreateRequest) -> Result<IncusOperation, IncusError> {
+        self.created
+            .lock()
+            .expect("not poisoned")
+            .push(request.clone());
+        self.set(&request.name, IncusStatus::Stopped);
+
+        Ok(IncusOperation {
+            id: "op-create".to_owned(),
+        })
+    }
+
+    async fn wait(&self, _operation: &str) -> Result<(), IncusError> {
+        Ok(())
+    }
+
+    async fn get(&self, name: &str) -> Result<IncusInstance, IncusError> {
+        self.find(name).ok_or(IncusError::Refused {
+            status: 404,
+            detail: "no such instance".to_owned(),
+        })
+    }
+
+    async fn set_state(&self, name: &str, action: &str) -> Result<IncusOperation, IncusError> {
+        if self.find(name).is_none() {
+            return Err(IncusError::Refused {
+                status: 404,
+                detail: "no such instance".to_owned(),
+            });
+        }
+
+        let status = if action == "stop" {
+            IncusStatus::Stopped
+        } else {
+            IncusStatus::Running
+        };
+        self.set(name, status);
+
+        Ok(IncusOperation {
+            id: format!("op-{action}"),
+        })
+    }
+
+    async fn delete(&self, name: &str) -> Result<IncusOperation, IncusError> {
+        if self.find(name).is_none() {
+            return Err(IncusError::Refused {
+                status: 404,
+                detail: "no such instance".to_owned(),
+            });
+        }
+        self.instances
+            .lock()
+            .expect("not poisoned")
+            .retain(|instance| instance.name != name);
+
+        Ok(IncusOperation {
+            id: "op-delete".to_owned(),
+        })
+    }
+}
+
+#[tokio::test]
+async fn the_contract_holds_for_a_container() {
+    let fake = FakeIncus::default();
+    let provider = IncusProvider::new(Arc::new(IncusApi::new(
+        Arc::new(fake) as Arc<dyn IncusTransport>
+    )));
+
+    run_contract(
+        move || Arc::new(provider.clone()) as Arc<dyn InstanceProvider>,
+        InstanceKind::Container,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn the_contract_holds_for_a_virtual_machine() {
+    let fake = FakeIncus::default();
+    let provider = IncusProvider::new(Arc::new(IncusApi::new(
+        Arc::new(fake) as Arc<dyn IncusTransport>
+    )));
+
+    run_contract(
+        move || Arc::new(provider.clone()) as Arc<dyn InstanceProvider>,
+        InstanceKind::Vm,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_container_is_created_under_the_panels_prefix() {
+    let fake = FakeIncus::default();
+    let provider = IncusProvider::new(Arc::new(IncusApi::new(
+        Arc::new(fake.clone()) as Arc<dyn IncusTransport>
+    )));
+
+    let id = provider
+        .create(
+            agent_core::provider::spec(InstanceKind::Container),
+            Box::new(agent_core::provider::RecordingSink::default()),
+        )
+        .await
+        .expect("created");
+
+    let created = fake.created.lock().expect("not poisoned").clone();
+    assert_eq!(created[0].name, format!("leaf-{}", id.as_str()));
+    assert_eq!(created[0].kind, "container");
+    assert_eq!(
+        provider.status(&id).await.expect("created"),
+        InstanceState::Running
+    );
+}
+
+#[tokio::test]
+async fn a_game_server_is_refused() {
+    let fake = FakeIncus::default();
+    let provider = IncusProvider::new(Arc::new(IncusApi::new(
+        Arc::new(fake) as Arc<dyn IncusTransport>
+    )));
+
+    let error = provider
+        .create(
+            agent_core::provider::spec(InstanceKind::Game),
+            Box::new(agent_core::provider::RecordingSink::default()),
+        )
+        .await
+        .expect_err("incus hosts no game servers");
+
+    assert!(matches!(
+        error,
+        leaf_kernel::error::DomainError::Validation { .. }
+    ));
+}
+
+#[tokio::test]
+async fn an_unknown_instance_is_a_not_found() {
+    let fake = FakeIncus::default();
+    let provider = IncusProvider::new(Arc::new(IncusApi::new(
+        Arc::new(fake) as Arc<dyn IncusTransport>
+    )));
+
+    let error = provider
+        .status(&ExternalId::new("nothing"))
+        .await
+        .expect_err("never created");
+
+    assert!(matches!(
+        error,
+        leaf_kernel::error::DomainError::NotFound { .. }
+    ));
+}
