@@ -23,4 +23,4 @@
 
 ## 5. Verification
 
-- [ ] 5.1 Run `just test` and verify it is green across the workspace
+- [x] 5.1 Run `just test` and verify it is green across the workspace
