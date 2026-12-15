@@ -105,6 +105,7 @@ incus-client = { version = "0.1.1", default-features = false, features = ["rustl
 jiff = { version = "1.1.1", features = ["serde"] }
 oauth2 = "5.0.0"
 prost = "0.14.6"
+prost-types = "0.14.6"
 rcgen = "0.14.12"
 sea-orm = { version = "2.0.4", features = ["sqlx-postgres", "runtime-tokio-rustls", "macros"] }
 sea-orm-migration = "2.0.4"
