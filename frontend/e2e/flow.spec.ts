@@ -9,7 +9,10 @@ import { expect, test } from "@playwright/test"
 /// the API and the worker, with the Vite dev server proxying `/api` to it. The
 /// API suite runs first against the same database, so the first account of the
 /// panel already exists and is the administrator.
-const admin = { email: "owner@example.com", password: "correct horse battery staple" }
+const admin = {
+  email: "owner@example.com",
+  password: "correct horse battery staple",
+}
 
 test("an administrator brings a node online and a user runs a server on it", async ({
   page,

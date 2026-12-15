@@ -107,15 +107,14 @@ describe("the server list", () => {
 describe("the server detail", () => {
   it("shows the specification and offers every power action", async () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
-    panel.on("GET /api/v1/servers/" + server("running").id, () =>
+    panel.on(`GET /api/v1/servers/${server("running").id}`, () =>
       json(server("running")),
     )
-    panel.on(
-      "GET /api/v1/servers/" + server("running").id + "/power-actions",
-      () => json([]),
+    panel.on(`GET /api/v1/servers/${server("running").id}/power-actions`, () =>
+      json([]),
     )
 
-    renderApp("/servers/" + server("running").id)
+    renderApp(`/servers/${server("running").id}`)
 
     expect(await screen.findByText("e2e-server")).toBeInTheDocument()
     expect(screen.getByText("running")).toBeInTheDocument()
@@ -128,10 +127,10 @@ describe("the server detail", () => {
   it("shows the placeholder for a virtual machine console", async () => {
     const vm = { ...server("running"), kind: "vm" }
     panel.on("GET /api/v1/users/me", () => json(admin))
-    panel.on("GET /api/v1/servers/" + vm.id, () => json(vm))
-    panel.on("GET /api/v1/servers/" + vm.id + "/power-actions", () => json([]))
+    panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
+    panel.on(`GET /api/v1/servers/${vm.id}/power-actions`, () => json([]))
 
-    renderApp("/servers/" + vm.id)
+    renderApp(`/servers/${vm.id}`)
 
     await userEvent.click(await screen.findByRole("tab", { name: "Console" }))
 
@@ -140,15 +139,14 @@ describe("the server detail", () => {
 
   it("asks to start a stopped server before attaching a console", async () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
-    panel.on("GET /api/v1/servers/" + server("stopped").id, () =>
+    panel.on(`GET /api/v1/servers/${server("stopped").id}`, () =>
       json(server("stopped")),
     )
-    panel.on(
-      "GET /api/v1/servers/" + server("stopped").id + "/power-actions",
-      () => json([]),
+    panel.on(`GET /api/v1/servers/${server("stopped").id}/power-actions`, () =>
+      json([]),
     )
 
-    renderApp("/servers/" + server("stopped").id)
+    renderApp(`/servers/${server("stopped").id}`)
 
     await userEvent.click(await screen.findByRole("tab", { name: "Console" }))
 
