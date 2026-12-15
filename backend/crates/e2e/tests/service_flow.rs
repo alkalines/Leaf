@@ -1,0 +1,178 @@
+//! A job enqueued through the API is executed by the worker against the mock
+//! agent.
+//!
+//! This is the phase's end-to-end claim in one test: the HTTP handler enqueues
+//! without touching the node, and the worker's handler drives the server to
+//! `running` through the gateway the panel and the worker share.
+
+use std::sync::Arc;
+
+use app_servers::{Actor, NewServer, ProvisioningService, ServerService};
+use domain_nodes::fakes::{FakeNodeGateway, InMemoryNodeRepository};
+use domain_nodes::{Node, NodeRepository, NodeStatus};
+use domain_servers::fakes::{FakeJobQueue, InMemoryServerRepository};
+use domain_servers::{ServerKind, ServerRepository, ServerSpec, ServerStatus};
+use leaf_kernel::id::{NodeId, UserId};
+
+/// The instance a test asks for.
+fn spec() -> ServerSpec {
+    ServerSpec::builder()
+        .cores(2)
+        .memory_mb(1024)
+        .disk_gb(10)
+        .image("images:alpine/3.22")
+        .build()
+        .expect("a valid spec")
+}
+
+#[tokio::test]
+async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
+    let node_id = NodeId::new();
+    let nodes = Arc::new(InMemoryNodeRepository::default());
+    let servers = Arc::new(InMemoryServerRepository::default());
+    let jobs = Arc::new(FakeJobQueue::default());
+    let gateway = Arc::new(FakeNodeGateway::answering_for(node_id));
+
+    nodes
+        .create(
+            &Node::new(
+                node_id,
+                "node-a".to_owned(),
+                "10.0.0.5".to_owned(),
+                7171,
+                "rack-a".to_owned(),
+                NodeStatus::Online,
+            )
+            .expect("a valid node"),
+        )
+        .await
+        .expect("stored");
+
+    let service = ServerService::new(
+        servers.clone(),
+        nodes.clone(),
+        jobs.clone(),
+        gateway.clone(),
+    );
+    let provisioning = ProvisioningService::new(servers.clone(), gateway.clone());
+
+    let owner = Actor {
+        user_id: UserId::new(),
+        is_admin: false,
+    };
+
+    let created = service
+        .create(
+            owner,
+            NewServer {
+                node_id,
+                name: "mine".to_owned(),
+                kind: ServerKind::Container,
+                spec: spec(),
+            },
+        )
+        .await
+        .expect("the node is online");
+
+    // The API returns while the instance does not exist yet.
+    assert_eq!(created.status(), ServerStatus::Provisioning);
+    assert!(created.provider_id().is_none());
+
+    let enqueued = jobs.enqueued();
+    assert_eq!(enqueued.len(), 1, "{enqueued:?}");
+
+    // The worker's handler is what runs the job.
+    for job in enqueued {
+        provisioning.run(job).await.expect("the job runs");
+    }
+
+    let stored = servers
+        .find_by_id(created.id())
+        .await
+        .expect("reads")
+        .expect("the server is still there");
+
+    assert_eq!(stored.status(), ServerStatus::Running);
+    assert_eq!(stored.provider_id(), Some("fake-container"));
+
+    // The node saw exactly one create, which is what proves the worker — not the
+    // HTTP handler — talked to the agent.
+    assert_eq!(gateway.calls(), ["create:container"]);
+}
+
+#[tokio::test]
+async fn a_deletion_requested_through_the_service_removes_the_instance_and_the_record() {
+    let node_id = NodeId::new();
+    let nodes = Arc::new(InMemoryNodeRepository::default());
+    let servers = Arc::new(InMemoryServerRepository::default());
+    let jobs = Arc::new(FakeJobQueue::default());
+    let gateway = Arc::new(FakeNodeGateway::answering_for(node_id));
+
+    nodes
+        .create(
+            &Node::new(
+                node_id,
+                "node-a".to_owned(),
+                "10.0.0.5".to_owned(),
+                7171,
+                "rack-a".to_owned(),
+                NodeStatus::Online,
+            )
+            .expect("a valid node"),
+        )
+        .await
+        .expect("stored");
+
+    let service = ServerService::new(
+        servers.clone(),
+        nodes.clone(),
+        jobs.clone(),
+        gateway.clone(),
+    );
+    let provisioning = ProvisioningService::new(servers.clone(), gateway.clone());
+
+    let owner = Actor {
+        user_id: UserId::new(),
+        is_admin: false,
+    };
+
+    let created = service
+        .create(
+            owner,
+            NewServer {
+                node_id,
+                name: "mine".to_owned(),
+                kind: ServerKind::Container,
+                spec: spec(),
+            },
+        )
+        .await
+        .expect("the node is online");
+
+    for job in jobs.enqueued() {
+        provisioning.run(job).await.expect("the job runs");
+    }
+
+    service
+        .delete(owner, created.id())
+        .await
+        .expect("the owner may delete it");
+
+    for job in jobs.enqueued().into_iter().skip(1) {
+        provisioning.run(job).await.expect("the job runs");
+    }
+
+    assert!(
+        servers
+            .find_by_id(created.id())
+            .await
+            .expect("reads")
+            .is_none(),
+        "the record is gone"
+    );
+    assert!(
+        gateway
+            .calls()
+            .contains(&"delete:fake-container".to_owned())
+    );
+}

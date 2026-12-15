@@ -124,6 +124,7 @@ totp-rs = { version = "6.0.0", features = ["gen_secret", "otpauth"] }
 tower = "0.5.3"
 tower-http = { version = "0.7.1", features = ["cors", "trace", "compression-gzip", "timeout"] }
 tower-sessions = "0.15.0"
+governor = "0.10.4"
 tower_governor = "0.8.0"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }

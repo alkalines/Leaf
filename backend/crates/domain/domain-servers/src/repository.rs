@@ -49,6 +49,13 @@ pub trait ServerRepository: Send + Sync {
         server_id: ServerId,
     ) -> Result<(), DomainError>;
 
+    /// Free an allocation so another server can claim it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] when the allocation does not exist.
+    async fn release_allocation(&self, id: AllocationId) -> Result<(), DomainError>;
+
     /// Every allocation on a node, bound or free.
     async fn list_allocations(&self, node: NodeId) -> Result<Vec<Allocation>, DomainError>;
 

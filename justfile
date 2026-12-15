@@ -13,6 +13,10 @@ frontend := "frontend"
 cargo-run := "docker compose run --rm -T --no-deps backend cargo"
 # Commands that talk to Postgres: let compose bring the database up.
 cargo-run-db := "docker compose run --rm -T backend cargo"
+# The same container, for a command that is not cargo.
+run-db := "docker compose run --rm -T backend"
+# The same, with the PKI directory pinned for the pki subcommands.
+run-db-pki := "docker compose run --rm -T -e API_PKI_DIR=/workspace/data/pki backend"
 
 # List every recipe.
 default:
@@ -106,9 +110,22 @@ test:
 test-db: dev-db
     {{cargo-run-db}} nextest run -p persistence -p jobs --features db-tests --no-tests=pass
 
-# Run end-to-end tests.
-e2e:
-    echo "pending: phase 8"
+# Run end-to-end tests: a clean database, migrations, certificates, the mock
+# agent, the API, the worker, the API suite, and a teardown that runs even on
+# failure. The browser part joins here in the web-interface change.
+e2e: dev-db
+    # A clean database, so a run never inherits state from the last one.
+    docker compose exec -T postgres psql -U leaf -d postgres \
+        -v ON_ERROR_STOP=1 \
+        -c "drop database if exists leaf with (force);" \
+        -c "create database leaf;"
+    {{cargo-run-db}} run -q -p db-migration
+    # The certificates the panel and the node verify each other with.
+    rm -rf data/pki backend/data/pki
+    MSYS_NO_PATHCONV=1 {{run-db-pki}} cargo run -q -p leaf-api -- pki init
+    MSYS_NO_PATHCONV=1 {{run-db-pki}} cargo run -q -p leaf-api -- pki issue-node agent
+    # The stack and the suite share one container, so they share one network.
+    MSYS_NO_PATHCONV=1 {{run-db}} bash /workspace/scripts/e2e-api.sh
 
 # Everything CI runs.
 verify: fmt-check lint test test-db e2e

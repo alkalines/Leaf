@@ -134,7 +134,11 @@ async fn the_pool_honours_the_node_gateway_contract() {
 
         Arc::new(AgentPool::new(
             pki,
-            Arc::new(move |node| (node == known).then(|| address.clone())),
+            Arc::new(move |node| {
+                let address = address.clone();
+
+                Box::pin(async move { Ok((node == known).then_some(address)) })
+            }),
         ))
     })
     .await;
@@ -151,7 +155,11 @@ async fn a_call_after_the_agent_restarts_succeeds() {
     let address = agent.address();
     let gateway = AgentPool::new(
         material(&agent),
-        Arc::new(move |id| (id == node).then(|| address.clone())),
+        Arc::new(move |id| {
+            let address = address.clone();
+
+            Box::pin(async move { Ok((id == node).then_some(address)) })
+        }),
     );
 
     gateway.info(node).await.expect("the first call connects");

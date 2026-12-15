@@ -12,6 +12,7 @@ pki.workspace = true
 leaf-kernel.workspace = true
 tonic.workspace = true
 tokio.workspace = true
+tokio-stream.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 async-trait.workspace = true

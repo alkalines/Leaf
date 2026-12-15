@@ -6,7 +6,9 @@ use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
 
-use crate::gateway::{InstanceRequest, NodeGateway, NodeInfo, NodeStats, PowerAction};
+use crate::gateway::{
+    ConsoleFrame, InstanceRequest, InstanceStats, NodeGateway, NodeInfo, NodeStats, PowerAction,
+};
 use crate::node::Node;
 use crate::repository::NodeRepository;
 
@@ -209,6 +211,58 @@ impl NodeGateway for FakeNodeGateway {
         }
 
         self.record(format!("power:{provider_id}:{action:?}"));
+
+        Ok(())
+    }
+
+    async fn instance_stats(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+    ) -> Result<InstanceStats, DomainError> {
+        self.ensure_known(node)?;
+
+        if let Some(reason) = self.refusal() {
+            return Err(DomainError::unavailable(reason));
+        }
+
+        self.record(format!("stats:{provider_id}"));
+
+        Ok(InstanceStats {
+            cpu_centi: 25,
+            memory_used_mb: 256,
+            memory_limit_mb: 1024,
+            disk_used_gb: 2,
+        })
+    }
+
+    /// Echoes every input frame back as output, which is what a console does
+    /// once the instance is attached to a terminal.
+    async fn open_console(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        mut input: tokio::sync::mpsc::UnboundedReceiver<ConsoleFrame>,
+        output: tokio::sync::mpsc::UnboundedSender<ConsoleFrame>,
+    ) -> Result<(), DomainError> {
+        self.ensure_known(node)?;
+
+        if let Some(reason) = self.refusal() {
+            return Err(DomainError::unavailable(reason));
+        }
+
+        self.record(format!("console:{provider_id}"));
+
+        while let Some(frame) = input.recv().await {
+            let reply = match frame {
+                ConsoleFrame::Input(bytes) => ConsoleFrame::Output(bytes),
+                other => other,
+            };
+
+            if output.send(reply).is_err() {
+                break;
+            }
+        }
 
         Ok(())
     }
