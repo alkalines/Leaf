@@ -1,0 +1,103 @@
+# Spec Delta
+
+## ADDED Requirements
+
+### Requirement: Device session management
+Each login SHALL create a tracked device session carrying a name, IP address, user agent, creation time, and last active time. A user SHALL list their sessions, rename one, revoke one, and revoke all others. A revoked session SHALL stop authenticating requests. Sessions SHALL expire after a configured inactivity period and remember-me sessions after a configured absolute period.
+
+#### Scenario: List sessions
+- **WHEN** a user logs in from two clients and lists sessions
+- **THEN** both sessions appear with their user agents and last active times
+
+#### Scenario: Revoke another session
+- **WHEN** a user revokes one of their sessions
+- **THEN** that client's next request is unauthenticated while the current session keeps working
+
+#### Scenario: Inactive session expires
+- **WHEN** a session has been inactive beyond the configured period
+- **THEN** its next request is unauthenticated
+
+### Requirement: Credential changes revoke other sessions
+Changing or resetting a password SHALL revoke every other device session of the user while keeping the session that performed the change.
+
+#### Scenario: Password change signs out others
+- **WHEN** a user changes their password from one device
+- **THEN** their other sessions stop authenticating
+
+#### Scenario: Reset signs out all
+- **WHEN** a user completes a password reset
+- **THEN** all existing sessions stop authenticating
+
+### Requirement: Login captcha
+When a captcha provider is configured, login and registration SHALL require a valid captcha response and SHALL reject requests without one or with an invalid one with 422 and a captcha error.
+
+#### Scenario: Missing captcha rejected
+- **WHEN** captcha is enabled and a login omits the captcha response
+- **THEN** the response is 422
+
+#### Scenario: Valid captcha accepted
+- **WHEN** captcha is enabled and a login includes a valid response
+- **THEN** the login proceeds normally
+
+### Requirement: Required two-factor levels
+The installation SHALL configure two-factor requirement as none, administrators only, or all users. A user covered by the requirement without active two-factor SHALL be allowed only to complete setup and logout; every other authenticated endpoint SHALL refuse with 403.
+
+#### Scenario: All users required
+- **WHEN** the requirement is all users and a regular user without two-factor logs in
+- **THEN** only two-factor setup and logout are allowed
+
+#### Scenario: Setup completes access
+- **WHEN** the user activates two-factor with a valid code
+- **THEN** other endpoints are allowed
+
+## MODIFIED Requirements
+
+### Requirement: Two-factor as a second gate
+When a user has 2FA active, login SHALL require a valid TOTP code after the password; without it the login fails. A user SHALL be able to activate 2FA (pending secret and otpauth URI, confirmed by a first valid code), deactivate it with a valid code, and use single-use recovery codes in place of a TOTP code. A user SHALL optionally enable a second factor by email. Two-factor SHALL be optional unless the installation requires it for administrators or all users.
+
+#### Scenario: Login with 2FA active
+- **WHEN** a user with active 2FA logs in with the correct password and a valid code
+- **THEN** the login succeeds
+
+#### Scenario: Login with 2FA active but no code
+- **WHEN** a user with active 2FA logs in with the correct password and no or invalid code
+- **THEN** the login fails
+
+#### Scenario: Activating 2FA
+- **WHEN** the user requests 2FA activation and then confirms with a first valid code
+- **THEN** 2FA becomes active for the account
+
+#### Scenario: Deactivating 2FA
+- **WHEN** the user with active 2FA requests deactivation with a valid code
+- **THEN** 2FA becomes inactive and the next login needs no code
+
+#### Scenario: Recovery code login
+- **WHEN** a user with active 2FA logs in with the password and an unused recovery code
+- **THEN** the login succeeds and the code is consumed
+
+#### Scenario: Required 2FA enforced for admins
+- **WHEN** the installation requires 2FA for administrators and an administrator without 2FA logs in
+- **THEN** the login proceeds only to a setup step and no other admin endpoint is allowed
+
+#### Scenario: Email MFA login
+- **WHEN** a user with email MFA enabled logs in with the correct password
+- **THEN** a code is sent to their email and the login completes only with that code
+
+### Requirement: Sessions over HTTP
+`POST /sessions` SHALL log a user in and start a session, requiring a TOTP code when the account has 2FA active; `GET /sessions/current` SHALL return the logged-in user; `DELETE /sessions/current` SHALL log out. A failed login SHALL receive 401 without saying whether the email or the password was wrong. `GET /sessions` SHALL list the caller's device sessions, and `DELETE /sessions/{id}` SHALL revoke one.
+
+#### Scenario: Login over HTTP
+- **WHEN** the correct email and password are posted to `/sessions`
+- **THEN** the response is 200 and the following `GET /sessions/current` returns the user
+
+#### Scenario: Login with 2FA
+- **WHEN** the account has 2FA active and the login omits a valid code
+- **THEN** the response is 401
+
+#### Scenario: Logout
+- **WHEN** the logged-in user deletes the current session
+- **THEN** a following `GET /sessions/current` returns 401
+
+#### Scenario: Revoke device over HTTP
+- **WHEN** the user deletes another of their device sessions
+- **THEN** the response is 204 and that session stops authenticating
