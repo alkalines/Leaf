@@ -17,6 +17,7 @@ import {
 import { requireAdmin } from "@/features/sessions/guard"
 import { errorMessage } from "@/features/sessions/hooks"
 import { keys, toApiError } from "@/lib/api"
+import { formatAge } from "@/lib/time"
 
 export const Route = createFileRoute("/_app/admin/nodes")({
   beforeLoad: async ({ context }) => {
@@ -182,7 +183,7 @@ function NodesScreen() {
                 <Badge tone={nodeStatusTone(node.status)}>{node.status}</Badge>
               </TableCell>
               <TableCell className="text-muted-foreground">
-                {node.last_seen ?? "never"}
+                {formatAge(node.last_seen)}
               </TableCell>
               <TableCell className="flex gap-2">
                 <Button

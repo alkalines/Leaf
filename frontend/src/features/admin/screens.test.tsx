@@ -49,8 +49,8 @@ describe("the admin node screen", () => {
 
     expect(await screen.findByText("agent")).toBeInTheDocument()
     expect(screen.getByText("online")).toBeInTheDocument()
-    // The last-seen column renders the timestamp the API sent.
-    expect(screen.getByText(/2026-12-15/)).toBeInTheDocument()
+    // The last-seen column reads as an age, not as the raw timestamp.
+    expect(screen.getByText(/ago|never/)).toBeInTheDocument()
   })
 
   it("keeps a non-admin out", async () => {
