@@ -1,15 +1,136 @@
 # Leaf
 
-Hosting panel: VPS (VMs and containers via Incus) and game servers (fork of Pelican Wings).
+Hosting panel in the style of Virtualizor and Pelican: VPS (VMs and containers
+via Incus) and game servers (a fork of Pelican Wings).
 
-Prerequisites: Docker with the Compose plugin, Bun, and `just`. The backend toolchain — Rust nightly with Cranelift, mold, protoc, `cargo-nextest`, `cargo-hakari` — lives in `docker/backend.Dockerfile`; nothing else is installed on the host.
+The panel owns every business rule. The browser renders what the API returns and
+calls it; it decides no authorization, no state transition, and no validation
+outcome on its own.
+
+## Prerequisites
+
+| Tool | Why |
+|---|---|
+| Docker with the Compose plugin | the backend toolchain, Postgres, and the E2E stack run in containers |
+| [Bun](https://bun.sh) | the frontend, its tests and its build |
+| [`just`](https://github.com/casey/just) | every command in this repository |
+| WSL2 with Ubuntu | the node: Incus and the Wings runtime are Linux services |
+
+Nothing else goes on the host. Rust, nightly with Cranelift, mold, protoc,
+`cargo-nextest` and `cargo-hakari` live in `docker/backend.Dockerfile`.
+
+## First setup
 
 ```console
+$ git clone --recurse-submodules <this repository>
 $ just build-toolchain   # once, and after a toolchain change
-$ just test              # cargo runs in the container
-$ just web               # Vite on the host
+$ just dev-db            # Postgres for the panel
+$ just migrate           # the schema
+$ just web               # Vite on http://localhost:5173
 ```
 
-The node (Incus and the Wings runtime) runs on WSL2. `just setup-node` prepares that guest: Incus with storage and network, Docker, Postgres, and the Wings fork built with the dev `config.yml`. Details in `docs/agents/environment.md`.
+The panel needs an API and a worker beside the page:
+
+```console
+$ just pki-init          # the development certificate authority
+$ just agent             # the mock agent: no Incus, no Wings
+$ just api               # the panel on http://localhost:8080
+$ just worker            # provisioning, deletion, power, heartbeats
+```
+
+Register the first account at `http://localhost:5173/register`. The first
+account of a fresh panel administers it.
+
+The node is separate: `just setup-node` prepares the WSL2 guest. Read
+[`docs/agents/environment.md`](docs/agents/environment.md) for what it installs
+and how to verify it.
+
+## Checks
+
+```console
+$ just verify            # everything CI runs
+$ just test              # the fast in-memory suite
+$ just test-db           # the database-backed suite
+$ just e2e               # a clean database, the stack, the API suite, the browser suite
+```
+
+`just e2e` starts its own agent, API and worker, so it does not share state with
+a `just api` you have running. The browser suite runs on the host against the
+same stack, which is why one API port is published for it.
+
+## How the pieces fit
+
+```text
+browser ──HTTP/WS──> bins/api ──gRPC+mTLS──> bins/agent ──> provider-incus ──> Incus
+   │                     │                        └──────> provider-wings ──> Wings fork
+   │                     │                                                    ▲
+   │                     └──> Postgres, bins/worker (jobs)                     │
+   └────────────────────────────── no path to a node ─────────────────────────┘
+                                                                              │
+                                        wings-shim (in bins/agent) answers ───┘
+                                        the remote API the fork calls
+```
+
+The panel never reaches a node except through the agent's gRPC service, and the
+browser never reaches one at all. Inside the node the agent dispatches to a
+provider; the crate map and the dependency rules are in
+[`docs/agents/architecture.md`](docs/agents/architecture.md).
+
+Wings fetches each server's configuration from the panel. On a node the shim
+answers in the panel's place, from the data the agent received over gRPC; the
+captured contract it serves is
+[`backend/crates/node/wings-shim/ENDPOINTS.md`](backend/crates/node/wings-shim/ENDPOINTS.md).
+
+## Adding a provider
+
+A provider is one `InstanceProvider` implementation: it declares the instance
+kinds it serves, and it creates, deletes, powers, reports and attaches a console
+to them. The shared contract suite is what proves it behaves like the others.
+
+1. Implement the port in `backend/crates/node/provider-<name>`.
+2. Run the contract suite over a fake transport, the way `provider-incus` and
+   `provider-wings` do.
+3. Register it in `backend/bins/agent/src/providers.rs` behind its configuration.
+
+`InstanceProvider`, `ProviderRegistry` and the contract suite are documented in
+[`docs/agents/node.md`](docs/agents/node.md).
+
+## Incus and Docker on one host
+
+Docker sets the firewall's `FORWARD` policy to `DROP`, which cuts the network of
+every Incus instance on the same host: the instances boot and cannot reach
+anything.
+
+The fix is one rule:
+
+```console
+$ sudo iptables -I FORWARD 1 -i incusbr0 -j ACCEPT
+$ sudo iptables -I FORWARD 1 -o incusbr0 -j ACCEPT
+```
+
+To check it, start a container and give it a network:
+
+```console
+$ incus launch images:alpine/3.22 net-probe
+$ incus exec net-probe -- ping -c 1 1.1.1.1
+```
+
+The ping answers when the rules are in place. Persist them the way your
+distribution does (`iptables-persistent`, a systemd unit, or Docker's own
+`DOCKER-USER` chain) so a reboot does not undo the fix.
+
+## Where the rest lives
+
+| Question | Document |
+|---|---|
+| Why the crates are shaped this way | [`docs/agents/architecture.md`](docs/agents/architecture.md) |
+| The HTTP surface and its conventions | [`docs/agents/rest-api.md`](docs/agents/rest-api.md) |
+| Writing tests, fakes, database tests, E2E | [`docs/agents/testing.md`](docs/agents/testing.md) |
+| The frontend: routing, data, components | [`docs/agents/frontend.md`](docs/agents/frontend.md) |
+| The node: agent, Incus, Wings, the shim | [`docs/agents/node.md`](docs/agents/node.md) |
+| The WSL2 guest and its versions | [`docs/agents/environment.md`](docs/agents/environment.md) |
+| What is built, in what order | [`docs/agents/base.md`](docs/agents/base.md) |
+| Behavior, as scenarios | [`openspec/changes/`](openspec/changes/), archived into [`openspec/specs/`](openspec/specs/) |
+| The conventions this repository runs on | [`CLAUDE.md`](CLAUDE.md) |
 
 Recipes: `just --list`.
