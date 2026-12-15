@@ -1,0 +1,131 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/shared/kernel",
+    "crates/shared/config",
+    "crates/shared/telemetry",
+    "crates/proto",
+    "crates/domain/domain-users",
+    "crates/domain/domain-nodes",
+    "crates/domain/domain-servers",
+    "crates/app/app-auth",
+    "crates/app/app-nodes",
+    "crates/app/app-servers",
+    "crates/infra/db-entities",
+    "crates/infra/db-migration",
+    "crates/infra/persistence",
+    "crates/infra/agent-client",
+    "crates/infra/pki",
+    "crates/infra/crypto",
+    "crates/infra/jobs",
+    "crates/http/http-core",
+    "crates/http/http-sessions",
+    "crates/http/http-users",
+    "crates/http/http-nodes",
+    "crates/http/http-servers",
+    "crates/node/agent-core",
+    "crates/node/agent-grpc",
+    "crates/node/provider-incus",
+    "crates/node/provider-wings",
+    "crates/node/wings-shim",
+    "crates/e2e",
+    "crates/workspace-hack",
+    "bins/api",
+    "bins/worker",
+    "bins/agent",
+    "crates/workspace-hack",
+]
+
+[workspace.package]
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+version = "0.1.0"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = "warn"
+pedantic = "warn"
+
+
+# Phase 0 declares the full internal dependency graph up front, so most crates
+# carry dependencies they do not use yet. Those two lints would flag that
+# deliberately. They go back on once every phase is implemented.
+[workspace.lints.cargo]
+unused_dependencies = "allow"
+unused_workspace_dependencies = "allow"
+
+[workspace.dependencies]
+# internal
+leaf-kernel = { path = "crates/shared/kernel" }
+leaf-config = { path = "crates/shared/config" }
+leaf-telemetry = { path = "crates/shared/telemetry" }
+leaf-proto = { path = "crates/proto" }
+domain-users = { path = "crates/domain/domain-users" }
+domain-nodes = { path = "crates/domain/domain-nodes" }
+domain-servers = { path = "crates/domain/domain-servers" }
+app-auth = { path = "crates/app/app-auth" }
+app-nodes = { path = "crates/app/app-nodes" }
+app-servers = { path = "crates/app/app-servers" }
+db-entities = { path = "crates/infra/db-entities" }
+db-migration = { path = "crates/infra/db-migration" }
+persistence = { path = "crates/infra/persistence" }
+agent-client = { path = "crates/infra/agent-client" }
+pki = { path = "crates/infra/pki" }
+crypto = { path = "crates/infra/crypto" }
+jobs = { path = "crates/infra/jobs" }
+http-core = { path = "crates/http/http-core" }
+http-sessions = { path = "crates/http/http-sessions" }
+http-users = { path = "crates/http/http-users" }
+http-nodes = { path = "crates/http/http-nodes" }
+http-servers = { path = "crates/http/http-servers" }
+agent-core = { path = "crates/node/agent-core" }
+agent-grpc = { path = "crates/node/agent-grpc" }
+provider-incus = { path = "crates/node/provider-incus" }
+provider-wings = { path = "crates/node/provider-wings" }
+wings-shim = { path = "crates/node/wings-shim" }
+e2e = { path = "crates/e2e" }
+workspace-hack = { path = "crates/workspace-hack" }
+
+# external
+anyhow = "1.0.105"
+apalis = "1.4.0"
+apalis-postgres = "1.2.0"
+argon2 = "0.6.0"
+async-trait = "0.1.92"
+axum = { version = "0.8.9", features = ["ws", "macros"] }
+axum-login = "0.19.0"
+dotenvy = "0.15.7"
+figment = "0.10.19"
+futures = "0.3.34"
+garde = "0.23.0"
+incus-client = "0.1.1"
+jiff = "1.1.1"
+oauth2 = "5.0.0"
+prost = "0.14.6"
+rcgen = "0.14.12"
+sea-orm = { version = "2.0.4", features = ["sqlx-postgres", "runtime-tokio-rustls", "macros"] }
+sea-orm-migration = "2.0.4"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["full"] }
+tokio-tungstenite = "0.30.0"
+tonic = { version = "0.14.10", default-features = false, features = ["codegen", "router", "tls-aws-lc", "transport"] }
+tonic-health = "0.14.10"
+tonic-prost = "0.14.10"
+tonic-prost-build = "0.14.10"
+tonic-reflection = "0.14.10"
+totp-rs = "6.0.0"
+tower = "0.5.3"
+tower-http = { version = "0.7.1", features = ["cors", "trace", "compression-gzip", "timeout"] }
+tower-sessions = "0.15.0"
+tower_governor = "0.8.0"
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+utoipa = "6.0.0"
+utoipa-axum = "0.3.0"
+uuid = { version = "1.29.3", features = ["v7", "serde"] }
+reqwest = { version = "0.13.1", features = ["rustls", "json"] }

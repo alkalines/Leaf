@@ -1,0 +1,22 @@
+[package]
+name = "domain-nodes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+fakes = []
+
+[dependencies]
+leaf-kernel.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+async-trait.workspace = true
+futures.workspace = true
+uuid.workspace = true
+jiff.workspace = true
+workspace-hack = { version = "0.1", path = "../../workspace-hack" }
+
+[lints]
+workspace = true

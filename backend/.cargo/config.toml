@@ -1,0 +1,17 @@
+[unstable]
+codegen-backend = true
+
+[profile.dev]
+codegen-backend = "cranelift"
+debug = "line-tables-only"
+
+# External dependencies: LLVM with light optimization.
+[profile.dev.package."*"]
+codegen-backend = "llvm"
+opt-level = 1
+
+# Release stays on the default LLVM backend.
+
+[target.x86_64-unknown-linux-gnu]
+linker = "clang"
+rustflags = ["-C", "link-arg=-fuse-ld=mold"]

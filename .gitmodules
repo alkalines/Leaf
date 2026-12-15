@@ -1,0 +1,3 @@
+[submodule "node/wings"]
+	path = node/wings
+	url = https://github.com/alkalines/wings

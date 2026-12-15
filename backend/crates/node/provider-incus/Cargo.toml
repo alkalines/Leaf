@@ -1,0 +1,26 @@
+[package]
+name = "provider-incus"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+agent-core.workspace = true
+leaf-kernel.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+async-trait.workspace = true
+futures.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+workspace-hack = { version = "0.1", path = "../../workspace-hack" }
+
+# incus-client talks to the Incus daemon over a unix socket and does not build
+# on Windows (it pulls nix::unistd unconditionally). The provider is a Linux
+# concern; the mock provider covers development on other hosts.
+[target.'cfg(unix)'.dependencies]
+incus-client.workspace = true
+
+[lints]
+workspace = true

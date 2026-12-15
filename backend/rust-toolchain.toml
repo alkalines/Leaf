@@ -1,0 +1,5 @@
+[toolchain]
+# Pinned date: the cranelift component is not published for every nightly.
+channel = "nightly-2026-11-08"
+components = ["rustc-codegen-cranelift", "rust-src", "rustfmt", "clippy"]
+profile = "minimal"
