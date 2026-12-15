@@ -52,7 +52,13 @@ $ just verify            # everything CI runs
 $ just test              # the fast in-memory suite
 $ just test-db           # the database-backed suite
 $ just e2e               # a clean database, the stack, the API suite, the browser suite
+$ just screenshots       # ten PNGs of the panel in frontend/screenshots/
 ```
+
+`just screenshots` registers a fresh account, so it clears the database itself
+and tears down the stack it started. It is a review tool, not a check: the
+capture runs from its own Playwright config, because the flow suite has already
+created the panel's first account.
 
 `just e2e` starts its own agent, API and worker, so it does not share state with
 a `just api` you have running. The browser suite runs on the host against the
@@ -130,7 +136,7 @@ distribution does (`iptables-persistent`, a systemd unit, or Docker's own
 | The node: agent, Incus, Wings, the shim | [`docs/agents/node.md`](docs/agents/node.md) |
 | The WSL2 guest and its versions | [`docs/agents/environment.md`](docs/agents/environment.md) |
 | What is built, in what order | [`docs/agents/base.md`](docs/agents/base.md) |
-| Behavior, as scenarios | [`openspec/changes/`](openspec/changes/), archived into [`openspec/specs/`](openspec/specs/) |
+| Behavior, as scenarios | [`openspec/specs/`](openspec/specs/), with each change's history in [`openspec/changes/archive/`](openspec/changes/archive/) |
 | The conventions this repository runs on | [`CLAUDE.md`](CLAUDE.md) |
 
 Recipes: `just --list`.
