@@ -1,1 +1,7 @@
-//! `SeaORM` entities mirroring the database schema.
+//! `SeaORM` entities mirroring the panel schema.
+
+pub mod allocation;
+pub mod node;
+pub mod power_action;
+pub mod server;
+pub mod user;

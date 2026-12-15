@@ -1,1 +1,14 @@
-//! `Node`, `NodeStatus`, ports `NodeRepository` and `NodeGateway`. Fakes behind the `fakes` feature.
+//! Nodes: compute nodes that host server instances and run the panel's agent.
+
+pub mod gateway;
+pub mod node;
+pub mod repository;
+pub mod status;
+
+#[cfg(feature = "fakes")]
+pub mod fakes;
+
+pub use gateway::NodeGateway;
+pub use node::Node;
+pub use repository::NodeRepository;
+pub use status::NodeStatus;

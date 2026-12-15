@@ -1095,9 +1095,14 @@ dependencies = [
 name = "db-migration"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "apalis-postgres",
  "db-entities",
+ "leaf-telemetry",
  "sea-orm",
  "sea-orm-migration",
+ "tokio",
+ "tracing",
  "workspace-hack",
 ]
 
@@ -1195,11 +1200,14 @@ name = "domain-nodes"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "domain-nodes",
  "futures",
  "jiff",
  "leaf-kernel",
  "serde",
+ "serde_json",
  "thiserror",
+ "tokio",
  "uuid",
  "workspace-hack",
 ]
@@ -1209,11 +1217,14 @@ name = "domain-servers"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "domain-servers",
  "futures",
  "jiff",
  "leaf-kernel",
  "serde",
+ "serde_json",
  "thiserror",
+ "tokio",
  "uuid",
  "workspace-hack",
 ]
@@ -1223,11 +1234,13 @@ name = "domain-users"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "domain-users",
  "futures",
  "jiff",
  "leaf-kernel",
  "serde",
  "thiserror",
+ "tokio",
  "uuid",
  "workspace-hack",
 ]
@@ -2223,6 +2236,7 @@ name = "leaf-kernel"
 version = "0.1.0"
 dependencies = [
  "jiff",
+ "leaf-kernel",
  "serde",
  "thiserror",
  "uuid",
@@ -2712,14 +2726,17 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "db-entities",
+ "db-migration",
  "domain-nodes",
  "domain-servers",
  "domain-users",
  "jiff",
  "leaf-kernel",
  "sea-orm",
- "serde",
+ "sea-orm-migration",
+ "serde_json",
  "thiserror",
+ "tokio",
  "uuid",
  "workspace-hack",
 ]
@@ -5174,6 +5191,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 name = "workspace-hack"
 version = "0.1.0"
 dependencies = [
+ "apalis-core",
  "axum",
  "axum-core",
  "base64 0.22.1",
@@ -5226,14 +5244,12 @@ dependencies = [
  "sync_wrapper",
  "thiserror",
  "time",
- "time-macros",
  "tokio",
  "tokio-stream",
  "tokio-util",
  "tower",
  "tracing",
  "tracing-core",
- "tracing-subscriber",
  "typenum",
  "uuid",
 ]

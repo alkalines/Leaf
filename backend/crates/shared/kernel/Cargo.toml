@@ -5,12 +5,22 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# Test doubles other crates consume in their own `[dev-dependencies]`.
+fakes = []
+
 [dependencies]
 serde.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 jiff.workspace = true
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
+
+# The crate's own tests exercise the fakes, and `just test` runs without
+# `--features`. A dev-dependency on itself turns `fakes` on for the test target
+# only, so the production build stays free of the doubles.
+[dev-dependencies]
+leaf-kernel = { path = ".", features = ["fakes"] }
 
 [lints]
 workspace = true
