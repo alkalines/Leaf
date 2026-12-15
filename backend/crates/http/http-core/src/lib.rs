@@ -345,6 +345,19 @@ pub fn services(State(state): State<AppState>) -> AppState {
     state
 }
 
+/// A page of `T`, as `utoipa` needs it named for a response body.
+///
+/// The generic [`Page`] is what the handlers build; this is the schema a
+/// resource crate names in `#[utoipa::path]`, which is why the item type is a
+/// parameter rather than a field.
+#[derive(Debug, Clone, serde::Serialize, ToSchema)]
+pub struct PageOf<T> {
+    /// The items on this page.
+    pub data: Vec<T>,
+    /// Where this page sits in the whole.
+    pub meta: PageMeta,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -115,7 +115,7 @@ pub struct StatsMessage {
     get,
     path = "/api/v1/servers",
     operation_id = "listServers",
-    responses((status = 200, description = "a page of servers"), (status = 401, description = "no session"), (status = 401, description = "refused"))
+    responses((status = 200, body = http_core::PageOf<ServerView>), (status = 401, description = "no session"), (status = 401, description = "refused"))
 )]
 pub async fn list(
     user: CurrentUser,
@@ -162,6 +162,7 @@ pub struct ListQuery {
     post,
     path = "/api/v1/servers",
     operation_id = "createServer",
+    request_body = CreateServer,
     responses((status = 202, body = ServerView), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn create(
@@ -208,6 +209,9 @@ pub async fn create(
     get,
     path = "/api/v1/servers/{id}",
     operation_id = "getServer",
+    params(
+        ("id" = String, description = "The resource id")
+    ),
     responses((status = 200, body = ServerView), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn get(
@@ -234,6 +238,10 @@ pub async fn get(
     patch,
     path = "/api/v1/servers/{id}",
     operation_id = "updateServer",
+    request_body = UpdateServer,
+    params(
+        ("id" = String, description = "The resource id")
+    ),
     responses((status = 200, body = ServerView), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn update(
@@ -272,6 +280,9 @@ pub async fn update(
     delete,
     path = "/api/v1/servers/{id}",
     operation_id = "removeServer",
+    params(
+        ("id" = String, description = "The resource id")
+    ),
     responses((status = 202, body = ServerView), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn remove(
@@ -305,6 +316,10 @@ pub async fn remove(
     post,
     path = "/api/v1/servers/{id}/power-actions",
     operation_id = "requestPower",
+    request_body = PowerRequest,
+    params(
+        ("id" = String, description = "The resource id")
+    ),
     responses((status = 202, body = PowerActionView), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn power(
@@ -332,7 +347,10 @@ pub async fn power(
     get,
     path = "/api/v1/servers/{id}/power-actions",
     operation_id = "listPowerActions",
-    responses((status = 200, description = "the history"), (status = 401, description = "no session"), (status = 404, description = "refused"))
+    params(
+        ("id" = String, description = "The resource id")
+    ),
+    responses((status = 200, body = Vec<PowerActionView>), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn power_history(
     user: CurrentUser,

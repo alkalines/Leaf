@@ -1,5 +1,35 @@
-import { createRootRoute, Outlet } from "@tanstack/react-router"
+import type { QueryClient } from "@tanstack/react-query"
+import {
+  createRootRouteWithContext,
+  Link,
+  Outlet,
+} from "@tanstack/react-router"
+import { Toaster } from "@/components/ui/sonner"
 
-export const Route = createRootRoute({
-  component: Outlet,
+/// What every route receives: the query client, so the guard reads the session
+/// before the layout renders and the screens share one cache.
+export type RouterContext = {
+  queryClient: QueryClient
+}
+
+export const Route = createRootRouteWithContext<RouterContext>()({
+  component: () => (
+    <>
+      <Outlet />
+      <Toaster />
+    </>
+  ),
+  notFoundComponent: NotFound,
 })
+
+function NotFound() {
+  return (
+    <main className="flex h-screen flex-col items-center justify-center gap-3">
+      <h1 className="text-2xl font-semibold">Not found</h1>
+      <p className="text-sm text-muted-foreground">That page does not exist.</p>
+      <Link to="/" className="text-sm underline underline-offset-4">
+        Back to the dashboard
+      </Link>
+    </main>
+  )
+}

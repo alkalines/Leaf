@@ -1,0 +1,62 @@
+import { expect, test } from "@playwright/test"
+
+/// The full flow through the interface: sign in as the administrator the API
+/// suite left behind, register a node, watch the worker's heartbeat turn it
+/// online, then sign up as a plain user, create a server, and follow it to
+/// running.
+///
+/// The stack is the one `just e2e` brings up: a clean database, the mock agent,
+/// the API and the worker, with the Vite dev server proxying `/api` to it. The
+/// API suite runs first against the same database and leaves the first account
+/// behind, which is the administrator this suite signs in as; the runner waits
+/// for that suite before starting this one.
+const admin = {
+  email: "owner@example.com",
+  password: "correct horse battery staple",
+}
+
+test("an administrator brings a node online and a user runs a server on it", async ({
+  page,
+}) => {
+  const suffix = Date.now()
+  const ownerEmail = `owner-${suffix}@example.com`
+  const password = "correct horse battery staple"
+
+  await page.goto("/login")
+  await page.getByLabel("Email").fill(admin.email)
+  await page.getByLabel("Password").fill(admin.password)
+  await page.getByRole("button", { name: "Sign in" }).click()
+  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible()
+
+  // A node, which the worker's heartbeat turns online. The name is the
+  // certificate the mock agent serves, so it is the one the recipe issued.
+  await page.getByRole("link", { name: "Nodes" }).click()
+  await page.locator("#node-name").fill("agent")
+  await page.locator("#node-hostname").fill("127.0.0.1")
+  await page.locator("#node-port").fill("7171")
+  await page.locator("#node-location").fill("e2e")
+  await page.getByRole("button", { name: "Register node" }).click()
+
+  // The status comes from the API, so this waits on the worker, not the page.
+  await expect(page.getByRole("cell", { name: "online" })).toBeVisible({
+    timeout: 60_000,
+  })
+
+  await page.getByRole("button", { name: "Sign out" }).click()
+
+  // The account that owns the server, registered through the screen.
+  await page.goto("/register")
+  await page.getByLabel("Email").fill(ownerEmail)
+  await page.getByLabel("Password").fill(password)
+  await page.getByRole("button", { name: "Create account" }).click()
+  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible()
+
+  await page.getByRole("link", { name: "Servers" }).click()
+  await page.getByRole("button", { name: "New server" }).click()
+  await page.locator("#name").fill("browser-server")
+  await page.getByRole("button", { name: "Create" }).click()
+
+  await expect(page.getByRole("cell", { name: "running" })).toBeVisible({
+    timeout: 60_000,
+  })
+})

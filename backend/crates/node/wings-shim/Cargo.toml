@@ -13,6 +13,8 @@ tokio.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
+serde_json.workspace = true
+tower = { workspace = true, features = ["util"] }
 
 [lints]
 workspace = true

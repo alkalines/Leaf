@@ -2397,16 +2397,22 @@ dependencies = [
  "agent-core",
  "agent-grpc",
  "anyhow",
+ "async-trait",
+ "axum",
  "leaf-config",
  "leaf-proto",
  "leaf-telemetry",
  "pki",
+ "provider-incus",
+ "provider-wings",
+ "reqwest",
  "rustls",
  "tokio",
  "tonic",
  "tonic-health",
  "tonic-reflection",
  "tracing",
+ "wings-shim",
  "workspace-hack",
 ]
 
@@ -3267,10 +3273,13 @@ dependencies = [
  "futures",
  "incus-client",
  "leaf-kernel",
+ "reqwest",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite 0.30.0",
+ "uuid",
  "workspace-hack",
 ]
 
@@ -3284,9 +3293,11 @@ dependencies = [
  "leaf-kernel",
  "reqwest",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite 0.30.0",
+ "uuid",
  "workspace-hack",
 ]
 
@@ -5663,8 +5674,10 @@ dependencies = [
  "axum",
  "leaf-kernel",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "tower",
  "workspace-hack",
 ]
 

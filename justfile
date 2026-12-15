@@ -54,9 +54,10 @@ pki-init:
 agent-issue-cert:
     {{cargo-run}} run -p leaf-agent -- --issue-node-cert
 
-# Run the node agent with real providers.
+# Run the node agent with real providers: Incus over its socket, and Wings with
+# the shim answering its remote calls. It runs on the node, where both exist.
 agent-real:
-    echo "pending: phase 10"
+    AGENT_PROVIDER=real {{cargo-run-db}} run -p leaf-agent
 
 # Prepare the WSL2 node environment (Incus and the Wings runtime).
 setup-node:
@@ -111,9 +112,13 @@ test-db: dev-db
     {{cargo-run-db}} nextest run -p persistence -p jobs --features db-tests --no-tests=pass
 
 # Run end-to-end tests: a clean database, migrations, certificates, the mock
-# agent, the API, the worker, the API suite, and a teardown that runs even on
-# failure. The browser part joins here in the web-interface change.
+# agent, the API, the worker, the API suite, and the browser suite, with a
+# teardown that runs even on failure. The API suite runs inside the toolchain
+# container; the browser suite runs on the host, against the same stack.
 e2e: dev-db
+    # The recipes below are bash: the Windows shell just picks by default does
+    # not understand `pipefail`, and the e2e scripts rely on it.
+    set shell := "bash"
     # A clean database, so a run never inherits state from the last one.
     docker compose exec -T postgres psql -U leaf -d postgres \
         -v ON_ERROR_STOP=1 \
@@ -124,8 +129,7 @@ e2e: dev-db
     rm -rf data/pki backend/data/pki
     MSYS_NO_PATHCONV=1 {{run-db-pki}} cargo run -q -p leaf-api -- pki init
     MSYS_NO_PATHCONV=1 {{run-db-pki}} cargo run -q -p leaf-api -- pki issue-node agent
-    # The stack and the suite share one container, so they share one network.
-    MSYS_NO_PATHCONV=1 {{run-db}} bash /workspace/scripts/e2e-api.sh
+    bash scripts/e2e-web.sh
 
 # Everything CI runs.
 verify: fmt-check lint test test-db e2e

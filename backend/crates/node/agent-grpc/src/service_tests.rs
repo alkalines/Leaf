@@ -327,7 +327,8 @@ async fn console_echoes_what_the_panel_sends() {
         .expect("the mock echoes")
         .expect("no error");
 
-    assert_eq!(echoed.data, b"hello\n");
+    // The mock echoes terminal-ready: the same text with a CRLF line ending.
+    assert_eq!(echoed.data, b"hello\r\n");
 }
 
 #[tokio::test]
