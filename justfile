@@ -31,9 +31,17 @@ agent:
 agent-real:
     echo "pendente: fase 10"
 
-# Run the forked Wings.
+# Prepare the WSL2 node environment (toolchain, Docker, Postgres, Incus, Wings).
+setup-node:
+    wsl -d Ubuntu -- bash scripts/setup-wsl.sh
+
+# Start the Incus daemon and print what it has.
+incus-status:
+    wsl -d Ubuntu -- bash -lc 'sudo systemctl start incus.socket incus; sudo incus storage list --format csv; sudo incus network list --format csv'
+
+# Run the forked Wings against the shim.
 wings:
-    echo "pendente: fase 10"
+    wsl -d Ubuntu -- bash -lc 'sudo ~/src/wings/build/wings --config /etc/pelican/config.yml --debug'
 
 # Run the frontend dev server.
 web:
