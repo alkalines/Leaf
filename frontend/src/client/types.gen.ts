@@ -131,6 +131,208 @@ export type NodeView = {
 };
 
 /**
+ * Where a page sits in the whole.
+ */
+export type PageMeta = {
+  /**
+   * The 1-based page number.
+   */
+  page: number;
+  /**
+   * Items per page.
+   */
+  per_page: number;
+  /**
+   * Items across every page.
+   */
+  total: number;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfAllocationView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The allocation id.
+     */
+    id: string;
+    /**
+     * The address the port is bound to.
+     */
+    ip: string;
+    /**
+     * The node that owns the port.
+     */
+    node_id: string;
+    /**
+     * The port number.
+     */
+    port: number;
+    /**
+     * The server holding it, or `null` while it is free.
+     */
+    server_id?: string | null;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfNodeView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * Host or IP the agent listens on.
+     */
+    hostname: string;
+    /**
+     * The node id.
+     */
+    id: string;
+    /**
+     * When the node last reported, RFC 3339, or `null`.
+     */
+    last_seen?: string | null;
+    /**
+     * Operator-facing location label.
+     */
+    location: string;
+    /**
+     * Operator-facing name.
+     */
+    name: string;
+    /**
+     * The agent's gRPC port.
+     */
+    port: number;
+    /**
+     * The derived connection status.
+     */
+    status: string;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfServerView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * Virtual CPU cores.
+     */
+    cores: number;
+    /**
+     * Disk, in gigabytes.
+     */
+    disk_gb: number;
+    /**
+     * Why it failed, when it did.
+     */
+    error_reason?: string | null;
+    /**
+     * The server id.
+     */
+    id: string;
+    /**
+     * The image it was created from.
+     */
+    image: string;
+    /**
+     * `vm`, `container` or `game`.
+     */
+    kind: string;
+    /**
+     * Memory, in megabytes.
+     */
+    memory_mb: number;
+    /**
+     * The operator-facing name.
+     */
+    name: string;
+    /**
+     * The node hosting it.
+     */
+    node_id: string;
+    /**
+     * The owning account.
+     */
+    owner_id: string;
+    /**
+     * The provisioning status.
+     */
+    status: string;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfUserView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The address the account logs in with.
+     */
+    email: string;
+    /**
+     * The account id.
+     */
+    id: string;
+    /**
+     * Whether the account administers the installation.
+     */
+    is_admin: boolean;
+    /**
+     * Whether 2FA is active.
+     */
+    two_factor_active: boolean;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
  * The current password and its replacement.
  */
 export type PasswordChange = {
@@ -142,6 +344,25 @@ export type PasswordChange = {
    * The password to store.
    */
   new_password: string;
+};
+
+/**
+ * What a caller needs to choose where a server goes: no addresses, no
+ * certificates, only the choices.
+ */
+export type PlacementView = {
+  /**
+   * The node id.
+   */
+  id: string;
+  /**
+   * Operator-facing name.
+   */
+  name: string;
+  /**
+   * `online`, `offline` or `maintenance`.
+   */
+  status: string;
 };
 
 /**
@@ -417,7 +638,12 @@ export type UserView = {
 
 export type RemoveAllocationData = {
   body?: never;
-  path?: never;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
   query?: never;
   url: "/api/v1/allocations/{id}";
 };
@@ -445,7 +671,12 @@ export type RemoveAllocationResponse =
 
 export type GetAllocationData = {
   body?: never;
-  path?: never;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
   query?: never;
   url: "/api/v1/allocations/{id}";
 };
@@ -487,14 +718,13 @@ export type ListNodesErrors = {
 };
 
 export type ListNodesResponses = {
-  /**
-   * a page of nodes
-   */
-  200: unknown;
+  200: PageOfNodeView;
 };
 
+export type ListNodesResponse = ListNodesResponses[keyof ListNodesResponses];
+
 export type RegisterNodeData = {
-  body?: never;
+  body: RegisterNode;
   path?: never;
   query?: never;
   url: "/api/v1/nodes";
@@ -518,9 +748,35 @@ export type RegisterNodeResponses = {
 export type RegisterNodeResponse =
   RegisterNodeResponses[keyof RegisterNodeResponses];
 
-export type RemoveNodeData = {
+export type ListPlacementData = {
   body?: never;
   path?: never;
+  query?: never;
+  url: "/api/v1/nodes/placement";
+};
+
+export type ListPlacementErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+};
+
+export type ListPlacementResponses = {
+  200: Array<PlacementView>;
+};
+
+export type ListPlacementResponse =
+  ListPlacementResponses[keyof ListPlacementResponses];
+
+export type RemoveNodeData = {
+  body?: never;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
   query?: never;
   url: "/api/v1/nodes/{id}";
 };
@@ -547,7 +803,12 @@ export type RemoveNodeResponse = RemoveNodeResponses[keyof RemoveNodeResponses];
 
 export type GetNodeData = {
   body?: never;
-  path?: never;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
   query?: never;
   url: "/api/v1/nodes/{id}";
 };
@@ -570,8 +831,13 @@ export type GetNodeResponses = {
 export type GetNodeResponse = GetNodeResponses[keyof GetNodeResponses];
 
 export type UpdateNodeData = {
-  body?: never;
-  path?: never;
+  body: UpdateNode;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
   query?: never;
   url: "/api/v1/nodes/{id}";
 };
@@ -595,7 +861,12 @@ export type UpdateNodeResponse = UpdateNodeResponses[keyof UpdateNodeResponses];
 
 export type ListAllocationsData = {
   body?: never;
-  path?: never;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
   query?: never;
   url: "/api/v1/nodes/{id}/allocations";
 };
@@ -612,15 +883,20 @@ export type ListAllocationsErrors = {
 };
 
 export type ListAllocationsResponses = {
-  /**
-   * a page of allocations
-   */
-  200: unknown;
+  200: PageOfAllocationView;
 };
 
+export type ListAllocationsResponse =
+  ListAllocationsResponses[keyof ListAllocationsResponses];
+
 export type CreateAllocationData = {
-  body?: never;
-  path?: never;
+  body: CreateAllocation;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
   query?: never;
   url: "/api/v1/nodes/{id}/allocations";
 };
@@ -658,14 +934,14 @@ export type ListServersErrors = {
 };
 
 export type ListServersResponses = {
-  /**
-   * a page of servers
-   */
-  200: unknown;
+  200: PageOfServerView;
 };
 
+export type ListServersResponse =
+  ListServersResponses[keyof ListServersResponses];
+
 export type CreateServerData = {
-  body?: never;
+  body: CreateServer;
   path?: never;
   query?: never;
   url: "/api/v1/servers";
@@ -691,7 +967,12 @@ export type CreateServerResponse =
 
 export type RemoveServerData = {
   body?: never;
-  path?: never;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
   query?: never;
   url: "/api/v1/servers/{id}";
 };
@@ -716,7 +997,12 @@ export type RemoveServerResponse =
 
 export type GetServerData = {
   body?: never;
-  path?: never;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
   query?: never;
   url: "/api/v1/servers/{id}";
 };
@@ -739,8 +1025,13 @@ export type GetServerResponses = {
 export type GetServerResponse = GetServerResponses[keyof GetServerResponses];
 
 export type UpdateServerData = {
-  body?: never;
-  path?: never;
+  body: UpdateServer;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
   query?: never;
   url: "/api/v1/servers/{id}";
 };
@@ -765,7 +1056,12 @@ export type UpdateServerResponse =
 
 export type ListPowerActionsData = {
   body?: never;
-  path?: never;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
   query?: never;
   url: "/api/v1/servers/{id}/power-actions";
 };
@@ -782,15 +1078,20 @@ export type ListPowerActionsErrors = {
 };
 
 export type ListPowerActionsResponses = {
-  /**
-   * the history
-   */
-  200: unknown;
+  200: Array<PowerActionView>;
 };
 
+export type ListPowerActionsResponse =
+  ListPowerActionsResponses[keyof ListPowerActionsResponses];
+
 export type RequestPowerData = {
-  body?: never;
-  path?: never;
+  body: PowerRequest;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
   query?: never;
   url: "/api/v1/servers/{id}/power-actions";
 };
@@ -893,14 +1194,13 @@ export type ListUsersErrors = {
 };
 
 export type ListUsersResponses = {
-  /**
-   * a page of accounts
-   */
-  200: unknown;
+  200: PageOfUserView;
 };
 
+export type ListUsersResponse = ListUsersResponses[keyof ListUsersResponses];
+
 export type RegisterUserData = {
-  body?: never;
+  body: RegisterRequest;
   path?: never;
   query?: never;
   url: "/api/v1/users";
@@ -945,7 +1245,7 @@ export type GetMeResponses = {
 export type GetMeResponse = GetMeResponses[keyof GetMeResponses];
 
 export type UpdateMeData = {
-  body?: never;
+  body: UpdateSelf;
   path?: never;
   query?: never;
   url: "/api/v1/users/me";
@@ -969,7 +1269,7 @@ export type UpdateMeResponses = {
 export type UpdateMeResponse = UpdateMeResponses[keyof UpdateMeResponses];
 
 export type ChangePasswordData = {
-  body?: never;
+  body: PasswordChange;
   path?: never;
   query?: never;
   url: "/api/v1/users/me/password";
@@ -997,7 +1297,7 @@ export type ChangePasswordResponse =
   ChangePasswordResponses[keyof ChangePasswordResponses];
 
 export type DisableTwoFactorData = {
-  body?: never;
+  body: TotpCode;
   path?: never;
   query?: never;
   url: "/api/v1/users/me/two-factor";
@@ -1043,14 +1343,14 @@ export type BeginTwoFactorErrors = {
 };
 
 export type BeginTwoFactorResponses = {
-  /**
-   * activation started
-   */
-  200: unknown;
+  200: TotpActivationView;
 };
 
+export type BeginTwoFactorResponse =
+  BeginTwoFactorResponses[keyof BeginTwoFactorResponses];
+
 export type ConfirmTwoFactorData = {
-  body?: never;
+  body: TotpCode;
   path?: never;
   query?: never;
   url: "/api/v1/users/me/two-factor/verifications";
@@ -1079,7 +1379,12 @@ export type ConfirmTwoFactorResponse =
 
 export type RemoveUserData = {
   body?: never;
-  path?: never;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
   query?: never;
   url: "/api/v1/users/{id}";
 };
@@ -1106,7 +1411,12 @@ export type RemoveUserResponse = RemoveUserResponses[keyof RemoveUserResponses];
 
 export type GetUserData = {
   body?: never;
-  path?: never;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
   query?: never;
   url: "/api/v1/users/{id}";
 };
@@ -1129,8 +1439,13 @@ export type GetUserResponses = {
 export type GetUserResponse = GetUserResponses[keyof GetUserResponses];
 
 export type UpdateUserData = {
-  body?: never;
-  path?: never;
+  body: UpdateUser;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
   query?: never;
   url: "/api/v1/users/{id}";
 };

@@ -40,6 +40,26 @@ pub trait InstanceProvider: Send + Sync {
 - Wings fetches the server configuration and reports states by calling the panel (`remote` package in the Go code). What answers in the panel's place is `wings-shim`, using the data the agent received over gRPC. The fork points the "remote" at the shim.
 - The endpoints the `remote` package calls, with the expected fields, are documented in `crates/node/wings-shim/ENDPOINTS.md`. That file is the shim's source of truth; update it together with the code.
 
+`AGENT_PROVIDER=real` (`just agent-real`) registers both real providers and
+starts the shim in the same process. Its settings come from `AgentConfig`:
+`wings_url` is where the fork listens, `shim_bind` where the shim answers (which
+`remote:` in `/etc/pelican/config.yml` must point at), and `wings_token_id` /
+`wings_token` are the pair Wings sends.
+
+Incus instances carry the `leaf-` prefix, so a node's own instances are never
+mistaken for the panel's. A create without an id in the spec's extras mints one
+and the panel adopts what the provider reports.
+
+### The integration run
+
+`just agent-real` starts the shim inside the agent; for a run without the panel,
+`cargo test -p wings-shim --test serve -- --ignored --nocapture` on the node
+serves the same contract with one game server. With either listening on
+`127.0.0.1:8081`, `just wings` boots the fork, which fetches that server, resets
+its state and loads its configuration. The log lines to look for are
+`fetching list of servers from API`, `processing servers returned by the API
+total_configs=1` and `finished loading configuration server=<uuid>`.
+
 ## Incus + Docker on the same host
 
 Wings uses Docker, and Docker changes the firewall's FORWARD policy, which can cut the network of Incus instances. The configuration that fixes this lives in the README, with a manual connectivity test.

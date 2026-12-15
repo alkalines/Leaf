@@ -89,7 +89,7 @@ pub struct TotpActivationView {
     get,
     path = "/api/v1/users",
     operation_id = "listUsers",
-    responses((status = 200, description = "a page of accounts"), (status = 401, description = "no session"), (status = 403, description = "refused"))
+    responses((status = 200, body = http_core::PageOf<UserView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list(
     AdminOnly(_): AdminOnly,
@@ -118,6 +118,7 @@ pub async fn list(
     post,
     path = "/api/v1/users",
     operation_id = "registerUser",
+    request_body = RegisterRequest,
     responses((status = 201, body = UserView), (status = 401, description = "no session"), (status = 409, description = "refused"))
 )]
 pub async fn register(
@@ -165,6 +166,9 @@ pub async fn register(
     get,
     path = "/api/v1/users/{id}",
     operation_id = "getUser",
+    params(
+        ("id" = String, description = "The resource id")
+    ),
     responses((status = 200, body = UserView), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn get(
@@ -190,6 +194,10 @@ pub async fn get(
     patch,
     path = "/api/v1/users/{id}",
     operation_id = "updateUser",
+    request_body = UpdateUser,
+    params(
+        ("id" = String, description = "The resource id")
+    ),
     responses((status = 200, body = UserView), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn update(
@@ -234,6 +242,9 @@ pub async fn update(
     delete,
     path = "/api/v1/users/{id}",
     operation_id = "removeUser",
+    params(
+        ("id" = String, description = "The resource id")
+    ),
     responses((status = 204, description = "removed"), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn remove(
@@ -282,6 +293,7 @@ pub async fn me(
     patch,
     path = "/api/v1/users/me",
     operation_id = "updateMe",
+    request_body = UpdateSelf,
     responses((status = 200, body = UserView), (status = 401, description = "no session"), (status = 422, description = "refused"))
 )]
 pub async fn update_me(
@@ -315,6 +327,7 @@ pub async fn update_me(
     put,
     path = "/api/v1/users/me/password",
     operation_id = "changePassword",
+    request_body = PasswordChange,
     responses((status = 204, description = "changed"), (status = 401, description = "no session"), (status = 422, description = "refused"))
 )]
 pub async fn change_password(
@@ -340,7 +353,7 @@ pub async fn change_password(
     post,
     path = "/api/v1/users/me/two-factor",
     operation_id = "beginTwoFactor",
-    responses((status = 200, description = "activation started"), (status = 401, description = "no session"), (status = 409, description = "refused"))
+    responses((status = 200, body = TotpActivationView), (status = 401, description = "no session"), (status = 409, description = "refused"))
 )]
 pub async fn begin_two_factor(
     user: CurrentUser,
@@ -368,6 +381,7 @@ pub async fn begin_two_factor(
     post,
     path = "/api/v1/users/me/two-factor/verifications",
     operation_id = "confirmTwoFactor",
+    request_body = TotpCode,
     responses((status = 204, description = "confirmed"), (status = 401, description = "no session"), (status = 422, description = "refused"))
 )]
 pub async fn confirm_two_factor(
@@ -394,6 +408,7 @@ pub async fn confirm_two_factor(
     delete,
     path = "/api/v1/users/me/two-factor",
     operation_id = "disableTwoFactor",
+    request_body = TotpCode,
     responses((status = 204, description = "disabled"), (status = 401, description = "no session"), (status = 422, description = "refused"))
 )]
 pub async fn disable_two_factor(

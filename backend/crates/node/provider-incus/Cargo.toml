@@ -13,7 +13,9 @@ tokio-tungstenite.workspace = true
 async-trait.workspace = true
 futures.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
+uuid.workspace = true
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 # incus-client talks to the Incus daemon over a unix socket and does not build
@@ -21,6 +23,7 @@ workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 # concern; the mock provider covers development on other hosts.
 [target.'cfg(unix)'.dependencies]
 incus-client.workspace = true
+reqwest.workspace = true
 
 [lints]
 workspace = true

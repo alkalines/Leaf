@@ -65,7 +65,10 @@ AGENT_NODE_ID="$node_name" \
 pids+=($!)
 
 log "starting the API"
-API_BIND="127.0.0.1:8080" \
+# The API suite reaches the API on loopback inside this container. The browser
+# suite runs on the host, so when the recipe publishes the port the API also has
+# to accept connections arriving through it.
+API_BIND="${E2E_API_BIND:-127.0.0.1:8080}" \
     API_DATABASE_URL="$database_url" \
     API_PKI_DIR="$pki_dir" \
     API_STATS_INTERVAL_MS=200 \
@@ -108,6 +111,21 @@ wait_for_port() {
 wait_for_port
 
 log "running the API suite"
-cargo nextest run -p e2e --features e2e 
+cargo nextest run -p e2e --features e2e
+
+# The browser suite signs in as the account this suite just registered, so it
+# cannot start before this line.
+touch /workspace/.e2e-api-done
+
+# The browser suite runs on the host, where the browser and the Vite dev server
+# live. This script keeps the stack up until that suite says it is done, which is
+# how both suites share one stack instead of each building its own.
+if [ -n "${E2E_HOLD_FILE:-}" ]; then
+    log "holding the stack until $E2E_HOLD_FILE appears"
+    while [ ! -f "$E2E_HOLD_FILE" ]; do
+        sleep 1
+    done
+    log "the browser suite finished"
+fi
 
 log "green"

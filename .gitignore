@@ -5,4 +5,10 @@ dist/
 data/
 playwright-report/
 test-results/
+# The signal file the browser suite drops so the container stack stops waiting.
+.e2e-hold
+.e2e-api-done
 *.log
+# The screenshots a capture run writes; the script that takes them is tracked.
+frontend/screenshots/
+.idea/

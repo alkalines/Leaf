@@ -98,6 +98,37 @@ async fn mock_provider_rejects_stopping_a_stopped_instance() {
 }
 
 #[tokio::test]
+async fn mock_console_echoes_a_terminal_ready_newline() {
+    use futures::StreamExt;
+
+    let provider = MockProvider::every_kind();
+    let id = provider
+        .create(
+            spec(InstanceKind::Container),
+            Box::new(RecordingSink::default()),
+        )
+        .await
+        .expect("the mock serves containers");
+
+    let mut session = provider.console(&id).await.expect("a console session");
+    session
+        .input
+        .send(crate::ConsoleInput::Data(b"help\r".to_vec()))
+        .await
+        .expect("the session is open");
+
+    let output = session
+        .output
+        .next()
+        .await
+        .expect("the mock echoes what was sent");
+
+    // A browser terminal needs CRLF: a bare CR returns the cursor to column
+    // zero, so the next line overwrites the one before it.
+    assert_eq!(output, b"help\r\n");
+}
+
+#[tokio::test]
 async fn the_registry_dispatches_between_two_providers() {
     let mut registry = ProviderRegistry::new();
     registry
