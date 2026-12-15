@@ -104,7 +104,7 @@ test:
 
 # Run the database-backed test suite against the dev Postgres.
 test-db: dev-db
-    {{cargo-run-db}} nextest run -p persistence --features db-tests --no-tests=pass
+    {{cargo-run-db}} nextest run -p persistence -p jobs --features db-tests --no-tests=pass
 
 # Run end-to-end tests.
 e2e:

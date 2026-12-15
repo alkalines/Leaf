@@ -1,0 +1,176 @@
+//! The `NodeGateway` contract, run against a pool talking to a spawned mock agent
+//! over mTLS, plus the reconnection behaviour the spec requires.
+
+use std::sync::Arc;
+
+use agent_client::{AgentPool, NodeAddress, PkiMaterial};
+use domain_nodes::gateway::{NodeGateway, run_contract};
+use leaf_kernel::id::NodeId;
+use pki::CertificateAuthority;
+use tempfile::TempDir;
+
+/// Everything the test needs from a running agent.
+struct Agent {
+    port: u16,
+    pki: TempDir,
+    handle: tokio::task::JoinHandle<()>,
+}
+
+impl Agent {
+    fn address(&self) -> NodeAddress {
+        NodeAddress {
+            host: "127.0.0.1".to_owned(),
+            port: self.port,
+            server_name: "node-1".to_owned(),
+        }
+    }
+}
+
+/// Issue the certificates, start the agent on a free port, and wait for it.
+async fn start_agent() -> Agent {
+    let pki = TempDir::new().expect("a temporary PKI directory");
+    let ca = CertificateAuthority::init(pki.path()).expect("a new CA");
+    ca.issue_node_cert("node-1").expect("a node certificate");
+    ca.issue_panel_client_cert("panel")
+        .expect("a client certificate");
+
+    let port = free_port().await;
+    let handle = spawn_agent(pki.path().to_path_buf(), port);
+
+    Agent { port, pki, handle }
+}
+
+/// Bind a port, close it, and hand the number out; the agent takes it next.
+async fn free_port() -> u16 {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a free port");
+
+    listener.local_addr().expect("an address").port()
+}
+
+/// Run the agent binary against `pki` on `port`.
+fn spawn_agent(pki: std::path::PathBuf, port: u16) -> tokio::task::JoinHandle<()> {
+    let bind = format!("127.0.0.1:{port}");
+
+    tokio::spawn(async move {
+        let output = tokio::process::Command::new(agent_binary())
+            .env("AGENT_BIND", &bind)
+            .env("AGENT_PKI_DIR", pki)
+            .env("AGENT_NODE_ID", "node-1")
+            .env("AGENT_PROVIDER", "mock")
+            .output()
+            .await;
+
+        if let Ok(output) = output
+            && !output.status.success()
+        {
+            eprintln!(
+                "agent exited: {}\n{}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    })
+}
+
+/// Where cargo put the agent binary.
+///
+/// This runner places test binaries under `target/debug/build/<crate>/<hash>/out`,
+/// so the agent is not a sibling; it sits at the first ancestor that holds it.
+fn agent_binary() -> std::path::PathBuf {
+    if let Ok(explicit) = std::env::var("LEAF_AGENT_BIN") {
+        return std::path::PathBuf::from(explicit);
+    }
+
+    let exe = std::env::current_exe().expect("the test binary path");
+    for ancestor in exe.ancestors().skip(1) {
+        let candidate = ancestor.join("leaf-agent");
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+
+    panic!(
+        "leaf-agent is not next to any ancestor of {}",
+        exe.display()
+    );
+}
+
+/// Wait until the agent answers a TCP connection, or give up.
+async fn wait_for(port: u16) {
+    for _ in 0..100 {
+        if tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .is_ok()
+        {
+            return;
+        }
+
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+
+    panic!("the agent never listened on {port}");
+}
+
+fn material(agent: &Agent) -> PkiMaterial {
+    PkiMaterial::load(agent.pki.path()).expect("the panel material")
+}
+
+#[tokio::test]
+async fn the_pool_honours_the_node_gateway_contract() {
+    let agent = start_agent().await;
+    wait_for(agent.port).await;
+
+    let address = agent.address();
+    let pki = material(&agent);
+
+    // The suite names the node each case should answer for; the pool is built
+    // per case, so each case dials its own connection. The cache under test is
+    // exercised by the reconnection test below.
+    run_contract(move |known| {
+        let address = address.clone();
+        let pki = pki.clone();
+
+        Arc::new(AgentPool::new(
+            pki,
+            Arc::new(move |node| (node == known).then(|| address.clone())),
+        ))
+    })
+    .await;
+
+    agent.handle.abort();
+}
+
+#[tokio::test]
+async fn a_call_after_the_agent_restarts_succeeds() {
+    let agent = start_agent().await;
+    wait_for(agent.port).await;
+
+    let node = NodeId::new();
+    let address = agent.address();
+    let gateway = AgentPool::new(
+        material(&agent),
+        Arc::new(move |id| (id == node).then(|| address.clone())),
+    );
+
+    gateway.info(node).await.expect("the first call connects");
+    assert_eq!(gateway.connected().await, 1);
+
+    // The agent goes away: the pooled channel is now dead.
+    agent.handle.abort();
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), agent.handle).await;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+    // And comes back on the same port.
+    let restarted = spawn_agent(agent.pki.path().to_path_buf(), agent.port);
+    wait_for(agent.port).await;
+
+    let info = gateway
+        .info(node)
+        .await
+        .expect("the pool reconnects and the call succeeds");
+    assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
+
+    restarted.abort();
+}
