@@ -7,4 +7,5 @@ playwright-report/
 test-results/
 # The signal file the browser suite drops so the container stack stops waiting.
 .e2e-hold
+.e2e-api-done
 *.log

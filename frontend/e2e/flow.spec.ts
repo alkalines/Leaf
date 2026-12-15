@@ -7,8 +7,9 @@ import { expect, test } from "@playwright/test"
 ///
 /// The stack is the one `just e2e` brings up: a clean database, the mock agent,
 /// the API and the worker, with the Vite dev server proxying `/api` to it. The
-/// API suite runs first against the same database, so the first account of the
-/// panel already exists and is the administrator.
+/// API suite runs first against the same database and leaves the first account
+/// behind, which is the administrator this suite signs in as; the runner waits
+/// for that suite before starting this one.
 const admin = {
   email: "owner@example.com",
   password: "correct horse battery staple",
