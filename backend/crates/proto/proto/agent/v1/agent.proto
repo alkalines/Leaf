@@ -1,0 +1,172 @@
+syntax = "proto3";
+
+package agent.v1;
+
+// The service a node agent exposes to the panel. Every panel -> node call goes
+// through it; mTLS is the transport's job, not a message field.
+service NodeAgent {
+  // Identity of the node: which instance kinds it hosts and the versions of the
+  // software it runs.
+  rpc GetNodeInfo(NodeInfoRequest) returns (NodeInfo);
+
+  // Node-level resource readings, repeated until the caller cancels.
+  rpc StreamNodeStats(NodeStatsRequest) returns (stream NodeStats);
+
+  // Instance-level resource readings, repeated until the caller cancels.
+  rpc StreamInstanceStats(InstanceStatsRequest) returns (stream InstanceStats);
+
+  // Provision an instance. The stream ends with success and the provider id, or
+  // with failure and the error text.
+  rpc CreateInstance(CreateInstanceRequest) returns (stream ProvisionProgress);
+
+  // Remove an instance from the node.
+  rpc DeleteInstance(DeleteInstanceRequest) returns (DeleteInstanceResponse);
+
+  // Start, stop or restart an instance.
+  rpc PowerInstance(PowerInstanceRequest) returns (PowerInstanceResponse);
+
+  // The current state of one instance.
+  rpc GetInstanceState(GetInstanceStateRequest) returns (InstanceStateResponse);
+
+  // Bidirectional console: input flows to the instance, output flows back.
+  rpc Console(stream ConsoleInput) returns (stream ConsoleOutput);
+}
+
+// What kind of instance a node can host.
+enum InstanceKind {
+  INSTANCE_KIND_UNSPECIFIED = 0;
+  INSTANCE_KIND_VM = 1;
+  INSTANCE_KIND_CONTAINER = 2;
+  INSTANCE_KIND_GAME = 3;
+}
+
+// The state of an instance on its node.
+enum InstanceState {
+  INSTANCE_STATE_UNSPECIFIED = 0;
+  INSTANCE_STATE_PROVISIONING = 1;
+  INSTANCE_STATE_RUNNING = 2;
+  INSTANCE_STATE_STOPPED = 3;
+  INSTANCE_STATE_ERROR = 4;
+  INSTANCE_STATE_DELETING = 5;
+}
+
+// A power operation on an instance.
+enum PowerAction {
+  POWER_ACTION_UNSPECIFIED = 0;
+  POWER_ACTION_START = 1;
+  POWER_ACTION_STOP = 2;
+  POWER_ACTION_RESTART = 3;
+}
+
+// The resources an instance is created with. Provider-specific settings ride in
+// `extras`, so the VM, container and game kinds share one message.
+message InstanceSpec {
+  InstanceKind kind = 1;
+  uint32 cores = 2;
+  uint64 memory_mb = 3;
+  uint64 disk_gb = 4;
+  string image = 5;
+  map<string, string> extras = 6;
+}
+
+message NodeInfoRequest {}
+
+message NodeInfo {
+  string node_id = 1;
+  repeated InstanceKind kinds = 2;
+  // Software the node runs, keyed by name (`incus`, `wings`, `agent`).
+  map<string, string> software_versions = 3;
+}
+
+message NodeStatsRequest {}
+
+message NodeStats {
+  double cpu_percent = 1;
+  uint64 memory_used_mb = 2;
+  uint64 memory_total_mb = 3;
+  uint64 disk_used_gb = 4;
+  uint64 disk_total_gb = 5;
+  int64 observed_at_unix_ms = 6;
+}
+
+message InstanceStatsRequest {
+  string provider_id = 1;
+}
+
+message InstanceStats {
+  string provider_id = 1;
+  double cpu_percent = 2;
+  uint64 memory_used_mb = 3;
+  uint64 memory_limit_mb = 4;
+  uint64 disk_used_gb = 5;
+  int64 observed_at_unix_ms = 6;
+}
+
+message CreateInstanceRequest {
+  string server_id = 1;
+  InstanceSpec spec = 2;
+}
+
+// One step of a provisioning run. Exactly one event is set per message; the
+// stream ends on success or failure.
+message ProvisionProgress {
+  message Step {
+    string message = 1;
+    // 0..=100, or absent while the provider cannot estimate.
+    optional uint32 percent = 2;
+  }
+
+  message Success {
+    string provider_id = 1;
+  }
+
+  message Failure {
+    string error = 1;
+  }
+
+  oneof event {
+    Step step = 1;
+    Success success = 2;
+    Failure failure = 3;
+  }
+}
+
+message DeleteInstanceRequest {
+  string provider_id = 1;
+}
+
+message DeleteInstanceResponse {}
+
+message PowerInstanceRequest {
+  string provider_id = 1;
+  PowerAction action = 2;
+}
+
+message PowerInstanceResponse {}
+
+message GetInstanceStateRequest {
+  string provider_id = 1;
+}
+
+message InstanceStateResponse {
+  string provider_id = 1;
+  InstanceState state = 2;
+  // Why the instance is in `INSTANCE_STATE_ERROR`, when it is.
+  string error_reason = 3;
+}
+
+message ConsoleSize {
+  uint32 columns = 1;
+  uint32 rows = 2;
+}
+
+message ConsoleInput {
+  oneof payload {
+    bytes data = 1;
+    ConsoleSize resize = 2;
+  }
+}
+
+message ConsoleOutput {
+  bytes data = 1;
+}

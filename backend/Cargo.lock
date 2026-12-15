@@ -2248,6 +2248,7 @@ name = "leaf-proto"
 version = "0.1.0"
 dependencies = [
  "prost",
+ "prost-types",
  "tonic",
  "tonic-health",
  "tonic-prost",
@@ -5196,6 +5197,7 @@ dependencies = [
  "axum-core",
  "base64 0.22.1",
  "base64 0.23.1",
+ "bytes",
  "cc",
  "chrono",
  "deranged",
@@ -5218,8 +5220,10 @@ dependencies = [
  "once_cell",
  "percent-encoding",
  "proc-macro2",
+ "prost",
  "quote",
  "rand 0.10.5",
+ "regex",
  "regex-automata",
  "regex-syntax",
  "rust_decimal",
