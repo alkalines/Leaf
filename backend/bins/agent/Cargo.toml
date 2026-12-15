@@ -19,7 +19,16 @@ tonic-health.workspace = true
 tonic-reflection.workspace = true
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 tracing.workspace = true
+axum.workspace = true
+reqwest.workspace = true
+async-trait.workspace = true
+wings-shim.workspace = true
+provider-wings.workspace = true
 workspace-hack = { version = "0.1", path = "../../crates/workspace-hack" }
+
+# Incus is a unix-socket service; the provider does not build on Windows.
+[target.'cfg(unix)'.dependencies]
+provider-incus.workspace = true
 
 [lints]
 workspace = true

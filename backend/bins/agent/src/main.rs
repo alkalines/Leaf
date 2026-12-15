@@ -4,6 +4,8 @@
 //! certificate material, and the listener. Missing certificates are a startup
 //! error, never a fallback to plaintext.
 
+mod providers;
+
 use std::path::Path;
 use std::sync::Arc;
 
@@ -148,8 +150,8 @@ fn missing(path: &Path) -> String {
 
 /// The providers this agent serves.
 ///
-/// The mock is the default; the real providers arrive in a later phase and are
-/// registered here, which is the only place that knows concrete types.
+/// The mock is the default; `real` is Incus and Wings, wired in `providers`.
+/// This function is the only place that knows concrete types.
 fn registry_for(config: &AgentConfig) -> anyhow::Result<ProviderRegistry> {
     let mut registry = ProviderRegistry::new();
 
@@ -159,10 +161,8 @@ fn registry_for(config: &AgentConfig) -> anyhow::Result<ProviderRegistry> {
                 .register(Arc::new(MockProvider::every_kind()))
                 .context("registering the mock provider")?;
         }
-        other => bail!(
-            "provider `{other}` is not available yet; run with `--mock` (the real providers \
-             arrive in phase 10)"
-        ),
+        "real" => return providers::registry(config),
+        other => bail!("provider `{other}` is unknown; set AGENT_PROVIDER to `mock` or `real`"),
     }
 
     Ok(registry)
