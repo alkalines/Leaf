@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [features]
+# Test doubles other crates consume in their own `[dev-dependencies]`.
 fakes = []
 
 [dependencies]
@@ -17,6 +18,15 @@ futures.workspace = true
 uuid.workspace = true
 jiff.workspace = true
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
+
+# The crate's own tests run both contract suites against their fakes, and
+# `just test` runs without `--features`. A dev-dependency on itself turns
+# `fakes` on for the test target only.
+[dev-dependencies]
+domain-servers = { path = ".", features = ["fakes"] }
+leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
+serde_json.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true
