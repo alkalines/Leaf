@@ -143,6 +143,18 @@ impl ServerRepository for InMemoryServerRepository {
         allocation.bind(server_id)
     }
 
+    async fn release_allocation(&self, id: AllocationId) -> Result<(), DomainError> {
+        let mut state = self.lock();
+        let before = state.allocations.len();
+        state.allocations.retain(|allocation| allocation.id() != id);
+
+        if state.allocations.len() == before {
+            return Err(DomainError::not_found("allocation"));
+        }
+
+        Ok(())
+    }
+
     async fn list_allocations(&self, node: NodeId) -> Result<Vec<Allocation>, DomainError> {
         Ok(self
             .lock()

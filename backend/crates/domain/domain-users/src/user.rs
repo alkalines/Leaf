@@ -81,6 +81,11 @@ impl User {
         self.password_hash = hash;
     }
 
+    /// Change the address the account logs in with.
+    pub fn change_email(&mut self, email: Email) {
+        self.email = email;
+    }
+
     /// Grant or revoke the administrative role.
     pub fn set_admin(&mut self, is_admin: bool) {
         self.is_admin = is_admin;

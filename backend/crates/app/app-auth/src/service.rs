@@ -219,6 +219,69 @@ impl AuthService {
         self.users.update(&user).await
     }
 
+    /// Every account, which only an administrator reads.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn list_users(&self) -> Result<Vec<User>, DomainError> {
+        self.users.list().await
+    }
+
+    /// Remove an account.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown account.
+    pub async fn delete_user(&self, id: UserId) -> Result<(), DomainError> {
+        self.load(id).await?;
+        self.users.delete(id).await
+    }
+
+    /// Change the address an account logs in with.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown account,
+    /// [`DomainError::Validation`] for a malformed address, and
+    /// [`DomainError::Conflict`] when another account holds it.
+    pub async fn change_email(&self, id: UserId, email: &str) -> Result<(), DomainError> {
+        let parsed: Email = email.parse()?;
+        let mut user = self.load(id).await?;
+
+        if self
+            .users
+            .find_by_email(&parsed)
+            .await?
+            .is_some_and(|other| other.id() != id)
+        {
+            return Err(DomainError::conflict("email already registered"));
+        }
+
+        user.change_email(parsed);
+        self.users.update(&user).await
+    }
+
+    /// Grant or revoke the administrative role.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown account.
+    pub async fn set_admin(&self, id: UserId, is_admin: bool) -> Result<(), DomainError> {
+        let mut user = self.load(id).await?;
+        user.set_admin(is_admin);
+        self.users.update(&user).await
+    }
+
+    /// Read an account by id, which the HTTP layer needs on every request.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown account.
+    pub async fn find_user(&self, id: UserId) -> Result<User, DomainError> {
+        self.load(id).await
+    }
+
     async fn load(&self, id: UserId) -> Result<User, DomainError> {
         self.users
             .find_by_id(id)

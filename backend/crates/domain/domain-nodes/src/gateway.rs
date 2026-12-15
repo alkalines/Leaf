@@ -61,6 +61,35 @@ pub enum PowerAction {
     Kill,
 }
 
+/// Resource usage the agent reports for one instance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstanceStats {
+    /// CPU in use, as hundredths of one core.
+    pub cpu_centi: u32,
+    /// Memory in use, in megabytes.
+    pub memory_used_mb: u64,
+    /// Memory the instance may use, in megabytes.
+    pub memory_limit_mb: u64,
+    /// Disk in use, in gigabytes.
+    pub disk_used_gb: u64,
+}
+
+/// One console frame travelling in either direction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConsoleFrame {
+    /// Bytes the instance printed.
+    Output(Vec<u8>),
+    /// Bytes the user typed.
+    Input(Vec<u8>),
+    /// The terminal was resized.
+    Resize {
+        /// Columns.
+        columns: u32,
+        /// Rows.
+        rows: u32,
+    },
+}
+
 /// Calls the panel makes to a node's agent.
 #[async_trait]
 pub trait NodeGateway: Send + Sync {
@@ -86,6 +115,25 @@ pub trait NodeGateway: Send + Sync {
         node: NodeId,
         provider_id: &str,
         action: PowerAction,
+    ) -> Result<(), DomainError>;
+
+    /// Read one instance's resource usage.
+    async fn instance_stats(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+    ) -> Result<InstanceStats, DomainError>;
+
+    /// Attach to an instance's console, driving it until either side closes.
+    ///
+    /// The port takes channels rather than returning a stream, so the
+    /// implementation owns the transport task and the caller only moves frames.
+    async fn open_console(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        input: tokio::sync::mpsc::UnboundedReceiver<ConsoleFrame>,
+        output: tokio::sync::mpsc::UnboundedSender<ConsoleFrame>,
     ) -> Result<(), DomainError>;
 }
 

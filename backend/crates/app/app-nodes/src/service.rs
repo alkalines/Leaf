@@ -69,6 +69,13 @@ impl NodeService {
         }
     }
 
+    /// The node repository behind this service, which the HTTP layer reads
+    /// directly for listings it does not need to decorate.
+    #[must_use]
+    pub fn nodes(&self) -> &dyn NodeRepository {
+        self.nodes.as_ref()
+    }
+
     /// Register a node.
     ///
     /// # Errors
@@ -193,6 +200,21 @@ impl NodeService {
         self.nodes.update(&node).await?;
 
         Ok(node)
+    }
+
+    /// Read a node's resource usage.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown node and propagates a
+    /// failure to reach the agent.
+    pub async fn stats(&self, id: NodeId) -> Result<domain_nodes::gateway::NodeStats, DomainError> {
+        self.nodes
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("node"))?;
+
+        self.gateway.stats(id).await
     }
 
     /// Ask the node's agent who it is, which also proves it is reachable.
