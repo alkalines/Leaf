@@ -11,6 +11,10 @@
 # removes the file too, so a red run never leaves the container waiting.
 set -euo pipefail
 
+# The docker client, matching the justfile: plain `docker`, or `sudo docker`
+# for a user outside the docker group (LEAF_DOCKER, see environment.md).
+read -r -a docker_cmd <<< "${LEAF_DOCKER:-docker}"
+
 cd "$(dirname "$0")/.."
 
 hold=".e2e-hold"
@@ -20,7 +24,7 @@ rm -f "$hold" "$api_done"
 api_url="${E2E_API_URL:-http://127.0.0.1:8080}"
 
 # The stack runs the API suite first, then waits for the browser suite.
-MSYS_NO_PATHCONV=1 docker compose run --rm -T \
+MSYS_NO_PATHCONV=1 "${docker_cmd[@]}" compose run --rm -T \
     -p 8080:8080 \
     -e E2E_API_BIND=0.0.0.0:8080 \
     -e E2E_HOLD_FILE=/workspace/"$hold" \
