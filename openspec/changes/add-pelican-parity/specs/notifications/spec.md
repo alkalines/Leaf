@@ -1,0 +1,52 @@
+# Spec Delta
+
+## Purpose
+
+Informing users about account and server events through in-panel notifications and email, with per-server preferences.
+
+## ADDED Requirements
+
+### Requirement: Notification events
+The panel SHALL notify users about account creation, password changes, being added to or removed from a server, server installation completion, server reinstall completion, backup completion for manual and scheduled backups, and backup restore completion or failure. Each event SHALL be individually enabled or disabled by installation mail settings.
+
+#### Scenario: Account created notification
+- **WHEN** an account is created for a user
+- **THEN** a notification is delivered according to the configured channel
+
+#### Scenario: Added to server notified
+- **WHEN** a user is added as a subuser of a server
+- **THEN** that user receives a notification naming the server
+
+#### Scenario: Removed from server notified
+- **WHEN** a subuser is removed from a server
+- **THEN** that user receives a notification naming the server
+
+#### Scenario: Restore completed notified
+- **WHEN** a backup restore completes
+- **THEN** the server owner receives a notification
+
+#### Scenario: Restore failed notified
+- **WHEN** a backup restore fails
+- **THEN** the server owner receives a notification naming the failure
+
+### Requirement: Per-server notification preferences
+A user SHALL choose, per server, whether to receive manual backup notifications and scheduled backup notifications. Both preferences SHALL default to disabled and SHALL apply only to that user and server.
+
+#### Scenario: Disable manual backup notifications
+- **WHEN** a user disables manual backup notifications for a server
+- **THEN** manual backup completions for that server do not notify them while other servers still do
+
+#### Scenario: Preference is per user
+- **WHEN** one user disables scheduled backup notifications
+- **THEN** other users' preferences for the same server are unchanged
+
+### Requirement: Notification delivery respects configuration
+Notifications SHALL use the configured mail settings and SHALL be skipped when mail is disabled or the recipient has no verified address. Notification delivery failures SHALL be logged and SHALL NOT fail the triggering action.
+
+#### Scenario: Mail disabled skips email
+- **WHEN** mail is disabled and an account is created
+- **THEN** no email is sent and the account creation still succeeds
+
+#### Scenario: Delivery failure does not fail action
+- **WHEN** the mail server rejects a notification
+- **THEN** the failure is logged and the triggering action completes
