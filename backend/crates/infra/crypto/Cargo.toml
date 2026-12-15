@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 app-auth.workspace = true
+domain-users.workspace = true
 leaf-kernel.workspace = true
 argon2.workspace = true
 totp-rs.workspace = true
