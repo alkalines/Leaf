@@ -3,6 +3,10 @@ use figment::Figment;
 use figment::providers::{Env, Format, Serialized, Yaml};
 use serde::{Deserialize, Serialize};
 
+pub mod panel;
+
+pub use panel::{ApiConfig, WorkerConfig};
+
 /// Everything the node agent needs to run.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentConfig {

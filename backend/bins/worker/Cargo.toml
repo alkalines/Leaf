@@ -9,4 +9,20 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+anyhow.workspace = true
+leaf-config.workspace = true
+leaf-telemetry.workspace = true
+leaf-kernel.workspace = true
+app-nodes.workspace = true
+app-servers.workspace = true
+domain-nodes.workspace = true
+domain-servers.workspace = true
+persistence.workspace = true
+agent-client.workspace = true
+jobs.workspace = true
+apalis.workspace = true
+apalis-postgres.workspace = true
+sea-orm.workspace = true
+tokio.workspace = true
+tracing.workspace = true
 workspace-hack = { version = "0.1", path = "../../crates/workspace-hack" }
