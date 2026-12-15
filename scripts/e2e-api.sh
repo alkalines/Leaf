@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# The API end-to-end stack, inside the toolchain container.
+#
+# Agent, API, worker and the suite share one container so they share one network
+# namespace: the panel reaches the agent at 127.0.0.1, and the suite reaches the
+# API at 127.0.0.1. The database, migrations and certificates are already in
+# place when this runs — `just e2e` does those from the host, where `docker
+# compose exec postgres` is available.
+#
+# Every process this script starts is stopped by the trap, and the logs of a
+# failed run are printed, so a red e2e names the step that broke.
+set -euo pipefail
+
+cd /workspace/backend
+
+tmp="$(mktemp -d)"
+pids=()
+
+cleanup() {
+    local status=$?
+
+    for pid in "${pids[@]}"; do
+        if kill -0 "$pid" 2>/dev/null; then
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+        fi
+    done
+
+    if [ "$status" -ne 0 ]; then
+        echo "e2e: failed (exit $status)" >&2
+        for log in "$tmp"/*.log; do
+            [ -f "$log" ] || continue
+            echo "--- ${log##*/}" >&2
+            tail -50 "$log" >&2
+        done
+    fi
+
+    rm -rf "$tmp"
+    exit "$status"
+}
+trap cleanup EXIT INT TERM
+
+log() {
+    echo "e2e: $*"
+}
+
+# figment reads each binary's own prefix, so the database URL and the PKI
+# directory are set per process rather than exported raw: an unprefixed
+# `DATABASE_URL` is invisible to the config loader.
+export E2E_API_URL="${E2E_API_URL:-http://127.0.0.1:8080}"
+export RUST_LOG="${RUST_LOG:-warn,leaf=info,sqlx=warn,sea_orm=warn}"
+database_url="postgres://leaf:leaf@postgres:5432/leaf"
+pki_dir="/workspace/data/pki"
+
+# The node the suite registers, the certificate that node is issued, and the
+# identity the agent answers with are the same name: TLS verifies the server's
+# certificate against the name the panel stores.
+node_name="agent"
+
+log "starting the mock agent"
+AGENT_NODE_ID="$node_name" \
+    AGENT_BIND="127.0.0.1:7171" \
+    AGENT_PKI_DIR="$pki_dir" \
+    cargo run -q -p leaf-agent -- --mock >"$tmp/agent.log" 2>&1 &
+pids+=($!)
+
+log "starting the API"
+API_BIND="127.0.0.1:8080" \
+    API_DATABASE_URL="$database_url" \
+    API_PKI_DIR="$pki_dir" \
+    API_STATS_INTERVAL_MS=200 \
+    SESSION_SECRET="e2e-session-secret" \
+    cargo run -q -p leaf-api >"$tmp/api.log" 2>&1 &
+pids+=($!)
+
+log "starting the worker"
+# A one-second heartbeat keeps the suite quick; the production default is 30s.
+WORKER_DATABASE_URL="$database_url" \
+    WORKER_PKI_DIR="$pki_dir" \
+    WORKER_HEARTBEAT_SECONDS=1 \
+    WORKER_JOB_POLL_INTERVAL_MS=100 \
+    cargo run -q -p leaf-worker >"$tmp/worker.log" 2>&1 &
+pids+=($!)
+
+# The toolchain image ships no HTTP client and no python, so readiness is a TCP
+# probe. The health route itself is asserted by the suite's first step, which
+# names it when it never answers.
+wait_for_port() {
+    local deadline=$((SECONDS + 180))
+    local host port
+    host="${E2E_API_URL#*://}"
+    host="${host%%[:/]*}"
+    port="${E2E_API_URL##*:}"
+    port="${port%%/*}"
+
+    while [ "$SECONDS" -lt "$deadline" ]; do
+        if (echo >"/dev/tcp/$host/$port") 2>/dev/null; then
+            log "the API is listening on $host:$port"
+            return 0
+        fi
+        sleep 1
+    done
+
+    echo "e2e: the API never listened at $E2E_API_URL" >&2
+    return 1
+}
+
+wait_for_port
+
+log "running the API suite"
+cargo nextest run -p e2e --features e2e 
+
+log "green"
