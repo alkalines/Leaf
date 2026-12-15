@@ -29,7 +29,7 @@ agent:
 
 # Run the node agent with real providers.
 agent-real:
-    echo "pendente: fase 10"
+    echo "pending: phase 10"
 
 # Prepare the WSL2 node environment (toolchain, Docker, Postgres, Incus, Wings).
 setup-node:
@@ -77,11 +77,11 @@ test:
 
 # Run the database-backed test suite.
 test-db:
-    echo "pendente: fase 2"
+    echo "pending: phase 2"
 
 # Run end-to-end tests.
 e2e:
-    echo "pendente: fase 8"
+    echo "pending: phase 8"
 
 # Everything CI runs.
 verify: fmt-check lint test test-db e2e

@@ -1,16 +1,16 @@
-# Node: agent, Incus e Wings
+# Node: agent, Incus and Wings
 
-O painel fala com cada node **só** pelo serviço gRPC `agent.v1.NodeAgent`, com mTLS. Dentro do node, o agent despacha para os providers:
+The panel talks to each node **only** through the `agent.v1.NodeAgent` gRPC service, with mTLS. Inside the node, the agent dispatches to providers:
 
 ```
 agent (tonic) → ProviderRegistry
    ├─ IncusProvider (Vm, Container) ──unix socket──▶ Incus
    ├─ WingsProvider (Game) ──HTTP/WS 127.0.0.1──▶ Wings (fork, Go)
-   └─ MockProvider (dev e testes)
-wings-shim (127.0.0.1) ◀── "remote API" chamada pelo Wings
+   └─ MockProvider (dev and tests)
+wings-shim (127.0.0.1) ◀── "remote API" called by Wings
 ```
 
-## Port `InstanceProvider` (`agent-core`)
+## `InstanceProvider` port (`agent-core`)
 
 ```rust
 #[async_trait]
@@ -25,21 +25,21 @@ pub trait InstanceProvider: Send + Sync {
 }
 ```
 
-O `MockProvider` simula o provisionamento com progresso, emite stats a cada 1s e ecoa o console. É o modo padrão do `just agent`.
+`MockProvider` simulates provisioning with progress, emits stats every 1s and echoes the console. It is the default mode of `just agent`.
 
 ## Incus (`provider-incus`)
 
-- Conecta pelo unix socket (`/var/lib/incus/unix.socket`, configurável).
-- O crate `incus-client` (gerado do OpenAPI oficial, ainda 0.1.x) fica encapsulado na struct `IncusApi`: o resto do crate só conhece `IncusApi`, então trocar por um cliente próprio é uma mudança local.
-- Escritas retornam uma *operation*; espere com `/1.0/operations/{id}/wait` e repasse o andamento ao `ProgressSink`.
-- Console e exec do Incus são websockets (`tokio-tungstenite`).
+- Connects through the unix socket (`/var/lib/incus/unix.socket`, configurable).
+- The `incus-client` crate (generated from the official OpenAPI, still 0.1.x) stays encapsulated in the `IncusApi` struct: the rest of the crate only knows `IncusApi`, so swapping in a custom client is a local change.
+- Writes return an *operation*; wait with `/1.0/operations/{id}/wait` and forward progress to the `ProgressSink`.
+- Incus console and exec are websockets (`tokio-tungstenite`).
 
 ## Wings (`provider-wings` + `wings-shim`)
 
-- O fork do Wings escuta em `127.0.0.1`. O `WingsClient` encapsula as chamadas HTTP/WS dele, com endpoint e token vindos do config do agent.
-- O Wings busca a configuração dos servidores e reporta estados chamando o painel (pacote `remote` do código Go). Quem responde no lugar do painel é o `wings-shim`, usando os dados que o agent recebeu por gRPC. O fork aponta o "remote" para o shim.
-- Os endpoints que o pacote `remote` chama, com os campos esperados, ficam documentados em `crates/node/wings-shim/ENDPOINTS.md`. Esse arquivo é a fonte de verdade do shim; atualize-o junto com o código.
+- The Wings fork listens on `127.0.0.1`. `WingsClient` wraps its HTTP/WS calls, with endpoint and token coming from the agent config.
+- Wings fetches the server configuration and reports states by calling the panel (`remote` package in the Go code). What answers in the panel's place is `wings-shim`, using the data the agent received over gRPC. The fork points the "remote" at the shim.
+- The endpoints the `remote` package calls, with the expected fields, are documented in `crates/node/wings-shim/ENDPOINTS.md`. That file is the shim's source of truth; update it together with the code.
 
-## Incus + Docker no mesmo host
+## Incus + Docker on the same host
 
-O Wings usa Docker, e o Docker altera a política de FORWARD do firewall, o que pode cortar a rede das instâncias do Incus. A configuração que resolve isso fica no README, com um teste manual de conectividade.
+Wings uses Docker, and Docker changes the firewall's FORWARD policy, which can cut the network of Incus instances. The configuration that fixes this lives in the README, with a manual connectivity test.

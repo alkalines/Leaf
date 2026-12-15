@@ -1,28 +1,28 @@
-# Testes
+# Tests
 
-Três níveis, do mais rápido ao mais completo. `just verify` roda todos.
+Three levels, from fastest to most complete. `just verify` runs them all.
 
-## Unitários (`just test`)
+## Unit (`just test`)
 
-`cargo nextest run --workspace`, em memória, em segundos: sem Docker, banco ou rede.
+`cargo nextest run --workspace`, in memory, in seconds: no Docker, database or network.
 
-- `domain`: teste as regras direto (transições de estado, validação de value objects).
-- `app`: serviços montados com **fakes**. Cada `domain-*` expõe o módulo `fakes` atrás da feature `fakes` (`InMemoryUserRepository`, `FakeNodeGateway`, `FakeJobQueue`, `FixedClock`), usada em `[dev-dependencies]`.
-- `http`: routers testados em memória com `tower::ServiceExt::oneshot`, com os serviços montados sobre fakes.
-- `node`: `MockProvider` e fakes de `IncusApi`/`WingsClient` atrás de traits.
-- **Contrato:** cada port tem uma suíte genérica de testes que roda contra o fake e contra o adapter real (o real roda no nível de banco ou de E2E).
+- `domain`: test the rules directly (state transitions, value object validation).
+- `app`: services assembled over **fakes**. Every `domain-*` exposes the `fakes` module behind the `fakes` feature (`InMemoryUserRepository`, `FakeNodeGateway`, `FakeJobQueue`, `FixedClock`), used in `[dev-dependencies]`.
+- `http`: routers tested in memory with `tower::ServiceExt::oneshot`, with services assembled over fakes.
+- `node`: `MockProvider` and fakes of `IncusApi`/`WingsClient` behind traits.
+- **Contract:** every port has a generic test suite that runs against the fake and against the real adapter (the real one runs at the database or E2E level).
 
-Precisou de banco num teste unitário? O teste está na camada errada: suba-o para o serviço, com fakes.
+Does a unit test need the database? The test is in the wrong layer: move it up to the service, with fakes.
 
-## Banco (`just test-db`)
+## Database (`just test-db`)
 
-Só o crate `persistence`, em `persistence/tests/`, com `required-features = ["db-tests"]`. Usa o Postgres que já está rodando (`just dev-db`) via `DATABASE_URL`, e cada teste roda numa transação com rollback, o que deixa os testes independentes e paralelos. Containers de teste (testcontainers e similares) ficam fora do projeto: o banco real vem sempre do `just dev-db`.
+Only the `persistence` crate, in `persistence/tests/`, with `required-features = ["db-tests"]`. It uses the Postgres already running (`just dev-db`) via `DATABASE_URL`, and each test runs in a transaction with rollback, which keeps tests independent and parallel. Test containers (testcontainers and the like) stay out of the project: the real database always comes from `just dev-db`.
 
 ## E2E (`just e2e`)
 
-A receita sobe tudo do zero: Postgres limpo, migrations, certificados de dev, agent (mock), api, worker e Vite em background. Ela espera o `GET /api/v1/health`, roda os dois E2E e derruba os processos no final, inclusive quando falha. Sai com código diferente de zero se qualquer etapa falhar.
+The recipe brings everything up from scratch: a clean Postgres, migrations, dev certificates, agent (mock), api, worker and Vite in the background. It waits for `GET /api/v1/health`, runs both E2E suites and tears the processes down at the end, even on failure. It exits non-zero if any step fails.
 
-- **API** (crate `e2e`, `reqwest` + `tokio-tungstenite`, URL em `E2E_API_URL`): `POST /users` → `POST /sessions` → `GET /users/me` → admin `POST /nodes` → node `online` → `POST /servers` → `running` → WS de stats recebe dados → WS de console ecoa a entrada → `POST /servers/{id}/power-actions` stop e depois start → `DELETE /servers/{id}`.
-- **Navegador** (Playwright em `frontend/e2e/`): o mesmo fluxo pela interface: cadastro, login, criar servidor, ver o gráfico, digitar no console.
+- **API** (`e2e` crate, `reqwest` + `tokio-tungstenite`, URL in `E2E_API_URL`): `POST /users` → `POST /sessions` → `GET /users/me` → admin `POST /nodes` → node `online` → `POST /servers` → `running` → stats WS receives data → console WS echoes input → `POST /servers/{id}/power-actions` stop then start → `DELETE /servers/{id}`.
+- **Browser** (Playwright in `frontend/e2e/`): the same flow through the interface: register, login, create a server, see the chart, type in the console.
 
-Comportamento novo que o fluxo não cobre entra no E2E na mesma tarefa.
+New behavior the flow does not cover enters the E2E in the same task.

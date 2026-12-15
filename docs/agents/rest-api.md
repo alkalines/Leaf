@@ -1,42 +1,42 @@
-# API REST
+# REST API
 
-Recursos são substantivos no plural; a ação é o método HTTP. Ações que não são CRUD viram **sub-recurso**, criado com `POST` (`POST /servers/{id}/power-actions`); login é criação de sessão (`POST /sessions`).
+Resources are plural nouns; the action is the HTTP method. Actions that are not CRUD become a **sub-resource**, created with `POST` (`POST /servers/{id}/power-actions`); login is session creation (`POST /sessions`).
 
-## Métodos
+## Methods
 
-| Método | Uso | Sucesso |
+| Method | Use | Success |
 |---|---|---|
-| `GET /recursos` | listar | `200` |
-| `GET /recursos/{id}` | buscar um | `200` |
-| `POST /recursos` | criar | `201` + `Location` + corpo; `202` se assíncrono |
-| `PUT /recursos/{id}` | substituir inteiro (idempotente) | `200` |
-| `PATCH /recursos/{id}` | alterar parcialmente | `200` |
-| `DELETE /recursos/{id}` | remover (idempotente) | `204`; `202` se assíncrono |
+| `GET /resources` | list | `200` |
+| `GET /resources/{id}` | fetch one | `200` |
+| `POST /resources` | create | `201` + `Location` + body; `202` if asynchronous |
+| `PUT /resources/{id}` | full replace (idempotent) | `200` |
+| `PATCH /resources/{id}` | partial change | `200` |
+| `DELETE /resources/{id}` | remove (idempotent) | `204`; `202` if asynchronous |
 
-## Formato
+## Format
 
-- Prefixo `/api/v1`. URLs minúsculas, plural, `kebab-case`. IDs UUID v7 no path. Alias `me` para o usuário logado.
-- No máximo 1 nível de aninhamento (`/nodes/{id}/allocations`); além disso, use o recurso direto com filtro.
-- Listas: `?page=1&per_page=25` (máx. 100), filtro por campo (`?status=running`), ordenação `?sort=-created_at,name`. Resposta `{ "data": [...], "meta": { "page", "per_page", "total" } }`. Item único: o objeto direto.
-- JSON `snake_case`, datas RFC 3339 UTC.
-- Erros em RFC 9457 (`application/problem+json`): `{ type, title, status, detail, errors: { campo: [msgs] } }`. Códigos: `400` malformado, `401` sem login, `403` sem permissão, `404` inexistente ou invisível para o usuário, `409` conflito ou transição inválida, `422` validação, `429` rate limit.
-- Operação longa retorna `202` com o recurso em status intermediário; o cliente acompanha por `GET` ou WebSocket.
-- WebSockets são sub-recursos de leitura: `/servers/{id}/stats/stream`, `/servers/{id}/console`.
-- Todo endpoint documentado no OpenAPI (`utoipa`), com todos os códigos de resposta.
+- `/api/v1` prefix. Lowercase, plural, `kebab-case` URLs. UUID v7 ids in the path. Alias `me` for the logged-in user.
+- At most 1 level of nesting (`/nodes/{id}/allocations`); beyond that, use the resource directly with a filter.
+- Lists: `?page=1&per_page=25` (max 100), filter by field (`?status=running`), sorting `?sort=-created_at,name`. Response `{ "data": [...], "meta": { "page", "per_page", "total" } }`. Single item: the object directly.
+- `snake_case` JSON, RFC 3339 UTC dates.
+- Errors in RFC 9457 (`application/problem+json`): `{ type, title, status, detail, errors: { field: [msgs] } }`. Codes: `400` malformed, `401` not logged in, `403` no permission, `404` nonexistent or invisible to the user, `409` conflict or invalid transition, `422` validation, `429` rate limit.
+- A long operation returns `202` with the resource in an intermediate status; the client follows up via `GET` or WebSocket.
+- WebSockets are read sub-resources: `/servers/{id}/stats/stream`, `/servers/{id}/console`.
+- Every endpoint documented in OpenAPI (`utoipa`), with all response codes.
 
-## Mapa de rotas (`/api/v1`)
+## Route map (`/api/v1`)
 
-| Recurso | Rotas |
+| Resource | Routes |
 |---|---|
 | Health | `GET /health` |
-| Sessões | `POST /sessions` (login; exige `totp_code` se 2FA ativo), `GET /sessions/current`, `DELETE /sessions/current` |
-| Usuários | `GET /users` (admin), `POST /users` (cadastro; admin pode definir `is_admin`), `GET /users/{id}`, `PUT /users/{id}`, `PATCH /users/{id}`, `DELETE /users/{id}` (admin ou o próprio), `GET /users/me`, `PATCH /users/me` |
-| Senha | `PUT /users/me/password` |
-| 2FA | `POST /users/me/two-factor` (segredo pendente + URI otpauth), `POST /users/me/two-factor/verifications` (ativa com código), `DELETE /users/me/two-factor` (desativa, exige código) |
-| Nodes (admin) | `GET /nodes`, `POST /nodes`, `GET /nodes/{id}`, `PUT /nodes/{id}`, `PATCH /nodes/{id}`, `DELETE /nodes/{id}` (`409` se tiver servidores), `GET /nodes/{id}/stats/stream` (WS) |
+| Sessions | `POST /sessions` (login; requires `totp_code` if 2FA is active), `GET /sessions/current`, `DELETE /sessions/current` |
+| Users | `GET /users` (admin), `POST /users` (registration; admin may set `is_admin`), `GET /users/{id}`, `PUT /users/{id}`, `PATCH /users/{id}`, `DELETE /users/{id}` (admin or the user themself), `GET /users/me`, `PATCH /users/me` |
+| Password | `PUT /users/me/password` |
+| 2FA | `POST /users/me/two-factor` (pending secret + otpauth URI), `POST /users/me/two-factor/verifications` (activates with a code), `DELETE /users/me/two-factor` (deactivates, requires a code) |
+| Nodes (admin) | `GET /nodes`, `POST /nodes`, `GET /nodes/{id}`, `PUT /nodes/{id}`, `PATCH /nodes/{id}`, `DELETE /nodes/{id}` (`409` if it has servers), `GET /nodes/{id}/stats/stream` (WS) |
 | Allocations (admin) | `GET /nodes/{id}/allocations`, `POST /nodes/{id}/allocations`, `GET /allocations/{id}`, `PATCH /allocations/{id}`, `DELETE /allocations/{id}` |
-| Servidores | `GET /servers` (o usuário vê os seus; admin vê todos, filtro `?owner_id=`), `POST /servers` (`202`, `provisioning`), `GET /servers/{id}`, `PUT /servers/{id}`, `PATCH /servers/{id}`, `DELETE /servers/{id}` (`202`, `deleting`) |
-| Energia | `POST /servers/{id}/power-actions` (`{ "action": "start" \| "stop" \| "restart" \| "kill" }` → `202`), `GET /servers/{id}/power-actions` (histórico) |
-| Tempo real | `GET /servers/{id}/stats/stream` (WS), `GET /servers/{id}/console` (WS bidirecional) |
+| Servers | `GET /servers` (users see their own; admin sees all, filter `?owner_id=`), `POST /servers` (`202`, `provisioning`), `GET /servers/{id}`, `PUT /servers/{id}`, `PATCH /servers/{id}`, `DELETE /servers/{id}` (`202`, `deleting`) |
+| Power | `POST /servers/{id}/power-actions` (`{ "action": "start" \| "stop" \| "restart" \| "kill" }` → `202`), `GET /servers/{id}/power-actions` (history) |
+| Real time | `GET /servers/{id}/stats/stream` (WS), `GET /servers/{id}/console` (bidirectional WS) |
 
-Recurso novo = crate `http-<recurso>`, um handler por método, DTOs próprios, rotas registradas com `utoipa-axum`. Requisições que criam, deletam ou disparam power-actions apenas enfileiram jobs; quem fala com o agent é o worker.
+A new resource = an `http-<resource>` crate, one handler per method, its own DTOs, routes registered with `utoipa-axum`. Requests that create, delete or trigger power actions only enqueue jobs; the worker talks to the agent.

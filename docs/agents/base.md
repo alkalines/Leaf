@@ -1,19 +1,19 @@
-# Especificação da base
+# Base specification
 
-O que construir em cada fase. A ordem e o estado ficam no `TODO.md`; este arquivo só descreve. Cada fase termina num critério **Pronto quando**.
+What to build in each phase. Order and status live in `TODO.md`; this file only describes. Each phase ends with a **Done when** criterion.
 
-Até a Fase 8, `just verify` roda apenas as etapas que já existem; o E2E entra nele ao fim da Fase 8 (API) e da Fase 9 (navegador).
+Until Phase 8, `just verify` runs only the steps that already exist; E2E enters it at the end of Phase 8 (API) and Phase 9 (browser).
 
-## Fase 0: Scaffold e commit inicial
+## Phase 0: Scaffold and initial commit
 
-Monta o monorepo inteiro, com todas as pastas, crates e configs, compilando e sem lógica.
+Builds the whole monorepo, with all folders, crates and configs, compiling and with no logic.
 
-### Repositório
-- `git init -b main` (se ainda não for um repositório).
+### Repository
+- `git init -b main` (if not a repository yet).
 - `.gitignore`: `target/`, `node_modules/`, `dist/`, `.env`, `data/`, `playwright-report/`, `test-results/`, `*.log`.
-- `.editorconfig` (UTF-8, LF, 4 espaços em Rust, 2 em TS/JSON/YAML/TOML).
-- `CLAUDE.md` como link simbólico para `AGENTS.md` (`ln -s AGENTS.md CLAUDE.md`).
-- `node/wings/`: fork do Wings como git submodule. Pergunte a URL do fork ao usuário. Sem resposta, crie `node/wings/README.md` explicando que ali entra o submodule (`git submodule add <url> node/wings`) e anote em Notas no `TODO.md`.
+- `.editorconfig` (UTF-8, LF, 4 spaces in Rust, 2 in TS/JSON/YAML/TOML).
+- `CLAUDE.md` as a symbolic link to `AGENTS.md` (`ln -s AGENTS.md CLAUDE.md`).
+- `node/wings/`: Wings fork as a git submodule. Ask the user for the fork URL. Without an answer, create `node/wings/README.md` explaining that the submodule goes there (`git submodule add <url> node/wings`) and note it in Notes in `TODO.md`.
 
 ### Backend
 - `backend/rust-toolchain.toml`:
@@ -31,7 +31,7 @@ Monta o monorepo inteiro, com todas as pastas, crates e configs, compilando e se
   codegen-backend = "cranelift"
   debug = "line-tables-only"
 
-  # dependências externas: LLVM + otimização leve
+  # external dependencies: LLVM + light optimization
   [profile.dev.package."*"]
   codegen-backend = "llvm"
   opt-level = 1
@@ -40,16 +40,16 @@ Monta o monorepo inteiro, com todas as pastas, crates e configs, compilando e se
   linker = "clang"
   rustflags = ["-C", "link-arg=-fuse-ld=mold"]
   ```
-  Release fica no LLVM padrão. Se o cargo recusar o override por pacote, remova o bloco e anote em Notas; se um crate falhar no Cranelift, faça override só dele.
-- `backend/Cargo.toml`: `[workspace]` com `resolver = "3"`, `members` com todos os crates do mapa em `docs/agents/architecture.md`, `[workspace.package]` (edition, license, `publish = false`), `[workspace.lints]` (rust: `unsafe_code = "forbid"`; clippy: `all` e `pedantic` como warn) e `[workspace.dependencies]` com os crates internos por `path`.
-- Cada crate criado com `cargo new --lib` (ou `--bin` em `bins/*`) na pasta da sua camada, com:
-  - `Cargo.toml` usando `.workspace = true` e `[lints] workspace = true`;
-  - as dependências **internas** já declaradas conforme o grafo de `docs/agents/architecture.md`, para o grafo valer desde o primeiro commit;
-  - `src/lib.rs` (ou `main.rs`) com um doc comment `//!` dizendo a responsabilidade do crate, tirada do mapa de crates.
-- Crates com feature já reservada: `domain-*` com `fakes = []`; `agent-core` com `mock = []`; `persistence` com `db-tests = []`.
-- Dependências externas em `[workspace.dependencies]` (via `cargo add`, que pega a versão atual): `tokio`, `async-trait`, `futures`, `axum` (ws, macros), `tower`, `tower-http` (cors, trace, compression-gzip, timeout), `tower_governor`, `sea-orm` 2.x (sqlx-postgres, runtime-tokio-rustls, macros), `sea-orm-migration`, `tonic` (TLS rustls), `prost`, `tonic-prost`, `tonic-health`, `tonic-reflection`, `tonic-prost-build`, `rcgen`, `tower-sessions`, `axum-login`, `argon2`, `totp-rs`, `oauth2`, `apalis`, `apalis-postgres`, `reqwest` (rustls, json), `tokio-tungstenite`, `incus-client`, `utoipa`, `utoipa-axum`, `serde`, `serde_json`, `thiserror`, `anyhow`, `uuid` (v7, serde), `jiff`, `garde`, `tracing`, `tracing-subscriber` (env-filter), `figment`, `dotenvy`. Cada crate só puxa as externas que vai usar na sua fase.
-- `cargo hakari init` (cria o crate `workspace-hack`) e `cargo hakari generate`.
-- `backend/bacon.toml` com jobs `check`, `clippy` e `test`.
+  Release stays on the default LLVM. If cargo refuses the per-package override, remove the block and note it in Notes; if a crate fails on Cranelift, override that crate only.
+- `backend/Cargo.toml`: `[workspace]` with `resolver = "3"`, `members` with every crate in the map in `docs/agents/architecture.md`, `[workspace.package]` (edition, license, `publish = false`), `[workspace.lints]` (rust: `unsafe_code = "forbid"`; clippy: `all` and `pedantic` as warn) and `[workspace.dependencies]` with the internal crates by `path`.
+- Every crate created with `cargo new --lib` (or `--bin` in `bins/*`) in its layer's folder, with:
+  - `Cargo.toml` using `.workspace = true` and `[lints] workspace = true`;
+  - the **internal** dependencies already declared per the graph in `docs/agents/architecture.md`, so the graph holds from the first commit;
+  - `src/lib.rs` (or `main.rs`) with a `//!` doc comment stating the crate's responsibility, taken from the crate map.
+- Crates with an already reserved feature: `domain-*` with `fakes = []`; `agent-core` with `mock = []`; `persistence` with `db-tests = []`.
+- External dependencies in `[workspace.dependencies]` (via `cargo add`, which picks the current version): `tokio`, `async-trait`, `futures`, `axum` (ws, macros), `tower`, `tower-http` (cors, trace, compression-gzip, timeout), `tower_governor`, `sea-orm` 2.x (sqlx-postgres, runtime-tokio-rustls, macros), `sea-orm-migration`, `tonic` (TLS rustls), `prost`, `tonic-prost`, `tonic-health`, `tonic-reflection`, `tonic-prost-build`, `rcgen`, `tower-sessions`, `axum-login`, `argon2`, `totp-rs`, `oauth2`, `apalis`, `apalis-postgres`, `reqwest` (rustls, json), `tokio-tungstenite`, `incus-client`, `utoipa`, `utoipa-axum`, `serde`, `serde_json`, `thiserror`, `anyhow`, `uuid` (v7, serde), `jiff`, `garde`, `tracing`, `tracing-subscriber` (env-filter), `figment`, `dotenvy`. Each crate pulls only the externals it will use in its phase.
+- `cargo hakari init` (creates the `workspace-hack` crate) and `cargo hakari generate`.
+- `backend/bacon.toml` with the jobs `check`, `clippy` and `test`.
 
 ### Frontend
 ```bash
@@ -63,40 +63,40 @@ bun add -d @tanstack/router-plugin @tanstack/react-query-devtools @tanstack/reac
 bunx shadcn@latest init
 bunx biome init
 ```
-- Apague o ESLint que o template traz; o lint é o Biome.
-- `vite.config.ts` e estrutura de pastas conforme `docs/agents/frontend.md`, com `.gitkeep` nas pastas vazias.
-- Rota mínima (`__root.tsx` + `index.tsx` com um placeholder) para o build passar.
-- Scripts no `package.json`: `dev`, `build`, `preview`, `gen:api`, `lint` (`biome check`), `test` (`vitest run`), `test:e2e` (`playwright test`).
+- Delete the ESLint the template brings; the linter is Biome.
+- `vite.config.ts` and folder structure per `docs/agents/frontend.md`, with `.gitkeep` in empty folders.
+- Minimal route (`__root.tsx` + `index.tsx` with a placeholder) so the build passes.
+- Scripts in `package.json`: `dev`, `build`, `preview`, `gen:api`, `lint` (`biome check`), `test` (`vitest run`), `test:e2e` (`playwright test`).
 
-### Raiz
-- `docker-compose.yml`: Postgres 17 com volume nomeado e healthcheck.
+### Root
+- `docker-compose.yml`: Postgres 17 with a named volume and healthcheck.
 - `.env.example`: `DATABASE_URL`, `API_BIND`, `SESSION_SECRET`, `PKI_DIR`, `E2E_API_URL`, `RUST_LOG`.
-- `justfile` com as receitas: `dev-db`, `migrate`, `api`, `worker`, `agent` (mock), `agent-real`, `wings`, `web`, `gen-api`, `hakari`, `fmt`, `lint`, `test` (`cargo nextest run --workspace --no-tests=pass`), `test-db`, `e2e`, `verify` (fmt check + lint + test + test-db + e2e). Receita de fase futura imprime `pendente: fase N` e sai com código 0.
-- `README.md` inicial: uma linha do projeto, pré-requisitos (clang, mold, protobuf-compiler, Docker, Go, Bun, `cargo-hakari`, `cargo-nextest`, `just`, `bacon`) e `just --list`.
+- `justfile` with the recipes: `dev-db`, `migrate`, `api`, `worker`, `agent` (mock), `agent-real`, `wings`, `web`, `gen-api`, `hakari`, `fmt`, `lint`, `test` (`cargo nextest run --workspace --no-tests=pass`), `test-db`, `e2e`, `verify` (fmt check + lint + test + test-db + e2e). A future-phase recipe prints `pending: phase N` and exits with code 0.
+- Initial `README.md`: one line about the project, prerequisites (clang, mold, protobuf-compiler, Docker, Go, Bun, `cargo-hakari`, `cargo-nextest`, `just`, `bacon`) and `just --list`.
 
-### Commit inicial
-1. `cargo build`, `cargo hakari verify`, `cargo clippy --workspace`, `bun run build` e `bun run lint` passam.
-2. Marque os itens da Fase 0 no `TODO.md`.
-3. `git add -A` e `git commit -m "chore: scaffold inicial do monorepo"`.
+### Initial commit
+1. `cargo build`, `cargo hakari verify`, `cargo clippy --workspace`, `bun run build` and `bun run lint` pass.
+2. Mark the Phase 0 items in `TODO.md`.
+3. `git add -A` and `git commit -m "chore: initial monorepo scaffold"`.
 
-**Pronto quando:** as verificações acima passam, `just --list` mostra todas as receitas, `git log` mostra o commit inicial e `git status` está limpo.
+**Done when:** the checks above pass, `just --list` shows every recipe, `git log` shows the initial commit and `git status` is clean.
 
-## Fase 1: Domínio
-`kernel`, `domain-*` e seus `fakes`. O `Server` tem máquina de estados: `provisioning → running ⇄ stopped`, e de qualquer estado para `error` ou `deleting`.
+## Phase 1: Domain
+`kernel`, `domain-*` and their `fakes`. `Server` has a state machine: `provisioning → running ⇄ stopped`, and from any state to `error` or `deleting`.
 
-**Pronto quando:** `just test` verde, cobrindo cada transição válida e inválida e cada value object.
+**Done when:** `just test` green, covering every valid and invalid transition and every value object.
 
-## Fase 2: Persistência
-`db-entities`, `db-migration`, `persistence`. Tabelas (todas com `id` uuid v7, `created_at`, `updated_at`):
-- `users`: email único, password_hash, totp_secret?, is_admin
+## Phase 2: Persistence
+`db-entities`, `db-migration`, `persistence`. Tables (all with `id` uuid v7, `created_at`, `updated_at`):
+- `users`: unique email, password_hash, totp_secret?, is_admin
 - `nodes`: name, fqdn, grpc_port, location, cert_fingerprint?, status, last_seen_at?
 - `servers`: owner_id, node_id, name, kind, status, cpu_cores, memory_mb, disk_gb, image, extras (jsonb), external_id?, error_reason?
 - `allocations`: node_id, ip, port, server_id?
 - `power_actions`: server_id, requested_by, action, status, error?
 
-**Pronto quando:** `just migrate` cria as tabelas e `just test-db` passa a suíte de contrato de cada repositório.
+**Done when:** `just migrate` creates the tables and `just test-db` passes every repository's contract suite.
 
-## Fase 3: Proto
+## Phase 3: Proto
 `proto/agent/v1/agent.proto`, `package agent.v1`:
 ```proto
 service NodeAgent {
@@ -110,52 +110,52 @@ service NodeAgent {
   rpc Console(stream ConsoleInput) returns (stream ConsoleOutput);
 }
 ```
-`InstanceKind { VM, CONTAINER, GAME }`; a spec tem cpu, memória, disco, imagem/egg e `map<string,string> extras`. Inclua `grpc.health.v1`.
+`InstanceKind { VM, CONTAINER, GAME }`; the spec has cpu, memory, disk, image/egg and `map<string,string> extras`. Include `grpc.health.v1`.
 
-**Pronto quando:** `cargo build -p proto` gera client e server.
+**Done when:** `cargo build -p proto` generates client and server.
 
-## Fase 4: Agent em modo mock
-`agent-core` (port, registry, `MockProvider`), `agent-grpc`, `bins/agent` (config, mTLS obrigatório, health, reflection). Detalhes em `docs/agents/node.md`.
+## Phase 4: Agent in mock mode
+`agent-core` (port, registry, `MockProvider`), `agent-grpc`, `bins/agent` (config, mandatory mTLS, health, reflection). Details in `docs/agents/node.md`.
 
-**Pronto quando:** testes unitários verdes e o `grpcurl` com os certificados de dev recebe resposta de `GetNodeInfo` e `StreamInstanceStats`.
+**Done when:** unit tests green and `grpcurl` with the dev certificates gets a response from `GetNodeInfo` and `StreamInstanceStats`.
 
-## Fase 5: Infra do painel
-`pki` (`init`, `issue_node_cert`, `issue_panel_client_cert`, em `PKI_DIR`), `agent-client` (`AgentPool`, lazy e com reconexão), `crypto`, `jobs`.
+## Phase 5: Panel infrastructure
+`pki` (`init`, `issue_node_cert`, `issue_panel_client_cert`, in `PKI_DIR`), `agent-client` (`AgentPool`, lazy with reconnection), `crypto`, `jobs`.
 
-**Pronto quando:** testes verdes e o `AgentPool` passa na suíte de contrato do `NodeGateway` contra o agent mock.
+**Done when:** tests green and `AgentPool` passes the `NodeGateway` contract suite against the mock agent.
 
-## Fase 6: Serviços
-`app-auth`, `app-nodes`, `app-servers` (incluindo `ProvisioningService`).
+## Phase 6: Services
+`app-auth`, `app-nodes`, `app-servers` (including `ProvisioningService`).
 
-**Pronto quando:** `just test` verde, com cada caso de uso testado sobre fakes.
+**Done when:** `just test` green, with every use case tested over fakes.
 
-## Fase 7: HTTP e binários
-- `http-*` conforme `docs/agents/rest-api.md`.
-- `bins/api`: sessões com `tower-sessions` + `axum-login`, CORS, trace, compressão, timeout, rate limit no `POST /sessions`, `GET /api/openapi.json`, subcomandos `pki init` e `pki issue-node <nome>`.
-- `bins/worker`: jobs `ProvisionServer`, `DeleteServer` e `PowerAction` com retry e backoff; `NodeHeartbeat` a cada 30s.
+## Phase 7: HTTP and binaries
+- `http-*` per `docs/agents/rest-api.md`.
+- `bins/api`: sessions with `tower-sessions` + `axum-login`, CORS, trace, compression, timeout, rate limit on `POST /sessions`, `GET /api/openapi.json`, subcommands `pki init` and `pki issue-node <name>`.
+- `bins/worker`: jobs `ProvisionServer`, `DeleteServer` and `PowerAction` with retry and backoff; `NodeHeartbeat` every 30s.
 
-**Pronto quando:** testes de router verdes e o OpenAPI gerado é válido.
+**Done when:** router tests green and the generated OpenAPI is valid.
 
-## Fase 8: E2E de API
-Crate `e2e` e a parte de API do `just e2e`, conforme `docs/agents/testing.md`.
+## Phase 8: API E2E
+`e2e` crate and the API part of `just e2e`, per `docs/agents/testing.md`.
 
-**Pronto quando:** `just e2e` (parte de API) verde do zero.
+**Done when:** `just e2e` (API part) green from scratch.
 
-## Fase 9: Frontend
-Telas conforme `docs/agents/frontend.md`, e o Playwright entrando no `just e2e`.
+## Phase 9: Frontend
+Screens per `docs/agents/frontend.md`, and Playwright entering `just e2e`.
 
-**Pronto quando:** `just verify` verde, incluindo o E2E de navegador.
+**Done when:** `just verify` green, including the browser E2E.
 
-## Fase 10: Providers reais
-- `provider-incus`: `status`, `power`, `create` e `delete` de container.
-- `provider-wings` + `wings-shim`: primeiro levante no fork os endpoints do pacote `remote` em `ENDPOINTS.md`; depois implemente o mínimo para o Wings subir e criar um servidor.
+## Phase 10: Real providers
+- `provider-incus`: container `status`, `power`, `create` and `delete`.
+- `provider-wings` + `wings-shim`: first capture in the fork the endpoints of the `remote` package in `ENDPOINTS.md`; then implement the minimum for Wings to boot and create a server.
 
-**Pronto quando:** testes unitários verdes com fakes de `IncusApi`/`WingsClient`, e `just agent-real` sobe com os providers reais registrados.
+**Done when:** unit tests green with `IncusApi`/`WingsClient` fakes, and `just agent-real` comes up with the real providers registered.
 
-## Fase 11: Documentação
-README com pré-requisitos, primeiro setup, diagrama de crates, como adicionar um provider e o ajuste de firewall Incus + Docker.
+## Phase 11: Documentation
+README with prerequisites, first setup, crate diagram, how to add a provider, and the Incus + Docker firewall fix.
 
-**Pronto quando:** seguindo só o README numa máquina limpa, `just verify` fica verde.
+**Done when:** following only the README on a clean machine, `just verify` goes green.
 
-## Fora do escopo
-Billing; VMs completas no Incus; mudanças no fork do Wings além de apontar o "remote" para o shim; noVNC funcional; deploy de produção.
+## Out of scope
+Billing; full VMs on Incus; changes to the Wings fork beyond pointing the "remote" at the shim; a working noVNC; production deployment.
