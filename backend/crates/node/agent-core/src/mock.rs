@@ -163,7 +163,12 @@ impl InstanceProvider for MockProvider {
             while let Some(message) = input_rx.recv().await {
                 match message {
                     ConsoleInput::Data(bytes) => {
-                        if output_tx.send(bytes).await.is_err() {
+                        // A browser terminal needs CRLF: the Enter key sends a
+                        // bare CR, which would return the cursor to column zero
+                        // and make the next line overwrite the echo.
+                        let echo = terminal_newlines(&bytes);
+
+                        if output_tx.send(echo).await.is_err() {
                             break;
                         }
                     }
@@ -187,6 +192,40 @@ impl InstanceProvider for MockProvider {
             input: input_tx,
         })
     }
+}
+
+/// Echo bytes with every bare LF or CR turned into a CRLF pair, the line
+/// ending a browser terminal renders as a new line.
+fn terminal_newlines(bytes: &[u8]) -> Vec<u8> {
+    let mut echo = Vec::with_capacity(bytes.len() + 4);
+    let mut previous_ends_cr = false;
+
+    for &byte in bytes {
+        match byte {
+            // The LF of a pair the terminal already carries is kept as is.
+            b'\n' if previous_ends_cr => {
+                echo.push(b'\n');
+                previous_ends_cr = false;
+            }
+            b'\n' => echo.extend_from_slice(b"\r\n"),
+            b'\r' => {
+                echo.push(b'\r');
+                previous_ends_cr = true;
+            }
+            _ => echo.push(byte),
+        }
+
+        if byte != b'\r' {
+            previous_ends_cr = false;
+        }
+    }
+
+    // A chunk that ends on the Enter key's bare CR still owes the line feed.
+    if previous_ends_cr {
+        echo.push(b'\n');
+    }
+
+    echo
 }
 
 /// A shared mock, for tests that assert after the registry took ownership.

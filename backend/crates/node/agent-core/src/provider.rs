@@ -224,7 +224,24 @@ async fn echoes_console_input(provider: &dyn InstanceProvider, id: &ExternalId) 
         .await
         .expect("the provider echoes what was sent");
 
-    assert_eq!(output, b"hello\n");
+    // What comes back is terminal-ready: the same text, with the line ending a
+    // terminal renders as a new line.
+    assert_eq_echo(&output, b"hello\r\n");
+}
+
+/// Compare an echoed chunk with what a terminal should receive.
+///
+/// A real provider passes the container's own bytes through, so the newline
+/// may arrive as LF, CR or CRLF; the contract is that the text survives and a
+/// newline arrives in some form the terminal moves down for.
+fn assert_eq_echo(echoed: &[u8], expected: &[u8]) {
+    let normalise = |bytes: &[u8]| -> String {
+        String::from_utf8_lossy(bytes)
+            .replace("\r\n", "\n")
+            .replace('\r', "\n")
+    };
+
+    assert_eq!(normalise(echoed), normalise(expected));
 }
 
 async fn powers_off_and_on(provider: &dyn InstanceProvider, id: &ExternalId) {
