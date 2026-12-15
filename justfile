@@ -42,6 +42,14 @@ worker:
 agent:
     {{cargo-run-db}} run -p leaf-agent -- --mock
 
+# Create the development certificate authority and the panel client certificate.
+pki-init:
+    {{cargo-run}} run -p leaf-agent -- --pki-init
+
+# Issue this node's serving certificate from the development CA.
+agent-issue-cert:
+    {{cargo-run}} run -p leaf-agent -- --issue-node-cert
+
 # Run the node agent with real providers.
 agent-real:
     echo "pending: phase 10"

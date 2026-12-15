@@ -15,7 +15,7 @@ wings-shim (127.0.0.1) ◀── "remote API" called by Wings
 ```rust
 #[async_trait]
 pub trait InstanceProvider: Send + Sync {
-    fn kinds(&self) -> &'static [InstanceKind];
+    fn kinds(&self) -> &[InstanceKind];
     async fn create(&self, spec: InstanceSpec, progress: ProgressSink) -> Result<ExternalId>;
     async fn delete(&self, id: &ExternalId) -> Result<()>;
     async fn power(&self, id: &ExternalId, action: PowerAction) -> Result<()>;

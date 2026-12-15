@@ -6,11 +6,13 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-agent-core.workspace = true
+agent-core = { workspace = true, features = ["mock"] }
 leaf-proto.workspace = true
 leaf-kernel.workspace = true
+jiff.workspace = true
 tonic.workspace = true
 tokio.workspace = true
+tokio-stream.workspace = true
 async-trait.workspace = true
 futures.workspace = true
 serde.workspace = true

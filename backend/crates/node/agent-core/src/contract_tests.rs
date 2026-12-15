@@ -1,0 +1,151 @@
+//! The provider contract, run against every implementation in this crate.
+//!
+//! `run_contract` is the same suite real providers run, so the mock and the fake
+//! cannot drift from the port without failing here.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use crate::mock::MockProvider;
+use crate::provider::{
+    ExternalId, InstanceProvider, ProgressSink, RecordingSink, run_contract, spec,
+};
+use crate::testing::FakeProvider;
+use crate::{InstanceKind, InstanceSpec, InstanceState, PowerAction, ProviderRegistry};
+use async_trait::async_trait;
+use leaf_kernel::error::DomainError;
+use tokio::sync::Mutex;
+
+#[tokio::test]
+async fn fake_provider_honours_the_contract() {
+    run_contract(
+        || Arc::new(FakeProvider::serving(&[InstanceKind::Game])),
+        InstanceKind::Game,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn mock_provider_honours_the_contract() {
+    run_contract(
+        || Arc::new(MockProvider::serving(&[InstanceKind::Game])),
+        InstanceKind::Game,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn mock_provider_streams_progress_and_ends_in_success() {
+    let provider = MockProvider::every_kind();
+    let recorder = Arc::new(Mutex::new(RecordingSink::default()));
+
+    let created = provider
+        .create(
+            spec(InstanceKind::Container),
+            Box::new(Recorder(Arc::clone(&recorder))),
+        )
+        .await
+        .expect("the mock serves containers");
+
+    let seen = recorder.lock().await;
+
+    assert!(!seen.steps().is_empty(), "the mock reports progress");
+    match seen.outcome() {
+        Some(Ok(reported)) => assert_eq!(reported, &created),
+        Some(Err(error)) => panic!("the mock failed to create: {error}"),
+        None => panic!("the mock never reported an outcome"),
+    }
+}
+
+#[tokio::test]
+async fn mock_provider_refuses_a_kind_it_does_not_serve() {
+    let provider = MockProvider::serving(&[InstanceKind::Vm]);
+
+    let error = provider
+        .create(spec(InstanceKind::Game), Box::new(RecordingSink::default()))
+        .await
+        .expect_err("the mock serves VMs only");
+
+    assert!(error.to_string().contains("game"), "{error}");
+}
+
+#[tokio::test]
+async fn mock_provider_rejects_stopping_a_stopped_instance() {
+    let provider = MockProvider::every_kind();
+    let id = provider
+        .create(
+            spec(InstanceKind::Container),
+            Box::new(RecordingSink::default()),
+        )
+        .await
+        .expect("the mock serves containers");
+
+    provider
+        .power(&id, PowerAction::Stop)
+        .await
+        .expect("a running instance stops");
+    assert_eq!(
+        provider.status(&id).await.expect("the instance"),
+        InstanceState::Stopped
+    );
+
+    let error = provider
+        .power(&id, PowerAction::Stop)
+        .await
+        .expect_err("a stopped instance cannot stop again");
+
+    assert!(matches!(error, DomainError::Conflict(_)), "{error}");
+}
+
+#[tokio::test]
+async fn the_registry_dispatches_between_two_providers() {
+    let mut registry = ProviderRegistry::new();
+    registry
+        .register(Arc::new(MockProvider::serving(&[InstanceKind::Container])))
+        .expect("a free kind");
+    registry
+        .register(Arc::new(FakeProvider::serving(&[InstanceKind::Game])))
+        .expect("a free kind");
+
+    assert_eq!(
+        registry.kinds(),
+        [InstanceKind::Container, InstanceKind::Game]
+    );
+    assert!(registry.for_kind(InstanceKind::Vm).is_err());
+}
+
+#[tokio::test]
+async fn a_spec_reaches_the_mock_with_its_resources_intact() {
+    let provider = MockProvider::every_kind();
+    let created = provider
+        .create(
+            InstanceSpec::new(InstanceKind::Vm, 2, 2048, 10, "alpine", BTreeMap::new())
+                .expect("a valid spec"),
+            Box::new(RecordingSink::default()),
+        )
+        .await
+        .expect("the mock serves VMs");
+
+    let stats = provider.stats(&created).await.expect("the new instance");
+
+    assert_eq!(stats.memory_limit_mb, 2048);
+    assert!(provider.kinds().contains(&InstanceKind::Vm));
+}
+
+/// Forwards every call to a shared recorder, so the test can read it afterwards.
+struct Recorder(Arc<Mutex<RecordingSink>>);
+
+#[async_trait]
+impl ProgressSink for Recorder {
+    async fn step(&mut self, message: &str, percent: Option<u32>) {
+        self.0.lock().await.step(message, percent).await;
+    }
+
+    async fn succeeded(&mut self, id: &ExternalId) {
+        self.0.lock().await.succeeded(id).await;
+    }
+
+    async fn failed(&mut self, error: &DomainError) {
+        self.0.lock().await.failed(error).await;
+    }
+}
