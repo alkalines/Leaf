@@ -12,8 +12,8 @@
 
 ## 3. Nodes
 
-- [ ] 3.1 Add `Node` and `NodeStatus`, including last-seen stamping and optional certificate fingerprint, and verify the tests for status validation and liveness updates pass
-- [ ] 3.2 Add the `NodeRepository` and `NodeGateway` ports with fakes, and verify both contract suites pass against the fakes
+- [x] 3.1 Add `Node` and `NodeStatus`, including last-seen stamping and optional certificate fingerprint, and verify the tests for status validation and liveness updates pass
+- [x] 3.2 Add the `NodeRepository` and `NodeGateway` ports with fakes, and verify both contract suites pass against the fakes
 
 ## 4. Servers
 

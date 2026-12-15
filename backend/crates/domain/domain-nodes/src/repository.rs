@@ -1,0 +1,165 @@
+//! The node repository port and its contract suite.
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use leaf_kernel::error::DomainError;
+use leaf_kernel::id::NodeId;
+
+use crate::node::Node;
+
+/// Storage for [`Node`] records.
+#[async_trait]
+pub trait NodeRepository: Send + Sync {
+    /// Store a new node, rejecting a name another node already holds.
+    async fn create(&self, node: &Node) -> Result<(), DomainError>;
+
+    /// Find a node by identifier.
+    async fn find_by_id(&self, id: NodeId) -> Result<Option<Node>, DomainError>;
+
+    /// Find a node by its operator-facing name.
+    async fn find_by_name(&self, name: &str) -> Result<Option<Node>, DomainError>;
+
+    /// Replace the stored record for an existing node.
+    async fn update(&self, node: &Node) -> Result<(), DomainError>;
+
+    /// Remove a node, if present.
+    async fn delete(&self, id: NodeId) -> Result<(), DomainError>;
+
+    /// Every node, in a stable order.
+    async fn list(&self) -> Result<Vec<Node>, DomainError>;
+}
+
+/// Run the [`NodeRepository`] contract against one implementation.
+pub async fn run_contract(build: impl Fn() -> Arc<dyn NodeRepository>) {
+    creates_and_finds_by_id(build().as_ref()).await;
+    creates_and_finds_by_name(build().as_ref()).await;
+    rejects_a_taken_name(build().as_ref()).await;
+    updates_an_existing_node(build().as_ref()).await;
+    deletes_a_node(build().as_ref()).await;
+    lists_every_node(build().as_ref()).await;
+    reports_a_missing_node_as_absent(build().as_ref()).await;
+}
+
+fn node(name: &str) -> Node {
+    use crate::status::NodeStatus;
+
+    Node::new(
+        NodeId::new(),
+        name.to_owned(),
+        "10.0.0.5".to_owned(),
+        9090,
+        "rack-a".to_owned(),
+        NodeStatus::Offline,
+    )
+    .expect("the suite only builds valid nodes")
+}
+
+async fn creates_and_finds_by_id(repository: &dyn NodeRepository) {
+    let stored = node("by-id");
+    repository.create(&stored).await.expect("create succeeds");
+
+    assert_eq!(
+        repository
+            .find_by_id(stored.id())
+            .await
+            .expect("lookup succeeds"),
+        Some(stored)
+    );
+}
+
+async fn creates_and_finds_by_name(repository: &dyn NodeRepository) {
+    let stored = node("by-name");
+    repository.create(&stored).await.expect("create succeeds");
+
+    assert_eq!(
+        repository
+            .find_by_name("by-name")
+            .await
+            .expect("lookup succeeds"),
+        Some(stored)
+    );
+}
+
+async fn rejects_a_taken_name(repository: &dyn NodeRepository) {
+    repository
+        .create(&node("taken"))
+        .await
+        .expect("create succeeds");
+
+    let error = repository
+        .create(&node("taken"))
+        .await
+        .expect_err("two nodes cannot share a name");
+
+    assert!(matches!(error, DomainError::Conflict(_)), "{error}");
+}
+
+async fn updates_an_existing_node(repository: &dyn NodeRepository) {
+    let mut stored = node("update");
+    repository.create(&stored).await.expect("create succeeds");
+
+    stored.set_certificate_fingerprint(Some("AB:CD".to_owned()));
+    repository.update(&stored).await.expect("update succeeds");
+
+    let found = repository
+        .find_by_id(stored.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the node is present");
+
+    assert_eq!(found.certificate_fingerprint(), Some("AB:CD"));
+}
+
+async fn deletes_a_node(repository: &dyn NodeRepository) {
+    let stored = node("delete");
+    repository.create(&stored).await.expect("create succeeds");
+
+    repository
+        .delete(stored.id())
+        .await
+        .expect("delete succeeds");
+
+    assert_eq!(
+        repository
+            .find_by_id(stored.id())
+            .await
+            .expect("lookup succeeds"),
+        None
+    );
+}
+
+async fn lists_every_node(repository: &dyn NodeRepository) {
+    let first = node("list-one");
+    let second = node("list-two");
+    repository.create(&first).await.expect("create succeeds");
+    repository.create(&second).await.expect("create succeeds");
+
+    let listed = repository.list().await.expect("list succeeds");
+
+    assert_eq!(listed.len(), 2);
+    assert!(listed.contains(&first));
+    assert!(listed.contains(&second));
+}
+
+async fn reports_a_missing_node_as_absent(repository: &dyn NodeRepository) {
+    assert_eq!(
+        repository
+            .find_by_id(NodeId::new())
+            .await
+            .expect("lookup succeeds"),
+        None
+    );
+}
+
+#[cfg(feature = "fakes")]
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fakes::InMemoryNodeRepository;
+
+    #[tokio::test]
+    async fn in_memory_repository_honours_the_contract() {
+        run_contract(|| Arc::new(InMemoryNodeRepository::default())).await;
+    }
+}
