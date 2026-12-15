@@ -107,7 +107,7 @@ Before using a crate's API, confirm it on docs.rs for the installed version.
 - writing a test (fakes, database, E2E) → `docs/agents/testing.md`
 - touching `node/*`, Incus or Wings → `docs/agents/node.md`
 - touching `frontend/` → `docs/agents/frontend.md`
-- picking the next task → `openspec/changes/` (earliest unstarted change in build order; each change's `tasks.md` is the checklist, its `design.md` the how, and the merged specs in `openspec/specs/` the behavior)
+- picking the next task → `openspec/changes/` for active work (earliest unstarted change in build order; its `tasks.md` is the checklist, `design.md` the how), and `openspec/specs/` for the behavior already delivered; the whole build order is in `docs/agents/base.md`
 - writing any code → `code-practices` skill; writing docs/specs → `documentation` skill; committing → `git-commits` skill
 - proposing or changing a spec → `openspec-propose` / `openspec-apply-change` / `openspec-archive-change`
 
