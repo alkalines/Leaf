@@ -7,7 +7,7 @@ Until the API E2E change is applied, `just verify` runs only the steps that alre
 | Order | OpenSpec change | Delivers |
 |---|---|---|
 | 1 | `scaffold-monorepo` | Repository, toolchain, workspace, frontend, root files (done) |
-| 2 | `set-up-node-environment` | WSL2 node: Incus, Docker, Wings build (done) |
+| 2 | `set-up-node-environment` | WSL2 node: Incus, Docker, Wings runtime (done) |
 | 3 | `build-domain-model` | `kernel` + `domain-*` with the server state machine |
 | 4 | `build-persistence` | Migrations, SeaORM entities, `Pg*Repository` |
 | 5 | `define-agent-protocol` | `agent.proto`, codegen, health |

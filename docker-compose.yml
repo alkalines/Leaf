@@ -15,5 +15,40 @@ services:
       timeout: 5s
       retries: 10
 
+  # Backend toolchain: pinned nightly with Cranelift, mold, protoc,
+  # cargo-nextest and cargo-hakari. The repository is bind-mounted, so every
+  # cargo command runs against the working tree; the cargo-cache volume keeps
+  # CARGO_HOME and CARGO_TARGET_DIR between runs. Build it with `just
+  # build-toolchain` so the dev user matches the host uid/gid.
+  backend:
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+    environment:
+      DATABASE_URL: postgres://leaf:leaf@postgres:5432/leaf
+    volumes:
+      - .:/workspace
+      - cargo-cache:/cargo
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # One-off Wings build with a warm Go cache. Proves the fork compiles and
+  # leaves the binary in the wings-out volume; the runtime Wings on the node is
+  # still built by scripts/setup-wsl.sh.
+  wings-build:
+    image: golang:1.27.4-bookworm
+    working_dir: /src
+    command: go build -o /out/wings ./wings.go
+    volumes:
+      - ./node/wings:/src
+      - go-build-cache:/root/.cache/go-build
+      - go-mod-cache:/go/pkg/mod
+      - wings-out:/out
+
 volumes:
   pgdata:
+  cargo-cache:
+  go-build-cache:
+  go-mod-cache:
+  wings-out:

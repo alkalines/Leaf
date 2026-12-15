@@ -1,0 +1,39 @@
+# Design
+
+## Context
+
+`scripts/setup-wsl.sh` currently provisions two unrelated things in one WSL2 guest: the compile toolchain (Rust nightly with Cranelift, mold, protoc, `cargo-nextest`, `cargo-hakari`, Go, Bun) and the privileged node services (Incus, Docker, a root-owned Wings). Only the first half is needed to build and test the workspace, and it is the half that a plain Linux workstation can host in containers. `backend/.cargo/config.toml` already selects the Cranelift codegen backend for the dev profile and LLVM at `opt-level = 1` for dependencies, so the image only has to provide a nightly that ships `rustc-codegen-cranelift`.
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- One `docker compose` command compiles, lints, formats and tests the backend, with no Rust, Go, mold or protoc on the host.
+- Compilation caches survive across runs: cargo registry, git checkout and `target/` live in a named volume, so a second `just test` does not rebuild dependencies.
+- The pinned toolchain stays in `backend/rust-toolchain.toml`; the image reads it instead of repeating the version.
+- The image build does not depend on source files, so editing code never invalidates the image layers.
+
+**Non-Goals:**
+
+- Running Incus or a privileged Wings in containers; both stay on the WSL2 guest through `just incus-status` and `just wings`.
+- Hot reload for the backend binaries.
+- Replacing `scripts/setup-wsl.sh`; it keeps the node services.
+
+## Decisions
+
+- **Compile in `docker compose run`, not at image build time.** The source tree is bind-mounted and `CARGO_TARGET_DIR` points into the volume, so every recipe reuses one dependency build instead of rebuilding it per image layer. A `cargo-chef` or dummy-`main.rs` layer would only warm a build that the volume already keeps.
+- **One volume for `CARGO_HOME` and the target directory** (`/cargo`). `target/` outside the bind mount means no root-owned artifacts and no host `target/` churn; `CARGO_HOME` there keeps the registry between runs.
+- **A `dev` user created with the host uid/gid** (`--build-arg UID/GID` from `just build-toolchain`). Recipes that write into the checkout (`cargo fmt`, `cargo hakari generate`, `gen-api`) then produce files owned by the host user, and the volume is owned by the same user on first use.
+- **Toolchain from `rust-toolchain.toml`**, installed by running `cargo --version` beside a copy of the file: rustup auto-installs the pinned channel and its `rustc-codegen-cranelift` component. The pin has one home.
+- **`rust:1-slim-bookworm` as the base** for the official rustup layout; mold, clang, protoc, `cmake`/`perl` (for `aws-lc-sys`, pulled in by `tonic`'s `tls-aws-lc`) and `libclang-dev` come from apt.
+- **`cargo-nextest` and `cargo-hakari` pinned at install time** (`0.9.154`, `0.9.39`), so the image is reproducible and the tools are present in the layer, not the volume.
+- **Go builds in a stock `golang:1.27.4-bookworm` service** with `GOCACHE`/`GOMODCACHE` in volumes and the binary written to a volume, not to the bind mount: the Wings artifact the runtime uses is still the WSL one, so the Docker build only has to prove the fork compiles.
+- **Cranelift is a compile-speed choice, not a runtime one.** It shortens `cargo build`/`clippy` codegen; dependency crates stay on LLVM with `opt-level = 1` per `backend/.cargo/config.toml`, and their objects are what the target volume caches.
+- **Frontend stays on the host** (`just web` runs `bun run dev`): Vite's dev server needs the host browser and its file watcher, and `bun` is already installed.
+
+## Risks / Trade-offs
+
+- [First build is slow] → the image compiles two cargo tools and the toolchain installs nightly; both land in layers, so later builds are cached, and the volume removes the dependency rebuild that dominates the second run.
+- [Docker socket access is a capability, not a given] → `just` recipes fail with a permission error when the user is not in the `docker` group; the runbook states the one-line fix (`sudo usermod -aG docker $USER`, then re-login) instead of retrying with `sudo`.
+- [The Wings submodule is not always checked out] → `just wings-build` fails with Go's "no Go files" error in that state; the runbook says to run `git submodule update --init node/wings` first.
+- [Volume-held caches can go stale or fill the disk] → `docker compose down --volumes` drops both, and the runbook names it as the recovery step.

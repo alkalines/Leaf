@@ -96,6 +96,6 @@ Bug assessment skeleton:
 
 - Capabilities (one spec per capability under `openspec/specs/`): `servers`, `nodes`, `users`, `sessions`, `provisioning`, `console`, `admin`. Create a capability only when the first requirement for it exists.
 - `openspec/config.yaml` carries the project context and per-artifact rules; read it before writing a change.
-- `docs/agents/` holds runbooks: `architecture.md` (crate map, dependency graph, patterns), `base.md` (build order and what each change delivers), `testing.md`, `rest-api.md`, `node.md`, `frontend.md`, `environment.md` (WSL2 node setup).
+- `docs/agents/` holds runbooks: `architecture.md` (crate map, dependency graph, patterns), `base.md` (build order and what each change delivers), `testing.md`, `rest-api.md`, `node.md`, `frontend.md`, `environment.md` (Docker toolchain and WSL2 node setup).
 - Before finishing documentation work: run `openspec validate --all --strict` when specs or changes changed, re-read the diff to confirm prose is unwrapped single lines, and confirm no behavior was duplicated into `docs/`.
 - Every artifact and runbook is English-only; a Portuguese word or identifier is a defect, not a style choice.

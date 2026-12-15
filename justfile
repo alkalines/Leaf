@@ -1,11 +1,26 @@
 # justfile — root of the monorepo. Every recipe is run from here.
+#
+# Cargo commands run in the `backend` container (docker/backend.Dockerfile):
+# pinned nightly with Cranelift, mold, protoc, cargo-nextest and cargo-hakari.
+# The repository is bind-mounted and the cargo-cache volume keeps CARGO_HOME and
+# target/ between runs. Run `just build-toolchain` once first.
+# Runbook: docs/agents/environment.md
 
 backend := "backend"
 frontend := "frontend"
 
+# Compile, lint and test: no services needed, so compose starts none.
+cargo-run := "docker compose run --rm -T --no-deps backend cargo"
+# Commands that talk to Postgres: let compose bring the database up.
+cargo-run-db := "docker compose run --rm -T backend cargo"
+
 # List every recipe.
 default:
     @just --list
+
+# Build the backend toolchain image for the current host uid/gid.
+build-toolchain:
+    docker compose build --build-arg DEV_UID=$(id -u) --build-arg DEV_GID=$(id -g) backend
 
 # Start Postgres for local development.
 dev-db:
@@ -13,25 +28,25 @@ dev-db:
 
 # Run database migrations.
 migrate:
-    cd {{backend}} && cargo run -p db-migration
+    {{cargo-run-db}} run -p db-migration
 
 # Run the HTTP panel.
 api:
-    cd {{backend}} && cargo run -p leaf-api
+    {{cargo-run-db}} run -p leaf-api
 
 # Run the job worker.
 worker:
-    cd {{backend}} && cargo run -p leaf-worker
+    {{cargo-run-db}} run -p leaf-worker
 
 # Run the node agent with the mock provider.
 agent:
-    cd {{backend}} && cargo run -p leaf-agent -- --mock
+    {{cargo-run-db}} run -p leaf-agent -- --mock
 
 # Run the node agent with real providers.
 agent-real:
     echo "pending: phase 10"
 
-# Prepare the WSL2 node environment (toolchain, Docker, Postgres, Incus, Wings).
+# Prepare the WSL2 node environment (Incus and the Wings runtime).
 setup-node:
     wsl -d Ubuntu -- bash scripts/setup-wsl.sh
 
@@ -43,37 +58,41 @@ incus-status:
 wings:
     wsl -d Ubuntu -- bash -lc 'sudo ~/src/wings/build/wings --config /etc/pelican/config.yml --debug'
 
+# Build the forked Wings in Docker with a warm Go cache.
+wings-build:
+    docker compose run --rm -T wings-build
+
 # Run the frontend dev server.
 web:
     cd {{frontend}} && bun run dev
 
 # Regenerate the frontend API client from the backend OpenAPI document.
 gen-api:
-    cd {{backend}} && cargo run -p leaf-api -- openapi > openapi.json
+    {{cargo-run}} run -p leaf-api -- openapi > {{backend}}/openapi.json
     cd {{frontend}} && bun run gen:api
 
 # Regenerate the workspace-hack crate.
 hakari:
-    cd {{backend}} && cargo hakari generate
+    {{cargo-run}} hakari generate
 
 # Check formatting.
 fmt-check:
-    cd {{backend}} && cargo fmt --all -- --check
+    {{cargo-run}} fmt --all -- --check
     cd {{frontend}} && bunx biome format
 
 # Format everything.
 fmt:
-    cd {{backend}} && cargo fmt --all
+    {{cargo-run}} fmt --all
     cd {{frontend}} && bunx biome format --write
 
 # Lint everything.
 lint:
-    cd {{backend}} && cargo clippy --workspace --all-targets -- -D warnings
+    {{cargo-run}} clippy --workspace --all-targets -- -D warnings
     cd {{frontend}} && bun run lint
 
 # Run the fast in-memory test suite.
 test:
-    cd {{backend}} && cargo nextest run --workspace --no-tests=pass
+    {{cargo-run}} nextest run --workspace --no-tests=pass
 
 # Run the database-backed test suite.
 test-db:
