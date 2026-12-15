@@ -20,6 +20,7 @@ axum = { version = "0.8", features = ["macros", "ws"] }
 axum-core = { version = "0.5", default-features = false, features = ["tracing"] }
 base64-2b5c6dc72f624058 = { package = "base64", version = "0.23" }
 base64-3c51e837cfc5589a = { package = "base64", version = "0.22" }
+bytes = { version = "1" }
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 deranged = { version = "0.5", features = ["serde"] }
 digest = { version = "0.11", features = ["alloc", "mac", "oid"] }
@@ -40,7 +41,9 @@ memchr = { version = "2" }
 num-traits = { version = "0.2", default-features = false, features = ["i128", "std"] }
 once_cell = { version = "1" }
 percent-encoding = { version = "2" }
+prost = { version = "0.14" }
 rand = { version = "0.10" }
+regex = { version = "1" }
 regex-automata = { version = "0.4", default-features = false, features = ["dfa-build", "dfa-onepass", "hybrid", "meta", "nfa-backtrack", "perf-inline", "perf-literal", "std", "unicode"] }
 regex-syntax = { version = "0.8" }
 rust_decimal = { version = "1", default-features = false, features = ["maths", "serde", "std"] }
@@ -72,6 +75,7 @@ uuid = { version = "1", features = ["serde", "v7"] }
 
 [build-dependencies]
 base64-3c51e837cfc5589a = { package = "base64", version = "0.22" }
+bytes = { version = "1" }
 cc = { version = "1", default-features = false, features = ["parallel"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 deranged = { version = "0.5", features = ["serde"] }
@@ -92,8 +96,10 @@ num-traits = { version = "0.2", default-features = false, features = ["i128", "s
 once_cell = { version = "1" }
 percent-encoding = { version = "2" }
 proc-macro2 = { version = "1" }
+prost = { version = "0.14" }
 quote = { version = "1" }
 rand = { version = "0.10" }
+regex = { version = "1" }
 regex-automata = { version = "0.4", default-features = false, features = ["dfa-build", "dfa-onepass", "hybrid", "meta", "nfa-backtrack", "perf-inline", "perf-literal", "std", "unicode"] }
 regex-syntax = { version = "0.8" }
 rust_decimal = { version = "1", default-features = false, features = ["maths", "serde", "std"] }
