@@ -13,7 +13,11 @@ $ just test
 
 `just build-toolchain` builds the image with the host uid/gid, so files written into the checkout by `cargo fmt`, `cargo hakari generate` or `just gen-api` belong to you. The repository is bind-mounted at `/workspace`; `CARGO_HOME` and the target directory live in the `cargo-cache` volume at `/cargo`, which is what makes a second `just test` reuse the dependency build instead of compiling it again.
 
+The image sets `SQLX_OFFLINE=true`. `apalis-postgres` validates its SQL with `query_file!` macros at compile time and ships a `.sqlx` cache; without the flag the macros want a live Postgres, so a clean checkout cannot compile at all. Queries the panel runs are unaffected.
+
 Every recipe that runs cargo does it through `docker compose run`, so the same commands work from a shell, from CI or from an agent: `just fmt`, `just fmt-check`, `just lint`, `just test`, `just hakari`, `just gen-api`, `just migrate`, `just api`, `just worker`, `just agent`.
+
+`just gen-api` needs two things beyond the Rust side: `bins/api` answers `leaf-api openapi` with the document on stdout, and the frontend pins `typescript@~6.0.3` because `@hey-api/openapi-ts` imports the compiler API, which `typescript@7` no longer ships.
 
 The frontend stays on the host: `just web` runs `bun run dev` in `frontend/`, because the Vite dev server talks to your browser.
 
