@@ -121,7 +121,9 @@ mod tests {
     #[test]
     fn console_input_and_output_round_trip() {
         round_trip(&v1::ConsoleInput {
-            payload: Some(v1::console_input::Payload::Data(b"list\n".to_vec())),
+            payload: Some(v1::console_input::Payload::Open(v1::ConsoleOpen {
+                provider_id: "abc123".to_owned(),
+            })),
         });
         round_trip(&v1::ConsoleInput {
             payload: Some(v1::console_input::Payload::Resize(v1::ConsoleSize {

@@ -5,8 +5,21 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[dependencies]
+agent-core = { workspace = true, features = ["mock"] }
+agent-grpc.workspace = true
+leaf-config.workspace = true
+leaf-telemetry.workspace = true
+pki.workspace = true
+leaf-proto.workspace = true
+anyhow.workspace = true
+tokio.workspace = true
+tonic.workspace = true
+tonic-health.workspace = true
+tonic-reflection.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
+tracing.workspace = true
+workspace-hack = { version = "0.1", path = "../../crates/workspace-hack" }
+
 [lints]
 workspace = true
-
-[dependencies]
-workspace-hack = { version = "0.1", path = "../../crates/workspace-hack" }
