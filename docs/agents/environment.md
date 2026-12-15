@@ -15,9 +15,9 @@ $ just test
 
 The image sets `SQLX_OFFLINE=true`. `apalis-postgres` validates its SQL with `query_file!` macros at compile time and ships a `.sqlx` cache; without the flag the macros want a live Postgres, so a clean checkout cannot compile at all. Queries the panel runs are unaffected.
 
-Every recipe that runs cargo does it through `docker compose run`, so the same commands work from a shell, from CI or from an agent: `just fmt`, `just fmt-check`, `just lint`, `just test`, `just hakari`, `just gen-api`, `just migrate`, `just api`, `just worker`, `just agent`.
+Every recipe that runs cargo does it through `docker compose run`, so the same commands work from a shell, from CI or from an agent: `just fmt`, `just fmt-check`, `just lint`, `just test`, `just hakari`, `just gen-api`, `just migrate`, `just pki-init`, `just agent-build`.
 
-`just gen-api` needs two things beyond the Rust side: `bins/api` answers `leaf-api openapi` with the document on stdout, and the frontend pins `typescript@~6.0.3` because `@hey-api/openapi-ts` imports the compiler API, which `typescript@7` no longer ships.
+The backend dev stack runs in one compose service, `panel` (profile `dev`, built from the same toolchain image): `docker/stack-init.sh` applies the migrations, creates the development certificates when they are missing, and runs the mock agent, the API and the worker under one supervisor loop. `just dev-up` builds and starts it (Postgres included), waits for `GET /api/v1/health`, and seeds the mock node `agent` at `agent:7171` on the compose network; `just dev-logs` follows it and `just dev-down` stops it. The API is published on host loopback as `127.0.0.1:8080`, which is what the Vite dev server proxies to. A second `just dev-up` reuses the cargo cache, and the certificates survive in `data/pki` until deleted.
 
 The frontend stays on the host: `just web` runs `bun run dev` in `frontend/`, because the Vite dev server talks to your browser.
 

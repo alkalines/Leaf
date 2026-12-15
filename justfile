@@ -44,17 +44,40 @@ dev-db:
 migrate:
     {{cargo-run-db}} run -p db-migration
 
-# Run the HTTP panel.
-api:
-    {{cargo-run-db}} run -p leaf-api
+# --- The backend dev stack --------------------------------------------------
 
-# Run the job worker.
-worker:
-    {{cargo-run-db}} run -p leaf-worker
+# Start the whole backend in Docker: Postgres, then one `panel` container that
+# applies the migrations, creates the development certificates and runs the
+# mock agent, the API and the worker (docker/stack-init.sh). The API is
+# published on host loopback, so the Vite dev server (`just web`) proxies to
+# it; the first boot compiles the workspace, later boots reuse the cargo cache.
+# `dev-up` also seeds the mock node `agent` and waits for the health route.
+dev-up:
+    {{docker-cmd}} compose --profile dev build --build-arg DEV_UID=$(id -u) --build-arg DEV_GID=$(id -g) panel
+    {{docker-cmd}} compose --profile dev up -d panel
+    # The first boot compiles before the API listens, so the wait is long.
+    @ok=0; for _ in $(seq 1 1800); do \
+        if curl --silent --fail --output /dev/null http://127.0.0.1:8080/api/v1/health; then \
+            ok=1; break; \
+        fi; \
+        sleep 1; \
+    done; \
+    if [ "$ok" -ne 1 ]; then \
+        echo "dev-up: the API never answered; run just dev-logs" >&2; exit 1; \
+    fi; \
+    echo "dev-up: the stack is up; follow it with just dev-logs"
+    # The mock node the panel provisions on. Idempotent, so a re-run only
+    # brings it back after an administrator deleted it.
+    {{docker-cmd}} compose exec -T postgres psql -U leaf -d leaf -v ON_ERROR_STOP=1 \
+        -c "insert into nodes (id, name, hostname, port, location, status) values ('00000000-0000-4000-8000-000000000001', 'agent', 'agent', 7171, 'dev', 'offline') on conflict (name) do nothing"
 
-# Run the node agent with the mock provider.
-agent:
-    {{cargo-run-db}} run -p leaf-agent -- --mock
+# Follow the stack's logs: agent, API and worker.
+dev-logs:
+    {{docker-cmd}} compose --profile dev logs -f panel
+
+# Stop the stack. The database, certificates and cargo cache survive.
+dev-down:
+    {{docker-cmd}} compose --profile dev stop panel
 
 # Create the development certificate authority and the panel client certificate.
 pki-init:
