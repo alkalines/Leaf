@@ -6,6 +6,8 @@
       "**",
       "!**/dist",
       "!**/node_modules",
+      "!**/test-results",
+      "!**/playwright-report",
       "!**/src/client",
       "!**/src/routeTree.gen.ts"
     ]
