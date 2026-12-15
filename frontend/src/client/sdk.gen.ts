@@ -51,6 +51,9 @@ import type {
   ListNodesData,
   ListNodesErrors,
   ListNodesResponses,
+  ListPlacementData,
+  ListPlacementErrors,
+  ListPlacementResponses,
   ListPowerActionsData,
   ListPowerActionsErrors,
   ListPowerActionsResponses,
@@ -126,13 +129,13 @@ export type Options<
  * Returns `404` for an unknown allocation.
  */
 export const removeAllocation = <ThrowOnError extends boolean = false>(
-  options?: Options<RemoveAllocationData, ThrowOnError>,
+  options: Options<RemoveAllocationData, ThrowOnError>,
 ): RequestResult<
   RemoveAllocationResponses,
   RemoveAllocationErrors,
   ThrowOnError
 > =>
-  (options?.client ?? client).delete<
+  (options.client ?? client).delete<
     RemoveAllocationResponses,
     RemoveAllocationErrors,
     ThrowOnError
@@ -146,9 +149,9 @@ export const removeAllocation = <ThrowOnError extends boolean = false>(
  * Returns `404` for an unknown allocation.
  */
 export const getAllocation = <ThrowOnError extends boolean = false>(
-  options?: Options<GetAllocationData, ThrowOnError>,
+  options: Options<GetAllocationData, ThrowOnError>,
 ): RequestResult<GetAllocationResponses, GetAllocationErrors, ThrowOnError> =>
-  (options?.client ?? client).get<
+  (options.client ?? client).get<
     GetAllocationResponses,
     GetAllocationErrors,
     ThrowOnError
@@ -178,13 +181,41 @@ export const listNodes = <ThrowOnError extends boolean = false>(
  * Returns `409` for a taken name and `422` for a blank name or hostname.
  */
 export const registerNode = <ThrowOnError extends boolean = false>(
-  options?: Options<RegisterNodeData, ThrowOnError>,
+  options: Options<RegisterNodeData, ThrowOnError>,
 ): RequestResult<RegisterNodeResponses, RegisterNodeErrors, ThrowOnError> =>
-  (options?.client ?? client).post<
+  (options.client ?? client).post<
     RegisterNodeResponses,
     RegisterNodeErrors,
     ThrowOnError
-  >({ url: "/api/v1/nodes", ...options });
+  >({
+    url: "/api/v1/nodes",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /nodes/placement`: the nodes a server may be created on.
+ *
+ * A regular user creates servers but does not administer nodes, so this read is
+ * open to any session while the administrative list stays admin-only. It
+ * exposes nothing an address would: the panel dials the node, the browser never
+ * does.
+ *
+ * # Errors
+ *
+ * Returns `401` without a session.
+ */
+export const listPlacement = <ThrowOnError extends boolean = false>(
+  options?: Options<ListPlacementData, ThrowOnError>,
+): RequestResult<ListPlacementResponses, ListPlacementErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    ListPlacementResponses,
+    ListPlacementErrors,
+    ThrowOnError
+  >({ url: "/api/v1/nodes/placement", ...options });
 
 /**
  * `DELETE /nodes/{id}`: remove a node.
@@ -194,9 +225,9 @@ export const registerNode = <ThrowOnError extends boolean = false>(
  * Returns `404` for an unknown node and `409` while it still hosts servers.
  */
 export const removeNode = <ThrowOnError extends boolean = false>(
-  options?: Options<RemoveNodeData, ThrowOnError>,
+  options: Options<RemoveNodeData, ThrowOnError>,
 ): RequestResult<RemoveNodeResponses, RemoveNodeErrors, ThrowOnError> =>
-  (options?.client ?? client).delete<
+  (options.client ?? client).delete<
     RemoveNodeResponses,
     RemoveNodeErrors,
     ThrowOnError
@@ -210,13 +241,11 @@ export const removeNode = <ThrowOnError extends boolean = false>(
  * Returns `404` for an unknown node.
  */
 export const getNode = <ThrowOnError extends boolean = false>(
-  options?: Options<GetNodeData, ThrowOnError>,
+  options: Options<GetNodeData, ThrowOnError>,
 ): RequestResult<GetNodeResponses, GetNodeErrors, ThrowOnError> =>
-  (options?.client ?? client).get<
-    GetNodeResponses,
-    GetNodeErrors,
-    ThrowOnError
-  >({ url: "/api/v1/nodes/{id}", ...options });
+  (options.client ?? client).get<GetNodeResponses, GetNodeErrors, ThrowOnError>(
+    { url: "/api/v1/nodes/{id}", ...options },
+  );
 
 /**
  * `PATCH /nodes/{id}`: change a node.
@@ -226,13 +255,20 @@ export const getNode = <ThrowOnError extends boolean = false>(
  * Returns `404` for an unknown node and `422` for a value it rejects.
  */
 export const updateNode = <ThrowOnError extends boolean = false>(
-  options?: Options<UpdateNodeData, ThrowOnError>,
+  options: Options<UpdateNodeData, ThrowOnError>,
 ): RequestResult<UpdateNodeResponses, UpdateNodeErrors, ThrowOnError> =>
-  (options?.client ?? client).patch<
+  (options.client ?? client).patch<
     UpdateNodeResponses,
     UpdateNodeErrors,
     ThrowOnError
-  >({ url: "/api/v1/nodes/{id}", ...options });
+  >({
+    url: "/api/v1/nodes/{id}",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
 
 /**
  * `GET /nodes/{id}/allocations`: the ports of a node.
@@ -242,13 +278,13 @@ export const updateNode = <ThrowOnError extends boolean = false>(
  * Returns `404` for an unknown node.
  */
 export const listAllocations = <ThrowOnError extends boolean = false>(
-  options?: Options<ListAllocationsData, ThrowOnError>,
+  options: Options<ListAllocationsData, ThrowOnError>,
 ): RequestResult<
   ListAllocationsResponses,
   ListAllocationsErrors,
   ThrowOnError
 > =>
-  (options?.client ?? client).get<
+  (options.client ?? client).get<
     ListAllocationsResponses,
     ListAllocationsErrors,
     ThrowOnError
@@ -262,17 +298,24 @@ export const listAllocations = <ThrowOnError extends boolean = false>(
  * Returns `404` for an unknown node and `422` for a malformed address.
  */
 export const createAllocation = <ThrowOnError extends boolean = false>(
-  options?: Options<CreateAllocationData, ThrowOnError>,
+  options: Options<CreateAllocationData, ThrowOnError>,
 ): RequestResult<
   CreateAllocationResponses,
   CreateAllocationErrors,
   ThrowOnError
 > =>
-  (options?.client ?? client).post<
+  (options.client ?? client).post<
     CreateAllocationResponses,
     CreateAllocationErrors,
     ThrowOnError
-  >({ url: "/api/v1/nodes/{id}/allocations", ...options });
+  >({
+    url: "/api/v1/nodes/{id}/allocations",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
 
 /**
  * `GET /servers`: the servers the caller may see.
@@ -299,13 +342,20 @@ export const listServers = <ThrowOnError extends boolean = false>(
  * for a name or spec the domain rejects.
  */
 export const createServer = <ThrowOnError extends boolean = false>(
-  options?: Options<CreateServerData, ThrowOnError>,
+  options: Options<CreateServerData, ThrowOnError>,
 ): RequestResult<CreateServerResponses, CreateServerErrors, ThrowOnError> =>
-  (options?.client ?? client).post<
+  (options.client ?? client).post<
     CreateServerResponses,
     CreateServerErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers", ...options });
+  >({
+    url: "/api/v1/servers",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
 
 /**
  * `DELETE /servers/{id}`: request deletion.
@@ -316,9 +366,9 @@ export const createServer = <ThrowOnError extends boolean = false>(
  * already being deleted.
  */
 export const removeServer = <ThrowOnError extends boolean = false>(
-  options?: Options<RemoveServerData, ThrowOnError>,
+  options: Options<RemoveServerData, ThrowOnError>,
 ): RequestResult<RemoveServerResponses, RemoveServerErrors, ThrowOnError> =>
-  (options?.client ?? client).delete<
+  (options.client ?? client).delete<
     RemoveServerResponses,
     RemoveServerErrors,
     ThrowOnError
@@ -332,9 +382,9 @@ export const removeServer = <ThrowOnError extends boolean = false>(
  * Returns `404` for a server the caller may not see.
  */
 export const getServer = <ThrowOnError extends boolean = false>(
-  options?: Options<GetServerData, ThrowOnError>,
+  options: Options<GetServerData, ThrowOnError>,
 ): RequestResult<GetServerResponses, GetServerErrors, ThrowOnError> =>
-  (options?.client ?? client).get<
+  (options.client ?? client).get<
     GetServerResponses,
     GetServerErrors,
     ThrowOnError
@@ -349,13 +399,20 @@ export const getServer = <ThrowOnError extends boolean = false>(
  * worked on, and `422` for a blank name.
  */
 export const updateServer = <ThrowOnError extends boolean = false>(
-  options?: Options<UpdateServerData, ThrowOnError>,
+  options: Options<UpdateServerData, ThrowOnError>,
 ): RequestResult<UpdateServerResponses, UpdateServerErrors, ThrowOnError> =>
-  (options?.client ?? client).patch<
+  (options.client ?? client).patch<
     UpdateServerResponses,
     UpdateServerErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}", ...options });
+  >({
+    url: "/api/v1/servers/{id}",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
 
 /**
  * `GET /servers/{id}/power-actions`: the history.
@@ -365,13 +422,13 @@ export const updateServer = <ThrowOnError extends boolean = false>(
  * Returns `404` for a server the caller may not see.
  */
 export const listPowerActions = <ThrowOnError extends boolean = false>(
-  options?: Options<ListPowerActionsData, ThrowOnError>,
+  options: Options<ListPowerActionsData, ThrowOnError>,
 ): RequestResult<
   ListPowerActionsResponses,
   ListPowerActionsErrors,
   ThrowOnError
 > =>
-  (options?.client ?? client).get<
+  (options.client ?? client).get<
     ListPowerActionsResponses,
     ListPowerActionsErrors,
     ThrowOnError
@@ -386,13 +443,20 @@ export const listPowerActions = <ThrowOnError extends boolean = false>(
  * state does not allow the action, and `422` for an action outside the set.
  */
 export const requestPower = <ThrowOnError extends boolean = false>(
-  options?: Options<RequestPowerData, ThrowOnError>,
+  options: Options<RequestPowerData, ThrowOnError>,
 ): RequestResult<RequestPowerResponses, RequestPowerErrors, ThrowOnError> =>
-  (options?.client ?? client).post<
+  (options.client ?? client).post<
     RequestPowerResponses,
     RequestPowerErrors,
     ThrowOnError
-  >({ url: "/api/v1/servers/{id}/power-actions", ...options });
+  >({
+    url: "/api/v1/servers/{id}/power-actions",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
 
 /**
  * `POST /sessions`: log in and start a session.
@@ -470,13 +534,20 @@ export const listUsers = <ThrowOnError extends boolean = false>(
  * a non-administrator asks for the administrator role.
  */
 export const registerUser = <ThrowOnError extends boolean = false>(
-  options?: Options<RegisterUserData, ThrowOnError>,
+  options: Options<RegisterUserData, ThrowOnError>,
 ): RequestResult<RegisterUserResponses, RegisterUserErrors, ThrowOnError> =>
-  (options?.client ?? client).post<
+  (options.client ?? client).post<
     RegisterUserResponses,
     RegisterUserErrors,
     ThrowOnError
-  >({ url: "/api/v1/users", ...options });
+  >({
+    url: "/api/v1/users",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
 
 /**
  * `GET /users/me`: the logged-in account.
@@ -501,13 +572,20 @@ export const getMe = <ThrowOnError extends boolean = false>(
  * Returns `422` for a malformed address.
  */
 export const updateMe = <ThrowOnError extends boolean = false>(
-  options?: Options<UpdateMeData, ThrowOnError>,
+  options: Options<UpdateMeData, ThrowOnError>,
 ): RequestResult<UpdateMeResponses, UpdateMeErrors, ThrowOnError> =>
-  (options?.client ?? client).patch<
+  (options.client ?? client).patch<
     UpdateMeResponses,
     UpdateMeErrors,
     ThrowOnError
-  >({ url: "/api/v1/users/me", ...options });
+  >({
+    url: "/api/v1/users/me",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
 
 /**
  * `PUT /users/me/password`: change the password.
@@ -517,13 +595,20 @@ export const updateMe = <ThrowOnError extends boolean = false>(
  * Returns `422` when the current password is wrong or the new one is blank.
  */
 export const changePassword = <ThrowOnError extends boolean = false>(
-  options?: Options<ChangePasswordData, ThrowOnError>,
+  options: Options<ChangePasswordData, ThrowOnError>,
 ): RequestResult<ChangePasswordResponses, ChangePasswordErrors, ThrowOnError> =>
-  (options?.client ?? client).put<
+  (options.client ?? client).put<
     ChangePasswordResponses,
     ChangePasswordErrors,
     ThrowOnError
-  >({ url: "/api/v1/users/me/password", ...options });
+  >({
+    url: "/api/v1/users/me/password",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
 
 /**
  * `DELETE /users/me/two-factor`: turn 2FA off.
@@ -534,17 +619,24 @@ export const changePassword = <ThrowOnError extends boolean = false>(
  * active.
  */
 export const disableTwoFactor = <ThrowOnError extends boolean = false>(
-  options?: Options<DisableTwoFactorData, ThrowOnError>,
+  options: Options<DisableTwoFactorData, ThrowOnError>,
 ): RequestResult<
   DisableTwoFactorResponses,
   DisableTwoFactorErrors,
   ThrowOnError
 > =>
-  (options?.client ?? client).delete<
+  (options.client ?? client).delete<
     DisableTwoFactorResponses,
     DisableTwoFactorErrors,
     ThrowOnError
-  >({ url: "/api/v1/users/me/two-factor", ...options });
+  >({
+    url: "/api/v1/users/me/two-factor",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
 
 /**
  * `POST /users/me/two-factor`: start activation.
@@ -571,17 +663,24 @@ export const beginTwoFactor = <ThrowOnError extends boolean = false>(
  * pending.
  */
 export const confirmTwoFactor = <ThrowOnError extends boolean = false>(
-  options?: Options<ConfirmTwoFactorData, ThrowOnError>,
+  options: Options<ConfirmTwoFactorData, ThrowOnError>,
 ): RequestResult<
   ConfirmTwoFactorResponses,
   ConfirmTwoFactorErrors,
   ThrowOnError
 > =>
-  (options?.client ?? client).post<
+  (options.client ?? client).post<
     ConfirmTwoFactorResponses,
     ConfirmTwoFactorErrors,
     ThrowOnError
-  >({ url: "/api/v1/users/me/two-factor/verifications", ...options });
+  >({
+    url: "/api/v1/users/me/two-factor/verifications",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
 
 /**
  * `DELETE /users/{id}`: remove an account.
@@ -591,9 +690,9 @@ export const confirmTwoFactor = <ThrowOnError extends boolean = false>(
  * Returns `404` for an account the caller may not see.
  */
 export const removeUser = <ThrowOnError extends boolean = false>(
-  options?: Options<RemoveUserData, ThrowOnError>,
+  options: Options<RemoveUserData, ThrowOnError>,
 ): RequestResult<RemoveUserResponses, RemoveUserErrors, ThrowOnError> =>
-  (options?.client ?? client).delete<
+  (options.client ?? client).delete<
     RemoveUserResponses,
     RemoveUserErrors,
     ThrowOnError
@@ -607,13 +706,11 @@ export const removeUser = <ThrowOnError extends boolean = false>(
  * Returns `404` for an account the caller may not see.
  */
 export const getUser = <ThrowOnError extends boolean = false>(
-  options?: Options<GetUserData, ThrowOnError>,
+  options: Options<GetUserData, ThrowOnError>,
 ): RequestResult<GetUserResponses, GetUserErrors, ThrowOnError> =>
-  (options?.client ?? client).get<
-    GetUserResponses,
-    GetUserErrors,
-    ThrowOnError
-  >({ url: "/api/v1/users/{id}", ...options });
+  (options.client ?? client).get<GetUserResponses, GetUserErrors, ThrowOnError>(
+    { url: "/api/v1/users/{id}", ...options },
+  );
 
 /**
  * `PATCH /users/{id}`: change an account.
@@ -624,10 +721,17 @@ export const getUser = <ThrowOnError extends boolean = false>(
  * to change the role, and `422` for a malformed address.
  */
 export const updateUser = <ThrowOnError extends boolean = false>(
-  options?: Options<UpdateUserData, ThrowOnError>,
+  options: Options<UpdateUserData, ThrowOnError>,
 ): RequestResult<UpdateUserResponses, UpdateUserErrors, ThrowOnError> =>
-  (options?.client ?? client).patch<
+  (options.client ?? client).patch<
     UpdateUserResponses,
     UpdateUserErrors,
     ThrowOnError
-  >({ url: "/api/v1/users/{id}", ...options });
+  >({
+    url: "/api/v1/users/{id}",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
