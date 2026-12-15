@@ -11,6 +11,7 @@ use leaf_kernel::error::DomainError;
 use leaf_kernel::id::ServerId;
 use serde::{Deserialize, Serialize};
 
+use crate::power::PowerAction;
 use crate::server::Server;
 
 /// Work the worker performs against a node.
@@ -34,20 +35,6 @@ pub enum Job {
         /// What to do to it.
         action: PowerAction,
     },
-}
-
-/// The power operations a user can request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PowerAction {
-    /// Power on.
-    Start,
-    /// Power off, waiting for the instance to shut down.
-    Stop,
-    /// Reboot.
-    Restart,
-    /// Power off immediately.
-    Kill,
 }
 
 /// Where the panel hands work to the worker.

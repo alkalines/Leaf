@@ -94,9 +94,9 @@ lint:
 test:
     {{cargo-run}} nextest run --workspace --no-tests=pass
 
-# Run the database-backed test suite.
-test-db:
-    echo "pending: phase 2"
+# Run the database-backed test suite against the dev Postgres.
+test-db: dev-db
+    {{cargo-run-db}} nextest run -p persistence --features db-tests --no-tests=pass
 
 # Run end-to-end tests.
 e2e:

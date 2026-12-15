@@ -146,6 +146,14 @@ impl Node {
         self.name = name;
         Ok(())
     }
+
+    /// Restore a stamp read from storage.
+    ///
+    /// Persistence uses this to rebuild the record; live code still reports
+    /// through [`Node::record_heartbeat`], which reads the clock.
+    pub fn set_last_seen(&mut self, last_seen: Option<Timestamp>) {
+        self.last_seen = last_seen;
+    }
 }
 
 #[cfg(test)]

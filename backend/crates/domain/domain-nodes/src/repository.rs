@@ -31,14 +31,23 @@ pub trait NodeRepository: Send + Sync {
 }
 
 /// Run the [`NodeRepository`] contract against one implementation.
-pub async fn run_contract(build: impl Fn() -> Arc<dyn NodeRepository>) {
-    creates_and_finds_by_id(build().as_ref()).await;
-    creates_and_finds_by_name(build().as_ref()).await;
-    rejects_a_taken_name(build().as_ref()).await;
-    updates_an_existing_node(build().as_ref()).await;
-    deletes_a_node(build().as_ref()).await;
-    lists_every_node(build().as_ref()).await;
-    reports_a_missing_node_as_absent(build().as_ref()).await;
+///
+/// `build` hands out a repository with no rows, and it is awaited because an
+/// adapter backed by a database clears its rows asynchronously; the fake simply
+/// returns a new instance. The suite calls it once per case, so the cases stay
+/// independent.
+pub async fn run_contract<F, Fut>(build: F)
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = Arc<dyn NodeRepository>>,
+{
+    creates_and_finds_by_id(build().await.as_ref()).await;
+    creates_and_finds_by_name(build().await.as_ref()).await;
+    rejects_a_taken_name(build().await.as_ref()).await;
+    updates_an_existing_node(build().await.as_ref()).await;
+    deletes_a_node(build().await.as_ref()).await;
+    lists_every_node(build().await.as_ref()).await;
+    reports_a_missing_node_as_absent(build().await.as_ref()).await;
 }
 
 fn node(name: &str) -> Node {
@@ -160,6 +169,10 @@ mod tests {
 
     #[tokio::test]
     async fn in_memory_repository_honours_the_contract() {
-        run_contract(|| Arc::new(InMemoryNodeRepository::default())).await;
+        run_contract(|| async {
+            let repository: Arc<dyn NodeRepository> = Arc::new(InMemoryNodeRepository::default());
+            repository
+        })
+        .await;
     }
 }

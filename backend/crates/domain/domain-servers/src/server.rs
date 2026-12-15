@@ -24,6 +24,8 @@ pub struct Server {
     spec: ServerSpec,
     status: ServerStatus,
     error_reason: Option<String>,
+    provider_id: Option<String>,
+    extras: std::collections::BTreeMap<String, String>,
 }
 
 impl Server {
@@ -56,6 +58,8 @@ impl Server {
             spec,
             status: ServerStatus::Provisioning,
             error_reason: None,
+            provider_id: None,
+            extras: std::collections::BTreeMap::new(),
         })
     }
 
@@ -106,6 +110,28 @@ impl Server {
     #[must_use]
     pub fn error_reason(&self) -> Option<&str> {
         self.error_reason.as_deref()
+    }
+
+    /// The identifier the node's provider gave the instance, once it exists.
+    #[must_use]
+    pub fn provider_id(&self) -> Option<&str> {
+        self.provider_id.as_deref()
+    }
+
+    /// Provider-specific extras the instance was created with.
+    #[must_use]
+    pub fn extras(&self) -> &std::collections::BTreeMap<String, String> {
+        &self.extras
+    }
+
+    /// Record the identifier the provider assigned.
+    pub fn set_provider_id(&mut self, provider_id: Option<String>) {
+        self.provider_id = provider_id;
+    }
+
+    /// Replace the provider-specific extras.
+    pub fn set_extras(&mut self, extras: std::collections::BTreeMap<String, String>) {
+        self.extras = extras;
     }
 
     /// Finish provisioning, or restart a stopped instance.

@@ -26,6 +26,13 @@ macro_rules! identifier {
                     Self(Uuid::now_v7())
                 }
 
+                /// Wrap an existing UUID, which is how a database row becomes an
+                /// id without a string round trip.
+                #[must_use]
+                pub fn from_uuid(uuid: Uuid) -> Self {
+                    Self(uuid)
+                }
+
                 /// Borrow the underlying UUID.
                 #[must_use]
                 pub fn as_uuid(&self) -> Uuid {

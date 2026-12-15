@@ -4,11 +4,14 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{NodeId, ServerId, UserId};
+use leaf_kernel::id::{AllocationId, NodeId, ServerId, UserId};
 
+use crate::allocation::Allocation;
+use crate::power::PowerActionRecord;
 use crate::server::Server;
 
-/// Storage for [`Server`] records.
+/// Storage for [`Server`] records, their port [`Allocation`]s and the
+/// [`PowerActionRecord`] history.
 #[async_trait]
 pub trait ServerRepository: Send + Sync {
     /// Store a new server.
@@ -31,22 +34,78 @@ pub trait ServerRepository: Send + Sync {
 
     /// Every server, which only administrators read.
     async fn list(&self) -> Result<Vec<Server>, DomainError>;
-}
-/// Run the [`ServerRepository`] contract against one implementation.
-///
-/// `build` returns a fresh, empty repository, so the suite can run in parallel
-/// against several implementations without shared state.
-pub async fn run_contract(build: impl Fn() -> Arc<dyn ServerRepository>) {
-    creates_and_finds_by_id(build().as_ref()).await;
-    updates_an_existing_server(build().as_ref()).await;
-    deletes_a_server(build().as_ref()).await;
-    lists_by_node(build().as_ref()).await;
-    lists_by_owner(build().as_ref()).await;
-    lists_every_server(build().as_ref()).await;
-    reports_a_missing_server_as_absent(build().as_ref()).await;
+
+    /// Store a free allocation on a node.
+    async fn create_allocation(&self, allocation: &Allocation) -> Result<(), DomainError>;
+
+    /// Find an allocation by identifier.
+    async fn find_allocation(&self, id: AllocationId) -> Result<Option<Allocation>, DomainError>;
+
+    /// Persist the binding of an allocation, rejecting a port another server
+    /// already holds.
+    async fn bind_allocation(
+        &self,
+        id: AllocationId,
+        server_id: ServerId,
+    ) -> Result<(), DomainError>;
+
+    /// Every allocation on a node, bound or free.
+    async fn list_allocations(&self, node: NodeId) -> Result<Vec<Allocation>, DomainError>;
+
+    /// Record a requested power action.
+    async fn record_power_action(&self, record: &PowerActionRecord) -> Result<(), DomainError>;
+
+    /// The power-action history of a server, newest last.
+    async fn list_power_actions(
+        &self,
+        server_id: ServerId,
+    ) -> Result<Vec<PowerActionRecord>, DomainError>;
 }
 
-fn server(owner: UserId, node: NodeId, name: &str) -> Server {
+/// The rows a server points at, which an adapter backed by foreign keys needs
+/// to exist before the server row can be stored.
+///
+/// The fake ignores this; the Postgres adapter inserts the rows it names. The
+/// suite asks for a fresh seed per case, so each case is independent. Two of
+/// each are needed because the list cases compare a server against one that
+/// belongs to somebody else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Seed {
+    /// The user who owns the servers a case creates.
+    pub owner: UserId,
+    /// A second user, for the cases that must not see the first one's servers.
+    pub other_owner: UserId,
+    /// The node that hosts them.
+    pub node: NodeId,
+    /// A second node, for the same reason.
+    pub other_node: NodeId,
+}
+
+/// Run the [`ServerRepository`] contract against one implementation.
+///
+/// `build` hands out a repository with no rows and the seed its servers
+/// reference; it is awaited because an adapter backed by a database writes those
+/// rows asynchronously. The suite calls it once per case, so the cases stay
+/// independent.
+pub async fn run_contract<F, Fut>(build: F)
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = (Arc<dyn ServerRepository>, Seed)>,
+{
+    creates_and_finds_by_id(build().await).await;
+    updates_an_existing_server(build().await).await;
+    persists_provider_id_and_extras(build().await).await;
+    deletes_a_server(build().await).await;
+    lists_by_node(build().await).await;
+    lists_by_owner(build().await).await;
+    lists_every_server(build().await).await;
+    reports_a_missing_server_as_absent(build().await).await;
+    stores_and_finds_an_allocation(build().await).await;
+    binds_an_allocation_once(build().await).await;
+    records_power_actions(build().await).await;
+}
+
+fn server(seed: Seed, name: &str) -> Server {
     use crate::kind::ServerKind;
     use crate::spec::ServerSpec;
 
@@ -60,8 +119,8 @@ fn server(owner: UserId, node: NodeId, name: &str) -> Server {
 
     Server::new(
         ServerId::new(),
-        owner,
-        node,
+        seed.owner,
+        seed.node,
         name.to_owned(),
         ServerKind::Container,
         spec,
@@ -69,8 +128,19 @@ fn server(owner: UserId, node: NodeId, name: &str) -> Server {
     .expect("the suite only builds valid servers")
 }
 
-async fn creates_and_finds_by_id(repository: &dyn ServerRepository) {
-    let stored = server(UserId::new(), NodeId::new(), "by-id");
+fn allocation(seed: Seed) -> Allocation {
+    Allocation::new(
+        AllocationId::new(),
+        seed.node,
+        "10.210.0.10"
+            .parse()
+            .expect("the suite uses a valid address"),
+        25565,
+    )
+}
+
+async fn creates_and_finds_by_id((repository, seed): (Arc<dyn ServerRepository>, Seed)) {
+    let stored = server(seed, "by-id");
     repository.create(&stored).await.expect("create succeeds");
 
     assert_eq!(
@@ -82,8 +152,8 @@ async fn creates_and_finds_by_id(repository: &dyn ServerRepository) {
     );
 }
 
-async fn updates_an_existing_server(repository: &dyn ServerRepository) {
-    let mut stored = server(UserId::new(), NodeId::new(), "update");
+async fn updates_an_existing_server((repository, seed): (Arc<dyn ServerRepository>, Seed)) {
+    let mut stored = server(seed, "update");
     repository.create(&stored).await.expect("create succeeds");
 
     stored.mark_running().expect("to running");
@@ -98,8 +168,33 @@ async fn updates_an_existing_server(repository: &dyn ServerRepository) {
     assert_eq!(found.status(), crate::status::ServerStatus::Running);
 }
 
-async fn deletes_a_server(repository: &dyn ServerRepository) {
-    let stored = server(UserId::new(), NodeId::new(), "delete");
+async fn persists_provider_id_and_extras((repository, seed): (Arc<dyn ServerRepository>, Seed)) {
+    let mut stored = server(seed, "extras");
+    repository.create(&stored).await.expect("create succeeds");
+
+    stored.set_provider_id(Some("incus-abc".to_owned()));
+    stored.set_extras(
+        [("variant".to_owned(), "java".to_owned())]
+            .into_iter()
+            .collect(),
+    );
+    repository.update(&stored).await.expect("update succeeds");
+
+    let found = repository
+        .find_by_id(stored.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the server is present");
+
+    assert_eq!(found.provider_id(), Some("incus-abc"));
+    assert_eq!(
+        found.extras().get("variant").map(String::as_str),
+        Some("java")
+    );
+}
+
+async fn deletes_a_server((repository, seed): (Arc<dyn ServerRepository>, Seed)) {
+    let stored = server(seed, "delete");
     repository.create(&stored).await.expect("create succeeds");
 
     repository
@@ -116,39 +211,52 @@ async fn deletes_a_server(repository: &dyn ServerRepository) {
     );
 }
 
-async fn lists_by_node(repository: &dyn ServerRepository) {
-    let node = NodeId::new();
-    let on_node = server(UserId::new(), node, "on-node");
-    let elsewhere = server(UserId::new(), NodeId::new(), "elsewhere");
+async fn lists_by_node((repository, seed): (Arc<dyn ServerRepository>, Seed)) {
+    let on_node = server(seed, "on-node");
+    let elsewhere = server(
+        Seed {
+            node: seed.other_node,
+            ..seed
+        },
+        "elsewhere",
+    );
     repository.create(&on_node).await.expect("create succeeds");
     repository
         .create(&elsewhere)
         .await
         .expect("create succeeds");
 
-    let listed = repository.list_by_node(node).await.expect("list succeeds");
+    let listed = repository
+        .list_by_node(seed.node)
+        .await
+        .expect("list succeeds");
 
     assert_eq!(listed, vec![on_node]);
 }
 
-async fn lists_by_owner(repository: &dyn ServerRepository) {
-    let owner = UserId::new();
-    let mine = server(owner, NodeId::new(), "owned");
-    let theirs = server(UserId::new(), NodeId::new(), "other");
+async fn lists_by_owner((repository, seed): (Arc<dyn ServerRepository>, Seed)) {
+    let mine = server(seed, "owned");
+    let theirs = server(
+        Seed {
+            owner: seed.other_owner,
+            ..seed
+        },
+        "other",
+    );
     repository.create(&mine).await.expect("create succeeds");
     repository.create(&theirs).await.expect("create succeeds");
 
     let listed = repository
-        .list_by_owner(owner)
+        .list_by_owner(seed.owner)
         .await
         .expect("list succeeds");
 
     assert_eq!(listed, vec![mine]);
 }
 
-async fn lists_every_server(repository: &dyn ServerRepository) {
-    let first = server(UserId::new(), NodeId::new(), "list-one");
-    let second = server(UserId::new(), NodeId::new(), "list-two");
+async fn lists_every_server((repository, seed): (Arc<dyn ServerRepository>, Seed)) {
+    let first = server(seed, "list-one");
+    let second = server(seed, "list-two");
     repository.create(&first).await.expect("create succeeds");
     repository.create(&second).await.expect("create succeeds");
 
@@ -159,13 +267,107 @@ async fn lists_every_server(repository: &dyn ServerRepository) {
     assert!(listed.contains(&second));
 }
 
-async fn reports_a_missing_server_as_absent(repository: &dyn ServerRepository) {
+async fn reports_a_missing_server_as_absent(
+    (repository, _seed): (Arc<dyn ServerRepository>, Seed),
+) {
     assert_eq!(
         repository
             .find_by_id(ServerId::new())
             .await
             .expect("lookup succeeds"),
         None
+    );
+}
+
+async fn stores_and_finds_an_allocation((repository, seed): (Arc<dyn ServerRepository>, Seed)) {
+    let stored = allocation(seed);
+    repository
+        .create_allocation(&stored)
+        .await
+        .expect("create succeeds");
+
+    assert_eq!(
+        repository
+            .find_allocation(stored.id())
+            .await
+            .expect("lookup succeeds"),
+        Some(stored.clone())
+    );
+    assert_eq!(
+        repository
+            .list_allocations(seed.node)
+            .await
+            .expect("list succeeds"),
+        vec![stored]
+    );
+}
+
+async fn binds_an_allocation_once((repository, seed): (Arc<dyn ServerRepository>, Seed)) {
+    let stored = allocation(seed);
+    repository
+        .create_allocation(&stored)
+        .await
+        .expect("create succeeds");
+
+    let holder = server(seed, "holder");
+    repository.create(&holder).await.expect("create succeeds");
+
+    repository
+        .bind_allocation(stored.id(), holder.id())
+        .await
+        .expect("the first binding succeeds");
+
+    let found = repository
+        .find_allocation(stored.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the allocation is present");
+    assert_eq!(found.server_id(), Some(holder.id()));
+
+    let rival = server(seed, "rival");
+    repository.create(&rival).await.expect("create succeeds");
+
+    let error = repository
+        .bind_allocation(stored.id(), rival.id())
+        .await
+        .expect_err("the port already belongs to a server");
+
+    assert!(matches!(error, DomainError::Conflict(_)), "{error}");
+}
+
+async fn records_power_actions((repository, seed): (Arc<dyn ServerRepository>, Seed)) {
+    let stored = server(seed, "power");
+    repository.create(&stored).await.expect("create succeeds");
+
+    let mut record = crate::power::PowerActionRecord::requested(
+        stored.id(),
+        stored.owner_id(),
+        crate::power::PowerAction::Stop,
+    );
+    repository
+        .record_power_action(&record)
+        .await
+        .expect("record succeeds");
+
+    record.complete();
+    repository
+        .record_power_action(&record)
+        .await
+        .expect("the completed state is recorded");
+
+    let history = repository
+        .list_power_actions(stored.id())
+        .await
+        .expect("history succeeds");
+
+    assert_eq!(history.len(), 2);
+    assert_eq!(
+        history[0].status(),
+        crate::power::PowerActionStatus::Requested
+    );
+    assert_eq!(
+        history[1].status(),
+        crate::power::PowerActionStatus::Completed
     );
 }
 
@@ -177,6 +379,19 @@ mod tests {
 
     #[tokio::test]
     async fn in_memory_repository_honours_the_contract() {
-        run_contract(|| Arc::new(InMemoryServerRepository::default())).await;
+        run_contract(|| async {
+            let seed = Seed {
+                owner: UserId::new(),
+                other_owner: UserId::new(),
+                node: NodeId::new(),
+                other_node: NodeId::new(),
+            };
+
+            let repository: Arc<dyn ServerRepository> =
+                Arc::new(InMemoryServerRepository::default());
+
+            (repository, seed)
+        })
+        .await;
     }
 }
