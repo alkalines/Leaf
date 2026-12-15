@@ -20,6 +20,7 @@ What the build-out delivers, change by change. The build order below is the whol
 | 12 | `build-real-providers` | `provider-incus`, `wings-shim` + `provider-wings` |
 | 13 | `write-project-readme` | Full README |
 | 14 | `dockerize-dev-toolchain` | The containerized Rust toolchain and the compose stack |
+| 15 | `dockerize-node-runtime` | Docker node: Incus, nested Docker and Wings in a compose service |
 
 The merged specs, by capability:
 

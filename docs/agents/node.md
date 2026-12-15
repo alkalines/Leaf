@@ -25,7 +25,7 @@ pub trait InstanceProvider: Send + Sync {
 }
 ```
 
-`MockProvider` simulates provisioning with progress, emits stats every 1s and echoes the console. It is the default mode of `just agent`.
+`MockProvider` simulates provisioning with progress, emits stats every 1s and echoes the console. It is the provider the dev stack's agent runs (`just dev-up`).
 
 ## Incus (`provider-incus`)
 
@@ -52,14 +52,9 @@ and the panel adopts what the provider reports.
 
 ### The integration run
 
-`just agent-real` starts the shim inside the agent; for a run without the panel,
-`cargo test -p wings-shim --test serve -- --ignored --nocapture` on the node
-serves the same contract with one game server. With either listening on
-`127.0.0.1:8081`, `just wings` boots the fork, which fetches that server, resets
-its state and loads its configuration. The log lines to look for are
-`fetching list of servers from API`, `processing servers returned by the API
-total_configs=1` and `finished loading configuration server=<uuid>`.
+`just agent-real` runs inside the node container and starts the shim inside the agent; for a run without the panel, `cargo test -p wings-shim --test serve -- --ignored --nocapture` inside the node serves the same contract with one game server. With either listening on `127.0.0.1:8081`, `just node-wings` boots the fork, which fetches that server, resets its state and loads its configuration. The log lines to look for are `fetching list of servers from API`, `processing servers returned by the API total_configs=1` and `finished loading configuration server=<uuid>`.
 
 ## Incus + Docker on the same host
 
-Wings uses Docker, and Docker changes the firewall's FORWARD policy, which can cut the network of Incus instances. The configuration that fixes this lives in the README, with a manual connectivity test.
+Wings uses Docker, and Docker changes the firewall's FORWARD policy, which can cut the network of Incus instances. The configuration that fixes this lives in [`docs/agents/environment.md`](environment.md#incus-and-docker-on-one-host), with a manual connectivity test.
+

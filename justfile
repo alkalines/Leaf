@@ -9,14 +9,24 @@
 backend := "backend"
 frontend := "frontend"
 
+# The docker client every recipe and script uses. Plain `docker` needs the user
+# in the docker group; on a host where that is not wanted, run everything
+# through sudo instead: `LEAF_DOCKER='sudo docker' just verify`, or once per
+# shell with `export LEAF_DOCKER='sudo docker'`. The scripts under scripts/
+# read the same variable. Any prefix docker accepts works.
+docker-cmd := env_var_or_default('LEAF_DOCKER', 'docker')
+
 # Compile, lint and test: no services needed, so compose starts none.
-cargo-run := "docker compose run --rm -T --no-deps backend cargo"
+cargo-run := docker-cmd + " compose run --rm -T --no-deps backend cargo"
 # Commands that talk to Postgres: let compose bring the database up.
-cargo-run-db := "docker compose run --rm -T backend cargo"
+cargo-run-db := docker-cmd + " compose run --rm -T backend cargo"
 # The same container, for a command that is not cargo.
-run-db := "docker compose run --rm -T backend"
+run-db := docker-cmd + " compose run --rm -T backend"
 # The same, with the PKI directory pinned for the pki subcommands.
-run-db-pki := "docker compose run --rm -T -e API_PKI_DIR=/workspace/data/pki backend"
+run-db-pki := docker-cmd + " compose run --rm -T -e API_PKI_DIR=/workspace/data/pki backend"
+# A release build written into the checkout (not the cargo-cache volume), so
+# the node container can run the binary through the shared bind mount.
+cargo-build-node := docker-cmd + " compose run --rm -T --no-deps -e CARGO_TARGET_DIR=/workspace/backend/target backend cargo"
 
 # List every recipe.
 default:
@@ -24,27 +34,50 @@ default:
 
 # Build the backend toolchain image for the current host uid/gid.
 build-toolchain:
-    docker compose build --build-arg DEV_UID=$(id -u) --build-arg DEV_GID=$(id -g) backend
+    {{docker-cmd}} compose build --build-arg DEV_UID=$(id -u) --build-arg DEV_GID=$(id -g) backend
 
 # Start Postgres for local development.
 dev-db:
-    docker compose up -d postgres
+    {{docker-cmd}} compose up -d postgres
 
 # Run database migrations.
 migrate:
     {{cargo-run-db}} run -p db-migration
 
-# Run the HTTP panel.
-api:
-    {{cargo-run-db}} run -p leaf-api
+# --- The backend dev stack --------------------------------------------------
 
-# Run the job worker.
-worker:
-    {{cargo-run-db}} run -p leaf-worker
+# Start the whole backend in Docker: Postgres, then one `panel` container that
+# applies the migrations, creates the development certificates and runs the
+# mock agent, the API and the worker (docker/stack-init.sh). The API is
+# published on host loopback, so the Vite dev server (`just web`) proxies to
+# it; the first boot compiles the workspace, later boots reuse the cargo cache.
+# `dev-up` also seeds the mock node `agent` and waits for the health route.
+dev-up:
+    {{docker-cmd}} compose --profile dev build --build-arg DEV_UID=$(id -u) --build-arg DEV_GID=$(id -g) panel
+    {{docker-cmd}} compose --profile dev up -d panel
+    # The first boot compiles before the API listens, so the wait is long.
+    @ok=0; for _ in $(seq 1 1800); do \
+        if curl --silent --fail --output /dev/null http://127.0.0.1:8080/api/v1/health; then \
+            ok=1; break; \
+        fi; \
+        sleep 1; \
+    done; \
+    if [ "$ok" -ne 1 ]; then \
+        echo "dev-up: the API never answered; run just dev-logs" >&2; exit 1; \
+    fi; \
+    echo "dev-up: the stack is up; follow it with just dev-logs"
+    # The mock node the panel provisions on. Idempotent, so a re-run only
+    # brings it back after an administrator deleted it.
+    {{docker-cmd}} compose exec -T postgres psql -U leaf -d leaf -v ON_ERROR_STOP=1 \
+        -c "insert into nodes (id, name, hostname, port, location, status) values ('00000000-0000-4000-8000-000000000001', 'agent', 'agent', 7171, 'dev', 'offline') on conflict (name) do nothing"
 
-# Run the node agent with the mock provider.
-agent:
-    {{cargo-run-db}} run -p leaf-agent -- --mock
+# Follow the stack's logs: agent, API and worker.
+dev-logs:
+    {{docker-cmd}} compose --profile dev logs -f panel
+
+# Stop the stack. The database, certificates and cargo cache survive.
+dev-down:
+    {{docker-cmd}} compose --profile dev stop panel
 
 # Create the development certificate authority and the panel client certificate.
 pki-init:
@@ -54,26 +87,88 @@ pki-init:
 agent-issue-cert:
     {{cargo-run}} run -p leaf-agent -- --issue-node-cert
 
-# Run the node agent with real providers: Incus over its socket, and Wings with
-# the shim answering its remote calls. It runs on the node, where both exist.
-agent-real:
-    AGENT_PROVIDER=real {{cargo-run-db}} run -p leaf-agent
+# Build the release agent binary the node container runs, into the shared
+# checkout. The node image carries no Rust; this is the one compile step
+# between the toolchain and a running node agent.
+agent-build:
+    {{cargo-build-node}} build --release -p leaf-agent
+
+# Run the node agent with real providers, inside the node container: Incus
+# through the container's own socket, Wings against the shim it serves.
+# `node-agent.sh` pins AGENT_PROVIDER, AGENT_BIND and the shared PKI path.
+agent-real: agent-build
+    {{docker-cmd}} compose --profile node exec -T node /usr/local/bin/node-agent.sh
+
+# Bring the node runtime up: build the image, start the container (systemd as
+# PID 1), and wait for node-init to report the runtime ready. Idempotent; on
+# a host without /dev/kvm it reports that VMs are unavailable and continues.
+node-up:
+    {{docker-cmd}} compose --profile node build node
+    {{docker-cmd}} compose --profile node up -d node
+    # `compose logs` spans every container generation, so the wait reads only
+    # the current one: `docker logs <id>` on the id `up` created. node-init
+    # reports on the container console: the ready line ends the wait, a
+    # node-init error line fails it, the container dying fails it.
+    @cid="$({{docker-cmd}} compose --profile node ps -q node)"; \
+    for _ in $(seq 1 600); do \
+        if {{docker-cmd}} logs "$cid" 2>/dev/null | grep -q "node-init: node runtime ready"; then \
+            echo "node-up: the node runtime is ready"; exit 0; \
+        fi; \
+        if {{docker-cmd}} logs "$cid" 2>/dev/null | grep -q "node-init: .*\(cannot start\|never\|not running\|does not answer\)"; then \
+            echo "node-up: the node runtime failed to come up; see docker logs $cid" >&2; exit 1; \
+        fi; \
+        if [ -z "$({{docker-cmd}} inspect --format '{{"{{"}}.State.Running}}' "$cid" 2>/dev/null | grep true)" ]; then \
+            echo "node-up: the node container is not running; see docker logs $cid" >&2; exit 1; \
+        fi; \
+        sleep 1; \
+    done; \
+    echo "node-up: the node runtime did not report ready within 10 minutes; see docker logs $cid" >&2; exit 1
+
+# Re-run the bring-up inside a live node container (e.g. after wings-build).
+node-init:
+    {{docker-cmd}} compose --profile node exec -T node /usr/local/bin/node-init.sh
+
+# A root shell in the node container.
+node-shell:
+    {{docker-cmd}} compose --profile node exec node bash
+
+# Run the Wings fork in the node container against the shim (agent-real).
+node-wings:
+    {{docker-cmd}} compose --profile node exec -T node /usr/local/bin/node-wings.sh
+
+# Stop the node container; its Incus state volume survives.
+node-down:
+    {{docker-cmd}} compose --profile node stop node
+
+# Stop and remove the node container and drop its Incus state volume, so the
+# next node-up starts from an empty Incus. Only `incus-state` is removed:
+# `down --volumes` is project-wide and would take pgdata and the caches too.
+node-clean:
+    {{docker-cmd}} compose --profile node rm --stop --force node
+    # The volume name carries the compose project name (the directory), so it
+    # is resolved from compose rather than hardcoded.
+    {{docker-cmd}} volume rm -f $({{docker-cmd}} compose --profile node config --format json | jq -r '.volumes["incus-state"].name')
+
+# Build the forked Wings in Docker with a warm Go cache, into the wings-out
+# volume the node service mounts.
+wings-build:
+    {{docker-cmd}} compose run --rm -T wings-build
+
+# --- Windows-only fallbacks -----------------------------------------------
+# The WSL2 guest as the node, for a Windows workstation that wants host-native
+# Incus. On Linux these never apply: the Docker node (node-up) is the path.
 
 # Prepare the WSL2 node environment (Incus and the Wings runtime).
-setup-node:
+setup-node-wsl:
     wsl -d Ubuntu -- bash scripts/setup-wsl.sh
 
-# Start the Incus daemon and print what it has.
-incus-status:
+# Start the Incus daemon in the WSL2 guest and print what it has.
+incus-status-wsl:
     wsl -d Ubuntu -- bash -lc 'sudo systemctl start incus.socket incus; sudo incus storage list --format csv; sudo incus network list --format csv'
 
-# Run the forked Wings against the shim.
-wings:
+# Run the forked Wings in the WSL2 guest against the shim.
+wings-wsl:
     wsl -d Ubuntu -- bash -lc 'sudo ~/src/wings/build/wings --config /etc/pelican/config.yml --debug'
-
-# Build the forked Wings in Docker with a warm Go cache.
-wings-build:
-    docker compose run --rm -T wings-build
 
 # Run the frontend dev server.
 web:
@@ -111,8 +206,9 @@ lint:
 test:
     {{cargo-run}} nextest run --workspace --no-tests=pass
 
-# Run the database-backed test suite against the dev Postgres.
-test-db: dev-db
+# Run the database-backed test suite against the dev Postgres, applying the
+# migrations first so a fresh database works without a manual `just migrate`.
+test-db: migrate
     {{cargo-run-db}} nextest run -p persistence -p jobs --features db-tests --no-tests=pass
 
 # Run end-to-end tests: a clean database, migrations, certificates, the mock
@@ -124,7 +220,7 @@ e2e: dev-db
     # not understand `pipefail`, and the e2e scripts rely on it.
     set shell := "bash"
     # A clean database, so a run never inherits state from the last one.
-    docker compose exec -T postgres psql -U leaf -d postgres \
+    {{docker-cmd}} compose exec -T postgres psql -U leaf -d postgres \
         -v ON_ERROR_STOP=1 \
         -c "drop database if exists leaf with (force);" \
         -c "create database leaf;"
