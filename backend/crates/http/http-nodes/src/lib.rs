@@ -1,1 +1,492 @@
-//! Node and allocation routes, including the node stats websocket.
+//! `/nodes` and `/allocations`: node administration and port allocations.
+
+use std::net::IpAddr;
+
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::Response;
+use axum::routing::get as route_get;
+use axum::{Json, Router};
+use domain_nodes::NodeStatus;
+use domain_servers::Allocation;
+use futures::SinkExt;
+use http_core::{AdminOnly, ApiError, AppState, Page, PageQuery};
+use leaf_kernel::id::{AllocationId, NodeId};
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+/// What an administrator posts to register a node.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct RegisterNode {
+    /// Operator-facing name, unique across the installation.
+    pub name: String,
+    /// Host or IP the agent listens on.
+    pub hostname: String,
+    /// The agent's gRPC port.
+    pub port: u16,
+    /// Operator-facing location label.
+    pub location: String,
+}
+
+/// One node as the API renders it.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct NodeView {
+    /// The node id.
+    pub id: String,
+    /// Operator-facing name.
+    pub name: String,
+    /// Host or IP the agent listens on.
+    pub hostname: String,
+    /// The agent's gRPC port.
+    pub port: u16,
+    /// Operator-facing location label.
+    pub location: String,
+    /// The derived connection status.
+    pub status: String,
+    /// When the node last reported, RFC 3339, or `null`.
+    pub last_seen: Option<String>,
+}
+
+/// What an administrator changes about a node.
+#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
+pub struct UpdateNode {
+    /// A new name.
+    pub name: Option<String>,
+    /// A new hostname.
+    pub hostname: Option<String>,
+    /// A new port.
+    pub port: Option<u16>,
+    /// A new location label.
+    pub location: Option<String>,
+    /// The status an administrator sets, which is how maintenance is entered.
+    pub status: Option<String>,
+}
+
+/// A port allocation on a node.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct AllocationView {
+    /// The allocation id.
+    pub id: String,
+    /// The node that owns the port.
+    pub node_id: String,
+    /// The address the port is bound to.
+    pub ip: String,
+    /// The port number.
+    pub port: u16,
+    /// The server holding it, or `null` while it is free.
+    pub server_id: Option<String>,
+}
+
+/// What an administrator posts to add an allocation.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct CreateAllocation {
+    /// The address to bind.
+    pub ip: String,
+    /// The port number.
+    pub port: u16,
+}
+
+/// `GET /nodes`: every node.
+///
+/// # Errors
+///
+/// Returns `403` for a non-administrator.
+#[utoipa::path(
+    get,
+    path = "/api/v1/nodes",
+    operation_id = "listNodes",
+    responses((status = 200, description = "a page of nodes"), (status = 401, description = "no session"), (status = 403, description = "refused"))
+)]
+pub async fn list(
+    AdminOnly(_): AdminOnly,
+    State(state): State<AppState>,
+    query: Query<PageQuery>,
+) -> Result<Json<Page<NodeView>>, ApiError> {
+    let nodes = state.nodes.list().await.map_err(ApiError::from)?;
+    let views: Vec<NodeView> = nodes.iter().map(view).collect();
+
+    Ok(Json(query.0.paginate(views)))
+}
+
+/// `POST /nodes`: register a node.
+///
+/// # Errors
+///
+/// Returns `409` for a taken name and `422` for a blank name or hostname.
+#[utoipa::path(
+    post,
+    path = "/api/v1/nodes",
+    operation_id = "registerNode",
+    responses((status = 201, body = NodeView), (status = 401, description = "no session"), (status = 409, description = "refused"))
+)]
+pub async fn register(
+    AdminOnly(_): AdminOnly,
+    State(state): State<AppState>,
+    Json(request): Json<RegisterNode>,
+) -> Result<(StatusCode, Json<NodeView>), ApiError> {
+    let node = state
+        .nodes
+        .register(app_nodes::NewNode {
+            name: request.name,
+            hostname: request.hostname,
+            port: request.port,
+            location: request.location,
+        })
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok((StatusCode::CREATED, Json(view(&node))))
+}
+
+/// `GET /nodes/{id}`: one node.
+///
+/// # Errors
+///
+/// Returns `404` for an unknown node.
+#[utoipa::path(
+    get,
+    path = "/api/v1/nodes/{id}",
+    operation_id = "getNode",
+    responses((status = 200, body = NodeView), (status = 401, description = "no session"), (status = 404, description = "refused"))
+)]
+pub async fn get(
+    AdminOnly(_): AdminOnly,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<NodeView>, ApiError> {
+    let node = state
+        .nodes
+        .get(parse_node(&id)?)
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(Json(view(&node)))
+}
+
+/// `PATCH /nodes/{id}`: change a node.
+///
+/// # Errors
+///
+/// Returns `404` for an unknown node and `422` for a value it rejects.
+#[utoipa::path(
+    patch,
+    path = "/api/v1/nodes/{id}",
+    operation_id = "updateNode",
+    responses((status = 200, body = NodeView), (status = 401, description = "no session"), (status = 404, description = "refused"))
+)]
+pub async fn update(
+    AdminOnly(_): AdminOnly,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(changes): Json<UpdateNode>,
+) -> Result<Json<NodeView>, ApiError> {
+    let status = match changes.status {
+        Some(status) => Some(status.parse::<NodeStatus>().map_err(ApiError::from)?),
+        None => None,
+    };
+
+    let node = state
+        .nodes
+        .update(
+            parse_node(&id)?,
+            app_nodes::NodeChanges {
+                name: changes.name,
+                hostname: changes.hostname,
+                port: changes.port,
+                location: changes.location,
+                status,
+            },
+        )
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(Json(view(&node)))
+}
+
+/// `DELETE /nodes/{id}`: remove a node.
+///
+/// # Errors
+///
+/// Returns `404` for an unknown node and `409` while it still hosts servers.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/nodes/{id}",
+    operation_id = "removeNode",
+    responses((status = 204, description = "removed"), (status = 401, description = "no session"), (status = 404, description = "refused"))
+)]
+pub async fn remove(
+    AdminOnly(_): AdminOnly,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    state
+        .nodes
+        .remove(parse_node(&id)?)
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `GET /nodes/{id}/allocations`: the ports of a node.
+///
+/// # Errors
+///
+/// Returns `404` for an unknown node.
+#[utoipa::path(
+    get,
+    path = "/api/v1/nodes/{id}/allocations",
+    operation_id = "listAllocations",
+    responses((status = 200, description = "a page of allocations"), (status = 401, description = "no session"), (status = 404, description = "refused"))
+)]
+pub async fn list_allocations(
+    AdminOnly(_): AdminOnly,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    query: Query<PageQuery>,
+) -> Result<Json<Page<AllocationView>>, ApiError> {
+    let node = parse_node(&id)?;
+    state.nodes.get(node).await.map_err(ApiError::from)?;
+
+    let allocations = state
+        .servers
+        .servers()
+        .list_allocations(node)
+        .await
+        .map_err(ApiError::from)?
+        .iter()
+        .map(allocation_view)
+        .collect();
+
+    Ok(Json(query.0.paginate(allocations)))
+}
+
+/// `POST /nodes/{id}/allocations`: add a port to a node.
+///
+/// # Errors
+///
+/// Returns `404` for an unknown node and `422` for a malformed address.
+#[utoipa::path(
+    post,
+    path = "/api/v1/nodes/{id}/allocations",
+    operation_id = "createAllocation",
+    responses((status = 201, body = AllocationView), (status = 401, description = "no session"), (status = 404, description = "refused"))
+)]
+pub async fn create_allocation(
+    AdminOnly(_): AdminOnly,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<CreateAllocation>,
+) -> Result<(StatusCode, Json<AllocationView>), ApiError> {
+    let node = parse_node(&id)?;
+    state.nodes.get(node).await.map_err(ApiError::from)?;
+
+    let ip: IpAddr = request
+        .ip
+        .parse()
+        .map_err(|_| ApiError::bad_request("malformed ip address"))?;
+
+    let allocation = Allocation::new(AllocationId::new(), node, ip, request.port);
+    state
+        .servers
+        .servers()
+        .create_allocation(&allocation)
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok((StatusCode::CREATED, Json(allocation_view(&allocation))))
+}
+
+/// `GET /allocations/{id}`: one allocation.
+///
+/// # Errors
+///
+/// Returns `404` for an unknown allocation.
+#[utoipa::path(
+    get,
+    path = "/api/v1/allocations/{id}",
+    operation_id = "getAllocation",
+    responses((status = 200, body = AllocationView), (status = 401, description = "no session"), (status = 404, description = "refused"))
+)]
+pub async fn get_allocation(
+    AdminOnly(_): AdminOnly,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<AllocationView>, ApiError> {
+    let allocation = state
+        .servers
+        .servers()
+        .find_allocation(parse_allocation(&id)?)
+        .await
+        .map_err(ApiError::from)?
+        .ok_or_else(|| leaf_kernel::error::DomainError::not_found("allocation"))?;
+
+    Ok(Json(allocation_view(&allocation)))
+}
+
+/// `DELETE /allocations/{id}`: remove an allocation.
+///
+/// # Errors
+///
+/// Returns `404` for an unknown allocation.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/allocations/{id}",
+    operation_id = "removeAllocation",
+    responses((status = 204, description = "released"), (status = 401, description = "no session"), (status = 404, description = "refused"))
+)]
+pub async fn remove_allocation(
+    AdminOnly(_): AdminOnly,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let allocation = state
+        .servers
+        .servers()
+        .find_allocation(parse_allocation(&id)?)
+        .await
+        .map_err(ApiError::from)?
+        .ok_or_else(|| leaf_kernel::error::DomainError::not_found("allocation"))?;
+
+    state
+        .servers
+        .servers()
+        .release_allocation(allocation.id())
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `GET /nodes/{id}/stats/stream`: node stats over WebSocket.
+///
+/// # Errors
+///
+/// Returns `404` for an unknown node and `400` for a request that is not a
+/// WebSocket upgrade.
+pub async fn stats_stream(
+    AdminOnly(_): AdminOnly,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    upgrade: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
+) -> Result<Response, ApiError> {
+    let node = parse_node(&id)?;
+    state.nodes.get(node).await.map_err(ApiError::from)?;
+    let upgrade = upgrade.map_err(|_| ApiError::bad_request("expected a websocket upgrade"))?;
+
+    Ok(upgrade.on_upgrade(move |socket| stream_stats(socket, state, node)))
+}
+
+async fn stream_stats(mut socket: WebSocket, state: AppState, node: NodeId) {
+    loop {
+        let Ok(reading) = state.nodes.stats(node).await else {
+            let _ = socket.close().await;
+
+            return;
+        };
+
+        let message = StatsMessage {
+            load_centi: reading.load_centi,
+            memory_used_mb: reading.memory_used_mb,
+            memory_total_mb: reading.memory_total_mb,
+        };
+
+        let Ok(payload) = serde_json::to_string(&message) else {
+            return;
+        };
+
+        if socket.send(Message::Text(payload.into())).await.is_err() {
+            return;
+        }
+
+        tokio::time::sleep(state.stats_interval).await;
+    }
+}
+
+/// One node stats reading on the wire.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct StatsMessage {
+    /// Load average over the last minute, in hundredths.
+    pub load_centi: u32,
+    /// Memory in use, in megabytes.
+    pub memory_used_mb: u64,
+    /// Total memory, in megabytes.
+    pub memory_total_mb: u64,
+}
+
+fn view(node: &domain_nodes::Node) -> NodeView {
+    NodeView {
+        id: node.id().to_string(),
+        name: node.name().to_string(),
+        hostname: node.hostname().to_string(),
+        port: node.port(),
+        location: node.location().to_string(),
+        status: node.status().as_str().to_owned(),
+        last_seen: node.last_seen().map(|seen| seen.to_string()),
+    }
+}
+
+fn allocation_view(allocation: &Allocation) -> AllocationView {
+    AllocationView {
+        id: allocation.id().to_string(),
+        node_id: allocation.node_id().to_string(),
+        ip: allocation.ip().to_string(),
+        port: allocation.port(),
+        server_id: allocation.server_id().map(|id| id.to_string()),
+    }
+}
+
+fn parse_node(text: &str) -> Result<NodeId, ApiError> {
+    text.parse()
+        .map_err(|_| ApiError::bad_request("malformed node id"))
+}
+
+fn parse_allocation(text: &str) -> Result<AllocationId, ApiError> {
+    text.parse()
+        .map_err(|_| ApiError::bad_request("malformed allocation id"))
+}
+
+/// Build the node and allocation routers.
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/api/v1/nodes", route_get(list).post(register))
+        .route(
+            "/api/v1/nodes/{id}",
+            route_get(get).patch(update).delete(remove),
+        )
+        .route(
+            "/nodes/{id}/allocations",
+            route_get(list_allocations).post(create_allocation),
+        )
+        .route(
+            "/allocations/{id}",
+            route_get(get_allocation).delete(remove_allocation),
+        )
+        .route("/api/v1/nodes/{id}/stats/stream", route_get(stats_stream))
+}
+
+/// The `OpenAPI` paths this crate owns.
+#[must_use]
+pub fn document() -> utoipa::openapi::OpenApi {
+    #[derive(utoipa::OpenApi)]
+    #[openapi(
+        paths(
+            list,
+            register,
+            get,
+            update,
+            remove,
+            list_allocations,
+            create_allocation,
+            get_allocation,
+            remove_allocation
+        ),
+        components(schemas(NodeView, RegisterNode, UpdateNode, AllocationView, CreateAllocation))
+    )]
+    struct Document;
+
+    use utoipa::OpenApi as _;
+
+    Document::openapi()
+}
