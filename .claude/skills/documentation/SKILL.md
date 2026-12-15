@@ -1,0 +1,101 @@
+---
+name: documentation
+description: Write and edit project documentation that explains behavior, choices, expected behavior, and bug assessments, with OpenSpec as the source of truth for behavior. Use whenever the user asks to document anything (specs, proposals, designs, runbooks, READMEs, bug reports or assessments, changelogs, handoffs), whenever behavior changes and docs must follow, and whenever a code change needs its expected behavior written down. Do not use for exhaustive function/API reference generated from code.
+---
+
+# Documentation
+
+Documentation explains **what the system does, why it was chosen, what is expected, and what went wrong** — it is not a walkthrough of how the code is written. If a paragraph only narrates implementation ("this function calls that function"), it belongs in rustdoc or a code comment beside the declaration, not in prose documentation.
+
+Everything written here is in English (EN-US). A user chatting in another language does not change the artifact language.
+
+## Where things go
+
+Put each fact in exactly one home and link to it from everywhere else. Duplicating behavior in a second place guarantees the copies drift apart.
+
+| Content | Home |
+|---|---|
+| Observable behavior, invariants, and guarantees users or other crates can rely on | `openspec/specs/<capability>/spec.md` as Requirements with WHEN/THEN scenarios |
+| A planned behavior change, before it is built | `openspec/changes/<name>/` — `proposal.md` (why, what, out of scope), delta specs under `specs/<capability>/spec.md`, `tasks.md` |
+| Implementation choices, trade-offs, dependency direction, risks, and how existing behavior is preserved | `design.md` inside the change — never in the spec |
+| Operational runbooks, environment setup, and how-to guides | `docs/agents/` — runbooks only, never new behavior content |
+| Bug assessment (observed vs expected, reproduction, root cause, impact) | The issue/PR or change that fixes it, plus a new or corrected scenario in the owning spec when the expected behavior was missing or wrong |
+| Function- and API-level contracts | `///` rustdoc beside the declaration in code; link to it instead of restating signatures in Markdown |
+| Crate responsibilities and dependency rules | `docs/agents/architecture.md` |
+| Phase order and the current checklist | `TODO.md` + `docs/agents/base.md` |
+
+If a fact is behavior, `docs/` is the wrong place for it: propose it as an OpenSpec change instead.
+
+## OpenSpec rules
+
+- Specs state observable behavior only, in present tense, with RFC 2119 keywords (`SHALL`, `MUST`) where the guarantee is hard. Every requirement carries at least one `#### Scenario:` with `WHEN`/`THEN` steps, and scenarios map to existing or planned tests where one exists.
+- Implementation choices (libraries, tables, ports, file layout, algorithms) never appear in a spec; they go in the change's `design.md` with the alternatives that were rejected and why.
+- A proposal names the owning crate(s) and any cross-crate seams (ports, jobs, WebSockets), states what is out of scope, and stays focused on one change.
+- Pure refactors and pure documentation changes may skip delta specs by setting `skip_specs: true` for the change, with the reason recorded; everything else needs scenarios.
+- Workflow for a behavior change: branch per change off `main`, write `openspec/changes/<name>/` artifacts, implement task by task, run `openspec validate --all --strict`, then archive so the delta merges into `openspec/specs/`.
+- Never present planned behavior as implemented, intended work as verified, or a local test pass as proof about a deployed system. Say which of the three it is.
+
+## Bug assessments
+
+Assess a bug against the expected behavior in the owning spec before describing the fix. A complete assessment states, in this order: the expected behavior (quoting the spec requirement it violates, or stating that no requirement covers it), the observed behavior, a minimal reproduction, the root cause (separating what is confirmed from what is hypothesized), the impact (who is affected, data/security consequences, severity), and the acceptance criteria for the fix — which should land as a corrected or new WHEN/THEN scenario mapped to a regression test.
+
+## Prose formatting: never hard-wrap
+
+Write each paragraph, list item, and table cell as **one single line**, however long it gets, and let the renderer or editor wrap it visually. Breaking a sentence into multiple physical lines at a fixed column makes diffs noisy, creates merge conflicts on every edit, and fights editors. The only exceptions are content that is not prose: fenced code blocks, tables (one row per line), headings, and verbatim quotations or preserved originals that must keep their original line breaks. Commit messages follow the git-commits skill instead (body wrapped for terminal reading).
+
+## Prose style
+
+Write user-facing and runbook prose plain, short, and example-first, so a reader can act without decoding internal vocabulary first.
+
+- Open every page or document with one or two short sentences saying what the thing is or does. No preamble, no marketing adjectives, no project history unless the history changes a decision the reader must make.
+- Show a complete, minimal example before explaining the parts. Put code in a fenced block with its language and title (the file path), and show terminal commands with a `$` prompt followed by their real output, trimmed to what matters.
+- Keep sentences and paragraphs short (one to three sentences per paragraph), use plain words and present tense, and prefer concrete nouns over abstractions. Use the second-person imperative for actions the reader performs ("Run…", "Set…") and plain factual statements for behavior ("The server stores…", "This controls visibility, not security.").
+- Name headings after the reader's task or the thing itself, short and in sentence case (`Locations`, `Formats`, `Options`) — not gerund phrases, process names, or internal component names.
+- Link inline, at the point of need, to the owning spec or page instead of restating its content, using descriptive link text ("See [Providers](…)" rather than "click here"). A link replaces a paragraph, it does not decorate one.
+- Use a list with a bold lead-in for options and variants (`- **Mode:** ...`), and a table only for short enumerations whose cells stay brief. Split a list that needs long cells into prose sections instead.
+- Use a callout only for a warning or a limit that changes what the reader should do, and state limits plainly in the same breath as the feature they limit.
+- Keep RFC 2119 keywords (`SHALL`, `MUST`) confined to OpenSpec specs, where they mark hard guarantees. In runbooks and guides, state the same behavior plainly and link to the scenario that guarantees it.
+
+## Writing rules
+
+- Write for the reader who did not write the code: lead with the behavior or decision, then the reasoning, then the evidence, in short sentences as described above.
+- Ground every claim in the code, the spec, or a test you actually read. If you did not verify a claim, label it as an assumption or an open question instead of asserting it.
+- Keep runbooks aligned with executable config: link to the config file or command rather than copying its values or behavior into prose.
+- Use short `//` comments and rustdoc in code for local "why" (see the code-practices skill); `docs/` and specs must not become a Markdown mirror of the source.
+- When behavior changes, update the spec in the same change as the code — documentation is part of the task list, not a follow-up.
+
+## Templates
+
+Requirement and scenario (in `openspec/specs/<capability>/spec.md`):
+
+```markdown
+### Requirement: <short behavioral guarantee>
+
+<One or two unwrapped lines stating the observable guarantee with SHALL/MUST.>
+
+#### Scenario: <name of the situation>
+
+- **WHEN** <the triggering condition>
+- **THEN** <the observable outcome>
+```
+
+Bug assessment skeleton:
+
+```markdown
+## Bug assessment
+
+- **Expected:** <behavior, citing the spec requirement or stating none exists>
+- **Observed:** <what actually happens>
+- **Reproduction:** <minimal steps or scenario>
+- **Root cause:** <confirmed cause, or hypothesis labelled as such>
+- **Impact:** <who/what is affected, severity, data or security consequences>
+- **Fix criteria:** <scenario added/corrected in the owning spec and the regression test that proves it>
+```
+
+## Leaf profile
+
+- Capabilities (one spec per capability under `openspec/specs/`): `servers`, `nodes`, `users`, `sessions`, `provisioning`, `console`, `admin`. Create a capability only when the first requirement for it exists.
+- `openspec/config.yaml` carries the project context and per-artifact rules; read it before writing a change.
+- `docs/agents/` holds runbooks: `architecture.md` (crate map, dependency graph, patterns), `base.md` (phase specification), `testing.md`, `rest-api.md`, `node.md`, `frontend.md`, `environment.md` (WSL2 node setup).
+- Before finishing documentation work: run `openspec validate --all --strict` when specs or changes changed, re-read the diff to confirm prose is unwrapped single lines, and confirm no behavior was duplicated into `docs/`.
+- Every artifact and runbook is English-only; a Portuguese word or identifier is a defect, not a style choice.

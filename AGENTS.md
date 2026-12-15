@@ -14,10 +14,11 @@ All code is born through **TDD**. If a TDD skill is available, load it and follo
 Scaffolding and configuration files (Cargo.toml, configs, codegen, shadcn components) are validated by the build and by E2E, without a red cycle.
 
 A task is done when:
-1. every new behavior was born from a red test;
-2. `just verify` is **green**;
-3. the report to the user shows the red test, then the green, and the `just verify` output.
-4. there is a commit for it.
+1. the behavior it implements is written in an OpenSpec change or spec (see [OpenSpec](#openspec));
+2. every new behavior was born from a red test;
+3. `just verify` is **green**;
+4. the report to the user shows the red test, then the green, and the `just verify` output;
+5. there is a commit for it, on a task branch.
 
 A failing test is information: fix the code, or fix the test with justification. Keep every test active: no `#[ignore]`, no `.skip`, no loosened asserts. If something cannot run, report the task as incomplete.
 
@@ -47,18 +48,34 @@ Ports & adapters, with dependencies pointing inward:
 
 ## Git
 
-- One commit per completed item of `TODO.md`, made after `just verify` is green, in Conventional Commits format (`feat(app-servers): ...`, `test(...)`, `chore(...)`).
+- Branch per OpenSpec change off `main` (`<type>/<change-name>`), integrated through a pull request targeting `main`. Never commit directly to `main`.
+- One commit per completed item of `TODO.md` or per task group of the change, made after `just verify` is green, in Conventional Commits format (`feat(app-servers): ...`, `test(...)`, `chore(...)`).
 - The item marked `[x]` in `TODO.md` goes in the same commit.
-- Push only when the user asks.
+- Every AI-assisted commit ends with an `Assisted-by: <Agent>:<model>` trailer (Linux Kernel AI assistant rules). Ask the user for the exact identity when you do not know it; never invent one. Details in the `git-commits` skill.
+- Commit, push, and open a pull request only when the user asks.
 
 ## OpenSpec
 
-Spec-driven workflow via [OpenSpec](https://github.com/Fission-AI/OpenSpec). The `openspec/` folder holds the specs and change proposals (`openspec/config.yaml`). Skills installed in `.agents/skills/` and `.claude/skills/`.
+Spec-driven development via [OpenSpec](https://github.com/Fission-AI/OpenSpec): **OpenSpec first, for everything**. Behavior lives in `openspec/specs/<capability>/spec.md`; a planned change starts as `openspec/changes/<name>/` (proposal, delta specs, design, tasks) before code is written. `openspec/config.yaml` holds the project context. Skills live in `.agents/skills/` and `.claude/skills/`.
 
-- New feature or behavior change → start with the `openspec-propose` skill (in most tools: `/openspec-propose "your idea"`; in Codex: `$openspec-propose`) and follow the flow before writing code.
-- Work through an existing change with `openspec-continue`; finish with `openspec-verify` (archiving).
+- Propose: `openspec-propose` (`/openspec-propose "your idea"`; `$openspec-propose` in Codex). Explore before proposing with `openspec-explore`.
+- Implement: `openspec-apply-change`, one task at a time; amend the plan with `openspec-update-change`.
+- Finish: `openspec validate --all --strict`, then `openspec-archive-change` so the delta merges into `openspec/specs/`. Keep specs in sync with `openspec-sync-specs`.
+- Specs state observable behavior with WHEN/THEN scenarios mapped to tests. Implementation choices belong in the change's `design.md`, never in a spec. Pure refactors and pure docs changes may set `skip_specs: true` with the reason recorded.
+- When behavior changes, update the owning spec in the same change. When code and spec disagree, surface the conflict instead of silently deciding which is right.
 - Manage profiles and workflows with `openspec config profile`.
-- Everything OpenSpec writes must be in English, per the Language section.
+- Everything OpenSpec writes is in English, per the Language section.
+
+## Skills
+
+Project skills live in `.agents/skills/` (mirrored in `.claude/skills/`). Load the matching one before the work it governs:
+
+- `code-practices` — any coding, refactor, review, lint, test or dependency task: code clarity, type boundaries, lint discipline, TDD loop, verification honesty.
+- `documentation` — specs, proposals, designs, runbooks, READMEs, bug assessments: where each fact lives, OpenSpec rules, prose style (never hard-wrapped).
+- `git-commits` — any `git commit`, amend or squash: Conventional Commits shape, one logical change per commit, the `Assisted-by` trailer.
+- `openspec-*` — the OpenSpec workflow steps.
+
+When a skill and this file disagree on general practice, the skill wins and this file gets fixed to match. This file keeps only Leaf-specific product, wiring, and authorization context.
 
 ## New versions (your training may have the old ones)
 
@@ -69,11 +86,19 @@ Spec-driven workflow via [OpenSpec](https://github.com/Fission-AI/OpenSpec). The
 
 Before using a crate's API, confirm it on docs.rs for the installed version.
 
-## Guardrails
+## Boundaries
 
-- Secrets, `.env` and `data/pki/` stay out of git.
-- Passwords with Argon2. Panel ↔ agent always over gRPC + mTLS, including in dev.
-- Server access: only the owner or an admin (`CurrentUser` and `AdminOnly` extractors).
+- **Never commit, push, open a pull request, deploy, publish, or run migrations against a real database without explicit authorization.** Inspect the target and the command before operating on it.
+- **Probe, don't assume, for privileged operations.** Docker, Incus, `sudo`, and the WSL2 guest are not always reachable from an agent terminal — it depends on the environment. Before a step that needs one, check whether you actually can run it (for example, run the command or a cheap probe like `docker ps` and look at the result). If it works, proceed; if it fails with a permission or access error, that is a capability limit, not a permission to request — give the user the exact command to run themselves and wait for their confirmation, and never retry with `sudo` to escalate yourself. Either way, never assume a container or daemon is running just because a compose file exists, and report exactly which steps you ran yourself versus which the user ran.
+- **Never hand-edit generated files**: `frontend/src/routeTree.gen.ts`, `frontend/src/client/`, `frontend/openapi.json`, `backend/crates/workspace-hack/`, `Cargo.lock`. Regenerate with the owning generator (`just gen-api`, `just hakari`, `cargo build`).
+- **Secrets stay out of git**: `.env`, `data/pki/`, tokens and certificates. Never paste a secret into docs, specs, commit messages or logs.
+- **The backend owns all business rules.** The frontend renders and calls the API; a rule implemented only in React is a bug.
+- **Authorization is checked in the backend, per request.** Server access is limited to the owner or an admin (`CurrentUser` and `AdminOnly` extractors). Never trust a client-supplied user or owner id; derive identity from the verified session.
+- **Passwords with Argon2; panel ↔ agent always over gRPC + mTLS, including in dev.** Never add a plaintext or TLS-less path between panel and node, not even behind a dev flag.
+- **The dependency direction is inward.** `domain`/`app` never import `infra`, `http`, `sea-orm`, `axum` or `prost`; `node/*` never imports panel crates. A new outward edge needs a design decision, not a `use`.
+- **Do not weaken a check to pass**: no `#[allow]`/`#![allow]` sweeps, no Biome rule exclusions, no disabled lint in `[workspace.lints]`, no `#[ignore]`, no deleted assertions. Fix the code or justify the exception on that line.
+- **No production data.** Use the dev Postgres from `just dev-db` and the dev certificates; never point tests at a real deployment.
+- **Do not modify `node/wings/` beyond what the task requires.** It is a submodule fork; changes there are separate work with its own commit in that repository.
 - Hard-to-reverse decision not covered here: ask first. The user's request in the chat prevails; if it is permanent, update this file.
 
 ## Read before…
@@ -84,6 +109,7 @@ Before using a crate's API, confirm it on docs.rs for the installed version.
 - touching `node/*`, Incus or Wings → `docs/agents/node.md`
 - touching `frontend/` → `docs/agents/frontend.md`
 - picking the next task → `TODO.md` (first unchecked item; the spec of each phase is in `docs/agents/base.md`)
-- proposing or changing a spec → OpenSpec skills in `.agents/skills/`
+- writing any code → `code-practices` skill; writing docs/specs → `documentation` skill; committing → `git-commits` skill
+- proposing or changing a spec → `openspec-propose` / `openspec-apply-change` / `openspec-archive-change`
 
 Commands: `just --list`.
