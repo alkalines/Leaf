@@ -151,4 +151,4 @@ sudo -u postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='leaf'" | gr
   || sudo -u postgres createdb -O leaf leaf
 
 log "done"
-echo "next: just dev-db (or use this Postgres), just agent, then ./wings with the shim"
+echo "next: just dev-up (the panel stack runs in Docker on the Windows side), then ./wings with the shim here"

@@ -22,24 +22,22 @@ Nothing else goes on the host. Rust, nightly with Cranelift, mold, protoc, `carg
 ```console
 $ git clone --recurse-submodules <this repository>
 $ just build-toolchain   # once, and after a toolchain change
-$ just dev-db            # Postgres for the panel
-$ just migrate           # the schema
+$ just dev-up            # the whole backend in Docker, on 127.0.0.1:8080
 $ just web               # Vite on http://localhost:5173
 ```
 
-The panel needs an API and a worker beside the page:
+`just dev-up` starts Postgres and one `panel` container that applies the
+migrations, creates the development certificates and runs the mock agent, the
+API and the worker, then seeds the mock node `agent` so a server can be created
+right away. `just dev-logs` follows the stack, `just dev-down` stops it, and a
+second `just dev-up` reuses the cargo cache. Register the first account at
+`http://localhost:5173/register`: the first account of a fresh panel
+administers it.
 
-```console
-$ just pki-init          # the development certificate authority
-$ just agent             # the mock agent: no Incus, no Wings
-$ just api               # the panel on http://localhost:8080
-$ just worker            # provisioning, deletion, power, heartbeats
-```
-
-Register the first account at `http://localhost:5173/register`. The first
-account of a fresh panel administers it.
-
-The node is separate: `just node-up` starts the Docker node container (Incus, the nested Docker daemon, the Wings runtime), the same command on Linux and WSL2. Read [`docs/agents/environment.md`](docs/agents/environment.md) for what it installs and how to verify it.
+The node is separate: `just node-up` starts the Docker node container (Incus,
+the nested Docker daemon, the Wings runtime), the same command on Linux and
+WSL2. Read [`docs/agents/environment.md`](docs/agents/environment.md) for what
+it installs and how to verify it.
 
 ## Checks
 
@@ -50,9 +48,10 @@ $ just test-db           # the database-backed suite
 $ just e2e               # a clean database, the stack, the API suite, the browser suite
 ```
 
-`just e2e` starts its own agent, API and worker, so it does not share state with
-a `just api` you have running. The browser suite runs on the host against the
-same stack, which is why one API port is published for it.
+`just e2e` builds its own stack in a throwaway container against a clean
+database, so it never touches a `just dev-up` stack you have running. The
+browser suite runs on the host against that stack, which is why it publishes
+the same API port.
 
 ## How the pieces fit
 

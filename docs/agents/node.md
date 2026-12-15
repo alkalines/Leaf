@@ -25,7 +25,7 @@ pub trait InstanceProvider: Send + Sync {
 }
 ```
 
-`MockProvider` simulates provisioning with progress, emits stats every 1s and echoes the console. It is the default mode of `just agent`.
+`MockProvider` simulates provisioning with progress, emits stats every 1s and echoes the console. It is the provider the dev stack's agent runs (`just dev-up`).
 
 ## Incus (`provider-incus`)
 

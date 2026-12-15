@@ -33,6 +33,50 @@ services:
       postgres:
         condition: service_healthy
 
+  # The backend dev stack: one container (docker/stack-init.sh) that applies
+  # the migrations, creates the development certificates when missing, then
+  # runs the mock agent, the panel API and the job worker under one supervisor
+  # loop. Started with `just dev-up`; the profile keeps a bare `docker compose
+  # up` from starting it. The API is published on host loopback for the Vite
+  # dev server to proxy to, and the agent stays on the compose network, where
+  # the panel dials it at `agent:7171`.
+  panel:
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+    profiles: ["dev"]
+    working_dir: /workspace/backend
+    command: bash /workspace/docker/stack-init.sh
+    environment:
+      DATABASE_URL: postgres://leaf:leaf@postgres:5432/leaf
+      API_BIND: 0.0.0.0:8080
+      API_DATABASE_URL: postgres://leaf:leaf@postgres:5432/leaf
+      API_PKI_DIR: /workspace/backend/data/pki
+      API_STATS_INTERVAL_MS: "200"
+      AGENT_BIND: 0.0.0.0:7171
+      AGENT_NODE_ID: agent
+      AGENT_PKI_DIR: /workspace/backend/data/pki
+      AGENT_PROVIDER: mock
+      WORKER_DATABASE_URL: postgres://leaf:leaf@postgres:5432/leaf
+      WORKER_PKI_DIR: /workspace/backend/data/pki
+      WORKER_HEARTBEAT_SECONDS: "5"
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - .:/workspace
+      - cargo-cache:/cargo
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      # The image ships no HTTP client, so the probe is bash's /dev/tcp.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+      # The first boot compiles the workspace before the API listens; the
+      # start period covers a warm build and the retries a cold one.
+      start_period: 600s
+      interval: 5s
+      timeout: 3s
+      retries: 240
   # One-off Wings build with a warm Go cache. Proves the fork compiles and
   # leaves the binary in the wings-out volume, which the node service mounts.
   wings-build:
