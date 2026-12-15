@@ -115,11 +115,18 @@ function ServersScreen() {
 
   const online = (nodes.data ?? []).filter((node) => node.status === "online")
 
-  // With one node online there is nothing to choose, so the dialog starts on it
-  // instead of making the user open a list of one.
+  // The dialog starts on the only online node instead of making the user open a
+  // list of one. A node that is gone (a reset database, a removed node) is
+  // dropped too, so the create never names an id the panel no longer knows.
   useEffect(() => {
     if (nodeId === "" && online.length === 1) {
       setNodeId(online[0].id)
+
+      return
+    }
+
+    if (nodeId !== "" && !online.some((node) => node.id === nodeId)) {
+      setNodeId(online.length === 1 ? online[0].id : "")
     }
   }, [nodeId, online])
 

@@ -113,6 +113,10 @@ wait_for_port
 log "running the API suite"
 cargo nextest run -p e2e --features e2e
 
+# The browser suite signs in as the account this suite just registered, so it
+# cannot start before this line.
+touch /workspace/.e2e-api-done
+
 # The browser suite runs on the host, where the browser and the Vite dev server
 # live. This script keeps the stack up until that suite says it is done, which is
 # how both suites share one stack instead of each building its own.

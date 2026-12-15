@@ -3,3 +3,6 @@
 *.png binary
 *.jpg binary
 *.ico binary
+
+# Shell scripts run inside Linux containers, where a carriage return breaks them.
+*.sh text eol=lf
