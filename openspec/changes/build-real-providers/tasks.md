@@ -18,4 +18,4 @@
 
 ## 4. Verification
 
-- [ ] 4.1 Verify the full game-server flow on the WSL2 node: Wings boots against the shim and a server created through the agent appears in Wings
+- [x] 4.1 Verify the full game-server flow on the WSL2 node: Wings boots against the shim and a server created through the agent appears in Wings
