@@ -15,13 +15,7 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
+import { Select, SelectItem } from "@/components/ui/select"
 import {
   Table,
   TableBody,
@@ -165,30 +159,29 @@ function ServersScreen() {
               </div>
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="kind">Kind</Label>
-                <Select value={kind} onValueChange={setKind}>
-                  <SelectTrigger id="kind">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="container">Container</SelectItem>
-                    <SelectItem value="vm">Virtual machine</SelectItem>
-                    <SelectItem value="game">Game server</SelectItem>
-                  </SelectContent>
+                <Select
+                  id="kind"
+                  value={kind}
+                  onChange={(event) => setKind(event.target.value)}
+                >
+                  <SelectItem value="container">Container</SelectItem>
+                  <SelectItem value="vm">Virtual machine</SelectItem>
+                  <SelectItem value="game">Game server</SelectItem>
                 </Select>
               </div>
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="node">Node</Label>
-                <Select value={nodeId} onValueChange={setNodeId}>
-                  <SelectTrigger id="node">
-                    <SelectValue placeholder="Pick a node" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {online.map((node) => (
-                      <SelectItem key={node.id} value={node.id}>
-                        {node.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
+                <Select
+                  id="node"
+                  value={nodeId}
+                  onChange={(event) => setNodeId(event.target.value)}
+                >
+                  <SelectItem value="">Pick a node</SelectItem>
+                  {online.map((node) => (
+                    <SelectItem key={node.id} value={node.id}>
+                      {node.name}
+                    </SelectItem>
+                  ))}
                 </Select>
               </div>
               <div className="grid grid-cols-3 gap-3">
