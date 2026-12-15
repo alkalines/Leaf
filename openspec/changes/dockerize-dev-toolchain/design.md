@@ -21,7 +21,7 @@
 
 ## Decisions
 
-- **Compile in `docker compose run`, not at image build time.** The source tree is bind-mounted and `CARGO_TARGET_DIR` points into the volume, so every recipe reuses one dependency build instead of rebuilding it per image layer. A `cargo-chef` or dummy-`main.rs` layer would only warm a build that the volume already keeps.
+- **Toolchain from `rust-toolchain.toml`, installed at build time and set as the rustup default**: the image extracts the channel from a copy of the pin file, installs it with its components, and runs `rustup default`. At run time the bind-mounted pin file in the workdir resolves to the same channel, already installed, so rustup never attempts an install inside the container. The pin has one home.
 - **One volume for `CARGO_HOME` and the target directory** (`/cargo`). `target/` outside the bind mount means no root-owned artifacts and no host `target/` churn; `CARGO_HOME` there keeps the registry between runs.
 - **A `dev` user created with the host uid/gid** (`--build-arg UID/GID` from `just build-toolchain`). Recipes that write into the checkout (`cargo fmt`, `cargo hakari generate`, `gen-api`) then produce files owned by the host user, and the volume is owned by the same user on first use.
 - **Toolchain from `rust-toolchain.toml`**, installed by running `cargo --version` beside a copy of the file: rustup auto-installs the pinned channel and its `rustc-codegen-cranelift` component. The pin has one home.
