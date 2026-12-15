@@ -41,7 +41,11 @@ RUN channel="$(sed -n 's/^channel *= *"\(.*\)".*/\1/p' /tmp/toolchain/rust-toolc
 # CARGO_HOME and CARGO_TARGET_DIR live in the cargo-cache volume. The dev user
 # carries the host uid/gid, so files written into the bind mount (cargo fmt,
 # hakari, gen-api) are owned by the host user and the volume is writable.
-ENV CARGO_HOME=/cargo CARGO_TARGET_DIR=/cargo/target
+#
+# SQLX_OFFLINE: `apalis-postgres` checks its SQL with `query_file!` macros at
+# compile time and ships a `.sqlx` cache; without this the macros demand a live
+# Postgres and a clean checkout cannot compile. Runtime queries are unaffected.
+ENV CARGO_HOME=/cargo CARGO_TARGET_DIR=/cargo/target SQLX_OFFLINE=true
 RUN mkdir -p /cargo/target \
     && groupadd -g "${DEV_GID}" dev \
     && useradd -l -m -u "${DEV_UID}" -g dev -s /bin/bash dev \
