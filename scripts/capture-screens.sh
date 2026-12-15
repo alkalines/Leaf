@@ -14,6 +14,7 @@ shots="frontend/screenshots"
 
 docker ps --format '{{.Names}}' | grep backend-run | xargs -r docker stop >/dev/null 2>&1 || true
 
+docker compose up -d --wait postgres
 docker compose exec -T postgres psql -U leaf -d postgres \
     -v ON_ERROR_STOP=1 \
     -c "drop database if exists leaf with (force);" \
