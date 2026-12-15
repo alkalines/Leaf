@@ -11,13 +11,11 @@ outcome on its own.
 
 | Tool | Why |
 |---|---|
-| Docker with the Compose plugin | the backend toolchain, Postgres, and the E2E stack run in containers |
+| Docker with the Compose plugin | the backend toolchain, Postgres, the node runtime, and the E2E stack run in containers |
 | [Bun](https://bun.sh) | the frontend, its tests and its build |
 | [`just`](https://github.com/casey/just) | every command in this repository |
-| WSL2 with Ubuntu | the node: Incus and the Wings runtime are Linux services |
 
-Nothing else goes on the host. Rust, nightly with Cranelift, mold, protoc,
-`cargo-nextest` and `cargo-hakari` live in `docker/backend.Dockerfile`.
+Nothing else goes on the host. Rust, nightly with Cranelift, mold, protoc, `cargo-nextest` and `cargo-hakari` live in `docker/backend.Dockerfile`; Incus, the nested Docker daemon and the Wings runtime live in `docker/node.Dockerfile`. A Windows workstation can still use a WSL2 guest with host-native Incus as a fallback (see [`docs/agents/environment.md`](docs/agents/environment.md)).
 
 ## First setup
 
@@ -41,9 +39,7 @@ $ just worker            # provisioning, deletion, power, heartbeats
 Register the first account at `http://localhost:5173/register`. The first
 account of a fresh panel administers it.
 
-The node is separate: `just setup-node` prepares the WSL2 guest. Read
-[`docs/agents/environment.md`](docs/agents/environment.md) for what it installs
-and how to verify it.
+The node is separate: `just node-up` starts the Docker node container (Incus, the nested Docker daemon, the Wings runtime), the same command on Linux and WSL2. Read [`docs/agents/environment.md`](docs/agents/environment.md) for what it installs and how to verify it.
 
 ## Checks
 
@@ -97,9 +93,7 @@ to them. The shared contract suite is what proves it behaves like the others.
 
 ## Incus and Docker on one host
 
-Docker sets the firewall's `FORWARD` policy to `DROP`, which cuts the network of
-every Incus instance on the same host: the instances boot and cannot reach
-anything.
+Docker sets the firewall's `FORWARD` policy to `DROP`, which cuts the network of every Incus instance on the same host: the instances boot and cannot reach anything. The containerized node runs a nested Docker daemon beside the host's, so both can impose the policy; the fix applies host-side.
 
 The fix is one rule:
 
@@ -108,16 +102,15 @@ $ sudo iptables -I FORWARD 1 -i incusbr0 -j ACCEPT
 $ sudo iptables -I FORWARD 1 -o incusbr0 -j ACCEPT
 ```
 
-To check it, start a container and give it a network:
+To check it, start a container inside the node and give it a network:
 
 ```console
-$ incus launch images:alpine/3.22 net-probe
-$ incus exec net-probe -- ping -c 1 1.1.1.1
+$ just node-shell
+# incus launch images:alpine/3.22 net-probe
+# incus exec net-probe -- ping -c 1 1.1.1.1
 ```
 
-The ping answers when the rules are in place. Persist them the way your
-distribution does (`iptables-persistent`, a systemd unit, or Docker's own
-`DOCKER-USER` chain) so a reboot does not undo the fix.
+The ping answers when the rules are in place. Persist them the way your distribution does (`iptables-persistent`, a systemd unit, or Docker's own `DOCKER-USER` chain) so a reboot does not undo the fix.
 
 ## Where the rest lives
 
@@ -128,7 +121,7 @@ distribution does (`iptables-persistent`, a systemd unit, or Docker's own
 | Writing tests, fakes, database tests, E2E | [`docs/agents/testing.md`](docs/agents/testing.md) |
 | The frontend: routing, data, components | [`docs/agents/frontend.md`](docs/agents/frontend.md) |
 | The node: agent, Incus, Wings, the shim | [`docs/agents/node.md`](docs/agents/node.md) |
-| The WSL2 guest and its versions | [`docs/agents/environment.md`](docs/agents/environment.md) |
+| The Docker node, toolchain and Windows WSL2 fallback | [`docs/agents/environment.md`](docs/agents/environment.md) |
 | What is built, in what order | [`docs/agents/base.md`](docs/agents/base.md) |
 | Behavior, as scenarios | [`openspec/changes/`](openspec/changes/), archived into [`openspec/specs/`](openspec/specs/) |
 | The conventions this repository runs on | [`CLAUDE.md`](CLAUDE.md) |

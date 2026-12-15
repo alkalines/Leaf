@@ -17,6 +17,9 @@ cargo-run-db := "docker compose run --rm -T backend cargo"
 run-db := "docker compose run --rm -T backend"
 # The same, with the PKI directory pinned for the pki subcommands.
 run-db-pki := "docker compose run --rm -T -e API_PKI_DIR=/workspace/data/pki backend"
+# A release build written into the checkout (not the cargo-cache volume), so
+# the node container can run the binary through the shared bind mount.
+cargo-build-node := "docker compose run --rm -T --no-deps -e CARGO_TARGET_DIR=/workspace/backend/target backend cargo"
 
 # List every recipe.
 default:
@@ -54,26 +57,88 @@ pki-init:
 agent-issue-cert:
     {{cargo-run}} run -p leaf-agent -- --issue-node-cert
 
-# Run the node agent with real providers: Incus over its socket, and Wings with
-# the shim answering its remote calls. It runs on the node, where both exist.
-agent-real:
-    AGENT_PROVIDER=real {{cargo-run-db}} run -p leaf-agent
+# Build the release agent binary the node container runs, into the shared
+# checkout. The node image carries no Rust; this is the one compile step
+# between the toolchain and a running node agent.
+agent-build:
+    {{cargo-build-node}} build --release -p leaf-agent
 
-# Prepare the WSL2 node environment (Incus and the Wings runtime).
-setup-node:
-    wsl -d Ubuntu -- bash scripts/setup-wsl.sh
+# Run the node agent with real providers, inside the node container: Incus
+# through the container's own socket, Wings against the shim it serves.
+# `node-agent.sh` pins AGENT_PROVIDER, AGENT_BIND and the shared PKI path.
+agent-real: agent-build
+    docker compose --profile node exec -T node /usr/local/bin/node-agent.sh
 
-# Start the Incus daemon and print what it has.
-incus-status:
-    wsl -d Ubuntu -- bash -lc 'sudo systemctl start incus.socket incus; sudo incus storage list --format csv; sudo incus network list --format csv'
+# Bring the node runtime up: build the image, start the container (systemd as
+# PID 1), and wait for node-init to report the runtime ready. Idempotent; on
+# a host without /dev/kvm it reports that VMs are unavailable and continues.
+node-up:
+    docker compose --profile node build node
+    docker compose --profile node up -d node
+    # `compose logs` spans every container generation, so the wait reads only
+    # the current one: `docker logs <id>` on the id `up` created. node-init
+    # reports on the container console: the ready line ends the wait, a
+    # node-init error line fails it, the container dying fails it.
+    @cid="$(docker compose --profile node ps -q node)"; \
+    for _ in $(seq 1 600); do \
+        if docker logs "$cid" 2>/dev/null | grep -q "node-init: node runtime ready"; then \
+            echo "node-up: the node runtime is ready"; exit 0; \
+        fi; \
+        if docker logs "$cid" 2>/dev/null | grep -q "node-init: .*\(cannot start\|never\|not running\|does not answer\)"; then \
+            echo "node-up: the node runtime failed to come up; see docker logs $cid" >&2; exit 1; \
+        fi; \
+        if [ -z "$(docker inspect --format '{{"{{"}}.State.Running}}' "$cid" 2>/dev/null | grep true)" ]; then \
+            echo "node-up: the node container is not running; see docker logs $cid" >&2; exit 1; \
+        fi; \
+        sleep 1; \
+    done; \
+    echo "node-up: the node runtime did not report ready within 10 minutes; see docker logs $cid" >&2; exit 1
 
-# Run the forked Wings against the shim.
-wings:
-    wsl -d Ubuntu -- bash -lc 'sudo ~/src/wings/build/wings --config /etc/pelican/config.yml --debug'
+# Re-run the bring-up inside a live node container (e.g. after wings-build).
+node-init:
+    docker compose --profile node exec -T node /usr/local/bin/node-init.sh
 
-# Build the forked Wings in Docker with a warm Go cache.
+# A root shell in the node container.
+node-shell:
+    docker compose --profile node exec node bash
+
+# Run the Wings fork in the node container against the shim (agent-real).
+node-wings:
+    docker compose --profile node exec -T node /usr/local/bin/node-wings.sh
+
+# Stop the node container; its Incus state volume survives.
+node-down:
+    docker compose --profile node stop node
+
+# Stop and remove the node container and drop its Incus state volume, so the
+# next node-up starts from an empty Incus. Only `incus-state` is removed:
+# `down --volumes` is project-wide and would take pgdata and the caches too.
+node-clean:
+    docker compose --profile node rm --stop --force node
+    # The volume name carries the compose project name (the directory), so it
+    # is resolved from compose rather than hardcoded.
+    docker volume rm -f $(docker compose --profile node config --format json | jq -r '.volumes["incus-state"].name')
+
+# Build the forked Wings in Docker with a warm Go cache, into the wings-out
+# volume the node service mounts.
 wings-build:
     docker compose run --rm -T wings-build
+
+# --- Windows-only fallbacks -----------------------------------------------
+# The WSL2 guest as the node, for a Windows workstation that wants host-native
+# Incus. On Linux these never apply: the Docker node (node-up) is the path.
+
+# Prepare the WSL2 node environment (Incus and the Wings runtime).
+setup-node-wsl:
+    wsl -d Ubuntu -- bash scripts/setup-wsl.sh
+
+# Start the Incus daemon in the WSL2 guest and print what it has.
+incus-status-wsl:
+    wsl -d Ubuntu -- bash -lc 'sudo systemctl start incus.socket incus; sudo incus storage list --format csv; sudo incus network list --format csv'
+
+# Run the forked Wings in the WSL2 guest against the shim.
+wings-wsl:
+    wsl -d Ubuntu -- bash -lc 'sudo ~/src/wings/build/wings --config /etc/pelican/config.yml --debug'
 
 # Run the frontend dev server.
 web:
