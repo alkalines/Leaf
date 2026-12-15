@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 domain-nodes.workspace = true
+domain-servers.workspace = true
 leaf-kernel.workspace = true
 serde.workspace = true
 thiserror.workspace = true
@@ -15,6 +16,12 @@ futures.workspace = true
 uuid.workspace = true
 jiff.workspace = true
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
+
+[dev-dependencies]
+domain-nodes = { path = "../../domain/domain-nodes", features = ["fakes"] }
+domain-servers = { path = "../../domain/domain-servers", features = ["fakes"] }
+leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
+tokio.workspace = true
 
 [lints]
 workspace = true

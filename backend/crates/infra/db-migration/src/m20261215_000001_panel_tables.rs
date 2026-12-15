@@ -63,6 +63,7 @@ async fn create_users(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                 .col(ColumnDef::new(Users::PasswordHash).text().not_null())
                 .col(ColumnDef::new(Users::IsAdmin).boolean().not_null())
                 .col(ColumnDef::new(Users::TotpSecret).text().null())
+                .col(ColumnDef::new(Users::PendingTotpSecret).text().null())
                 .to_owned(),
         )
         .await
@@ -235,6 +236,7 @@ enum Users {
     PasswordHash,
     IsAdmin,
     TotpSecret,
+    PendingTotpSecret,
 }
 
 #[derive(DeriveIden)]

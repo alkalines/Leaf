@@ -1,1 +1,8 @@
-//! `ServerService` and `ProvisioningService`: server lifecycle use cases.
+//! `ServerService` and `ProvisioningService`: what a user may do, and what the
+//! worker does.
+
+pub mod provisioning;
+pub mod service;
+
+pub use provisioning::ProvisioningService;
+pub use service::{Actor, NewServer, ServerService};

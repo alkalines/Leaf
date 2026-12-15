@@ -31,7 +31,8 @@ impl UserRepository for PgUserRepository {
             email: Set(user.email().as_str().to_owned()),
             password_hash: Set(user.password_hash().as_str().to_owned()),
             is_admin: Set(user.is_admin()),
-            totp_secret: Set(None),
+            totp_secret: Set(user.totp_secret().map(ToOwned::to_owned)),
+            pending_totp_secret: Set(user.pending_totp_secret().map(ToOwned::to_owned)),
         }
         .insert(&self.connection)
         .await
@@ -70,6 +71,8 @@ impl UserRepository for PgUserRepository {
         active.email = Set(user.email().as_str().to_owned());
         active.password_hash = Set(user.password_hash().as_str().to_owned());
         active.is_admin = Set(user.is_admin());
+        active.totp_secret = Set(user.totp_secret().map(ToOwned::to_owned));
+        active.pending_totp_secret = Set(user.pending_totp_secret().map(ToOwned::to_owned));
 
         active
             .update(&self.connection)
@@ -105,5 +108,8 @@ fn to_domain(row: user::Model) -> Result<User, DomainError> {
     let email = row.email.parse::<Email>()?;
     let hash = PasswordHash::from_encoded(row.password_hash)?;
 
-    Ok(User::new(id, email, hash, row.is_admin))
+    let mut user = User::new(id, email, hash, row.is_admin);
+    user.set_totp_secrets(row.totp_secret, row.pending_totp_secret);
+
+    Ok(user)
 }

@@ -13,6 +13,7 @@ pub struct Model {
     pub password_hash: String,
     pub is_admin: bool,
     pub totp_secret: Option<String>,
+    pub pending_totp_secret: Option<String>,
 }
 
 /// A user owns servers; the relation is declared on the owning side only,

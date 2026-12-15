@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use domain_nodes::gateway::{NodeGateway, NodeInfo, NodeStats};
+use domain_nodes::gateway::{InstanceRequest, NodeGateway, NodeInfo, NodeStats, PowerAction};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
 use leaf_proto::agent::v1;
@@ -241,8 +241,130 @@ impl NodeGateway for AgentPool {
             memory_total_mb: reading.memory_total_mb,
         })
     }
+
+    async fn create_instance(
+        &self,
+        node: NodeId,
+        request: &InstanceRequest,
+    ) -> Result<String, DomainError> {
+        let kind = kind_from_name(&request.kind)?;
+        let spec = v1::InstanceSpec {
+            kind: kind as i32,
+            cores: request.cores,
+            memory_mb: request.memory_mb,
+            disk_gb: request.disk_gb,
+            image: request.image.clone(),
+            extras: std::collections::HashMap::new(),
+        };
+
+        let mut stream = self
+            .call(node, |mut client| {
+                let spec = spec.clone();
+
+                async move {
+                    client
+                        .create_instance(v1::CreateInstanceRequest {
+                            server_id: String::new(),
+                            spec: Some(spec),
+                        })
+                        .await
+                        .map(tonic::Response::into_inner)
+                }
+            })
+            .await?;
+
+        let mut provider_id = None;
+        while let Some(message) = stream
+            .message()
+            .await
+            .map_err(|status| unavailable(node, &status))?
+        {
+            match message.event {
+                Some(v1::provision_progress::Event::Success(success)) => {
+                    provider_id = Some(success.provider_id);
+                }
+                Some(v1::provision_progress::Event::Failure(failure)) => {
+                    return Err(DomainError::unavailable(format!(
+                        "node {node}: {}",
+                        failure.error
+                    )));
+                }
+                Some(v1::provision_progress::Event::Step(_)) | None => {}
+            }
+        }
+
+        provider_id.ok_or_else(|| {
+            DomainError::unavailable(format!(
+                "node {node}: the progress stream ended without success"
+            ))
+        })
+    }
+
+    async fn delete_instance(&self, node: NodeId, provider_id: &str) -> Result<(), DomainError> {
+        let provider_id = provider_id.to_owned();
+
+        self.call(node, |mut client| {
+            let provider_id = provider_id.clone();
+
+            async move {
+                client
+                    .delete_instance(v1::DeleteInstanceRequest { provider_id })
+                    .await
+                    .map(tonic::Response::into_inner)
+            }
+        })
+        .await
+        .map(|_response| ())
+    }
+
+    async fn power_instance(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        action: PowerAction,
+    ) -> Result<(), DomainError> {
+        let provider_id = provider_id.to_owned();
+        let action = power_to_proto(action) as i32;
+
+        self.call(node, |mut client| {
+            let provider_id = provider_id.clone();
+
+            async move {
+                client
+                    .power_instance(v1::PowerInstanceRequest {
+                        provider_id,
+                        action,
+                    })
+                    .await
+                    .map(tonic::Response::into_inner)
+            }
+        })
+        .await
+        .map(|_response| ())
+    }
 }
 
+/// The protocol kind a panel kind name maps to.
+fn kind_from_name(name: &str) -> Result<v1::InstanceKind, DomainError> {
+    match name {
+        "vm" => Ok(v1::InstanceKind::Vm),
+        "container" => Ok(v1::InstanceKind::Container),
+        "game" => Ok(v1::InstanceKind::Game),
+        other => Err(DomainError::validation(
+            "kind",
+            format!("the agent does not host `{other}` instances"),
+        )),
+    }
+}
+
+/// The protocol form of a power action.
+fn power_to_proto(action: PowerAction) -> v1::PowerAction {
+    match action {
+        PowerAction::Start => v1::PowerAction::Start,
+        PowerAction::Stop | PowerAction::Kill => v1::PowerAction::Stop,
+        PowerAction::Restart => v1::PowerAction::Restart,
+    }
+}
 fn kind_name(kind: v1::InstanceKind) -> String {
     match kind {
         v1::InstanceKind::Vm => "vm",

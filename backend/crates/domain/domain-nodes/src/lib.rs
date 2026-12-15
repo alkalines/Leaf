@@ -8,7 +8,7 @@ pub mod status;
 #[cfg(feature = "fakes")]
 pub mod fakes;
 
-pub use gateway::NodeGateway;
+pub use gateway::{NodeGateway, NodeInfo, NodeStats};
 pub use node::Node;
 pub use repository::NodeRepository;
 pub use status::NodeStatus;
