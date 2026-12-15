@@ -68,6 +68,12 @@ impl ServerService {
         }
     }
 
+    /// The server repository behind this service.
+    #[must_use]
+    pub fn servers(&self) -> &dyn ServerRepository {
+        self.servers.as_ref()
+    }
+
     /// The gateway this service hands to the worker's handlers.
     ///
     /// The composition root builds both services over one gateway, so the panel

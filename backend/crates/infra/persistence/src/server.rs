@@ -176,6 +176,19 @@ impl ServerRepository for PgServerRepository {
         }
     }
 
+    async fn release_allocation(&self, id: AllocationId) -> Result<(), DomainError> {
+        let affected = allocation::Entity::delete_by_id(id.as_uuid())
+            .exec(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+
+        if affected.rows_affected == 0 {
+            return Err(DomainError::not_found("allocation"));
+        }
+
+        Ok(())
+    }
+
     async fn list_allocations(&self, node: NodeId) -> Result<Vec<Allocation>, DomainError> {
         let rows = allocation::Entity::find()
             .filter(allocation::Column::NodeId.eq(node.as_uuid()))

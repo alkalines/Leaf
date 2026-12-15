@@ -9,7 +9,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use domain_nodes::gateway::{InstanceRequest, NodeGateway, NodeInfo, NodeStats, PowerAction};
+use domain_nodes::gateway::{
+    ConsoleFrame, InstanceRequest, InstanceStats, NodeGateway, NodeInfo, NodeStats, PowerAction,
+};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
 use leaf_proto::agent::v1;
@@ -80,16 +82,21 @@ struct Cached {
 /// records stay the source of truth for where a node lives.
 pub struct AgentPool {
     material: PkiMaterial,
-    lookup: Arc<dyn Fn(NodeId) -> Option<NodeAddress> + Send + Sync>,
+    lookup: Arc<dyn Fn(NodeId) -> NodeLookup + Send + Sync>,
     connections: Mutex<HashMap<NodeId, Cached>>,
 }
+
+/// The address of a node, or why it could not be read.
+pub type NodeLookup = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<Option<NodeAddress>, DomainError>> + Send>,
+>;
 
 impl AgentPool {
     /// Build a pool over the panel's certificate material.
     #[must_use]
     pub fn new(
         material: PkiMaterial,
-        lookup: Arc<dyn Fn(NodeId) -> Option<NodeAddress> + Send + Sync>,
+        lookup: Arc<dyn Fn(NodeId) -> NodeLookup + Send + Sync>,
     ) -> Self {
         Self {
             material,
@@ -98,8 +105,10 @@ impl AgentPool {
         }
     }
 
-    fn address(&self, node: NodeId) -> Result<NodeAddress, DomainError> {
-        (self.lookup)(node).ok_or_else(|| DomainError::not_found("node"))
+    async fn address(&self, node: NodeId) -> Result<NodeAddress, DomainError> {
+        (self.lookup)(node)
+            .await?
+            .ok_or_else(|| DomainError::not_found("node"))
     }
 
     /// The cached client for a node, dialling on first use.
@@ -114,7 +123,7 @@ impl AgentPool {
             return Ok(cached.client.clone());
         }
 
-        let address = self.address(node)?;
+        let address = self.address(node).await?;
         let client = self.connect(&address).await?;
         connections.insert(
             node,
@@ -341,6 +350,131 @@ impl NodeGateway for AgentPool {
         })
         .await
         .map(|_response| ())
+    }
+
+    async fn instance_stats(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+    ) -> Result<InstanceStats, DomainError> {
+        self.read_instance_stats(node, provider_id).await
+    }
+
+    /// Bridge the panel's frame channels onto the agent's console stream.
+    ///
+    /// One task feeds the outbound half while this call drains the inbound one.
+    /// The call returns when either side ends, and the dropped channel closes
+    /// the other.
+    async fn open_console(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        mut input: tokio::sync::mpsc::UnboundedReceiver<ConsoleFrame>,
+        output: tokio::sync::mpsc::UnboundedSender<ConsoleFrame>,
+    ) -> Result<(), DomainError> {
+        let open = v1::ConsoleInput {
+            payload: Some(v1::console_input::Payload::Open(v1::ConsoleOpen {
+                provider_id: provider_id.to_owned(),
+            })),
+        };
+
+        let (outbound, outbound_rx) = tokio::sync::mpsc::unbounded_channel::<v1::ConsoleInput>();
+        outbound
+            .send(open)
+            .map_err(|_| DomainError::unavailable("console closed before it opened"))?;
+
+        let feeder = tokio::spawn(async move {
+            while let Some(frame) = input.recv().await {
+                let payload = match frame {
+                    ConsoleFrame::Input(bytes) => v1::console_input::Payload::Data(bytes),
+                    ConsoleFrame::Resize { columns, rows } => {
+                        v1::console_input::Payload::Resize(v1::ConsoleSize { columns, rows })
+                    }
+                    // Output frames only travel towards the browser.
+                    ConsoleFrame::Output(_) => continue,
+                };
+
+                if outbound
+                    .send(v1::ConsoleInput {
+                        payload: Some(payload),
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+
+        // The console request carries a stream, so it cannot be replayed the way
+        // `call` replays a unary request; it dials and opens once.
+        let request = tokio_stream::wrappers::UnboundedReceiverStream::new(outbound_rx);
+        let mut client = self.client(node).await?;
+        let mut stream = client
+            .console(request)
+            .await
+            .map_err(|status| {
+                feeder.abort();
+                unavailable(node, &status)
+            })?
+            .into_inner();
+
+        loop {
+            match stream.message().await {
+                Ok(Some(message)) => {
+                    if output.send(ConsoleFrame::Output(message.data)).is_err() {
+                        break;
+                    }
+                }
+                Ok(None) => break,
+                Err(status) => {
+                    feeder.abort();
+                    return Err(unavailable(node, &status));
+                }
+            }
+        }
+
+        feeder.abort();
+
+        Ok(())
+    }
+}
+
+impl AgentPool {
+    /// Open one instance's stats stream and read its first frame.
+    async fn read_instance_stats(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+    ) -> Result<InstanceStats, DomainError> {
+        let request = v1::InstanceStatsRequest {
+            provider_id: provider_id.to_owned(),
+        };
+
+        let mut stream = self
+            .call(node, |mut client| {
+                let request = request.clone();
+
+                async move {
+                    client
+                        .stream_instance_stats(request)
+                        .await
+                        .map(tonic::Response::into_inner)
+                }
+            })
+            .await?;
+
+        let reading = stream
+            .message()
+            .await
+            .map_err(|status| unavailable(node, &status))?
+            .ok_or_else(|| DomainError::unavailable(format!("node {node}: no reading")))?;
+
+        Ok(InstanceStats {
+            cpu_centi: percent_to_centi(reading.cpu_percent),
+            memory_used_mb: reading.memory_used_mb,
+            memory_limit_mb: reading.memory_limit_mb,
+            disk_used_gb: reading.disk_used_gb,
+        })
     }
 }
 

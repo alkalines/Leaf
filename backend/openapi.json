@@ -1,0 +1,1221 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Leaf",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/v1/allocations/{id}": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /allocations/{id}`: one allocation.",
+        "description": "# Errors\n\nReturns `404` for an unknown allocation.",
+        "operationId": "getAllocation",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AllocationView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "404": {
+            "description": "refused"
+          }
+        }
+      },
+      "delete": {
+        "tags": [],
+        "summary": "`DELETE /allocations/{id}`: remove an allocation.",
+        "description": "# Errors\n\nReturns `404` for an unknown allocation.",
+        "operationId": "removeAllocation",
+        "responses": {
+          "204": {
+            "description": "released"
+          },
+          "401": {
+            "description": "no session"
+          },
+          "404": {
+            "description": "refused"
+          }
+        }
+      }
+    },
+    "/api/v1/nodes": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /nodes`: every node.",
+        "description": "# Errors\n\nReturns `403` for a non-administrator.",
+        "operationId": "listNodes",
+        "responses": {
+          "200": {
+            "description": "a page of nodes"
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          }
+        }
+      },
+      "post": {
+        "tags": [],
+        "summary": "`POST /nodes`: register a node.",
+        "description": "# Errors\n\nReturns `409` for a taken name and `422` for a blank name or hostname.",
+        "operationId": "registerNode",
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "409": {
+            "description": "refused"
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/{id}": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /nodes/{id}`: one node.",
+        "description": "# Errors\n\nReturns `404` for an unknown node.",
+        "operationId": "getNode",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "404": {
+            "description": "refused"
+          }
+        }
+      },
+      "delete": {
+        "tags": [],
+        "summary": "`DELETE /nodes/{id}`: remove a node.",
+        "description": "# Errors\n\nReturns `404` for an unknown node and `409` while it still hosts servers.",
+        "operationId": "removeNode",
+        "responses": {
+          "204": {
+            "description": "removed"
+          },
+          "401": {
+            "description": "no session"
+          },
+          "404": {
+            "description": "refused"
+          }
+        }
+      },
+      "patch": {
+        "tags": [],
+        "summary": "`PATCH /nodes/{id}`: change a node.",
+        "description": "# Errors\n\nReturns `404` for an unknown node and `422` for a value it rejects.",
+        "operationId": "updateNode",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "404": {
+            "description": "refused"
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/{id}/allocations": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /nodes/{id}/allocations`: the ports of a node.",
+        "description": "# Errors\n\nReturns `404` for an unknown node.",
+        "operationId": "listAllocations",
+        "responses": {
+          "200": {
+            "description": "a page of allocations"
+          },
+          "401": {
+            "description": "no session"
+          },
+          "404": {
+            "description": "refused"
+          }
+        }
+      },
+      "post": {
+        "tags": [],
+        "summary": "`POST /nodes/{id}/allocations`: add a port to a node.",
+        "description": "# Errors\n\nReturns `404` for an unknown node and `422` for a malformed address.",
+        "operationId": "createAllocation",
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AllocationView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "404": {
+            "description": "refused"
+          }
+        }
+      }
+    },
+    "/api/v1/servers": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /servers`: the servers the caller may see.",
+        "description": "# Errors\n\nPropagates storage failures.",
+        "operationId": "listServers",
+        "responses": {
+          "200": {
+            "description": "a page of servers"
+          },
+          "401": {
+            "description": "refused"
+          }
+        }
+      },
+      "post": {
+        "tags": [],
+        "summary": "`POST /servers`: create a server and start provisioning.",
+        "description": "# Errors\n\nReturns `404` for an unknown node, `409` when the node is offline, and `422`\nfor a name or spec the domain rejects.",
+        "operationId": "createServer",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "404": {
+            "description": "refused"
+          }
+        }
+      }
+    },
+    "/api/v1/servers/{id}": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /servers/{id}`: one server.",
+        "description": "# Errors\n\nReturns `404` for a server the caller may not see.",
+        "operationId": "getServer",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "404": {
+            "description": "refused"
+          }
+        }
+      },
+      "delete": {
+        "tags": [],
+        "summary": "`DELETE /servers/{id}`: request deletion.",
+        "description": "# Errors\n\nReturns `404` for a server the caller may not see and `409` when it is\nalready being deleted.",
+        "operationId": "removeServer",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "404": {
+            "description": "refused"
+          }
+        }
+      },
+      "patch": {
+        "tags": [],
+        "summary": "`PATCH /servers/{id}`: rename a server.",
+        "description": "# Errors\n\nReturns `404` for a server the caller may not see, `409` while it is being\nworked on, and `422` for a blank name.",
+        "operationId": "updateServer",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "404": {
+            "description": "refused"
+          }
+        }
+      }
+    },
+    "/api/v1/servers/{id}/power-actions": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /servers/{id}/power-actions`: the history.",
+        "description": "# Errors\n\nReturns `404` for a server the caller may not see.",
+        "operationId": "listPowerActions",
+        "responses": {
+          "200": {
+            "description": "the history"
+          },
+          "401": {
+            "description": "no session"
+          },
+          "404": {
+            "description": "refused"
+          }
+        }
+      },
+      "post": {
+        "tags": [],
+        "summary": "`POST /servers/{id}/power-actions`: request a power action.",
+        "description": "# Errors\n\nReturns `404` for a server the caller may not see, `409` when the current\nstate does not allow the action, and `422` for an action outside the set.",
+        "operationId": "requestPower",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PowerActionView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "404": {
+            "description": "refused"
+          }
+        }
+      }
+    },
+    "/api/v1/sessions": {
+      "post": {
+        "tags": [],
+        "summary": "`POST /sessions`: log in and start a session.",
+        "description": "# Errors\n\nReturns `401` for wrong credentials, an unknown address, or a missing or\ninvalid code; `422` for a malformed address.",
+        "operationId": "login",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "wrong credentials, or a missing or invalid code"
+          },
+          "422": {
+            "description": "malformed address"
+          }
+        }
+      }
+    },
+    "/api/v1/sessions/current": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /sessions/current`: who the session belongs to.",
+        "description": "# Errors\n\nReturns `401` without a session.",
+        "operationId": "getCurrentSession",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          }
+        }
+      },
+      "delete": {
+        "tags": [],
+        "summary": "`DELETE /sessions/current`: log out.",
+        "operationId": "logout",
+        "responses": {
+          "204": {
+            "description": "logged out"
+          }
+        }
+      }
+    },
+    "/api/v1/users": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /users`: every account, for an administrator.",
+        "description": "# Errors\n\nReturns `403` for a non-administrator.",
+        "operationId": "listUsers",
+        "responses": {
+          "200": {
+            "description": "a page of accounts"
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          }
+        }
+      },
+      "post": {
+        "tags": [],
+        "summary": "`POST /users`: register an account.",
+        "description": "# Errors\n\nReturns `409` for a taken address, `422` for a malformed one, and `403` when\na non-administrator asks for the administrator role.",
+        "operationId": "registerUser",
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "409": {
+            "description": "refused"
+          }
+        }
+      }
+    },
+    "/api/v1/users/me": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /users/me`: the logged-in account.",
+        "description": "# Errors\n\nReturns `401` without a session.",
+        "operationId": "getMe",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "refused"
+          }
+        }
+      },
+      "patch": {
+        "tags": [],
+        "summary": "`PATCH /users/me`: change the logged-in account.",
+        "description": "# Errors\n\nReturns `422` for a malformed address.",
+        "operationId": "updateMe",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "422": {
+            "description": "refused"
+          }
+        }
+      }
+    },
+    "/api/v1/users/me/password": {
+      "put": {
+        "tags": [],
+        "summary": "`PUT /users/me/password`: change the password.",
+        "description": "# Errors\n\nReturns `422` when the current password is wrong or the new one is blank.",
+        "operationId": "changePassword",
+        "responses": {
+          "204": {
+            "description": "changed"
+          },
+          "401": {
+            "description": "no session"
+          },
+          "422": {
+            "description": "refused"
+          }
+        }
+      }
+    },
+    "/api/v1/users/me/two-factor": {
+      "post": {
+        "tags": [],
+        "summary": "`POST /users/me/two-factor`: start activation.",
+        "description": "# Errors\n\nReturns `409` when 2FA is already active.",
+        "operationId": "beginTwoFactor",
+        "responses": {
+          "200": {
+            "description": "activation started"
+          },
+          "401": {
+            "description": "no session"
+          },
+          "409": {
+            "description": "refused"
+          }
+        }
+      },
+      "delete": {
+        "tags": [],
+        "summary": "`DELETE /users/me/two-factor`: turn 2FA off.",
+        "description": "# Errors\n\nReturns `422` for a code that does not verify and `409` when 2FA is not\nactive.",
+        "operationId": "disableTwoFactor",
+        "responses": {
+          "204": {
+            "description": "disabled"
+          },
+          "401": {
+            "description": "no session"
+          },
+          "422": {
+            "description": "refused"
+          }
+        }
+      }
+    },
+    "/api/v1/users/me/two-factor/verifications": {
+      "post": {
+        "tags": [],
+        "summary": "`POST /users/me/two-factor/verifications`: confirm activation.",
+        "description": "# Errors\n\nReturns `422` for a code that does not verify and `409` when nothing is\npending.",
+        "operationId": "confirmTwoFactor",
+        "responses": {
+          "204": {
+            "description": "confirmed"
+          },
+          "401": {
+            "description": "no session"
+          },
+          "422": {
+            "description": "refused"
+          }
+        }
+      }
+    },
+    "/api/v1/users/{id}": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /users/{id}`: one account.",
+        "description": "# Errors\n\nReturns `404` for an account the caller may not see.",
+        "operationId": "getUser",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "404": {
+            "description": "refused"
+          }
+        }
+      },
+      "delete": {
+        "tags": [],
+        "summary": "`DELETE /users/{id}`: remove an account.",
+        "description": "# Errors\n\nReturns `404` for an account the caller may not see.",
+        "operationId": "removeUser",
+        "responses": {
+          "204": {
+            "description": "removed"
+          },
+          "401": {
+            "description": "no session"
+          },
+          "404": {
+            "description": "refused"
+          }
+        }
+      },
+      "patch": {
+        "tags": [],
+        "summary": "`PATCH /users/{id}`: change an account.",
+        "description": "# Errors\n\nReturns `404` for an invisible account, `403` when a non-administrator tries\nto change the role, and `422` for a malformed address.",
+        "operationId": "updateUser",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AllocationView": {
+        "type": "object",
+        "description": "A port allocation on a node.",
+        "required": [
+          "id",
+          "node_id",
+          "ip",
+          "port"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The allocation id."
+          },
+          "ip": {
+            "type": "string",
+            "description": "The address the port is bound to."
+          },
+          "node_id": {
+            "type": "string",
+            "description": "The node that owns the port."
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The port number.",
+            "minimum": 0
+          },
+          "server_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The server holding it, or `null` while it is free."
+          }
+        }
+      },
+      "CreateAllocation": {
+        "type": "object",
+        "description": "What an administrator posts to add an allocation.",
+        "required": [
+          "ip",
+          "port"
+        ],
+        "properties": {
+          "ip": {
+            "type": "string",
+            "description": "The address to bind."
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The port number.",
+            "minimum": 0
+          }
+        }
+      },
+      "CreateServer": {
+        "type": "object",
+        "description": "What a user posts to create a server.",
+        "required": [
+          "node_id",
+          "name",
+          "kind",
+          "cores",
+          "memory_mb",
+          "disk_gb",
+          "image"
+        ],
+        "properties": {
+          "cores": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Virtual CPU cores.",
+            "minimum": 0
+          },
+          "disk_gb": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Disk, in gigabytes.",
+            "minimum": 0
+          },
+          "image": {
+            "type": "string",
+            "description": "The image to create it from."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`vm`, `container` or `game`."
+          },
+          "memory_mb": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memory, in megabytes.",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string",
+            "description": "The operator-facing name."
+          },
+          "node_id": {
+            "type": "string",
+            "description": "The node to place it on."
+          }
+        }
+      },
+      "LoginRequest": {
+        "type": "object",
+        "description": "What a caller posts to log in.",
+        "required": [
+          "email",
+          "password"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "The registered address."
+          },
+          "password": {
+            "type": "string",
+            "description": "The password as typed."
+          },
+          "totp_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The authenticator code, when the account has 2FA active."
+          }
+        }
+      },
+      "NodeView": {
+        "type": "object",
+        "description": "One node as the API renders it.",
+        "required": [
+          "id",
+          "name",
+          "hostname",
+          "port",
+          "location",
+          "status"
+        ],
+        "properties": {
+          "hostname": {
+            "type": "string",
+            "description": "Host or IP the agent listens on."
+          },
+          "id": {
+            "type": "string",
+            "description": "The node id."
+          },
+          "last_seen": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the node last reported, RFC 3339, or `null`."
+          },
+          "location": {
+            "type": "string",
+            "description": "Operator-facing location label."
+          },
+          "name": {
+            "type": "string",
+            "description": "Operator-facing name."
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The agent's gRPC port.",
+            "minimum": 0
+          },
+          "status": {
+            "type": "string",
+            "description": "The derived connection status."
+          }
+        }
+      },
+      "PasswordChange": {
+        "type": "object",
+        "description": "The current password and its replacement.",
+        "required": [
+          "current_password",
+          "new_password"
+        ],
+        "properties": {
+          "current_password": {
+            "type": "string",
+            "description": "The password as it is now."
+          },
+          "new_password": {
+            "type": "string",
+            "description": "The password to store."
+          }
+        }
+      },
+      "PowerActionView": {
+        "type": "object",
+        "description": "One entry of a server's power history.",
+        "required": [
+          "action",
+          "status",
+          "requested_by"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "`start`, `stop`, `restart` or `kill`."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it failed, when it did."
+          },
+          "requested_by": {
+            "type": "string",
+            "description": "The account that asked."
+          },
+          "status": {
+            "type": "string",
+            "description": "`requested`, `completed` or `failed`."
+          }
+        }
+      },
+      "PowerRequest": {
+        "type": "object",
+        "description": "What a user posts to request power.",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "`start`, `stop`, `restart` or `kill`."
+          }
+        }
+      },
+      "RegisterNode": {
+        "type": "object",
+        "description": "What an administrator posts to register a node.",
+        "required": [
+          "name",
+          "hostname",
+          "port",
+          "location"
+        ],
+        "properties": {
+          "hostname": {
+            "type": "string",
+            "description": "Host or IP the agent listens on."
+          },
+          "location": {
+            "type": "string",
+            "description": "Operator-facing location label."
+          },
+          "name": {
+            "type": "string",
+            "description": "Operator-facing name, unique across the installation."
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The agent's gRPC port.",
+            "minimum": 0
+          }
+        }
+      },
+      "RegisterRequest": {
+        "type": "object",
+        "description": "What a caller posts to register.",
+        "required": [
+          "email",
+          "password"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "The address to register."
+          },
+          "is_admin": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the new account administers the installation.\n\nOnly an administrator may set this; a self-registration that sends `true`\nis rejected rather than silently downgraded."
+          },
+          "password": {
+            "type": "string",
+            "description": "The password to store, hashed."
+          }
+        }
+      },
+      "ServerView": {
+        "type": "object",
+        "description": "One server as the API renders it.",
+        "required": [
+          "id",
+          "owner_id",
+          "node_id",
+          "name",
+          "kind",
+          "status",
+          "cores",
+          "memory_mb",
+          "disk_gb",
+          "image"
+        ],
+        "properties": {
+          "cores": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Virtual CPU cores.",
+            "minimum": 0
+          },
+          "disk_gb": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Disk, in gigabytes.",
+            "minimum": 0
+          },
+          "error_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it failed, when it did."
+          },
+          "id": {
+            "type": "string",
+            "description": "The server id."
+          },
+          "image": {
+            "type": "string",
+            "description": "The image it was created from."
+          },
+          "kind": {
+            "type": "string",
+            "description": "`vm`, `container` or `game`."
+          },
+          "memory_mb": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memory, in megabytes.",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string",
+            "description": "The operator-facing name."
+          },
+          "node_id": {
+            "type": "string",
+            "description": "The node hosting it."
+          },
+          "owner_id": {
+            "type": "string",
+            "description": "The owning account."
+          },
+          "status": {
+            "type": "string",
+            "description": "The provisioning status."
+          }
+        }
+      },
+      "SessionView": {
+        "type": "object",
+        "description": "Who is logged in.",
+        "required": [
+          "user_id",
+          "email",
+          "is_admin"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "The address the account logs in with."
+          },
+          "is_admin": {
+            "type": "boolean",
+            "description": "Whether the account administers the installation."
+          },
+          "user_id": {
+            "type": "string",
+            "description": "The account id."
+          }
+        }
+      },
+      "StatsMessage": {
+        "type": "object",
+        "description": "One stats reading on the wire.",
+        "required": [
+          "cpu_centi",
+          "memory_used_mb",
+          "memory_limit_mb",
+          "disk_used_gb"
+        ],
+        "properties": {
+          "cpu_centi": {
+            "type": "integer",
+            "format": "int32",
+            "description": "CPU in use, as hundredths of one core.",
+            "minimum": 0
+          },
+          "disk_used_gb": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Disk in use, in gigabytes.",
+            "minimum": 0
+          },
+          "memory_limit_mb": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memory the instance may use, in megabytes.",
+            "minimum": 0
+          },
+          "memory_used_mb": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memory in use, in megabytes.",
+            "minimum": 0
+          }
+        }
+      },
+      "TotpActivationView": {
+        "type": "object",
+        "description": "What starting 2FA activation returns.",
+        "required": [
+          "secret",
+          "otpauth_uri"
+        ],
+        "properties": {
+          "otpauth_uri": {
+            "type": "string",
+            "description": "The `otpauth://` URI to scan."
+          },
+          "secret": {
+            "type": "string",
+            "description": "The secret, base32."
+          }
+        }
+      },
+      "TotpCode": {
+        "type": "object",
+        "description": "A code from the authenticator app.",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The six-digit code."
+          }
+        }
+      },
+      "UpdateNode": {
+        "type": "object",
+        "description": "What an administrator changes about a node.",
+        "properties": {
+          "hostname": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A new hostname."
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A new location label."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A new name."
+          },
+          "port": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "A new port.",
+            "minimum": 0
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The status an administrator sets, which is how maintenance is entered."
+          }
+        }
+      },
+      "UpdateSelf": {
+        "type": "object",
+        "description": "What a caller changes about their own account.",
+        "properties": {
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A new address."
+          }
+        }
+      },
+      "UpdateServer": {
+        "type": "object",
+        "description": "What an owner changes about a server.",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A new name."
+          }
+        }
+      },
+      "UpdateUser": {
+        "type": "object",
+        "description": "What an administrator changes about an account.",
+        "properties": {
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A new address."
+          },
+          "is_admin": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the account administers the installation."
+          }
+        }
+      },
+      "UserView": {
+        "type": "object",
+        "description": "One account as the API renders it.",
+        "required": [
+          "id",
+          "email",
+          "is_admin",
+          "two_factor_active"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "The address the account logs in with."
+          },
+          "id": {
+            "type": "string",
+            "description": "The account id."
+          },
+          "is_admin": {
+            "type": "boolean",
+            "description": "Whether the account administers the installation."
+          },
+          "two_factor_active": {
+            "type": "boolean",
+            "description": "Whether 2FA is active."
+          }
+        }
+      }
+    }
+  }
+}

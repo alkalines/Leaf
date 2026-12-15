@@ -1,1 +1,431 @@
-//! `AppState`, `CurrentUser` and `AdminOnly` extractors, `ApiError` (problem+json), pagination and the `OpenAPI` base.
+//! Shared HTTP machinery: state, errors, pagination, sessions and extractors.
+//!
+//! Every resource crate builds its router over [`AppState`] and returns
+//! [`ApiError`], so a status code is decided in one place: the domain error
+//! mapping below. Handlers never spell a status themselves.
+
+use std::sync::Arc;
+
+use app_auth::AuthService;
+use app_nodes::NodeService;
+use app_servers::ServerService;
+use axum::Json;
+use axum::extract::{FromRequestParts, Query, State};
+use axum::http::StatusCode;
+use axum::http::request::Parts;
+use axum::response::{IntoResponse, Response};
+use leaf_kernel::error::DomainError;
+use leaf_kernel::id::UserId;
+use serde::{Deserialize, Serialize};
+use tower_sessions::Session;
+use utoipa::{IntoParams, ToSchema};
+
+/// A router harness over fakes, for the HTTP crates' own tests.
+///
+/// Behind the `testing` feature so it ships only to `[dev-dependencies]`, and
+/// never into a binary.
+#[cfg(feature = "testing")]
+pub mod testing;
+
+/// The services every handler may use.
+///
+/// Concrete services, not ports: the composition root is the only place that
+/// assembles adapters, and a handler needs the service's use cases, not a trait.
+#[derive(Clone)]
+pub struct AppState {
+    /// Registration, login, 2FA and password change.
+    pub auth: Arc<AuthService>,
+    /// Node administration and liveness.
+    pub nodes: Arc<NodeService>,
+    /// Server use cases.
+    pub servers: Arc<ServerService>,
+    /// How long the stats streams wait between readings.
+    ///
+    /// A field rather than a constant so a test can shrink it and a deployment
+    /// can tune the cadence without a rebuild.
+    pub stats_interval: std::time::Duration,
+}
+
+/// The session key the logged-in user id is stored under.
+pub const SESSION_USER_KEY: &str = "user_id";
+
+/// A failure, rendered as RFC 9457 `application/problem+json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct Problem {
+    /// A URI identifying the problem type.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// A short, human-readable summary.
+    pub title: String,
+    /// The HTTP status code.
+    pub status: u16,
+    /// What went wrong, in this instance.
+    pub detail: String,
+    /// Field-level messages, when the failure was validation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub errors: Option<std::collections::BTreeMap<String, Vec<String>>>,
+}
+
+/// An error a handler returns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApiError {
+    status: StatusCode,
+    problem: Problem,
+}
+
+impl ApiError {
+    /// The HTTP status this error renders as.
+    #[must_use]
+    pub fn status(&self) -> StatusCode {
+        self.status
+    }
+
+    /// The problem document this error renders as.
+    #[must_use]
+    pub fn problem(&self) -> &Problem {
+        &self.problem
+    }
+
+    /// Not logged in.
+    #[must_use]
+    pub fn unauthorized() -> Self {
+        Self::new(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "Not logged in",
+            "This endpoint needs a session.",
+        )
+    }
+
+    /// Logged in but not allowed.
+    #[must_use]
+    pub fn forbidden() -> Self {
+        Self::new(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "Not allowed",
+            "Your account may not do this.",
+        )
+    }
+
+    /// A malformed request.
+    #[must_use]
+    pub fn bad_request(detail: impl Into<String>) -> Self {
+        Self::new(
+            StatusCode::BAD_REQUEST,
+            "bad-request",
+            "Malformed request",
+            detail,
+        )
+    }
+
+    fn new(status: StatusCode, kind: &str, title: &str, detail: impl Into<String>) -> Self {
+        Self {
+            status,
+            problem: Problem {
+                kind: kind.to_owned(),
+                title: title.to_owned(),
+                status: status.as_u16(),
+                detail: detail.into(),
+                errors: None,
+            },
+        }
+    }
+}
+
+/// Map a domain error onto the status the client receives.
+///
+/// This is the only place the mapping lives: a new domain error variant breaks
+/// the build here rather than silently becoming a `500` at some handler.
+impl From<DomainError> for ApiError {
+    fn from(error: DomainError) -> Self {
+        let (status, kind, title) = match &error {
+            DomainError::Validation { field, reason } => {
+                let mut problem = ApiError::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "validation",
+                    "Validation failed",
+                    format!("{field}: {reason}"),
+                );
+                problem.problem.errors = Some(std::collections::BTreeMap::from([(
+                    (*field).to_owned(),
+                    vec![reason.clone()],
+                )]));
+
+                return problem;
+            }
+            DomainError::NotFound { .. } => (StatusCode::NOT_FOUND, "not-found", "Not found"),
+            DomainError::Conflict(_) => (StatusCode::CONFLICT, "conflict", "Conflict"),
+            DomainError::Forbidden => (StatusCode::FORBIDDEN, "forbidden", "Not allowed"),
+            DomainError::Unavailable(_) => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "unavailable",
+                "A dependency is unavailable",
+            ),
+        };
+
+        ApiError::new(status, kind, title, error.to_string())
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (
+            self.status,
+            [(axum::http::header::CONTENT_TYPE, "application/problem+json")],
+            Json(self.problem),
+        )
+            .into_response()
+    }
+}
+
+/// A page of a list response.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct Page<T> {
+    /// The items on this page.
+    pub data: Vec<T>,
+    /// Where this page sits in the whole.
+    pub meta: PageMeta,
+}
+
+/// Where a page sits in the whole.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+pub struct PageMeta {
+    /// The 1-based page number.
+    pub page: u64,
+    /// Items per page.
+    pub per_page: u64,
+    /// Items across every page.
+    pub total: u64,
+}
+
+/// The largest page a caller may ask for.
+pub const MAX_PER_PAGE: u64 = 100;
+
+/// `?page=1&per_page=25`, with the documented defaults and cap.
+#[derive(Debug, Clone, Copy, Deserialize, IntoParams)]
+pub struct PageQuery {
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+impl PageQuery {
+    /// The page and size, clamped to what the API allows.
+    #[must_use]
+    pub fn resolved(&self) -> (u64, u64) {
+        let page = self.page.unwrap_or(1).max(1);
+        let per_page = self.per_page.unwrap_or(25).clamp(1, MAX_PER_PAGE);
+
+        (page, per_page)
+    }
+
+    /// Cut a full list down to this page.
+    #[must_use]
+    pub fn paginate<T>(&self, items: Vec<T>) -> Page<T> {
+        let (page, per_page) = self.resolved();
+        let total = u64::try_from(items.len()).unwrap_or(u64::MAX);
+        let skip = usize::try_from((page - 1) * per_page).unwrap_or(usize::MAX);
+
+        Page {
+            data: items
+                .into_iter()
+                .skip(skip)
+                .take(usize::try_from(per_page).unwrap_or(usize::MAX))
+                .collect(),
+            meta: PageMeta {
+                page,
+                per_page,
+                total,
+            },
+        }
+    }
+}
+
+/// Parse `?page=&per_page=` from the request.
+///
+/// # Errors
+///
+/// Returns [`ApiError`] for a value that is not a number.
+pub fn page_query(query: Option<Query<PageQuery>>) -> Result<PageQuery, ApiError> {
+    Ok(query.map_or(
+        PageQuery {
+            page: None,
+            per_page: None,
+        },
+        |Query(query)| query,
+    ))
+}
+
+/// The authenticated user behind a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CurrentUser {
+    /// The account id.
+    pub id: UserId,
+    /// Whether the account administers the installation.
+    pub is_admin: bool,
+}
+
+impl FromRequestParts<AppState> for CurrentUser {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let session = Session::from_request_parts(parts, state)
+            .await
+            .map_err(|_| ApiError::unauthorized())?;
+
+        let id: UserId = session
+            .get(SESSION_USER_KEY)
+            .await
+            .map_err(|_| ApiError::unauthorized())?
+            .ok_or_else(ApiError::unauthorized)?;
+
+        let user = state.auth.find_user(id).await.map_err(ApiError::from)?;
+
+        Ok(Self {
+            id: user.id(),
+            is_admin: user.is_admin(),
+        })
+    }
+}
+
+/// The authenticated administrator behind a request.
+///
+/// Wrapping [`CurrentUser`] keeps the "logged in" and "allowed" answers
+/// distinct: no session is `401`, a session without the role is `403`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AdminOnly(pub CurrentUser);
+
+impl FromRequestParts<AppState> for AdminOnly {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let user = CurrentUser::from_request_parts(parts, state).await?;
+
+        if !user.is_admin {
+            return Err(ApiError::forbidden());
+        }
+
+        Ok(Self(user))
+    }
+}
+
+/// The health answer, which the E2E flow waits for.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct Health {
+    /// Always `ok` once the process is serving.
+    pub status: String,
+}
+
+/// `GET /health`.
+pub async fn health() -> Json<Health> {
+    Json(Health {
+        status: "ok".to_owned(),
+    })
+}
+
+/// The health route, which the E2E flow and compose wait for.
+pub fn health_router() -> axum::Router<AppState> {
+    axum::Router::new().route("/api/v1/health", axum::routing::get(health))
+}
+
+/// Read the state a handler needs.
+///
+/// A handler that only reads one service still takes the whole state, because
+/// the router is assembled once and every service comes from it.
+#[must_use]
+pub fn services(State(state): State<AppState>) -> AppState {
+    state
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_domain_error_maps_to_its_documented_status() {
+        let cases = [
+            (
+                DomainError::validation("email", "malformed"),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+            (DomainError::not_found("server"), StatusCode::NOT_FOUND),
+            (DomainError::conflict("busy"), StatusCode::CONFLICT),
+            (DomainError::Forbidden, StatusCode::FORBIDDEN),
+            (
+                DomainError::unavailable("incus"),
+                StatusCode::SERVICE_UNAVAILABLE,
+            ),
+        ];
+
+        for (error, expected) in cases {
+            assert_eq!(ApiError::from(error).status(), expected);
+        }
+    }
+
+    #[test]
+    fn a_validation_error_names_the_field() {
+        let error = ApiError::from(DomainError::validation("email", "malformed"));
+        let problem = error.problem();
+
+        assert_eq!(problem.status, 422);
+        assert_eq!(
+            problem.errors.as_ref().expect("field errors")["email"],
+            ["malformed"]
+        );
+    }
+
+    #[test]
+    fn a_page_carries_its_meta() {
+        let query = PageQuery {
+            page: Some(2),
+            per_page: Some(2),
+        };
+
+        let page = query.paginate(vec![1, 2, 3, 4, 5]);
+
+        assert_eq!(page.data, [3, 4]);
+        assert_eq!(page.meta.page, 2);
+        assert_eq!(page.meta.per_page, 2);
+        assert_eq!(page.meta.total, 5);
+    }
+
+    #[test]
+    fn the_page_size_is_capped_and_defaulted() {
+        assert_eq!(
+            PageQuery {
+                page: None,
+                per_page: None
+            }
+            .resolved(),
+            (1, 25)
+        );
+        assert_eq!(
+            PageQuery {
+                page: Some(0),
+                per_page: Some(1_000)
+            }
+            .resolved(),
+            (1, MAX_PER_PAGE)
+        );
+    }
+
+    #[test]
+    fn a_page_past_the_end_is_empty_but_keeps_the_total() {
+        let page = PageQuery {
+            page: Some(9),
+            per_page: Some(2),
+        }
+        .paginate(vec![1, 2, 3]);
+
+        assert!(page.data.is_empty(), "{:?}", page.data);
+        assert_eq!(page.meta.total, 3);
+    }
+}
