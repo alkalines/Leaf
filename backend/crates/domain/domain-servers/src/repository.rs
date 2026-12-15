@@ -7,7 +7,7 @@ use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{AllocationId, NodeId, ServerId, UserId};
 
 use crate::allocation::Allocation;
-use crate::power::PowerActionRecord;
+use crate::power::{PowerAction, PowerActionRecord};
 use crate::server::Server;
 
 /// Storage for [`Server`] records, their port [`Allocation`]s and the
@@ -54,6 +54,19 @@ pub trait ServerRepository: Send + Sync {
 
     /// Record a requested power action.
     async fn record_power_action(&self, record: &PowerActionRecord) -> Result<(), DomainError>;
+
+    /// Close the newest pending record of a server for one action.
+    ///
+    /// The history is append-only: a request is written once when it is accepted
+    /// and closed in place when the node answers, so the row keeps the user who
+    /// asked and the instant they asked at. Returns `false` when no record was
+    /// pending, which a retried job produces and is not an error.
+    async fn complete_power_action(
+        &self,
+        server_id: ServerId,
+        action: PowerAction,
+        outcome: &PowerActionRecord,
+    ) -> Result<bool, DomainError>;
 
     /// The power-action history of a server, newest last.
     async fn list_power_actions(
