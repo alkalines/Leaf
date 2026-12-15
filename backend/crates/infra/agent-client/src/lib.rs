@@ -1,1 +1,264 @@
-//! `AgentPool`: `NodeGateway` adapter that talks gRPC to node agents with mTLS.
+//! `AgentPool`: the panel's `NodeGateway` over tonic clients, one per node.
+//!
+//! The panel never holds a long-lived channel to a node. A channel is built on
+//! the first call for that node, reused while it works, and rebuilt when the
+//! agent goes away, so a node restart is invisible to the service layer.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use domain_nodes::gateway::{NodeGateway, NodeInfo, NodeStats};
+use leaf_kernel::error::DomainError;
+use leaf_kernel::id::NodeId;
+use leaf_proto::agent::v1;
+use leaf_proto::agent::v1::node_agent_client::NodeAgentClient;
+use tokio::sync::Mutex;
+use tonic::transport::{Certificate, Channel, ClientTlsConfig, Identity};
+
+/// Where the panel's client certificate and the CA live.
+#[derive(Debug, Clone)]
+pub struct PkiMaterial {
+    /// The CA certificate, PEM encoded.
+    pub ca: Certificate,
+    /// The panel's client certificate and key, PEM encoded.
+    pub identity: Identity,
+}
+
+impl PkiMaterial {
+    /// Read `ca.pem`, `panel.pem` and `panel-key.pem` from `PKI_DIR`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unavailable`] naming the file when the material is
+    /// missing, so the panel never dials a node without a certificate.
+    pub fn load(dir: &Path) -> Result<Self, DomainError> {
+        let ca = read(&dir.join("ca.pem"))?;
+        let cert = read(&dir.join("panel.pem"))?;
+        let key = read(&dir.join("panel-key.pem"))?;
+
+        Ok(Self {
+            ca: Certificate::from_pem(ca),
+            identity: Identity::from_pem(cert, key),
+        })
+    }
+}
+
+fn read(path: &Path) -> Result<Vec<u8>, DomainError> {
+    std::fs::read(path)
+        .map_err(|error| DomainError::unavailable(format!("reading {}: {error}", path.display())))
+}
+
+/// One node's address, as the pool dials it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeAddress {
+    /// Host or IP the agent listens on.
+    pub host: String,
+    /// The agent's gRPC port.
+    pub port: u16,
+    /// The name the node's certificate was issued for.
+    pub server_name: String,
+}
+
+impl NodeAddress {
+    /// The URI tonic dials.
+    #[must_use]
+    pub fn uri(&self) -> String {
+        format!("https://{}:{}", self.host, self.port)
+    }
+}
+
+/// A connected client, kept until a call fails.
+struct Cached {
+    client: NodeAgentClient<Channel>,
+}
+
+/// The panel's pooled connection to every node agent.
+///
+/// `lookup` supplies a node's address; the pool never invents one, so the node
+/// records stay the source of truth for where a node lives.
+pub struct AgentPool {
+    material: PkiMaterial,
+    lookup: Arc<dyn Fn(NodeId) -> Option<NodeAddress> + Send + Sync>,
+    connections: Mutex<HashMap<NodeId, Cached>>,
+}
+
+impl AgentPool {
+    /// Build a pool over the panel's certificate material.
+    #[must_use]
+    pub fn new(
+        material: PkiMaterial,
+        lookup: Arc<dyn Fn(NodeId) -> Option<NodeAddress> + Send + Sync>,
+    ) -> Self {
+        Self {
+            material,
+            lookup,
+            connections: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn address(&self, node: NodeId) -> Result<NodeAddress, DomainError> {
+        (self.lookup)(node).ok_or_else(|| DomainError::not_found("node"))
+    }
+
+    /// The cached client for a node, dialling on first use.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unavailable`] when the agent cannot be reached.
+    pub async fn client(&self, node: NodeId) -> Result<NodeAgentClient<Channel>, DomainError> {
+        let mut connections = self.connections.lock().await;
+
+        if let Some(cached) = connections.get(&node) {
+            return Ok(cached.client.clone());
+        }
+
+        let address = self.address(node)?;
+        let client = self.connect(&address).await?;
+        connections.insert(
+            node,
+            Cached {
+                client: client.clone(),
+            },
+        );
+
+        Ok(client)
+    }
+
+    /// Forget a node's connection, so the next call dials again.
+    pub async fn forget(&self, node: NodeId) {
+        self.connections.lock().await.remove(&node);
+    }
+
+    /// How many nodes currently hold a connection; used by tests and metrics.
+    pub async fn connected(&self) -> usize {
+        self.connections.lock().await.len()
+    }
+
+    async fn connect(
+        &self,
+        address: &NodeAddress,
+    ) -> Result<NodeAgentClient<Channel>, DomainError> {
+        let tls = ClientTlsConfig::new()
+            .ca_certificate(self.material.ca.clone())
+            .identity(self.material.identity.clone())
+            .domain_name(address.server_name.clone());
+
+        let channel = Channel::from_shared(address.uri())
+            .map_err(|error| DomainError::unavailable(format!("node address: {error}")))?
+            .tls_config(tls)
+            .map_err(|error| DomainError::unavailable(format!("node TLS: {error}")))?
+            .connect()
+            .await
+            .map_err(|error| DomainError::unavailable(format!("node agent: {error}")))?;
+
+        Ok(NodeAgentClient::new(channel))
+    }
+
+    /// Run a call, retrying once on a fresh connection.
+    ///
+    /// A failure on the wire is the only signal the pool gets that the agent
+    /// restarted, so it drops the cached channel and tries once more before
+    /// reporting the node unavailable.
+    async fn call<T, F, Fut>(&self, node: NodeId, call: F) -> Result<T, DomainError>
+    where
+        F: Fn(NodeAgentClient<Channel>) -> Fut,
+        Fut: std::future::Future<Output = Result<T, tonic::Status>>,
+    {
+        let client = self.client(node).await?;
+
+        match call(client).await {
+            Ok(value) => Ok(value),
+            Err(status) if retryable(&status) => {
+                self.forget(node).await;
+                let client = self.client(node).await?;
+                call(client)
+                    .await
+                    .map_err(|error| unavailable(node, &error))
+            }
+            Err(status) => Err(unavailable(node, &status)),
+        }
+    }
+}
+
+/// Whether a failed call is worth a fresh connection.
+fn retryable(status: &tonic::Status) -> bool {
+    matches!(
+        status.code(),
+        tonic::Code::Unavailable | tonic::Code::Unknown | tonic::Code::Cancelled
+    )
+}
+
+fn unavailable(node: NodeId, status: &tonic::Status) -> DomainError {
+    DomainError::unavailable(format!("node {node}: {}", status.message()))
+}
+
+#[async_trait]
+impl NodeGateway for AgentPool {
+    async fn info(&self, node: NodeId) -> Result<NodeInfo, DomainError> {
+        self.call(node, |mut client| async move {
+            client
+                .get_node_info(v1::NodeInfoRequest {})
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
+        .map(|info| NodeInfo {
+            version: info
+                .software_versions
+                .get("agent")
+                .cloned()
+                .unwrap_or_default(),
+            supported_kinds: info
+                .kinds
+                .iter()
+                .filter_map(|kind| v1::InstanceKind::try_from(*kind).ok())
+                .map(kind_name)
+                .collect(),
+        })
+    }
+
+    async fn stats(&self, node: NodeId) -> Result<NodeStats, DomainError> {
+        let mut stream = self
+            .call(node, |mut client| async move {
+                client
+                    .stream_node_stats(v1::NodeStatsRequest {})
+                    .await
+                    .map(tonic::Response::into_inner)
+            })
+            .await?;
+
+        let reading = stream
+            .message()
+            .await
+            .map_err(|status| unavailable(node, &status))?
+            .ok_or_else(|| DomainError::unavailable(format!("node {node}: no reading")))?;
+
+        Ok(NodeStats {
+            load_centi: percent_to_centi(reading.cpu_percent),
+            memory_used_mb: reading.memory_used_mb,
+            memory_total_mb: reading.memory_total_mb,
+        })
+    }
+}
+
+fn kind_name(kind: v1::InstanceKind) -> String {
+    match kind {
+        v1::InstanceKind::Vm => "vm",
+        v1::InstanceKind::Container => "container",
+        v1::InstanceKind::Game => "game",
+        v1::InstanceKind::Unspecified => "unspecified",
+    }
+    .to_owned()
+}
+
+/// The protocol carries a percentage; the port's field is hundredths.
+fn percent_to_centi(percent: f64) -> u32 {
+    let scaled = (percent * 100.0).clamp(0.0, f64::from(u32::MAX));
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    {
+        scaled.round() as u32
+    }
+}

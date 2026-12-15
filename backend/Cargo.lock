@@ -12,6 +12,7 @@ dependencies = [
  "leaf-proto",
  "pki",
  "serde",
+ "tempfile",
  "thiserror",
  "tokio",
  "tonic",
@@ -1007,6 +1008,7 @@ version = "0.1.0"
 dependencies = [
  "app-auth",
  "argon2",
+ "domain-users",
  "leaf-kernel",
  "serde",
  "thiserror",
@@ -2185,7 +2187,9 @@ dependencies = [
  "domain-servers",
  "leaf-kernel",
  "serde",
+ "sqlx",
  "thiserror",
+ "tokio",
  "workspace-hack",
 ]
 
@@ -4587,10 +4591,12 @@ dependencies = [
  "base32",
  "constant_time_eq",
  "hmac",
+ "percent-encoding",
  "rand 0.10.5",
  "serde",
  "sha1 0.11.0",
  "sha2",
+ "url",
  "zeroize",
 ]
 
@@ -5288,9 +5294,9 @@ dependencies = [
  "futures-sink",
  "futures-task",
  "futures-util",
- "getrandom 0.4.4",
  "hyper",
  "hyper-util",
+ "idna",
  "indexmap",
  "log",
  "memchr",
@@ -5332,6 +5338,7 @@ dependencies = [
  "tracing",
  "tracing-core",
  "typenum",
+ "url",
  "uuid",
 ]
 
