@@ -7,6 +7,8 @@ import { defineConfig } from "@playwright/test"
 /// different port needs no edit here.
 export default defineConfig({
   testDir: "./e2e",
+  // The screenshot capture needs a fresh panel, so it runs from its own config.
+  testIgnore: "screenshots.spec.ts",
   // One flow, one browser: the suite drives the same panel the API suite just
   // exercised, so two workers would race for the one node.
   workers: 1,
