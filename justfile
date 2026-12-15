@@ -174,6 +174,10 @@ wings-wsl:
 web:
     cd {{frontend}} && bun run dev
 
+# Capture the panel's screens into frontend/screenshots, on a clean database.
+screenshots:
+    bash scripts/capture-screens.sh
+
 # Regenerate the frontend API client from the backend OpenAPI document.
 gen-api:
     {{cargo-run}} run -p leaf-api -- openapi > {{backend}}/openapi.json

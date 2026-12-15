@@ -46,7 +46,13 @@ $ just verify            # everything CI runs
 $ just test              # the fast in-memory suite
 $ just test-db           # the database-backed suite
 $ just e2e               # a clean database, the stack, the API suite, the browser suite
+$ just screenshots       # ten PNGs of the panel in frontend/screenshots/
 ```
+
+`just screenshots` registers a fresh account, so it clears the database itself
+and tears down the stack it started. It is a review tool, not a check: the
+capture runs from its own Playwright config, because the flow suite has already
+created the panel's first account.
 
 `just e2e` builds its own stack in a throwaway container against a clean
 database, so it never touches a `just dev-up` stack you have running. The
@@ -122,7 +128,7 @@ The ping answers when the rules are in place. Persist them the way your distribu
 | The node: agent, Incus, Wings, the shim | [`docs/agents/node.md`](docs/agents/node.md) |
 | The Docker node, toolchain and Windows WSL2 fallback | [`docs/agents/environment.md`](docs/agents/environment.md) |
 | What is built, in what order | [`docs/agents/base.md`](docs/agents/base.md) |
-| Behavior, as scenarios | [`openspec/changes/`](openspec/changes/), archived into [`openspec/specs/`](openspec/specs/) |
+| Behavior, as scenarios | [`openspec/specs/`](openspec/specs/), with each change's history in [`openspec/changes/archive/`](openspec/changes/archive/) |
 | The conventions this repository runs on | [`CLAUDE.md`](CLAUDE.md) |
 
 Recipes: `just --list`.
