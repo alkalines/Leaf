@@ -2,8 +2,8 @@
 
 ## 1. Kernel
 
-- [ ] 1.1 Add typed ids (`UserId`, `NodeId`, `ServerId`) and `DomainError` variants, and verify unit tests cover id generation and error display
-- [ ] 1.2 Add the `Clock` port with a real implementation and a `FixedClock` test double, and verify the fixed clock returns the value it was built with
+- [x] 1.1 Add typed ids (`UserId`, `NodeId`, `ServerId`) and `DomainError` variants, and verify unit tests cover id generation and error display
+- [x] 1.2 Add the `Clock` port with a real implementation and a `FixedClock` test double, and verify the fixed clock returns the value it was built with
 
 ## 2. Users
 
