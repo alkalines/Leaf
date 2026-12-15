@@ -7,8 +7,8 @@
 
 ## 2. Users
 
-- [ ] 2.1 Add `User`, `Email`, and `PasswordHash` value objects, and verify the tests for valid and malformed email pass
-- [ ] 2.2 Add the `UserRepository` port and `InMemoryUserRepository` behind `fakes`, and verify the repository contract suite passes against the fake
+- [x] 2.1 Add `User`, `Email`, and `PasswordHash` value objects, and verify the tests for valid and malformed email pass
+- [x] 2.2 Add the `UserRepository` port and `InMemoryUserRepository` behind `fakes`, and verify the repository contract suite passes against the fake
 
 ## 3. Nodes
 
