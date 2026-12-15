@@ -23,13 +23,17 @@ The frontend stays on the host: `just web` runs `bun run dev` in `frontend/`, be
 
 Cranelift is a compile-speed choice. `backend/.cargo/config.toml` puts the dev profile on Cranelift with line-table debug info and leaves dependency crates on LLVM at `opt-level = 1`; the release profile stays on LLVM. The target volume caches the resulting dependency objects, which is why the first build is slow and later ones are not.
 
-If `docker compose` fails with `permission denied while trying to connect to the docker API`, your user is not in the `docker` group:
+If `docker compose` fails with `permission denied while trying to connect to the docker API`, your user is not in the `docker` group. Two ways out:
+
+- **Group membership** (the default path): `sudo usermod -aG docker "$USER"`, then log out and back in. The agent does not run that for you and does not retry with `sudo`.
+- **Run Docker through sudo without joining the group**: every recipe and script in this repository reads `LEAF_DOCKER`, the docker client command they use (plain `docker` by default). Set it once per shell and run everything as your normal user:
 
 ```console
-$ sudo usermod -aG docker "$USER"
+$ export LEAF_DOCKER='sudo docker'
+$ just verify
 ```
 
-Log out and back in afterwards. The agent does not run that for you and does not retry with `sudo`.
+The variable accepts any prefix docker understands; the scripts under `scripts/` read it too, so `just e2e` keeps working. Frontend commands (`bun`, `bunx`) still run as your user — never through sudo, which is also why `sudo just verify` is not the answer: root has no Bun.
 
 Caches are disposable. To reclaim disk or recover from a stale build:
 

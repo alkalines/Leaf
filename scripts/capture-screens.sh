@@ -10,18 +10,22 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+# The docker client, matching the justfile: plain `docker`, or `sudo docker`
+# for a user outside the docker group (LEAF_DOCKER, see environment.md).
+read -r -a docker_cmd <<< "${LEAF_DOCKER:-docker}"
+
 shots="frontend/screenshots"
 
-docker ps --format '{{.Names}}' | grep backend-run | xargs -r docker stop >/dev/null 2>&1 || true
+"${docker_cmd[@]}" ps --format '{{.Names}}' | grep backend-run | xargs -r "${docker_cmd[@]}" stop >/dev/null 2>&1 || true
 
-docker compose exec -T postgres psql -U leaf -d postgres \
+"${docker_cmd[@]}" compose exec -T postgres psql -U leaf -d postgres \
     -v ON_ERROR_STOP=1 \
     -c "drop database if exists leaf with (force);" \
     -c "create database leaf;"
 
-docker compose run --rm -T backend cargo run -q -p db-migration
+"${docker_cmd[@]}" compose run --rm -T backend cargo run -q -p db-migration
 
-MSYS_NO_PATHCONV=1 docker compose run --rm -T -d --name leaf-capture -p 8080:8080 \
+MSYS_NO_PATHCONV=1 "${docker_cmd[@]}" compose run --rm -T -d --name leaf-capture -p 8080:8080 \
     backend bash /workspace/scripts/demo-stack.sh >/dev/null
 
 vite=
@@ -29,7 +33,7 @@ stop() {
     if [ -n "$vite" ]; then
         kill "$vite" 2>/dev/null || true
     fi
-    docker rm -f leaf-capture >/dev/null 2>&1 || true
+    "${docker_cmd[@]}" rm -f leaf-capture >/dev/null 2>&1 || true
 }
 trap stop EXIT
 
