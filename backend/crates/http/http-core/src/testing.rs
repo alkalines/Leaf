@@ -6,9 +6,13 @@
 
 use std::sync::Arc;
 
+use app_access::{ClientFeatures, RoleService, SubuserService};
 use app_auth::{AuthService, PasswordHasher, TotpProvider};
 use app_nodes::NodeService;
 use app_servers::ServerService;
+use domain_access::fakes::{
+    InMemoryAccessEvents, InMemoryRoleRepository, InMemorySubuserRepository, RecordingSftpRevoker,
+};
 use domain_nodes::fakes::{FakeNodeGateway, InMemoryNodeRepository};
 use domain_servers::fakes::{FakeJobQueue, InMemoryServerRepository};
 use domain_users::PasswordHash;
@@ -75,6 +79,14 @@ pub struct Harness {
     pub jobs: Arc<FakeJobQueue>,
     /// The node the fake gateway answers for, once a test registers one.
     pub gateway: Arc<FakeNodeGateway>,
+    /// The roles and their assignments.
+    pub roles: Arc<InMemoryRoleRepository>,
+    /// The subuser assignments.
+    pub subusers: Arc<InMemorySubuserRepository>,
+    /// The SFTP revocations the subuser service asked for.
+    pub revoker: Arc<RecordingSftpRevoker>,
+    /// The access events the subuser service recorded.
+    pub access_events: Arc<InMemoryAccessEvents>,
     /// The session store, shared with the middleware.
     pub store: MemoryStore,
     /// The clock every service reads.
@@ -100,6 +112,10 @@ impl Harness {
         let gateway = Arc::new(FakeNodeGateway::answering_for(known_node));
         let clock: Arc<dyn Clock> =
             Arc::new(FixedClock::new(NOW.parse().expect("a valid instant")));
+        let roles = Arc::new(InMemoryRoleRepository::default());
+        let subusers = Arc::new(InMemorySubuserRepository::default());
+        let revoker = Arc::new(RecordingSftpRevoker::default());
+        let access_events = Arc::new(InMemoryAccessEvents::default());
 
         let auth = Arc::new(AuthService::new(
             users.clone(),
@@ -119,12 +135,24 @@ impl Harness {
             jobs.clone(),
             gateway.clone(),
         ));
+        let role_service = Arc::new(RoleService::new(roles.clone(), users.clone()));
+        let subuser_service = Arc::new(SubuserService::new(
+            subusers.clone(),
+            users.clone(),
+            servers.clone(),
+            Arc::new(PlainHasher),
+            revoker.clone(),
+            access_events.clone(),
+        ));
 
         Self {
             state: AppState {
                 auth,
                 nodes: node_service,
                 servers: server_service,
+                roles: role_service,
+                subusers: subuser_service,
+                features: ClientFeatures::default(),
                 stats_interval: std::time::Duration::from_millis(1),
             },
             users,
@@ -132,6 +160,10 @@ impl Harness {
             servers,
             jobs,
             gateway,
+            roles,
+            subusers,
+            revoker,
+            access_events,
             store: MemoryStore::default(),
             clock,
         }
