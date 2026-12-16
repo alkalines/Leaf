@@ -9,7 +9,7 @@
 - [ ] 1.5 Add `domain-firewall` (plans, rules, server firewall) with ports and fakes
 - [ ] 1.6 Add `domain-backups` (destinations, plans, backups, rotation, history) with ports and fakes
 - [ ] 1.7 Add `domain-operations` (tasks, bulk operations, audit logs, monitoring samples, alerts) with ports and fakes
-- [ ] 1.8 Add `domain-platform` (node groups, server groups, HA, imports, baremetal hierarchy, load balancers, passthrough, plans, ACLs, API credentials, notices, email, branding, recipes, hooks, panel settings) with ports and fakes
+- [ ] 1.8 Add `domain-platform` (node groups, server groups, HA, imports, baremetal hierarchy, load balancers, passthrough, VirtAI settings, plans, per-action ACLs, API credentials, notices, email, branding, recipes, hooks, panel settings) with ports and fakes
 - [ ] 1.9 Add migrations and SeaORM entities for all new tables and columns, keeping existing rows valid
 - [ ] 1.10 Add persistence adapters and repository contract tests for every new port
 
@@ -36,7 +36,7 @@
 - [ ] 3.9 Add `app-backups` for destinations, plans, manual and scheduled backups, rotation, restore, history, and database backups
 - [ ] 3.10 Add `app-operations` for tasks, cancellation, bulk operations, audit logs, and monitoring with CPU-threshold auto-suspension
 - [ ] 3.11 Add `app-clustering` for master/slave sync, node groups, server groups, HA failover, and DHCP rebuild
-- [ ] 3.12 Add `app-platform` for recipes and hooks, imports, baremetal, load balancers, passthrough, microVMs and VirtAI, VPS tools, plans, ACLs, API credentials, notices, email, branding, and panel operations
+- [ ] 3.12 Add `app-platform` for recipes and hooks, imports, baremetal, load balancers, passthrough, VirtAI assistant settings, VPS tools, plans, per-action ACLs, API credentials, notices, email, branding, and panel operations
 
 ## 4. HTTP API
 
@@ -48,7 +48,7 @@
 - [ ] 4.6 Add firewall endpoints (plans, apply, server firewall, CSF, native)
 - [ ] 4.7 Add backup endpoints (destinations, plans, create, restore, history, database backup and restore)
 - [ ] 4.8 Add operations endpoints (tasks, bulk operations, logs, monitoring, alerts, graphs)
-- [ ] 4.9 Add clustering, platform, and panel endpoints (nodes groups, HA, imports, baremetal, load balancers, passthrough, workloads, VPS tools, plans, ACLs, API credentials, notices, email, branding, panel operations, security keys, SSO, sessions, password reset)
+- [ ] 4.9 Add clustering, platform, and panel endpoints (nodes groups, HA, imports, baremetal, load balancers, passthrough, VirtAI settings, VPS tools, plans, ACLs, API credentials, notices, email, branding, panel operations, second factors, LDAP, social login, sessions, password reset)
 - [ ] 4.10 Enforce ACLs on every admin endpoint, maintenance-mode guard, API credential bearer authentication with API logging, and document every route in OpenAPI
 - [ ] 4.11 Update `bins/api` and `bins/worker` wiring and regenerate the frontend client
 
@@ -57,7 +57,7 @@
 - [ ] 5.1 Server detail additions: lifecycle actions, resize and migration, volumes, ISOs, firewall, backups, console VNC (noVNC), notes, tags, configuration, graphs
 - [ ] 5.2 Server creation: template and ISO selection, plan selection, IP and VPC options
 - [ ] 5.3 Admin screens: media, storage, IP pools, DNS, VPC, firewall, backup destinations and plans, tasks, logs, monitoring, alerts, node groups, HA, imports, baremetal, load balancers, passthrough, plans, ACLs, API credentials, notices, email, branding, panel operations, recipes, hooks
-- [ ] 5.4 Account and security screens: security keys, sessions, password reset, SSO, API credentials, MCP configuration
+- [ ] 5.4 Account and security screens: second factors, LDAP and social login settings, sessions, password reset, SSO, API credentials, MCP configuration
 - [ ] 5.5 Hide ungranted controls and surface API refusals as errors
 
 ## 6. Verification

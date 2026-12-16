@@ -46,7 +46,7 @@ IP pools, IPv6 subnets, VPCs, subnets, security groups, NAT gateways, peering, f
 
 ### Backups, images, and storage
 
-Backup destinations are adapters behind a `BackupStore` port (local, SSH, S3, Dropbox, Google Drive, OneDrive). The panel owns plans, rotation, and history; nodes produce and restore archives through `agent-protocol` backup operations. Templates and ISOs share a media model with a kind, source, node availability, and media groups; template creation from a server is a task that requests a snapshot then publishes it. Storage pools and volumes are panel records backed by node reporting; a provider that cannot report a pool marks its capacity unknown rather than guessing.
+Backup destinations are adapters behind a `BackupStore` port (local, SSH, FTP, S3, Dropbox, Google Drive, OneDrive, Backuply). The panel owns plans, rotation, and history; nodes produce and restore archives through `agent-protocol` backup operations. Templates and ISOs share a media model with a kind, source, node availability, and media groups; template creation from a server is a task that asks the node to capture the server disks and publish the result. Storage pools and volumes are panel records backed by node reporting; a provider that cannot report a pool marks its capacity unknown rather than guessing.
 
 ### Clustering, monitoring, and imports
 
@@ -54,7 +54,7 @@ Node groups, server groups, and HA are panel-side scheduling and failover logic 
 
 ### Access, plans, and panel operations
 
-Admin ACLs are a permission set on the admin account checked by an extractor beside `AdminOnly`; root admin bypasses. Plans are resource and feature bundles referenced by servers and users, enforced in the domain services before any provider call. API credentials are hashed pairs with key id and secret shown once, authenticated by a bearer extractor that records the API log. Panel operations (updates, maintenance, SSL, database tools, support access, universal search, multi-virtualization) live in a `panel` domain and app crate with its own HTTP module; maintenance mode is a middleware guard that refuses non-admin writes with 503.
+Admin ACLs are per-action permission grants on the admin account, checked by an extractor beside `AdminOnly`; root admin bypasses. Plans are resource and feature bundles referenced by servers and users, enforced in the domain services before any provider call. API credentials are hashed pairs with key id and secret shown once, with optional IP allowlist and API logging, authenticated by a bearer extractor that records the API log; MCP keys carry per-tool permissions. Panel security covers TOTP and email second factors, LDAP authentication, social login, login throttling, and SSO session handoff. Panel operations (updates, maintenance, SSL, database tools, support access, universal search, multi-virtualization) live in a `panel` domain and app crate with its own HTTP module; maintenance mode is a middleware guard that refuses non-admin writes with 503.
 
 ### Frontend
 

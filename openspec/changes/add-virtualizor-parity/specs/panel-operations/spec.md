@@ -18,7 +18,7 @@ An administrator SHALL change the panel's hostname and SHALL read server informa
 - **THEN** OS, hardware, and software versions appear
 
 ### Requirement: Updates
-The panel SHALL check for updates and an administrator SHALL apply them. An update SHALL run as a maintenance flow: preflight check, download, apply, and report status, with the panel refusing other operations during the update.
+The panel SHALL check for updates and an administrator SHALL apply them. An update SHALL run as a maintenance flow: preflight check, download, apply, and report status, with the panel refusing other operations during the update. Every update package SHALL be signature-verified before it is applied, and an update whose signature does not verify SHALL be refused.
 
 #### Scenario: Update applied
 - **WHEN** an administrator applies an available update
@@ -27,6 +27,10 @@ The panel SHALL check for updates and an administrator SHALL apply them. An upda
 #### Scenario: Update blocks operations
 - **WHEN** an update is running
 - **THEN** configuration changes are refused with 409
+
+#### Scenario: Unsigned or forged update refused
+- **WHEN** an update package fails signature verification
+- **THEN** the update is refused and the panel stays on its current version
 
 ### Requirement: Maintenance mode
 An administrator SHALL enable and disable maintenance mode, which shows a maintenance notice to non-administrators and refuses their write operations with 503 while admins retain full access.
@@ -63,6 +67,10 @@ An administrator SHALL grant timed support access to the panel and SHALL revoke 
 #### Scenario: Support access granted
 - **WHEN** an administrator grants support access for one hour
 - **THEN** the support identity can access the panel until the grant expires
+
+#### Scenario: Support access revoked
+- **WHEN** an administrator revokes support access
+- **THEN** the support identity can no longer access the panel
 
 #### Scenario: Database repaired
 - **WHEN** an administrator runs a database repair

@@ -7,15 +7,23 @@ Post-installation scripts and extension points that customize provisioning and p
 ## ADDED Requirements
 
 ### Requirement: Recipe management
-An administrator SHALL create, edit, and delete recipes with a name, description, supported OS list, and a bash script. The script SHALL be validated for non-empty content. A recipe SHALL be selectable for execution on servers whose OS matches its supported list.
+An administrator SHALL create, edit, and delete recipes with a unique name, description, logo, shell type (sh, bash, ksh, or zsh), admin-only flag, and a script. The script SHALL be validated for non-empty content and stored with a shebang matching the selected shell. A recipe SHALL be selectable for execution on servers whose OS matches its supported list.
 
 #### Scenario: Create recipe
-- **WHEN** an administrator creates a recipe with a bash script
+- **WHEN** an administrator creates a recipe with a script and shell type
 - **THEN** the recipe appears and is executable on matching servers
 
 #### Scenario: Empty script rejected
 - **WHEN** a recipe is saved with an empty script
 - **THEN** the response is 422
+
+#### Scenario: Invalid shell rejected
+- **WHEN** a recipe is saved with a shell outside the supported list
+- **THEN** the response is 422
+
+#### Scenario: Duplicate recipe name refused
+- **WHEN** an administrator creates a recipe with an existing name
+- **THEN** the response is 409
 
 ### Requirement: Recipe execution
 A user with recipe permission or an administrator SHALL execute a recipe on a server. Execution SHALL run as a task, SHALL stream output into the task log, and SHALL record success or failure with the output.
