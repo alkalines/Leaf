@@ -7,7 +7,7 @@ Runtime settings an administrator changes from the panel without redeploying.
 ## ADDED Requirements
 
 ### Requirement: Settings page
-An administrator with settings view permission SHALL see the panel's runtime settings grouped by area, including general display, mail, captcha, OAuth providers, backup, and miscellaneous options. An administrator with settings update permission SHALL change them. A user without view permission SHALL be refused.
+An administrator with settings view permission SHALL see the panel's runtime settings grouped by area, including general display, mail, captcha, backup, and miscellaneous options. An administrator with settings update permission SHALL change them. A user without view permission SHALL be refused. Branding, themes, and authentication provider configuration belong to `overhaul-web-interface`.
 
 #### Scenario: Admin reads settings
 - **WHEN** an administrator opens settings
@@ -52,7 +52,7 @@ Each settings save SHALL produce an audit record with the changed keys, with sec
 - **THEN** the panel sends a message to the configured address and reports the outcome
 
 ### Requirement: Operational settings
-The settings SHALL include branding, display units, display width, default navigation layout and theme, avatar upload and provider, client allocation and database feature flags, allocation port range, editable server descriptions, file edit limit, transfer batch timeout, and backup throttle.
+The settings SHALL include display units, display width, default navigation layout, avatar upload and provider, client allocation and database feature flags, allocation port range, editable server descriptions, file edit limit, transfer batch timeout, and backup throttle.
 
 #### Scenario: Binary prefix applied
 - **WHEN** binary prefix display is selected
@@ -62,9 +62,6 @@ The settings SHALL include branding, display units, display width, default navig
 - **WHEN** the client database feature is disabled
 - **THEN** database creation returns 403
 
-#### Scenario: Branding applied
-- **WHEN** an administrator sets the application name and logo
-- **THEN** the interface shows the configured name and logo
 
 #### Scenario: File edit limit enforced
 - **WHEN** the file edit limit is set to 1 MB and a 2 MB file is read

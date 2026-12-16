@@ -48,7 +48,7 @@ A user SHALL request a password reset for their email and complete it with a val
 - **THEN** the response is indistinguishable from a known email
 
 ### Requirement: Profile preferences
-Each user SHALL store a language, a timezone, an avatar, and display customization values. Invalid preference values SHALL be rejected or replaced with defaults.
+Each user SHALL store a display name, language, timezone, avatar, and display customization values. Invalid preference values SHALL be rejected or replaced with defaults.
 
 #### Scenario: Timezone saved
 - **WHEN** a user sets their timezone to `America/Sao_Paulo`
@@ -90,6 +90,17 @@ The installation SHALL configure an avatar provider of generated initials, grava
 
 ## MODIFIED Requirements
 
+### Requirement: Administrative role
+A user SHALL be an administrator when they hold a role granting administrative permissions or the Root Admin role. Every user read SHALL report whether the user is an administrator. The first registered user SHALL receive Root Admin.
+
+#### Scenario: Administrator distinguished
+- **WHEN** a user holding an administrative role is read next to a regular user
+- **THEN** the two records report different administrator status
+
+#### Scenario: Role grants administration
+- **WHEN** an administrator assigns a role with node view to a regular user
+- **THEN** that user is reported as an administrator
+
 ### Requirement: Account screen
 The authenticated area SHALL provide an account screen where the user changes their password (with the current one) and manages 2FA: activation shows the secret as a QR code and asks for a first code; deactivation asks for a code. The screen SHALL also allow changing the username and email (with the current password), choosing language and timezone, setting an avatar, and managing access tokens, SSH keys, passkeys, linked identities, and viewing account activity.
 
@@ -104,6 +115,21 @@ The authenticated area SHALL provide an account screen where the user changes th
 #### Scenario: Changing username
 - **WHEN** the user submits a new username with the current password
 - **THEN** the account shows the new username and the old one is free
+
+### Requirement: Admin management of users
+Administrators SHALL list, inspect, update, and delete users, and assign or remove roles on registration and update. A non-admin calling these endpoints receives 403. Assigning the Root Admin role through the API SHALL be refused.
+
+#### Scenario: Admin lists users
+- **WHEN** an administrator lists users
+- **THEN** every account appears
+
+#### Scenario: Non-admin refused
+- **WHEN** a non-admin calls the user collection endpoints
+- **THEN** the response is 403
+
+#### Scenario: Root admin assignment refused
+- **WHEN** an administrator assigns the Root Admin role through the API
+- **THEN** the response is 403
 
 ### Requirement: Admin user management
 Administrators SHALL have a screen listing users and allowing edits, including assigning and removing roles. The screen is not reachable by non-admins. Administrators SHALL NOT delete themselves or a user who still owns servers, and SHALL NOT delete or demote the last Root Admin; a non-root administrator SHALL NOT modify or delete a Root Admin. Administrators SHALL be able to send a password reset link to a user.
@@ -127,29 +153,3 @@ Administrators SHALL have a screen listing users and allowing edits, including a
 #### Scenario: Reset link sent
 - **WHEN** an administrator sends a password reset link to a user
 - **THEN** the user receives the link and can reset their password with it
-
-### Requirement: Administrative role
-A user SHALL be an administrator when they hold a role granting administrative permissions or the Root Admin role. Every user read SHALL report whether the user is an administrator. The first registered user SHALL receive Root Admin.
-
-#### Scenario: Administrator distinguished
-- **WHEN** a user holding an administrative role is read next to a regular user
-- **THEN** the two records report different administrator status
-
-#### Scenario: Role grants administration
-- **WHEN** an administrator assigns a role with node view to a regular user
-- **THEN** that user is reported as an administrator
-
-### Requirement: Admin management of users
-Administrators SHALL list, inspect, update, and delete users, and assign or remove roles on registration and update. A non-admin calling these endpoints receives 403. Assigning the Root Admin role through the API SHALL be refused.
-
-#### Scenario: Admin lists users
-- **WHEN** an administrator lists users
-- **THEN** every account appears
-
-#### Scenario: Non-admin refused
-- **WHEN** a non-admin calls the user collection endpoints
-- **THEN** the response is 403
-
-#### Scenario: Root admin assignment refused
-- **WHEN** an administrator assigns the Root Admin role through the API
-- **THEN** the response is 403
