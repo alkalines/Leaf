@@ -7,7 +7,7 @@ Filtering network traffic to servers with reusable rule sets and node-level poli
 ## ADDED Requirements
 
 ### Requirement: Firewall plans
-An administrator SHALL manage administrator firewall plans and end-user firewall plans. A plan SHALL carry a name and an ordered list of rules with action (allow or deny), protocol, source, destination, and port range. A plan in use by a server SHALL NOT be deleted.
+An administrator SHALL manage administrator firewall plans and end-user firewall plans. A plan SHALL carry a unique name per owner, a default policy, and an ordered list of rules with direction, action (accept or drop), protocol, source address, and port range. A plan in use by a server SHALL NOT be deleted. A plan without a name SHALL be rejected, and saving a plan without rules SHALL be rejected when the plan is submitted for saving.
 
 #### Scenario: Create firewall plan
 - **WHEN** an administrator creates a plan with an allow rule on port 22
@@ -17,8 +17,20 @@ An administrator SHALL manage administrator firewall plans and end-user firewall
 - **WHEN** an administrator deletes a plan assigned to a server
 - **THEN** the response is 409
 
+#### Scenario: Duplicate plan name refused
+- **WHEN** an administrator creates a plan with a name already in use for that owner
+- **THEN** the response is 409
+
+#### Scenario: Missing plan name rejected
+- **WHEN** an administrator creates a plan without a name
+- **THEN** the response is 422
+
+#### Scenario: Plan without rules rejected
+- **WHEN** an administrator saves a plan that has no rules
+- **THEN** the response is 422
+
 ### Requirement: Apply firewall to server
-An administrator SHALL apply an administrator firewall plan to a server, and a user SHALL apply an end-user firewall plan. Applying SHALL push the rules to the node. Removing SHALL clear the rules.
+An administrator SHALL apply an administrator firewall plan to a server, and a user SHALL apply an end-user firewall plan. Applying SHALL push the rules to the node. Removing SHALL clear the rules. A user SHALL NOT apply an administrator plan.
 
 #### Scenario: Apply plan
 - **WHEN** an administrator applies a firewall plan to a server
