@@ -4,10 +4,11 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{AllocationId, NodeId, ServerId, UserId};
+use leaf_kernel::id::{AllocationId, NodeId, OrganizationId, ServerId, UserId};
 
 use crate::allocation::Allocation;
 use crate::job::{Job, JobQueue};
+use crate::owner::ServerOwner;
 use crate::power::{PowerAction, PowerActionRecord, PowerActionStatus};
 use crate::repository::ServerRepository;
 use crate::server::Server;
@@ -94,7 +95,20 @@ impl ServerRepository for InMemoryServerRepository {
             .lock()
             .servers
             .iter()
-            .filter(|server| server.owner_id() == owner)
+            .filter(|server| server.owner() == ServerOwner::User(owner))
+            .cloned()
+            .collect())
+    }
+
+    async fn list_by_organization(
+        &self,
+        organization: OrganizationId,
+    ) -> Result<Vec<Server>, DomainError> {
+        Ok(self
+            .lock()
+            .servers
+            .iter()
+            .filter(|server| server.owner() == ServerOwner::Organization(organization))
             .cloned()
             .collect())
     }

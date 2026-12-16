@@ -31,7 +31,7 @@ async fn send(app: &Router, request: Request<Body>) -> Response {
 
 /// Log in and return the `Set-Cookie` value, minus its attributes.
 async fn login(app: &Router, email: &str, password: &str) -> String {
-    let body = format!(r#"{{"email":"{email}","password":"{password}"}}"#);
+    let body = format!(r#"{{"identifier":"{email}","password":"{password}"}}"#);
     let response = send(
         app,
         Request::builder()
@@ -88,12 +88,13 @@ async fn a_request_without_a_session_gets_401() {
 async fn a_non_admin_on_an_admin_route_gets_403() {
     let harness = Harness::new(NodeId::new());
     // The first account is the administrator, so the second one is a plain user.
-    harness
+    let admin = harness
         .state
         .auth
         .register("admin@example.com", "pw")
         .await
         .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
     harness
         .state
         .auth
@@ -120,12 +121,13 @@ async fn a_non_admin_on_an_admin_route_gets_403() {
 #[tokio::test]
 async fn an_administrator_reaches_the_admin_route() {
     let harness = Harness::new(NodeId::new());
-    harness
+    let admin = harness
         .state
         .auth
         .register("admin@example.com", "pw")
         .await
         .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
 
     let app = app(&harness);
     let cookie = login(&app, "admin@example.com", "pw").await;
@@ -146,12 +148,13 @@ async fn an_administrator_reaches_the_admin_route() {
 #[tokio::test]
 async fn a_node_that_hosts_a_server_cannot_be_deleted() {
     let harness = Harness::new(NodeId::new());
-    harness
+    let admin = harness
         .state
         .auth
         .register("admin@example.com", "pw")
         .await
         .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
 
     let app = app(&harness);
     let cookie = login(&app, "admin@example.com", "pw").await;
@@ -188,7 +191,7 @@ async fn a_node_that_hosts_a_server_cannot_be_deleted() {
         .id();
     let server = domain_servers::Server::new(
         leaf_kernel::id::ServerId::new(),
-        owner,
+        domain_servers::ServerOwner::User(owner),
         node_id.parse().expect("a node id"),
         "mine".to_owned(),
         domain_servers::ServerKind::Container,
@@ -231,12 +234,13 @@ async fn a_node_that_hosts_a_server_cannot_be_deleted() {
 #[tokio::test]
 async fn the_allocation_routes_are_under_the_api_prefix() {
     let harness = Harness::new(NodeId::new());
-    harness
+    let admin = harness
         .state
         .auth
         .register("admin@example.com", "pw")
         .await
         .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
 
     let app = app(&harness);
     let cookie = login(&app, "admin@example.com", "pw").await;
@@ -296,12 +300,13 @@ async fn the_allocation_routes_are_under_the_api_prefix() {
 #[tokio::test]
 async fn a_regular_user_can_read_the_placement_list() {
     let harness = Harness::new(NodeId::new());
-    harness
+    let admin = harness
         .state
         .auth
         .register("admin@example.com", "pw")
         .await
         .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
 
     let app = app(&harness);
     let admin = login(&app, "admin@example.com", "pw").await;
@@ -355,12 +360,13 @@ async fn a_regular_user_can_read_the_placement_list() {
 #[tokio::test]
 async fn the_administrative_node_list_stays_admin_only() {
     let harness = Harness::new(NodeId::new());
-    harness
+    let admin = harness
         .state
         .auth
         .register("admin@example.com", "pw")
         .await
         .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
 
     let app = app(&harness);
     let admin = login(&app, "admin@example.com", "pw").await;
@@ -390,12 +396,13 @@ async fn the_administrative_node_list_stays_admin_only() {
 #[tokio::test]
 async fn logging_in_and_reading_the_current_session_round_trips() {
     let harness = Harness::new(NodeId::new());
-    harness
+    let owner = harness
         .state
         .auth
         .register("owner@example.com", "pw")
         .await
         .expect("registers");
+    harness.grant_root_admin(owner.id()).await;
 
     let app = app(&harness);
     let cookie = login(&app, "owner@example.com", "pw").await;

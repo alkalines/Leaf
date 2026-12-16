@@ -10,7 +10,7 @@ use std::sync::Arc;
 use domain_nodes::NodeGateway;
 use domain_nodes::gateway::{InstanceRequest, PowerAction as NodePowerAction};
 use domain_servers::job::Job;
-use domain_servers::{PowerAction, PowerActionRecord, Server, ServerRepository, ServerStatus};
+use domain_servers::{PowerAction, Server, ServerRepository, ServerStatus};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::ServerId;
 
@@ -167,7 +167,19 @@ impl ProvisioningService {
             return Ok(());
         };
 
-        let mut outcome = PowerActionRecord::requested(id, server.owner_id(), action);
+        let pending = self
+            .servers
+            .list_power_actions(id)
+            .await?
+            .into_iter()
+            .rev()
+            .find(|record| {
+                record.action() == action
+                    && record.status() == domain_servers::PowerActionStatus::Requested
+            });
+        let Some(mut outcome) = pending else {
+            return Ok(());
+        };
         match server.status() {
             ServerStatus::Error => outcome.fail(
                 server

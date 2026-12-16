@@ -1,14 +1,16 @@
 //! A server instance and its state machine.
 
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{NodeId, ServerId, UserId};
+use leaf_kernel::id::{NodeId, ServerId};
 use serde::{Deserialize, Serialize};
 
 use crate::kind::ServerKind;
+use crate::owner::ServerOwner;
 use crate::spec::ServerSpec;
 use crate::status::ServerStatus;
 
-/// A VM, container, or game server owned by a user and hosted on a node.
+/// A VM, container, or game server owned by a user or an organization and
+/// hosted on a node.
 ///
 /// The state moves only through the methods below, which enforce the
 /// transition table from the `servers` spec and return
@@ -17,7 +19,7 @@ use crate::status::ServerStatus;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Server {
     id: ServerId,
-    owner_id: UserId,
+    owner: ServerOwner,
     node_id: NodeId,
     name: String,
     kind: ServerKind,
@@ -39,7 +41,7 @@ impl Server {
     /// Returns [`DomainError::Validation`] when the name is blank.
     pub fn new(
         id: ServerId,
-        owner_id: UserId,
+        owner: ServerOwner,
         node_id: NodeId,
         name: String,
         kind: ServerKind,
@@ -51,7 +53,7 @@ impl Server {
 
         Ok(Self {
             id,
-            owner_id,
+            owner,
             node_id,
             name,
             kind,
@@ -69,10 +71,15 @@ impl Server {
         self.id
     }
 
-    /// The user who owns the server.
+    /// The user or organization that owns the server.
     #[must_use]
-    pub fn owner_id(&self) -> UserId {
-        self.owner_id
+    pub fn owner(&self) -> ServerOwner {
+        self.owner
+    }
+
+    /// Hand the server to a new owner.
+    pub fn transfer_owner(&mut self, owner: ServerOwner) {
+        self.owner = owner;
     }
 
     /// The node that hosts the instance.
@@ -218,6 +225,7 @@ impl Server {
 
 #[cfg(test)]
 mod tests {
+    use leaf_kernel::id::UserId;
     use std::str::FromStr;
 
     use super::*;
@@ -235,7 +243,7 @@ mod tests {
     fn server() -> Server {
         Server::new(
             ServerId::new(),
-            UserId::new(),
+            ServerOwner::User(UserId::new()),
             NodeId::new(),
             "web-1".to_owned(),
             ServerKind::Container,
@@ -272,7 +280,7 @@ mod tests {
     fn blank_name_is_rejected() {
         let error = Server::new(
             ServerId::new(),
-            UserId::new(),
+            ServerOwner::User(UserId::new()),
             NodeId::new(),
             "  ".to_owned(),
             ServerKind::Container,
@@ -472,5 +480,26 @@ mod tests {
             ServerId::from_str(&server.id().to_string()).expect("valid"),
             server.id()
         );
+    }
+
+    #[test]
+    fn organization_owned_server_carries_the_organization_and_transfers() {
+        let organization = leaf_kernel::id::OrganizationId::new();
+        let mut server = Server::new(
+            ServerId::new(),
+            ServerOwner::Organization(organization),
+            NodeId::new(),
+            "shared".to_owned(),
+            ServerKind::Container,
+            spec(),
+        )
+        .expect("valid server");
+
+        assert_eq!(server.owner(), ServerOwner::Organization(organization));
+
+        let new_owner = ServerOwner::User(UserId::new());
+        server.transfer_owner(new_owner);
+
+        assert_eq!(server.owner(), new_owner);
     }
 }

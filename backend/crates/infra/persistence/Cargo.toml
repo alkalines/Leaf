@@ -14,6 +14,15 @@ db-tests = []
 domain-users.workspace = true
 domain-nodes.workspace = true
 domain-servers.workspace = true
+domain-access.workspace = true
+domain-sessions.workspace = true
+domain-organizations.workspace = true
+domain-api-keys.workspace = true
+app-organizations.workspace = true
+app-sso.workspace = true
+app-auth.workspace = true
+domain-settings.workspace = true
+domain-sso.workspace = true
 db-entities.workspace = true
 leaf-kernel.workspace = true
 sea-orm.workspace = true
@@ -28,6 +37,12 @@ workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 domain-users = { path = "../../domain/domain-users", features = ["fakes"] }
 domain-nodes = { path = "../../domain/domain-nodes", features = ["fakes"] }
 domain-servers = { path = "../../domain/domain-servers", features = ["fakes"] }
+domain-access = { path = "../../domain/domain-access", features = ["fakes"] }
+domain-sessions = { path = "../../domain/domain-sessions", features = ["fakes"] }
+domain-organizations = { path = "../../domain/domain-organizations", features = ["fakes"] }
+domain-api-keys = { path = "../../domain/domain-api-keys", features = ["fakes"] }
+domain-settings = { path = "../../domain/domain-settings", features = ["fakes"] }
+domain-sso = { path = "../../domain/domain-sso", features = ["fakes"] }
 leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
 db-migration.workspace = true
 sea-orm-migration.workspace = true

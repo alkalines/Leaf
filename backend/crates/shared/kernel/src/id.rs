@@ -92,6 +92,22 @@ identifier! {
     ServerId,
     /// Identifier of a server-to-node port allocation.
     AllocationId,
+    /// Identifier of a tracked device session.
+    SessionId,
+    /// Identifier of an organization.
+    OrganizationId,
+    /// Identifier of an organization invitation.
+    InvitationId,
+    /// Identifier of an access-control role.
+    RoleId,
+    /// Identifier of an API key.
+    ApiKeyId,
+    /// Identifier of a single-use auth token.
+    TokenId,
+    /// Identifier of an external identity provider configuration.
+    IdentityProviderId,
+    /// Identifier of a registered passkey.
+    PasskeyId,
 }
 
 #[cfg(test)]

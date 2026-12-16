@@ -1,0 +1,22 @@
+[package]
+name = "app-settings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+domain-settings.workspace = true
+leaf-kernel.workspace = true
+serde.workspace = true
+async-trait.workspace = true
+base64.workspace = true
+workspace-hack = { version = "0.1", path = "../../workspace-hack" }
+
+[dev-dependencies]
+domain-settings = { path = "../../domain/domain-settings", features = ["fakes"] }
+tokio.workspace = true
+leaf-kernel.workspace = true
+
+[lints]
+workspace = true

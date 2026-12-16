@@ -37,6 +37,10 @@ pub enum DomainError {
     /// A dependency the operation needs is unreachable.
     #[error("{0} unavailable")]
     Unavailable(String),
+
+    /// The caller exceeded a rate limit.
+    #[error("{0}")]
+    TooManyRequests(String),
 }
 
 impl DomainError {

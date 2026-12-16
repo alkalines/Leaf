@@ -17,6 +17,16 @@ pub struct ApiConfig {
     pub cors_origins: Vec<String>,
     /// How many seconds a stats stream waits between readings.
     pub stats_interval_ms: u64,
+    /// How long an idle session stays valid, in seconds.
+    pub session_inactivity_seconds: i64,
+    /// The absolute lifetime of a remember-me session, in seconds.
+    pub session_remember_me_seconds: i64,
+    /// The installation two-factor requirement: `none`, `admins`, or `all`.
+    pub two_factor_requirement: String,
+    /// The secret key used to sign handoff tokens.
+    pub handoff_secret: String,
+    /// Outbound mail settings.
+    pub mail: MailConfig,
 }
 
 impl Default for ApiConfig {
@@ -26,7 +36,12 @@ impl Default for ApiConfig {
             database_url: "postgres://leaf:leaf@localhost:5432/leaf".to_owned(),
             pki_dir: "./data/pki".to_owned(),
             cors_origins: vec!["http://localhost:5173".to_owned()],
-            stats_interval_ms: 1_000,
+            stats_interval_ms: 200,
+            session_inactivity_seconds: 60 * 60 * 12,
+            session_remember_me_seconds: 60 * 60 * 24 * 30,
+            two_factor_requirement: "none".to_owned(),
+            handoff_secret: "leaf-dev-handoff-secret".to_owned(),
+            mail: MailConfig::default(),
         }
     }
 }
@@ -45,6 +60,33 @@ impl ApiConfig {
             .merge(Env::prefixed("API_").split("__"))
             .extract()
             .map_err(Box::new)
+    }
+}
+
+/// Outbound mail configuration.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MailConfig {
+    /// The SMTP relay URL; empty logs mail instead of sending.
+    pub smtp_url: String,
+    /// The relay username, when it authenticates.
+    pub username: String,
+    /// The relay password.
+    pub password: String,
+    /// The From address.
+    pub from: String,
+    /// The panel's public base URL, used in emailed links.
+    pub public_url: String,
+}
+
+impl Default for MailConfig {
+    fn default() -> Self {
+        Self {
+            smtp_url: String::new(),
+            username: String::new(),
+            password: String::new(),
+            from: "panel@localhost".to_owned(),
+            public_url: "http://localhost:5173".to_owned(),
+        }
     }
 }
 
@@ -76,8 +118,8 @@ impl Default for WorkerConfig {
 }
 
 impl WorkerConfig {
-    /// Load the config from `WORKER_` environment variables, `worker.yml`, or the
-    /// defaults, in that order of priority.
+    /// Load the config from `WORKER_` environment variables, `worker.yml`, or
+    /// the defaults, in that order of priority.
     ///
     /// # Errors
     ///
@@ -104,20 +146,18 @@ mod tests {
         assert!(config.database_url.starts_with("postgres://"));
         assert_eq!(config.cors_origins, ["http://localhost:5173"]);
         assert!(config.stats_interval_ms > 0);
+        assert!(config.session_inactivity_seconds > 0);
+        assert!(config.session_remember_me_seconds > config.session_inactivity_seconds);
+        assert_eq!(config.two_factor_requirement, "none");
+        assert_ne!(config.handoff_secret, "");
     }
 
     #[test]
-    fn the_worker_heartbeat_defaults_to_thirty_seconds() {
-        assert_eq!(WorkerConfig::default().heartbeat_seconds, 30);
-    }
+    fn the_worker_defaults_are_complete() {
+        let config = WorkerConfig::default();
 
-    #[test]
-    fn the_job_poll_interval_stays_under_a_second() {
-        let interval = WorkerConfig::default().job_poll_interval_ms;
-
-        assert!(
-            (1..1_000).contains(&interval),
-            "a job must not wait a second to be picked up, got {interval}ms"
-        );
+        assert!(config.database_url.starts_with("postgres://"));
+        assert_eq!(config.heartbeat_seconds, 30);
+        assert_eq!(config.job_poll_interval_ms, 500);
     }
 }

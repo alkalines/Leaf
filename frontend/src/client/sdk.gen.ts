@@ -9,57 +9,194 @@ import type {
 } from "./client";
 import { client } from "./client.gen";
 import type {
+  AcceptInvitationData,
+  AcceptInvitationErrors,
+  AcceptInvitationResponses,
+  AddOrganizationMemberData,
+  AddOrganizationMemberErrors,
+  AddOrganizationMemberResponses,
+  AdminDeleteOrganizationData,
+  AdminDeleteOrganizationErrors,
+  AdminDeleteOrganizationResponses,
+  AdminListApiKeysData,
+  AdminListApiKeysErrors,
+  AdminListApiKeysResponses,
+  AdminListOrganizationsData,
+  AdminListOrganizationsErrors,
+  AdminListOrganizationsResponses,
+  AdminListServersData,
+  AdminListServersErrors,
+  AdminListServersResponses,
+  AdminRevokeApiKeyData,
+  AdminRevokeApiKeyErrors,
+  AdminRevokeApiKeyResponses,
+  AssignRoleData,
+  AssignRoleErrors,
+  AssignRoleResponses,
   BeginTwoFactorData,
   BeginTwoFactorErrors,
   BeginTwoFactorResponses,
+  ChangeEmailData,
+  ChangeEmailErrors,
+  ChangeEmailResponses,
   ChangePasswordData,
   ChangePasswordErrors,
   ChangePasswordResponses,
+  ChangeUsernameData,
+  ChangeUsernameErrors,
+  ChangeUsernameResponses,
+  CheckUsernameData,
+  CheckUsernameResponses,
+  ClearActiveOrganizationData,
+  ClearActiveOrganizationResponses,
+  CompletePasswordResetData,
+  CompletePasswordResetErrors,
+  CompletePasswordResetResponses,
+  CompleteSsoSignInData,
+  CompleteSsoSignInErrors,
+  CompleteSsoSignInResponses,
   ConfirmTwoFactorData,
   ConfirmTwoFactorErrors,
   ConfirmTwoFactorResponses,
   CreateAllocationData,
   CreateAllocationErrors,
   CreateAllocationResponses,
+  CreateApiKeyData,
+  CreateApiKeyErrors,
+  CreateApiKeyResponses,
+  CreateOrganizationApiKeyData,
+  CreateOrganizationApiKeyErrors,
+  CreateOrganizationApiKeyResponses,
+  CreateOrganizationData,
+  CreateOrganizationErrors,
+  CreateOrganizationResponses,
+  CreateRoleData,
+  CreateRoleErrors,
+  CreateRoleResponses,
   CreateServerData,
   CreateServerErrors,
   CreateServerResponses,
+  CreateSsoProviderData,
+  CreateSsoProviderErrors,
+  CreateSsoProviderResponses,
+  DeleteOrganizationData,
+  DeleteOrganizationErrors,
+  DeleteOrganizationResponses,
+  DeleteRoleData,
+  DeleteRoleErrors,
+  DeleteRoleResponses,
+  DeleteSsoProviderData,
+  DeleteSsoProviderResponses,
+  DisableEmailTwoFactorData,
+  DisableEmailTwoFactorResponses,
   DisableTwoFactorData,
   DisableTwoFactorErrors,
   DisableTwoFactorResponses,
+  DiscoverSsoData,
+  DiscoverSsoResponses,
+  EnableEmailTwoFactorData,
+  EnableEmailTwoFactorResponses,
+  FinishPasskeyRegistrationData,
+  FinishPasskeyRegistrationErrors,
+  FinishPasskeyRegistrationResponses,
+  FinishPasskeySignInData,
+  FinishPasskeySignInErrors,
+  FinishPasskeySignInResponses,
+  GetActiveOrganizationData,
+  GetActiveOrganizationResponses,
   GetAllocationData,
   GetAllocationErrors,
   GetAllocationResponses,
+  GetBrandingData,
+  GetBrandingErrors,
+  GetBrandingResponses,
   GetCurrentSessionData,
   GetCurrentSessionErrors,
   GetCurrentSessionResponses,
+  GetEffectivePermissionsData,
+  GetEffectivePermissionsResponses,
+  GetEffectiveThemeData,
+  GetEffectiveThemeResponses,
   GetMeData,
   GetMeErrors,
   GetMeResponses,
   GetNodeData,
   GetNodeErrors,
   GetNodeResponses,
+  GetOrganizationData,
+  GetOrganizationErrors,
+  GetOrganizationResponses,
+  GetPublicBrandingData,
+  GetPublicBrandingResponses,
+  GetRoleData,
+  GetRoleErrors,
+  GetRoleResponses,
   GetServerData,
   GetServerErrors,
   GetServerResponses,
+  GetSsoProviderData,
+  GetSsoProviderErrors,
+  GetSsoProviderResponses,
+  GetUserByExternalIdData,
+  GetUserByExternalIdErrors,
+  GetUserByExternalIdResponses,
   GetUserData,
   GetUserErrors,
   GetUserResponses,
+  InviteOrganizationMemberData,
+  InviteOrganizationMemberErrors,
+  InviteOrganizationMemberResponses,
+  IssueHandoffData,
+  IssueHandoffErrors,
+  IssueHandoffResponses,
+  LinkIdentityData,
+  LinkIdentityErrors,
+  LinkIdentityResponses,
   ListAllocationsData,
   ListAllocationsErrors,
   ListAllocationsResponses,
+  ListApiKeysData,
+  ListApiKeysResponses,
+  ListLinkedIdentitiesData,
+  ListLinkedIdentitiesResponses,
+  ListMyInvitationsData,
+  ListMyInvitationsResponses,
   ListNodesData,
   ListNodesErrors,
   ListNodesResponses,
+  ListOrganizationApiKeysData,
+  ListOrganizationApiKeysResponses,
+  ListOrganizationInvitationsData,
+  ListOrganizationInvitationsResponses,
+  ListOrganizationMembersData,
+  ListOrganizationMembersResponses,
+  ListOrganizationsData,
+  ListOrganizationsResponses,
+  ListPasskeysData,
+  ListPasskeysResponses,
+  ListPermissionsData,
+  ListPermissionsErrors,
+  ListPermissionsResponses,
   ListPlacementData,
   ListPlacementErrors,
   ListPlacementResponses,
   ListPowerActionsData,
   ListPowerActionsErrors,
   ListPowerActionsResponses,
+  ListRolesData,
+  ListRolesErrors,
+  ListRolesResponses,
   ListServersData,
   ListServersErrors,
   ListServersResponses,
+  ListSessionsData,
+  ListSessionsErrors,
+  ListSessionsResponses,
+  ListSignInProvidersData,
+  ListSignInProvidersResponses,
+  ListSsoProvidersData,
+  ListSsoProvidersErrors,
+  ListSsoProvidersResponses,
   ListUsersData,
   ListUsersErrors,
   ListUsersResponses,
@@ -68,39 +205,115 @@ import type {
   LoginResponses,
   LogoutData,
   LogoutResponses,
+  RedeemHandoffData,
+  RedeemHandoffErrors,
+  RedeemHandoffResponses,
+  RegenerateRecoveryCodesData,
+  RegenerateRecoveryCodesErrors,
+  RegenerateRecoveryCodesResponses,
   RegisterNodeData,
   RegisterNodeErrors,
   RegisterNodeResponses,
   RegisterUserData,
   RegisterUserErrors,
   RegisterUserResponses,
+  RejectInvitationData,
+  RejectInvitationResponses,
   RemoveAllocationData,
   RemoveAllocationErrors,
   RemoveAllocationResponses,
   RemoveNodeData,
   RemoveNodeErrors,
   RemoveNodeResponses,
+  RemoveOrganizationMemberData,
+  RemoveOrganizationMemberErrors,
+  RemoveOrganizationMemberResponses,
+  RemovePasskeyData,
+  RemovePasskeyErrors,
+  RemovePasskeyResponses,
   RemoveServerData,
   RemoveServerErrors,
   RemoveServerResponses,
   RemoveUserData,
   RemoveUserErrors,
   RemoveUserResponses,
+  RenameSessionData,
+  RenameSessionErrors,
+  RenameSessionResponses,
+  RequestEmailVerificationData,
+  RequestEmailVerificationResponses,
+  RequestPasswordResetData,
+  RequestPasswordResetResponses,
   RequestPowerData,
   RequestPowerErrors,
   RequestPowerResponses,
+  RevokeApiKeyData,
+  RevokeApiKeyErrors,
+  RevokeApiKeyResponses,
+  RevokeOtherSessionsData,
+  RevokeOtherSessionsResponses,
+  RevokeSessionData,
+  RevokeSessionErrors,
+  RevokeSessionResponses,
+  SendUserPasswordResetData,
+  SendUserPasswordResetErrors,
+  SendUserPasswordResetResponses,
+  SetActiveOrganizationData,
+  SetActiveOrganizationErrors,
+  SetActiveOrganizationResponses,
+  SetSsoProviderEnabledData,
+  SetSsoProviderEnabledErrors,
+  SetSsoProviderEnabledResponses,
+  StartPasskeyRegistrationData,
+  StartPasskeyRegistrationResponses,
+  StartPasskeySignInData,
+  StartPasskeySignInErrors,
+  StartPasskeySignInResponses,
+  StartSsoSignInData,
+  StartSsoSignInErrors,
+  StartSsoSignInResponses,
+  TransferServerData,
+  TransferServerErrors,
+  TransferServerResponses,
+  UnassignRoleData,
+  UnassignRoleErrors,
+  UnassignRoleResponses,
+  UnlinkIdentityData,
+  UnlinkIdentityErrors,
+  UnlinkIdentityResponses,
+  UpdateBrandingData,
+  UpdateBrandingErrors,
+  UpdateBrandingResponses,
   UpdateMeData,
   UpdateMeErrors,
   UpdateMeResponses,
   UpdateNodeData,
   UpdateNodeErrors,
   UpdateNodeResponses,
+  UpdateOrganizationData,
+  UpdateOrganizationErrors,
+  UpdateOrganizationMemberData,
+  UpdateOrganizationMemberErrors,
+  UpdateOrganizationMemberResponses,
+  UpdateOrganizationResponses,
+  UpdateRoleData,
+  UpdateRoleErrors,
+  UpdateRoleResponses,
   UpdateServerData,
   UpdateServerErrors,
   UpdateServerResponses,
+  UpdateSsoProviderData,
+  UpdateSsoProviderErrors,
+  UpdateSsoProviderResponses,
   UpdateUserData,
   UpdateUserErrors,
   UpdateUserResponses,
+  VerifyEmailData,
+  VerifyEmailErrors,
+  VerifyEmailResponses,
+  VerifyLoginData,
+  VerifyLoginErrors,
+  VerifyLoginResponses,
 } from "./types.gen";
 
 export type Options<
@@ -120,6 +333,108 @@ export type Options<
    */
   meta?: keyof ClientMeta extends never ? Record<string, unknown> : ClientMeta;
 };
+
+/**
+ * `GET /admin/api-keys`: every API key, for administration.
+ *
+ * # Errors
+ *
+ * Returns `403` without `api-key list`.
+ */
+export const adminListApiKeys = <ThrowOnError extends boolean = false>(
+  options?: Options<AdminListApiKeysData, ThrowOnError>,
+): RequestResult<
+  AdminListApiKeysResponses,
+  AdminListApiKeysErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    AdminListApiKeysResponses,
+    AdminListApiKeysErrors,
+    ThrowOnError
+  >({ url: "/api/v1/admin/api-keys", ...options });
+
+/**
+ * `DELETE /admin/api-keys/{id}`: revoke any API key, for administration.
+ *
+ * # Errors
+ *
+ * Returns `403` without `api-key delete` and `404` for an unknown key.
+ */
+export const adminRevokeApiKey = <ThrowOnError extends boolean = false>(
+  options: Options<AdminRevokeApiKeyData, ThrowOnError>,
+): RequestResult<
+  AdminRevokeApiKeyResponses,
+  AdminRevokeApiKeyErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    AdminRevokeApiKeyResponses,
+    AdminRevokeApiKeyErrors,
+    ThrowOnError
+  >({ url: "/api/v1/admin/api-keys/{id}", ...options });
+
+/**
+ * `GET /admin/organizations`: every organization, for administration.
+ *
+ * # Errors
+ *
+ * Returns `403` without `organization list`.
+ */
+export const adminListOrganizations = <ThrowOnError extends boolean = false>(
+  options?: Options<AdminListOrganizationsData, ThrowOnError>,
+): RequestResult<
+  AdminListOrganizationsResponses,
+  AdminListOrganizationsErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    AdminListOrganizationsResponses,
+    AdminListOrganizationsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/admin/organizations", ...options });
+
+/**
+ * `DELETE /admin/organizations/{id}`: remove an organization as an
+ * administrator.
+ *
+ * # Errors
+ *
+ * Returns `403` without `organization delete` and `409` while it owns
+ * servers.
+ */
+export const adminDeleteOrganization = <ThrowOnError extends boolean = false>(
+  options: Options<AdminDeleteOrganizationData, ThrowOnError>,
+): RequestResult<
+  AdminDeleteOrganizationResponses,
+  AdminDeleteOrganizationErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    AdminDeleteOrganizationResponses,
+    AdminDeleteOrganizationErrors,
+    ThrowOnError
+  >({ url: "/api/v1/admin/organizations/{id}", ...options });
+
+/**
+ * `GET /api/v1/admin/servers`: every server, for administration.
+ *
+ * # Errors
+ *
+ * Returns `403` without `server list` and propagates storage failures.
+ */
+export const adminListServers = <ThrowOnError extends boolean = false>(
+  options?: Options<AdminListServersData, ThrowOnError>,
+): RequestResult<
+  AdminListServersResponses,
+  AdminListServersErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    AdminListServersResponses,
+    AdminListServersErrors,
+    ThrowOnError
+  >({ url: "/api/v1/admin/servers", ...options });
 
 /**
  * `DELETE /allocations/{id}`: remove an allocation.
@@ -156,6 +471,155 @@ export const getAllocation = <ThrowOnError extends boolean = false>(
     GetAllocationErrors,
     ThrowOnError
   >({ url: "/api/v1/allocations/{id}", ...options });
+
+/**
+ * `GET /api-keys`: the caller's personal keys.
+ *
+ * # Errors
+ *
+ * Returns `401` without a session.
+ */
+export const listApiKeys = <ThrowOnError extends boolean = false>(
+  options?: Options<ListApiKeysData, ThrowOnError>,
+): RequestResult<ListApiKeysResponses, unknown, ThrowOnError> =>
+  (options?.client ?? client).get<ListApiKeysResponses, unknown, ThrowOnError>({
+    url: "/api/v1/api-keys",
+    ...options,
+  });
+
+/**
+ * `POST /api-keys`: create a personal API key.
+ *
+ * # Errors
+ *
+ * Returns `403` when the scope exceeds the caller's own permissions and `422`
+ * for a blank name, malformed allowlist entry, or past expiry.
+ */
+export const createApiKey = <ThrowOnError extends boolean = false>(
+  options: Options<CreateApiKeyData, ThrowOnError>,
+): RequestResult<CreateApiKeyResponses, CreateApiKeyErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    CreateApiKeyResponses,
+    CreateApiKeyErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/api-keys",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /api-keys/{id}`: revoke a personal API key.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown key and `403` when the caller may not manage
+ * it.
+ */
+export const revokeApiKey = <ThrowOnError extends boolean = false>(
+  options: Options<RevokeApiKeyData, ThrowOnError>,
+): RequestResult<RevokeApiKeyResponses, RevokeApiKeyErrors, ThrowOnError> =>
+  (options.client ?? client).delete<
+    RevokeApiKeyResponses,
+    RevokeApiKeyErrors,
+    ThrowOnError
+  >({ url: "/api/v1/api-keys/{id}", ...options });
+
+/**
+ * `GET /branding`: the unauthenticated branding subset.
+ *
+ * # Errors
+ *
+ * Propagates storage failures.
+ */
+export const getPublicBranding = <ThrowOnError extends boolean = false>(
+  options?: Options<GetPublicBrandingData, ThrowOnError>,
+): RequestResult<GetPublicBrandingResponses, unknown, ThrowOnError> =>
+  (options?.client ?? client).get<
+    GetPublicBrandingResponses,
+    unknown,
+    ThrowOnError
+  >({ url: "/api/v1/branding", ...options });
+
+/**
+ * `POST /email-verifications`: complete email verification with a token.
+ *
+ * # Errors
+ *
+ * Returns `409` for an expired or used token.
+ */
+export const verifyEmail = <ThrowOnError extends boolean = false>(
+  options: Options<VerifyEmailData, ThrowOnError>,
+): RequestResult<VerifyEmailResponses, VerifyEmailErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    VerifyEmailResponses,
+    VerifyEmailErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/email-verifications",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /invitations`: the caller's pending invitations.
+ *
+ * # Errors
+ *
+ * Returns `401` without a session.
+ */
+export const listMyInvitations = <ThrowOnError extends boolean = false>(
+  options?: Options<ListMyInvitationsData, ThrowOnError>,
+): RequestResult<ListMyInvitationsResponses, unknown, ThrowOnError> =>
+  (options?.client ?? client).get<
+    ListMyInvitationsResponses,
+    unknown,
+    ThrowOnError
+  >({ url: "/api/v1/invitations", ...options });
+
+/**
+ * `DELETE /invitations/{id}`: reject an invitation.
+ *
+ * # Errors
+ *
+ * Returns `403` for an invitation to another address and `409` when expired
+ * or already closed.
+ */
+export const rejectInvitation = <ThrowOnError extends boolean = false>(
+  options: Options<RejectInvitationData, ThrowOnError>,
+): RequestResult<RejectInvitationResponses, unknown, ThrowOnError> =>
+  (options.client ?? client).delete<
+    RejectInvitationResponses,
+    unknown,
+    ThrowOnError
+  >({ url: "/api/v1/invitations/{id}", ...options });
+
+/**
+ * `POST /invitations/{id}/acceptance`: accept an invitation.
+ *
+ * # Errors
+ *
+ * Returns `403` for an invitation to another address and `409` when expired
+ * or already closed.
+ */
+export const acceptInvitation = <ThrowOnError extends boolean = false>(
+  options: Options<AcceptInvitationData, ThrowOnError>,
+): RequestResult<
+  AcceptInvitationResponses,
+  AcceptInvitationErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    AcceptInvitationResponses,
+    AcceptInvitationErrors,
+    ThrowOnError
+  >({ url: "/api/v1/invitations/{id}/acceptance", ...options });
 
 /**
  * `GET /nodes`: every node.
@@ -318,6 +782,612 @@ export const createAllocation = <ThrowOnError extends boolean = false>(
   });
 
 /**
+ * `GET /organizations`: the caller's organizations.
+ *
+ * # Errors
+ *
+ * Returns `401` without a session.
+ */
+export const listOrganizations = <ThrowOnError extends boolean = false>(
+  options?: Options<ListOrganizationsData, ThrowOnError>,
+): RequestResult<ListOrganizationsResponses, unknown, ThrowOnError> =>
+  (options?.client ?? client).get<
+    ListOrganizationsResponses,
+    unknown,
+    ThrowOnError
+  >({ url: "/api/v1/organizations", ...options });
+
+/**
+ * `POST /organizations`: create an organization; the creator becomes owner.
+ *
+ * # Errors
+ *
+ * Returns `409` for a taken slug and `422` for an invalid slug or blank name.
+ */
+export const createOrganization = <ThrowOnError extends boolean = false>(
+  options: Options<CreateOrganizationData, ThrowOnError>,
+): RequestResult<
+  CreateOrganizationResponses,
+  CreateOrganizationErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    CreateOrganizationResponses,
+    CreateOrganizationErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/organizations",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /organizations/active`: clear the active organization.
+ *
+ * # Errors
+ *
+ * Returns `401` without a session.
+ */
+export const clearActiveOrganization = <ThrowOnError extends boolean = false>(
+  options?: Options<ClearActiveOrganizationData, ThrowOnError>,
+): RequestResult<ClearActiveOrganizationResponses, unknown, ThrowOnError> =>
+  (options?.client ?? client).delete<
+    ClearActiveOrganizationResponses,
+    unknown,
+    ThrowOnError
+  >({ url: "/api/v1/organizations/active", ...options });
+
+/**
+ * `GET /organizations/active`: the caller's persisted active organization.
+ *
+ * # Errors
+ *
+ * Returns `401` without a session.
+ */
+export const getActiveOrganization = <ThrowOnError extends boolean = false>(
+  options?: Options<GetActiveOrganizationData, ThrowOnError>,
+): RequestResult<GetActiveOrganizationResponses, unknown, ThrowOnError> =>
+  (options?.client ?? client).get<
+    GetActiveOrganizationResponses,
+    unknown,
+    ThrowOnError
+  >({ url: "/api/v1/organizations/active", ...options });
+
+/**
+ * `PUT /organizations/active`: select the active organization.
+ *
+ * # Errors
+ *
+ * Returns `403` when the caller is not a member of the organization.
+ */
+export const setActiveOrganization = <ThrowOnError extends boolean = false>(
+  options: Options<SetActiveOrganizationData, ThrowOnError>,
+): RequestResult<
+  SetActiveOrganizationResponses,
+  SetActiveOrganizationErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    SetActiveOrganizationResponses,
+    SetActiveOrganizationErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/organizations/active",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /organizations/{id}`: remove an organization.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-owner and `409` while it still owns servers.
+ */
+export const deleteOrganization = <ThrowOnError extends boolean = false>(
+  options: Options<DeleteOrganizationData, ThrowOnError>,
+): RequestResult<
+  DeleteOrganizationResponses,
+  DeleteOrganizationErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    DeleteOrganizationResponses,
+    DeleteOrganizationErrors,
+    ThrowOnError
+  >({ url: "/api/v1/organizations/{id}", ...options });
+
+/**
+ * `GET /organizations/{id}`: one organization, for a member.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown organization and `403` for a non-member.
+ */
+export const getOrganization = <ThrowOnError extends boolean = false>(
+  options: Options<GetOrganizationData, ThrowOnError>,
+): RequestResult<
+  GetOrganizationResponses,
+  GetOrganizationErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    GetOrganizationResponses,
+    GetOrganizationErrors,
+    ThrowOnError
+  >({ url: "/api/v1/organizations/{id}", ...options });
+
+/**
+ * `PATCH /organizations/{id}`: change an organization.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-owner, `409` for a taken slug, and `404` when
+ * absent.
+ */
+export const updateOrganization = <ThrowOnError extends boolean = false>(
+  options: Options<UpdateOrganizationData, ThrowOnError>,
+): RequestResult<
+  UpdateOrganizationResponses,
+  UpdateOrganizationErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).patch<
+    UpdateOrganizationResponses,
+    UpdateOrganizationErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/organizations/{id}",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /organizations/{id}/api-keys`: an organization's keys.
+ *
+ * # Errors
+ *
+ * Returns `403` for a regular member and `404` for an unknown organization.
+ */
+export const listOrganizationApiKeys = <ThrowOnError extends boolean = false>(
+  options: Options<ListOrganizationApiKeysData, ThrowOnError>,
+): RequestResult<ListOrganizationApiKeysResponses, unknown, ThrowOnError> =>
+  (options.client ?? client).get<
+    ListOrganizationApiKeysResponses,
+    unknown,
+    ThrowOnError
+  >({ url: "/api/v1/organizations/{id}/api-keys", ...options });
+
+/**
+ * `POST /organizations/{id}/api-keys`: create an organization-owned key.
+ *
+ * # Errors
+ *
+ * Returns `403` for a regular member or when the scope exceeds the caller's
+ * permissions.
+ */
+export const createOrganizationApiKey = <ThrowOnError extends boolean = false>(
+  options: Options<CreateOrganizationApiKeyData, ThrowOnError>,
+): RequestResult<
+  CreateOrganizationApiKeyResponses,
+  CreateOrganizationApiKeyErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    CreateOrganizationApiKeyResponses,
+    CreateOrganizationApiKeyErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/organizations/{id}/api-keys",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /organizations/{id}/invitations`: the organization's invitations.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-member.
+ */
+export const listOrganizationInvitations = <
+  ThrowOnError extends boolean = false,
+>(
+  options: Options<ListOrganizationInvitationsData, ThrowOnError>,
+): RequestResult<ListOrganizationInvitationsResponses, unknown, ThrowOnError> =>
+  (options.client ?? client).get<
+    ListOrganizationInvitationsResponses,
+    unknown,
+    ThrowOnError
+  >({ url: "/api/v1/organizations/{id}/invitations", ...options });
+
+/**
+ * `POST /organizations/{id}/invitations`: invite an email address.
+ *
+ * # Errors
+ *
+ * Returns `403` when the caller may not grant the role and `409` when the
+ * address is already a member or has a pending invitation.
+ */
+export const inviteOrganizationMember = <ThrowOnError extends boolean = false>(
+  options: Options<InviteOrganizationMemberData, ThrowOnError>,
+): RequestResult<
+  InviteOrganizationMemberResponses,
+  InviteOrganizationMemberErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    InviteOrganizationMemberResponses,
+    InviteOrganizationMemberErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/organizations/{id}/invitations",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /organizations/{id}/members`: the organization's members.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-member.
+ */
+export const listOrganizationMembers = <ThrowOnError extends boolean = false>(
+  options: Options<ListOrganizationMembersData, ThrowOnError>,
+): RequestResult<ListOrganizationMembersResponses, unknown, ThrowOnError> =>
+  (options.client ?? client).get<
+    ListOrganizationMembersResponses,
+    unknown,
+    ThrowOnError
+  >({ url: "/api/v1/organizations/{id}/members", ...options });
+
+/**
+ * `POST /organizations/{id}/members`: add a member directly.
+ *
+ * # Errors
+ *
+ * Returns `403` when the caller may not grant the role and `409` when the
+ * user is already a member.
+ */
+export const addOrganizationMember = <ThrowOnError extends boolean = false>(
+  options: Options<AddOrganizationMemberData, ThrowOnError>,
+): RequestResult<
+  AddOrganizationMemberResponses,
+  AddOrganizationMemberErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    AddOrganizationMemberResponses,
+    AddOrganizationMemberErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/organizations/{id}/members",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /organizations/{id}/members/{user_id}`: remove a member.
+ *
+ * # Errors
+ *
+ * Returns `403` when the caller may not remove the target and `404` when the
+ * target is not a member.
+ */
+export const removeOrganizationMember = <ThrowOnError extends boolean = false>(
+  options: Options<RemoveOrganizationMemberData, ThrowOnError>,
+): RequestResult<
+  RemoveOrganizationMemberResponses,
+  RemoveOrganizationMemberErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    RemoveOrganizationMemberResponses,
+    RemoveOrganizationMemberErrors,
+    ThrowOnError
+  >({ url: "/api/v1/organizations/{id}/members/{user_id}", ...options });
+
+/**
+ * `PATCH /organizations/{id}/members/{user_id}`: change a member's role.
+ *
+ * # Errors
+ *
+ * Returns `403` when the caller cannot grant the role and `404` when the
+ * target is not a member.
+ */
+export const updateOrganizationMember = <ThrowOnError extends boolean = false>(
+  options: Options<UpdateOrganizationMemberData, ThrowOnError>,
+): RequestResult<
+  UpdateOrganizationMemberResponses,
+  UpdateOrganizationMemberErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).patch<
+    UpdateOrganizationMemberResponses,
+    UpdateOrganizationMemberErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/organizations/{id}/members/{user_id}",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /passkeys`: the caller's registered passkeys.
+ *
+ * # Errors
+ *
+ * Returns `401` without a session.
+ */
+export const listPasskeys = <ThrowOnError extends boolean = false>(
+  options?: Options<ListPasskeysData, ThrowOnError>,
+): RequestResult<ListPasskeysResponses, unknown, ThrowOnError> =>
+  (options?.client ?? client).get<ListPasskeysResponses, unknown, ThrowOnError>(
+    { url: "/api/v1/passkeys", ...options },
+  );
+
+/**
+ * `POST /passkeys/authorizations`: start passkey sign-in.
+ *
+ * # Errors
+ *
+ * Returns `404` when the identifier has no registered passkey.
+ */
+export const startPasskeySignIn = <ThrowOnError extends boolean = false>(
+  options: Options<StartPasskeySignInData, ThrowOnError>,
+): RequestResult<
+  StartPasskeySignInResponses,
+  StartPasskeySignInErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    StartPasskeySignInResponses,
+    StartPasskeySignInErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/passkeys/authorizations",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /passkeys/authorizations/verifications`: finish passkey sign-in and
+ * start a panel session.
+ *
+ * # Errors
+ *
+ * Returns `403` for an invalid challenge or response.
+ */
+export const finishPasskeySignIn = <ThrowOnError extends boolean = false>(
+  options: Options<FinishPasskeySignInData, ThrowOnError>,
+): RequestResult<
+  FinishPasskeySignInResponses,
+  FinishPasskeySignInErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    FinishPasskeySignInResponses,
+    FinishPasskeySignInErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/passkeys/authorizations/verifications",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /passkeys/registrations`: start passkey registration.
+ *
+ * # Errors
+ *
+ * Returns `422` for a blank name.
+ */
+export const startPasskeyRegistration = <ThrowOnError extends boolean = false>(
+  options: Options<StartPasskeyRegistrationData, ThrowOnError>,
+): RequestResult<StartPasskeyRegistrationResponses, unknown, ThrowOnError> =>
+  (options.client ?? client).post<
+    StartPasskeyRegistrationResponses,
+    unknown,
+    ThrowOnError
+  >({
+    url: "/api/v1/passkeys/registrations",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `PUT /passkeys/registrations`: finish passkey registration.
+ *
+ * # Errors
+ *
+ * Returns `403` for an invalid challenge or response.
+ */
+export const finishPasskeyRegistration = <ThrowOnError extends boolean = false>(
+  options: Options<FinishPasskeyRegistrationData, ThrowOnError>,
+): RequestResult<
+  FinishPasskeyRegistrationResponses,
+  FinishPasskeyRegistrationErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    FinishPasskeyRegistrationResponses,
+    FinishPasskeyRegistrationErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/passkeys/registrations",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /passkeys/{id}`: remove a passkey.
+ *
+ * # Errors
+ *
+ * Returns `409` when removing it would leave no login method.
+ */
+export const removePasskey = <ThrowOnError extends boolean = false>(
+  options: Options<RemovePasskeyData, ThrowOnError>,
+): RequestResult<RemovePasskeyResponses, RemovePasskeyErrors, ThrowOnError> =>
+  (options.client ?? client).delete<
+    RemovePasskeyResponses,
+    RemovePasskeyErrors,
+    ThrowOnError
+  >({ url: "/api/v1/passkeys/{id}", ...options });
+
+/**
+ * `GET /permissions`: the permission vocabulary, grouped by resource.
+ *
+ * # Errors
+ *
+ * Returns `403` without the role list permission.
+ */
+export const listPermissions = <ThrowOnError extends boolean = false>(
+  options?: Options<ListPermissionsData, ThrowOnError>,
+): RequestResult<
+  ListPermissionsResponses,
+  ListPermissionsErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    ListPermissionsResponses,
+    ListPermissionsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/permissions", ...options });
+
+/**
+ * `GET /roles`: every role.
+ *
+ * # Errors
+ *
+ * Returns `403` without the role list permission.
+ */
+export const listRoles = <ThrowOnError extends boolean = false>(
+  options?: Options<ListRolesData, ThrowOnError>,
+): RequestResult<ListRolesResponses, ListRolesErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    ListRolesResponses,
+    ListRolesErrors,
+    ThrowOnError
+  >({ url: "/api/v1/roles", ...options });
+
+/**
+ * `POST /roles`: create a role.
+ *
+ * # Errors
+ *
+ * Returns `403` without the role create permission or when granting Root
+ * Admin, `409` for a taken name, and `422` for an unknown permission.
+ */
+export const createRole = <ThrowOnError extends boolean = false>(
+  options: Options<CreateRoleData, ThrowOnError>,
+): RequestResult<CreateRoleResponses, CreateRoleErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    CreateRoleResponses,
+    CreateRoleErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/roles",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /roles/{id}`: remove a role.
+ *
+ * # Errors
+ *
+ * Returns `403` without the role delete permission or for the Root Admin
+ * role, `404` when absent, and `409` while still assigned to a user.
+ */
+export const deleteRole = <ThrowOnError extends boolean = false>(
+  options?: Options<DeleteRoleData, ThrowOnError>,
+): RequestResult<DeleteRoleResponses, DeleteRoleErrors, ThrowOnError> =>
+  (options?.client ?? client).delete<
+    DeleteRoleResponses,
+    DeleteRoleErrors,
+    ThrowOnError
+  >({ url: "/api/v1/roles/{id}", ...options });
+
+/**
+ * `GET /roles/{id}`: one role.
+ *
+ * # Errors
+ *
+ * Returns `403` without the role view permission and `404` when absent.
+ */
+export const getRole = <ThrowOnError extends boolean = false>(
+  options?: Options<GetRoleData, ThrowOnError>,
+): RequestResult<GetRoleResponses, GetRoleErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    GetRoleResponses,
+    GetRoleErrors,
+    ThrowOnError
+  >({ url: "/api/v1/roles/{id}", ...options });
+
+/**
+ * `PATCH /roles/{id}`: change a role.
+ *
+ * # Errors
+ *
+ * Returns `403` without the role update permission, when renaming the
+ * Root Admin role, or when granting Root Admin; `404` when absent; `409`
+ * for a taken name; and `422` for an unknown permission.
+ */
+export const updateRole = <ThrowOnError extends boolean = false>(
+  options: Options<UpdateRoleData, ThrowOnError>,
+): RequestResult<UpdateRoleResponses, UpdateRoleErrors, ThrowOnError> =>
+  (options.client ?? client).patch<
+    UpdateRoleResponses,
+    UpdateRoleErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/roles/{id}",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
  * `GET /servers`: the servers the caller may see.
  *
  * # Errors
@@ -459,12 +1529,53 @@ export const requestPower = <ThrowOnError extends boolean = false>(
   });
 
 /**
- * `POST /sessions`: log in and start a session.
+ * `POST /servers/{id}/transfers`: hand a server to a new owner.
  *
  * # Errors
  *
- * Returns `401` for wrong credentials, an unknown address, or a missing or
- * invalid code; `422` for a malformed address.
+ * Returns `404` for a server the caller may not see, `403` when the caller
+ * may not transfer it or hand it to the target, `409` while it is being
+ * deleted, and `422` for an unknown owner type.
+ */
+export const transferServer = <ThrowOnError extends boolean = false>(
+  options: Options<TransferServerData, ThrowOnError>,
+): RequestResult<TransferServerResponses, TransferServerErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    TransferServerResponses,
+    TransferServerErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/transfers",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /sessions`: the caller's device sessions.
+ *
+ * # Errors
+ *
+ * Returns `401` without a session.
+ */
+export const listSessions = <ThrowOnError extends boolean = false>(
+  options?: Options<ListSessionsData, ThrowOnError>,
+): RequestResult<ListSessionsResponses, ListSessionsErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    ListSessionsResponses,
+    ListSessionsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/sessions", ...options });
+
+/**
+ * `POST /sessions`: log in and start a session, or start a challenge.
+ *
+ * # Errors
+ *
+ * Returns `401` for wrong credentials, `422` for an invalid captcha, and `403`
+ * for an externally managed account.
  */
 export const login = <ThrowOnError extends boolean = false>(
   options: Options<LoginData, ThrowOnError>,
@@ -510,11 +1621,556 @@ export const getCurrentSession = <ThrowOnError extends boolean = false>(
   >({ url: "/api/v1/sessions/current", ...options });
 
 /**
+ * `DELETE /sessions/others`: revoke every other session of the caller.
+ *
+ * # Errors
+ *
+ * Returns `401` without a session.
+ */
+export const revokeOtherSessions = <ThrowOnError extends boolean = false>(
+  options?: Options<RevokeOtherSessionsData, ThrowOnError>,
+): RequestResult<RevokeOtherSessionsResponses, unknown, ThrowOnError> =>
+  (options?.client ?? client).delete<
+    RevokeOtherSessionsResponses,
+    unknown,
+    ThrowOnError
+  >({ url: "/api/v1/sessions/others", ...options });
+
+/**
+ * `POST /sessions/password-resets`: request a password reset link.
+ *
+ * The response is uniform whether or not the address exists.
+ *
+ * # Errors
+ *
+ * Propagates storage and mail failures.
+ */
+export const requestPasswordReset = <ThrowOnError extends boolean = false>(
+  options: Options<RequestPasswordResetData, ThrowOnError>,
+): RequestResult<RequestPasswordResetResponses, unknown, ThrowOnError> =>
+  (options.client ?? client).post<
+    RequestPasswordResetResponses,
+    unknown,
+    ThrowOnError
+  >({
+    url: "/api/v1/sessions/password-resets",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `PUT /sessions/password-resets`: complete a password reset.
+ *
+ * # Errors
+ *
+ * Returns `409` for an expired or used token.
+ */
+export const completePasswordReset = <ThrowOnError extends boolean = false>(
+  options: Options<CompletePasswordResetData, ThrowOnError>,
+): RequestResult<
+  CompletePasswordResetResponses,
+  CompletePasswordResetErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    CompletePasswordResetResponses,
+    CompletePasswordResetErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/sessions/password-resets",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /sessions/permissions`: the caller's effective permissions.
+ *
+ * # Errors
+ *
+ * Returns `401` without a session.
+ */
+export const getEffectivePermissions = <ThrowOnError extends boolean = false>(
+  options?: Options<GetEffectivePermissionsData, ThrowOnError>,
+): RequestResult<GetEffectivePermissionsResponses, unknown, ThrowOnError> =>
+  (options?.client ?? client).get<
+    GetEffectivePermissionsResponses,
+    unknown,
+    ThrowOnError
+  >({ url: "/api/v1/sessions/permissions", ...options });
+
+/**
+ * `POST /sessions/verifications`: complete a two-factor challenge.
+ *
+ * # Errors
+ *
+ * Returns `401` for an unknown or expired challenge or wrong code.
+ */
+export const verifyLogin = <ThrowOnError extends boolean = false>(
+  options: Options<VerifyLoginData, ThrowOnError>,
+): RequestResult<VerifyLoginResponses, VerifyLoginErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    VerifyLoginResponses,
+    VerifyLoginErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/sessions/verifications",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /sessions/{id}`: revoke one of the caller's sessions.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown session.
+ */
+export const revokeSession = <ThrowOnError extends boolean = false>(
+  options: Options<RevokeSessionData, ThrowOnError>,
+): RequestResult<RevokeSessionResponses, RevokeSessionErrors, ThrowOnError> =>
+  (options.client ?? client).delete<
+    RevokeSessionResponses,
+    RevokeSessionErrors,
+    ThrowOnError
+  >({ url: "/api/v1/sessions/{id}", ...options });
+
+/**
+ * `PATCH /sessions/{id}`: rename one of the caller's sessions.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown session and `422` for a blank name.
+ */
+export const renameSession = <ThrowOnError extends boolean = false>(
+  options: Options<RenameSessionData, ThrowOnError>,
+): RequestResult<RenameSessionResponses, RenameSessionErrors, ThrowOnError> =>
+  (options.client ?? client).patch<
+    RenameSessionResponses,
+    RenameSessionErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/sessions/{id}",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /settings/branding`: the full branding settings.
+ *
+ * # Errors
+ *
+ * Returns `403` without `settings view` or `settings list`.
+ */
+export const getBranding = <ThrowOnError extends boolean = false>(
+  options?: Options<GetBrandingData, ThrowOnError>,
+): RequestResult<GetBrandingResponses, GetBrandingErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    GetBrandingResponses,
+    GetBrandingErrors,
+    ThrowOnError
+  >({ url: "/api/v1/settings/branding", ...options });
+
+/**
+ * `PATCH /settings/branding`: change the branding settings.
+ *
+ * # Errors
+ *
+ * Returns `403` without `settings update`, `422` for an invalid color, asset,
+ * or theme, and propagates storage failures.
+ */
+export const updateBranding = <ThrowOnError extends boolean = false>(
+  options: Options<UpdateBrandingData, ThrowOnError>,
+): RequestResult<UpdateBrandingResponses, UpdateBrandingErrors, ThrowOnError> =>
+  (options.client ?? client).patch<
+    UpdateBrandingResponses,
+    UpdateBrandingErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/settings/branding",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /settings/theme`: the appearance mode to apply for the caller.
+ *
+ * The forced theme wins over the caller's saved preference, which wins over
+ * the installation default; a disabled mode falls back to an enabled one.
+ *
+ * # Errors
+ *
+ * Propagates storage failures.
+ */
+export const getEffectiveTheme = <ThrowOnError extends boolean = false>(
+  options?: Options<GetEffectiveThemeData, ThrowOnError>,
+): RequestResult<GetEffectiveThemeResponses, unknown, ThrowOnError> =>
+  (options?.client ?? client).get<
+    GetEffectiveThemeResponses,
+    unknown,
+    ThrowOnError
+  >({ url: "/api/v1/settings/theme", ...options });
+
+/**
+ * `POST /sso/authorizations`: start an OIDC or social sign-in.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown or disabled provider and `422` for an
+ * incomplete provider.
+ */
+export const startSsoSignIn = <ThrowOnError extends boolean = false>(
+  options: Options<StartSsoSignInData, ThrowOnError>,
+): RequestResult<StartSsoSignInResponses, StartSsoSignInErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    StartSsoSignInResponses,
+    StartSsoSignInErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/sso/authorizations",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /sso/callbacks`: complete an OIDC or social sign-in and start a
+ * panel session.
+ *
+ * # Errors
+ *
+ * Returns `401` for a refused assertion or wrong credentials.
+ */
+export const completeSsoSignIn = <ThrowOnError extends boolean = false>(
+  options: Options<CompleteSsoSignInData, ThrowOnError>,
+): RequestResult<
+  CompleteSsoSignInResponses,
+  CompleteSsoSignInErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    CompleteSsoSignInResponses,
+    CompleteSsoSignInErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/sso/callbacks",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /sso/discovery`: email-first SSO discovery.
+ *
+ * # Errors
+ *
+ * Returns `422` for a malformed email.
+ */
+export const discoverSso = <ThrowOnError extends boolean = false>(
+  options: Options<DiscoverSsoData, ThrowOnError>,
+): RequestResult<DiscoverSsoResponses, unknown, ThrowOnError> =>
+  (options.client ?? client).post<DiscoverSsoResponses, unknown, ThrowOnError>({
+    url: "/api/v1/sso/discovery",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /sso/handoffs`: issue a signed, expiring handoff token.
+ *
+ * # Errors
+ *
+ * Returns `403` without `user update` and `404` for an unknown user.
+ */
+export const issueHandoff = <ThrowOnError extends boolean = false>(
+  options: Options<IssueHandoffData, ThrowOnError>,
+): RequestResult<IssueHandoffResponses, IssueHandoffErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    IssueHandoffResponses,
+    IssueHandoffErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/sso/handoffs",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /sso/handoffs/redemption`: redeem a handoff token and start a panel
+ * session.
+ *
+ * # Errors
+ *
+ * Returns `401` for a forged or expired token.
+ */
+export const redeemHandoff = <ThrowOnError extends boolean = false>(
+  options: Options<RedeemHandoffData, ThrowOnError>,
+): RequestResult<RedeemHandoffResponses, RedeemHandoffErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    RedeemHandoffResponses,
+    RedeemHandoffErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/sso/handoffs/redemption",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /sso/identities`: the caller's linked external identities.
+ *
+ * # Errors
+ *
+ * Returns `401` without a session.
+ */
+export const listLinkedIdentities = <ThrowOnError extends boolean = false>(
+  options?: Options<ListLinkedIdentitiesData, ThrowOnError>,
+): RequestResult<ListLinkedIdentitiesResponses, unknown, ThrowOnError> =>
+  (options?.client ?? client).get<
+    ListLinkedIdentitiesResponses,
+    unknown,
+    ThrowOnError
+  >({ url: "/api/v1/sso/identities", ...options });
+
+/**
+ * `POST /sso/identities`: link an external identity to the caller's account.
+ *
+ * # Errors
+ *
+ * Returns `409` when the identity is already linked to another account.
+ */
+export const linkIdentity = <ThrowOnError extends boolean = false>(
+  options: Options<LinkIdentityData, ThrowOnError>,
+): RequestResult<LinkIdentityResponses, LinkIdentityErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    LinkIdentityResponses,
+    LinkIdentityErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/sso/identities",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /sso/identities/{subject}`: unlink an external identity.
+ *
+ * # Errors
+ *
+ * Returns `409` when unlinking would remove the only login method.
+ */
+export const unlinkIdentity = <ThrowOnError extends boolean = false>(
+  options: Options<UnlinkIdentityData, ThrowOnError>,
+): RequestResult<UnlinkIdentityResponses, UnlinkIdentityErrors, ThrowOnError> =>
+  (options.client ?? client).delete<
+    UnlinkIdentityResponses,
+    UnlinkIdentityErrors,
+    ThrowOnError
+  >({ url: "/api/v1/sso/identities/{subject}", ...options });
+
+/**
+ * `GET /sso/providers`: every provider configuration, for administration.
+ *
+ * # Errors
+ *
+ * Returns `403` without `sso list`.
+ */
+export const listSsoProviders = <ThrowOnError extends boolean = false>(
+  options?: Options<ListSsoProvidersData, ThrowOnError>,
+): RequestResult<
+  ListSsoProvidersResponses,
+  ListSsoProvidersErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    ListSsoProvidersResponses,
+    ListSsoProvidersErrors,
+    ThrowOnError
+  >({ url: "/api/v1/sso/providers", ...options });
+
+/**
+ * `POST /sso/providers`: create a provider configuration.
+ *
+ * # Errors
+ *
+ * Returns `403` without `sso create`, `422` when enabling an incomplete
+ * provider, and `409` for a taken slug.
+ */
+export const createSsoProvider = <ThrowOnError extends boolean = false>(
+  options: Options<CreateSsoProviderData, ThrowOnError>,
+): RequestResult<
+  CreateSsoProviderResponses,
+  CreateSsoProviderErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    CreateSsoProviderResponses,
+    CreateSsoProviderErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/sso/providers",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /sso/providers/{id}`: remove a provider configuration.
+ *
+ * # Errors
+ *
+ * Returns `403` without `sso delete`.
+ */
+export const deleteSsoProvider = <ThrowOnError extends boolean = false>(
+  options: Options<DeleteSsoProviderData, ThrowOnError>,
+): RequestResult<DeleteSsoProviderResponses, unknown, ThrowOnError> =>
+  (options.client ?? client).delete<
+    DeleteSsoProviderResponses,
+    unknown,
+    ThrowOnError
+  >({ url: "/api/v1/sso/providers/{id}", ...options });
+
+/**
+ * `GET /sso/providers/{id}`: one provider configuration.
+ *
+ * # Errors
+ *
+ * Returns `403` without `sso view` and `404` for an unknown provider.
+ */
+export const getSsoProvider = <ThrowOnError extends boolean = false>(
+  options: Options<GetSsoProviderData, ThrowOnError>,
+): RequestResult<GetSsoProviderResponses, GetSsoProviderErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    GetSsoProviderResponses,
+    GetSsoProviderErrors,
+    ThrowOnError
+  >({ url: "/api/v1/sso/providers/{id}", ...options });
+
+/**
+ * `PATCH /sso/providers/{id}`: change a provider configuration.
+ *
+ * # Errors
+ *
+ * Returns `403` without `sso update`, `404` for an unknown provider, and
+ * `422` when enabling an incomplete provider.
+ */
+export const updateSsoProvider = <ThrowOnError extends boolean = false>(
+  options: Options<UpdateSsoProviderData, ThrowOnError>,
+): RequestResult<
+  UpdateSsoProviderResponses,
+  UpdateSsoProviderErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).patch<
+    UpdateSsoProviderResponses,
+    UpdateSsoProviderErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/sso/providers/{id}",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /sso/providers/{id}/enablement`: turn a provider on or off.
+ *
+ * # Errors
+ *
+ * Returns `403` without `sso update`, `404` for an unknown provider, and
+ * `422` when enabling an incomplete provider.
+ */
+export const setSsoProviderEnabled = <ThrowOnError extends boolean = false>(
+  options: Options<SetSsoProviderEnabledData, ThrowOnError>,
+): RequestResult<
+  SetSsoProviderEnabledResponses,
+  SetSsoProviderEnabledErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    SetSsoProviderEnabledResponses,
+    SetSsoProviderEnabledErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/sso/providers/{id}/enablement",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /sso/sign-in-providers`: the enabled providers offered on the
+ * sign-in view.
+ *
+ * # Errors
+ *
+ * Propagates storage failures.
+ */
+export const listSignInProviders = <ThrowOnError extends boolean = false>(
+  options?: Options<ListSignInProvidersData, ThrowOnError>,
+): RequestResult<ListSignInProvidersResponses, unknown, ThrowOnError> =>
+  (options?.client ?? client).get<
+    ListSignInProvidersResponses,
+    unknown,
+    ThrowOnError
+  >({ url: "/api/v1/sso/sign-in-providers", ...options });
+
+/**
+ * `GET /usernames/{username}/availability`: whether a username is free.
+ *
+ * # Errors
+ *
+ * Returns `422` for a malformed username.
+ */
+export const checkUsername = <ThrowOnError extends boolean = false>(
+  options: Options<CheckUsernameData, ThrowOnError>,
+): RequestResult<CheckUsernameResponses, unknown, ThrowOnError> =>
+  (options.client ?? client).get<CheckUsernameResponses, unknown, ThrowOnError>(
+    { url: "/api/v1/usernames/{username}/availability", ...options },
+  );
+
+/**
  * `GET /users`: every account, for an administrator.
  *
  * # Errors
  *
- * Returns `403` for a non-administrator.
+ * Returns `403` without `user list`.
  */
 export const listUsers = <ThrowOnError extends boolean = false>(
   options?: Options<ListUsersData, ThrowOnError>,
@@ -530,8 +2186,8 @@ export const listUsers = <ThrowOnError extends boolean = false>(
  *
  * # Errors
  *
- * Returns `409` for a taken address, `422` for a malformed one, and `403` when
- * a non-administrator asks for the administrator role.
+ * Returns `409` for a taken address or username, `422` for malformed input,
+ * and `403` when a non-administrator asks for the administrator role.
  */
 export const registerUser = <ThrowOnError extends boolean = false>(
   options: Options<RegisterUserData, ThrowOnError>,
@@ -550,6 +2206,27 @@ export const registerUser = <ThrowOnError extends boolean = false>(
   });
 
 /**
+ * `GET /users/external/{external_id}`: look up an account by its external
+ * identifier.
+ *
+ * # Errors
+ *
+ * Returns `403` without `user view` and `404` when no account carries the id.
+ */
+export const getUserByExternalId = <ThrowOnError extends boolean = false>(
+  options: Options<GetUserByExternalIdData, ThrowOnError>,
+): RequestResult<
+  GetUserByExternalIdResponses,
+  GetUserByExternalIdErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    GetUserByExternalIdResponses,
+    GetUserByExternalIdErrors,
+    ThrowOnError
+  >({ url: "/api/v1/users/external/{external_id}", ...options });
+
+/**
  * `GET /users/me`: the logged-in account.
  *
  * # Errors
@@ -565,11 +2242,11 @@ export const getMe = <ThrowOnError extends boolean = false>(
   });
 
 /**
- * `PATCH /users/me`: change the logged-in account.
+ * `PATCH /users/me`: change the logged-in account's profile preferences.
  *
  * # Errors
  *
- * Returns `422` for a malformed address.
+ * Returns `422` for invalid preference values.
  */
 export const updateMe = <ThrowOnError extends boolean = false>(
   options: Options<UpdateMeData, ThrowOnError>,
@@ -586,6 +2263,46 @@ export const updateMe = <ThrowOnError extends boolean = false>(
       ...options.headers,
     },
   });
+
+/**
+ * `PUT /users/me/email`: change the email, requiring the current password.
+ *
+ * # Errors
+ *
+ * Returns `403` for a wrong password, `409` for a taken address, `422` for a
+ * malformed one, and `429` past the rolling limit.
+ */
+export const changeEmail = <ThrowOnError extends boolean = false>(
+  options: Options<ChangeEmailData, ThrowOnError>,
+): RequestResult<ChangeEmailResponses, ChangeEmailErrors, ThrowOnError> =>
+  (options.client ?? client).put<
+    ChangeEmailResponses,
+    ChangeEmailErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/users/me/email",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /users/me/email-verifications`: send a verification link.
+ *
+ * # Errors
+ *
+ * Returns `401` without a session.
+ */
+export const requestEmailVerification = <ThrowOnError extends boolean = false>(
+  options?: Options<RequestEmailVerificationData, ThrowOnError>,
+): RequestResult<RequestEmailVerificationResponses, unknown, ThrowOnError> =>
+  (options?.client ?? client).post<
+    RequestEmailVerificationResponses,
+    unknown,
+    ThrowOnError
+  >({ url: "/api/v1/users/me/email-verifications", ...options });
 
 /**
  * `PUT /users/me/password`: change the password.
@@ -655,7 +2372,75 @@ export const beginTwoFactor = <ThrowOnError extends boolean = false>(
   >({ url: "/api/v1/users/me/two-factor", ...options });
 
 /**
- * `POST /users/me/two-factor/verifications`: confirm activation.
+ * `DELETE /users/me/two-factor/email`: disable the emailed-code second
+ * factor.
+ *
+ * # Errors
+ *
+ * Returns `422` for a code that does not verify when TOTP is also active.
+ */
+export const disableEmailTwoFactor = <ThrowOnError extends boolean = false>(
+  options: Options<DisableEmailTwoFactorData, ThrowOnError>,
+): RequestResult<DisableEmailTwoFactorResponses, unknown, ThrowOnError> =>
+  (options.client ?? client).delete<
+    DisableEmailTwoFactorResponses,
+    unknown,
+    ThrowOnError
+  >({
+    url: "/api/v1/users/me/two-factor/email",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /users/me/two-factor/email`: enable the emailed-code second factor.
+ *
+ * # Errors
+ *
+ * Returns `401` without a session.
+ */
+export const enableEmailTwoFactor = <ThrowOnError extends boolean = false>(
+  options?: Options<EnableEmailTwoFactorData, ThrowOnError>,
+): RequestResult<EnableEmailTwoFactorResponses, unknown, ThrowOnError> =>
+  (options?.client ?? client).post<
+    EnableEmailTwoFactorResponses,
+    unknown,
+    ThrowOnError
+  >({ url: "/api/v1/users/me/two-factor/email", ...options });
+
+/**
+ * `POST /users/me/two-factor/recovery-codes`: regenerate recovery codes.
+ *
+ * # Errors
+ *
+ * Returns `409` when 2FA is not active and `422` for an invalid code.
+ */
+export const regenerateRecoveryCodes = <ThrowOnError extends boolean = false>(
+  options: Options<RegenerateRecoveryCodesData, ThrowOnError>,
+): RequestResult<
+  RegenerateRecoveryCodesResponses,
+  RegenerateRecoveryCodesErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    RegenerateRecoveryCodesResponses,
+    RegenerateRecoveryCodesErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/users/me/two-factor/recovery-codes",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /users/me/two-factor/verifications`: confirm activation, returning
+ * the recovery codes once.
  *
  * # Errors
  *
@@ -683,11 +2468,37 @@ export const confirmTwoFactor = <ThrowOnError extends boolean = false>(
   });
 
 /**
+ * `PUT /users/me/username`: change the username, requiring the current
+ * password.
+ *
+ * # Errors
+ *
+ * Returns `403` for a wrong password, `409` for a taken username, and `422`
+ * for an invalid one.
+ */
+export const changeUsername = <ThrowOnError extends boolean = false>(
+  options: Options<ChangeUsernameData, ThrowOnError>,
+): RequestResult<ChangeUsernameResponses, ChangeUsernameErrors, ThrowOnError> =>
+  (options.client ?? client).put<
+    ChangeUsernameResponses,
+    ChangeUsernameErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/users/me/username",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
  * `DELETE /users/{id}`: remove an account.
  *
  * # Errors
  *
- * Returns `404` for an account the caller may not see.
+ * Returns `404` for an invisible account, `409` when the user still owns
+ * servers, and `403` for a non-root administrator acting on a Root Admin.
  */
 export const removeUser = <ThrowOnError extends boolean = false>(
   options: Options<RemoveUserData, ThrowOnError>,
@@ -718,7 +2529,8 @@ export const getUser = <ThrowOnError extends boolean = false>(
  * # Errors
  *
  * Returns `404` for an invisible account, `403` when a non-administrator tries
- * to change the role, and `422` for a malformed address.
+ * to change privileged fields, `409` for a conflict, and `422` for invalid
+ * input.
  */
 export const updateUser = <ThrowOnError extends boolean = false>(
   options: Options<UpdateUserData, ThrowOnError>,
@@ -735,3 +2547,65 @@ export const updateUser = <ThrowOnError extends boolean = false>(
       ...options.headers,
     },
   });
+
+/**
+ * `POST /users/{id}/password-reset-links`: send a password reset link.
+ *
+ * # Errors
+ *
+ * Returns `403` without `user reset-password` and `404` for an unknown
+ * account.
+ */
+export const sendUserPasswordReset = <ThrowOnError extends boolean = false>(
+  options: Options<SendUserPasswordResetData, ThrowOnError>,
+): RequestResult<
+  SendUserPasswordResetResponses,
+  SendUserPasswordResetErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    SendUserPasswordResetResponses,
+    SendUserPasswordResetErrors,
+    ThrowOnError
+  >({ url: "/api/v1/users/{id}/password-reset-links", ...options });
+
+/**
+ * `POST /users/{id}/roles`: assign a role to a user.
+ *
+ * # Errors
+ *
+ * Returns `403` without the role assign permission or when assigning the
+ * Root Admin role, and `404` when the user or role does not exist.
+ */
+export const assignRole = <ThrowOnError extends boolean = false>(
+  options: Options<AssignRoleData, ThrowOnError>,
+): RequestResult<AssignRoleResponses, AssignRoleErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    AssignRoleResponses,
+    AssignRoleErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/users/{id}/roles",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /users/{id}/roles/{role_id}`: remove a role from a user.
+ *
+ * # Errors
+ *
+ * Returns `403` without the role assign permission or when demoting the
+ * last Root Admin, and `404` when the user or role does not exist.
+ */
+export const unassignRole = <ThrowOnError extends boolean = false>(
+  options?: Options<UnassignRoleData, ThrowOnError>,
+): RequestResult<UnassignRoleResponses, UnassignRoleErrors, ThrowOnError> =>
+  (options?.client ?? client).delete<
+    UnassignRoleResponses,
+    UnassignRoleErrors,
+    ThrowOnError
+  >({ url: "/api/v1/users/{id}/roles/{role_id}", ...options });
