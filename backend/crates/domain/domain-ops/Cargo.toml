@@ -1,0 +1,21 @@
+version.workspace = true
+[features]
+# Test doubles other crates consume in their own `[dev-dependencies]`.
+fakes = []
+
+leaf-kernel.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+async-trait.workspace = true
+futures.workspace = true
+uuid.workspace = true
+jiff.workspace = true
+serde_json.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+hex.workspace = true
+workspace-hack = { version = "0.1", path = "../../workspace-hack" }
+[dev-dependencies]
+domain-ops = { path = ".", features = ["fakes"] }
+leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
+tokio.workspace = true

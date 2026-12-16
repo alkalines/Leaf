@@ -1,0 +1,1 @@
+//! Media parity capability (http).

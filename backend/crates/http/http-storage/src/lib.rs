@@ -1,0 +1,1 @@
+//! Storage parity capability (http).

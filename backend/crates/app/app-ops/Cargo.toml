@@ -1,0 +1,24 @@
+version.workspace = true
+domain-access.workspace = true
+domain-nodes.workspace = true
+domain-ops.workspace = true
+domain-servers.workspace = true
+leaf-kernel.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+async-trait.workspace = true
+futures.workspace = true
+uuid.workspace = true
+jiff.workspace = true
+serde_json.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+hex.workspace = true
+workspace-hack = { version = "0.1", path = "../../workspace-hack" }
+[dev-dependencies]
+domain-access = { path = "../../domain/domain-access", features = ["fakes"] }
+domain-nodes = { path = "../../domain/domain-nodes", features = ["fakes"] }
+domain-ops = { path = "../../domain/domain-ops", features = ["fakes"] }
+domain-servers = { path = "../../domain/domain-servers", features = ["fakes"] }
+leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
+tokio.workspace = true
