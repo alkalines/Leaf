@@ -268,90 +268,92 @@ export function AdminUsersScreen() {
                   ) : null}
                 </div>
               </TableCell>
-              <TableCell className="flex flex-wrap gap-2">
-                {canUpdate ? (
-                  <>
+              <TableCell>
+                <div className="flex flex-nowrap gap-2">
+                  {canUpdate ? (
+                    <>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setEditing(user)
+                          setProfile({
+                            email: user.email,
+                            username: user.username ?? "",
+                          })
+                        }}
+                      >
+                        Edit
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={toggleAdmin.isPending}
+                        onClick={() => {
+                          setMessage(null)
+                          toggleAdmin.mutate({
+                            id: user.id,
+                            isAdmin: !user.is_admin,
+                          })
+                        }}
+                      >
+                        {user.is_admin ? "Revoke admin" : "Make admin"}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={toggleManaged.isPending}
+                        onClick={() => {
+                          setMessage(null)
+                          toggleManaged.mutate({
+                            id: user.id,
+                            managed: !user.externally_managed,
+                          })
+                        }}
+                      >
+                        {user.externally_managed ? "Unlock" : "Disable"}
+                      </Button>
+                    </>
+                  ) : null}
+                  {canAssign ? (
                     <Button
                       variant="outline"
                       size="sm"
                       onClick={() => {
-                        setEditing(user)
-                        setProfile({
-                          email: user.email,
-                          username: user.username ?? "",
-                        })
+                        setRoleTarget(user)
+                        setRoleId("")
                       }}
                     >
-                      Edit
+                      Assign role
                     </Button>
+                  ) : null}
+                  {canReset ? (
                     <Button
                       variant="outline"
                       size="sm"
-                      disabled={toggleAdmin.isPending}
+                      disabled={reset.isPending}
                       onClick={() => {
                         setMessage(null)
-                        toggleAdmin.mutate({
-                          id: user.id,
-                          isAdmin: !user.is_admin,
-                        })
+                        reset.mutate(user.id)
                       }}
                     >
-                      {user.is_admin ? "Revoke admin" : "Make admin"}
+                      Reset password
                     </Button>
+                  ) : null}
+                  {canDelete ? (
                     <Button
-                      variant="outline"
+                      variant="destructive"
                       size="sm"
-                      disabled={toggleManaged.isPending}
+                      disabled={remove.isPending}
                       onClick={() => {
                         setMessage(null)
-                        toggleManaged.mutate({
-                          id: user.id,
-                          managed: !user.externally_managed,
-                        })
+                        remove.mutate(user.id)
                       }}
                     >
-                      {user.externally_managed ? "Unlock" : "Disable"}
+                      Remove
                     </Button>
-                  </>
-                ) : null}
-                {canAssign ? (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setRoleTarget(user)
-                      setRoleId("")
-                    }}
-                  >
-                    Assign role
-                  </Button>
-                ) : null}
-                {canReset ? (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={reset.isPending}
-                    onClick={() => {
-                      setMessage(null)
-                      reset.mutate(user.id)
-                    }}
-                  >
-                    Reset password
-                  </Button>
-                ) : null}
-                {canDelete ? (
-                  <Button
-                    variant="destructive"
-                    size="sm"
-                    disabled={remove.isPending}
-                    onClick={() => {
-                      setMessage(null)
-                      remove.mutate(user.id)
-                    }}
-                  >
-                    Remove
-                  </Button>
-                ) : null}
+                  ) : null}
+                </div>
               </TableCell>
             </TableRow>
           ))}

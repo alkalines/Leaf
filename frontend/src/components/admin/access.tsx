@@ -233,32 +233,34 @@ export function AdminAccessScreen() {
                     ? role.node_ids.join(", ")
                     : "unrestricted"}
                 </TableCell>
-                <TableCell className="flex flex-wrap gap-2">
-                  {canUpdate && !role.built_in ? (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setEditor({ role })
-                        setDraft(roleDraft(role))
-                      }}
-                    >
-                      Edit
-                    </Button>
-                  ) : null}
-                  {canDelete && !role.built_in ? (
-                    <Button
-                      variant="destructive"
-                      size="sm"
-                      disabled={remove.isPending}
-                      onClick={() => {
-                        setMessage(null)
-                        remove.mutate(role.id)
-                      }}
-                    >
-                      Delete
-                    </Button>
-                  ) : null}
+                <TableCell>
+                  <div className="flex flex-nowrap gap-2">
+                    {canUpdate && !role.built_in ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setEditor({ role })
+                          setDraft(roleDraft(role))
+                        }}
+                      >
+                        Edit
+                      </Button>
+                    ) : null}
+                    {canDelete && !role.built_in ? (
+                      <Button
+                        variant="destructive"
+                        size="sm"
+                        disabled={remove.isPending}
+                        onClick={() => {
+                          setMessage(null)
+                          remove.mutate(role.id)
+                        }}
+                      >
+                        Delete
+                      </Button>
+                    ) : null}
+                  </div>
                 </TableCell>
               </TableRow>
             ))}

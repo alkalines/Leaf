@@ -196,7 +196,7 @@ pub async fn verify_login(
             code: request.code,
         })
         .await
-        .map_err(|_| ApiError::unauthorized())?;
+        .map_err(|_| ApiError::invalid_code())?;
 
     let view = start_session(&state, &session, &headers, &user, false).await?;
 
@@ -465,7 +465,7 @@ pub fn router() -> Router<AppState> {
 
 fn map_login_error(error: DomainError) -> ApiError {
     match error {
-        DomainError::Forbidden => ApiError::unauthorized(),
+        DomainError::Forbidden => ApiError::wrong_credentials(),
         other => ApiError::from(other),
     }
 }

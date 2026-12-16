@@ -43,6 +43,7 @@ use tower_http::cors::CorsLayer;
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
 use tower_sessions::SessionManagerLayer;
+use tower_sessions::SessionStore;
 use tower_sessions_sqlx_store::PostgresStore;
 
 #[tokio::main]
@@ -386,7 +387,7 @@ fn app(state: http_core::AppState, config: &ApiConfig, store: PostgresStore) -> 
         .merge(http_organizations::router())
         .merge(http_api_keys::router())
         .merge(http_sso::router())
-        .layer(SessionManagerLayer::new(store));
+        .layer(session_layer(store, config.session_cookie_secure));
 
     Router::new()
         .merge(http_core::health_router())
@@ -412,6 +413,11 @@ fn app(state: http_core::AppState, config: &ApiConfig, store: PostgresStore) -> 
             Duration::from_secs(30),
         ))
         .with_state(state)
+}
+
+/// Build the session layer with the panel's cookie policy.
+fn session_layer<Store: SessionStore>(store: Store, secure: bool) -> SessionManagerLayer<Store> {
+    SessionManagerLayer::new(store).with_secure(secure)
 }
 
 fn openapi_router() -> Router<http_core::AppState> {
@@ -459,5 +465,52 @@ impl app_organizations::OrganizationResources for PgOrganizationResources {
         )
         .await?;
         Ok(!owned.is_empty())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use axum::routing::get;
+    use tower::ServiceExt;
+    use tower_sessions::{MemoryStore, Session};
+
+    async fn set_value(session: Session) {
+        session.insert("key", "value").await.expect("inserts");
+    }
+
+    async fn cookie_header(secure: bool) -> String {
+        let router = Router::new()
+            .route("/", get(set_value))
+            .layer(session_layer(MemoryStore::default(), secure));
+        let response = router
+            .oneshot(
+                Request::builder()
+                    .uri("/")
+                    .body(Body::empty())
+                    .expect("a valid request"),
+            )
+            .await
+            .expect("the router answers");
+
+        response
+            .headers()
+            .get("set-cookie")
+            .expect("a session cookie")
+            .to_str()
+            .expect("an ascii cookie")
+            .to_owned()
+    }
+
+    #[tokio::test]
+    async fn the_session_cookie_honours_the_configured_secure_flag() {
+        let insecure = cookie_header(false).await;
+        assert!(insecure.contains("SameSite=Strict"), "{insecure}");
+        assert!(!insecure.contains("Secure"), "{insecure}");
+
+        let secure = cookie_header(true).await;
+        assert!(secure.contains("Secure"), "{secure}");
     }
 }

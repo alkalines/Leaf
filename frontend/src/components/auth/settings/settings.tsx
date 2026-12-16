@@ -44,11 +44,14 @@ export function Settings({ className, view, path, hideNav }: SettingsProps) {
       value={currentView}
       className={cn("w-full gap-4 md:gap-6", className)}
     >
-      <div className={cn(hideNav && "hidden")}>
-        <TabsList aria-label="Settings">
+      <div className={cn("no-scrollbar overflow-x-auto", hideNav && "hidden")}>
+        <TabsList
+          aria-label="Settings"
+          className="h-auto flex-wrap justify-start"
+        >
           <TabsTrigger
             value="account"
-            className="gap-1"
+            className="flex-none gap-1"
             onClick={() => go("account")}
           >
             <User2 className="text-muted-foreground" />
@@ -56,7 +59,7 @@ export function Settings({ className, view, path, hideNav }: SettingsProps) {
           </TabsTrigger>
           <TabsTrigger
             value="security"
-            className="gap-1"
+            className="flex-none gap-1"
             onClick={() => go("security")}
           >
             <Shield className="text-muted-foreground" />
@@ -64,7 +67,7 @@ export function Settings({ className, view, path, hideNav }: SettingsProps) {
           </TabsTrigger>
           <TabsTrigger
             value="appearance"
-            className="gap-1"
+            className="flex-none gap-1"
             onClick={() => go("appearance")}
           >
             <Palette className="text-muted-foreground" />
@@ -72,7 +75,7 @@ export function Settings({ className, view, path, hideNav }: SettingsProps) {
           </TabsTrigger>
           <TabsTrigger
             value="organizations"
-            className="gap-1"
+            className="flex-none gap-1"
             onClick={() => go("organizations")}
           >
             <Briefcase className="text-muted-foreground" />

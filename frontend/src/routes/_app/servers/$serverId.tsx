@@ -152,14 +152,14 @@ function ServerDetail() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <h1 className="text-xl font-semibold">{detail.name}</h1>
           <Badge variant={serverStatusTone(detail.status)}>
             {detail.status}
           </Badge>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {(["start", "stop", "restart", "kill"] as const).map((action) => (
             <Button
               key={action}

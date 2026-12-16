@@ -164,7 +164,7 @@ export function AdminNodesScreen() {
 
       {canCreate ? (
         <form
-          className="grid gap-3 rounded-xl border p-3 sm:grid-cols-5"
+          className="grid gap-3 rounded-xl border p-3 sm:grid-cols-2 lg:grid-cols-5"
           onSubmit={(event) => {
             event.preventDefault()
             setMessage(null)
@@ -254,51 +254,55 @@ export function AdminNodesScreen() {
               <TableCell className="text-muted-foreground">
                 {formatAge(node.last_seen)}
               </TableCell>
-              <TableCell className="flex gap-2">
-                {canUpdate ? (
-                  <>
+              <TableCell>
+                <div className="flex flex-nowrap gap-2">
+                  {canUpdate ? (
+                    <>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={setStatus.isPending}
+                        onClick={() => {
+                          setMessage(null)
+                          setStatus.mutate({
+                            id: node.id,
+                            status:
+                              node.status === "maintenance"
+                                ? "online"
+                                : "maintenance",
+                          })
+                        }}
+                      >
+                        {node.status === "maintenance"
+                          ? "Resume"
+                          : "Maintenance"}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setEditing(node)
+                          setEditDraft(draftFromNode(node))
+                        }}
+                      >
+                        Edit
+                      </Button>
+                    </>
+                  ) : null}
+                  {canDelete ? (
                     <Button
-                      variant="outline"
+                      variant="destructive"
                       size="sm"
-                      disabled={setStatus.isPending}
+                      disabled={remove.isPending}
                       onClick={() => {
                         setMessage(null)
-                        setStatus.mutate({
-                          id: node.id,
-                          status:
-                            node.status === "maintenance"
-                              ? "online"
-                              : "maintenance",
-                        })
+                        remove.mutate(node.id)
                       }}
                     >
-                      {node.status === "maintenance" ? "Resume" : "Maintenance"}
+                      Remove
                     </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setEditing(node)
-                        setEditDraft(draftFromNode(node))
-                      }}
-                    >
-                      Edit
-                    </Button>
-                  </>
-                ) : null}
-                {canDelete ? (
-                  <Button
-                    variant="destructive"
-                    size="sm"
-                    disabled={remove.isPending}
-                    onClick={() => {
-                      setMessage(null)
-                      remove.mutate(node.id)
-                    }}
-                  >
-                    Remove
-                  </Button>
-                ) : null}
+                  ) : null}
+                </div>
               </TableCell>
             </TableRow>
           ))}

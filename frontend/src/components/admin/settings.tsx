@@ -498,48 +498,50 @@ export function AdminSettingsScreen() {
                       {provider.enabled ? "enabled" : "disabled"}
                     </Badge>
                   </TableCell>
-                  <TableCell className="flex flex-wrap gap-2">
-                    {canSsoUpdate ? (
-                      <>
+                  <TableCell>
+                    <div className="flex flex-nowrap gap-2">
+                      {canSsoUpdate ? (
+                        <>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={toggleProvider.isPending}
+                            onClick={() => {
+                              setMessage(null)
+                              toggleProvider.mutate({
+                                id: provider.id,
+                                enabled: !provider.enabled,
+                              })
+                            }}
+                          >
+                            {provider.enabled ? "Disable" : "Enable"}
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              setProviderEditor({ provider })
+                              setProviderForm(providerDraft(provider))
+                            }}
+                          >
+                            Edit
+                          </Button>
+                        </>
+                      ) : null}
+                      {canSsoDelete ? (
                         <Button
-                          variant="outline"
+                          variant="destructive"
                           size="sm"
-                          disabled={toggleProvider.isPending}
+                          disabled={removeProvider.isPending}
                           onClick={() => {
                             setMessage(null)
-                            toggleProvider.mutate({
-                              id: provider.id,
-                              enabled: !provider.enabled,
-                            })
+                            removeProvider.mutate(provider.id)
                           }}
                         >
-                          {provider.enabled ? "Disable" : "Enable"}
+                          Remove
                         </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => {
-                            setProviderEditor({ provider })
-                            setProviderForm(providerDraft(provider))
-                          }}
-                        >
-                          Edit
-                        </Button>
-                      </>
-                    ) : null}
-                    {canSsoDelete ? (
-                      <Button
-                        variant="destructive"
-                        size="sm"
-                        disabled={removeProvider.isPending}
-                        onClick={() => {
-                          setMessage(null)
-                          removeProvider.mutate(provider.id)
-                        }}
-                      >
-                        Remove
-                      </Button>
-                    ) : null}
+                      ) : null}
+                    </div>
                   </TableCell>
                 </TableRow>
               ))}

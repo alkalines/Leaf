@@ -81,18 +81,21 @@ export function Organization({
       value={currentView}
       className={cn("w-full gap-4 md:gap-6", className)}
     >
-      <div className={cn(hideNav && "hidden")}>
-        <TabsList aria-label="Organization">
+      <div className={cn("no-scrollbar overflow-x-auto", hideNav && "hidden")}>
+        <TabsList
+          aria-label="Organization"
+          className="h-auto flex-wrap justify-start"
+        >
           <TabsTrigger
             value="settings"
-            className="gap-1"
+            className="flex-none gap-1"
             onClick={() => go("settings")}
           >
             Settings
           </TabsTrigger>
           <TabsTrigger
             value="people"
-            className="gap-1"
+            className="flex-none gap-1"
             onClick={() => go("people")}
           >
             <User2 className="text-muted-foreground" />
@@ -100,7 +103,7 @@ export function Organization({
           </TabsTrigger>
           <TabsTrigger
             value="roles"
-            className="gap-1"
+            className="flex-none gap-1"
             onClick={() => go("roles")}
           >
             <ShieldCheck className="text-muted-foreground" />

@@ -19,7 +19,7 @@ export const Route = createFileRoute("/_app")({
 })
 
 const navClass =
-  "flex shrink-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground data-[status=active]:bg-muted data-[status=active]:text-foreground"
+  "flex shrink-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm whitespace-nowrap text-muted-foreground hover:bg-muted hover:text-foreground data-[status=active]:bg-muted data-[status=active]:text-foreground"
 
 function AppLayout() {
   const session = useSession()
@@ -27,46 +27,56 @@ function AppLayout() {
   const isAdmin = account?.is_admin ?? false
 
   return (
-    <div className="flex min-h-screen flex-col sm:flex-row">
+    <div className="flex min-h-dvh flex-col sm:flex-row">
       {/* One nav, laid out along the top on a phone and down the side on a
           wider screen: a second copy for small screens would double every link
           in the accessible tree. */}
-      <aside className="flex shrink-0 flex-wrap items-center gap-1 border-b p-2 sm:w-56 sm:flex-col sm:flex-nowrap sm:items-stretch sm:border-r sm:border-b-0 sm:p-3">
-        <Link
-          to="/"
-          className="mb-2 hidden items-center gap-2 px-2 py-1 text-sm font-semibold sm:flex"
+      <aside className="sticky top-0 z-30 flex shrink-0 flex-col gap-2 border-b bg-background p-2 sm:h-dvh sm:w-56 sm:border-r sm:border-b-0 sm:p-3">
+        <div className="flex items-center gap-2 sm:flex-col sm:items-stretch sm:gap-1">
+          <Link
+            to="/"
+            className="mb-2 hidden items-center gap-2 px-2 py-1 text-sm font-semibold sm:flex"
+          >
+            <Brandmark className="truncate" />
+          </Link>
+
+          <OrganizationSwitcher className="min-w-0 flex-1 justify-start sm:mb-2 sm:w-full sm:flex-none" />
+          <div className="sm:hidden">
+            <UserButton size="icon" align="end" side="bottom" />
+          </div>
+        </div>
+
+        <nav
+          aria-label="Main"
+          className="no-scrollbar flex items-center gap-1 overflow-x-auto sm:flex-col sm:items-stretch sm:overflow-visible"
         >
-          <Brandmark />
-        </Link>
+          <Link to="/" activeOptions={{ exact: true }} className={navClass}>
+            <LayoutDashboard className="size-4" />
+            Dashboard
+          </Link>
+          <Link to="/servers" className={navClass}>
+            <Server className="size-4" />
+            Servers
+          </Link>
+          <Link to="/settings/account" className={navClass}>
+            <Settings className="size-4" />
+            Settings
+          </Link>
 
-        <OrganizationSwitcher className="mb-2" />
+          {isAdmin ? (
+            <>
+              <p className="mt-3 hidden px-2 text-xs font-medium text-muted-foreground sm:block">
+                Administration
+              </p>
+              <Link to="/admin" className={navClass}>
+                <Shield className="size-4" />
+                Admin
+              </Link>
+            </>
+          ) : null}
+        </nav>
 
-        <Link to="/" activeOptions={{ exact: true }} className={navClass}>
-          <LayoutDashboard className="size-4" />
-          Dashboard
-        </Link>
-        <Link to="/servers" className={navClass}>
-          <Server className="size-4" />
-          Servers
-        </Link>
-        <Link to="/settings/account" className={navClass}>
-          <Settings className="size-4" />
-          Settings
-        </Link>
-
-        {isAdmin ? (
-          <>
-            <p className="mt-3 hidden px-2 text-xs font-medium text-muted-foreground sm:block">
-              Administration
-            </p>
-            <Link to="/admin" className={navClass}>
-              <Shield className="size-4" />
-              Admin
-            </Link>
-          </>
-        ) : null}
-
-        <div className="mt-auto flex shrink-0 items-center gap-2 sm:ml-0 sm:flex-col sm:items-stretch">
+        <div className="mt-auto hidden sm:flex sm:flex-col">
           <UserButton className="w-full justify-start" align="end" side="top" />
         </div>
       </aside>

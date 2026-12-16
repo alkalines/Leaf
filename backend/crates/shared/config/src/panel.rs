@@ -23,6 +23,11 @@ pub struct ApiConfig {
     pub session_remember_me_seconds: i64,
     /// The installation two-factor requirement: `none`, `admins`, or `all`.
     pub two_factor_requirement: String,
+    /// Whether the session cookie carries the `Secure` attribute.
+    ///
+    /// Keep `true` behind HTTPS; the development stack serves plain HTTP on
+    /// localhost and sets it `false`.
+    pub session_cookie_secure: bool,
     /// The secret key used to sign handoff tokens.
     pub handoff_secret: String,
     /// Outbound mail settings.
@@ -33,13 +38,14 @@ impl Default for ApiConfig {
     fn default() -> Self {
         Self {
             bind: "127.0.0.1:8080".to_owned(),
-            database_url: "postgres://leaf:leaf@localhost:5432/leaf".to_owned(),
+            database_url: "postgres://leaf:leaf@localhost:5434/leaf".to_owned(),
             pki_dir: "./data/pki".to_owned(),
             cors_origins: vec!["http://localhost:5173".to_owned()],
             stats_interval_ms: 200,
             session_inactivity_seconds: 60 * 60 * 12,
             session_remember_me_seconds: 60 * 60 * 24 * 30,
             two_factor_requirement: "none".to_owned(),
+            session_cookie_secure: true,
             handoff_secret: "leaf-dev-handoff-secret".to_owned(),
             mail: MailConfig::default(),
         }
@@ -109,7 +115,7 @@ pub struct WorkerConfig {
 impl Default for WorkerConfig {
     fn default() -> Self {
         Self {
-            database_url: "postgres://leaf:leaf@localhost:5432/leaf".to_owned(),
+            database_url: "postgres://leaf:leaf@localhost:5434/leaf".to_owned(),
             pki_dir: "./data/pki".to_owned(),
             heartbeat_seconds: 30,
             job_poll_interval_ms: 500,
@@ -153,11 +159,28 @@ mod tests {
     }
 
     #[test]
+    fn the_session_cookie_is_secure_by_default() {
+        assert!(ApiConfig::default().session_cookie_secure);
+    }
+
+    #[test]
     fn the_worker_defaults_are_complete() {
         let config = WorkerConfig::default();
 
         assert!(config.database_url.starts_with("postgres://"));
         assert_eq!(config.heartbeat_seconds, 30);
         assert_eq!(config.job_poll_interval_ms, 500);
+    }
+
+    #[test]
+    fn the_default_database_url_uses_the_published_postgres_port() {
+        assert_eq!(
+            ApiConfig::default().database_url,
+            "postgres://leaf:leaf@localhost:5434/leaf"
+        );
+        assert_eq!(
+            WorkerConfig::default().database_url,
+            "postgres://leaf:leaf@localhost:5434/leaf"
+        );
     }
 }

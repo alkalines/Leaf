@@ -60,3 +60,6 @@ tower_governor.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 workspace-hack = { version = "0.1", path = "../../crates/workspace-hack" }
+
+[dev-dependencies]
+tower.workspace = true
