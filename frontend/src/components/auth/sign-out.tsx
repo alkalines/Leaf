@@ -1,46 +1,29 @@
-"use client"
-
-import { useAuth, useSignOut } from "@better-auth-ui/react"
+import { useNavigate } from "@tanstack/react-router"
+import { cn } from "cn"
 import { useEffect, useRef } from "react"
 import { Spinner } from "@/components/ui/spinner"
-import { cn } from "cn"
+import { useLogout } from "@/features/sessions/hooks"
 
 export type SignOutProps = {
   className?: string
 }
 
-/**
- * Signs the current user out on mount and renders a centered spinner while the operation completes.
- *
- * @param className - Optional additional class names appended to the root element
- * @returns The spinner shown during sign-out
- */
+/// Sign the current user out on mount and return to sign-in.
 export function SignOut({ className }: SignOutProps) {
-  const { authClient, basePaths, navigate, viewPaths } = useAuth()
-
-  const { mutate: signOut } = useSignOut(authClient, {
-    onError: () => {
-      navigate({
-        to: `${basePaths.auth}/${viewPaths.auth.signIn}`,
-        replace: true
-      })
-    },
-    onSuccess: () => {
-      navigate({
-        to: `${basePaths.auth}/${viewPaths.auth.signIn}`,
-        replace: true
-      })
-    }
-  })
-
-  const hasSignedOut = useRef(false)
+  const navigate = useNavigate()
+  const logout = useLogout()
+  const started = useRef(false)
 
   useEffect(() => {
-    if (hasSignedOut.current) return
-    hasSignedOut.current = true
+    if (started.current) return
+    started.current = true
 
-    signOut()
-  }, [signOut])
+    logout.mutate(undefined, {
+      onSettled: () => {
+        void navigate({ to: "/auth/sign-in", replace: true })
+      },
+    })
+  }, [logout, navigate])
 
   return <Spinner className={cn("m-auto", className)} />
 }

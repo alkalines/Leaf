@@ -228,6 +228,17 @@ impl SettingsService {
         }
     }
 
+    /// Validate an avatar reference before storing it, using the same image
+    /// rules as the branding assets.
+    ///
+    /// # Errors
+    ///
+    /// Returns a validation error for an unsupported type or an oversized
+    /// image.
+    pub async fn validate_avatar(&self, value: &str) -> Result<(), DomainError> {
+        self.validator.validate("avatar", value).await
+    }
+
     /// The footer attribution metadata, always with text and URL; only the
     /// visibility flag follows the setting, so the footer hides it while
     /// panel metadata still reports it.

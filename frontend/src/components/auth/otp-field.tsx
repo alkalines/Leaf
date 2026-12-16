@@ -1,13 +1,12 @@
+import { cn } from "cn"
 import { REGEXP_ONLY_DIGITS } from "input-otp"
 import { useId } from "react"
-
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import {
   InputOTP,
   InputOTPGroup,
-  InputOTPSlot
+  InputOTPSlot,
 } from "@/components/ui/input-otp"
-import { cn } from "cn"
 
 export type OtpFieldProps = {
   /** Visible label rendered above the slots. */
@@ -16,7 +15,6 @@ export type OtpFieldProps = {
   length: number
   value: string
   onChange: (value: string) => void
-  onComplete?: (value: string) => void
   autoFocus?: boolean
   className?: string
   errorMessage?: string
@@ -49,8 +47,7 @@ export function OtpField({
   length,
   name,
   onChange,
-  onComplete,
-  value
+  value,
 }: OtpFieldProps) {
   const inputId = useId()
 
@@ -72,13 +69,11 @@ export function OtpField({
         name={name}
         pasteTransformer={normalizeCode}
         pattern={REGEXP_ONLY_DIGITS}
+        pushPasswordManagerStrategy="none"
         value={value}
         onChange={(next) => {
           onChange(normalizeCode(next))
         }}
-        onComplete={(completedCode: string) =>
-          onComplete?.(normalizeCode(completedCode))
-        }
       >
         <InputOTPGroup>
           {Array.from({ length }, (_, slotIndex) => (

@@ -1,7 +1,6 @@
-import { useAuth, useAuthPlugin, useSession } from "@better-auth-ui/react"
+import { cn } from "cn"
 import { ShieldCheck } from "lucide-react"
 import { useState } from "react"
-
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import {
@@ -10,11 +9,10 @@ import {
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
-  EmptyTitle
+  EmptyTitle,
 } from "@/components/ui/empty"
 import { Skeleton } from "@/components/ui/skeleton"
-import { twoFactorPlugin } from "@better-auth-ui/core/plugins/two-factor"
-import { cn } from "cn"
+import { useSession } from "@/features/sessions/hooks"
 import { DisableTwoFactorDialog } from "./disable-two-factor-dialog"
 import { EnableTwoFactorDialog } from "./enable-two-factor-dialog"
 import { RegenerateBackupCodesDialog } from "./regenerate-backup-codes-dialog"
@@ -23,28 +21,10 @@ export type TwoFactorSettingsProps = {
   className?: string
 }
 
-/**
- * Security-settings card for enrolling in and managing two-factor auth.
- *
- * Reads `user.twoFactorEnabled` from the session — the field the Better Auth
- * two-factor plugin adds — so the card reflects enrollment without an extra
- * request.
- *
- * @param className - Additional CSS classes applied to the card.
- */
+/// Security-settings card for enrolling in and managing two-factor auth.
 export function TwoFactorSettings({ className }: TwoFactorSettingsProps) {
-  const { authClient } = useAuth()
-  const {
-    backupCodes: backupCodesEnabled,
-    localization: twoFactorLocalization
-  } = useAuthPlugin(twoFactorPlugin)
-
-  const { data: session, isPending } = useSession(authClient)
-  const user = session?.user
-  const isEnabled = Boolean(
-    user && "twoFactorEnabled" in user && user.twoFactorEnabled
-  )
-
+  const session = useSession()
+  const isEnabled = session.data?.two_factor_active ?? false
   const [enableOpen, setEnableOpen] = useState(false)
   const [disableOpen, setDisableOpen] = useState(false)
   const [regenerateOpen, setRegenerateOpen] = useState(false)
@@ -53,86 +33,67 @@ export function TwoFactorSettings({ className }: TwoFactorSettingsProps) {
     <div className={cn("flex flex-col gap-3", className)}>
       <div className="flex items-end justify-between gap-3">
         <h2 className="truncate text-sm font-semibold">
-          {twoFactorLocalization.twoFactor}
+          Two-factor authentication
         </h2>
-
-        <Button
-          className="shrink-0"
-          size="sm"
-          variant={isEnabled ? "destructive" : "default"}
-          disabled={isPending}
-          onClick={() => {
-            if (isEnabled) {
-              setDisableOpen(true)
-            } else {
-              setEnableOpen(true)
-            }
-          }}
-        >
-          {isEnabled
-            ? twoFactorLocalization.disableTwoFactor
-            : twoFactorLocalization.enableTwoFactor}
-        </Button>
+        {!session.isPending && (
+          <span className="text-xs text-muted-foreground">
+            {isEnabled ? "Enabled" : "Disabled"}
+          </span>
+        )}
       </div>
 
-      {!isPending && !isEnabled ? (
-        <Card className="p-0">
-          <CardContent className="p-0">
+      <Card>
+        <CardContent>
+          {session.isPending ? (
+            <Skeleton className="h-24 w-full" />
+          ) : isEnabled ? (
+            <div className="flex flex-col gap-3">
+              <p className="text-sm text-muted-foreground">
+                Two-factor authentication is active on this account.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setRegenerateOpen(true)}
+                >
+                  Regenerate backup codes
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => setDisableOpen(true)}
+                >
+                  Disable two-factor
+                </Button>
+              </div>
+            </div>
+          ) : (
             <Empty>
               <EmptyHeader>
                 <EmptyMedia variant="icon">
                   <ShieldCheck />
                 </EmptyMedia>
-                <EmptyTitle>
-                  {twoFactorLocalization.twoFactorDisabled}
-                </EmptyTitle>
+                <EmptyTitle>Protect your account</EmptyTitle>
                 <EmptyDescription>
-                  {twoFactorLocalization.twoFactorDescription}
+                  Add a second step with an authenticator app or emailed code.
                 </EmptyDescription>
               </EmptyHeader>
               <EmptyContent>
                 <Button
+                  type="button"
                   size="sm"
-                  onClick={() => {
-                    setEnableOpen(true)
-                  }}
+                  onClick={() => setEnableOpen(true)}
                 >
-                  {twoFactorLocalization.enableTwoFactor}
+                  Enable two-factor
                 </Button>
               </EmptyContent>
             </Empty>
-          </CardContent>
-        </Card>
-      ) : (
-        <Card>
-          <CardContent className="flex flex-col gap-4">
-            {isPending ? (
-              <Skeleton className="h-5 w-48" />
-            ) : (
-              <p className="text-sm font-medium">
-                {twoFactorLocalization.twoFactorEnabled}
-              </p>
-            )}
-
-            <p className="text-muted-foreground text-sm">
-              {twoFactorLocalization.twoFactorDescription}
-            </p>
-
-            {isEnabled && backupCodesEnabled && (
-              <Button
-                className="self-start"
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  setRegenerateOpen(true)
-                }}
-              >
-                {twoFactorLocalization.regenerateBackupCodes}
-              </Button>
-            )}
-          </CardContent>
-        </Card>
-      )}
+          )}
+        </CardContent>
+      </Card>
 
       <EnableTwoFactorDialog open={enableOpen} onOpenChange={setEnableOpen} />
       <DisableTwoFactorDialog

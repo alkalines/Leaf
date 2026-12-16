@@ -1,252 +1,251 @@
-import { getLookaheadPage } from "@better-auth-ui/core"
-import type {
-  ApiKeyAuthClient,
-  ListedApiKey
-} from "@better-auth-ui/core/plugins/api-key"
-import { useAuth, useAuthPlugin } from "@better-auth-ui/react"
-import { useListApiKeys } from "@better-auth-ui/react/plugins/api-key"
-import {
-  createTableHook,
-  rowPaginationFeature,
-  rowSortingFeature,
-  type SortingState,
-  tableFeatures
-} from "@tanstack/react-table"
-import { Fragment, useEffect, useMemo, useState } from "react"
+import { Key, Plus, Trash2 } from "lucide-react"
+import { useState } from "react"
+import { toast } from "sonner"
 
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
-import { ItemGroup, ItemSeparator } from "@/components/ui/item"
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue
-} from "@/components/ui/select"
-import { apiKeyPlugin } from "@better-auth-ui/core/plugins/api-key"
-import { cn } from "cn"
-import { useServerTableState } from "../server-table-state"
-import { ApiKey } from "./api-key"
-import { ApiKeySkeleton } from "./api-key-skeleton"
-import { ApiKeysEmpty } from "./api-keys-empty"
-import { CreateApiKeyDialog } from "./create-api-key-dialog"
-
-const { createAppColumnHelper, useAppTable: useApiKeyTable } = createTableHook({
-  enableMultiSort: false,
-  enableSortingRemoval: false,
-  sortDescFirst: false,
-  features: tableFeatures({ rowPaginationFeature, rowSortingFeature })
-})
-
-const apiKeyColumnHelper = createAppColumnHelper<ListedApiKey>()
-const apiKeyColumns = apiKeyColumnHelper.columns([
-  apiKeyColumnHelper.accessor("createdAt", { id: "createdAt" }),
-  apiKeyColumnHelper.accessor("name", { id: "name" })
-])
-const EMPTY_API_KEYS: ListedApiKey[] = []
-const INITIAL_API_KEY_SORTING: SortingState = [{ id: "createdAt", desc: true }]
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Field, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
+import {
+  Item,
+  ItemActions,
+  ItemContent,
+  ItemDescription,
+  ItemMedia,
+  ItemTitle,
+} from "@/components/ui/item"
+import { Skeleton } from "@/components/ui/skeleton"
+import { errorMessage } from "@/features/sessions/hooks"
+import {
+  useApiKeys,
+  useCreateApiKey,
+  useRevokeApiKey,
+} from "@/features/settings/hooks"
 
 export type ApiKeysProps = {
   className?: string
-  /** Scope the list and create payload to an organization. */
   organizationId?: string
-  /** Force the loading skeleton and disable the list query. */
-  isPending?: boolean
-  /** Hide the "Create API key" button (header + empty state). */
   hideCreate?: boolean
-  /** Hide the per-row delete button on listed keys. */
   hideDelete?: boolean
-  /** Hide the per-row edit button on listed keys. */
-  hideUpdate?: boolean
 }
 
+/// Personal or organization API keys with create and revoke controls.
 export function ApiKeys({
   className,
   organizationId,
-  isPending: isPendingProp,
   hideCreate,
   hideDelete,
-  hideUpdate
 }: ApiKeysProps) {
-  const { authClient } = useAuth<ApiKeyAuthClient>()
-  const { localization: apiKeyLocalization, pageSize } =
-    useAuthPlugin(apiKeyPlugin)
-  const tableState = useServerTableState({
-    initialSorting: INITIAL_API_KEY_SORTING,
-    pageSize
-  })
-  const { pagination, setPagination, sorting } = tableState
-  const primarySort = sorting[0]
-  const sortBy = primarySort?.id === "name" ? "name" : "createdAt"
-  const sortDirection = primarySort?.desc ? "desc" : "asc"
-  const sort = `${sortBy}:${sortDirection}`
-
-  const {
-    data: listData,
-    isPending: isListPending,
-    isSuccess: isListSuccess
-  } = useListApiKeys(authClient, {
-    enabled: !isPendingProp,
-    query: {
-      limit: pagination.pageSize + 1,
-      offset: pagination.pageIndex * pagination.pageSize,
-      sortBy,
-      sortDirection,
-      ...(organizationId ? { organizationId, configId: "organization" } : {})
-    }
-  })
-
-  const isPending = isPendingProp || isListPending
-  const page = useMemo(
-    () =>
-      getLookaheadPage(
-        listData?.apiKeys ?? EMPTY_API_KEYS,
-        pagination.pageSize
-      ),
-    [listData?.apiKeys, pagination.pageSize]
-  )
-  useEffect(() => {
-    if (
-      isListSuccess &&
-      !isPendingProp &&
-      pagination.pageIndex > 0 &&
-      page.rows.length === 0
-    ) {
-      setPagination((current) => ({
-        ...current,
-        pageIndex: Math.max(0, current.pageIndex - 1)
-      }))
-    }
-  }, [
-    isListSuccess,
-    isPendingProp,
-    page.rows.length,
-    pagination.pageIndex,
-    setPagination
-  ])
-
-  const table = useApiKeyTable(
-    {
-      atoms: tableState.atoms,
-      columns: apiKeyColumns,
-      data: page.rows,
-      getRowId: (apiKey) => apiKey.id,
-      manualPagination: true,
-      pageCount: -1,
-      manualSorting: true
-    },
-    () => null
-  )
-
+  const keys = useApiKeys(organizationId)
+  const create = useCreateApiKey(organizationId)
+  const revoke = useRevokeApiKey(organizationId)
   const [createOpen, setCreateOpen] = useState(false)
+  const [name, setName] = useState("")
+  const [scope, setScope] = useState("")
+  const [secret, setSecret] = useState<string | null>(null)
+
+  const list = keys.data ?? []
+  const [copied, setCopied] = useState(false)
+
+  async function submit(event: { preventDefault: () => void }) {
+    event.preventDefault()
+    try {
+      const created = await create.mutateAsync({
+        name: name.trim(),
+        scope: scope
+          .split(",")
+          .map((value) => value.trim())
+          .filter(Boolean),
+        allowed_ips: [],
+      })
+      setSecret(created.secret)
+      setName("")
+      setScope("")
+      setCopied(false)
+      toast.success("API key created.")
+    } catch (error) {
+      toast.error(errorMessage(error))
+    }
+  }
+
+  async function copySecret() {
+    if (!secret) return
+    try {
+      await navigator.clipboard.writeText(secret)
+      setCopied(true)
+    } catch {
+      toast.error("Could not copy the secret.")
+    }
+  }
+
+  async function revokeOne(id: string) {
+    try {
+      await revoke.mutateAsync(id)
+      toast.success("API key revoked.")
+    } catch (error) {
+      toast.error(errorMessage(error))
+    }
+  }
+
+  function closeCreate(next: boolean) {
+    setCreateOpen(next)
+    if (!next) {
+      setSecret(null)
+      setName("")
+      setScope("")
+      setCopied(false)
+    }
+  }
 
   return (
-    <div className={cn("flex flex-col gap-3", className)}>
-      <div className="flex items-end justify-between gap-3">
-        <h2 className="truncate text-sm font-semibold">
-          {apiKeyLocalization.apiKeys}
-        </h2>
-
+    <div className={className}>
+      <div className="mb-3 flex items-end justify-between gap-3">
+        <h2 className="truncate text-sm font-semibold">API keys</h2>
         {!hideCreate && (
-          <Button
-            className="shrink-0"
-            size="sm"
-            disabled={isPending}
-            onClick={() => {
-              setCreateOpen(true)
-            }}
-          >
-            {apiKeyLocalization.createApiKey}
+          <Button size="sm" onClick={() => setCreateOpen(true)}>
+            <Plus className="size-4" />
+            Create API key
           </Button>
         )}
       </div>
-      <Select
-        value={sort}
-        onValueChange={(value) => {
-          const [id = "createdAt", direction = "desc"] = value.split(":")
-          table.setSorting([{ id, desc: direction === "desc" }])
-        }}
-      >
-        <SelectTrigger aria-label={apiKeyLocalization.sortBy}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="createdAt:desc">
-            {apiKeyLocalization.newest}
-          </SelectItem>
-          <SelectItem value="createdAt:asc">
-            {apiKeyLocalization.oldest}
-          </SelectItem>
-          <SelectItem value="name:asc">
-            {apiKeyLocalization.nameAscending}
-          </SelectItem>
-          <SelectItem value="name:desc">
-            {apiKeyLocalization.nameDescending}
-          </SelectItem>
-        </SelectContent>
-      </Select>
-
       <Card className="p-0">
         <CardContent className="p-0">
-          {isPending ? (
-            <ApiKeySkeleton />
-          ) : page.rows.length === 0 ? (
-            <ApiKeysEmpty
-              onCreatePress={() => {
-                setCreateOpen(true)
-              }}
-              hideCreate={hideCreate}
-            />
+          {keys.isPending ? (
+            <div className="p-4">
+              <Skeleton className="h-10 w-full" />
+            </div>
+          ) : keys.isError ? (
+            <p role="alert" className="p-4 text-sm text-destructive">
+              {errorMessage(keys.error)}
+            </p>
+          ) : list.length === 0 ? (
+            <p className="p-4 text-sm text-muted-foreground">
+              No API keys yet.
+            </p>
           ) : (
-            <ItemGroup className="gap-0">
-              {table.getRowModel().rows.map((row, index) => (
-                <Fragment key={row.id}>
-                  {index > 0 && <ItemSeparator />}
-                  <ApiKey
-                    apiKey={row.original}
-                    hideDelete={hideDelete}
-                    hideUpdate={hideUpdate}
-                    organizationId={organizationId}
-                  />
-                </Fragment>
+            <div className="divide-y">
+              {list.map((key) => (
+                <Item key={key.id} className="border-0">
+                  <ItemMedia variant="icon">
+                    <Key />
+                  </ItemMedia>
+                  <ItemContent>
+                    <ItemTitle>
+                      {key.name}
+                      <Badge variant="outline">{key.prefix}…</Badge>
+                    </ItemTitle>
+                    <ItemDescription>
+                      {key.scope.length > 0
+                        ? key.scope.join(", ")
+                        : "No scope restrictions"}
+                      {key.expires_at ? ` · Expires ${key.expires_at}` : ""}
+                      {key.last_used_at
+                        ? ` · Last used ${key.last_used_at}`
+                        : " · Never used"}
+                      {key.revoked_at ? " · Revoked" : ""}
+                    </ItemDescription>
+                  </ItemContent>
+                  {!hideDelete && !key.revoked_at && (
+                    <ItemActions>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`Revoke ${key.name}`}
+                        disabled={revoke.isPending}
+                        onClick={() => void revokeOne(key.id)}
+                      >
+                        <Trash2 className="size-4" />
+                      </Button>
+                    </ItemActions>
+                  )}
+                </Item>
               ))}
-            </ItemGroup>
+            </div>
           )}
         </CardContent>
       </Card>
-      {(pagination.pageIndex > 0 || page.hasNextPage) && (
-        <div className="flex justify-end gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={!table.getCanPreviousPage()}
-            onClick={() => {
-              table.previousPage()
-            }}
-          >
-            {apiKeyLocalization.previousPage}
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={!page.hasNextPage}
-            onClick={() => {
-              table.nextPage()
-            }}
-          >
-            {apiKeyLocalization.nextPage}
-          </Button>
-        </div>
-      )}
 
-      {!hideCreate && (
-        <CreateApiKeyDialog
-          open={createOpen}
-          onOpenChange={setCreateOpen}
-          organizationId={organizationId}
-        />
-      )}
+      <Dialog open={createOpen} onOpenChange={closeCreate}>
+        <DialogContent>
+          {secret ? (
+            <div className="flex flex-col gap-4">
+              <DialogHeader>
+                <DialogTitle>API key created</DialogTitle>
+                <DialogDescription>
+                  Copy this secret now. It will not be shown again.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="flex gap-2">
+                <Input readOnly value={secret} aria-label="API key secret" />
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => void copySecret()}
+                >
+                  {copied ? "Copied" : "Copy"}
+                </Button>
+              </div>
+              <DialogFooter>
+                <Button type="button" onClick={() => closeCreate(false)}>
+                  Done
+                </Button>
+              </DialogFooter>
+            </div>
+          ) : (
+            <form onSubmit={submit} className="flex flex-col gap-4">
+              <DialogHeader>
+                <DialogTitle>Create API key</DialogTitle>
+                <DialogDescription>
+                  Name the key and optionally limit its permissions.
+                </DialogDescription>
+              </DialogHeader>
+              <Field>
+                <FieldLabel htmlFor="api-key-name">Name</FieldLabel>
+                <Input
+                  id="api-key-name"
+                  value={name}
+                  disabled={create.isPending}
+                  onChange={(event) => setName(event.target.value)}
+                  required
+                />
+              </Field>
+              <Field>
+                <FieldLabel htmlFor="api-key-scope">
+                  Permissions (comma separated)
+                </FieldLabel>
+                <Input
+                  id="api-key-scope"
+                  value={scope}
+                  disabled={create.isPending}
+                  onChange={(event) => setScope(event.target.value)}
+                  placeholder="server list, server power"
+                />
+              </Field>
+              <DialogFooter>
+                <DialogClose asChild>
+                  <Button type="button" variant="outline">
+                    Cancel
+                  </Button>
+                </DialogClose>
+                <Button type="submit" disabled={create.isPending}>
+                  Create API key
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

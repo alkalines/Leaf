@@ -1,8 +1,5 @@
-"use client"
-
-import type { ComponentProps } from "react"
-
 import { cn } from "cn"
+import type { ComponentProps } from "react"
 import { Organizations } from "./organizations"
 import { UserInvitations } from "./user-invitations"
 
@@ -10,12 +7,7 @@ export type OrganizationsSettingsProps = {
   className?: string
 }
 
-/**
- * Renders the organizations settings panel.
- *
- * Displays all organizations the user belongs to with an empty state and
- * create button, followed by a card for invitations to the user.
- */
+/// Settings panel listing the caller's organizations and pending invitations.
 export function OrganizationsSettings({
   className,
   ...props

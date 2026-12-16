@@ -19,7 +19,6 @@ impl MigrationTrait for Migration {
         create_api_keys(manager).await?;
         create_settings(manager).await?;
         create_auth_tables(manager).await?;
-        create_sso_challenges(manager).await?;
 
         Ok(())
     }

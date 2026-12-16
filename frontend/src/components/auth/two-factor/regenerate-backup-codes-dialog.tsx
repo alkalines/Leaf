@@ -1,6 +1,3 @@
-import type { TwoFactorAuthClient } from "@better-auth-ui/core/plugins/two-factor"
-import { useAuth, useAuthPlugin } from "@better-auth-ui/react"
-import { useGenerateBackupCodes } from "@better-auth-ui/react/plugins/two-factor"
 import { KeyRound } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
@@ -13,13 +10,15 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogMedia,
-  AlertDialogTitle
+  AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Field, FieldError, FieldLabel } from "@/components/ui/field"
+import { Button } from "@/components/ui/button"
+import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { twoFactorPlugin } from "@better-auth-ui/core/plugins/two-factor"
-import { useTwoFactorPasswordRequirement } from "@/lib/auth/use-two-factor-password"
-import { useAuthForm } from "../auth-form"
+import {
+  errorMessage,
+  useRegenerateRecoveryCodes,
+} from "@/features/sessions/hooks"
 import { BackupCodes } from "./backup-codes"
 
 export type RegenerateBackupCodesDialogProps = {
@@ -27,135 +26,93 @@ export type RegenerateBackupCodesDialogProps = {
   onOpenChange: (open: boolean) => void
 }
 
-/**
- * Replace the existing backup codes with a fresh set.
- *
- * The new codes are shown once, in component state only — closing the dialog
- * is the point of no return, which is why the copy button sits right there.
- *
- * @param open - Whether the dialog is open.
- * @param onOpenChange - Called when the dialog requests an open state change.
- */
+/// Replace the recovery codes with a fresh set, shown once.
 export function RegenerateBackupCodesDialog({
   open,
-  onOpenChange
+  onOpenChange,
 }: RegenerateBackupCodesDialogProps) {
-  const { authClient, localization } = useAuth<TwoFactorAuthClient>()
-  const { localization: twoFactorLocalization } = useAuthPlugin(twoFactorPlugin)
-  const { isPending: isResolvingPasswordRequirement, requiresPassword } =
-    useTwoFactorPasswordRequirement()
-
+  const regenerate = useRegenerateRecoveryCodes()
+  const [code, setCode] = useState("")
   const [codes, setCodes] = useState<string[]>([])
 
-  const {
-    mutateAsync: generateBackupCodes,
-    isPending: isGenerating,
-    reset: resetGeneration
-  } = useGenerateBackupCodes(authClient, {
-    onSuccess: (data) => {
-      setCodes(data.backupCodes)
-      toast.success(twoFactorLocalization.backupCodesRegenerated)
-    }
-  })
-
-  const isPending = isGenerating || isResolvingPasswordRequirement
-
-  const form = useAuthForm({
-    defaultValues: { password: "" },
-    onSubmit: async ({ value }) => {
-      if (codes.length > 0) {
-        handleOpenChange(false)
-        return
-      }
-      await generateBackupCodes(
-        requiresPassword ? { password: value.password } : {}
-      )
-    }
-  })
-
-  const handleOpenChange = (nextOpen: boolean) => {
-    onOpenChange(nextOpen)
-
-    if (!nextOpen) {
+  function handleOpenChange(next: boolean) {
+    if (!next) {
+      setCode("")
       setCodes([])
-      form.reset()
-      // Clears the resolved backup codes from the mutation cache.
-      resetGeneration()
+    }
+    onOpenChange(next)
+  }
+
+  async function submit(event: { preventDefault: () => void }) {
+    event.preventDefault()
+    try {
+      const data = await regenerate.mutateAsync(code.trim())
+      setCodes(data.recovery_codes)
+      setCode("")
+      toast.success("Recovery codes regenerated.")
+    } catch (error) {
+      toast.error(errorMessage(error))
     }
   }
 
   return (
     <AlertDialog open={open} onOpenChange={handleOpenChange}>
       <AlertDialogContent>
-        <form.AppForm>
-          <form.AuthFormRoot className="flex flex-col gap-6">
+        {codes.length > 0 ? (
+          <div className="flex flex-col gap-4">
             <AlertDialogHeader>
               <AlertDialogMedia>
                 <KeyRound />
               </AlertDialogMedia>
-
-              <AlertDialogTitle>
-                {twoFactorLocalization.backupCodes}
-              </AlertDialogTitle>
-
+              <AlertDialogTitle>New recovery codes</AlertDialogTitle>
               <AlertDialogDescription>
-                {codes.length > 0 || !requiresPassword
-                  ? twoFactorLocalization.backupCodesDescription
-                  : twoFactorLocalization.passwordConfirmation}
+                Store these codes now. They will not be shown again.
               </AlertDialogDescription>
             </AlertDialogHeader>
-
-            {codes.length > 0 ? (
-              <BackupCodes codes={codes} />
-            ) : (
-              requiresPassword && (
-                <form.AppField name="password">
-                  {(field) => (
-                    <Field>
-                      <FieldLabel htmlFor="regenerate-backup-codes-password">
-                        {localization.auth.password}
-                      </FieldLabel>
-
-                      <Input
-                        id="regenerate-backup-codes-password"
-                        name={field.name}
-                        type="password"
-                        autoComplete="current-password"
-                        required
-                        placeholder={localization.auth.passwordPlaceholder}
-                        disabled={isPending}
-                        value={field.state.value}
-                        onBlur={field.handleBlur}
-                        onChange={(event) => {
-                          field.handleChange(event.target.value)
-                        }}
-                      />
-
-                      <FieldError />
-                    </Field>
-                  )}
-                </form.AppField>
-              )
-            )}
-
+            <BackupCodes codes={codes} />
             <AlertDialogFooter>
-              {codes.length === 0 && (
-                <AlertDialogCancel disabled={isPending}>
-                  {localization.settings.cancel}
-                </AlertDialogCancel>
-              )}
-
-              <form.AuthFormSubmitButton
-                isPending={isPending}
-                disabled={isPending}
-              >
-                {codes.length > 0
-                  ? twoFactorLocalization.done
-                  : twoFactorLocalization.regenerateBackupCodes}
-              </form.AuthFormSubmitButton>
+              <Button type="button" onClick={() => handleOpenChange(false)}>
+                Done
+              </Button>
             </AlertDialogFooter>
-          </form.AuthFormRoot>
-        </form.AppForm>
+          </div>
+        ) : (
+          <form onSubmit={submit} className="flex flex-col gap-4">
+            <AlertDialogHeader>
+              <AlertDialogMedia>
+                <KeyRound />
+              </AlertDialogMedia>
+              <AlertDialogTitle>Regenerate recovery codes</AlertDialogTitle>
+              <AlertDialogDescription>
+                Confirm with a code from your authenticator app.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <Field>
+              <FieldLabel htmlFor="regenerate-two-factor-code">
+                Authentication code
+              </FieldLabel>
+              <Input
+                id="regenerate-two-factor-code"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                value={code}
+                disabled={regenerate.isPending}
+                onChange={(event) => setCode(event.target.value)}
+                required
+              />
+            </Field>
+            <AlertDialogFooter>
+              <AlertDialogCancel asChild>
+                <Button type="button" variant="outline">
+                  Cancel
+                </Button>
+              </AlertDialogCancel>
+              <Button type="submit" disabled={regenerate.isPending}>
+                Regenerate
+              </Button>
+            </AlertDialogFooter>
+          </form>
+        )}
       </AlertDialogContent>
     </AlertDialog>
   )

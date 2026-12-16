@@ -1,23 +1,8 @@
-"use client"
-
-import { createQrCodeSvgData } from "@better-auth-ui/core"
-import type {
-  TwoFactorAuthClient,
-  TwoFactorMethod
-} from "@better-auth-ui/core/plugins/two-factor"
-import {
-  useAuth,
-  useAuthPlugin,
-  useCopyToClipboard
-} from "@better-auth-ui/react"
-import {
-  useEnableTwoFactor,
-  useVerifyTotp
-} from "@better-auth-ui/react/plugins/two-factor"
-import { Check, Copy, Mail, ShieldCheck, Smartphone } from "lucide-react"
-import { useMemo, useState } from "react"
+import { Check, Copy } from "lucide-react"
+import { useState } from "react"
 import { toast } from "sonner"
-import { buttonVariants } from "@/components/ui/button"
+
+import { Button } from "@/components/ui/button"
 import {
   Dialog,
   DialogClose,
@@ -25,373 +10,174 @@ import {
   DialogDescription,
   DialogFooter,
   DialogHeader,
-  DialogTitle
+  DialogTitle,
 } from "@/components/ui/dialog"
-import { Field, FieldError, FieldLabel } from "@/components/ui/field"
+import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupInput
-} from "@/components/ui/input-group"
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { twoFactorPlugin } from "@better-auth-ui/core/plugins/two-factor"
-import { useTwoFactorPasswordRequirement } from "@/lib/auth/use-two-factor-password"
-import { submitAuthForm, useAuthForm } from "../auth-form"
-import { OtpField } from "../otp-field"
+  errorMessage,
+  useBeginTwoFactor,
+  useConfirmTwoFactor,
+} from "@/features/sessions/hooks"
 import { BackupCodes } from "./backup-codes"
 
-type EnrollmentStep = "password" | "verify" | "backupCodes"
+type Step = "start" | "verify" | "backupCodes"
 
 export type EnableTwoFactorDialogProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
 }
 
-/**
- * Two-factor enrollment with authenticator-app and delivered-code methods.
- *
- * TOTP continues through QR verification and backup-code capture. OTP becomes
- * active as soon as Better Auth accepts the enrollment request.
- *
- * @param open - Whether the dialog is open.
- * @param onOpenChange - Called when the dialog requests an open state change.
- */
+/// Two-factor enrollment: start activation, confirm a code, show backup codes.
 export function EnableTwoFactorDialog({
   open,
-  onOpenChange
+  onOpenChange,
 }: EnableTwoFactorDialogProps) {
-  const { authClient, localization } = useAuth<TwoFactorAuthClient>()
-  const {
-    codeLength,
-    enrollmentMethods,
-    localization: twoFactorLocalization
-  } = useAuthPlugin(twoFactorPlugin)
-  const { isPending: isResolvingPasswordRequirement, requiresPassword } =
-    useTwoFactorPasswordRequirement()
+  const begin = useBeginTwoFactor()
+  const confirm = useConfirmTwoFactor()
+  const [step, setStep] = useState<Step>("start")
+  const [activation, setActivation] = useState<{
+    secret: string
+    otpauth_uri: string
+  } | null>(null)
+  const [code, setCode] = useState("")
+  const [codes, setCodes] = useState<string[]>([])
+  const [copied, setCopied] = useState(false)
 
-  const twoFactorClient = authClient
+  function reset() {
+    setStep("start")
+    setActivation(null)
+    setCode("")
+    setCodes([])
+    setCopied(false)
+  }
 
-  const [step, setStep] = useState<EnrollmentStep>("password")
-  const [method, setMethod] = useState<TwoFactorMethod>(
-    enrollmentMethods[0] ?? "totp"
-  )
-  const [totpUri, setTotpUri] = useState("")
-  const [backupCodes, setBackupCodes] = useState<string[]>([])
-  const {
-    copied: setupKeyCopied,
-    copy: copySetupKeyValue,
-    reset: resetSetupKeyCopy
-  } = useCopyToClipboard({
-    onError: () => {
-      toast.error(twoFactorLocalization.setupKeyCopyFailed)
-    }
-  })
+  function handleOpenChange(next: boolean) {
+    if (!next) reset()
+    onOpenChange(next)
+  }
 
-  const qrCode = useMemo(
-    () => (totpUri ? createQrCodeSvgData(totpUri) : null),
-    [totpUri]
-  )
-
-  // Manual entry fallback for authenticator apps that can't scan. The URI is
-  // an `otpauth://` URL, so the secret is just a query parameter.
-  const setupKey = useMemo(() => {
-    if (!totpUri) return null
-
+  async function start() {
     try {
-      return new URL(totpUri).searchParams.get("secret")
-    } catch {
-      return null
-    }
-  }, [totpUri])
-
-  const copySetupKey = async () => {
-    if (!setupKey) return
-
-    await copySetupKeyValue(setupKey)
-  }
-
-  const {
-    mutateAsync: enableTwoFactor,
-    isPending: isEnabling,
-    reset: resetEnrollment
-  } = useEnableTwoFactor(twoFactorClient, {
-    onSuccess: (data) => {
-      if (data.method === "otp") {
-        toast.success(twoFactorLocalization.twoFactorEnabled)
-        handleOpenChange(false)
-        return
-      }
-
-      setTotpUri(data.totpURI)
-      setBackupCodes(data.backupCodes)
+      const data = await begin.mutateAsync()
+      setActivation(data)
       setStep("verify")
-    }
-  })
-
-  const { mutateAsync: verifyTotp, isPending: isVerifying } = useVerifyTotp(
-    twoFactorClient,
-    {
-      onError: () => {
-        form.setFieldValue("code", "")
-      },
-      onSuccess: () => {
-        toast.success(twoFactorLocalization.twoFactorEnabled)
-        if (backupCodes.length > 0) setStep("backupCodes")
-        else handleOpenChange(false)
-      }
-    }
-  )
-
-  const isPending = isEnabling || isVerifying || isResolvingPasswordRequirement
-
-  const form = useAuthForm({
-    defaultValues: { code: "", password: "" },
-    onSubmit: async ({ value }) => {
-      if (step === "backupCodes") {
-        handleOpenChange(false)
-        return
-      }
-      if (step === "verify") {
-        await verifyCode(value.code)
-        return
-      }
-      await enableTwoFactor(
-        requiresPassword ? { method, password: value.password } : { method }
-      )
-    }
-  })
-
-  const verifyCode = async (completedCode: string) => {
-    if (isPending || step !== "verify" || completedCode.length !== codeLength) {
-      return
-    }
-
-    await verifyTotp({ code: completedCode })
-  }
-
-  const handleOpenChange = (nextOpen: boolean) => {
-    onOpenChange(nextOpen)
-
-    if (!nextOpen) {
-      setStep("password")
-      setMethod(enrollmentMethods[0] ?? "totp")
-      setTotpUri("")
-      setBackupCodes([])
-      form.reset()
-      resetSetupKeyCopy()
-      // Clears the resolved TOTP URI and backup codes from the mutation cache.
-      resetEnrollment()
+    } catch (error) {
+      toast.error(errorMessage(error))
     }
   }
 
-  const submitLabel =
-    step === "backupCodes"
-      ? twoFactorLocalization.done
-      : step === "verify"
-        ? twoFactorLocalization.verify
-        : twoFactorLocalization.enableTwoFactor
+  async function verify(event: { preventDefault: () => void }) {
+    event.preventDefault()
+    try {
+      const data = await confirm.mutateAsync(code.trim())
+      setCodes(data.recovery_codes)
+      setStep("backupCodes")
+      toast.success("Two-factor authentication enabled.")
+    } catch (error) {
+      toast.error(errorMessage(error))
+    }
+  }
+
+  async function copySecret() {
+    if (!activation) return
+    await navigator.clipboard.writeText(activation.secret)
+    setCopied(true)
+  }
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent>
-        <form.AppForm>
-          <form.AuthFormRoot className="flex flex-col gap-6">
-            <DialogHeader>
-              <DialogTitle className="flex items-center gap-2">
-                <ShieldCheck />
-                {twoFactorLocalization.twoFactor}
-              </DialogTitle>
+        <DialogHeader>
+          <DialogTitle>Enable two-factor authentication</DialogTitle>
+          <DialogDescription>
+            {step === "start"
+              ? "Start enrollment to receive an authenticator secret."
+              : step === "verify"
+                ? "Add the secret to your authenticator app, then confirm a code."
+                : "Store these recovery codes somewhere safe. They are shown once."}
+          </DialogDescription>
+        </DialogHeader>
 
-              <DialogDescription>
-                {step === "password" && requiresPassword
-                  ? twoFactorLocalization.passwordConfirmation
-                  : step === "verify"
-                    ? twoFactorLocalization.scanQrCode
-                    : twoFactorLocalization.twoFactorDescription}
-              </DialogDescription>
-            </DialogHeader>
+        {step === "start" && (
+          <div className="flex justify-end gap-2">
+            <DialogClose asChild>
+              <Button type="button" variant="outline">
+                Cancel
+              </Button>
+            </DialogClose>
+            <Button
+              type="button"
+              disabled={begin.isPending}
+              onClick={() => void start()}
+            >
+              Start activation
+            </Button>
+          </div>
+        )}
 
-            {step === "password" && (
-              <div className="flex flex-col gap-4">
-                {enrollmentMethods.length > 1 && (
-                  <Tabs
-                    value={method}
-                    onValueChange={(value) => {
-                      const nextMethod = enrollmentMethods.find(
-                        (enrollmentMethod) => enrollmentMethod === value
-                      )
-                      if (nextMethod) setMethod(nextMethod)
-                    }}
-                  >
-                    <TabsList
-                      aria-label={twoFactorLocalization.chooseEnrollmentMethod}
-                      className="w-full"
-                    >
-                      {enrollmentMethods.includes("totp") && (
-                        <TabsTrigger value="totp">
-                          <Smartphone
-                            aria-hidden="true"
-                            className="text-muted-foreground"
-                          />
-                          {twoFactorLocalization.authenticatorApp}
-                        </TabsTrigger>
-                      )}
-                      {enrollmentMethods.includes("otp") && (
-                        <TabsTrigger value="otp">
-                          <Mail
-                            aria-hidden="true"
-                            className="text-muted-foreground"
-                          />
-                          {twoFactorLocalization.deliveredCode}
-                        </TabsTrigger>
-                      )}
-                    </TabsList>
-                  </Tabs>
-                )}
-
-                <p className="text-muted-foreground text-sm">
-                  {method === "totp"
-                    ? twoFactorLocalization.authenticatorAppDescription
-                    : twoFactorLocalization.deliveredCodeDescription}
-                </p>
-
-                {requiresPassword && (
-                  <form.AppField name="password">
-                    {(field) => (
-                      <Field>
-                        <FieldLabel htmlFor="two-factor-password">
-                          {localization.auth.password}
-                        </FieldLabel>
-
-                        <Input
-                          id="two-factor-password"
-                          name={field.name}
-                          type="password"
-                          autoComplete="current-password"
-                          required
-                          placeholder={localization.auth.passwordPlaceholder}
-                          disabled={isPending}
-                          value={field.state.value}
-                          onBlur={field.handleBlur}
-                          onChange={(event) => {
-                            field.handleChange(event.target.value)
-                          }}
-                        />
-
-                        <FieldError />
-                      </Field>
-                    )}
-                  </form.AppField>
-                )}
-              </div>
-            )}
-
-            {step === "verify" && (
-              <div className="flex flex-col items-center gap-4">
-                {qrCode && (
-                  <svg
-                    aria-hidden="true"
-                    className="size-44 rounded-md border"
-                    viewBox={`0 0 ${qrCode.size} ${qrCode.size}`}
-                  >
-                    {/* oxlint-disable shadcn/no-raw-colors -- QR codes need black modules on a white field to scan in any theme. */}
-                    <path
-                      fill="white"
-                      d={`M0 0h${qrCode.size}v${qrCode.size}H0z`}
-                    />
-                    <path
-                      fill="black"
-                      d={qrCode.path}
-                      shapeRendering="crispEdges"
-                    />
-                    {/* oxlint-enable shadcn/no-raw-colors */}
-                  </svg>
-                )}
-
-                {setupKey && (
-                  <Field className="w-full gap-1">
-                    <FieldLabel
-                      className="text-muted-foreground text-xs"
-                      htmlFor="two-factor-setup-key"
-                    >
-                      {twoFactorLocalization.setupKey}
-                    </FieldLabel>
-
-                    <InputGroup>
-                      <InputGroupInput
-                        className="font-mono text-xs"
-                        id="two-factor-setup-key"
-                        readOnly
-                        value={setupKey}
-                      />
-
-                      <InputGroupAddon align="inline-end">
-                        <InputGroupButton
-                          aria-label={
-                            setupKeyCopied
-                              ? twoFactorLocalization.setupKeyCopied
-                              : localization.settings.copyToClipboard
-                          }
-                          onClick={() => void copySetupKey()}
-                          size="icon-xs"
-                        >
-                          {setupKeyCopied ? <Check /> : <Copy />}
-                        </InputGroupButton>
-                      </InputGroupAddon>
-                    </InputGroup>
-                  </Field>
-                )}
-
-                <form.AppField name="code">
-                  {(field) => (
-                    <OtpField
-                      className="w-full"
-                      disabled={isPending}
-                      label={twoFactorLocalization.authenticatorCode}
-                      length={codeLength}
-                      name={field.name}
-                      value={field.state.value}
-                      onChange={field.handleChange}
-                      onComplete={() => void submitAuthForm(form)}
-                    />
-                  )}
-                </form.AppField>
-              </div>
-            )}
-
-            {step === "backupCodes" && <BackupCodes codes={backupCodes} />}
-
-            <form.AuthFormServerError />
-
-            <DialogFooter>
-              {step !== "backupCodes" && (
-                <DialogClose
-                  className={buttonVariants({ variant: "outline" })}
-                  disabled={isPending}
+        {step === "verify" && activation && (
+          <form onSubmit={verify} className="flex flex-col gap-4">
+            <Field>
+              <FieldLabel htmlFor="two-factor-secret">Setup key</FieldLabel>
+              <div className="flex gap-2">
+                <Input
+                  id="two-factor-secret"
+                  value={activation.secret}
+                  readOnly
+                />
+                <Button
                   type="button"
+                  variant="outline"
+                  size="icon"
+                  aria-label="Copy setup key"
+                  onClick={() => void copySecret()}
                 >
-                  {localization.settings.cancel}
-                </DialogClose>
-              )}
-
-              <form.Subscribe selector={(state) => state.values.code}>
-                {(code) => (
-                  <form.AuthFormSubmitButton
-                    isPending={isPending}
-                    disabled={
-                      isPending ||
-                      (step === "verify" && code.length !== codeLength)
-                    }
-                  >
-                    {submitLabel}
-                  </form.AuthFormSubmitButton>
-                )}
-              </form.Subscribe>
+                  {copied ? (
+                    <Check className="size-4" />
+                  ) : (
+                    <Copy className="size-4" />
+                  )}
+                </Button>
+              </div>
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="two-factor-code">
+                Code from the app
+              </FieldLabel>
+              <Input
+                id="two-factor-code"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                value={code}
+                disabled={confirm.isPending}
+                onChange={(event) => setCode(event.target.value)}
+                required
+              />
+            </Field>
+            <DialogFooter>
+              <DialogClose asChild>
+                <Button type="button" variant="outline">
+                  Cancel
+                </Button>
+              </DialogClose>
+              <Button type="submit" disabled={confirm.isPending}>
+                Confirm activation
+              </Button>
             </DialogFooter>
-          </form.AuthFormRoot>
-        </form.AppForm>
+          </form>
+        )}
+
+        {step === "backupCodes" && (
+          <div className="flex flex-col gap-4">
+            <BackupCodes codes={codes} />
+            <DialogFooter>
+              <Button type="button" onClick={() => handleOpenChange(false)}>
+                Done
+              </Button>
+            </DialogFooter>
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   )

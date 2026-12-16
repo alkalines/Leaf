@@ -1,319 +1,175 @@
-"use client"
-
-import {
-  getAuthLinkURL,
-  isPasswordCompromisedError,
-  validateMatchingValue,
-  validateStringLength
-} from "@better-auth-ui/core"
-import { useAuth, useResetPassword } from "@better-auth-ui/react"
+import { Link, useNavigate } from "@tanstack/react-router"
 import { Eye, EyeOff } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { toast } from "sonner"
-
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import {
   Field,
   FieldDescription,
-  FieldError,
   FieldGroup,
-  FieldLabel
+  FieldLabel,
 } from "@/components/ui/field"
 import {
   InputGroup,
   InputGroupAddon,
   InputGroupButton,
-  InputGroupInput
+  InputGroupInput,
 } from "@/components/ui/input-group"
-import { cn } from "cn"
-import { isAuthFormFieldInvalid, useAuthForm } from "./auth-form"
+import { errorMessage, useResetPassword } from "@/features/sessions/hooks"
 import { PasswordStrengthMeter } from "./password-strength-meter"
 
 export type ResetPasswordProps = {
   className?: string
+  token?: string
+  redirectTo?: string
 }
 
-/**
- * Render a password reset form that validates the reset token from the URL, accepts a new password (and optional confirmation), and submits it to the auth client.
- *
- * The component checks for a `token` query parameter on mount and, if missing, shows an error toast and navigates to the sign-in page. It exposes per-field validation messages, toggles for password visibility, and disables inputs while the reset request is pending.
- *
- * @returns The password reset form UI ready to be mounted in the app layout.
- */
-export function ResetPassword({ className }: ResetPasswordProps) {
-  const {
-    authClient,
-    basePaths,
-    emailAndPassword,
-    localization,
-    navigate,
-    redirectTo,
-    viewPaths,
-    Link
-  } = useAuth()
-  const signInURL = getAuthLinkURL(
-    `${basePaths.auth}/${viewPaths.auth.signIn}`,
-    redirectTo
-  )
-
-  const { mutateAsync: resetPassword, isPending } = useResetPassword(
-    authClient,
-    {
-      onError: (error) => {
-        // The haveIBeenPwned plugin rejects on the password itself, so it
-        // belongs against the field rather than in a toast.
-        if (isPasswordCompromisedError(error)) {
-          setIsCompromised(true)
-        }
-      },
-      onSuccess: () => {
-        toast.success(localization.auth.passwordResetSuccess)
-        navigate({ to: signInURL })
-      }
-    }
-  )
-
+/// Render the new-password form for a reset token from the emailed link.
+export function ResetPassword({
+  className,
+  token,
+  redirectTo,
+}: ResetPasswordProps) {
+  const navigate = useNavigate()
+  const resetPassword = useResetPassword()
+  const [password, setPassword] = useState("")
+  const [confirmPassword, setConfirmPassword] = useState("")
   const [isPasswordVisible, setIsPasswordVisible] = useState(false)
   const [isConfirmPasswordVisible, setIsConfirmPasswordVisible] =
     useState(false)
-  const [isCompromised, setIsCompromised] = useState(false)
 
-  useEffect(() => {
-    const searchParams = new URLSearchParams(window.location.search)
-    const token = searchParams.get("token")
+  const submit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
 
     if (!token) {
-      toast.error(localization.auth.invalidResetPasswordToken)
-      navigate({ to: signInURL })
+      toast.error("Invalid reset password token")
+      return
     }
-  }, [localization.auth.invalidResetPasswordToken, navigate, signInURL])
 
-  const form = useAuthForm({
-    defaultValues: { confirmPassword: "", password: "" },
-    onSubmit: async ({ value }) => {
-      const searchParams = new URLSearchParams(window.location.search)
-      const token = searchParams.get("token")
-
-      if (!token) {
-        toast.error(localization.auth.invalidResetPasswordToken)
-        navigate({ to: signInURL })
-        return
-      }
-
-      try {
-        await resetPassword({ token, newPassword: value.password })
-      } catch {
-        // The mutation reports the error through its configured handler.
-      }
+    if (password !== confirmPassword) {
+      toast.error("Passwords do not match")
+      return
     }
-  })
+
+    resetPassword.mutate(
+      { token, newPassword: password },
+      {
+        onSuccess: () => {
+          toast.success("Password reset successfully")
+          void navigate({
+            to: "/auth/sign-in",
+            search: redirectTo ? { redirectTo } : {},
+          })
+        },
+      },
+    )
+  }
+
+  if (!token) {
+    return (
+      <Card className={className}>
+        <CardHeader>
+          <h1 className="text-xl font-semibold">Reset Password</h1>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-4">
+          <p role="alert" className="text-sm text-destructive">
+            Invalid reset password token
+          </p>
+          <Button asChild variant="outline">
+            <Link to="/auth/sign-in">Back to sign in</Link>
+          </Button>
+        </CardContent>
+      </Card>
+    )
+  }
 
   return (
-    <Card className={cn("w-full max-w-sm", className)}>
+    <Card className={className}>
       <CardHeader>
-        <CardTitle className="text-xl font-semibold">
-          {localization.auth.resetPassword}
-        </CardTitle>
+        <h1 className="text-xl font-semibold">Reset Password</h1>
       </CardHeader>
 
       <CardContent>
-        <form.AppForm>
-          <form.AuthFormRoot>
-            <FieldGroup>
-              <form.AppField
-                name="password"
-                validators={{
-                  onChange: ({ value }) =>
-                    validateStringLength(value, {
-                      maxLength: emailAndPassword.maxPasswordLength,
-                      maxLengthMessage: localization.auth.tooLong.replace(
-                        "{{max}}",
-                        String(emailAndPassword.maxPasswordLength)
-                      ),
-                      minLength: emailAndPassword.minPasswordLength,
-                      minLengthMessage: localization.auth.tooShort.replace(
-                        "{{min}}",
-                        String(emailAndPassword.minPasswordLength)
-                      ),
-                      requiredMessage: localization.auth.fieldRequired
-                    })
-                }}
-              >
-                {(field) => {
-                  const isInvalid =
-                    isAuthFormFieldInvalid(field.state.meta) || isCompromised
+        <form onSubmit={submit} noValidate>
+          <FieldGroup>
+            <Field>
+              <FieldLabel htmlFor="password">New password</FieldLabel>
+              <InputGroup>
+                <InputGroupInput
+                  id="password"
+                  name="password"
+                  type={isPasswordVisible ? "text" : "password"}
+                  autoComplete="new-password"
+                  required
+                  disabled={resetPassword.isPending}
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                />
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    size="icon-xs"
+                    aria-label={
+                      isPasswordVisible ? "Hide password" : "Show password"
+                    }
+                    onClick={() => setIsPasswordVisible((visible) => !visible)}
+                  >
+                    {isPasswordVisible ? <EyeOff /> : <Eye />}
+                  </InputGroupButton>
+                </InputGroupAddon>
+              </InputGroup>
+              <PasswordStrengthMeter password={password} />
+            </Field>
 
-                  return (
-                    <Field data-invalid={isInvalid}>
-                      <FieldLabel htmlFor="password">
-                        {localization.auth.password}
-                      </FieldLabel>
-
-                      <InputGroup>
-                        <InputGroupInput
-                          id="password"
-                          type={isPasswordVisible ? "text" : "password"}
-                          autoComplete="new-password"
-                          placeholder={localization.auth.newPasswordPlaceholder}
-                          required
-                          minLength={emailAndPassword.minPasswordLength}
-                          maxLength={emailAndPassword.maxPasswordLength}
-                          disabled={isPending}
-                          name={field.name}
-                          onBlur={field.handleBlur}
-                          onChange={(e) => {
-                            field.handleChange(e.target.value)
-                            setIsCompromised(false)
-                          }}
-                          aria-invalid={isInvalid}
-                          value={field.state.value}
-                        />
-
-                        <InputGroupAddon align="inline-end">
-                          <InputGroupButton
-                            size="icon-xs"
-                            aria-label={
-                              isPasswordVisible
-                                ? localization.auth.hidePassword
-                                : localization.auth.showPassword
-                            }
-                            title={
-                              isPasswordVisible
-                                ? localization.auth.hidePassword
-                                : localization.auth.showPassword
-                            }
-                            onClick={() => {
-                              setIsPasswordVisible((visible) => !visible)
-                            }}
-                          >
-                            {isPasswordVisible ? <EyeOff /> : <Eye />}
-                          </InputGroupButton>
-                        </InputGroupAddon>
-                      </InputGroup>
-
-                      {isCompromised ? (
-                        <FieldError>
-                          {localization.auth.passwordCompromised}
-                        </FieldError>
-                      ) : (
-                        <field.AuthFormFieldError />
-                      )}
-
-                      <PasswordStrengthMeter password={field.state.value} />
-                    </Field>
-                  )
-                }}
-              </form.AppField>
-
-              {emailAndPassword.confirmPassword && (
-                <form.AppField
+            <Field>
+              <FieldLabel htmlFor="confirmPassword">
+                Confirm password
+              </FieldLabel>
+              <InputGroup>
+                <InputGroupInput
+                  id="confirmPassword"
                   name="confirmPassword"
-                  validators={{
-                    onChangeListenTo: ["password"],
-                    onChange: ({ fieldApi, value }) =>
-                      validateStringLength(value, {
-                        maxLength: emailAndPassword.maxPasswordLength,
-                        maxLengthMessage: localization.auth.tooLong.replace(
-                          "{{max}}",
-                          String(emailAndPassword.maxPasswordLength)
-                        ),
-                        minLength: emailAndPassword.minPasswordLength,
-                        minLengthMessage: localization.auth.tooShort.replace(
-                          "{{min}}",
-                          String(emailAndPassword.minPasswordLength)
-                        ),
-                        requiredMessage: localization.auth.fieldRequired
-                      }) ??
-                      validateMatchingValue(
-                        value,
-                        fieldApi.form.getFieldValue("password"),
-                        localization.auth.passwordsDoNotMatch
-                      )
-                  }}
-                >
-                  {(field) => {
-                    const isInvalid = isAuthFormFieldInvalid(field.state.meta)
+                  type={isConfirmPasswordVisible ? "text" : "password"}
+                  autoComplete="new-password"
+                  required
+                  disabled={resetPassword.isPending}
+                  value={confirmPassword}
+                  onChange={(event) => setConfirmPassword(event.target.value)}
+                />
+                <InputGroupAddon align="inline-end">
+                  <InputGroupButton
+                    size="icon-xs"
+                    aria-label={
+                      isConfirmPasswordVisible
+                        ? "Hide password"
+                        : "Show password"
+                    }
+                    onClick={() =>
+                      setIsConfirmPasswordVisible((visible) => !visible)
+                    }
+                  >
+                    {isConfirmPasswordVisible ? <EyeOff /> : <Eye />}
+                  </InputGroupButton>
+                </InputGroupAddon>
+              </InputGroup>
+            </Field>
 
-                    return (
-                      <Field data-invalid={isInvalid}>
-                        <FieldLabel htmlFor="confirmPassword">
-                          {localization.auth.confirmPassword}
-                        </FieldLabel>
+            {resetPassword.isError ? (
+              <p role="alert" className="text-sm text-destructive">
+                {errorMessage(resetPassword.error)}
+              </p>
+            ) : null}
 
-                        <InputGroup>
-                          <InputGroupInput
-                            id="confirmPassword"
-                            name={field.name}
-                            type={
-                              isConfirmPasswordVisible ? "text" : "password"
-                            }
-                            autoComplete="new-password"
-                            placeholder={
-                              localization.auth.confirmPasswordPlaceholder
-                            }
-                            required
-                            minLength={emailAndPassword.minPasswordLength}
-                            maxLength={emailAndPassword.maxPasswordLength}
-                            disabled={isPending}
-                            onBlur={field.handleBlur}
-                            onChange={(event) => {
-                              field.handleChange(event.target.value)
-                            }}
-                            aria-invalid={isInvalid}
-                            value={field.state.value}
-                          />
+            <Button type="submit" disabled={resetPassword.isPending}>
+              Reset password
+            </Button>
+          </FieldGroup>
+        </form>
 
-                          <InputGroupAddon align="inline-end">
-                            <InputGroupButton
-                              size="icon-xs"
-                              aria-label={
-                                isConfirmPasswordVisible
-                                  ? localization.auth.hidePassword
-                                  : localization.auth.showPassword
-                              }
-                              title={
-                                isConfirmPasswordVisible
-                                  ? localization.auth.hidePassword
-                                  : localization.auth.showPassword
-                              }
-                              onClick={() => {
-                                setIsConfirmPasswordVisible(
-                                  (visible) => !visible
-                                )
-                              }}
-                            >
-                              {isConfirmPasswordVisible ? <EyeOff /> : <Eye />}
-                            </InputGroupButton>
-                          </InputGroupAddon>
-                        </InputGroup>
-
-                        <field.AuthFormFieldError />
-                      </Field>
-                    )
-                  }}
-                </form.AppField>
-              )}
-
-              <div className="flex flex-col gap-3">
-                <form.AuthFormSubmitButton disabled={isPending}>
-                  {localization.auth.resetPassword}
-                </form.AuthFormSubmitButton>
-              </div>
-            </FieldGroup>
-          </form.AuthFormRoot>
-        </form.AppForm>
-
-        <div className="flex flex-col gap-3 items-center w-full mt-4">
+        <div className="mt-4 flex flex-col items-center gap-3">
           <FieldDescription className="text-center">
-            {localization.auth.rememberYourPassword}{" "}
-            <Link
-              href={getAuthLinkURL(
-                `${basePaths.auth}/${viewPaths.auth.signIn}`,
-                redirectTo
-              )}
-              className="underline underline-offset-4"
-            >
-              {localization.auth.signIn}
+            <Link to="/auth/sign-in" className="underline underline-offset-4">
+              Back to sign in
             </Link>
           </FieldDescription>
         </div>

@@ -2,31 +2,13 @@ export type TwoFactorMethod = "totp" | "otp"
 
 const TWO_FACTOR_METHODS: TwoFactorMethod[] = ["totp", "otp"]
 
-/** Auth plugin id used by Better Auth UI's two-factor integration. */
-export const TWO_FACTOR_PLUGIN_ID = "twoFactor"
-
 /**
  * `sessionStorage` key holding the methods reported by the sign-in response.
  *
  * Only the non-sensitive method names are stored, never a code, token, or the
  * two-factor cookie, which stays HTTP-only.
  */
-export const TWO_FACTOR_METHODS_STORAGE_KEY =
-  "better-auth-ui.two-factor-methods"
-
-type TwoFactorRedirect = {
-  twoFactorRedirect: true
-  twoFactorMethods?: unknown
-}
-
-/** Detect the redirect payload Better Auth returns before a second factor. */
-export function isTwoFactorRedirect(data: unknown): data is TwoFactorRedirect {
-  return (
-    typeof data === "object" &&
-    data !== null &&
-    (data as { twoFactorRedirect?: unknown }).twoFactorRedirect === true
-  )
-}
+export const TWO_FACTOR_METHODS_STORAGE_KEY = "panel.two-factor-methods"
 
 /** Narrow arbitrary method names to the challenge views this UI supports. */
 export function parseTwoFactorMethods(methods?: unknown): TwoFactorMethod[] {
@@ -42,7 +24,7 @@ export function storeTwoFactorMethods(methods?: unknown) {
   try {
     sessionStorage.setItem(
       TWO_FACTOR_METHODS_STORAGE_KEY,
-      JSON.stringify(parseTwoFactorMethods(methods))
+      JSON.stringify(parseTwoFactorMethods(methods)),
     )
   } catch {
     // The challenge falls back to every method when storage is unavailable.

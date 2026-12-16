@@ -1,150 +1,101 @@
-"use client"
-
-import { fileToAvatarDataUrl } from "@better-auth-ui/core"
-import { useAuth, useSession, useUpdateUser } from "@better-auth-ui/react"
+import { cn } from "cn"
 import { Trash2, Upload } from "lucide-react"
 import { type ChangeEvent, useRef, useState } from "react"
 import { toast } from "sonner"
 import { UserAvatar } from "@/components/auth/user/user-avatar"
-import { Button, buttonVariants } from "@/components/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger
-} from "@/components/ui/dropdown-menu"
+import { Button } from "@/components/ui/button"
 import { Field, FieldLabel } from "@/components/ui/field"
-import { Spinner } from "@/components/ui/spinner"
-import { cn } from "cn"
+import { errorMessage, useUpdateMe } from "@/features/sessions/hooks"
 
 export type ChangeAvatarProps = {
   className?: string
 }
 
+const MAX_AVATAR_BYTES = 1024 * 1024
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(new Error("could not read the image"))
+    reader.readAsDataURL(file)
+  })
+}
+
+/// Upload or clear the current account's avatar.
 export function ChangeAvatar({ className }: ChangeAvatarProps) {
-  const { authClient, localization, avatar } = useAuth()
-  const { data: session } = useSession(authClient)
+  const update = useUpdateMe()
+  const inputRef = useRef<HTMLInputElement>(null)
+  const [busy, setBusy] = useState(false)
 
-  const { mutate: updateUser, isPending: updatePending } =
-    useUpdateUser(authClient)
-
-  const fileInputRef = useRef<HTMLInputElement>(null)
-  const [isUploading, setIsUploading] = useState(false)
-  const [isDeleting, setIsDeleting] = useState(false)
-
-  const isPending = updatePending || isUploading || isDeleting
-
-  async function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0]
+  async function handleFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ""
     if (!file) return
 
-    e.target.value = ""
-
-    setIsUploading(true)
-
-    try {
-      const resized = await avatar.resize(file, avatar.size, avatar.extension)
-
-      const image =
-        (await avatar.upload?.(resized)) || (await fileToAvatarDataUrl(resized))
-
-      updateUser(
-        { image },
-        {
-          onSuccess: () => {
-            toast.success(localization.settings.avatarChangedSuccess)
-          }
-        }
-      )
-    } catch (error) {
-      console.error("[Better Auth UI] Image operation failed", error)
-      toast.error(localization.errors.imageUploadFailed)
+    if (file.size > MAX_AVATAR_BYTES) {
+      toast.error("The image must be 1 MB or smaller.")
+      return
     }
 
-    setIsUploading(false)
+    setBusy(true)
+    try {
+      const dataUrl = await readFileAsDataUrl(file)
+      await update.mutateAsync({ avatar: dataUrl })
+      toast.success("Avatar updated.")
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : errorMessage(error))
+    } finally {
+      setBusy(false)
+    }
   }
 
-  function handleDelete() {
-    const currentImage = session?.user.image
-
-    updateUser(
-      { image: null },
-      {
-        onSuccess: () => {
-          void (async () => {
-            if (currentImage) {
-              setIsDeleting(true)
-              try {
-                await avatar.delete?.(currentImage)
-              } catch (error) {
-                console.error("[Better Auth UI] Image operation failed", error)
-                toast.error(localization.errors.imageDeleteFailed)
-                return
-              } finally {
-                setIsDeleting(false)
-              }
-            }
-
-            toast.success(localization.settings.avatarDeletedSuccess)
-          })()
-        }
-      }
-    )
+  async function handleClear() {
+    setBusy(true)
+    try {
+      await update.mutateAsync({ avatar: null })
+      toast.success("Avatar removed.")
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : errorMessage(error))
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
-    <Field className={className}>
-      <FieldLabel>{localization.settings.avatar}</FieldLabel>
-
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/*"
-        className="hidden"
-        onChange={(e) => void handleFileChange(e)}
-      />
-
-      <div className="flex items-center gap-4">
-        <Button
-          type="button"
-          variant="ghost"
-          className="p-0 size-auto rounded-full"
-          disabled={isPending}
-          onClick={() => fileInputRef.current?.click()}
-        >
-          <UserAvatar className="size-12" isPending={isPending} />
-        </Button>
-
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            className={cn(buttonVariants({ variant: "secondary", size: "sm" }))}
-            disabled={!session || isPending}
+    <Field className={cn(className)}>
+      <FieldLabel>Avatar</FieldLabel>
+      <div className="flex items-center gap-3">
+        <UserAvatar className="size-14" />
+        <div className="flex flex-wrap gap-2">
+          <input
+            ref={inputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            className="sr-only"
+            onChange={(event) => void handleFile(event)}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            onClick={() => inputRef.current?.click()}
           >
-            {isPending && <Spinner />}
-
-            {localization.settings.changeAvatar}
-          </DropdownMenuTrigger>
-
-          <DropdownMenuContent className="min-w-fit">
-            <DropdownMenuItem onClick={() => fileInputRef.current?.click()}>
-              <Upload className="text-muted-foreground" />
-
-              {localization.settings.uploadAvatar}
-            </DropdownMenuItem>
-
-            <DropdownMenuItem
-              variant="destructive"
-              disabled={!session?.user.image}
-              onClick={() => {
-                handleDelete()
-              }}
-            >
-              <Trash2 />
-
-              {localization.settings.deleteAvatar}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+            <Upload className="size-4" />
+            Upload avatar
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={busy}
+            onClick={() => void handleClear()}
+          >
+            <Trash2 className="size-4" />
+            Remove
+          </Button>
+        </div>
       </div>
     </Field>
   )

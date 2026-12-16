@@ -1,87 +1,71 @@
-import type { OrganizationAuthClient } from "@better-auth-ui/core/plugins/organization"
-import { useAuth, useAuthPlugin } from "@better-auth-ui/react"
-import { useListOrganizations } from "@better-auth-ui/react/plugins/organization"
+import { useNavigate } from "@tanstack/react-router"
 import { Fragment, useState } from "react"
 
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Item, ItemGroup, ItemSeparator } from "@/components/ui/item"
-import { organizationPlugin } from "@better-auth-ui/core/plugins/organization"
+import { Skeleton } from "@/components/ui/skeleton"
+import { useOrganizations } from "@/features/settings/hooks"
 import { CreateOrganizationDialog } from "./create-organization-dialog"
 import { OrganizationRow } from "./organization-row"
-import { OrganizationViewSkeleton } from "./organization-view-skeleton"
-import { OrganizationsEmpty } from "./organizations-empty"
 
 export type OrganizationsProps = {
   className?: string
 }
 
-/**
- * Lists organizations the user belongs to (via `useListOrganizations`): loading skeleton,
- * empty state with create, or a card of rows with a Manage control per organization.
- * Owns `CreateOrganizationDialog` open state and the create actions.
- */
+/// Lists the caller's organizations with a create dialog and Manage actions.
 export function Organizations({ className }: OrganizationsProps) {
-  const { authClient } = useAuth<OrganizationAuthClient>()
-  const {
-    allowOrganizationCreation,
-    localization: organizationLocalization,
-    organizationLimit
-  } = useAuthPlugin(organizationPlugin)
-
+  const navigate = useNavigate()
+  const organizations = useOrganizations()
   const [createOpen, setCreateOpen] = useState(false)
+  const list = organizations.data ?? []
 
-  const { data: organizations, isPending: organizationsPending } =
-    useListOrganizations(authClient)
-  const canCreate =
-    allowOrganizationCreation &&
-    (organizationLimit === undefined ||
-      (organizations?.length ?? 0) < organizationLimit)
+  async function manage(organization: { id: string; slug: string }) {
+    await navigate({
+      to: "/organization/$slug/$view",
+      params: { slug: organization.slug, view: "settings" },
+    })
+  }
 
   return (
     <>
       <div className={className}>
         <div className="flex flex-col gap-3">
           <div className="flex items-end justify-between gap-3">
-            <h2 className="truncate text-sm font-semibold">
-              {organizationLocalization.organizations}
-            </h2>
-
-            {allowOrganizationCreation && (
-              <Button
-                className="shrink-0"
-                size="sm"
-                disabled={organizationsPending || !canCreate}
-                onClick={() => {
-                  setCreateOpen(true)
-                }}
-              >
-                {organizationLocalization.createOrganization}
-              </Button>
-            )}
+            <h2 className="truncate text-sm font-semibold">Organizations</h2>
+            <Button
+              className="shrink-0"
+              size="sm"
+              onClick={() => setCreateOpen(true)}
+            >
+              Create organization
+            </Button>
           </div>
 
           <Card className="p-0">
             <CardContent className="p-0">
-              {organizationsPending ? (
+              {organizations.isPending ? (
                 <ItemGroup>
                   <Item>
-                    <OrganizationViewSkeleton />
+                    <Skeleton className="h-10 w-full" />
                   </Item>
                 </ItemGroup>
-              ) : !organizations?.length ? (
-                <OrganizationsEmpty
-                  canCreate={canCreate}
-                  onCreatePress={() => {
-                    setCreateOpen(true)
-                  }}
-                />
+              ) : list.length === 0 ? (
+                <div className="flex flex-col items-center gap-2 p-8 text-center text-sm text-muted-foreground">
+                  <p>You do not belong to any organization yet.</p>
+                  <Button size="sm" onClick={() => setCreateOpen(true)}>
+                    Create organization
+                  </Button>
+                </div>
               ) : (
                 <ItemGroup className="gap-0">
-                  {organizations.map((organization, index) => (
+                  {list.map((organization, index) => (
                     <Fragment key={organization.id}>
                       {index > 0 && <ItemSeparator />}
-                      <OrganizationRow organization={organization} />
+                      <OrganizationRow
+                        organization={organization}
+                        onManage={() => void manage(organization)}
+                      />
                     </Fragment>
                   ))}
                 </ItemGroup>
@@ -91,12 +75,11 @@ export function Organizations({ className }: OrganizationsProps) {
         </div>
       </div>
 
-      {canCreate && (
-        <CreateOrganizationDialog
-          open={createOpen}
-          onOpenChange={setCreateOpen}
-        />
-      )}
+      <CreateOrganizationDialog
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        onCreated={(organization) => void manage(organization)}
+      />
     </>
   )
 }

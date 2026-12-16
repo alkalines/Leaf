@@ -11,7 +11,6 @@ import { keys, toApiError } from "@/lib/api"
 export async function readSession(queryClient: QueryClient) {
   return queryClient.query({
     queryKey: keys.me,
-    staleTime: "static",
     queryFn: async () => {
       try {
         const { data } = await getMe({ throwOnError: true })
@@ -29,11 +28,20 @@ export async function readSession(queryClient: QueryClient) {
 }
 
 /// The authenticated layout's guard: no session, no page.
-export async function requireSession(queryClient: QueryClient) {
+///
+/// The requested location travels as `redirectTo`, so the sign-in screen can
+/// send the account back where it was heading once it authenticates.
+export async function requireSession(
+  queryClient: QueryClient,
+  redirectTo?: string,
+) {
   const session = await readSession(queryClient)
 
   if (session === null) {
-    throw redirect({ to: "/login" })
+    throw redirect({
+      to: "/auth/sign-in",
+      search: redirectTo === undefined ? {} : { redirectTo },
+    })
   }
 
   return session

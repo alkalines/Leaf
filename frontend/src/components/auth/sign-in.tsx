@@ -1,390 +1,232 @@
-"use client"
-
-import {
-  getAuthErrorCode,
-  getAuthLinkURL,
-  authMutationKeys,
-  validateEmailAddress,
-  validateStringLength
-} from "@better-auth-ui/core"
-
-import {
-  isPasskeyAutoFillEnabled,
-  withPasskeyAutoFill
-} from "@better-auth-ui/core/plugins/passkey"
-import {
-  AuthPrompts,
-  useAuth,
-  useFetchOptions,
-  useSignInEmail
-} from "@better-auth-ui/react"
-import { useIsMutating } from "@tanstack/react-query"
+import { useQuery } from "@tanstack/react-query"
+import { Link, useNavigate } from "@tanstack/react-router"
 import { Eye, EyeOff } from "lucide-react"
 import { useState } from "react"
-
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { listSignInProviders, startSsoSignIn } from "@/client"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
   Field,
   FieldDescription,
   FieldGroup,
   FieldLabel,
-  FieldSeparator
+  FieldSeparator,
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import {
   InputGroup,
   InputGroupAddon,
   InputGroupButton,
-  InputGroupInput
+  InputGroupInput,
 } from "@/components/ui/input-group"
-import { useSignInContinuation } from "@/lib/auth/use-sign-in-continuation"
-import { cn } from "cn"
-import { isAuthFormFieldInvalid, useAuthForm } from "./auth-form"
-import { LastUsedBadge } from "./last-login-method/last-used-badge"
-import { ProviderButtons, type SocialLayout } from "./provider-buttons"
-import { ReauthenticationNotice } from "./reauthentication"
+import {
+  errorMessage,
+  isChallengeView,
+  useLogin,
+} from "@/features/sessions/hooks"
+import { storeChallengeToken } from "./two-factor/challenge-storage"
 
 export type SignInProps = {
   className?: string
-  socialLayout?: SocialLayout
-  socialPosition?: "top" | "bottom"
+  redirectTo?: string
 }
 
-/**
- * Render the sign-in form UI with email/password, magic link, and social provider options.
- *
- * @param className - Optional additional container class names
- * @param socialLayout - Layout style for social provider buttons
- * @param socialPosition - Position of social provider buttons; `"top"` or `"bottom"`. Defaults to `"bottom"`.
- * @returns The rendered sign-in UI as a JSX element
- */
-export function SignIn({
-  className,
-  socialLayout,
-  socialPosition = "bottom"
-}: SignInProps) {
-  const {
-    authClient,
-    basePaths,
-    emailAndPassword,
-    localization,
-    plugins,
-    socialProviders,
-    redirectTo,
-    viewPaths,
-    navigate,
-    Link
-  } = useAuth()
+/// Render the panel sign-in form for an email or username.
+export function SignIn({ className, redirectTo }: SignInProps) {
+  const navigate = useNavigate()
+  const login = useLogin()
+  const providers = useQuery({
+    queryKey: ["sso", "sign-in-providers"],
+    queryFn: async () => {
+      const { data } = await listSignInProviders({ throwOnError: true })
 
-  const { fetchOptions, resetFetchOptions } = useFetchOptions()
-  const continueSignIn = useSignInContinuation()
-
-  const { mutateAsync: signInEmail, isPending: signInEmailPending } =
-    useSignInEmail(authClient, {
-      meta: { errorPresentation: "inline" },
-      onError: () => {
-        resetFetchOptions()
-      },
-      onSuccess: (data) => {
-        continueSignIn(data)
-      }
-    })
-
-  const signInMutating = useIsMutating({
-    mutationKey: authMutationKeys.signIn.all
+      return data
+    },
+    retry: false,
   })
-  const signUpMutating = useIsMutating({
-    mutationKey: authMutationKeys.signUp.all
-  })
-  const isPending = signInMutating + signUpMutating > 0
-
-  const Captcha = plugins.find((plugin) =>
-    Boolean(plugin.captchaComponent)
-  )?.captchaComponent
-
-  const passkeyAutoFill = isPasskeyAutoFillEnabled(plugins)
-
+  const [identifier, setIdentifier] = useState("")
+  const [password, setPassword] = useState("")
+  const [rememberMe, setRememberMe] = useState(false)
   const [isPasswordVisible, setIsPasswordVisible] = useState(false)
-  const form = useAuthForm({
-    defaultValues: { email: "", password: "", rememberMe: false },
-    onSubmit: async ({ value }) => {
-      const email = value.email.trim()
+  const [ssoError, setSsoError] = useState<string | undefined>(undefined)
+
+  const target = redirectTo ?? "/"
+
+  const submit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setSsoError(undefined)
+
+    login.mutate(
+      {
+        identifier: identifier.trim(),
+        password,
+        rememberMe,
+      },
+      {
+        onSuccess: (data) => {
+          if (isChallengeView(data)) {
+            storeChallengeToken(data.token)
+            void navigate({
+              to: "/auth/two-factor",
+              search: { redirectTo: target },
+            })
+            return
+          }
+
+          void navigate({ to: target })
+        },
+      },
+    )
+  }
+
+  const signInWithProvider = (providerId: string) => {
+    setSsoError(undefined)
+
+    void (async () => {
       try {
-        await signInEmail({
-          email,
-          password: value.password,
-          ...(emailAndPassword.rememberMe
-            ? { rememberMe: value.rememberMe }
-            : {}),
-          fetchOptions
+        const { data } = await startSsoSignIn({
+          body: { provider_id: providerId },
+          throwOnError: true,
         })
+
+        window.location.assign(data.authorize_url)
       } catch (error) {
-        if (getAuthErrorCode(error) !== "EMAIL_NOT_VERIFIED") throw error
-
-        sessionStorage.setItem("better-auth-ui.verify-email", email)
-        navigate({
-          to: getAuthLinkURL(
-            `${basePaths.auth}/${viewPaths.auth.verifyEmail}`,
-            redirectTo
-          )
-        })
+        setSsoError(errorMessage(error))
       }
-    }
-  })
+    })()
+  }
 
-  const showSeparator =
-    emailAndPassword.enabled && socialProviders && socialProviders.length > 0
+  const availableProviders = providers.data ?? []
 
   return (
-    <Card className={cn("w-full max-w-sm", className)}>
-      <AuthPrompts view="signIn" />
-      <ReauthenticationNotice />
+    <Card className={className}>
       <CardHeader>
-        <CardTitle className="text-xl font-semibold">
-          {localization.auth.signIn}
-        </CardTitle>
+        <h1 className="text-xl font-semibold">Sign in</h1>
       </CardHeader>
 
       <CardContent>
         <div className="flex flex-col gap-6">
-          {socialPosition === "top" && (
-            <>
-              {socialProviders && socialProviders.length > 0 && (
-                <ProviderButtons socialLayout={socialLayout} view="signIn" />
-              )}
+          <form onSubmit={submit} noValidate>
+            <FieldGroup>
+              <Field>
+                <FieldLabel htmlFor="identifier">Email or username</FieldLabel>
+                <Input
+                  id="identifier"
+                  name="identifier"
+                  type="text"
+                  autoComplete="username"
+                  placeholder="you@example.com"
+                  required
+                  disabled={login.isPending}
+                  value={identifier}
+                  onChange={(event) => setIdentifier(event.target.value)}
+                />
+              </Field>
 
-              {showSeparator && (
-                <FieldSeparator className="*:data-[slot=field-separator-content]:bg-card m-0 text-xs flex items-center">
-                  {localization.auth.or}
-                </FieldSeparator>
-              )}
-            </>
-          )}
-
-          {emailAndPassword.enabled && (
-            <form.AppForm>
-              <form.AuthFormRoot
-                serverErrorMessage={localization.errors.generic}
-              >
-                <FieldGroup>
-                  <form.AppField
-                    name="email"
-                    validators={{
-                      onChange: ({ value }) =>
-                        validateEmailAddress(value, {
-                          invalidMessage: localization.auth.invalidEmail,
-                          requiredMessage: localization.auth.fieldRequired
-                        })
-                    }}
-                  >
-                    {(field) => {
-                      const isInvalid = isAuthFormFieldInvalid(field.state.meta)
-                      return (
-                        <Field data-invalid={isInvalid}>
-                          <FieldLabel htmlFor="email">
-                            {localization.auth.email}
-                          </FieldLabel>
-
-                          <Input
-                            id="email"
-                            name={field.name}
-                            type="email"
-                            autoComplete={withPasskeyAutoFill(
-                              "email",
-                              passkeyAutoFill
-                            )}
-                            placeholder={localization.auth.emailPlaceholder}
-                            required
-                            disabled={isPending}
-                            value={field.state.value}
-                            onBlur={field.handleBlur}
-                            onChange={(event) => {
-                              field.handleChange(event.target.value)
-                            }}
-                            aria-invalid={isInvalid}
-                          />
-                          <field.AuthFormFieldError />
-                        </Field>
-                      )
-                    }}
-                  </form.AppField>
-
-                  <form.AppField
+              <Field>
+                <FieldLabel htmlFor="password">Password</FieldLabel>
+                <InputGroup>
+                  <InputGroupInput
+                    id="password"
                     name="password"
-                    validators={{
-                      onChange: ({ value }) =>
-                        validateStringLength(value, {
-                          maxLength: emailAndPassword.maxPasswordLength,
-                          maxLengthMessage: localization.auth.tooLong.replace(
-                            "{{max}}",
-                            String(emailAndPassword.maxPasswordLength)
-                          ),
-                          minLength: emailAndPassword.minPasswordLength,
-                          minLengthMessage: localization.auth.tooShort.replace(
-                            "{{min}}",
-                            String(emailAndPassword.minPasswordLength)
-                          ),
-                          requiredMessage: localization.auth.fieldRequired
-                        })
-                    }}
-                  >
-                    {(field) => {
-                      const isInvalid = isAuthFormFieldInvalid(field.state.meta)
-                      return (
-                        <Field data-invalid={isInvalid}>
-                          <FieldLabel htmlFor="password">
-                            {localization.auth.password}
-                          </FieldLabel>
-
-                          <InputGroup>
-                            <InputGroupInput
-                              id="password"
-                              name={field.name}
-                              type={isPasswordVisible ? "text" : "password"}
-                              autoComplete={withPasskeyAutoFill(
-                                "current-password",
-                                passkeyAutoFill
-                              )}
-                              value={field.state.value}
-                              onBlur={field.handleBlur}
-                              onChange={(event) => {
-                                field.handleChange(event.target.value)
-                              }}
-                              placeholder={
-                                localization.auth.passwordPlaceholder
-                              }
-                              required
-                              minLength={emailAndPassword.minPasswordLength}
-                              maxLength={emailAndPassword.maxPasswordLength}
-                              disabled={isPending}
-                              aria-invalid={isInvalid}
-                            />
-
-                            <InputGroupAddon align="inline-end">
-                              <InputGroupButton
-                                size="icon-xs"
-                                aria-label={
-                                  isPasswordVisible
-                                    ? localization.auth.hidePassword
-                                    : localization.auth.showPassword
-                                }
-                                title={
-                                  isPasswordVisible
-                                    ? localization.auth.hidePassword
-                                    : localization.auth.showPassword
-                                }
-                                onClick={() => {
-                                  setIsPasswordVisible((visible) => !visible)
-                                }}
-                              >
-                                {isPasswordVisible ? <EyeOff /> : <Eye />}
-                              </InputGroupButton>
-                            </InputGroupAddon>
-                          </InputGroup>
-
-                          <field.AuthFormFieldError />
-                        </Field>
-                      )
-                    }}
-                  </form.AppField>
-
-                  {emailAndPassword.rememberMe && (
-                    <form.AppField name="rememberMe">
-                      {(field) => (
-                        <Field className="my-1">
-                          <div className="flex items-center gap-3">
-                            <Checkbox
-                              id="rememberMe"
-                              name={field.name}
-                              checked={field.state.value}
-                              disabled={isPending}
-                              onCheckedChange={(checked) => {
-                                field.handleChange(
-                                  typeof checked === "boolean" && checked
-                                )
-                              }}
-                            />
-
-                            <FieldLabel
-                              htmlFor="rememberMe"
-                              className="cursor-pointer text-sm font-normal"
-                            >
-                              {localization.auth.rememberMe}
-                            </FieldLabel>
-                          </div>
-                        </Field>
-                      )}
-                    </form.AppField>
-                  )}
-
-                  {Captcha && (
-                    <div className="flex justify-center">{Captcha}</div>
-                  )}
-
-                  <form.AuthFormServerError />
-
-                  <div className="flex flex-col gap-3">
-                    <form.AuthFormSubmitButton
-                      isPending={signInEmailPending}
-                      className="relative overflow-visible"
-                      disabled={isPending}
+                    type={isPasswordVisible ? "text" : "password"}
+                    autoComplete="current-password"
+                    required
+                    disabled={login.isPending}
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                  />
+                  <InputGroupAddon align="inline-end">
+                    <InputGroupButton
+                      size="icon-xs"
+                      aria-label={
+                        isPasswordVisible ? "Hide password" : "Show password"
+                      }
+                      title={
+                        isPasswordVisible ? "Hide password" : "Show password"
+                      }
+                      onClick={() =>
+                        setIsPasswordVisible((visible) => !visible)
+                      }
                     >
-                      {localization.auth.signIn}
+                      {isPasswordVisible ? <EyeOff /> : <Eye />}
+                    </InputGroupButton>
+                  </InputGroupAddon>
+                </InputGroup>
+              </Field>
 
-                      <LastUsedBadge method="email" floating />
-                    </form.AuthFormSubmitButton>
+              <Field className="my-1">
+                <div className="flex items-center gap-3">
+                  <Checkbox
+                    id="rememberMe"
+                    name="rememberMe"
+                    checked={rememberMe}
+                    disabled={login.isPending}
+                    onCheckedChange={(checked) =>
+                      setRememberMe(checked === true)
+                    }
+                  />
+                  <FieldLabel
+                    htmlFor="rememberMe"
+                    className="cursor-pointer text-sm font-normal"
+                  >
+                    Remember me
+                  </FieldLabel>
+                </div>
+              </Field>
 
-                    {plugins.flatMap((plugin) =>
-                      (plugin.authButtons ?? []).map((AuthButton, index) => (
-                        <AuthButton
-                          key={`${plugin.id}-${index.toString()}`}
-                          view="signIn"
-                        />
-                      ))
-                    )}
-                  </div>
-                </FieldGroup>
-              </form.AuthFormRoot>
-            </form.AppForm>
-          )}
+              {login.isError ? (
+                <p role="alert" className="text-sm text-destructive">
+                  {errorMessage(login.error)}
+                </p>
+              ) : null}
 
-          {socialPosition === "bottom" && (
+              {ssoError ? (
+                <p role="alert" className="text-sm text-destructive">
+                  {ssoError}
+                </p>
+              ) : null}
+
+              <Button type="submit" disabled={login.isPending}>
+                Sign in
+              </Button>
+            </FieldGroup>
+          </form>
+
+          {availableProviders.length > 0 ? (
             <>
-              {showSeparator && (
-                <FieldSeparator className="*:data-[slot=field-separator-content]:bg-card text-xs flex items-center">
-                  {localization.auth.or}
-                </FieldSeparator>
-              )}
-
-              {socialProviders && socialProviders.length > 0 && (
-                <ProviderButtons socialLayout={socialLayout} view="signIn" />
-              )}
+              <FieldSeparator>OR</FieldSeparator>
+              <div className="flex flex-col gap-3">
+                {availableProviders.map((provider) => (
+                  <Button
+                    key={provider.provider_id}
+                    type="button"
+                    variant="outline"
+                    onClick={() => signInWithProvider(provider.provider_id)}
+                  >
+                    Continue with {provider.provider_id}
+                  </Button>
+                ))}
+              </div>
             </>
-          )}
+          ) : null}
         </div>
 
-        <div className="flex flex-col gap-3 items-center w-full mt-4">
-          {emailAndPassword.enabled && emailAndPassword.forgotPassword && (
-            <Link
-              href={`${basePaths.auth}/${viewPaths.auth.forgotPassword}`}
-              className="self-center text-sm underline-offset-4 hover:underline"
-            >
-              {localization.auth.forgotPasswordLink}
-            </Link>
-          )}
+        <div className="mt-4 flex flex-col items-center gap-3">
+          <Link
+            to="/auth/forgot-password"
+            className="self-center text-sm underline-offset-4 hover:underline"
+          >
+            Forgot password?
+          </Link>
 
-          {emailAndPassword.enabled && (
-            <FieldDescription className="text-center">
-              {localization.auth.needToCreateAnAccount}{" "}
-              <Link
-                href={`${basePaths.auth}/${viewPaths.auth.signUp}`}
-                className="underline underline-offset-4"
-              >
-                {localization.auth.signUp}
-              </Link>
-            </FieldDescription>
-          )}
+          <FieldDescription className="text-center">
+            Need to create an account?{" "}
+            <Link to="/auth/sign-up" className="underline underline-offset-4">
+              Sign up
+            </Link>
+          </FieldDescription>
         </div>
       </CardContent>
     </Card>

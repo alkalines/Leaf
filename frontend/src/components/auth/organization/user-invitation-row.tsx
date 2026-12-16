@@ -1,13 +1,5 @@
-"use client"
-
-import type { OrganizationAuthClient } from "@better-auth-ui/core/plugins/organization"
-import { useAuth, useAuthPlugin } from "@better-auth-ui/react"
-import {
-  useAcceptInvitation,
-  useRejectInvitation
-} from "@better-auth-ui/react/plugins/organization"
-import type { Invitation } from "better-auth/client"
 import { Check, Clock, X } from "lucide-react"
+import { toast } from "sonner"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -17,28 +9,48 @@ import {
   ItemContent,
   ItemDescription,
   ItemMedia,
-  ItemTitle
+  ItemTitle,
 } from "@/components/ui/item"
-import { Spinner } from "@/components/ui/spinner"
-import { organizationPlugin } from "@better-auth-ui/core/plugins/organization"
+import { errorMessage } from "@/features/sessions/hooks"
+import {
+  useAcceptInvitation,
+  useRejectInvitation,
+} from "@/features/settings/hooks"
 
-export type UserInvitationRowProps = {
-  invitation: Invitation & { organizationName?: string }
+export type UserInvitation = {
+  id: string
+  email: string
+  role: string
+  expires_at: string
 }
 
-/**
- * Single invitation row with accept/reject actions for the current user.
- */
+export type UserInvitationRowProps = {
+  invitation: UserInvitation
+}
+
+/// Single invitation row with accept/reject actions for the current user.
 export function UserInvitationRow({ invitation }: UserInvitationRowProps) {
-  const { authClient } = useAuth<OrganizationAuthClient>()
-  const { localization: organizationLocalization, roles } =
-    useAuthPlugin(organizationPlugin)
+  const accept = useAcceptInvitation()
+  const reject = useRejectInvitation()
+  const pending = accept.isPending || reject.isPending
 
-  const { mutate: acceptInvitation, isPending: isAccepting } =
-    useAcceptInvitation(authClient)
+  async function acceptOne() {
+    try {
+      await accept.mutateAsync(invitation.id)
+      toast.success("Invitation accepted.")
+    } catch (error) {
+      toast.error(errorMessage(error))
+    }
+  }
 
-  const { mutate: rejectInvitation, isPending: isRejecting } =
-    useRejectInvitation(authClient)
+  async function rejectOne() {
+    try {
+      await reject.mutateAsync(invitation.id)
+      toast.success("Invitation rejected.")
+    } catch (error) {
+      toast.error(errorMessage(error))
+    }
+  }
 
   return (
     <Item>
@@ -47,15 +59,14 @@ export function UserInvitationRow({ invitation }: UserInvitationRowProps) {
       </ItemMedia>
       <ItemContent>
         <ItemTitle>
-          {invitation.organizationName}
-          <Badge variant="secondary">
-            {roles[invitation.role] ?? invitation.role}
-          </Badge>
+          {invitation.email}
+          <Badge variant="secondary">{invitation.role}</Badge>
         </ItemTitle>
         <ItemDescription>
-          {new Date(invitation.createdAt).toLocaleString(undefined, {
+          Expires{" "}
+          {new Date(invitation.expires_at).toLocaleString(undefined, {
             dateStyle: "medium",
-            timeStyle: "short"
+            timeStyle: "short",
           })}
         </ItemDescription>
       </ItemContent>
@@ -63,27 +74,21 @@ export function UserInvitationRow({ invitation }: UserInvitationRowProps) {
         <Button
           variant="outline"
           size="sm"
-          disabled={isAccepting || isRejecting}
-          onClick={() => {
-            acceptInvitation({ invitationId: invitation.id })
-          }}
+          disabled={pending}
+          onClick={() => void acceptOne()}
         >
-          {isAccepting ? <Spinner /> : <Check />}
-
-          {organizationLocalization.accept}
+          <Check />
+          Accept
         </Button>
-
         <Button
           variant="outline"
           size="icon"
           className="size-8 text-destructive"
-          disabled={isAccepting || isRejecting}
-          onClick={() => {
-            rejectInvitation({ invitationId: invitation.id })
-          }}
-          aria-label={organizationLocalization.rejectInvitation}
+          disabled={pending}
+          onClick={() => void rejectOne()}
+          aria-label="Reject invitation"
         >
-          {isRejecting ? <Spinner /> : <X />}
+          <X />
         </Button>
       </ItemActions>
     </Item>

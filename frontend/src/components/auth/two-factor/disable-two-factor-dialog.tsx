@@ -1,7 +1,5 @@
-import type { TwoFactorAuthClient } from "@better-auth-ui/core/plugins/two-factor"
-import { useAuth, useAuthPlugin } from "@better-auth-ui/react"
-import { useDisableTwoFactor } from "@better-auth-ui/react/plugins/two-factor"
 import { ShieldAlert } from "lucide-react"
+import { useState } from "react"
 import { toast } from "sonner"
 
 import {
@@ -12,115 +10,87 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogMedia,
-  AlertDialogTitle
+  AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Field, FieldError, FieldLabel } from "@/components/ui/field"
+import { Button } from "@/components/ui/button"
+import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { twoFactorPlugin } from "@better-auth-ui/core/plugins/two-factor"
-import { useTwoFactorPasswordRequirement } from "@/lib/auth/use-two-factor-password"
-import { useAuthForm } from "../auth-form"
+import { errorMessage, useDisableTwoFactor } from "@/features/sessions/hooks"
 
 export type DisableTwoFactorDialogProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
 }
 
-/**
- * Confirm turning two-factor off.
- *
- * @param open - Whether the dialog is open.
- * @param onOpenChange - Called when the dialog requests an open state change.
- */
+/// Confirm turning two-factor off with a valid code.
 export function DisableTwoFactorDialog({
   open,
-  onOpenChange
+  onOpenChange,
 }: DisableTwoFactorDialogProps) {
-  const { authClient, localization } = useAuth<TwoFactorAuthClient>()
-  const { localization: twoFactorLocalization } = useAuthPlugin(twoFactorPlugin)
-  const { isPending: isResolvingPasswordRequirement, requiresPassword } =
-    useTwoFactorPasswordRequirement()
+  const disable = useDisableTwoFactor()
+  const [code, setCode] = useState("")
 
-  const { mutateAsync: disableTwoFactor, isPending: isDisabling } =
-    useDisableTwoFactor(authClient, {
-      onSuccess: () => {
-        toast.success(twoFactorLocalization.twoFactorDisabled)
-        onOpenChange(false)
-      }
-    })
+  function handleOpenChange(next: boolean) {
+    if (!next) setCode("")
+    onOpenChange(next)
+  }
 
-  const isPending = isDisabling || isResolvingPasswordRequirement
-
-  const form = useAuthForm({
-    defaultValues: { password: "" },
-    onSubmit: async ({ value }) =>
-      disableTwoFactor(requiresPassword ? { password: value.password } : {})
-  })
+  async function submit(event: { preventDefault: () => void }) {
+    event.preventDefault()
+    try {
+      await disable.mutateAsync(code.trim())
+      setCode("")
+      toast.success("Two-factor authentication disabled.")
+      handleOpenChange(false)
+    } catch (error) {
+      toast.error(errorMessage(error))
+    }
+  }
 
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
+    <AlertDialog open={open} onOpenChange={handleOpenChange}>
       <AlertDialogContent>
-        <form.AppForm>
-          <form.AuthFormRoot className="flex flex-col gap-6">
-            <AlertDialogHeader>
-              <AlertDialogMedia className="bg-destructive/10 text-destructive dark:bg-destructive/20 dark:text-destructive">
-                <ShieldAlert />
-              </AlertDialogMedia>
-
-              <AlertDialogTitle>
-                {twoFactorLocalization.disableTwoFactor}
-              </AlertDialogTitle>
-
-              <AlertDialogDescription>
-                {requiresPassword
-                  ? twoFactorLocalization.passwordConfirmation
-                  : twoFactorLocalization.twoFactorDescription}
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-
-            {requiresPassword && (
-              <form.AppField name="password">
-                {(field) => (
-                  <Field>
-                    <FieldLabel htmlFor="disable-two-factor-password">
-                      {localization.auth.password}
-                    </FieldLabel>
-
-                    <Input
-                      id="disable-two-factor-password"
-                      name={field.name}
-                      type="password"
-                      autoComplete="current-password"
-                      required
-                      placeholder={localization.auth.passwordPlaceholder}
-                      disabled={isPending}
-                      value={field.state.value}
-                      onBlur={field.handleBlur}
-                      onChange={(event) => {
-                        field.handleChange(event.target.value)
-                      }}
-                    />
-
-                    <FieldError />
-                  </Field>
-                )}
-              </form.AppField>
-            )}
-
-            <AlertDialogFooter>
-              <AlertDialogCancel disabled={isPending}>
-                {localization.settings.cancel}
-              </AlertDialogCancel>
-
-              <form.AuthFormSubmitButton
-                isPending={isPending}
-                variant="destructive"
-                disabled={isPending}
-              >
-                {twoFactorLocalization.disableTwoFactor}
-              </form.AuthFormSubmitButton>
-            </AlertDialogFooter>
-          </form.AuthFormRoot>
-        </form.AppForm>
+        <form onSubmit={submit} className="flex flex-col gap-4">
+          <AlertDialogHeader>
+            <AlertDialogMedia>
+              <ShieldAlert />
+            </AlertDialogMedia>
+            <AlertDialogTitle>
+              Disable two-factor authentication
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              Enter a code from your authenticator app to turn two-factor off.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <Field>
+            <FieldLabel htmlFor="disable-two-factor-code">
+              Authentication code
+            </FieldLabel>
+            <Input
+              id="disable-two-factor-code"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              value={code}
+              disabled={disable.isPending}
+              onChange={(event) => setCode(event.target.value)}
+              required
+            />
+          </Field>
+          <AlertDialogFooter>
+            <AlertDialogCancel asChild>
+              <Button type="button" variant="outline">
+                Cancel
+              </Button>
+            </AlertDialogCancel>
+            <Button
+              type="submit"
+              variant="destructive"
+              disabled={disable.isPending}
+            >
+              Disable
+            </Button>
+          </AlertDialogFooter>
+        </form>
       </AlertDialogContent>
     </AlertDialog>
   )

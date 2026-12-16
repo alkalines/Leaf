@@ -1,210 +1,98 @@
-"use client"
-
-import {
-  fieldsWithModelValues,
-  getAdditionalFieldDefaultValues,
-  getAdditionalFieldSubmitValues,
-  validateStringLength
-} from "@better-auth-ui/core"
-import type { OrganizationAuthClient } from "@better-auth-ui/core/plugins/organization"
-import { useAuth, useAuthPlugin } from "@better-auth-ui/react"
-import {
-  useActiveOrganization,
-  useHasPermission,
-  useUpdateOrganization
-} from "@better-auth-ui/react/plugins/organization"
-import { useEffect } from "react"
+import { useNavigate } from "@tanstack/react-router"
+import { cn } from "cn"
+import { useEffect, useState } from "react"
 import { toast } from "sonner"
-
-import { Card, CardContent } from "@/components/ui/card"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardFooter } from "@/components/ui/card"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { Skeleton } from "@/components/ui/skeleton"
-import { organizationPlugin } from "@better-auth-ui/core/plugins/organization"
-import { cn } from "cn"
+import { errorMessage } from "@/features/sessions/hooks"
 import {
-  getAuthAdditionalFieldValidators,
-  isAuthFormFieldInvalid,
-  useAuthForm
-} from "../auth-form"
-import { ChangeOrganizationLogo } from "./change-organization-logo"
-import { SlugField } from "./slug-field"
+  useOrganizations,
+  useUpdateOrganization,
+} from "@/features/settings/hooks"
 
 export type OrganizationProfileProps = {
   className?: string
-  hideSlug?: boolean
+  organizationId: string
+  organizationSlug: string
 }
 
-/**
- * Profile card for the active organization: logo (when enabled), display name, and slug.
- */
+/// Profile card for an organization: name and slug.
 export function OrganizationProfile({
   className,
-  hideSlug: hideSlugProp
+  organizationId,
 }: OrganizationProfileProps) {
-  const { authClient, localization } = useAuth<OrganizationAuthClient>()
-  const {
-    additionalFields,
-    localization: organizationLocalization,
-    hideSlug: pluginHideSlug
-  } = useAuthPlugin(organizationPlugin)
-  const hideSlug = hideSlugProp ?? pluginHideSlug ?? false
-
-  const { data: activeOrganization } = useActiveOrganization(authClient)
-  const canUpdate = useHasPermission(authClient, {
-    permissions: { organization: ["update"] }
-  })
-
-  const { mutateAsync: commitOrganizationUpdate, isPending } =
-    useUpdateOrganization(authClient, {
-      onSuccess: () =>
-        toast.success(organizationLocalization.organizationUpdatedSuccess)
-    })
-
-  const form = useAuthForm({
-    defaultValues: {
-      additionalFields: getAdditionalFieldDefaultValues(additionalFields),
-      name: "",
-      slug: ""
-    },
-    onSubmit: async ({ value }) => {
-      if (!activeOrganization || !canUpdate.data?.success) return
-      await commitOrganizationUpdate({
-        data: {
-          ...getAdditionalFieldSubmitValues(
-            additionalFields,
-            value.additionalFields
-          ),
-          name: value.name,
-          ...(!hideSlug && { slug: value.slug })
-        }
-      })
-    }
-  })
+  const navigate = useNavigate()
+  const organizations = useOrganizations()
+  const update = useUpdateOrganization()
+  const organization =
+    organizations.data?.find((item) => item.id === organizationId) ?? null
+  const [name, setName] = useState("")
+  const [slug, setSlug] = useState("")
 
   useEffect(() => {
-    if (!activeOrganization) return
-    form.reset({
-      additionalFields: getAdditionalFieldDefaultValues(
-        fieldsWithModelValues(additionalFields, activeOrganization)
-      ),
-      name: activeOrganization.name,
-      slug: activeOrganization.slug
-    })
-  }, [activeOrganization, additionalFields, form])
+    if (!organization) return
+    setName(organization.name)
+    setSlug(organization.slug)
+  }, [organization])
 
-  const nameInputId = `${activeOrganization?.id ?? "org"}-name`
-  const slugInputId = `${activeOrganization?.id ?? "org"}-slug`
-  const formDisabled =
-    isPending || canUpdate.isPending || !canUpdate.data?.success
+  async function submit(event: { preventDefault: () => void }) {
+    event.preventDefault()
+    try {
+      const updated = await update.mutateAsync({
+        id: organizationId,
+        body: { name: name.trim(), slug: slug.trim() },
+      })
+      toast.success("Organization updated.")
+      if (updated.slug !== organization?.slug) {
+        await navigate({
+          to: "/organization/$slug/$view",
+          params: { slug: updated.slug, view: "settings" },
+        })
+      }
+    } catch (error) {
+      toast.error(errorMessage(error))
+    }
+  }
 
   return (
     <div>
-      <h2 className={cn("mb-3 text-sm font-semibold")}>
-        {organizationLocalization.organizationProfile}
-      </h2>
-
-      <Card className={className}>
-        <CardContent>
-          <form.AppForm>
-            <form.AuthFormRoot className="flex flex-col gap-4">
-              <ChangeOrganizationLogo />
-
-              <form.AppField
-                name="name"
-                validators={{
-                  onChange: ({ value }) =>
-                    validateStringLength(value, {
-                      requiredMessage: localization.auth.fieldRequired,
-                      trim: true
-                    })
-                }}
-              >
-                {(field) => {
-                  const isInvalid = isAuthFormFieldInvalid(field.state.meta)
-
-                  return (
-                    <Field data-invalid={isInvalid}>
-                      <FieldLabel htmlFor={nameInputId}>
-                        {organizationLocalization.name}
-                      </FieldLabel>
-
-                      {activeOrganization ? (
-                        <Input
-                          id={nameInputId}
-                          name={field.name}
-                          value={field.state.value}
-                          onBlur={field.handleBlur}
-                          onChange={(event) => {
-                            field.handleChange(event.target.value)
-                          }}
-                          autoComplete="organization"
-                          placeholder={organizationLocalization.namePlaceholder}
-                          disabled={formDisabled}
-                          aria-invalid={isInvalid}
-                        />
-                      ) : (
-                        <Skeleton className="h-8 w-full rounded-md" />
-                      )}
-
-                      <field.AuthFormFieldError />
-                    </Field>
-                  )
-                }}
-              </form.AppField>
-
-              {!hideSlug &&
-                (activeOrganization ? (
-                  <form.AppField name="slug">
-                    {(field) => (
-                      <SlugField
-                        id={slugInputId}
-                        value={field.state.value}
-                        onChange={field.handleChange}
-                        currentSlug={activeOrganization.slug}
-                        disabled={formDisabled}
-                      />
-                    )}
-                  </form.AppField>
-                ) : (
-                  <Field>
-                    <FieldLabel>{organizationLocalization.slug}</FieldLabel>
-                    <Skeleton className="h-8 w-full rounded-md" />
-                  </Field>
-                ))}
-
-              {activeOrganization &&
-                additionalFields.map((configuredField) => (
-                  <form.AppField
-                    key={configuredField.name}
-                    name={`additionalFields.${configuredField.name}`}
-                    validators={getAuthAdditionalFieldValidators(
-                      configuredField,
-                      localization.auth.fieldRequired
-                    )}
-                  >
-                    {(field) => (
-                      <field.AuthFormAdditionalField
-                        field={configuredField}
-                        isPending={formDisabled}
-                        optionalLabel={localization.settings.optional}
-                      />
-                    )}
-                  </form.AppField>
-                ))}
-
-              {(canUpdate.isPending || canUpdate.data?.success) && (
-                <form.AuthFormSubmitButton
-                  disabled={formDisabled || !activeOrganization}
-                  size="sm"
-                  className="mt-1 w-fit"
-                >
-                  {localization.settings.saveChanges}
-                </form.AuthFormSubmitButton>
-              )}
-            </form.AuthFormRoot>
-          </form.AppForm>
-        </CardContent>
+      <h2 className="mb-3 text-sm font-semibold">Organization profile</h2>
+      <Card className={cn(className)}>
+        <form onSubmit={submit}>
+          <CardContent className="flex flex-col gap-4">
+            <Field>
+              <FieldLabel htmlFor="organization-name">Name</FieldLabel>
+              <Input
+                id="organization-name"
+                value={name}
+                disabled={!organization || update.isPending}
+                onChange={(event) => setName(event.target.value)}
+                required
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="organization-slug">Slug</FieldLabel>
+              <Input
+                id="organization-slug"
+                value={slug}
+                disabled={!organization || update.isPending}
+                onChange={(event) => setSlug(event.target.value)}
+                required
+              />
+            </Field>
+          </CardContent>
+          <CardFooter>
+            <Button
+              type="submit"
+              size="sm"
+              disabled={!organization || update.isPending}
+            >
+              Save changes
+            </Button>
+          </CardFooter>
+        </form>
       </Card>
     </div>
   )

@@ -635,6 +635,11 @@ pub async fn update_me(
                 .assert_uploads_allowed()
                 .await
                 .map_err(ApiError::from)?;
+            state
+                .settings
+                .validate_avatar(&image)
+                .await
+                .map_err(ApiError::from)?;
             Some(image)
         }
         Some(None) => None,
