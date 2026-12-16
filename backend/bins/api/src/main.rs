@@ -11,18 +11,23 @@ use std::time::Duration;
 
 use agent_client::{AgentPool, NodeAddress, NodeLookup, PkiMaterial};
 use anyhow::{Context, bail};
-use app_auth::AuthService;
+use app_access::{ClientFeatures, RoleService, SubuserService};
+use app_auth::{AuthService, PasswordHasher};
 use app_nodes::NodeService;
 use app_servers::ServerService;
 use axum::Router;
 use axum::http::{HeaderValue, Method, header};
 use crypto::{Argon2Hasher, TotpCode};
+use domain_access::{AccessEvent, AccessEvents, SftpRevoker};
 use jobs::ApalisJobQueue;
 use leaf_config::ApiConfig;
 use leaf_kernel::clock::Clock;
 use leaf_kernel::clock::SystemClock;
-use leaf_kernel::id::NodeId;
-use persistence::{PgNodeRepository, PgServerRepository, PgUserRepository};
+use leaf_kernel::error::DomainError;
+use leaf_kernel::id::{NodeId, ServerId, UserId};
+use persistence::{
+    PgNodeRepository, PgRoleRepository, PgServerRepository, PgSubuserRepository, PgUserRepository,
+};
 use pki::CertificateAuthority;
 use sea_orm::Database;
 use tower_governor::GovernorLayer;
@@ -69,6 +74,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     document.merge(http_users::document());
     document.merge(http_nodes::document());
     document.merge(http_servers::document());
+    document.merge(http_access::document());
 
     document
 }
@@ -113,6 +119,8 @@ async fn serve() -> anyhow::Result<()> {
     let users = Arc::new(PgUserRepository::new(connection.clone()));
     let nodes = Arc::new(PgNodeRepository::new(connection.clone()));
     let servers = Arc::new(PgServerRepository::new(connection.clone()));
+    let roles = Arc::new(PgRoleRepository::new(connection.clone()));
+    let subusers = Arc::new(PgSubuserRepository::new(connection.clone()));
 
     let material = PkiMaterial::load(std::path::Path::new(&config.pki_dir))
         .context("loading the panel's certificate material")?;
@@ -120,9 +128,10 @@ async fn serve() -> anyhow::Result<()> {
     let gateway = Arc::new(AgentPool::new(material, lookup));
 
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let hasher: Arc<dyn PasswordHasher> = Arc::new(Argon2Hasher);
     let auth = Arc::new(AuthService::new(
-        users,
-        Arc::new(Argon2Hasher),
+        users.clone(),
+        hasher.clone(),
         Arc::new(TotpCode::default()),
         Arc::clone(&clock),
     ));
@@ -140,12 +149,24 @@ async fn serve() -> anyhow::Result<()> {
         .context("opening the job pool")?;
     let queue = Arc::new(ApalisJobQueue::new(pool).await?);
 
-    let server_service = Arc::new(ServerService::new(servers, nodes, queue, gateway));
+    let server_service = Arc::new(ServerService::new(servers.clone(), nodes, queue, gateway));
+    let role_service = Arc::new(RoleService::new(roles, users.clone()));
+    let subuser_service = Arc::new(SubuserService::new(
+        subusers,
+        users,
+        servers,
+        hasher,
+        Arc::new(NoSftpSessions),
+        Arc::new(TracingAccessEvents),
+    ));
 
     let state = http_core::AppState {
         auth,
         nodes: node_service,
         servers: server_service,
+        roles: role_service,
+        subusers: subuser_service,
+        features: ClientFeatures::default(),
         stats_interval: Duration::from_millis(config.stats_interval_ms),
     };
 
@@ -202,6 +223,7 @@ fn app(state: http_core::AppState, config: &ApiConfig) -> Router {
         .layer(GovernorLayer::new(governor))
         .merge(sessions)
         .merge(http_users::router())
+        .merge(http_access::router())
         .merge(http_nodes::router())
         .merge(http_servers::router())
         .layer(SessionManagerLayer::new(MemoryStore::default()));
@@ -258,4 +280,35 @@ fn node_lookup(nodes: Arc<PgNodeRepository>) -> Arc<dyn Fn(NodeId) -> NodeLookup
             }))
         })
     })
+}
+
+/// No SFTP transport exists yet, so there are no active transfer sessions to
+/// revoke. The file/backup agent protocol replaces this adapter when it lands.
+struct NoSftpSessions;
+
+#[async_trait::async_trait]
+impl SftpRevoker for NoSftpSessions {
+    async fn revoke_sftp(&self, _server_id: ServerId, _user_id: UserId) -> Result<(), DomainError> {
+        Ok(())
+    }
+}
+
+/// Records access changes to the tracing log until the activity log adapter
+/// owns the `AccessEvents` port.
+struct TracingAccessEvents;
+
+#[async_trait::async_trait]
+impl AccessEvents for TracingAccessEvents {
+    async fn record(&self, event: &AccessEvent) -> Result<(), DomainError> {
+        tracing::info!(
+            event = %event.event,
+            actor_id = %event.actor_id,
+            subject_user_id = %event.subject_user_id,
+            server_id = %event.server_id,
+            permissions = ?event.permissions,
+            previous_permissions = ?event.previous_permissions,
+            "access event recorded"
+        );
+        Ok(())
+    }
 }
