@@ -7,7 +7,7 @@ The storage pools and storage servers nodes use for server disks, and the health
 ## ADDED Requirements
 
 ### Requirement: Storage pools
-An administrator SHALL manage storage pools with a name, type (file, LVM, ZFS, Ceph, or other node-supported type), path or configuration, and associated nodes. Pools SHALL report total, used, and free space. A pool referenced by a server or volume SHALL NOT be deleted.
+An administrator SHALL manage storage pools with a name, type (file, LVM, ZFS, Ceph, OpenVZ, Lightbit, Linbit, or other node-supported type), path or configuration, format, oversell flag, alert threshold, primary flag, and associated nodes and server groups. Pools SHALL report total, used, and free space. A pool referenced by a server or volume SHALL NOT be deleted.
 
 #### Scenario: Add storage pool
 - **WHEN** an administrator adds a file pool on a node
@@ -16,6 +16,18 @@ An administrator SHALL manage storage pools with a name, type (file, LVM, ZFS, C
 #### Scenario: Delete pool in use refused
 - **WHEN** an administrator deletes a pool holding a server disk
 - **THEN** the response is 409
+
+#### Scenario: Invalid storage type rejected
+- **WHEN** an administrator adds a pool with an unsupported type
+- **THEN** the response is 422
+
+#### Scenario: LVM path validation
+- **WHEN** an administrator adds an LVM pool without a `/dev/` device path
+- **THEN** the response is 422
+
+#### Scenario: LVM format validation
+- **WHEN** an administrator adds an LVM pool with a format other than raw or VHD on XenServer
+- **THEN** the response is 422
 
 ### Requirement: Storage servers
 An administrator SHALL register remote storage servers (SSH or network storage) with their address, credentials, and allowed nodes. Credentials SHALL be stored encrypted and never returned by reads.
