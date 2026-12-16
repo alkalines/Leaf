@@ -11,9 +11,14 @@ use std::time::Duration;
 
 use agent_client::{AgentPool, NodeAddress, NodeLookup, PkiMaterial};
 use anyhow::{Context, bail};
+use app_access::AccessService;
+use app_api_keys::ApiKeyService;
 use app_auth::AuthService;
 use app_nodes::NodeService;
+use app_organizations::OrganizationService;
 use app_servers::ServerService;
+use app_settings::SettingsService;
+use app_sso::{SsoPorts, SsoService};
 use axum::Router;
 use axum::http::{HeaderValue, Method, header};
 use crypto::{Argon2Hasher, TotpCode};
@@ -22,16 +27,23 @@ use leaf_config::ApiConfig;
 use leaf_kernel::clock::Clock;
 use leaf_kernel::clock::SystemClock;
 use leaf_kernel::id::NodeId;
-use persistence::{PgNodeRepository, PgServerRepository, PgUserRepository};
+use persistence::{
+    DeviceSessionIssuer, PgActiveOrganizationStore, PgApiKeyRepository, PgChallengeStore,
+    PgEmailChangeLog, PgEmailChangeRepository, PgIdentityProviderRepository,
+    PgLinkedIdentityRepository, PgNodeRepository, PgOrganizationRepository, PgPasskeyRepository,
+    PgRoleRepository, PgServerRepository, PgSessionRepository, PgSettingsRepository,
+    PgTokenRepository, PgUserRepository,
+};
 use pki::CertificateAuthority;
-use sea_orm::Database;
+use sea_orm::{Database, DatabaseConnection};
 use tower_governor::GovernorLayer;
 use tower_governor::governor::GovernorConfigBuilder;
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::CorsLayer;
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
-use tower_sessions::{MemoryStore, SessionManagerLayer};
+use tower_sessions::SessionManagerLayer;
+use tower_sessions_sqlx_store::PostgresStore;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -69,6 +81,11 @@ pub fn document() -> utoipa::openapi::OpenApi {
     document.merge(http_users::document());
     document.merge(http_nodes::document());
     document.merge(http_servers::document());
+    document.merge(http_access::document());
+    document.merge(http_settings::document());
+    document.merge(http_organizations::document());
+    document.merge(http_api_keys::document());
+    document.merge(http_sso::document());
 
     document
 }
@@ -110,29 +127,13 @@ async fn serve() -> anyhow::Result<()> {
         .await
         .context("connecting to the database")?;
 
-    let users = Arc::new(PgUserRepository::new(connection.clone()));
-    let nodes = Arc::new(PgNodeRepository::new(connection.clone()));
-    let servers = Arc::new(PgServerRepository::new(connection.clone()));
-
+    let repositories = Repositories::new(&connection);
     let material = PkiMaterial::load(std::path::Path::new(&config.pki_dir))
         .context("loading the panel's certificate material")?;
-    let lookup = node_lookup(Arc::clone(&nodes));
+    let lookup = node_lookup(Arc::clone(&repositories.nodes));
     let gateway = Arc::new(AgentPool::new(material, lookup));
 
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-    let auth = Arc::new(AuthService::new(
-        users,
-        Arc::new(Argon2Hasher),
-        Arc::new(TotpCode::default()),
-        Arc::clone(&clock),
-    ));
-    let node_service = Arc::new(NodeService::new(
-        nodes.clone(),
-        servers.clone(),
-        gateway.clone(),
-        Arc::clone(&clock),
-    ));
-
     let pool = sea_orm::sqlx::postgres::PgPoolOptions::new()
         .max_connections(2)
         .connect(&config.database_url)
@@ -140,16 +141,14 @@ async fn serve() -> anyhow::Result<()> {
         .context("opening the job pool")?;
     let queue = Arc::new(ApalisJobQueue::new(pool).await?);
 
-    let server_service = Arc::new(ServerService::new(servers, nodes, queue, gateway));
+    let state = build_state(&config, &connection, repositories, gateway, queue, clock).await?;
 
-    let state = http_core::AppState {
-        auth,
-        nodes: node_service,
-        servers: server_service,
-        stats_interval: Duration::from_millis(config.stats_interval_ms),
-    };
-
-    let router = app(state, &config);
+    let store = PostgresStore::new(pool_for_sessions(&config.database_url).await?);
+    store
+        .migrate()
+        .await
+        .context("installing the session store schema")?;
+    let router = app(state, &config, store);
     let address: SocketAddr = config.bind.parse().context("parsing the bind address")?;
 
     tracing::info!(bind = %config.bind, "leaf-api serving");
@@ -170,8 +169,186 @@ async fn serve() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The Postgres-backed repositories the services share.
+struct Repositories {
+    users: Arc<PgUserRepository>,
+    nodes: Arc<PgNodeRepository>,
+    servers: Arc<PgServerRepository>,
+    roles: Arc<PgRoleRepository>,
+    sessions: Arc<PgSessionRepository>,
+    organizations: Arc<PgOrganizationRepository>,
+    api_keys: Arc<PgApiKeyRepository>,
+    settings: Arc<PgSettingsRepository>,
+}
+
+impl Repositories {
+    fn new(connection: &DatabaseConnection) -> Self {
+        Self {
+            users: Arc::new(PgUserRepository::new(connection.clone())),
+            nodes: Arc::new(PgNodeRepository::new(connection.clone())),
+            servers: Arc::new(PgServerRepository::new(connection.clone())),
+            roles: Arc::new(PgRoleRepository::new(connection.clone())),
+            sessions: Arc::new(PgSessionRepository::new(connection.clone())),
+            organizations: Arc::new(PgOrganizationRepository::new(connection.clone())),
+            api_keys: Arc::new(PgApiKeyRepository::new(connection.clone())),
+            settings: Arc::new(PgSettingsRepository::new(connection.clone())),
+        }
+    }
+}
+
+/// Assemble every service over the repositories and the running config.
+async fn build_state(
+    config: &ApiConfig,
+    connection: &DatabaseConnection,
+    repositories: Repositories,
+    gateway: Arc<AgentPool>,
+    queue: Arc<ApalisJobQueue>,
+    clock: Arc<dyn Clock>,
+) -> anyhow::Result<http_core::AppState> {
+    let Repositories {
+        users,
+        nodes,
+        servers,
+        roles,
+        sessions,
+        organizations,
+        api_keys,
+        settings,
+    } = repositories;
+
+    let mailer =
+        leaf_mailer::SmtpMailer::from_config(config.mail.clone()).context("building the mailer")?;
+    let auth = Arc::new(AuthService::new(app_auth::AuthPorts {
+        users: users.clone(),
+        tokens: Arc::new(PgTokenRepository::new(connection.clone())),
+        sessions: sessions.clone(),
+        email_changes: Arc::new(PgEmailChangeLog::new(connection.clone())),
+        hasher: Arc::new(Argon2Hasher),
+        totp: Arc::new(TotpCode::default()),
+        secrets: Arc::new(crypto::SecureSecrets),
+        mailer: Arc::new(mailer),
+        captcha: Arc::new(app_auth::NoCaptcha),
+        clock: Arc::clone(&clock),
+    }));
+    let session_policy = leaf_kernel::policy::SessionPolicy {
+        inactivity_seconds: config.session_inactivity_seconds,
+        remember_me_seconds: config.session_remember_me_seconds,
+    };
+    let session_service = Arc::new(app_auth::SessionService::new(
+        sessions.clone(),
+        Arc::clone(&clock),
+        session_policy,
+    ));
+    let access = Arc::new(AccessService::new(roles.clone(), users.clone()));
+    let node_service = Arc::new(NodeService::new(
+        nodes.clone(),
+        servers.clone(),
+        gateway.clone(),
+        Arc::clone(&clock),
+    ));
+    let server_service = Arc::new(ServerService::new(
+        servers.clone(),
+        nodes.clone(),
+        queue,
+        gateway,
+    ));
+    let organization_service = Arc::new(OrganizationService::new(
+        organizations.clone(),
+        users.clone(),
+        Arc::clone(&clock),
+        Arc::new(PgOrganizationResources {
+            servers: servers.clone(),
+        }),
+        Arc::new(PgActiveOrganizationStore::new(connection.clone())),
+    ));
+    let settings_service = Arc::new(SettingsService::new(settings));
+    let api_key_service = Arc::new(ApiKeyService::new(
+        api_keys,
+        users.clone(),
+        roles,
+        organizations.clone(),
+        Arc::clone(&clock),
+        Arc::new(app_api_keys::Sha256SecretHasher),
+    ));
+    let sso = build_sso(
+        config,
+        connection,
+        users.clone(),
+        organizations.clone(),
+        sessions,
+        Arc::clone(&clock),
+    )?;
+
+    // The installation's two-factor requirement and the Root Admin seed.
+    let two_factor_requirement: leaf_kernel::policy::TwoFactorRequirement = config
+        .two_factor_requirement
+        .parse()
+        .context("two_factor_requirement")?;
+    let _ = access
+        .ensure_root_admin(leaf_kernel::id::RoleId::new())
+        .await
+        .context("seeding the Root Admin role")?;
+
+    Ok(http_core::AppState {
+        auth,
+        session_service,
+        nodes: node_service,
+        servers: server_service,
+        access,
+        organizations: organization_service,
+        settings: settings_service,
+        sso,
+        stats_interval: Duration::from_millis(config.stats_interval_ms),
+        two_factor_requirement,
+        api_keys: Some(api_key_service),
+        clock,
+    })
+}
+
+/// Assemble the SSO service over its Postgres-backed adapters.
+fn build_sso(
+    config: &ApiConfig,
+    connection: &DatabaseConnection,
+    users: Arc<PgUserRepository>,
+    organizations: Arc<PgOrganizationRepository>,
+    sessions: Arc<PgSessionRepository>,
+    clock: Arc<dyn Clock>,
+) -> anyhow::Result<Arc<SsoService>> {
+    let webauthn = app_sso::WebauthnRsEngine::new("localhost", "http://localhost:5173")
+        .context("building the WebAuthn engine")?;
+    Ok(Arc::new(SsoService::new(SsoPorts {
+        users,
+        organizations,
+        providers: Arc::new(PgIdentityProviderRepository::new(connection.clone())),
+        identities: Arc::new(PgLinkedIdentityRepository::new(connection.clone())),
+        passkeys: Arc::new(PgPasskeyRepository::new(connection.clone())),
+        email_changes: Arc::new(PgEmailChangeRepository::new(connection.clone())),
+        oidc: Arc::new(app_sso::OpenidConnectClient::new().context("building the OIDC client")?),
+        oauth: Arc::new(app_sso::Oauth2SocialClient::new().context("building the OAuth client")?),
+        sessions: Arc::new(DeviceSessionIssuer::new(sessions, Arc::clone(&clock))),
+        handoff: Arc::new(app_sso::HmacHandoffSigner::new(
+            Arc::new(app_sso::StaticSecretKey::new(
+                config.handoff_secret.clone().into_bytes(),
+            )),
+            Arc::clone(&clock),
+        )),
+        clock,
+        web: Arc::new(webauthn),
+        challenges: Arc::new(PgChallengeStore::new(connection.clone())),
+    })))
+}
+
+/// Open the sqlx pool the session store reads through.
+async fn pool_for_sessions(database_url: &str) -> anyhow::Result<sea_orm::sqlx::postgres::PgPool> {
+    sea_orm::sqlx::postgres::PgPoolOptions::new()
+        .max_connections(2)
+        .connect(database_url)
+        .await
+        .context("opening the session store pool")
+}
+
 /// The panel's router: resource crates, sessions, and the layers around them.
-fn app(state: http_core::AppState, config: &ApiConfig) -> Router {
+fn app(state: http_core::AppState, config: &ApiConfig, store: PostgresStore) -> Router {
     let origins: Vec<HeaderValue> = config
         .cors_origins
         .iter()
@@ -204,7 +381,12 @@ fn app(state: http_core::AppState, config: &ApiConfig) -> Router {
         .merge(http_users::router())
         .merge(http_nodes::router())
         .merge(http_servers::router())
-        .layer(SessionManagerLayer::new(MemoryStore::default()));
+        .merge(http_access::router())
+        .merge(http_settings::router())
+        .merge(http_organizations::router())
+        .merge(http_api_keys::router())
+        .merge(http_sso::router())
+        .layer(SessionManagerLayer::new(store));
 
     Router::new()
         .merge(http_core::health_router())
@@ -258,4 +440,24 @@ fn node_lookup(nodes: Arc<PgNodeRepository>) -> Arc<dyn Fn(NodeId) -> NodeLookup
             }))
         })
     })
+}
+
+/// Whether an organization still owns servers, for deletion refusal.
+struct PgOrganizationResources {
+    servers: Arc<PgServerRepository>,
+}
+
+#[async_trait::async_trait]
+impl app_organizations::OrganizationResources for PgOrganizationResources {
+    async fn owns_servers(
+        &self,
+        organization_id: leaf_kernel::id::OrganizationId,
+    ) -> Result<bool, leaf_kernel::error::DomainError> {
+        let owned = domain_servers::ServerRepository::list_by_organization(
+            self.servers.as_ref(),
+            organization_id,
+        )
+        .await?;
+        Ok(!owned.is_empty())
+    }
 }

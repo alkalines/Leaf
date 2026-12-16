@@ -9,6 +9,7 @@ use axum::response::Response;
 use domain_users::UserRepository as _;
 use http_core::testing::{CountingTotp, Harness};
 use leaf_kernel::id::NodeId;
+use leaf_kernel::policy::TwoFactorRequirement;
 use tower::ServiceExt;
 use tower_sessions::SessionManagerLayer;
 
@@ -36,7 +37,7 @@ async fn json(response: Response) -> serde_json::Value {
 }
 
 async fn login(app: &Router, email: &str, password: &str) -> String {
-    let body = format!(r#"{{"email":"{email}","password":"{password}"}}"#);
+    let body = format!(r#"{{"identifier":"{email}","password":"{password}"}}"#);
     let response = send(
         app,
         Request::builder()
@@ -161,7 +162,7 @@ async fn wrong_credentials_are_401() {
             .uri("/api/v1/sessions")
             .header("content-type", "application/json")
             .body(Body::from(
-                r#"{"email":"owner@example.com","password":"wrong"}"#,
+                r#"{"identifier":"owner@example.com","password":"wrong"}"#,
             ))
             .expect("a valid request"),
     )
@@ -307,7 +308,9 @@ async fn activating_two_factor_needs_the_code_it_issued() {
             .expect("a valid request"),
     )
     .await;
-    assert_eq!(confirmed.status(), StatusCode::NO_CONTENT);
+    assert_eq!(confirmed.status(), StatusCode::OK);
+    let codes = json(confirmed).await;
+    assert_eq!(codes["recovery_codes"].as_array().map(Vec::len), Some(10));
 
     let me = send(
         &app,
@@ -326,12 +329,13 @@ async fn activating_two_factor_needs_the_code_it_issued() {
 async fn an_administrator_lists_and_removes_accounts() {
     let harness = Harness::new(NodeId::new());
     let app = app(&harness);
-    harness
+    let admin = harness
         .state
         .auth
         .register("admin@example.com", "pw")
         .await
         .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
     harness
         .state
         .auth
@@ -415,4 +419,218 @@ async fn a_plain_user_cannot_change_another_account() {
     .await;
 
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_covered_unenrolled_user_is_refused_other_endpoints_until_two_factor_setup() {
+    let mut harness = Harness::new(NodeId::new());
+    harness.state.two_factor_requirement = TwoFactorRequirement::All;
+    let app = app(&harness);
+    let user = harness
+        .state
+        .auth
+        .register("owner@example.com", "pw")
+        .await
+        .expect("registers");
+    let cookie = login(&app, "owner@example.com", "pw").await;
+
+    // Only two-factor setup, self read, and logout are allowed.
+    let refused = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/users")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+
+    let started = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/users/me/two-factor")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(started.status(), StatusCode::OK);
+    let activation = json(started).await;
+    let at = harness.clock.now();
+    let code = CountingTotp
+        .code_at(
+            activation["secret"].as_str().expect("a secret"),
+            u64::try_from(at.as_second()).expect("post-epoch"),
+        )
+        .expect("a code");
+    let confirmed = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/users/me/two-factor/verifications")
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(format!(r#"{{"code":"{code}"}}"#)))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(confirmed.status(), StatusCode::OK);
+
+    // Once enrolled, the account is allowed through.
+    let allowed = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/users/me")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(allowed.status(), StatusCode::OK);
+    let _ = user;
+}
+
+#[tokio::test]
+async fn an_administrator_is_covered_by_the_admins_requirement_while_a_plain_user_is_not() {
+    let mut harness = Harness::new(NodeId::new());
+    harness.state.two_factor_requirement = TwoFactorRequirement::Admins;
+    let app = app(&harness);
+    let admin = harness
+        .state
+        .auth
+        .register("admin@example.com", "pw")
+        .await
+        .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
+    harness
+        .state
+        .auth
+        .register("plain@example.com", "pw")
+        .await
+        .expect("registers");
+    let admin_cookie = login(&app, "admin@example.com", "pw").await;
+    let plain_cookie = login(&app, "plain@example.com", "pw").await;
+
+    let admin_refused = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/users/me")
+            .header("cookie", &admin_cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(
+        admin_refused.status(),
+        StatusCode::OK,
+        "self read is allowed"
+    );
+
+    let admin_list = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/users")
+            .header("cookie", &admin_cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(admin_list.status(), StatusCode::FORBIDDEN);
+
+    let plain_self = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/users/me")
+            .header("cookie", &plain_cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(plain_self.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn profile_avatar_requires_uploads_enabled_and_clears_with_null() {
+    let harness = Harness::new(NodeId::new());
+    let app = app(&harness);
+    harness
+        .state
+        .auth
+        .register("owner@example.com", "pw")
+        .await
+        .expect("registers");
+    let cookie = login(&app, "owner@example.com", "pw").await;
+    let image = "data:image/png;base64,aGVsbG8=";
+
+    // Default provider is initials: uploads are refused.
+    let refused = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri("/api/v1/users/me")
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(format!(r#"{{"avatar":"{image}"}}"#)))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Enable uploads as an administrator.
+    harness
+        .state
+        .settings
+        .set_branding(app_settings::BrandingChanges {
+            avatar_provider: Some(domain_settings::AvatarProviderSetting::Uploads),
+            ..Default::default()
+        })
+        .await
+        .expect("saves branding");
+
+    let uploaded = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri("/api/v1/users/me")
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(format!(
+                r#"{{"avatar":"{image}","customization":{{"density":"compact"}}}}"#
+            )))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(uploaded.status(), StatusCode::OK);
+    let body = json(uploaded).await;
+    assert_eq!(body["avatar"], image);
+    assert_eq!(body["customization"]["density"], "compact");
+
+    let cleared = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri("/api/v1/users/me")
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"avatar":null}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(cleared.status(), StatusCode::OK);
+    assert_eq!(json(cleared).await["avatar"], serde_json::Value::Null);
+
+    let invalid = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri("/api/v1/users/me")
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"customization":"compact"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(invalid.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }

@@ -1,0 +1,302 @@
+//! The settings service: branding reads and writes, the public subset,
+//! the avatar provider gate, and theme resolution over stored settings.
+
+use std::sync::Arc;
+
+use domain_settings::{AvatarProviderSetting, Branding, SettingsRepository, ThemeMode};
+use leaf_kernel::error::DomainError;
+use serde::{Deserialize, Serialize};
+
+use crate::appearance::resolve_appearance;
+use crate::assets::{AssetValidator, ImageAssetValidator};
+
+/// A partial branding update; outer None leaves a field unchanged,
+/// inner None clears a nullable field (logo, favicon, forced theme).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct BrandingChanges {
+    /// New site name.
+    pub site_name: Option<String>,
+    /// New logo reference, or Some(None) to clear it.
+    pub logo: Option<Option<String>>,
+    /// New favicon reference, or Some(None) to clear it.
+    pub favicon: Option<Option<String>>,
+    /// New primary color (#rrggbb).
+    pub primary_color: Option<String>,
+    /// New accent color (#rrggbb).
+    pub accent_color: Option<String>,
+    /// New installation default theme.
+    pub default_theme: Option<ThemeMode>,
+    /// Whether light mode is offered.
+    pub light_enabled: Option<bool>,
+    /// Whether dark mode is offered.
+    pub dark_enabled: Option<bool>,
+    /// Forced theme, or Some(None) to stop forcing.
+    pub forced_theme: Option<Option<ThemeMode>>,
+    /// Whether the attribution footer is shown.
+    pub attribution_visible: Option<bool>,
+    /// Avatar provider.
+    pub avatar_provider: Option<AvatarProviderSetting>,
+}
+
+/// The full branding settings, as shown on the admin settings screen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrandingView {
+    /// Site name.
+    pub site_name: String,
+    /// Logo reference, when set.
+    pub logo: Option<String>,
+    /// Favicon reference, when set.
+    pub favicon: Option<String>,
+    /// Primary color (#rrggbb).
+    pub primary_color: String,
+    /// Accent color (#rrggbb).
+    pub accent_color: String,
+    /// Installation default theme.
+    pub default_theme: ThemeMode,
+    /// Whether light mode is offered.
+    pub light_enabled: bool,
+    /// Whether dark mode is offered.
+    pub dark_enabled: bool,
+    /// Forced theme, when pinned by an administrator.
+    pub forced_theme: Option<ThemeMode>,
+    /// Whether the attribution footer is shown.
+    pub attribution_visible: bool,
+    /// Avatar provider.
+    pub avatar_provider: AvatarProviderSetting,
+}
+
+/// The footer attribution, always carrying text and URL even when hidden.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttributionView {
+    /// Attribution text.
+    pub text: String,
+    /// Repository the text links to.
+    pub url: String,
+    /// Whether the footer should render it.
+    pub visible: bool,
+}
+
+/// The unauthenticated branding subset rendered before sign-in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublicBranding {
+    /// Site name.
+    pub site_name: String,
+    /// Logo reference, when set.
+    pub logo: Option<String>,
+    /// Favicon reference, when set.
+    pub favicon: Option<String>,
+    /// Primary color (#rrggbb).
+    pub primary_color: String,
+    /// Accent color (#rrggbb).
+    pub accent_color: String,
+    /// Installation default theme.
+    pub default_theme: ThemeMode,
+    /// Whether light mode is offered.
+    pub light_enabled: bool,
+    /// Whether dark mode is offered.
+    pub dark_enabled: bool,
+    /// Forced theme, when pinned by an administrator.
+    pub forced_theme: Option<ThemeMode>,
+    /// Attribution metadata; text and URL are present even when hidden.
+    pub attribution: AttributionView,
+}
+
+/// Branding settings service over the settings repository.
+///
+/// Authorization is the caller's job: the HTTP layer gates writes behind an
+/// administrator extractor. This service validates and persists, and it
+/// validates before saving, so a rejected change keeps the previous value.
+pub struct SettingsService {
+    repository: Arc<dyn SettingsRepository>,
+    validator: Arc<dyn AssetValidator>,
+}
+
+impl SettingsService {
+    /// Build the service with the default image asset validator.
+    #[must_use]
+    pub fn new(repository: Arc<dyn SettingsRepository>) -> Self {
+        Self::with_asset_validator(repository, Arc::new(ImageAssetValidator))
+    }
+
+    /// Build the service with a custom asset validator.
+    #[must_use]
+    pub fn with_asset_validator(
+        repository: Arc<dyn SettingsRepository>,
+        validator: Arc<dyn AssetValidator>,
+    ) -> Self {
+        Self {
+            repository,
+            validator,
+        }
+    }
+
+    /// Load the current branding settings.
+    ///
+    /// # Errors
+    ///
+    /// Propagates a repository failure.
+    pub async fn branding(&self) -> Result<BrandingView, DomainError> {
+        let branding = self.repository.load_branding().await?;
+        Ok(BrandingView::from(&branding))
+    }
+
+    /// Load the unauthenticated branding subset for the sign-in view.
+    ///
+    /// # Errors
+    ///
+    /// Propagates a repository failure.
+    pub async fn public_branding(&self) -> Result<PublicBranding, DomainError> {
+        let branding = self.repository.load_branding().await?;
+        Ok(PublicBranding::from(&branding))
+    }
+
+    /// Apply branding changes atomically: every field is validated and the
+    /// merged settings are rebuilt through the domain invariants before
+    /// anything is saved, so a rejection keeps the previous settings.
+    ///
+    /// # Errors
+    ///
+    /// Returns a validation error for a blank site name, a malformed color,
+    /// an unsupported or oversized logo/favicon, both modes disabled, or a
+    /// disabled default theme. Propagates repository failures.
+    pub async fn set_branding(
+        &self,
+        changes: BrandingChanges,
+    ) -> Result<BrandingView, DomainError> {
+        let current = self.repository.load_branding().await?;
+
+        if let Some(Some(logo)) = &changes.logo {
+            self.validator.validate("logo", logo).await?;
+        }
+        if let Some(Some(favicon)) = &changes.favicon {
+            self.validator.validate("favicon", favicon).await?;
+        }
+
+        let candidate = Branding::new(
+            changes
+                .site_name
+                .unwrap_or_else(|| current.site_name().to_owned()),
+            changes
+                .logo
+                .unwrap_or_else(|| current.logo().map(ToOwned::to_owned)),
+            changes
+                .favicon
+                .unwrap_or_else(|| current.favicon().map(ToOwned::to_owned)),
+            changes
+                .primary_color
+                .unwrap_or_else(|| current.primary_color().to_owned()),
+            changes
+                .accent_color
+                .unwrap_or_else(|| current.accent_color().to_owned()),
+            changes.default_theme.unwrap_or(current.default_theme()),
+            changes.light_enabled.unwrap_or(current.light_enabled()),
+            changes.dark_enabled.unwrap_or(current.dark_enabled()),
+            changes.forced_theme.unwrap_or(current.forced_theme()),
+            changes
+                .attribution_visible
+                .unwrap_or(current.attribution_visible()),
+            changes.avatar_provider.unwrap_or(current.avatar_provider()),
+        )?;
+
+        self.repository.save_branding(&candidate).await?;
+        Ok(BrandingView::from(&candidate))
+    }
+
+    /// The configured avatar provider.
+    ///
+    /// # Errors
+    ///
+    /// Propagates a repository failure.
+    pub async fn avatar_provider(&self) -> Result<AvatarProviderSetting, DomainError> {
+        Ok(self.repository.load_branding().await?.avatar_provider())
+    }
+
+    /// Refuse avatar uploads unless the provider is uploads.
+    ///
+    /// # Errors
+    ///
+    /// Returns a validation error when uploads are not enabled.
+    /// Propagates repository failures.
+    pub async fn assert_uploads_allowed(&self) -> Result<(), DomainError> {
+        if self.avatar_provider().await?.allows_uploads() {
+            Ok(())
+        } else {
+            Err(DomainError::validation(
+                "avatar_provider",
+                "uploads are not enabled",
+            ))
+        }
+    }
+
+    /// The footer attribution metadata, always with text and URL; only the
+    /// visibility flag follows the setting, so the footer hides it while
+    /// panel metadata still reports it.
+    ///
+    /// # Errors
+    ///
+    /// Propagates a repository failure.
+    pub async fn attribution(&self) -> Result<AttributionView, DomainError> {
+        let branding = self.repository.load_branding().await?;
+        Ok(attribution_view(&branding))
+    }
+
+    /// Resolve the effective theme for a stored preference (or none, for a
+    /// signed-out visitor with no device-local choice), against the
+    /// current installation settings.
+    ///
+    /// # Errors
+    ///
+    /// Propagates a repository failure.
+    pub async fn effective_theme(
+        &self,
+        user_preference: Option<ThemeMode>,
+    ) -> Result<ThemeMode, DomainError> {
+        let branding = self.repository.load_branding().await?;
+        Ok(resolve_appearance(user_preference, &branding))
+    }
+}
+
+/// Build the attribution view from the stored visibility.
+fn attribution_view(branding: &Branding) -> AttributionView {
+    let attribution = Branding::attribution();
+    AttributionView {
+        text: attribution.text,
+        url: attribution.url,
+        visible: branding.attribution_visible(),
+    }
+}
+
+impl From<&Branding> for BrandingView {
+    fn from(branding: &Branding) -> Self {
+        Self {
+            site_name: branding.site_name().to_owned(),
+            logo: branding.logo().map(ToOwned::to_owned),
+            favicon: branding.favicon().map(ToOwned::to_owned),
+            primary_color: branding.primary_color().to_owned(),
+            accent_color: branding.accent_color().to_owned(),
+            default_theme: branding.default_theme(),
+            light_enabled: branding.light_enabled(),
+            dark_enabled: branding.dark_enabled(),
+            forced_theme: branding.forced_theme(),
+            attribution_visible: branding.attribution_visible(),
+            avatar_provider: branding.avatar_provider(),
+        }
+    }
+}
+
+impl From<&Branding> for PublicBranding {
+    fn from(branding: &Branding) -> Self {
+        Self {
+            site_name: branding.site_name().to_owned(),
+            logo: branding.logo().map(ToOwned::to_owned),
+            favicon: branding.favicon().map(ToOwned::to_owned),
+            primary_color: branding.primary_color().to_owned(),
+            accent_color: branding.accent_color().to_owned(),
+            default_theme: branding.default_theme(),
+            light_enabled: branding.light_enabled(),
+            dark_enabled: branding.dark_enabled(),
+            forced_theme: branding.forced_theme(),
+            attribution: attribution_view(branding),
+        }
+    }
+}

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod panel;
 
-pub use panel::{ApiConfig, WorkerConfig};
+pub use panel::{ApiConfig, MailConfig, WorkerConfig};
 
 /// Everything the node agent needs to run.
 #[derive(Debug, Clone, Serialize, Deserialize)]
