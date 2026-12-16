@@ -259,34 +259,36 @@ export function AdminOrganizationsScreen() {
             <TableRow key={organization.id}>
               <TableCell className="font-medium">{organization.name}</TableCell>
               <TableCell>{organization.slug}</TableCell>
-              <TableCell className="flex gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    setSelected(organization)
-                    setDraft({
-                      name: organization.name,
-                      slug: organization.slug,
-                    })
-                    setMessage(null)
-                  }}
-                >
-                  Inspect
-                </Button>
-                {canDelete ? (
+              <TableCell>
+                <div className="flex flex-nowrap gap-2">
                   <Button
-                    variant="destructive"
+                    variant="outline"
                     size="sm"
-                    disabled={remove.isPending}
                     onClick={() => {
+                      setSelected(organization)
+                      setDraft({
+                        name: organization.name,
+                        slug: organization.slug,
+                      })
                       setMessage(null)
-                      remove.mutate(organization.id)
                     }}
                   >
-                    Delete
+                    Inspect
                   </Button>
-                ) : null}
+                  {canDelete ? (
+                    <Button
+                      variant="destructive"
+                      size="sm"
+                      disabled={remove.isPending}
+                      onClick={() => {
+                        setMessage(null)
+                        remove.mutate(organization.id)
+                      }}
+                    >
+                      Delete
+                    </Button>
+                  ) : null}
+                </div>
               </TableCell>
             </TableRow>
           ))}
@@ -360,43 +362,45 @@ export function AdminOrganizationsScreen() {
                         <TableCell>
                           <Badge variant="secondary">{member.role}</Badge>
                         </TableCell>
-                        <TableCell className="flex gap-2">
-                          <Select
-                            value={member.role}
-                            onValueChange={(role) => {
-                              setMessage(null)
-                              changeMemberRole.mutate({
-                                organizationId: selected.id,
-                                userId: member.user_id,
-                                role,
-                              })
-                            }}
-                          >
-                            <SelectTrigger className="w-28" size="sm">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {MEMBER_ROLES.map((role) => (
-                                <SelectItem key={role} value={role}>
-                                  {role}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                          <Button
-                            variant="destructive"
-                            size="sm"
-                            disabled={removeMember.isPending}
-                            onClick={() => {
-                              setMessage(null)
-                              removeMember.mutate({
-                                organizationId: selected.id,
-                                userId: member.user_id,
-                              })
-                            }}
-                          >
-                            Remove
-                          </Button>
+                        <TableCell>
+                          <div className="flex flex-nowrap gap-2">
+                            <Select
+                              value={member.role}
+                              onValueChange={(role) => {
+                                setMessage(null)
+                                changeMemberRole.mutate({
+                                  organizationId: selected.id,
+                                  userId: member.user_id,
+                                  role,
+                                })
+                              }}
+                            >
+                              <SelectTrigger className="w-28" size="sm">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {MEMBER_ROLES.map((role) => (
+                                  <SelectItem key={role} value={role}>
+                                    {role}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                            <Button
+                              variant="destructive"
+                              size="sm"
+                              disabled={removeMember.isPending}
+                              onClick={() => {
+                                setMessage(null)
+                                removeMember.mutate({
+                                  organizationId: selected.id,
+                                  userId: member.user_id,
+                                })
+                              }}
+                            >
+                              Remove
+                            </Button>
+                          </div>
                         </TableCell>
                       </TableRow>
                     ))}

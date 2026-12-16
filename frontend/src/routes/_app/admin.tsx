@@ -24,12 +24,12 @@ function AdminLayout() {
     <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
       <nav
         aria-label="Administration"
-        className="flex shrink-0 flex-wrap gap-1 sm:w-48 sm:flex-col"
+        className="no-scrollbar flex shrink-0 gap-1 overflow-x-auto sm:w-48 sm:flex-col sm:overflow-visible"
       >
         <Link
           to="/admin"
           activeOptions={{ exact: true }}
-          className="rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground data-[status=active]:bg-muted data-[status=active]:text-foreground"
+          className="shrink-0 rounded-md px-2 py-1.5 text-sm whitespace-nowrap text-muted-foreground hover:bg-muted hover:text-foreground data-[status=active]:bg-muted data-[status=active]:text-foreground"
         >
           Overview
         </Link>
@@ -37,7 +37,7 @@ function AdminLayout() {
           <Link
             key={section.key}
             to={section.to}
-            className="rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground data-[status=active]:bg-muted data-[status=active]:text-foreground"
+            className="shrink-0 rounded-md px-2 py-1.5 text-sm whitespace-nowrap text-muted-foreground hover:bg-muted hover:text-foreground data-[status=active]:bg-muted data-[status=active]:text-foreground"
           >
             {section.label}
           </Link>

@@ -12,6 +12,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { useLogout, useSession } from "@/features/sessions/hooks"
+import { UserAvatar } from "./user-avatar"
 import { UserView } from "./user-view"
 
 export type UserButtonProps = {
@@ -52,7 +53,11 @@ export function UserButton({
         aria-label={size === "icon" ? "Account" : undefined}
         className={
           size === "icon"
-            ? cn("rounded-full", className)
+            ? cn(
+                buttonVariants({ variant, size: "icon" }),
+                "rounded-full",
+                className,
+              )
             : cn(
                 buttonVariants({ variant, size: "lg" }),
                 "h-auto py-2.5 font-normal",
@@ -60,8 +65,14 @@ export function UserButton({
               )
         }
       >
-        <UserView hideSubtitle={size === "icon"} />
-        <ChevronsUpDown className="ml-auto size-4" />
+        {size === "icon" ? (
+          <UserAvatar className="size-8" />
+        ) : (
+          <>
+            <UserView />
+            <ChevronsUpDown className="ml-auto size-4" />
+          </>
+        )}
       </DropdownMenuTrigger>
 
       <DropdownMenuContent

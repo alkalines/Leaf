@@ -890,7 +890,7 @@ fn parse_organization(text: &str) -> Result<OrganizationId, ApiError> {
 
 fn map_sso_error(error: DomainError) -> ApiError {
     match error {
-        DomainError::Forbidden => ApiError::unauthorized(),
+        DomainError::Forbidden => ApiError::sign_in_failed(),
         other => ApiError::from(other),
     }
 }

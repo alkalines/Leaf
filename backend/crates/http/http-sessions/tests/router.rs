@@ -119,7 +119,8 @@ async fn wrong_credentials_are_401_without_naming_the_field() {
     assert_eq!(wrong, StatusCode::UNAUTHORIZED);
     let unknown_body = json(unknown_response).await;
     let wrong_body = json(wrong_response).await;
-    assert_eq!(unknown_body["detail"], wrong_body["detail"]);
+    assert_eq!(unknown_body["detail"], "Wrong email or password.");
+    assert_eq!(wrong_body["detail"], "Wrong email or password.");
 }
 
 #[tokio::test]
@@ -256,6 +257,7 @@ async fn a_two_factor_challenge_refuses_a_wrong_code() {
     )
     .await;
     assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(json(refused).await["detail"], "Invalid or expired code.");
 }
 
 #[tokio::test]

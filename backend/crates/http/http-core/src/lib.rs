@@ -124,6 +124,39 @@ impl ApiError {
         )
     }
 
+    /// Wrong email, username, or password.
+    #[must_use]
+    pub fn wrong_credentials() -> Self {
+        Self::new(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "Not logged in",
+            "Wrong email or password.",
+        )
+    }
+
+    /// Wrong or expired two-factor code.
+    #[must_use]
+    pub fn invalid_code() -> Self {
+        Self::new(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "Not logged in",
+            "Invalid or expired code.",
+        )
+    }
+
+    /// An external sign-in could not be completed.
+    #[must_use]
+    pub fn sign_in_failed() -> Self {
+        Self::new(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "Not logged in",
+            "Sign-in could not be completed.",
+        )
+    }
+
     /// Logged in but not allowed.
     #[must_use]
     pub fn forbidden() -> Self {
