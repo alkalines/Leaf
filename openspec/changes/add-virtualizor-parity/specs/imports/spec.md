@@ -21,6 +21,10 @@ An administrator SHALL import servers from SolusVM, Proxmox, OpenVZ 6 and 7, Xen
 - **WHEN** an instance cannot be imported
 - **THEN** the task fails with the reason and other instances continue
 
+#### Scenario: Source unreachable reported
+- **WHEN** the administrator supplies an unreachable or invalid source
+- **THEN** the discovery fails with the connection error and no server is created
+
 ### Requirement: Import VPS backups
 An administrator SHALL import backup archives produced by a supported source into the backup library so they can be restored into Leaf servers.
 

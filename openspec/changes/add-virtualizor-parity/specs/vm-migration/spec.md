@@ -7,7 +7,7 @@ Moving a server, or only its disk, between nodes and storage pools.
 ## ADDED Requirements
 
 ### Requirement: Server migration
-An administrator SHALL migrate a server from its current node to another node in the same cluster. Migration SHALL support a live mode for running servers when the node supports it and an offline mode otherwise. The source node SHALL stop or transfer the instance, the destination node SHALL receive it, and the server record SHALL update its node after success. A failed migration SHALL leave the server on its original node with the reason recorded.
+An administrator SHALL migrate a server to another node in the same cluster, live when the node supports it and offline otherwise. The destination node SHALL receive the instance and the server record SHALL name it after success. A failed migration SHALL leave the server on its original node with the reason recorded. Migration SHALL require matching virtualization, a different node, an unlocked server, no passthrough devices, and sufficient destination RAM and storage.
 
 #### Scenario: Offline migration
 - **WHEN** an administrator migrates a stopped server to another node
@@ -25,8 +25,32 @@ An administrator SHALL migrate a server from its current node to another node in
 - **WHEN** the destination node equals the current node
 - **THEN** the response is 422
 
+#### Scenario: Different virtualization refused
+- **WHEN** the destination node runs a different virtualization kind than the server
+- **THEN** the response is 422
+
+#### Scenario: Locked server migration refused
+- **WHEN** an administrator migrates a locked server
+- **THEN** the response is 409
+
+#### Scenario: Passthrough server migration refused
+- **WHEN** an administrator migrates a server that has a USB or PCI passthrough device attached
+- **THEN** the response is 409
+
+#### Scenario: Insufficient destination RAM refused
+- **WHEN** the destination node lacks enough free RAM for the server
+- **THEN** the response is 409
+
+#### Scenario: Insufficient destination storage refused
+- **WHEN** no destination storage pool has enough free space for the server disk
+- **THEN** the response is 409
+
+#### Scenario: Live migration unsupported refused
+- **WHEN** live migration is requested for a server whose virtualization does not support it
+- **THEN** the response is 422
+
 ### Requirement: Disk migration
-An administrator SHALL migrate a server's disk from one storage pool to another on the same node. Disk migration SHALL copy the disk, update the server's storage reference, and remove the old disk only after the copy succeeds.
+An administrator SHALL migrate a server's disk from one storage pool to another on the same node. Disk migration SHALL copy the disk, update the server's storage reference, and remove the old disk only after the copy succeeds. A locked server or a server in HA SHALL refuse disk migration with 409. A destination pool with insufficient space or mismatched format SHALL be refused.
 
 #### Scenario: Disk moved
 - **WHEN** an administrator migrates a disk to another pool
@@ -35,6 +59,14 @@ An administrator SHALL migrate a server's disk from one storage pool to another 
 #### Scenario: Copy failure keeps old disk
 - **WHEN** the copy fails
 - **THEN** the server still uses the original disk and the error is recorded
+
+#### Scenario: Same pool refused
+- **WHEN** the destination pool equals the source pool
+- **THEN** the response is 422
+
+#### Scenario: HA disk migration refused
+- **WHEN** an administrator migrates a disk of a server in HA
+- **THEN** the response is 409
 
 ### Requirement: QCOW2 migration
 An administrator SHALL migrate a server's disk as a QCOW2 image, converting from or to another format when requested. The conversion SHALL run as a task and SHALL report progress.

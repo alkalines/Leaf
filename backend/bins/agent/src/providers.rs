@@ -13,7 +13,7 @@ use leaf_config::AgentConfig;
 /// The credentials Wings uses to reach the shim, from the dev node config.
 ///
 /// A node's own configuration names its token; the dev default matches
-/// `/etc/pelican/config.yml` written by `scripts/setup-wsl.sh`.
+/// `/etc/pelican/config.yml` written by `docker/node-init.sh`.
 fn credentials(config: &AgentConfig) -> wings_shim::Credentials {
     wings_shim::Credentials::new(config.wings_token_id.clone(), config.wings_token.clone())
 }

@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Server record
-Every server SHALL have a unique id, an owner, a hosting node, a name, a kind (VM, container, or game), a resource spec of CPU cores, memory and disk, an image, and provider-specific extras. A resource spec with a non-positive value SHALL be rejected. A server SHALL also carry an optional hostname, the OS template or ISO it was created from, notes, tags, a lock flag, a rescue flag, bandwidth limit and usage, network speed caps, a VPS plan reference, and advanced VM configuration in its extras.
+Every server SHALL have a unique id, an owner, a hosting node, a name, a kind (VM, container, or game), a resource spec of CPU cores, memory and disk, an image, and provider-specific extras. A resource spec with a non-positive value SHALL be rejected. A server SHALL also carry an optional hostname, the OS template or ISO it was created from, notes, tags, lock and rescue flags, bandwidth limit and usage, speed caps, a plan reference, suspension flags, and advanced VM configuration in its extras.
 
 #### Scenario: Valid record accepted
 - **WHEN** a server is created with a positive resource spec
@@ -18,7 +18,7 @@ Every server SHALL have a unique id, an owner, a hosting node, a name, a kind (V
 - **THEN** the record carries both and defaults its lock and rescue flags to off
 
 ### Requirement: Server state machine
-A server SHALL be in exactly one state: `provisioning`, `running`, `stopped`, `error`, `deleting`, `rebuilding`, `cloning`, `migrating`, `resizing`, `rescuing`, or `restoring_backup`. The permitted transitions are `provisioning → running`, `running → stopped`, `stopped → running`, and from any state to `error` or `deleting`, plus the lifecycle transitions in the requirement "Lifecycle state transitions". A transition outside this set SHALL be rejected with a conflict error.
+A server SHALL be in exactly one state: `provisioning`, `running`, `stopped`, `error`, `deleting`, `rebuilding`, `cloning`, `migrating`, `resizing`, `rescuing`, `restoring_backup`, or `suspended`. The permitted transitions are `provisioning → running`, `running → stopped`, `stopped → running`, and from any state to `error` or `deleting`, plus the lifecycle and suspension transitions. A transition outside this set SHALL be rejected with a conflict error.
 
 #### Scenario: Provisioning completes
 - **WHEN** a provisioning server is marked as running
@@ -35,6 +35,10 @@ A server SHALL be in exactly one state: `provisioning`, `running`, `stopped`, `e
 #### Scenario: Failure from any state
 - **WHEN** a server in any state is marked as errored with a reason
 - **THEN** its state becomes `error` and the record carries the failure reason
+
+#### Scenario: Suspension round trip
+- **WHEN** a running server is suspended and later unsuspended
+- **THEN** its state goes `running → suspended → stopped` and unsuspension returns it to `stopped`
 
 ### Requirement: Server endpoints
 `GET /servers` SHALL list the caller's servers (administrators see all and may filter by owner, tag, kind, and state); create, read, update, and delete follow the resource conventions of the API, with creation and deletion returning 202 in the provisioning/deleting state. The server detail SHALL expose rebuild, clone, resize, migrate, rescue, lock, hostname, root password, notes, tags, volumes, ISOs, and firewall as subresources governed by their capabilities.
@@ -63,3 +67,18 @@ A server SHALL allow lifecycle transitions between `running` or `stopped` and ea
 #### Scenario: Resize round trip
 - **WHEN** a stopped server is resized and the node succeeds
 - **THEN** its state goes `stopped → resizing → stopped`
+
+### Requirement: Suspension
+An administrator SHALL suspend a server, which stops the instance and marks it suspended; an administrator or the owner SHALL unsuspend it, which clears suspension and leaves the instance stopped until started. A suspended server SHALL refuse user power and lifecycle actions with 409. Suspension SHALL be recorded as an activity event.
+
+#### Scenario: Suspend running server
+- **WHEN** an administrator suspends a running server
+- **THEN** the instance stops and the server reports suspended
+
+#### Scenario: Suspended server refuses power
+- **WHEN** the owner tries to start a suspended server
+- **THEN** the response is 409
+
+#### Scenario: Unsuspend clears suspension
+- **WHEN** an administrator unsuspends a suspended server
+- **THEN** the server reports not suspended and can be started
