@@ -4,6 +4,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
+use domain_access::RoleRepository as _;
 use domain_servers::ServerRepository;
 use http_core::testing::Harness;
 use leaf_kernel::id::NodeId;
@@ -425,4 +426,108 @@ async fn logging_in_and_reading_the_current_session_round_trips() {
 
     assert!(text.contains("owner@example.com"), "{text}");
     assert!(text.contains("\"is_admin\":true"), "{text}");
+}
+
+#[tokio::test]
+async fn a_node_restricted_user_lists_only_their_node_and_gets_404_elsewhere() {
+    let harness = Harness::new(NodeId::new());
+    let admin = harness
+        .state
+        .auth
+        .register("admin@example.com", "pw")
+        .await
+        .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
+    let restricted = harness
+        .state
+        .auth
+        .register("restricted@example.com", "pw")
+        .await
+        .expect("registers");
+    let app = app(&harness);
+    let admin_cookie = login(&app, "admin@example.com", "pw").await;
+    let restricted_cookie = login(&app, "restricted@example.com", "pw").await;
+
+    let mut ids = Vec::new();
+    for name in ["node-a", "node-b"] {
+        let created = send(
+            &app,
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/nodes")
+                .header("cookie", &admin_cookie)
+                .header("content-type", "application/json")
+                .body(Body::from(format!(
+                    r#"{{"name":"{name}","hostname":"10.0.0.5","port":7171,"location":"rack-a"}}"#
+                )))
+                .expect("a valid request"),
+        )
+        .await;
+        assert_eq!(created.status(), StatusCode::CREATED);
+        let body = axum::body::to_bytes(created.into_body(), 64 * 1024)
+            .await
+            .expect("a readable body");
+        let node: serde_json::Value = serde_json::from_slice(&body).expect("a node document");
+        ids.push(node["id"].as_str().expect("an id").to_owned());
+    }
+    let mine: NodeId = ids[0].parse().expect("a node id");
+    let other: NodeId = ids[1].parse().expect("a node id");
+
+    // A restricted role granting node list and view on one node.
+    let role = domain_access::Role::new(
+        leaf_kernel::id::RoleId::new(),
+        "node-operators".to_owned(),
+        std::collections::BTreeSet::from([
+            domain_access::Permission::NodeList,
+            domain_access::Permission::NodeView,
+        ]),
+        Some(std::collections::BTreeSet::from([mine])),
+    )
+    .expect("a valid role");
+    harness.roles.create(&role).await.expect("stored");
+    harness
+        .roles
+        .assign(restricted.id(), role.id())
+        .await
+        .expect("assigned");
+
+    let listed = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/nodes")
+            .header("cookie", &restricted_cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(listed.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let page: serde_json::Value = serde_json::from_slice(&body).expect("a page");
+    let items = page["data"].as_array().expect("a list");
+    assert_eq!(items.len(), 1, "{page}");
+    assert_eq!(items[0]["id"], ids[0]);
+
+    let allowed = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/nodes/{mine}"))
+            .header("cookie", &restricted_cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(allowed.status(), StatusCode::OK);
+
+    let refused = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/nodes/{other}"))
+            .header("cookie", &restricted_cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::NOT_FOUND);
 }

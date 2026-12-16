@@ -1,20 +1,19 @@
-import type { OrganizationAuthClient } from "@better-auth-ui/core/plugins/organization"
-import { useAuth, useAuthPlugin, useSession } from "@better-auth-ui/react"
-import {
-  useActiveOrganization,
-  useListOrganizationMembers
-} from "@better-auth-ui/react/plugins/organization"
-import type { Organization } from "better-auth/client"
-import type { ComponentProps } from "react"
-
-import { Badge } from "@/components/ui/badge"
-import { organizationPlugin } from "@better-auth-ui/core/plugins/organization"
 import { cn } from "cn"
+import type { ComponentProps } from "react"
+import { Badge } from "@/components/ui/badge"
+import { Skeleton } from "@/components/ui/skeleton"
 import {
   OrganizationLogo,
-  type OrganizationLogoSize
+  type OrganizationLogoSize,
 } from "./organization-logo"
-import { OrganizationViewSkeleton } from "./organization-view-skeleton"
+
+export type OrganizationSummary = {
+  id?: string
+  name: string
+  slug?: string | null
+  logo?: string | null
+  role?: string | null
+}
 
 export type OrganizationViewProps = {
   className?: string
@@ -22,62 +21,31 @@ export type OrganizationViewProps = {
   size?: OrganizationLogoSize
   hideRole?: boolean
   hideSlug?: boolean
-  organization?: Partial<Organization>
+  organization?: OrganizationSummary | null
 }
 
-/**
- * Compact organization row: logo, primary name, secondary slug — analogous to `UserView`.
- */
+/// Compact organization row: logo, name, optional role badge, optional slug.
 export function OrganizationView({
   className,
   isPending,
   size = "md",
-  hideSlug: hideSlugProp,
-  hideRole,
+  hideSlug = false,
+  hideRole = false,
   organization,
   ...props
 }: OrganizationViewProps & ComponentProps<"div">) {
-  const { authClient } = useAuth<OrganizationAuthClient>()
-  const {
-    roles,
-    slugPrefix,
-    hideSlug: pluginHideSlug
-  } = useAuthPlugin(organizationPlugin)
-  const hideSlug = hideSlugProp ?? pluginHideSlug ?? false
-
-  const { data: session } = useSession(authClient)
-
-  const { data: activeOrganization, isPending: activeOrganizationPending } =
-    useActiveOrganization(authClient, {
-      enabled: !organization && !isPending
-    })
-
-  const resolvedOrganization = organization ?? activeOrganization
-
-  const { data: membersList, isPending: membersPending } =
-    useListOrganizationMembers(authClient, {
-      query: {
-        organizationId: resolvedOrganization?.id
-      },
-      enabled: !!resolvedOrganization?.id && !hideRole
-    })
-
-  const membership = membersList?.members.find(
-    (member) => member.userId === session?.user.id
-  )
-
-  if (
-    isPending ||
-    (!organization && activeOrganizationPending) ||
-    (!hideRole && !!resolvedOrganization?.id && membersPending)
-  ) {
+  if (isPending && !organization) {
     return (
-      <OrganizationViewSkeleton
-        className={className}
-        hideSlug={hideSlug}
-        size={size}
+      <div
+        className={cn("flex min-w-0 items-center gap-2", className)}
         {...props}
-      />
+      >
+        <Skeleton className="size-8 rounded-full" />
+        <div className="flex flex-col gap-1">
+          <Skeleton className="h-4 w-24" />
+          {!hideSlug && <Skeleton className="h-3 w-16" />}
+        </div>
+      </div>
     )
   }
 
@@ -87,7 +55,7 @@ export function OrganizationView({
       {...props}
     >
       <OrganizationLogo
-        organization={resolvedOrganization}
+        organization={organization}
         className={size === "sm" ? "size-5" : undefined}
         size={size === "lg" ? "md" : "sm"}
       />
@@ -95,20 +63,17 @@ export function OrganizationView({
       <div className="flex min-w-0 flex-col">
         <div className="flex min-w-0 items-center gap-2">
           <p className="truncate text-sm/tight font-medium text-foreground">
-            {resolvedOrganization?.name}
+            {organization?.name}
           </p>
-
-          {!hideRole && !!membership && (
+          {!hideRole && organization?.role && (
             <Badge variant="secondary" className="-my-0.5 shrink-0">
-              {roles[membership.role] ?? membership.role}
+              {organization.role}
             </Badge>
           )}
         </div>
-
-        {!hideSlug && !!resolvedOrganization?.slug && (
-          <p className="truncate overflow-x-hidden text-muted-foreground text-xs/tight font-mono">
-            {slugPrefix}
-            {resolvedOrganization.slug}
+        {!hideSlug && organization?.slug && (
+          <p className="truncate text-xs/tight font-mono text-muted-foreground">
+            {organization.slug}
           </p>
         )}
       </div>

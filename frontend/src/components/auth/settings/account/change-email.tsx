@@ -1,120 +1,86 @@
-import { getViewURL, validateEmailAddress } from "@better-auth-ui/core"
-import { useAuth, useChangeEmail, useSession } from "@better-auth-ui/react"
-import { useEffect } from "react"
+import { cn } from "cn"
+import { useEffect, useState } from "react"
 import { toast } from "sonner"
-
+import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardFooter } from "@/components/ui/card"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { Skeleton } from "@/components/ui/skeleton"
-import { cn } from "cn"
-import { isAuthFormFieldInvalid, useAuthForm } from "../../auth-form"
+import {
+  errorMessage,
+  useChangeEmail,
+  useSession,
+} from "@/features/sessions/hooks"
 
 export type ChangeEmailProps = {
   className?: string
 }
 
-/**
- * Render a card containing a form to view and update the authenticated user's email.
- *
- * Shows a loading skeleton until session data is available, displays the current
- * email as the form's default value, and sends a verification email to the
- * new address upon successful submission.
- *
- * @returns A JSX element rendering the change-email card and form
- */
+/// Change the account email; the panel requires the current password.
 export function ChangeEmail({ className }: ChangeEmailProps) {
-  const { authClient, basePaths, baseURL, localization, viewPaths } = useAuth()
-  const { data: session } = useSession(authClient)
-
-  const { mutateAsync: changeEmail, isPending } = useChangeEmail(authClient, {
-    onSuccess: () => toast.success(localization.settings.changeEmailSuccess)
-  })
-
-  const form = useAuthForm({
-    defaultValues: { email: "" },
-    onSubmit: async ({ value }) =>
-      changeEmail({
-        callbackURL: getViewURL(
-          baseURL,
-          basePaths.settings,
-          viewPaths.settings.account
-        ),
-        newEmail: value.email
-      })
-  })
+  const session = useSession()
+  const change = useChangeEmail()
+  const [email, setEmail] = useState("")
+  const [currentPassword, setCurrentPassword] = useState("")
 
   useEffect(() => {
-    if (session) form.reset({ email: session.user.email })
-  }, [form, session])
+    if (session.data) setEmail(session.data.email)
+  }, [session.data])
+
+  async function submit(event: { preventDefault: () => void }) {
+    event.preventDefault()
+    try {
+      await change.mutateAsync({ newEmail: email.trim(), currentPassword })
+      setCurrentPassword("")
+      toast.success("Email updated.")
+    } catch (error) {
+      toast.error(errorMessage(error))
+    }
+  }
 
   return (
     <div>
-      <h2 className="text-sm font-semibold mb-3">
-        {localization.settings.changeEmail}
-      </h2>
-
-      <form.AppForm>
-        <form.AuthFormRoot>
-          <Card className={cn(className)}>
-            <CardContent className="flex flex-col gap-6">
-              <form.AppField
-                name="email"
-                validators={{
-                  onChange: ({ value }) =>
-                    validateEmailAddress(value, {
-                      invalidMessage: localization.auth.invalidEmail,
-                      requiredMessage: localization.auth.fieldRequired
-                    })
-                }}
-              >
-                {(field) => {
-                  const isInvalid = isAuthFormFieldInvalid(field.state.meta)
-                  return (
-                    <Field data-invalid={isInvalid}>
-                      <FieldLabel htmlFor="email">
-                        {localization.auth.email}
-                      </FieldLabel>
-                      {session ? (
-                        <Input
-                          id="email"
-                          name={field.name}
-                          type="email"
-                          autoComplete="email"
-                          value={field.state.value}
-                          onBlur={field.handleBlur}
-                          onChange={(event) => {
-                            field.handleChange(event.target.value)
-                          }}
-                          placeholder={localization.auth.emailPlaceholder}
-                          disabled={isPending}
-                          required
-                          aria-invalid={isInvalid}
-                        />
-                      ) : (
-                        <Skeleton>
-                          <Input className="invisible" />
-                        </Skeleton>
-                      )}
-                      <field.AuthFormFieldError />
-                    </Field>
-                  )
-                }}
-              </form.AppField>
-            </CardContent>
-
-            <CardFooter>
-              <form.AuthFormSubmitButton
-                isPending={isPending}
-                size="sm"
-                disabled={isPending || !session}
-              >
-                {localization.settings.updateEmail}
-              </form.AuthFormSubmitButton>
-            </CardFooter>
-          </Card>
-        </form.AuthFormRoot>
-      </form.AppForm>
+      <h2 className="mb-3 text-sm font-semibold">Change email</h2>
+      <Card className={cn(className)}>
+        <form onSubmit={submit}>
+          <CardContent className="flex flex-col gap-4">
+            <Field>
+              <FieldLabel htmlFor="change-email-address">Email</FieldLabel>
+              <Input
+                id="change-email-address"
+                type="email"
+                autoComplete="email"
+                value={email}
+                disabled={!session.data || change.isPending}
+                onChange={(event) => setEmail(event.target.value)}
+                required
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="change-email-password">
+                Current password
+              </FieldLabel>
+              <Input
+                id="change-email-password"
+                type="password"
+                autoComplete="current-password"
+                value={currentPassword}
+                disabled={!session.data || change.isPending}
+                onChange={(event) => setCurrentPassword(event.target.value)}
+                required
+              />
+            </Field>
+          </CardContent>
+          <CardFooter>
+            <Button
+              type="submit"
+              size="sm"
+              disabled={!session.data || change.isPending}
+            >
+              Update email
+            </Button>
+          </CardFooter>
+        </form>
+      </Card>
     </div>
   )
 }

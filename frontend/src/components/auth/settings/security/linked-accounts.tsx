@@ -1,118 +1,141 @@
-"use client"
-
-import { getProviderId } from "@better-auth-ui/core"
-import { useAuth, useListAccounts } from "@better-auth-ui/react"
-import { Fragment } from "react"
+import { cn } from "cn"
+import { Link2, Unlink } from "lucide-react"
+import { useState } from "react"
+import { toast } from "sonner"
+import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
+import { Field, FieldLabel } from "@/components/ui/field"
+import { Input } from "@/components/ui/input"
 import {
   Item,
+  ItemActions,
   ItemContent,
-  ItemGroup,
+  ItemDescription,
   ItemMedia,
-  ItemSeparator
+  ItemTitle,
 } from "@/components/ui/item"
-import { Skeleton } from "@/components/ui/skeleton"
-import { cn } from "cn"
-import { LinkedAccount } from "./linked-account"
+import { errorMessage } from "@/features/sessions/hooks"
+import {
+  useLinkedIdentities,
+  useLinkIdentity,
+  useUnlinkIdentity,
+} from "@/features/settings/hooks"
 
 export type LinkedAccountsProps = {
   className?: string
 }
 
-/**
- * Render a card showing linked social accounts and available social providers to link.
- *
- * Linked accounts (excluding the "credential" provider) are shown with an unlink control;
- * available providers are shown with a link control. Button states and labels reflect
- * ongoing link/unlink activity and use localization for provider-specific text.
- *
- * @returns A JSX element containing the linked accounts card
- */
+/// Linked external identities and a form to link another one.
 export function LinkedAccounts({ className }: LinkedAccountsProps) {
-  const {
-    authClient,
-    allowUnlinkingAllAccounts,
-    localization,
-    multipleAccountsPerProvider,
-    socialProviders
-  } = useAuth()
+  const identities = useLinkedIdentities()
+  const link = useLinkIdentity()
+  const unlink = useUnlinkIdentity()
+  const [providerId, setProviderId] = useState("")
+  const [subject, setSubject] = useState("")
+  const [email, setEmail] = useState("")
 
-  const { data: accounts, isPending } = useListAccounts(authClient)
+  const list = identities.data ?? []
 
-  const linkedAccounts = accounts?.filter(
-    (account) => account.providerId !== "credential"
-  )
-  const canUnlink =
-    allowUnlinkingAllAccounts === true || (accounts?.length ?? 0) > 1
+  async function submit(event: { preventDefault: () => void }) {
+    event.preventDefault()
+    try {
+      await link.mutateAsync({
+        provider_id: providerId.trim(),
+        subject: subject.trim(),
+        ...(email.trim() ? { email: email.trim() } : {}),
+      })
+      setProviderId("")
+      setSubject("")
+      setEmail("")
+      toast.success("Identity linked.")
+    } catch (error) {
+      toast.error(errorMessage(error))
+    }
+  }
 
-  const linkedProviderIds = new Set(linkedAccounts?.map((a) => a.providerId))
-
-  const availableProviders =
-    multipleAccountsPerProvider === false
-      ? socialProviders?.filter(
-          (provider) => !linkedProviderIds.has(getProviderId(provider))
-        )
-      : socialProviders
-
-  const allRows = [
-    ...(linkedAccounts?.map((account) => ({
-      key: account.id,
-      account,
-      provider:
-        socialProviders?.find(
-          (provider) => getProviderId(provider) === account.providerId
-        ) ?? account.providerId
-    })) ?? []),
-    ...(availableProviders?.map((provider) => ({
-      key: getProviderId(provider),
-      account: undefined,
-      provider
-    })) ?? [])
-  ]
+  async function remove(target: string) {
+    try {
+      await unlink.mutateAsync(target)
+      toast.success("Identity unlinked.")
+    } catch (error) {
+      toast.error(errorMessage(error))
+    }
+  }
 
   return (
     <div>
-      <h2 className="text-sm font-semibold mb-3">
-        {localization.settings.linkedAccounts}
-      </h2>
+      <h2 className="mb-3 text-sm font-semibold">Linked accounts</h2>
+      <Card className={cn(className)}>
+        <CardContent className="flex flex-col gap-4">
+          {list.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              No linked identities.
+            </p>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {list.map((identity) => (
+                <Item key={`${identity.provider_id}-${identity.subject}`}>
+                  <ItemMedia variant="icon">
+                    <Link2 />
+                  </ItemMedia>
+                  <ItemContent>
+                    <ItemTitle>{identity.provider_id}</ItemTitle>
+                    <ItemDescription>
+                      {identity.email || identity.subject}
+                    </ItemDescription>
+                  </ItemContent>
+                  <ItemActions>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={unlink.isPending}
+                      onClick={() => void remove(identity.subject)}
+                    >
+                      <Unlink className="size-4" />
+                      Unlink
+                    </Button>
+                  </ItemActions>
+                </Item>
+              ))}
+            </div>
+          )}
 
-      <Card className={cn("p-0", className)}>
-        <CardContent className="p-0">
-          <ItemGroup className="gap-0">
-            {isPending
-              ? socialProviders?.map((provider, index) => (
-                  <Fragment key={getProviderId(provider)}>
-                    {index > 0 && <ItemSeparator />}
-                    <AccountRowSkeleton />
-                  </Fragment>
-                ))
-              : allRows.map((row, index) => (
-                  <Fragment key={row.key}>
-                    {index > 0 && <ItemSeparator />}
-                    <LinkedAccount
-                      account={row.account}
-                      canUnlink={canUnlink}
-                      provider={row.provider}
-                    />
-                  </Fragment>
-                ))}
-          </ItemGroup>
+          <form onSubmit={submit} className="flex flex-col gap-3 border-t pt-4">
+            <Field>
+              <FieldLabel htmlFor="link-provider">Provider</FieldLabel>
+              <Input
+                id="link-provider"
+                value={providerId}
+                onChange={(event) => setProviderId(event.target.value)}
+                placeholder="oidc"
+                required
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="link-subject">Subject</FieldLabel>
+              <Input
+                id="link-subject"
+                value={subject}
+                onChange={(event) => setSubject(event.target.value)}
+                required
+              />
+            </Field>
+            <Field>
+              <FieldLabel htmlFor="link-email">Email (optional)</FieldLabel>
+              <Input
+                id="link-email"
+                type="email"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+              />
+            </Field>
+            <Button type="submit" size="sm" disabled={link.isPending}>
+              Link identity
+            </Button>
+          </form>
         </CardContent>
       </Card>
     </div>
-  )
-}
-
-function AccountRowSkeleton() {
-  return (
-    <Item>
-      <ItemMedia>
-        <Skeleton className="size-10 rounded-md" />
-      </ItemMedia>
-      <ItemContent>
-        <Skeleton className="h-4 w-20" />
-        <Skeleton className="h-3 w-32" />
-      </ItemContent>
-    </Item>
   )
 }

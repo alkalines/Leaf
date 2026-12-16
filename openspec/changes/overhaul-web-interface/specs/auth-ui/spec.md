@@ -2,15 +2,15 @@
 
 ## Purpose
 
-The authentication and account-settings interface built on Better Auth UI components, connected to the panel API through a client compatibility layer.
+The authentication and account-settings interface built on Better Auth UI components, adapted directly to the panel API hooks.
 
 ## ADDED Requirements
 
-### Requirement: Compatibility layer adapts the panel API
-The interface SHALL connect Better Auth UI components to the panel's REST API through a compatibility layer that exposes the Better Auth client contract the components call. The layer SHALL map panel API errors into the component error surface and SHALL NOT require a Better Auth server.
+### Requirement: Interface components use the panel API directly
+The interface SHALL connect the auth and settings components to the panel's REST API through the panel's own hooks and generated client, without a Better Auth client compatibility layer. The interface SHALL map panel API errors into each component's error surface and SHALL NOT require a Better Auth server.
 
-#### Scenario: Sign-in through the adapted client
-- **WHEN** a user submits valid credentials in the Better Auth UI sign-in view
+#### Scenario: Sign-in through the adapted components
+- **WHEN** a user submits valid credentials in the sign-in view
 - **THEN** the panel API login is called and the session becomes authenticated
 
 #### Scenario: API error surfaced

@@ -195,6 +195,11 @@ pub async fn admin_list(
         user_id: request_actor.user_id,
         is_admin: request_actor.is_admin(),
         organizations: memberships(&state, request_actor.user_id).await?,
+        allowed_nodes: state
+            .access
+            .allowed_node_ids(request_actor.user_id)
+            .await
+            .map_err(ApiError::from)?,
     };
     let servers = state
         .servers
@@ -630,6 +635,11 @@ async fn actor(state: &AppState, user: CurrentUser) -> Result<Actor, ApiError> {
         user_id: user.id,
         is_admin: user.is_admin,
         organizations: memberships(state, user.id).await?,
+        allowed_nodes: state
+            .access
+            .allowed_node_ids(user.id)
+            .await
+            .map_err(ApiError::from)?,
     })
 }
 

@@ -1,16 +1,8 @@
-"use client"
-
-import {
-  getAdditionalFieldDefaultValues,
-  getAdditionalFieldSubmitValues,
-  validateStringLength
-} from "@better-auth-ui/core"
-import type { OrganizationAuthClient } from "@better-auth-ui/core/plugins/organization"
-import { useAuth, useAuthPlugin } from "@better-auth-ui/react"
-import { useCreateOrganization } from "@better-auth-ui/react/plugins/organization"
 import { Briefcase } from "lucide-react"
-import { useEffect, useRef, useState } from "react"
-import { buttonVariants } from "@/components/ui/button"
+import { useEffect, useState } from "react"
+import { toast } from "sonner"
+
+import { Button } from "@/components/ui/button"
 import {
   Dialog,
   DialogClose,
@@ -18,185 +10,114 @@ import {
   DialogDescription,
   DialogFooter,
   DialogHeader,
-  DialogTitle
+  DialogTitle,
 } from "@/components/ui/dialog"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { organizationPlugin } from "@better-auth-ui/core/plugins/organization"
-import {
-  getAuthAdditionalFieldValidators,
-  isAuthFormFieldInvalid,
-  useAuthForm
-} from "../auth-form"
+import { errorMessage } from "@/features/sessions/hooks"
+import { useCreateOrganization } from "@/features/settings/hooks"
 import { sanitizeSlug } from "./sanitize-slug"
-import { SlugField } from "./slug-field"
 
-/** Props for the `CreateOrganizationDialog` component. */
 export type CreateOrganizationDialogProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
   hideSlug?: boolean
+  onCreated?: (organization: { id: string; name: string; slug: string }) => void
 }
 
+/// Dialog for creating an organization; the creator becomes its owner.
 export function CreateOrganizationDialog({
   open,
   onOpenChange,
-  hideSlug: hideSlugProp
+  hideSlug = false,
+  onCreated,
 }: CreateOrganizationDialogProps) {
-  const { authClient, localization } = useAuth<OrganizationAuthClient>()
-  const {
-    additionalFields,
-    localization: organizationLocalization,
-    hideSlug: pluginHideSlug
-  } = useAuthPlugin(organizationPlugin)
-  const hideSlug = hideSlugProp ?? pluginHideSlug ?? false
-
+  const create = useCreateOrganization()
+  const [name, setName] = useState("")
+  const [slug, setSlug] = useState("")
   const [slugEdited, setSlugEdited] = useState(false)
-  const submissionGeneration = useRef(0)
-  const submissionAttemptGeneration = useRef(0)
-
-  const { mutateAsync: createOrganization } = useCreateOrganization(authClient)
-
-  const form = useAuthForm({
-    defaultValues: {
-      additionalFields: getAdditionalFieldDefaultValues(additionalFields),
-      name: "",
-      slug: ""
-    },
-    onSubmit: async ({ value }) => {
-      const generation = submissionAttemptGeneration.current
-      if (generation !== submissionGeneration.current) return
-      await createOrganization({
-        ...getAdditionalFieldSubmitValues(
-          additionalFields,
-          value.additionalFields
-        ),
-        name: value.name,
-        slug: hideSlug ? undefined : value.slug
-      })
-      if (generation === submissionGeneration.current) onOpenChange(false)
-    }
-  })
 
   useEffect(() => {
     if (!open) {
-      submissionGeneration.current += 1
-      form.reset()
+      setName("")
+      setSlug("")
       setSlugEdited(false)
     }
-  }, [form, open])
+  }, [open])
+
+  async function submit(event: { preventDefault: () => void }) {
+    event.preventDefault()
+    const trimmed = name.trim()
+    const resolvedSlug = (slugEdited ? slug : sanitizeSlug(trimmed)).trim()
+    try {
+      const organization = await create.mutateAsync({
+        name: trimmed,
+        slug: resolvedSlug,
+      })
+      toast.success("Organization created.")
+      onOpenChange(false)
+      onCreated?.(organization)
+    } catch (error) {
+      toast.error(errorMessage(error))
+    }
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
-        <form.AppForm>
-          <form.AuthFormRoot
-            className="flex flex-col gap-6"
-            onBeforeSubmit={() => {
-              submissionAttemptGeneration.current = submissionGeneration.current
-            }}
-          >
-            <DialogHeader>
-              <DialogTitle className="flex items-center gap-2">
-                <Briefcase />
-                {organizationLocalization.createOrganization}
-              </DialogTitle>
+        <form onSubmit={submit} className="flex flex-col gap-4">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Briefcase />
+              Create organization
+            </DialogTitle>
+            <DialogDescription>
+              Group members and own servers under one organization.
+            </DialogDescription>
+          </DialogHeader>
 
-              <DialogDescription>
-                {organizationLocalization.organizationsDescription}
-              </DialogDescription>
-            </DialogHeader>
+          <Field>
+            <FieldLabel htmlFor="create-organization-name">Name</FieldLabel>
+            <Input
+              id="create-organization-name"
+              value={name}
+              disabled={create.isPending}
+              onChange={(event) => {
+                const next = event.target.value
+                setName(next)
+                if (!slugEdited) setSlug(sanitizeSlug(next))
+              }}
+              required
+            />
+          </Field>
 
-            <div className="flex flex-col gap-4">
-              <form.AppField
-                name="name"
-                validators={{
-                  onChange: ({ value }) =>
-                    validateStringLength(value, {
-                      requiredMessage: localization.auth.fieldRequired,
-                      trim: true
-                    })
+          {!hideSlug && (
+            <Field>
+              <FieldLabel htmlFor="create-organization-slug">Slug</FieldLabel>
+              <Input
+                id="create-organization-slug"
+                value={slug}
+                disabled={create.isPending}
+                onChange={(event) => {
+                  setSlug(sanitizeSlug(event.target.value))
+                  setSlugEdited(true)
                 }}
-              >
-                {(field) => {
-                  const isInvalid = isAuthFormFieldInvalid(field.state.meta)
+                required
+              />
+            </Field>
+          )}
 
-                  return (
-                    <Field data-invalid={isInvalid}>
-                      <FieldLabel htmlFor="create-organization-name">
-                        {organizationLocalization.name}
-                      </FieldLabel>
-
-                      <Input
-                        id="create-organization-name"
-                        name={field.name}
-                        placeholder={organizationLocalization.namePlaceholder}
-                        value={field.state.value}
-                        onBlur={field.handleBlur}
-                        onChange={(event) => {
-                          const value = event.target.value
-                          field.handleChange(value)
-                          if (!slugEdited) {
-                            form.setFieldValue("slug", sanitizeSlug(value))
-                          }
-                        }}
-                        aria-invalid={isInvalid}
-                      />
-
-                      <field.AuthFormFieldError />
-                    </Field>
-                  )
-                }}
-              </form.AppField>
-
-              {!hideSlug && (
-                <form.AppField name="slug">
-                  {(field) => (
-                    <SlugField
-                      id="create-organization-slug"
-                      value={field.state.value}
-                      onChange={(value) => {
-                        field.handleChange(value)
-                        setSlugEdited(true)
-                      }}
-                    />
-                  )}
-                </form.AppField>
-              )}
-
-              {additionalFields.map((configuredField) => (
-                <form.AppField
-                  key={configuredField.name}
-                  name={`additionalFields.${configuredField.name}`}
-                  validators={getAuthAdditionalFieldValidators(
-                    configuredField,
-                    localization.auth.fieldRequired
-                  )}
-                >
-                  {(field) => (
-                    <field.AuthFormAdditionalField
-                      field={configuredField}
-                      optionalLabel={localization.settings.optional}
-                    />
-                  )}
-                </form.AppField>
-              ))}
-            </div>
-
-            <DialogFooter>
-              <DialogClose
-                className={buttonVariants({ variant: "outline" })}
-                type="button"
-              >
-                {localization.settings.cancel}
-              </DialogClose>
-
-              <form.AuthFormSubmitButton>
-                {organizationLocalization.createOrganization}
-              </form.AuthFormSubmitButton>
-            </DialogFooter>
-          </form.AuthFormRoot>
-        </form.AppForm>
+          <DialogFooter>
+            <DialogClose asChild>
+              <Button type="button" variant="outline">
+                Cancel
+              </Button>
+            </DialogClose>
+            <Button type="submit" disabled={create.isPending}>
+              Create organization
+            </Button>
+          </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   )

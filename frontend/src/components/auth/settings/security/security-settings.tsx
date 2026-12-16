@@ -1,5 +1,7 @@
-import { useAuth } from "@better-auth-ui/react"
 import { cn } from "cn"
+import { ApiKeys } from "@/components/auth/api-key/api-keys"
+import { Passkeys } from "@/components/auth/settings/security/passkeys"
+import { TwoFactorSettings } from "@/components/auth/two-factor/two-factor-settings"
 import { ActiveSessions } from "./active-sessions"
 import { ChangePassword } from "./change-password"
 import { LinkedAccounts } from "./linked-accounts"
@@ -8,29 +10,17 @@ export type SecuritySettingsProps = {
   className?: string
 }
 
-/**
- * Renders the security settings layout including password management, linked accounts, and active sessions.
- *
- * ChangePassword is rendered when password authentication is enabled; LinkedAccounts is rendered when social providers are present.
- * Each registered auth plugin may contribute `securityCards` (for example passkeys, delete-user).
- *
- * @param className - Optional additional CSS class names for the outer container.
- * @returns The security settings container as a JSX element.
- */
+/// Security settings cards: password, two-factor, passkeys, API keys,
+/// linked identities, and device sessions.
 export function SecuritySettings({ className }: SecuritySettingsProps) {
-  const { emailAndPassword, plugins, socialProviders } = useAuth()
-
   return (
     <div className={cn("flex w-full flex-col gap-4 md:gap-6", className)}>
-      {emailAndPassword.enabled && <ChangePassword />}
-      {!!socialProviders?.length && <LinkedAccounts />}
+      <ChangePassword />
+      <TwoFactorSettings />
+      <Passkeys />
+      <ApiKeys />
+      <LinkedAccounts />
       <ActiveSessions />
-      {plugins.flatMap(
-        (plugin) =>
-          plugin.securityCards?.map((Card, index) => (
-            <Card key={`${plugin.id}-${index.toString()}`} />
-          )) ?? []
-      )}
     </div>
   )
 }

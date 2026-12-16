@@ -1,103 +1,59 @@
-"use client"
-
-import {
-  downloadTextFile,
-  formatBackupCodesText,
-  printTextFile
-} from "@better-auth-ui/core"
-import {
-  useAuth,
-  useAuthPlugin,
-  useCopyToClipboard
-} from "@better-auth-ui/react"
-import { Check, Copy, Download, Printer } from "lucide-react"
+import { Check, Copy, Download } from "lucide-react"
+import { useState } from "react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/button"
-import { twoFactorPlugin } from "@better-auth-ui/core/plugins/two-factor"
 
 export type BackupCodesProps = {
   codes: string[]
 }
 
-/**
- * One-time display of freshly generated backup codes.
- *
- * The codes are never persisted anywhere on the client. They live in the
- * calling component's state until the dialog closes, so the save actions
- * matter.
- *
- * @param codes - Backup codes returned by enable or regenerate.
- */
+/// One-time display of freshly generated recovery codes.
 export function BackupCodes({ codes }: BackupCodesProps) {
-  const { localization } = useAuth()
-  const { localization: twoFactorLocalization } = useAuthPlugin(twoFactorPlugin)
-  const { copied, copy } = useCopyToClipboard({
-    onError: () => {
-      toast.error(twoFactorLocalization.backupCodesCopyFailed)
-    }
-  })
-  const getBackupCodesText = () =>
-    formatBackupCodesText(codes, twoFactorLocalization, window.location.origin)
+  const [copied, setCopied] = useState(false)
 
-  const copyCodes = () => copy(getBackupCodesText())
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(codes.join("\n"))
+      setCopied(true)
+    } catch {
+      toast.error("Could not copy the codes.")
+    }
+  }
+
+  function download() {
+    const blob = new Blob([`${codes.join("\n")}\n`], { type: "text/plain" })
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement("a")
+    anchor.href = url
+    anchor.download = "recovery-codes.txt"
+    anchor.click()
+    URL.revokeObjectURL(url)
+  }
 
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-muted-foreground text-sm">
-        {twoFactorLocalization.backupCodesDescription}
+      <p className="text-sm text-muted-foreground">
+        Each code works once. Store them somewhere safe.
       </p>
-
       <ul className="grid grid-cols-2 gap-2 rounded-md border bg-muted/40 p-4 font-mono text-sm">
-        {codes.map((backupCode) => (
-          <li className="tracking-wide" key={backupCode}>
-            {backupCode}
-          </li>
+        {codes.map((code) => (
+          <li key={code}>{code}</li>
         ))}
       </ul>
-
       <div className="flex flex-wrap gap-2">
         <Button
           type="button"
-          size="sm"
           variant="outline"
-          aria-label={
-            copied
-              ? twoFactorLocalization.backupCodesCopied
-              : localization.settings.copyToClipboard
-          }
-          onClick={() => void copyCodes()}
+          size="sm"
+          onClick={() => void copy()}
         >
-          {copied ? (
-            <Check data-icon="inline-start" />
-          ) : (
-            <Copy data-icon="inline-start" />
-          )}
-          {localization.settings.copyToClipboard}
+          {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
+          Copy
         </Button>
-
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={() => {
-            downloadTextFile(getBackupCodesText(), "backup-codes.txt")
-          }}
-        >
-          <Download data-icon="inline-start" />
-          {twoFactorLocalization.downloadBackupCodes}
-        </Button>
-
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={() => {
-            printTextFile(getBackupCodesText())
-          }}
-        >
-          <Printer data-icon="inline-start" />
-          {twoFactorLocalization.printBackupCodes}
+        <Button type="button" variant="outline" size="sm" onClick={download}>
+          <Download className="size-4" />
+          Download
         </Button>
       </div>
     </div>

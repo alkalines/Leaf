@@ -1,5 +1,6 @@
 //! `ServerService`: who may act on a server, and creating one.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use domain_nodes::{NodeGateway, NodeRepository, NodeStatus};
@@ -23,6 +24,9 @@ pub struct Actor {
     pub is_admin: bool,
     /// Organizations the user belongs to, with their role.
     pub organizations: Vec<(OrganizationId, domain_organizations::MemberRole)>,
+    /// Nodes the user's node-restricted roles allow, or `None` when
+    /// unrestricted.
+    pub allowed_nodes: Option<BTreeSet<NodeId>>,
 }
 
 impl Actor {
@@ -61,6 +65,14 @@ impl Actor {
     #[must_use]
     pub fn organization_ids(&self) -> Vec<OrganizationId> {
         self.organizations.iter().map(|(id, _)| *id).collect()
+    }
+
+    /// Whether the actor's node-restricted roles allow acting on `node`.
+    #[must_use]
+    pub fn may_access_node(&self, node: NodeId) -> bool {
+        self.allowed_nodes
+            .as_ref()
+            .is_none_or(|allowed| allowed.contains(&node))
     }
 }
 
@@ -130,7 +142,7 @@ impl ServerService {
             .await?
             .ok_or_else(|| DomainError::not_found("server"))?;
 
-        if !actor.may_act_on(server.owner()) {
+        if !actor.may_act_on(server.owner()) || !actor.may_access_node(server.node_id()) {
             return Err(DomainError::not_found("server"));
         }
 
@@ -144,15 +156,19 @@ impl ServerService {
     ///
     /// Propagates storage failures.
     pub async fn list(&self, actor: Actor) -> Result<Vec<Server>, DomainError> {
-        if actor.is_admin {
-            return self.servers.list().await;
-        }
-
-        let mut servers = self.servers.list_by_owner(actor.user_id).await?;
-        for organization in actor.organization_ids() {
-            servers.extend(self.servers.list_by_organization(organization).await?);
-        }
-        Ok(servers)
+        let servers = if actor.is_admin {
+            self.servers.list().await?
+        } else {
+            let mut servers = self.servers.list_by_owner(actor.user_id).await?;
+            for organization in actor.organization_ids() {
+                servers.extend(self.servers.list_by_organization(organization).await?);
+            }
+            servers
+        };
+        Ok(servers
+            .into_iter()
+            .filter(|server| actor.may_access_node(server.node_id()))
+            .collect())
     }
 
     /// Every server, for an administrator's filtered listing.
@@ -173,6 +189,7 @@ impl ServerService {
         let servers = self.servers.list().await?;
         Ok(servers
             .into_iter()
+            .filter(|server| actor.may_access_node(server.node_id()))
             .filter(|server| match (owner, organization) {
                 (Some(owner), _) => server.owner() == ServerOwner::User(owner),
                 (None, Some(org)) => server.owner() == ServerOwner::Organization(org),
@@ -194,6 +211,9 @@ impl ServerService {
             .find_by_id(new.node_id)
             .await?
             .ok_or_else(|| DomainError::not_found("node"))?;
+        if !actor.may_access_node(node.id()) {
+            return Err(DomainError::not_found("node"));
+        }
 
         if node.status() != NodeStatus::Online {
             return Err(DomainError::conflict(format!(

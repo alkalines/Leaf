@@ -25,18 +25,18 @@ See `proposal.md` for motivation and `specs/` for required behavior. Current sta
 
 ## Decisions
 
-### 1. Compatibility layer is a TypeScript adapter implementing the Better Auth client contract
+### 1. Better Auth UI components are adapted directly to panel-native hooks
 
-The adapter lives in `frontend/src/lib/auth-client.ts` (and `frontend/src/lib/auth/` plugins). It exposes the methods the Better Auth UI hooks and copied components call, backed by the panel's `/api/v1` REST API through the generated client. Plugin methods are grouped under `authClient.signIn`, `authClient.twoFactor`, `authClient.organization`, `authClient.apiKey`, `authClient.username`, `authClient.passkey`, etc.
+The copied Better Auth UI components render against the panel's own hooks (`features/sessions/hooks.ts`, `features/settings/hooks.ts`) and the generated `/api/v1` client instead of a Better Auth client compatibility layer. Each component calls the panel endpoints it needs and maps panel errors to its visible error surface. The Rust backend keeps its idiomatic REST API and OpenAPI contract; no Better Auth server or client contract is introduced.
 
-- **Why:** the user chose this. Rust stays idiomatic and OpenAPI-generated; the adapter covers only the plugins enabled, so unbuilt Better Auth endpoints never leak into the backend contract. Better Auth UI hooks expect TanStack Query, which the panel already uses.
-- **Alternative rejected:** making Rust serve Better Auth's `/api/auth/*` wire protocol so the stock `better-auth` client works unmodified. Strongest drop-in, but couples Rust response shapes to an external client's expectations and spreads plugin surface into the backend.
+- **Why:** the user chose direct component adaptation over translating the full Better Auth client contract. It is cheaper and easier to maintain, keeps the interface on the panel's real API, and avoids a compatibility layer whose shapes drift from the components.
+- **Alternative rejected:** a TypeScript adapter implementing the Better Auth client contract over the generated client. It requires mapping every plugin method and response shape while keeping unused Better Auth endpoints out of the backend contract.
 
 ### 2. Backend auth endpoints grow along REST conventions
 
-New/changed endpoints follow `docs/agents/rest-api.md`: `POST /sessions` returns 202 with a challenge when 2FA is active and `POST /sessions/verifications` completes it; recovery codes, passkeys, email verification, password reset, organizations, roles, API keys, and SSO each get their own `http-*` resource crates and OpenAPI annotations. The adapter maps these to the Better Auth client method shapes.
+New/changed endpoints follow `docs/agents/rest-api.md`: `POST /sessions` returns 202 with a challenge when 2FA is active and `POST /sessions/verifications` completes it; recovery codes, passkeys, email verification, password reset, organizations, roles, API keys, and SSO each get their own `http-*` resource crates and OpenAPI annotations. The adapted interface components call these endpoints directly through the generated client.
 
-- **Why:** preserves the existing API contract, error format (RFC 9457), and codegen pipeline; the adapter absorbs shape differences.
+- **Why:** preserves the existing API contract, error format (RFC 9457), and codegen pipeline.
 
 ### 3. Session store moves to Postgres
 

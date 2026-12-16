@@ -1,40 +1,40 @@
-import { getAuthRedirectAction } from "@better-auth-ui/core"
-import { useAuth, useSession } from "@better-auth-ui/react"
+import { useNavigate } from "@tanstack/react-router"
+import { cn } from "cn"
 import { useEffect, useRef } from "react"
 import { Spinner } from "@/components/ui/spinner"
-import { cn } from "cn"
+import { useSession } from "@/features/sessions/hooks"
 
 export type AuthRedirectProps = {
   className?: string
+  redirectTo?: string
 }
 
-/**
- * Redirects authenticated users to a validated same-origin target.
- *
- * Signed-out users are sent through the sign-in view first. The redirect view
- * is preserved as the post-authentication destination so API callbacks receive
- * a full-page request after the session is established.
- *
- * @param className - Optional additional class names applied to the spinner
- * @returns The centered spinner shown while the session and redirect resolve
- */
-export function AuthRedirect({ className }: AuthRedirectProps) {
-  const { authClient, basePaths, viewPaths } = useAuth()
-  const { data: session, isPending } = useSession(authClient)
+/// Redirect authenticated users to a validated same-origin target, or send
+/// signed-out visitors through sign-in with the target preserved.
+export function AuthRedirect({ className, redirectTo }: AuthRedirectProps) {
+  const navigate = useNavigate()
+  const session = useSession()
   const hasRedirected = useRef(false)
+  const target =
+    redirectTo?.startsWith("/") && !redirectTo.startsWith("//")
+      ? redirectTo
+      : "/"
 
   useEffect(() => {
-    if (isPending || hasRedirected.current) return
+    if (session.isPending || hasRedirected.current) return
     hasRedirected.current = true
 
-    const action = getAuthRedirectAction(
-      new URL(window.location.href),
-      Boolean(session),
-      `${basePaths.auth}/${viewPaths.auth.signIn}`
-    )
+    if (session.data) {
+      void navigate({ to: target, replace: true })
+      return
+    }
 
-    window.location.replace(action.to)
-  }, [basePaths.auth, isPending, session, viewPaths.auth.signIn])
+    void navigate({
+      to: "/auth/sign-in",
+      search: target === "/" ? {} : { redirectTo: target },
+      replace: true,
+    })
+  }, [session.isPending, session.data, target, navigate])
 
   return <Spinner className={cn("m-auto", className)} />
 }

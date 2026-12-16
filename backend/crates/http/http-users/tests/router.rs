@@ -633,4 +633,17 @@ async fn profile_avatar_requires_uploads_enabled_and_clears_with_null() {
     )
     .await;
     assert_eq!(invalid.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let unsupported = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri("/api/v1/users/me")
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"avatar":"data:text/html;base64,aGVsbG8="}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(unsupported.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }

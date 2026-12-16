@@ -21,7 +21,5 @@
   },
   "menuColor": "default",
   "menuAccent": "subtle",
-  "registries": {
-    "@better-auth-ui": "https://better-auth-ui.com/r/{style}/{name}.json"
-  }
+  "registries": {}
 }

@@ -155,7 +155,9 @@ function ServerDetail() {
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
           <h1 className="text-xl font-semibold">{detail.name}</h1>
-          <Badge tone={serverStatusTone(detail.status)}>{detail.status}</Badge>
+          <Badge variant={serverStatusTone(detail.status)}>
+            {detail.status}
+          </Badge>
         </div>
         <div className="flex gap-2">
           {(["start", "stop", "restart", "kill"] as const).map((action) => (

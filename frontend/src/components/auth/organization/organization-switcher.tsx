@@ -1,33 +1,31 @@
-import type { OrganizationAuthClient } from "@better-auth-ui/core/plugins/organization"
-import { useAuth, useAuthPlugin, useSession } from "@better-auth-ui/react"
-import {
-  useActiveOrganization,
-  useListOrganizations,
-  useSetActiveOrganization
-} from "@better-auth-ui/react/plugins/organization"
-import type { Organization } from "better-auth/client"
+import { useNavigate } from "@tanstack/react-router"
+import { cn } from "cn"
 import {
   ChevronsUpDown,
   PlusCircle,
-  Settings as SettingsIcon
+  Settings as SettingsIcon,
 } from "lucide-react"
 import { type ComponentProps, type ReactElement, useState } from "react"
-
+import { toast } from "sonner"
 import { buttonVariants } from "@/components/ui/button"
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
-  DropdownMenuTrigger
+  DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { organizationPlugin } from "@better-auth-ui/core/plugins/organization"
-import { cn } from "cn"
-import { UserView } from "../user/user-view"
+import { errorMessage } from "@/features/sessions/hooks"
+import {
+  useActiveOrganization,
+  useClearActiveOrganization,
+  useOrganizations,
+  useSetActiveOrganization,
+} from "@/features/settings/hooks"
 import { CreateOrganizationDialog } from "./create-organization-dialog"
 import { OrganizationView } from "./organization-view"
 
-/** Props for the `OrganizationSwitcher` component. */
 export type OrganizationSwitcherProps = {
   className?: string
   align?: "center" | "end" | "start"
@@ -35,76 +33,51 @@ export type OrganizationSwitcherProps = {
   sideOffset?: number
   trigger?: ReactElement<ComponentProps<typeof DropdownMenuTrigger>>
   hideCreate?: boolean
-  hidePersonal?: boolean
   hideSettings?: boolean
-  hideSlug?: boolean
-  setActive?: (organization: Organization | null) => void
 }
 
-/**
- * Renders an organizations dropdown with a trigger button,
- * header summary, and a menu of organizations to switch to.
- */
+/// Dropdown for switching the active organization and creating a new one.
 export function OrganizationSwitcher({
   className,
   align,
   side,
   sideOffset,
   hideCreate,
-  hidePersonal,
   hideSettings,
-  hideSlug: hideSlugProp,
-  setActive,
-  trigger
+  trigger,
 }: OrganizationSwitcherProps) {
-  const { authClient, navigate, basePaths, localization, viewPaths, Link } =
-    useAuth<OrganizationAuthClient>()
-  const { data: session, isPending: sessionPending } = useSession(authClient)
-  const {
-    localization: organizationLocalization,
-    viewPaths: organizationViewPaths,
-    slug,
-    slugPrefix,
-    hideSlug: pluginHideSlug
-  } = useAuthPlugin(organizationPlugin)
-  const hideSlug = hideSlugProp ?? pluginHideSlug ?? true
-
-  const { data: activeOrganization, isPending: activeOrganizationPending } =
-    useActiveOrganization(authClient)
-
-  const { data: organizations, isPending: organizationsPending } =
-    useListOrganizations(authClient)
-
-  const { mutate: setActiveOrganization } = useSetActiveOrganization(authClient)
-
-  const isPending =
-    sessionPending ||
-    (!!session && (organizationsPending || activeOrganizationPending))
-
+  const navigate = useNavigate()
+  const organizations = useOrganizations()
+  const activeId = useActiveOrganization()
+  const setActive = useSetActiveOrganization()
+  const clearActive = useClearActiveOrganization()
   const [createOpen, setCreateOpen] = useState(false)
   const [dropdownOpen, setDropdownOpen] = useState(false)
 
-  const otherOrganizations =
-    organizations?.filter(
-      (organization) => organization.id !== activeOrganization?.id
-    ) ?? []
+  const list = organizations.data ?? []
+  const active =
+    list.find((organization) => organization.id === activeId.data) ?? null
+  const others = list.filter((organization) => organization.id !== active?.id)
+  const pending = organizations.isPending || activeId.isPending
 
-  const hasOtherEntries =
-    otherOrganizations.length > 0 || (!!activeOrganization && !hidePersonal)
-
-  function handleSetActive(organization: Organization | null) {
+  async function select(organizationId: string | null) {
     setDropdownOpen(false)
-
-    if (setActive) {
-      setActive(organization)
-    } else if (slug !== undefined) {
-      navigate({
-        to: organization
-          ? `${basePaths.organization}/${slugPrefix}${organization.slug}/${organizationViewPaths.organization.settings}`
-          : `${basePaths.settings}/${viewPaths.settings.account}`
-      })
-    } else {
-      setActiveOrganization({ organizationId: organization?.id ?? null })
+    try {
+      if (organizationId === null) {
+        await clearActive.mutateAsync()
+        await navigate({ to: "/" })
+        return
+      }
+      await setActive.mutateAsync(organizationId)
+      const organization = list.find((item) => item.id === organizationId)
+      if (organization) {
+        await navigate({
+          to: "/organization/$slug/$view",
+          params: { slug: organization.slug, view: "settings" },
+        })
+      }
+    } catch (error) {
+      toast.error(errorMessage(error))
     }
   }
 
@@ -116,24 +89,21 @@ export function OrganizationSwitcher({
             className={cn(
               buttonVariants({ variant: "ghost" }),
               "h-auto p-2 text-left",
-              className
+              className,
             )}
-            disabled={!session || isPending}
+            disabled={pending}
           >
-            {isPending ? (
-              <OrganizationView isPending hideRole hideSlug={hideSlug} />
-            ) : activeOrganization ? (
-              <OrganizationView hideRole hideSlug={hideSlug} />
-            ) : session && !hidePersonal ? (
-              <UserView hideSubtitle={hideSlug} />
+            {pending ? (
+              <OrganizationView isPending hideRole hideSlug />
+            ) : active ? (
+              <OrganizationView hideRole hideSlug organization={active} />
             ) : (
               <OrganizationView
                 hideRole
-                hideSlug={hideSlug}
-                organization={{ name: organizationLocalization.organization }}
+                hideSlug
+                organization={{ name: "Personal" }}
               />
             )}
-
             <ChevronsUpDown className="size-4 shrink-0 text-muted-foreground" />
           </DropdownMenuTrigger>
         )}
@@ -144,81 +114,53 @@ export function OrganizationSwitcher({
           sideOffset={sideOffset}
           className="min-w-64 max-w-svw"
         >
-          {activeOrganization ? (
-            <div className="flex items-center justify-between gap-4 p-2">
-              <OrganizationView
-                hideRole
-                hideSlug={hideSlug}
-                organization={activeOrganization}
-              />
+          <DropdownMenuLabel>Organizations</DropdownMenuLabel>
 
+          {active ? (
+            <div className="flex items-center justify-between gap-2 p-2">
+              <OrganizationView hideRole hideSlug organization={active} />
               {!hideSettings && (
-                <Link
-                  href={
-                    slug
-                      ? `${basePaths.organization}/${slugPrefix}${slug}/${organizationViewPaths.organization.settings}`
-                      : `${basePaths.organization}/${organizationViewPaths.organization.settings}`
-                  }
+                <button
+                  type="button"
                   className={cn(
-                    buttonVariants({ variant: "outline", size: "sm" })
+                    buttonVariants({ variant: "outline", size: "sm" }),
                   )}
+                  onClick={() => {
+                    setDropdownOpen(false)
+                    void navigate({
+                      to: "/organization/$slug/$view",
+                      params: { slug: active.slug, view: "settings" },
+                    })
+                  }}
                 >
                   <SettingsIcon className="text-muted-foreground" />
-
-                  {organizationLocalization.manage}
-                </Link>
-              )}
-            </div>
-          ) : !isPending && session?.user && !hidePersonal ? (
-            <div className="flex items-center justify-between gap-4 p-2">
-              <UserView hideSubtitle={hideSlug} />
-
-              {!hideSettings && (
-                <Link
-                  href={`${basePaths.settings}/${viewPaths.settings.account}`}
-                  className={cn(
-                    buttonVariants({ variant: "outline", size: "sm" })
-                  )}
-                >
-                  <SettingsIcon className="text-muted-foreground" />
-
-                  {localization.settings.settings}
-                </Link>
+                  Manage
+                </button>
               )}
             </div>
           ) : null}
 
-          <DropdownMenuSeparator />
-
-          {!!activeOrganization && !hidePersonal && (
-            <DropdownMenuItem
-              onClick={() => {
-                handleSetActive(null)
-              }}
-            >
-              <UserView hideSubtitle={hideSlug} />
-            </DropdownMenuItem>
-          )}
-
-          {otherOrganizations.map((organization) => (
-            <DropdownMenuItem
-              key={organization.id}
-              onClick={() => {
-                handleSetActive(organization)
-              }}
-            >
+          {active ? (
+            <DropdownMenuItem onClick={() => void select(null)}>
               <OrganizationView
                 hideRole
-                hideSlug={hideSlug}
-                organization={organization}
+                hideSlug
+                organization={{ name: "Personal" }}
               />
+            </DropdownMenuItem>
+          ) : null}
+          {others.map((organization) => (
+            <DropdownMenuItem
+              key={organization.id}
+              onClick={() => void select(organization.id)}
+            >
+              <OrganizationView hideRole hideSlug organization={organization} />
             </DropdownMenuItem>
           ))}
 
           {!hideCreate && (
             <>
-              {hasOtherEntries && <DropdownMenuSeparator />}
-
+              <DropdownMenuSeparator />
               <DropdownMenuItem
                 onClick={() => {
                   setDropdownOpen(false)
@@ -226,8 +168,7 @@ export function OrganizationSwitcher({
                 }}
               >
                 <PlusCircle className="text-muted-foreground" />
-
-                {organizationLocalization.createOrganization}
+                Create organization
               </DropdownMenuItem>
             </>
           )}
@@ -235,9 +176,21 @@ export function OrganizationSwitcher({
       </DropdownMenu>
 
       <CreateOrganizationDialog
-        hideSlug={hideSlug}
         open={createOpen}
         onOpenChange={setCreateOpen}
+        onCreated={(organization) => {
+          void (async () => {
+            try {
+              await setActive.mutateAsync(organization.id)
+              await navigate({
+                to: "/organization/$slug/$view",
+                params: { slug: organization.slug, view: "settings" },
+              })
+            } catch (error) {
+              toast.error(errorMessage(error))
+            }
+          })()
+        }}
       />
     </>
   )

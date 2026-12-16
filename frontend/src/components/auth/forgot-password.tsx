@@ -1,160 +1,87 @@
-import { getViewURL, validateEmailAddress } from "@better-auth-ui/core"
-import {
-  useAuth,
-  useFetchOptions,
-  useRequestPasswordReset
-} from "@better-auth-ui/react"
-import { useId } from "react"
-
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Link, useNavigate } from "@tanstack/react-router"
+import { useState } from "react"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import {
   Field,
   FieldDescription,
   FieldGroup,
-  FieldLabel
+  FieldLabel,
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
-import { cn } from "cn"
-import { isAuthFormFieldInvalid, useAuthForm } from "./auth-form"
+import {
+  errorMessage,
+  useRequestPasswordReset,
+} from "@/features/sessions/hooks"
 import { RESET_LINK_SENT_STORAGE_KEY } from "./reset-link-sent"
 
 export type ForgotPasswordProps = {
   className?: string
 }
 
-/**
- * Render a card-based "Forgot Password" form that sends a password-reset email.
- *
- * The form displays an email input, submit button, and a link back to sign-in.
- * After a successful request the submitted email is stored in `sessionStorage`
- * and the user is redirected to the reset-link-sent view, which offers to open
- * their email provider.
- *
- * @param className - Optional additional CSS class names applied to the card
- * @returns The forgot-password form UI as a JSX element
- */
+/// Render the password-reset request form.
 export function ForgotPassword({ className }: ForgotPasswordProps) {
-  const emailErrorId = useId()
-  const {
-    authClient,
-    baseURL,
-    basePaths,
-    localization,
-    navigate,
-    plugins,
-    viewPaths,
-    Link
-  } = useAuth()
+  const navigate = useNavigate()
+  const requestReset = useRequestPasswordReset()
+  const [email, setEmail] = useState("")
 
-  const { fetchOptions, resetFetchOptions } = useFetchOptions()
+  const submit = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const address = email.trim()
 
-  const { mutateAsync: requestPasswordReset, isPending } =
-    useRequestPasswordReset(authClient, {
-      meta: { errorPresentation: "inline" },
-      onError: () => {
-        resetFetchOptions()
+    requestReset.mutate(address, {
+      onSuccess: () => {
+        try {
+          sessionStorage.setItem(RESET_LINK_SENT_STORAGE_KEY, address)
+        } catch {
+          // The confirmation still renders without the address hint.
+        }
+        void navigate({ to: "/auth/reset-link-sent" })
       },
-      onSuccess: (_data, { email }) => {
-        sessionStorage.setItem(RESET_LINK_SENT_STORAGE_KEY, email)
-        navigate({ to: `${basePaths.auth}/${viewPaths.auth.resetLinkSent}` })
-      }
     })
-
-  const form = useAuthForm({
-    defaultValues: { email: "" },
-    onSubmit: async ({ value }) =>
-      requestPasswordReset({
-        email: value.email,
-        redirectTo: getViewURL(
-          baseURL,
-          basePaths.auth,
-          viewPaths.auth.resetPassword
-        ),
-        fetchOptions
-      })
-  })
-
-  const Captcha = plugins.find((plugin) =>
-    Boolean(plugin.captchaComponent)
-  )?.captchaComponent
+  }
 
   return (
-    <Card className={cn("w-full max-w-sm", className)}>
+    <Card className={className}>
       <CardHeader>
-        <CardTitle className="text-xl font-semibold">
-          {localization.auth.forgotPassword}
-        </CardTitle>
+        <h1 className="text-xl font-semibold">Forgot Password</h1>
       </CardHeader>
 
       <CardContent>
-        <form.AppForm>
-          <form.AuthFormRoot
-            noValidate
-            serverErrorMessage={localization.errors.generic}
-          >
-            <FieldGroup>
-              <form.AppField
+        <form onSubmit={submit} noValidate>
+          <FieldGroup>
+            <Field>
+              <FieldLabel htmlFor="email">Email</FieldLabel>
+              <Input
+                id="email"
                 name="email"
-                validators={{
-                  onChange: ({ value }) =>
-                    validateEmailAddress(value, {
-                      invalidMessage: localization.auth.invalidEmail,
-                      requiredMessage: localization.auth.fieldRequired
-                    })
-                }}
-              >
-                {(field) => {
-                  const isInvalid = isAuthFormFieldInvalid(field.state.meta)
-                  return (
-                    <Field data-invalid={isInvalid}>
-                      <FieldLabel htmlFor="email">
-                        {localization.auth.email}
-                      </FieldLabel>
-                      <Input
-                        id="email"
-                        aria-describedby={isInvalid ? emailErrorId : undefined}
-                        name={field.name}
-                        type="email"
-                        autoComplete="email"
-                        placeholder={localization.auth.emailPlaceholder}
-                        required
-                        disabled={isPending}
-                        value={field.state.value}
-                        onBlur={field.handleBlur}
-                        onChange={(event) => {
-                          field.handleChange(event.target.value)
-                        }}
-                        aria-invalid={isInvalid}
-                      />
-                      <field.AuthFormFieldError id={emailErrorId} />
-                    </Field>
-                  )
-                }}
-              </form.AppField>
+                type="email"
+                autoComplete="email"
+                placeholder="m@example.com"
+                required
+                disabled={requestReset.isPending}
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+              />
+            </Field>
 
-              {Captcha && <div className="flex justify-center">{Captcha}</div>}
+            {requestReset.isError ? (
+              <p role="alert" className="text-sm text-destructive">
+                {errorMessage(requestReset.error)}
+              </p>
+            ) : null}
 
-              <div className="flex flex-col gap-3">
-                <form.AuthFormSubmitButton
-                  isPending={isPending}
-                  disabled={isPending}
-                >
-                  {localization.auth.sendResetLink}
-                </form.AuthFormSubmitButton>
-              </div>
-              <form.AuthFormServerError />
-            </FieldGroup>
-          </form.AuthFormRoot>
-        </form.AppForm>
+            <Button type="submit" disabled={requestReset.isPending}>
+              Send reset link
+            </Button>
+          </FieldGroup>
+        </form>
 
-        <div className="flex flex-col gap-3 items-center w-full mt-4">
+        <div className="mt-4 flex flex-col items-center gap-3">
           <FieldDescription className="text-center">
-            {localization.auth.rememberYourPassword}{" "}
-            <Link
-              href={`${basePaths.auth}/${viewPaths.auth.signIn}`}
-              className="underline underline-offset-4"
-            >
-              {localization.auth.signIn}
+            Remember your password?{" "}
+            <Link to="/auth/sign-in" className="underline underline-offset-4">
+              Sign in
             </Link>
           </FieldDescription>
         </div>

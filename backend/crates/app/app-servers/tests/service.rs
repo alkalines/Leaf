@@ -98,6 +98,7 @@ fn owner() -> Actor {
         user_id: UserId::new(),
         is_admin: false,
         organizations: Vec::new(),
+        allowed_nodes: None,
     }
 }
 
@@ -131,6 +132,7 @@ fn member_of(user_id: UserId, organization: OrganizationId, role: MemberRole) ->
         user_id,
         is_admin: false,
         organizations: vec![(organization, role)],
+        allowed_nodes: None,
     }
 }
 
@@ -178,6 +180,7 @@ async fn an_administrator_sees_anybodys_server() {
         user_id: UserId::new(),
         is_admin: true,
         organizations: Vec::new(),
+        allowed_nodes: None,
     };
 
     fixture
@@ -206,6 +209,7 @@ async fn listing_shows_only_what_the_actor_may_see() {
         user_id: UserId::new(),
         is_admin: true,
         organizations: Vec::new(),
+        allowed_nodes: None,
     };
     assert_eq!(fixture.service.list(admin).await.expect("lists").len(), 2);
 }
@@ -726,6 +730,7 @@ async fn an_administrator_lists_and_filters_every_server() {
         user_id: UserId::new(),
         is_admin: true,
         organizations: Vec::new(),
+        allowed_nodes: None,
     };
 
     let all = fixture
@@ -748,4 +753,26 @@ async fn an_administrator_lists_and_filters_every_server() {
         .await
         .expect("lists");
     assert_eq!(by_org, vec![shared]);
+}
+
+#[tokio::test]
+async fn a_node_restricted_user_sees_only_servers_on_their_nodes() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let user = UserId::new();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let actor = Actor {
+        user_id: user,
+        is_admin: false,
+        organizations: Vec::new(),
+        allowed_nodes: Some(std::collections::BTreeSet::from([node])),
+    };
+
+    let mine = provisioned_owner(ServerOwner::User(user), node);
+    fixture.servers.create(&mine).await.expect("stored");
+    let other = provisioned_owner(ServerOwner::User(user), NodeId::new());
+    fixture.servers.create(&other).await.expect("stored");
+
+    let visible = fixture.service.list(actor).await.expect("lists");
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].id(), mine.id());
 }

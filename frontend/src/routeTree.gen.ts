@@ -10,17 +10,57 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as AppRouteImport } from './routes/_app'
+import { Route as AuthRouteImport } from './routes/auth'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as RegisterRouteImport } from './routes/register'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppAccountRouteImport } from './routes/_app/account'
+import { Route as AppAdminRouteImport } from './routes/_app/admin'
+import { Route as AppOrganizationRouteImport } from './routes/_app/organization'
+import { Route as AppSettingsRouteImport } from './routes/_app/settings'
+import { Route as AuthIndexRouteImport } from './routes/auth/index'
+import { Route as AuthAcceptInvitationRouteImport } from './routes/auth/accept-invitation'
+import { Route as AuthCallbackRouteImport } from './routes/auth/callback'
+import { Route as AuthErrorRouteImport } from './routes/auth/error'
+import { Route as AuthForgotPasswordRouteImport } from './routes/auth/forgot-password'
+import { Route as AuthRedirectRouteImport } from './routes/auth/redirect'
+import { Route as AuthResetLinkSentRouteImport } from './routes/auth/reset-link-sent'
+import { Route as AuthResetPasswordRouteImport } from './routes/auth/reset-password'
+import { Route as AuthSignInRouteImport } from './routes/auth/sign-in'
+import { Route as AuthSignOutRouteImport } from './routes/auth/sign-out'
+import { Route as AuthSignUpRouteImport } from './routes/auth/sign-up'
+import { Route as AuthTwoFactorRouteImport } from './routes/auth/two-factor'
+import { Route as AuthVerifyEmailRouteImport } from './routes/auth/verify-email'
+import { Route as AppAdminIndexRouteImport } from './routes/_app/admin/index'
+import { Route as AppAdminAccessRouteImport } from './routes/_app/admin/access'
+import { Route as AppAdminMonitoringRouteImport } from './routes/_app/admin/monitoring'
+import { Route as AppAdminNetworkingRouteImport } from './routes/_app/admin/networking'
 import { Route as AppAdminNodesRouteImport } from './routes/_app/admin/nodes'
+import { Route as AppAdminOrganizationsRouteImport } from './routes/_app/admin/organizations'
+import { Route as AppAdminServersRouteImport } from './routes/_app/admin/servers'
+import { Route as AppAdminSettingsRouteImport } from './routes/_app/admin/settings'
 import { Route as AppAdminUsersRouteImport } from './routes/_app/admin/users'
+import { Route as AppAdminVolumesRouteImport } from './routes/_app/admin/volumes'
+import { Route as AppOrganizationIndexRouteImport } from './routes/_app/organization/index'
+import { Route as AppOrganizationSplatRouteImport } from './routes/_app/organization/$'
+import { Route as AppOrganizationViewRouteImport } from './routes/_app/organization/$view'
 import { Route as AppServersIndexRouteImport } from './routes/_app/servers/index'
 import { Route as AppServersServerIdRouteImport } from './routes/_app/servers/$serverId'
+import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings/index'
+import { Route as AppSettingsSplatRouteImport } from './routes/_app/settings/$'
+import { Route as AppSettingsAccountRouteImport } from './routes/_app/settings/account'
+import { Route as AppSettingsAppearanceRouteImport } from './routes/_app/settings/appearance'
+import { Route as AppSettingsOrganizationsRouteImport } from './routes/_app/settings/organizations'
+import { Route as AppSettingsSecurityRouteImport } from './routes/_app/settings/security'
+import { Route as AppOrganizationSlugViewRouteImport } from './routes/_app/organization/$slug.$view'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AuthRoute = AuthRouteImport.update({
+  id: '/auth',
+  path: '/auth',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
@@ -43,15 +83,150 @@ const AppAccountRoute = AppAccountRouteImport.update({
   path: '/account',
   getParentRoute: () => AppRoute,
 } as any)
-const AppAdminNodesRoute = AppAdminNodesRouteImport.update({
-  id: '/admin/nodes',
-  path: '/admin/nodes',
+const AppAdminRoute = AppAdminRouteImport.update({
+  id: '/admin',
+  path: '/admin',
   getParentRoute: () => AppRoute,
 } as any)
-const AppAdminUsersRoute = AppAdminUsersRouteImport.update({
-  id: '/admin/users',
-  path: '/admin/users',
+const AppOrganizationRoute = AppOrganizationRouteImport.update({
+  id: '/organization',
+  path: '/organization',
   getParentRoute: () => AppRoute,
+} as any)
+const AppSettingsRoute = AppSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => AppRoute,
+} as any)
+const AuthIndexRoute = AuthIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AuthRoute,
+} as any)
+const AuthAcceptInvitationRoute = AuthAcceptInvitationRouteImport.update({
+  id: '/accept-invitation',
+  path: '/accept-invitation',
+  getParentRoute: () => AuthRoute,
+} as any)
+const AuthCallbackRoute = AuthCallbackRouteImport.update({
+  id: '/callback',
+  path: '/callback',
+  getParentRoute: () => AuthRoute,
+} as any)
+const AuthErrorRoute = AuthErrorRouteImport.update({
+  id: '/error',
+  path: '/error',
+  getParentRoute: () => AuthRoute,
+} as any)
+const AuthForgotPasswordRoute = AuthForgotPasswordRouteImport.update({
+  id: '/forgot-password',
+  path: '/forgot-password',
+  getParentRoute: () => AuthRoute,
+} as any)
+const AuthRedirectRoute = AuthRedirectRouteImport.update({
+  id: '/redirect',
+  path: '/redirect',
+  getParentRoute: () => AuthRoute,
+} as any)
+const AuthResetLinkSentRoute = AuthResetLinkSentRouteImport.update({
+  id: '/reset-link-sent',
+  path: '/reset-link-sent',
+  getParentRoute: () => AuthRoute,
+} as any)
+const AuthResetPasswordRoute = AuthResetPasswordRouteImport.update({
+  id: '/reset-password',
+  path: '/reset-password',
+  getParentRoute: () => AuthRoute,
+} as any)
+const AuthSignInRoute = AuthSignInRouteImport.update({
+  id: '/sign-in',
+  path: '/sign-in',
+  getParentRoute: () => AuthRoute,
+} as any)
+const AuthSignOutRoute = AuthSignOutRouteImport.update({
+  id: '/sign-out',
+  path: '/sign-out',
+  getParentRoute: () => AuthRoute,
+} as any)
+const AuthSignUpRoute = AuthSignUpRouteImport.update({
+  id: '/sign-up',
+  path: '/sign-up',
+  getParentRoute: () => AuthRoute,
+} as any)
+const AuthTwoFactorRoute = AuthTwoFactorRouteImport.update({
+  id: '/two-factor',
+  path: '/two-factor',
+  getParentRoute: () => AuthRoute,
+} as any)
+const AuthVerifyEmailRoute = AuthVerifyEmailRouteImport.update({
+  id: '/verify-email',
+  path: '/verify-email',
+  getParentRoute: () => AuthRoute,
+} as any)
+const AppAdminIndexRoute = AppAdminIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppAdminRoute,
+} as any)
+const AppAdminAccessRoute = AppAdminAccessRouteImport.update({
+  id: '/access',
+  path: '/access',
+  getParentRoute: () => AppAdminRoute,
+} as any)
+const AppAdminMonitoringRoute = AppAdminMonitoringRouteImport.update({
+  id: '/monitoring',
+  path: '/monitoring',
+  getParentRoute: () => AppAdminRoute,
+} as any)
+const AppAdminNetworkingRoute = AppAdminNetworkingRouteImport.update({
+  id: '/networking',
+  path: '/networking',
+  getParentRoute: () => AppAdminRoute,
+} as any)
+const AppAdminNodesRoute = AppAdminNodesRouteImport.update({
+  id: '/nodes',
+  path: '/nodes',
+  getParentRoute: () => AppAdminRoute,
+} as any)
+const AppAdminOrganizationsRoute = AppAdminOrganizationsRouteImport.update({
+  id: '/organizations',
+  path: '/organizations',
+  getParentRoute: () => AppAdminRoute,
+} as any)
+const AppAdminServersRoute = AppAdminServersRouteImport.update({
+  id: '/servers',
+  path: '/servers',
+  getParentRoute: () => AppAdminRoute,
+} as any)
+const AppAdminSettingsRoute = AppAdminSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => AppAdminRoute,
+} as any)
+const AppAdminUsersRoute = AppAdminUsersRouteImport.update({
+  id: '/users',
+  path: '/users',
+  getParentRoute: () => AppAdminRoute,
+} as any)
+const AppAdminVolumesRoute = AppAdminVolumesRouteImport.update({
+  id: '/volumes',
+  path: '/volumes',
+  getParentRoute: () => AppAdminRoute,
+} as any)
+const AppOrganizationIndexRoute = AppOrganizationIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppOrganizationRoute,
+} as any)
+const AppOrganizationSplatRoute = AppOrganizationSplatRouteImport.update({
+  id: '/$',
+  path: '/$',
+  getParentRoute: () => AppOrganizationRoute,
+} as any)
+const AppOrganizationViewRoute = AppOrganizationViewRouteImport.update({
+  id: '/$view',
+  path: '/$view',
+  getParentRoute: () => AppOrganizationRoute,
 } as any)
 const AppServersIndexRoute = AppServersIndexRouteImport.update({
   id: '/servers/',
@@ -63,75 +238,314 @@ const AppServersServerIdRoute = AppServersServerIdRouteImport.update({
   path: '/servers/$serverId',
   getParentRoute: () => AppRoute,
 } as any)
+const AppSettingsIndexRoute = AppSettingsIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
+const AppSettingsSplatRoute = AppSettingsSplatRouteImport.update({
+  id: '/$',
+  path: '/$',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
+const AppSettingsAccountRoute = AppSettingsAccountRouteImport.update({
+  id: '/account',
+  path: '/account',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
+const AppSettingsAppearanceRoute = AppSettingsAppearanceRouteImport.update({
+  id: '/appearance',
+  path: '/appearance',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
+const AppSettingsOrganizationsRoute =
+  AppSettingsOrganizationsRouteImport.update({
+    id: '/organizations',
+    path: '/organizations',
+    getParentRoute: () => AppSettingsRoute,
+  } as any)
+const AppSettingsSecurityRoute = AppSettingsSecurityRouteImport.update({
+  id: '/security',
+  path: '/security',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
+const AppOrganizationSlugViewRoute = AppOrganizationSlugViewRouteImport.update({
+  id: '/$slug/$view',
+  path: '/$slug/$view',
+  getParentRoute: () => AppOrganizationRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
+  '/auth': typeof AuthRouteWithChildren
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
   '/account': typeof AppAccountRoute
+  '/admin': typeof AppAdminRouteWithChildren
+  '/organization': typeof AppOrganizationRouteWithChildren
+  '/settings': typeof AppSettingsRouteWithChildren
+  '/auth/accept-invitation': typeof AuthAcceptInvitationRoute
+  '/auth/callback': typeof AuthCallbackRoute
+  '/auth/error': typeof AuthErrorRoute
+  '/auth/forgot-password': typeof AuthForgotPasswordRoute
+  '/auth/redirect': typeof AuthRedirectRoute
+  '/auth/reset-link-sent': typeof AuthResetLinkSentRoute
+  '/auth/reset-password': typeof AuthResetPasswordRoute
+  '/auth/sign-in': typeof AuthSignInRoute
+  '/auth/sign-out': typeof AuthSignOutRoute
+  '/auth/sign-up': typeof AuthSignUpRoute
+  '/auth/two-factor': typeof AuthTwoFactorRoute
+  '/auth/verify-email': typeof AuthVerifyEmailRoute
+  '/auth/': typeof AuthIndexRoute
+  '/admin/access': typeof AppAdminAccessRoute
+  '/admin/monitoring': typeof AppAdminMonitoringRoute
+  '/admin/networking': typeof AppAdminNetworkingRoute
   '/admin/nodes': typeof AppAdminNodesRoute
+  '/admin/organizations': typeof AppAdminOrganizationsRoute
+  '/admin/servers': typeof AppAdminServersRoute
+  '/admin/settings': typeof AppAdminSettingsRoute
   '/admin/users': typeof AppAdminUsersRoute
+  '/admin/volumes': typeof AppAdminVolumesRoute
+  '/organization/$': typeof AppOrganizationSplatRoute
+  '/organization/$view': typeof AppOrganizationViewRoute
   '/servers/$serverId': typeof AppServersServerIdRoute
+  '/settings/$': typeof AppSettingsSplatRoute
+  '/settings/account': typeof AppSettingsAccountRoute
+  '/settings/appearance': typeof AppSettingsAppearanceRoute
+  '/settings/organizations': typeof AppSettingsOrganizationsRoute
+  '/settings/security': typeof AppSettingsSecurityRoute
+  '/admin/': typeof AppAdminIndexRoute
+  '/organization/': typeof AppOrganizationIndexRoute
   '/servers/': typeof AppServersIndexRoute
+  '/settings/': typeof AppSettingsIndexRoute
+  '/organization/$slug/$view': typeof AppOrganizationSlugViewRoute
 }
 export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
   '/account': typeof AppAccountRoute
+  '/auth/accept-invitation': typeof AuthAcceptInvitationRoute
+  '/auth/callback': typeof AuthCallbackRoute
+  '/auth/error': typeof AuthErrorRoute
+  '/auth/forgot-password': typeof AuthForgotPasswordRoute
+  '/auth/redirect': typeof AuthRedirectRoute
+  '/auth/reset-link-sent': typeof AuthResetLinkSentRoute
+  '/auth/reset-password': typeof AuthResetPasswordRoute
+  '/auth/sign-in': typeof AuthSignInRoute
+  '/auth/sign-out': typeof AuthSignOutRoute
+  '/auth/sign-up': typeof AuthSignUpRoute
+  '/auth/two-factor': typeof AuthTwoFactorRoute
+  '/auth/verify-email': typeof AuthVerifyEmailRoute
   '/': typeof AppIndexRoute
+  '/auth': typeof AuthIndexRoute
+  '/admin/access': typeof AppAdminAccessRoute
+  '/admin/monitoring': typeof AppAdminMonitoringRoute
+  '/admin/networking': typeof AppAdminNetworkingRoute
   '/admin/nodes': typeof AppAdminNodesRoute
+  '/admin/organizations': typeof AppAdminOrganizationsRoute
+  '/admin/servers': typeof AppAdminServersRoute
+  '/admin/settings': typeof AppAdminSettingsRoute
   '/admin/users': typeof AppAdminUsersRoute
+  '/admin/volumes': typeof AppAdminVolumesRoute
+  '/organization/$': typeof AppOrganizationSplatRoute
+  '/organization/$view': typeof AppOrganizationViewRoute
   '/servers/$serverId': typeof AppServersServerIdRoute
+  '/settings/$': typeof AppSettingsSplatRoute
+  '/settings/account': typeof AppSettingsAccountRoute
+  '/settings/appearance': typeof AppSettingsAppearanceRoute
+  '/settings/organizations': typeof AppSettingsOrganizationsRoute
+  '/settings/security': typeof AppSettingsSecurityRoute
+  '/admin': typeof AppAdminIndexRoute
+  '/organization': typeof AppOrganizationIndexRoute
   '/servers': typeof AppServersIndexRoute
+  '/settings': typeof AppSettingsIndexRoute
+  '/organization/$slug/$view': typeof AppOrganizationSlugViewRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_app': typeof AppRouteWithChildren
+  '/auth': typeof AuthRouteWithChildren
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
   '/_app/account': typeof AppAccountRoute
+  '/_app/admin': typeof AppAdminRouteWithChildren
+  '/_app/organization': typeof AppOrganizationRouteWithChildren
+  '/_app/settings': typeof AppSettingsRouteWithChildren
+  '/auth/accept-invitation': typeof AuthAcceptInvitationRoute
+  '/auth/callback': typeof AuthCallbackRoute
+  '/auth/error': typeof AuthErrorRoute
+  '/auth/forgot-password': typeof AuthForgotPasswordRoute
+  '/auth/redirect': typeof AuthRedirectRoute
+  '/auth/reset-link-sent': typeof AuthResetLinkSentRoute
+  '/auth/reset-password': typeof AuthResetPasswordRoute
+  '/auth/sign-in': typeof AuthSignInRoute
+  '/auth/sign-out': typeof AuthSignOutRoute
+  '/auth/sign-up': typeof AuthSignUpRoute
+  '/auth/two-factor': typeof AuthTwoFactorRoute
+  '/auth/verify-email': typeof AuthVerifyEmailRoute
   '/_app/': typeof AppIndexRoute
+  '/auth/': typeof AuthIndexRoute
+  '/_app/admin/access': typeof AppAdminAccessRoute
+  '/_app/admin/monitoring': typeof AppAdminMonitoringRoute
+  '/_app/admin/networking': typeof AppAdminNetworkingRoute
   '/_app/admin/nodes': typeof AppAdminNodesRoute
+  '/_app/admin/organizations': typeof AppAdminOrganizationsRoute
+  '/_app/admin/servers': typeof AppAdminServersRoute
+  '/_app/admin/settings': typeof AppAdminSettingsRoute
   '/_app/admin/users': typeof AppAdminUsersRoute
+  '/_app/admin/volumes': typeof AppAdminVolumesRoute
+  '/_app/organization/$': typeof AppOrganizationSplatRoute
+  '/_app/organization/$view': typeof AppOrganizationViewRoute
   '/_app/servers/$serverId': typeof AppServersServerIdRoute
+  '/_app/settings/$': typeof AppSettingsSplatRoute
+  '/_app/settings/account': typeof AppSettingsAccountRoute
+  '/_app/settings/appearance': typeof AppSettingsAppearanceRoute
+  '/_app/settings/organizations': typeof AppSettingsOrganizationsRoute
+  '/_app/settings/security': typeof AppSettingsSecurityRoute
+  '/_app/admin/': typeof AppAdminIndexRoute
+  '/_app/organization/': typeof AppOrganizationIndexRoute
   '/_app/servers/': typeof AppServersIndexRoute
+  '/_app/settings/': typeof AppSettingsIndexRoute
+  '/_app/organization/$slug/$view': typeof AppOrganizationSlugViewRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/auth'
     | '/login'
     | '/register'
     | '/account'
+    | '/admin'
+    | '/organization'
+    | '/settings'
+    | '/auth/accept-invitation'
+    | '/auth/callback'
+    | '/auth/error'
+    | '/auth/forgot-password'
+    | '/auth/redirect'
+    | '/auth/reset-link-sent'
+    | '/auth/reset-password'
+    | '/auth/sign-in'
+    | '/auth/sign-out'
+    | '/auth/sign-up'
+    | '/auth/two-factor'
+    | '/auth/verify-email'
+    | '/auth/'
+    | '/admin/access'
+    | '/admin/monitoring'
+    | '/admin/networking'
     | '/admin/nodes'
+    | '/admin/organizations'
+    | '/admin/servers'
+    | '/admin/settings'
     | '/admin/users'
+    | '/admin/volumes'
+    | '/organization/$'
+    | '/organization/$view'
     | '/servers/$serverId'
+    | '/settings/$'
+    | '/settings/account'
+    | '/settings/appearance'
+    | '/settings/organizations'
+    | '/settings/security'
+    | '/admin/'
+    | '/organization/'
     | '/servers/'
+    | '/settings/'
+    | '/organization/$slug/$view'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/login'
     | '/register'
     | '/account'
+    | '/auth/accept-invitation'
+    | '/auth/callback'
+    | '/auth/error'
+    | '/auth/forgot-password'
+    | '/auth/redirect'
+    | '/auth/reset-link-sent'
+    | '/auth/reset-password'
+    | '/auth/sign-in'
+    | '/auth/sign-out'
+    | '/auth/sign-up'
+    | '/auth/two-factor'
+    | '/auth/verify-email'
     | '/'
+    | '/auth'
+    | '/admin/access'
+    | '/admin/monitoring'
+    | '/admin/networking'
     | '/admin/nodes'
+    | '/admin/organizations'
+    | '/admin/servers'
+    | '/admin/settings'
     | '/admin/users'
+    | '/admin/volumes'
+    | '/organization/$'
+    | '/organization/$view'
     | '/servers/$serverId'
+    | '/settings/$'
+    | '/settings/account'
+    | '/settings/appearance'
+    | '/settings/organizations'
+    | '/settings/security'
+    | '/admin'
+    | '/organization'
     | '/servers'
+    | '/settings'
+    | '/organization/$slug/$view'
   id:
     | '__root__'
     | '/_app'
+    | '/auth'
     | '/login'
     | '/register'
     | '/_app/account'
+    | '/_app/admin'
+    | '/_app/organization'
+    | '/_app/settings'
+    | '/auth/accept-invitation'
+    | '/auth/callback'
+    | '/auth/error'
+    | '/auth/forgot-password'
+    | '/auth/redirect'
+    | '/auth/reset-link-sent'
+    | '/auth/reset-password'
+    | '/auth/sign-in'
+    | '/auth/sign-out'
+    | '/auth/sign-up'
+    | '/auth/two-factor'
+    | '/auth/verify-email'
     | '/_app/'
+    | '/auth/'
+    | '/_app/admin/access'
+    | '/_app/admin/monitoring'
+    | '/_app/admin/networking'
     | '/_app/admin/nodes'
+    | '/_app/admin/organizations'
+    | '/_app/admin/servers'
+    | '/_app/admin/settings'
     | '/_app/admin/users'
+    | '/_app/admin/volumes'
+    | '/_app/organization/$'
+    | '/_app/organization/$view'
     | '/_app/servers/$serverId'
+    | '/_app/settings/$'
+    | '/_app/settings/account'
+    | '/_app/settings/appearance'
+    | '/_app/settings/organizations'
+    | '/_app/settings/security'
+    | '/_app/admin/'
+    | '/_app/organization/'
     | '/_app/servers/'
+    | '/_app/settings/'
+    | '/_app/organization/$slug/$view'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   AppRoute: typeof AppRouteWithChildren
+  AuthRoute: typeof AuthRouteWithChildren
   LoginRoute: typeof LoginRoute
   RegisterRoute: typeof RegisterRoute
 }
@@ -143,6 +557,13 @@ declare module '@tanstack/react-router' {
       path: ''
       fullPath: '/'
       preLoaderRoute: typeof AppRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/auth': {
+      id: '/auth'
+      path: '/auth'
+      fullPath: '/auth'
+      preLoaderRoute: typeof AuthRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/login': {
@@ -173,19 +594,208 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAccountRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/admin': {
+      id: '/_app/admin'
+      path: '/admin'
+      fullPath: '/admin'
+      preLoaderRoute: typeof AppAdminRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/organization': {
+      id: '/_app/organization'
+      path: '/organization'
+      fullPath: '/organization'
+      preLoaderRoute: typeof AppOrganizationRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/settings': {
+      id: '/_app/settings'
+      path: '/settings'
+      fullPath: '/settings'
+      preLoaderRoute: typeof AppSettingsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/auth/': {
+      id: '/auth/'
+      path: '/'
+      fullPath: '/auth/'
+      preLoaderRoute: typeof AuthIndexRouteImport
+      parentRoute: typeof AuthRoute
+    }
+    '/auth/accept-invitation': {
+      id: '/auth/accept-invitation'
+      path: '/accept-invitation'
+      fullPath: '/auth/accept-invitation'
+      preLoaderRoute: typeof AuthAcceptInvitationRouteImport
+      parentRoute: typeof AuthRoute
+    }
+    '/auth/callback': {
+      id: '/auth/callback'
+      path: '/callback'
+      fullPath: '/auth/callback'
+      preLoaderRoute: typeof AuthCallbackRouteImport
+      parentRoute: typeof AuthRoute
+    }
+    '/auth/error': {
+      id: '/auth/error'
+      path: '/error'
+      fullPath: '/auth/error'
+      preLoaderRoute: typeof AuthErrorRouteImport
+      parentRoute: typeof AuthRoute
+    }
+    '/auth/forgot-password': {
+      id: '/auth/forgot-password'
+      path: '/forgot-password'
+      fullPath: '/auth/forgot-password'
+      preLoaderRoute: typeof AuthForgotPasswordRouteImport
+      parentRoute: typeof AuthRoute
+    }
+    '/auth/redirect': {
+      id: '/auth/redirect'
+      path: '/redirect'
+      fullPath: '/auth/redirect'
+      preLoaderRoute: typeof AuthRedirectRouteImport
+      parentRoute: typeof AuthRoute
+    }
+    '/auth/reset-link-sent': {
+      id: '/auth/reset-link-sent'
+      path: '/reset-link-sent'
+      fullPath: '/auth/reset-link-sent'
+      preLoaderRoute: typeof AuthResetLinkSentRouteImport
+      parentRoute: typeof AuthRoute
+    }
+    '/auth/reset-password': {
+      id: '/auth/reset-password'
+      path: '/reset-password'
+      fullPath: '/auth/reset-password'
+      preLoaderRoute: typeof AuthResetPasswordRouteImport
+      parentRoute: typeof AuthRoute
+    }
+    '/auth/sign-in': {
+      id: '/auth/sign-in'
+      path: '/sign-in'
+      fullPath: '/auth/sign-in'
+      preLoaderRoute: typeof AuthSignInRouteImport
+      parentRoute: typeof AuthRoute
+    }
+    '/auth/sign-out': {
+      id: '/auth/sign-out'
+      path: '/sign-out'
+      fullPath: '/auth/sign-out'
+      preLoaderRoute: typeof AuthSignOutRouteImport
+      parentRoute: typeof AuthRoute
+    }
+    '/auth/sign-up': {
+      id: '/auth/sign-up'
+      path: '/sign-up'
+      fullPath: '/auth/sign-up'
+      preLoaderRoute: typeof AuthSignUpRouteImport
+      parentRoute: typeof AuthRoute
+    }
+    '/auth/two-factor': {
+      id: '/auth/two-factor'
+      path: '/two-factor'
+      fullPath: '/auth/two-factor'
+      preLoaderRoute: typeof AuthTwoFactorRouteImport
+      parentRoute: typeof AuthRoute
+    }
+    '/auth/verify-email': {
+      id: '/auth/verify-email'
+      path: '/verify-email'
+      fullPath: '/auth/verify-email'
+      preLoaderRoute: typeof AuthVerifyEmailRouteImport
+      parentRoute: typeof AuthRoute
+    }
+    '/_app/admin/': {
+      id: '/_app/admin/'
+      path: '/'
+      fullPath: '/admin/'
+      preLoaderRoute: typeof AppAdminIndexRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
+    '/_app/admin/access': {
+      id: '/_app/admin/access'
+      path: '/access'
+      fullPath: '/admin/access'
+      preLoaderRoute: typeof AppAdminAccessRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
+    '/_app/admin/monitoring': {
+      id: '/_app/admin/monitoring'
+      path: '/monitoring'
+      fullPath: '/admin/monitoring'
+      preLoaderRoute: typeof AppAdminMonitoringRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
+    '/_app/admin/networking': {
+      id: '/_app/admin/networking'
+      path: '/networking'
+      fullPath: '/admin/networking'
+      preLoaderRoute: typeof AppAdminNetworkingRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
     '/_app/admin/nodes': {
       id: '/_app/admin/nodes'
-      path: '/admin/nodes'
+      path: '/nodes'
       fullPath: '/admin/nodes'
       preLoaderRoute: typeof AppAdminNodesRouteImport
-      parentRoute: typeof AppRoute
+      parentRoute: typeof AppAdminRoute
+    }
+    '/_app/admin/organizations': {
+      id: '/_app/admin/organizations'
+      path: '/organizations'
+      fullPath: '/admin/organizations'
+      preLoaderRoute: typeof AppAdminOrganizationsRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
+    '/_app/admin/servers': {
+      id: '/_app/admin/servers'
+      path: '/servers'
+      fullPath: '/admin/servers'
+      preLoaderRoute: typeof AppAdminServersRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
+    '/_app/admin/settings': {
+      id: '/_app/admin/settings'
+      path: '/settings'
+      fullPath: '/admin/settings'
+      preLoaderRoute: typeof AppAdminSettingsRouteImport
+      parentRoute: typeof AppAdminRoute
     }
     '/_app/admin/users': {
       id: '/_app/admin/users'
-      path: '/admin/users'
+      path: '/users'
       fullPath: '/admin/users'
       preLoaderRoute: typeof AppAdminUsersRouteImport
-      parentRoute: typeof AppRoute
+      parentRoute: typeof AppAdminRoute
+    }
+    '/_app/admin/volumes': {
+      id: '/_app/admin/volumes'
+      path: '/volumes'
+      fullPath: '/admin/volumes'
+      preLoaderRoute: typeof AppAdminVolumesRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
+    '/_app/organization/': {
+      id: '/_app/organization/'
+      path: '/'
+      fullPath: '/organization/'
+      preLoaderRoute: typeof AppOrganizationIndexRouteImport
+      parentRoute: typeof AppOrganizationRoute
+    }
+    '/_app/organization/$': {
+      id: '/_app/organization/$'
+      path: '/$'
+      fullPath: '/organization/$'
+      preLoaderRoute: typeof AppOrganizationSplatRouteImport
+      parentRoute: typeof AppOrganizationRoute
+    }
+    '/_app/organization/$view': {
+      id: '/_app/organization/$view'
+      path: '/$view'
+      fullPath: '/organization/$view'
+      preLoaderRoute: typeof AppOrganizationViewRouteImport
+      parentRoute: typeof AppOrganizationRoute
     }
     '/_app/servers/': {
       id: '/_app/servers/'
@@ -201,31 +811,187 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppServersServerIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/settings/': {
+      id: '/_app/settings/'
+      path: '/'
+      fullPath: '/settings/'
+      preLoaderRoute: typeof AppSettingsIndexRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
+    '/_app/settings/$': {
+      id: '/_app/settings/$'
+      path: '/$'
+      fullPath: '/settings/$'
+      preLoaderRoute: typeof AppSettingsSplatRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
+    '/_app/settings/account': {
+      id: '/_app/settings/account'
+      path: '/account'
+      fullPath: '/settings/account'
+      preLoaderRoute: typeof AppSettingsAccountRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
+    '/_app/settings/appearance': {
+      id: '/_app/settings/appearance'
+      path: '/appearance'
+      fullPath: '/settings/appearance'
+      preLoaderRoute: typeof AppSettingsAppearanceRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
+    '/_app/settings/organizations': {
+      id: '/_app/settings/organizations'
+      path: '/organizations'
+      fullPath: '/settings/organizations'
+      preLoaderRoute: typeof AppSettingsOrganizationsRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
+    '/_app/settings/security': {
+      id: '/_app/settings/security'
+      path: '/security'
+      fullPath: '/settings/security'
+      preLoaderRoute: typeof AppSettingsSecurityRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
+    '/_app/organization/$slug/$view': {
+      id: '/_app/organization/$slug/$view'
+      path: '/$slug/$view'
+      fullPath: '/organization/$slug/$view'
+      preLoaderRoute: typeof AppOrganizationSlugViewRouteImport
+      parentRoute: typeof AppOrganizationRoute
+    }
   }
 }
 
+interface AppAdminRouteChildren {
+  AppAdminAccessRoute: typeof AppAdminAccessRoute
+  AppAdminMonitoringRoute: typeof AppAdminMonitoringRoute
+  AppAdminNetworkingRoute: typeof AppAdminNetworkingRoute
+  AppAdminNodesRoute: typeof AppAdminNodesRoute
+  AppAdminOrganizationsRoute: typeof AppAdminOrganizationsRoute
+  AppAdminServersRoute: typeof AppAdminServersRoute
+  AppAdminSettingsRoute: typeof AppAdminSettingsRoute
+  AppAdminUsersRoute: typeof AppAdminUsersRoute
+  AppAdminVolumesRoute: typeof AppAdminVolumesRoute
+  AppAdminIndexRoute: typeof AppAdminIndexRoute
+}
+
+const AppAdminRouteChildren: AppAdminRouteChildren = {
+  AppAdminAccessRoute: AppAdminAccessRoute,
+  AppAdminMonitoringRoute: AppAdminMonitoringRoute,
+  AppAdminNetworkingRoute: AppAdminNetworkingRoute,
+  AppAdminNodesRoute: AppAdminNodesRoute,
+  AppAdminOrganizationsRoute: AppAdminOrganizationsRoute,
+  AppAdminServersRoute: AppAdminServersRoute,
+  AppAdminSettingsRoute: AppAdminSettingsRoute,
+  AppAdminUsersRoute: AppAdminUsersRoute,
+  AppAdminVolumesRoute: AppAdminVolumesRoute,
+  AppAdminIndexRoute: AppAdminIndexRoute,
+}
+
+const AppAdminRouteWithChildren = AppAdminRoute._addFileChildren(
+  AppAdminRouteChildren,
+)
+
+interface AppOrganizationRouteChildren {
+  AppOrganizationSplatRoute: typeof AppOrganizationSplatRoute
+  AppOrganizationViewRoute: typeof AppOrganizationViewRoute
+  AppOrganizationIndexRoute: typeof AppOrganizationIndexRoute
+  AppOrganizationSlugViewRoute: typeof AppOrganizationSlugViewRoute
+}
+
+const AppOrganizationRouteChildren: AppOrganizationRouteChildren = {
+  AppOrganizationSplatRoute: AppOrganizationSplatRoute,
+  AppOrganizationViewRoute: AppOrganizationViewRoute,
+  AppOrganizationIndexRoute: AppOrganizationIndexRoute,
+  AppOrganizationSlugViewRoute: AppOrganizationSlugViewRoute,
+}
+
+const AppOrganizationRouteWithChildren = AppOrganizationRoute._addFileChildren(
+  AppOrganizationRouteChildren,
+)
+
+interface AppSettingsRouteChildren {
+  AppSettingsSplatRoute: typeof AppSettingsSplatRoute
+  AppSettingsAccountRoute: typeof AppSettingsAccountRoute
+  AppSettingsAppearanceRoute: typeof AppSettingsAppearanceRoute
+  AppSettingsOrganizationsRoute: typeof AppSettingsOrganizationsRoute
+  AppSettingsSecurityRoute: typeof AppSettingsSecurityRoute
+  AppSettingsIndexRoute: typeof AppSettingsIndexRoute
+}
+
+const AppSettingsRouteChildren: AppSettingsRouteChildren = {
+  AppSettingsSplatRoute: AppSettingsSplatRoute,
+  AppSettingsAccountRoute: AppSettingsAccountRoute,
+  AppSettingsAppearanceRoute: AppSettingsAppearanceRoute,
+  AppSettingsOrganizationsRoute: AppSettingsOrganizationsRoute,
+  AppSettingsSecurityRoute: AppSettingsSecurityRoute,
+  AppSettingsIndexRoute: AppSettingsIndexRoute,
+}
+
+const AppSettingsRouteWithChildren = AppSettingsRoute._addFileChildren(
+  AppSettingsRouteChildren,
+)
+
 interface AppRouteChildren {
   AppAccountRoute: typeof AppAccountRoute
+  AppAdminRoute: typeof AppAdminRouteWithChildren
+  AppOrganizationRoute: typeof AppOrganizationRouteWithChildren
+  AppSettingsRoute: typeof AppSettingsRouteWithChildren
   AppIndexRoute: typeof AppIndexRoute
-  AppAdminNodesRoute: typeof AppAdminNodesRoute
-  AppAdminUsersRoute: typeof AppAdminUsersRoute
   AppServersServerIdRoute: typeof AppServersServerIdRoute
   AppServersIndexRoute: typeof AppServersIndexRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
   AppAccountRoute: AppAccountRoute,
+  AppAdminRoute: AppAdminRouteWithChildren,
+  AppOrganizationRoute: AppOrganizationRouteWithChildren,
+  AppSettingsRoute: AppSettingsRouteWithChildren,
   AppIndexRoute: AppIndexRoute,
-  AppAdminNodesRoute: AppAdminNodesRoute,
-  AppAdminUsersRoute: AppAdminUsersRoute,
   AppServersServerIdRoute: AppServersServerIdRoute,
   AppServersIndexRoute: AppServersIndexRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
 
+interface AuthRouteChildren {
+  AuthAcceptInvitationRoute: typeof AuthAcceptInvitationRoute
+  AuthCallbackRoute: typeof AuthCallbackRoute
+  AuthErrorRoute: typeof AuthErrorRoute
+  AuthForgotPasswordRoute: typeof AuthForgotPasswordRoute
+  AuthRedirectRoute: typeof AuthRedirectRoute
+  AuthResetLinkSentRoute: typeof AuthResetLinkSentRoute
+  AuthResetPasswordRoute: typeof AuthResetPasswordRoute
+  AuthSignInRoute: typeof AuthSignInRoute
+  AuthSignOutRoute: typeof AuthSignOutRoute
+  AuthSignUpRoute: typeof AuthSignUpRoute
+  AuthTwoFactorRoute: typeof AuthTwoFactorRoute
+  AuthVerifyEmailRoute: typeof AuthVerifyEmailRoute
+  AuthIndexRoute: typeof AuthIndexRoute
+}
+
+const AuthRouteChildren: AuthRouteChildren = {
+  AuthAcceptInvitationRoute: AuthAcceptInvitationRoute,
+  AuthCallbackRoute: AuthCallbackRoute,
+  AuthErrorRoute: AuthErrorRoute,
+  AuthForgotPasswordRoute: AuthForgotPasswordRoute,
+  AuthRedirectRoute: AuthRedirectRoute,
+  AuthResetLinkSentRoute: AuthResetLinkSentRoute,
+  AuthResetPasswordRoute: AuthResetPasswordRoute,
+  AuthSignInRoute: AuthSignInRoute,
+  AuthSignOutRoute: AuthSignOutRoute,
+  AuthSignUpRoute: AuthSignUpRoute,
+  AuthTwoFactorRoute: AuthTwoFactorRoute,
+  AuthVerifyEmailRoute: AuthVerifyEmailRoute,
+  AuthIndexRoute: AuthIndexRoute,
+}
+
+const AuthRouteWithChildren = AuthRoute._addFileChildren(AuthRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   AppRoute: AppRouteWithChildren,
+  AuthRoute: AuthRouteWithChildren,
   LoginRoute: LoginRoute,
   RegisterRoute: RegisterRoute,
 }

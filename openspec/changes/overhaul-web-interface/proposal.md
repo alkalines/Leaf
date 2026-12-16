@@ -6,7 +6,7 @@ The current interface is a raw shadcn/ui shell with bespoke `useState` auth scre
 
 ## What Changes
 
-- **Interface base:** adopt Better Auth UI's copied shadcn components and `@better-auth-ui/react` hooks, wired through a TypeScript compatibility layer that implements the Better Auth client contract over the panel's `/api/v1` REST API. The Rust backend keeps its idiomatic REST API, OpenAPI, and cookie sessions; no Better Auth server is introduced.
+- **Interface base:** adopt Better Auth UI's copied shadcn components and `@better-auth-ui/react` hooks, adapted directly to the panel's own hooks and `/api/v1` REST client. The Rust backend keeps its idiomatic REST API, OpenAPI, and cookie sessions; no Better Auth server or client compatibility layer is introduced.
 - **Authentication surface:** email or username sign-in, registration, a two-step 2FA challenge (TOTP, email code, backup codes), password reset, email verification, passkeys, linked OIDC identities, device session management, and account settings — using Better Auth UI's views and settings cards.
 - **Username and profile:** users gain a unique username login identifier, profile preferences (language, timezone, avatar, display customization), and throttled email changes.
 - **Organizations:** organizations become the ownership boundary for servers and volumes; users create, switch, and manage organizations, members, roles, and invitations; admins manage every organization.

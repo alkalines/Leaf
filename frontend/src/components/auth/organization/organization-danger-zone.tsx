@@ -1,67 +1,100 @@
-"use client"
+import { useNavigate } from "@tanstack/react-router"
+import { useState } from "react"
+import { toast } from "sonner"
 
-import type { OrganizationAuthClient } from "@better-auth-ui/core/plugins/organization"
-import { useAuth } from "@better-auth-ui/react"
-import { useHasPermission } from "@better-auth-ui/react/plugins/organization"
-import type { ComponentProps } from "react"
-
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
+import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Separator } from "@/components/ui/separator"
-import { cn } from "cn"
-import { DeleteOrganization } from "./delete-organization"
-import { DeleteOrganizationSkeleton } from "./delete-organization-skeleton"
-import { LeaveOrganization } from "./leave-organization"
+import { errorMessage } from "@/features/sessions/hooks"
+import { useDeleteOrganization } from "@/features/settings/hooks"
 
 export type OrganizationDangerZoneProps = {
   className?: string
+  organizationId: string
+  organizationSlug: string
 }
 
-/**
- * Danger zone heading with `LeaveOrganization` and `DeleteOrganization`
- * for the active organization in a single card.
- *
- * Resolves the `organization:delete` permission before rendering anything to
- * avoid flashing `LeaveOrganization` (and a stray separator) before the
- * delete row appears or disappears.
- */
+/// Danger zone with the delete-organization confirmation.
 export function OrganizationDangerZone({
   className,
-  ...props
-}: OrganizationDangerZoneProps & ComponentProps<"div">) {
-  const { authClient, localization } = useAuth<OrganizationAuthClient>()
+  organizationId,
+}: OrganizationDangerZoneProps) {
+  const navigate = useNavigate()
+  const remove = useDeleteOrganization()
+  const [confirmOpen, setConfirmOpen] = useState(false)
 
-  const { data: deletePermission, isPending: deletePermissionPending } =
-    useHasPermission(authClient, {
-      permissions: { organization: ["delete"] }
-    })
-
-  const canDelete = !!deletePermission?.success
+  async function confirmDelete() {
+    try {
+      await remove.mutateAsync(organizationId)
+      setConfirmOpen(false)
+      toast.success("Organization deleted.")
+      await navigate({ to: "/settings/organizations" })
+    } catch (error) {
+      toast.error(errorMessage(error))
+    }
+  }
 
   return (
-    <div className={cn("flex w-full flex-col", className)} {...props}>
+    <div className={className}>
       <h2 className="mb-3 text-sm font-semibold text-destructive">
-        {localization.settings.dangerZone}
+        Danger zone
       </h2>
-
       <Card>
-        <CardContent>
-          {deletePermissionPending ? (
-            <DeleteOrganizationSkeleton />
-          ) : (
-            <>
-              <LeaveOrganization />
-
-              {canDelete && (
-                <>
-                  <Separator className="my-4" />
-
-                  <DeleteOrganization />
-                </>
-              )}
-            </>
-          )}
+        <CardContent className="flex items-center justify-between gap-4">
+          <div>
+            <p className="text-sm font-medium">Delete organization</p>
+            <p className="text-sm text-muted-foreground">
+              Permanently remove this organization. It must own no servers.
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="destructive"
+            size="sm"
+            disabled={remove.isPending}
+            onClick={() => setConfirmOpen(true)}
+          >
+            Delete organization
+          </Button>
         </CardContent>
+        <Separator />
       </Card>
+
+      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete organization</AlertDialogTitle>
+            <AlertDialogDescription>
+              This cannot be undone. Servers still owned by the organization
+              must be moved first.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel asChild>
+              <Button type="button" variant="outline">
+                Cancel
+              </Button>
+            </AlertDialogCancel>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={remove.isPending}
+              onClick={() => void confirmDelete()}
+            >
+              Delete
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

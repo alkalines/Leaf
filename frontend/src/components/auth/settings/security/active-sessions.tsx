@@ -1,98 +1,134 @@
-import {
-  getAuthErrorMessage,
-  isReauthenticationRequiredError
-} from "@better-auth-ui/core"
-import { useAuth, useListSessions, useSession } from "@better-auth-ui/react"
-import { Fragment } from "react"
+import { cn } from "cn"
+import { Monitor, Smartphone, X } from "lucide-react"
+import { toast } from "sonner"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import {
   Item,
+  ItemActions,
   ItemContent,
-  ItemGroup,
+  ItemDescription,
   ItemMedia,
-  ItemSeparator
+  ItemTitle,
 } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
-import { cn } from "cn"
-import { ReauthenticationAction } from "../../reauthentication"
-import { ActiveSession } from "./active-session"
-import { SessionActions } from "./session-actions"
+import {
+  errorMessage,
+  useDeviceSessions,
+  useRevokeOtherSessions,
+  useRevokeSession,
+} from "@/features/sessions/hooks"
 
 export type ActiveSessionsProps = {
   className?: string
 }
 
-/**
- * Render a card listing all active sessions for the current user with revoke controls.
- *
- * Shows each session's browser, OS, IP address, and creation time. The current session is marked
- * and navigates to sign-out on click, while other sessions can be revoked individually.
- *
- * @returns A JSX element containing the sessions card
- */
+function isMobile(userAgent: string | null | undefined) {
+  if (!userAgent) return false
+  return /Mobi|Android|iPhone|iPad/i.test(userAgent)
+}
+
+/// The caller's device sessions with revoke controls.
 export function ActiveSessions({ className }: ActiveSessionsProps) {
-  const { authClient, localization } = useAuth()
-  const { data: session } = useSession(authClient)
+  const sessions = useDeviceSessions()
+  const revoke = useRevokeSession()
+  const revokeOthers = useRevokeOtherSessions()
+  const list = sessions.data ?? []
+  const hasOthers = list.some((session) => !session.current)
 
-  const sessionsQuery = useListSessions(authClient, {
-    meta: { errorPresentation: "inline" }
-  })
-  const { data: sessions, error, isPending } = sessionsQuery
+  async function revokeOne(id: string) {
+    try {
+      await revoke.mutateAsync(id)
+      toast.success("Session revoked.")
+    } catch (error) {
+      toast.error(errorMessage(error))
+    }
+  }
 
-  const activeSessions = [...(sessions ?? [])].sort((activeSession) =>
-    activeSession.id === session?.session.id ? -1 : 1
-  )
+  async function revokeAllOthers() {
+    try {
+      await revokeOthers.mutateAsync()
+      toast.success("Other sessions revoked.")
+    } catch (error) {
+      toast.error(errorMessage(error))
+    }
+  }
 
   return (
     <div>
-      <h2 className="text-sm font-semibold mb-3">
-        {localization.settings.activeSessions}
-      </h2>
-
+      <h2 className="mb-3 text-sm font-semibold">Active sessions</h2>
       <Card className={cn("gap-0 p-0", className)}>
         <CardContent className="p-0">
-          {isReauthenticationRequiredError(error) ? (
-            <ReauthenticationAction />
-          ) : error ? (
-            <div role="alert" className="p-4 text-destructive text-sm">
-              {getAuthErrorMessage(error, localization) ??
-                localization.errors.generic}
+          {sessions.isPending ? (
+            <div className="flex items-center gap-3 p-4">
+              <Skeleton className="size-10 rounded-md" />
+              <div className="flex flex-col gap-1">
+                <Skeleton className="h-4 w-24" />
+                <Skeleton className="h-3 w-40" />
+              </div>
             </div>
-          ) : isPending ? (
-            <SessionRowSkeleton />
+          ) : list.length === 0 ? (
+            <p className="p-4 text-sm text-muted-foreground">
+              No active sessions.
+            </p>
           ) : (
-            <ItemGroup className="gap-0">
-              {activeSessions.map((activeSession, index) => (
-                <Fragment key={activeSession.id}>
-                  {index > 0 && <ItemSeparator className="my-0" />}
-                  <ActiveSession activeSession={activeSession} />
-                </Fragment>
+            <div className="divide-y">
+              {list.map((session) => (
+                <Item key={session.id} className="border-0">
+                  <ItemMedia variant="icon">
+                    {isMobile(session.user_agent) ? (
+                      <Smartphone />
+                    ) : (
+                      <Monitor />
+                    )}
+                  </ItemMedia>
+                  <ItemContent>
+                    <ItemTitle>
+                      {session.name}
+                      {session.current && (
+                        <Badge variant="secondary">Current</Badge>
+                      )}
+                    </ItemTitle>
+                    <ItemDescription>
+                      {[session.ip, session.last_active_at]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </ItemDescription>
+                  </ItemContent>
+                  {!session.current && (
+                    <ItemActions>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`Revoke ${session.name}`}
+                        disabled={revoke.isPending}
+                        onClick={() => void revokeOne(session.id)}
+                      >
+                        <X className="size-4" />
+                      </Button>
+                    </ItemActions>
+                  )}
+                </Item>
               ))}
-            </ItemGroup>
+            </div>
           )}
         </CardContent>
-        {!isPending && !error && (
-          <SessionActions
-            hasOtherSessions={activeSessions.some(
-              (activeSession) => activeSession.id !== session?.session.id
-            )}
-          />
+        {hasOthers && (
+          <div className="flex justify-end border-t p-4">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={revokeOthers.isPending}
+              onClick={() => void revokeAllOthers()}
+            >
+              Revoke other sessions
+            </Button>
+          </div>
         )}
       </Card>
     </div>
-  )
-}
-
-function SessionRowSkeleton() {
-  return (
-    <Item>
-      <ItemMedia>
-        <Skeleton className="size-10 rounded-md" />
-      </ItemMedia>
-      <ItemContent>
-        <Skeleton className="h-4 w-20" />
-        <Skeleton className="h-3 w-32" />
-      </ItemContent>
-    </Item>
   )
 }
