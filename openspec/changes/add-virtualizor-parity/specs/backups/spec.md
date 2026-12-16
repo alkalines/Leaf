@@ -7,7 +7,7 @@ Scheduled and on-demand copies of a server's disk and configuration, with retent
 ## ADDED Requirements
 
 ### Requirement: Backup servers
-An administrator SHALL register backup destinations of kind local, SSH, S3-compatible, Dropbox, Google Drive, or OneDrive, with credentials, a directory or bucket, and associated nodes. Credentials SHALL be stored encrypted and never returned by reads. An administrator SHALL test a backup server's connectivity.
+An administrator SHALL register backup destinations of kind local, SSH, FTP, S3-compatible, Dropbox, Google Drive, OneDrive, or Backuply, with credentials, a directory or bucket, and associated nodes. Credentials SHALL be stored encrypted and never returned by reads. An administrator SHALL test a backup server's connectivity.
 
 #### Scenario: Add S3 backup server
 - **WHEN** an administrator registers an S3 destination
@@ -18,7 +18,7 @@ An administrator SHALL register backup destinations of kind local, SSH, S3-compa
 - **THEN** the result reports the connection error
 
 ### Requirement: Backup plans
-An administrator SHALL manage backup plans with a name, backup type (full, incremental, differential, or Backuply chain), frequency cron, run time, rotation count, compression setting, and target backup server. A plan SHALL define limits for backup count and restore count where set.
+An administrator SHALL manage backup plans with a name, backup type (manual or scheduled), frequency, run time, rotation count, backup and restore limits, compression setting, process and I/O priority, I/O speed limit, backup scheme (always full, weekly full with daily incremental, monthly full with weekly differential and daily incremental, or custom cron), and target backup server. A plan SHALL define limits for backup count and restore count where set.
 
 #### Scenario: Create backup plan
 - **WHEN** an administrator creates a daily plan with rotation 7
@@ -26,6 +26,22 @@ An administrator SHALL manage backup plans with a name, backup type (full, incre
 
 #### Scenario: Invalid rotation rejected
 - **WHEN** an administrator creates a plan with zero rotation
+- **THEN** the response is 422
+
+#### Scenario: Invalid backup type rejected
+- **WHEN** an administrator creates a plan with a type outside the allowed set
+- **THEN** the response is 422
+
+#### Scenario: Missing backup scheme rejected
+- **WHEN** an administrator creates a plan without selecting a backup scheme
+- **THEN** the response is 422
+
+#### Scenario: Invalid cron rejected
+- **WHEN** an administrator creates a plan with a malformed cron field
+- **THEN** the response is 422
+
+#### Scenario: Directory with spaces rejected
+- **WHEN** an administrator creates a plan whose backup directory contains spaces
 - **THEN** the response is 422
 
 ### Requirement: Manual and scheduled backups
@@ -44,15 +60,15 @@ An administrator or a user with backup permission SHALL create a backup of a ser
 - **THEN** the server is skipped and the skip is recorded
 
 ### Requirement: Backup rotation and retention
-A backup plan SHALL rotate backups so only the configured number remain, deleting the oldest first. Locked backups SHALL NOT be deleted by rotation. A backup SHALL support incremental chains with full, differential, and incremental members.
+A backup plan SHALL rotate backups so only the configured number remain, deleting the oldest first. A backup SHALL support full, incremental, differential, and Backuply chain members, and the plan SHALL carry separate chain and incremental rotation counts.
 
 #### Scenario: Rotation deletes oldest
 - **WHEN** a plan with rotation 2 produces a third backup
 - **THEN** the oldest backup is deleted
 
-#### Scenario: Locked backup survives rotation
-- **WHEN** the oldest backup is locked and rotation runs
-- **THEN** the locked backup remains and the next oldest is deleted
+#### Scenario: Chain rotation respects chain members
+- **WHEN** a rotation count is set for a chain and the chain exceeds it
+- **THEN** only the oldest complete chain is deleted
 
 ### Requirement: Restore and history
 An administrator or the owner SHALL restore a server from a backup, choosing a restore target. Restore SHALL run as a task and SHALL mark the server restoring until complete. The panel SHALL expose backup history for a server and a master history across servers, and SHALL record backup events in the activity log.
@@ -68,6 +84,10 @@ An administrator or the owner SHALL restore a server from a backup, choosing a r
 #### Scenario: History listed
 - **WHEN** an administrator opens the master backup history
 - **THEN** backups from all servers appear with their status
+
+#### Scenario: Missing backup refused
+- **WHEN** the owner requests restore of a backup that no longer exists
+- **THEN** the response is 404
 
 ### Requirement: Database and panel backups
 An administrator SHALL back up a server's database and the panel database, and SHALL restore the panel database from a backup file. A restore SHALL require confirmation and SHALL be recorded in the admin log.
