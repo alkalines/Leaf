@@ -7,7 +7,7 @@ Operating several nodes as one managed fleet, including grouping, failover, and 
 ## ADDED Requirements
 
 ### Requirement: Master and slave nodes
-The panel SHALL support a master node that coordinates slave nodes. A slave SHALL register with the master, report its identity and capacity, and synchronize server and configuration state. A slave SHALL reject panel-local operations that must run on the master.
+The panel SHALL support a master node that coordinates slave nodes. A slave SHALL register with the master using its address, key, and password, report its identity and capacity, and synchronize server and configuration state. A slave SHALL reject panel-local operations that must run on the master. A node whose version differs from the master SHALL refuse migration and cloning until updated.
 
 #### Scenario: Slave registers with master
 - **WHEN** a slave node is configured with the master's address
@@ -17,8 +17,12 @@ The panel SHALL support a master node that coordinates slave nodes. A slave SHAL
 - **WHEN** a master-only operation is attempted on a slave
 - **THEN** the response is 409
 
+#### Scenario: Version mismatch refused
+- **WHEN** a source or destination node runs a different version than the master
+- **THEN** migration and cloning are refused with the version error
+
 ### Requirement: Hypervisor groups and regions
-An administrator SHALL create node groups (regions) with a name and member nodes, and SHALL assign server groups for placement. A server SHALL be placed only on nodes in its allowed group.
+An administrator SHALL create node groups (regions) with a name and member nodes, and SHALL assign server groups for placement. A server SHALL be placed only on nodes in its allowed group. A node group SHALL carry whether it supports high availability.
 
 #### Scenario: Create node group
 - **WHEN** an administrator creates a region with two nodes
@@ -29,7 +33,7 @@ An administrator SHALL create node groups (regions) with a name and member nodes
 - **THEN** only nodes in that group are considered
 
 ### Requirement: High availability
-An administrator SHALL enable high availability for a server so that the panel restarts it on another node in the group when its node fails. The panel SHALL record failover events and SHALL restore the original placement when the failed node returns.
+An administrator SHALL enable high availability for a server so that the panel restarts it on another node in the group when its node fails. The panel SHALL record failover events and SHALL restore the original placement when the failed node returns. Enabling HA SHALL require shared storage and SHALL refuse a server whose node lacks it.
 
 #### Scenario: Failover on node failure
 - **WHEN** a node hosting an HA server goes offline

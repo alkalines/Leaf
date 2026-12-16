@@ -52,3 +52,14 @@ An administrator or the owner SHALL set a server's VNC keymap to a value from th
 #### Scenario: Keymap applied to session
 - **WHEN** a VNC session opens on a server with keymap `de-de`
 - **THEN** the session is configured with `de-de`
+
+### Requirement: VNC password
+An administrator or the owner SHALL set and reset a server's VNC password. The password SHALL be stored encrypted and never returned by reads, and a new password SHALL apply to every later VNC session.
+
+#### Scenario: VNC password stored encrypted
+- **WHEN** a VNC password is set and the server is read
+- **THEN** the password is not present in the response
+
+#### Scenario: Console session recorded
+- **WHEN** a VNC session opens for a server
+- **THEN** the console session record carries the server, start time, duration, and port
