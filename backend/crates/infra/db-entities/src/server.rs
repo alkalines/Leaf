@@ -5,6 +5,10 @@ use sea_orm::entity::prelude::*;
 /// One server instance.
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "servers")]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is its own nullable/defaulted column on the servers table"
+)]
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
@@ -21,6 +25,30 @@ pub struct Model {
     pub provider_id: Option<String>,
     #[sea_orm(column_type = "JsonBinary")]
     pub extras: Json,
+    pub hostname: Option<String>,
+    pub template_id: Option<Uuid>,
+    pub iso_id: Option<Uuid>,
+    pub notes: String,
+    #[sea_orm(column_type = "JsonBinary")]
+    pub tags: Json,
+    pub locked: bool,
+    pub rescue_enabled: bool,
+    pub rescue_password: Option<String>,
+    pub suspended: bool,
+    pub bandwidth_limit_gb: i64,
+    pub bandwidth_used_bytes: i64,
+    pub bandwidth_suspended: bool,
+    #[sea_orm(column_type = "JsonBinary")]
+    pub speed_caps: Json,
+    pub plan_id: Option<Uuid>,
+    pub reinstall_limit: i32,
+    pub reinstall_count: i32,
+    #[sea_orm(column_type = "JsonBinary")]
+    pub advanced: Json,
+    #[sea_orm(column_type = "JsonBinary")]
+    pub self_shutdown: Option<Json>,
+    pub previous_status: Option<String>,
+    pub pending_node: Option<Uuid>,
 }
 
 /// A server points at its owner and node; the repository filters by the id

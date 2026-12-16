@@ -1,19 +1,31 @@
 //! A server instance and its state machine.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
+use crate::advanced::AdvancedConfig;
+use crate::bandwidth::{BandwidthLimitGb, BandwidthUsage, SpeedCaps};
 use crate::kind::ServerKind;
+use crate::shutdown::SelfShutdown;
 use crate::spec::ServerSpec;
 use crate::status::ServerStatus;
 
 /// A VM, container, or game server owned by a user and hosted on a node.
 ///
 /// The state moves only through the methods below, which enforce the
-/// transition table from the `servers` spec and return
-/// [`DomainError::Conflict`] when a caller asks for a transition the domain does
-/// not permit. A rejected transition leaves the record untouched.
+/// transition table and return [`DomainError::Conflict`] when a caller asks
+/// for a transition the domain does not permit. A rejected transition leaves
+/// the record untouched.
+///
+/// Long-running operations (`rebuild`, `clone`, `rescue`, `resize`, `migrate`,
+/// `restore`) move the server into a transient operation state while the node
+/// works, remembering the state to return to on success. A failure moves the
+/// server to `error` with the reason, except a restore failure, which returns
+/// the server to its prior state and records the reason there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Server {
     id: ServerId,
@@ -25,7 +37,45 @@ pub struct Server {
     status: ServerStatus,
     error_reason: Option<String>,
     provider_id: Option<String>,
-    extras: std::collections::BTreeMap<String, String>,
+    extras: BTreeMap<String, String>,
+    #[serde(default)]
+    hostname: Option<String>,
+    #[serde(default)]
+    template_id: Option<Uuid>,
+    #[serde(default)]
+    iso_id: Option<Uuid>,
+    #[serde(default)]
+    notes: String,
+    #[serde(default)]
+    tags: BTreeSet<String>,
+    #[serde(default)]
+    locked: bool,
+    #[serde(default)]
+    rescue_enabled: bool,
+    #[serde(default)]
+    rescue_password: Option<String>,
+    #[serde(default)]
+    suspended: bool,
+    #[serde(default)]
+    bandwidth_limit: BandwidthLimitGb,
+    #[serde(default)]
+    bandwidth_usage: BandwidthUsage,
+    #[serde(default)]
+    speed_caps: SpeedCaps,
+    #[serde(default)]
+    plan_id: Option<Uuid>,
+    #[serde(default)]
+    reinstall_limit: u32,
+    #[serde(default)]
+    reinstall_count: u32,
+    #[serde(default)]
+    advanced: AdvancedConfig,
+    #[serde(default)]
+    self_shutdown: Option<SelfShutdown>,
+    #[serde(default)]
+    previous_status: Option<ServerStatus>,
+    #[serde(default)]
+    pending_node: Option<NodeId>,
 }
 
 impl Server {
@@ -59,7 +109,26 @@ impl Server {
             status: ServerStatus::Provisioning,
             error_reason: None,
             provider_id: None,
-            extras: std::collections::BTreeMap::new(),
+            extras: BTreeMap::new(),
+            hostname: None,
+            template_id: None,
+            iso_id: None,
+            notes: String::new(),
+            tags: BTreeSet::new(),
+            locked: false,
+            rescue_enabled: false,
+            rescue_password: None,
+            suspended: false,
+            bandwidth_limit: BandwidthLimitGb::unlimited(),
+            bandwidth_usage: BandwidthUsage::zero(),
+            speed_caps: SpeedCaps::none(),
+            plan_id: None,
+            reinstall_limit: 0,
+            reinstall_count: 0,
+            advanced: AdvancedConfig::default(),
+            self_shutdown: None,
+            previous_status: None,
+            pending_node: None,
         })
     }
 
@@ -106,7 +175,8 @@ impl Server {
     }
 
     /// Why the last operation failed, while the server is in
-    /// [`ServerStatus::Error`].
+    /// [`ServerStatus::Error`] or a failed restore returned it to its prior
+    /// state.
     #[must_use]
     pub fn error_reason(&self) -> Option<&str> {
         self.error_reason.as_deref()
@@ -120,8 +190,111 @@ impl Server {
 
     /// Provider-specific extras the instance was created with.
     #[must_use]
-    pub fn extras(&self) -> &std::collections::BTreeMap<String, String> {
+    pub fn extras(&self) -> &BTreeMap<String, String> {
         &self.extras
+    }
+
+    /// The hostname configured inside the guest OS.
+    #[must_use]
+    pub fn hostname(&self) -> Option<&str> {
+        self.hostname.as_deref()
+    }
+
+    /// The template the server was created from.
+    #[must_use]
+    pub fn template_id(&self) -> Option<Uuid> {
+        self.template_id
+    }
+
+    /// The ISO the server was created from, when any.
+    #[must_use]
+    pub fn iso_id(&self) -> Option<Uuid> {
+        self.iso_id
+    }
+
+    /// Administrator or owner notes attached to the server.
+    #[must_use]
+    pub fn notes(&self) -> &str {
+        &self.notes
+    }
+
+    /// The tags attached to the server.
+    #[must_use]
+    pub fn tags(&self) -> &BTreeSet<String> {
+        &self.tags
+    }
+
+    /// Whether an administrator locked the server against power and lifecycle
+    /// actions.
+    #[must_use]
+    pub fn is_locked(&self) -> bool {
+        self.locked
+    }
+
+    /// Whether the server boots the rescue image.
+    #[must_use]
+    pub fn rescue_enabled(&self) -> bool {
+        self.rescue_enabled
+    }
+
+    /// The rescue password, when rescue mode was enabled.
+    #[must_use]
+    pub fn rescue_password(&self) -> Option<&str> {
+        self.rescue_password.as_deref()
+    }
+
+    /// Whether the server is suspended.
+    #[must_use]
+    pub fn is_suspended(&self) -> bool {
+        self.suspended
+    }
+
+    /// The monthly bandwidth allowance.
+    #[must_use]
+    pub fn bandwidth_limit(&self) -> BandwidthLimitGb {
+        self.bandwidth_limit
+    }
+
+    /// Bandwidth used this month and whether overuse suspended the network.
+    #[must_use]
+    pub fn bandwidth_usage(&self) -> BandwidthUsage {
+        self.bandwidth_usage
+    }
+
+    /// The upload, download, and interface speed caps.
+    #[must_use]
+    pub fn speed_caps(&self) -> SpeedCaps {
+        self.speed_caps
+    }
+
+    /// The plan the server references, when any.
+    #[must_use]
+    pub fn plan_id(&self) -> Option<Uuid> {
+        self.plan_id
+    }
+
+    /// The OS reinstall limit; zero means unlimited.
+    #[must_use]
+    pub fn reinstall_limit(&self) -> u32 {
+        self.reinstall_limit
+    }
+
+    /// How many times the server was reinstalled.
+    #[must_use]
+    pub fn reinstall_count(&self) -> u32 {
+        self.reinstall_count
+    }
+
+    /// The advanced VM configuration.
+    #[must_use]
+    pub fn advanced(&self) -> &AdvancedConfig {
+        &self.advanced
+    }
+
+    /// The configured self-shutdown time, when any.
+    #[must_use]
+    pub fn self_shutdown(&self) -> Option<SelfShutdown> {
+        self.self_shutdown
     }
 
     /// Record the identifier the provider assigned.
@@ -130,8 +303,117 @@ impl Server {
     }
 
     /// Replace the provider-specific extras.
-    pub fn set_extras(&mut self, extras: std::collections::BTreeMap<String, String>) {
+    pub fn set_extras(&mut self, extras: BTreeMap<String, String>) {
         self.extras = extras;
+    }
+
+    /// Record the template the server was created from.
+    pub fn set_template_id(&mut self, template_id: Option<Uuid>) {
+        self.template_id = template_id;
+    }
+
+    /// Record the ISO the server was created from.
+    pub fn set_iso_id(&mut self, iso_id: Option<Uuid>) {
+        self.iso_id = iso_id;
+    }
+
+    /// Replace the notes.
+    pub fn set_notes(&mut self, notes: String) {
+        self.notes = notes;
+    }
+
+    /// Replace the tag set, trimming entries and rejecting blank ones.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when a tag is blank.
+    pub fn set_tags(&mut self, tags: impl IntoIterator<Item = String>) -> Result<(), DomainError> {
+        let mut normalized = BTreeSet::new();
+        for tag in tags {
+            let trimmed = tag.trim();
+            if trimmed.is_empty() {
+                return Err(DomainError::validation("tags", "blank tag"));
+            }
+            normalized.insert(trimmed.to_owned());
+        }
+
+        self.tags = normalized;
+        Ok(())
+    }
+
+    /// Add one tag, rejecting a blank tag.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the tag is blank.
+    pub fn add_tag(&mut self, tag: impl Into<String>) -> Result<(), DomainError> {
+        let tag = tag.into();
+        let trimmed = tag.trim();
+        if trimmed.is_empty() {
+            return Err(DomainError::validation("tags", "blank tag"));
+        }
+
+        self.tags.insert(trimmed.to_owned());
+        Ok(())
+    }
+
+    /// Remove a tag, reporting whether it was present.
+    pub fn remove_tag(&mut self, tag: &str) -> bool {
+        self.tags.remove(tag.trim())
+    }
+
+    /// Whether the server carries a tag.
+    #[must_use]
+    pub fn has_tag(&self, tag: &str) -> bool {
+        self.tags.contains(tag.trim())
+    }
+
+    /// Lock the server against power and lifecycle actions.
+    pub fn lock(&mut self) {
+        self.locked = true;
+    }
+
+    /// Unlock the server.
+    pub fn unlock(&mut self) {
+        self.locked = false;
+    }
+
+    /// Change the guest hostname.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the hostname is blank, longer
+    /// than 253 characters, or contains a label that is not 1 to 63 letters,
+    /// digits, or hyphens.
+    pub fn set_hostname(&mut self, hostname: String) -> Result<(), DomainError> {
+        validate_hostname(&hostname)?;
+        self.hostname = Some(hostname);
+        Ok(())
+    }
+
+    /// Change the root password of a running server.
+    ///
+    /// The password itself is not stored on the record: the caller forwards it
+    /// to the node, and the domain only enforces the state and value rules.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when the server is locked or not
+    /// running, and [`DomainError::Validation`] when the password is blank.
+    pub fn change_root_password(&mut self, password: &str) -> Result<(), DomainError> {
+        if self.locked {
+            return Err(DomainError::conflict("the server is locked"));
+        }
+        if self.status != ServerStatus::Running {
+            return Err(DomainError::conflict(
+                "the root password can only be changed on a running server",
+            ));
+        }
+        if password.trim().is_empty() {
+            return Err(DomainError::validation("root_password", "blank"));
+        }
+
+        Ok(())
     }
 
     /// Finish provisioning, or restart a stopped instance.
@@ -143,8 +425,12 @@ impl Server {
     /// # Errors
     ///
     /// Returns [`DomainError::Conflict`] from any state but `provisioning` and
-    /// `stopped`.
+    /// `stopped`, or when the server is locked.
     pub fn mark_running(&mut self) -> Result<(), DomainError> {
+        if self.locked {
+            return Err(DomainError::conflict("the server is locked"));
+        }
+
         match self.status {
             ServerStatus::Provisioning | ServerStatus::Stopped => {
                 self.status = ServerStatus::Running;
@@ -158,8 +444,13 @@ impl Server {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::Conflict`] from any state but `running`.
+    /// Returns [`DomainError::Conflict`] from any state but `running`, or when
+    /// the server is locked.
     pub fn mark_stopped(&mut self) -> Result<(), DomainError> {
+        if self.locked {
+            return Err(DomainError::conflict("the server is locked"));
+        }
+
         match self.status {
             ServerStatus::Running => {
                 self.status = ServerStatus::Stopped;
@@ -173,6 +464,7 @@ impl Server {
     ///
     /// Allowed from any state but `error` itself, which already carries a
     /// reason: a second failure is a bug in the caller, not new information.
+    /// Clears any pending operation so a failed operation never resumes.
     pub fn mark_failed(&mut self, reason: impl Into<String>) {
         if self.status == ServerStatus::Error {
             return;
@@ -180,6 +472,8 @@ impl Server {
 
         self.status = ServerStatus::Error;
         self.error_reason = Some(reason.into());
+        self.previous_status = None;
+        self.pending_node = None;
     }
 
     /// Begin removing the instance.
@@ -193,6 +487,8 @@ impl Server {
         }
 
         self.status = ServerStatus::Deleting;
+        self.previous_status = None;
+        self.pending_node = None;
         Ok(())
     }
 
@@ -210,267 +506,552 @@ impl Server {
         Ok(())
     }
 
+    /// Suspend the server, which excludes it from scheduled backups.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when the server is being deleted.
+    pub fn suspend(&mut self) -> Result<(), DomainError> {
+        if self.status == ServerStatus::Deleting {
+            return Err(DomainError::conflict(
+                "a deleting server cannot be suspended",
+            ));
+        }
+
+        self.suspended = true;
+        Ok(())
+    }
+
+    /// Clear the suspension flag.
+    pub fn unsuspend(&mut self) {
+        self.suspended = false;
+    }
+
+    /// Replace the monthly bandwidth allowance.
+    pub fn set_bandwidth_limit(&mut self, limit: BandwidthLimitGb) {
+        self.bandwidth_limit = limit;
+    }
+
+    /// Add transferred bytes to the current month and report whether the limit
+    /// was reached now, so the caller suspends the server's network.
+    pub fn record_bandwidth(&mut self, bytes: u64) -> bool {
+        self.bandwidth_usage.add_bytes(bytes, self.bandwidth_limit)
+    }
+
+    /// Reset the monthly counter to zero.
+    pub fn reset_bandwidth_usage(&mut self) {
+        self.bandwidth_usage.reset();
+    }
+
+    /// Clear a bandwidth overuse suspension.
+    pub fn unsuspend_bandwidth(&mut self) {
+        self.bandwidth_usage.unsuspend();
+    }
+
+    /// Whether overuse suspended the network.
+    #[must_use]
+    pub fn is_bandwidth_suspended(&self) -> bool {
+        self.bandwidth_usage.is_suspended()
+    }
+
+    /// Restore a stored bandwidth usage record, used when loading from storage.
+    pub fn restore_bandwidth_usage(&mut self, usage: BandwidthUsage) {
+        self.bandwidth_usage = usage;
+    }
+
+    /// Replace the network speed caps.
+    pub fn set_speed_caps(&mut self, caps: SpeedCaps) {
+        self.speed_caps = caps;
+    }
+
+    /// Set or clear the plan reference.
+    pub fn set_plan_id(&mut self, plan_id: Option<Uuid>) {
+        self.plan_id = plan_id;
+    }
+
+    /// Override the OS reinstall limit; zero means unlimited.
+    pub fn set_reinstall_limit(&mut self, limit: u32) {
+        self.reinstall_limit = limit;
+    }
+
+    /// Reset the reinstall counter to zero.
+    pub fn reset_reinstall_count(&mut self) {
+        self.reinstall_count = 0;
+    }
+
+    /// Restore the stored reinstall counter, used when loading from storage.
+    pub fn restore_reinstall_count(&mut self, count: u32) {
+        self.reinstall_count = count;
+    }
+
+    /// Access the advanced configuration for validated edits.
+    pub fn advanced_mut(&mut self) -> &mut AdvancedConfig {
+        &mut self.advanced
+    }
+
+    /// Replace the advanced configuration.
+    pub fn set_advanced(&mut self, advanced: AdvancedConfig) {
+        self.advanced = advanced;
+    }
+
+    /// Configure or clear the self-shutdown time.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when the server is locked.
+    pub fn set_self_shutdown(&mut self, at: Option<SelfShutdown>) -> Result<(), DomainError> {
+        if self.locked {
+            return Err(DomainError::conflict("the server is locked"));
+        }
+        self.self_shutdown = at;
+        Ok(())
+    }
+
+    /// Restore a stored self-shutdown time, used when loading from storage.
+    pub fn restore_self_shutdown(&mut self, at: Option<SelfShutdown>) {
+        self.self_shutdown = at;
+    }
+
+    /// Begin an OS rebuild from a template.
+    ///
+    /// Refused while the server is provisioning, deleting, migrating, or
+    /// rescuing, while rescue mode is enabled, when the server is locked, and
+    /// when a non-administrator has reached the reinstall limit. Each accepted
+    /// rebuild counts as one reinstall.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when the rebuild is refused.
+    pub fn begin_rebuild(&mut self, is_admin: bool) -> Result<(), DomainError> {
+        if self.locked {
+            return Err(DomainError::conflict("the server is locked"));
+        }
+        if self.rescue_enabled {
+            return Err(DomainError::conflict(
+                "the server is in rescue mode and cannot be rebuilt",
+            ));
+        }
+
+        match self.status {
+            ServerStatus::Running | ServerStatus::Stopped | ServerStatus::Error => {}
+            current => return Err(Self::rejected(current, ServerStatus::Rebuilding)),
+        }
+
+        if !is_admin && self.reinstall_limit > 0 && self.reinstall_count >= self.reinstall_limit {
+            return Err(DomainError::conflict("the reinstall limit is reached"));
+        }
+
+        self.reinstall_count = self.reinstall_count.saturating_add(1);
+        self.previous_status = Some(ServerStatus::Running);
+        self.status = ServerStatus::Rebuilding;
+        Ok(())
+    }
+
+    /// Begin cloning the server into a new one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when the server is locked, in rescue
+    /// mode, or not running or stopped.
+    pub fn begin_clone(&mut self) -> Result<(), DomainError> {
+        self.begin_operation(ServerStatus::Cloning, true)
+    }
+
+    /// Begin moving the server to `target`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the destination equals the
+    /// current node, and [`DomainError::Conflict`] when the server is locked or
+    /// not running or stopped.
+    pub fn begin_migrate(&mut self, target: NodeId) -> Result<(), DomainError> {
+        if target == self.node_id {
+            return Err(DomainError::validation(
+                "node_id",
+                "destination equals the current node",
+            ));
+        }
+
+        self.begin_operation(ServerStatus::Migrating, false)?;
+        self.pending_node = Some(target);
+        Ok(())
+    }
+
+    /// Complete a migration, moving the server to the destination node and
+    /// returning it to its prior state.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when no migration is in progress.
+    pub fn complete_migrate(&mut self) -> Result<(), DomainError> {
+        if self.status != ServerStatus::Migrating {
+            return Err(Self::rejected(self.status, ServerStatus::Migrating));
+        }
+
+        let target = self
+            .pending_node
+            .take()
+            .ok_or_else(|| DomainError::conflict("the migration has no destination"))?;
+        self.node_id = target;
+        self.finish_operation();
+        Ok(())
+    }
+
+    /// Fail a migration: the server stays on its original node and the reason
+    /// is recorded.
+    pub fn fail_migrate(&mut self, reason: impl Into<String>) {
+        self.pending_node = None;
+        self.mark_failed(reason);
+    }
+
+    /// Begin resizing the server's resources.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when the server is locked, in rescue
+    /// mode, or not running or stopped.
+    pub fn begin_resize(&mut self) -> Result<(), DomainError> {
+        self.begin_operation(ServerStatus::Resizing, true)
+    }
+
+    /// Complete a resize with the new spec.
+    ///
+    /// Shrinking the disk is always refused; scaling down CPU or memory is
+    /// refused on a running server.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the disk shrinks and
+    /// [`DomainError::Conflict`] when no resize is in progress or a running
+    /// server would scale down.
+    pub fn complete_resize(&mut self, spec: ServerSpec) -> Result<(), DomainError> {
+        if self.status != ServerStatus::Resizing {
+            return Err(Self::rejected(self.status, ServerStatus::Resizing));
+        }
+        if spec.disk_gb() < self.spec.disk_gb() {
+            return Err(DomainError::validation(
+                "disk_gb",
+                "shrinking a disk is not allowed",
+            ));
+        }
+        let scales_down =
+            spec.cores() < self.spec.cores() || spec.memory_mb() < self.spec.memory_mb();
+        if scales_down && self.previous_status != Some(ServerStatus::Stopped) {
+            return Err(DomainError::conflict(
+                "scaling down requires the server to be stopped",
+            ));
+        }
+
+        self.spec = spec;
+        self.finish_operation();
+        Ok(())
+    }
+
+    /// Move the server to another plan.
+    ///
+    /// A plan with smaller resources than the current ones is refused unless
+    /// the server is stopped.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when the plan downgrades a server that
+    /// is not stopped.
+    pub fn upgrade_plan(&mut self, plan_id: Uuid, spec: ServerSpec) -> Result<(), DomainError> {
+        let scales_down =
+            spec.cores() < self.spec.cores() || spec.memory_mb() < self.spec.memory_mb();
+        if (scales_down || spec.disk_gb() < self.spec.disk_gb())
+            && self.status != ServerStatus::Stopped
+        {
+            return Err(DomainError::conflict(
+                "a downgrade requires the server to be stopped",
+            ));
+        }
+
+        self.spec = spec;
+        self.plan_id = Some(plan_id);
+        Ok(())
+    }
+
+    /// Enable rescue mode with a rescue password and boot the rescue image.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the password is blank, and
+    /// [`DomainError::Conflict`] when the server is locked, already in rescue
+    /// mode, or not running or stopped.
+    pub fn enable_rescue(&mut self, password: String) -> Result<(), DomainError> {
+        if self.locked {
+            return Err(DomainError::conflict("the server is locked"));
+        }
+        if self.rescue_enabled {
+            return Err(DomainError::conflict("rescue mode is already enabled"));
+        }
+        if password.trim().is_empty() {
+            return Err(DomainError::validation("rescue_password", "blank"));
+        }
+        match self.status {
+            ServerStatus::Running | ServerStatus::Stopped => {}
+            current => return Err(Self::rejected(current, ServerStatus::Rescuing)),
+        }
+
+        self.rescue_enabled = true;
+        self.rescue_password = Some(password);
+        self.previous_status = Some(ServerStatus::Running);
+        self.status = ServerStatus::Rescuing;
+        Ok(())
+    }
+
+    /// Disable rescue mode and clear the rescue flag.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when rescue mode is not enabled or the
+    /// server is locked.
+    pub fn disable_rescue(&mut self) -> Result<(), DomainError> {
+        if self.locked {
+            return Err(DomainError::conflict("the server is locked"));
+        }
+        if !self.rescue_enabled {
+            return Err(DomainError::conflict("rescue mode is not enabled"));
+        }
+
+        self.rescue_enabled = false;
+        self.rescue_password = None;
+        if self.status == ServerStatus::Rescuing {
+            self.finish_operation();
+        }
+        Ok(())
+    }
+
+    /// Begin restoring the server's disks from a backup.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when the server is locked, in rescue
+    /// mode, or not running or stopped.
+    pub fn begin_restore(&mut self) -> Result<(), DomainError> {
+        self.begin_operation(ServerStatus::RestoringBackup, true)
+    }
+
+    /// Complete a restore: the server returns to running.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when no restore is in progress.
+    pub fn complete_restore(&mut self) -> Result<(), DomainError> {
+        if self.status != ServerStatus::RestoringBackup {
+            return Err(Self::rejected(self.status, ServerStatus::RestoringBackup));
+        }
+
+        self.previous_status = None;
+        self.status = ServerStatus::Running;
+        Ok(())
+    }
+
+    /// Fail a restore: the server returns to its prior state with the failure
+    /// recorded.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when no restore is in progress.
+    pub fn fail_restore(&mut self, reason: impl Into<String>) -> Result<(), DomainError> {
+        if self.status != ServerStatus::RestoringBackup {
+            return Err(Self::rejected(self.status, ServerStatus::RestoringBackup));
+        }
+
+        self.status = self.previous_status.take().unwrap_or(ServerStatus::Running);
+        self.error_reason = Some(reason.into());
+        Ok(())
+    }
+
+    /// Complete the operation in progress, returning the server to the state
+    /// it held before the operation started.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when no operation is in progress.
+    pub fn complete_operation(&mut self) -> Result<(), DomainError> {
+        if !self.status.is_operation() {
+            return Err(DomainError::conflict(format!(
+                "a {} server has no operation to complete",
+                self.status
+            )));
+        }
+
+        self.finish_operation();
+        Ok(())
+    }
+
+    /// Rehydrate a stored state, validating the invariants that tie the state
+    /// to the stored reason, prior state, and migration target.
+    ///
+    /// Adapters use this when loading a row; live code moves state through the
+    /// operation methods instead.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the combination cannot be
+    /// stored: an `error` without a reason, an operation state without a prior
+    /// state, or a migration without a distinct destination.
+    pub fn restore_state(
+        &mut self,
+        status: ServerStatus,
+        error_reason: Option<String>,
+        previous_status: Option<ServerStatus>,
+        pending_node: Option<NodeId>,
+    ) -> Result<(), DomainError> {
+        if status == ServerStatus::Error && error_reason.is_none() {
+            return Err(DomainError::validation(
+                "error_reason",
+                "an errored server needs a reason",
+            ));
+        }
+
+        if status.is_operation() {
+            if !matches!(
+                previous_status,
+                Some(ServerStatus::Running | ServerStatus::Stopped)
+            ) {
+                return Err(DomainError::validation(
+                    "previous_status",
+                    "an operation state needs a running or stopped prior state",
+                ));
+            }
+            if status == ServerStatus::Migrating {
+                match pending_node {
+                    Some(target) if target != self.node_id => {}
+                    _ => {
+                        return Err(DomainError::validation(
+                            "pending_node",
+                            "a migration needs a distinct destination node",
+                        ));
+                    }
+                }
+            }
+        }
+
+        self.status = status;
+        self.error_reason = error_reason;
+        self.previous_status = if status.is_operation() {
+            previous_status
+        } else {
+            None
+        };
+        self.pending_node = if status == ServerStatus::Migrating {
+            pending_node
+        } else {
+            None
+        };
+
+        Ok(())
+    }
+
+    /// The prior state stored for an operation in progress, if any.
+    #[must_use]
+    pub fn previous_status(&self) -> Option<ServerStatus> {
+        self.previous_status
+    }
+
+    /// The destination node of a migration in progress, if any.
+    #[must_use]
+    pub fn pending_node(&self) -> Option<NodeId> {
+        self.pending_node
+    }
+
+    /// Rehydrate the stored rescue flag and password.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the flag is set without a
+    /// password.
+    pub fn restore_rescue(
+        &mut self,
+        enabled: bool,
+        password: Option<String>,
+    ) -> Result<(), DomainError> {
+        if enabled
+            && password
+                .as_deref()
+                .is_none_or(|value| value.trim().is_empty())
+        {
+            return Err(DomainError::validation(
+                "rescue_password",
+                "rescue mode needs a password",
+            ));
+        }
+
+        self.rescue_enabled = enabled;
+        self.rescue_password = if enabled { password } else { None };
+        Ok(())
+    }
+
+    /// Start an operation state, enforcing the shared preconditions.
+    fn begin_operation(
+        &mut self,
+        target: ServerStatus,
+        refuse_in_rescue: bool,
+    ) -> Result<(), DomainError> {
+        if self.locked {
+            return Err(DomainError::conflict("the server is locked"));
+        }
+        if refuse_in_rescue && self.rescue_enabled {
+            return Err(DomainError::conflict(
+                "the server is in rescue mode and cannot be modified",
+            ));
+        }
+
+        match self.status {
+            ServerStatus::Running | ServerStatus::Stopped => {
+                self.previous_status = Some(self.status);
+                self.status = target;
+                Ok(())
+            }
+            current => Err(Self::rejected(current, target)),
+        }
+    }
+
+    /// Return to the prior state recorded when the operation began.
+    fn finish_operation(&mut self) {
+        self.status = self.previous_status.take().unwrap_or(ServerStatus::Running);
+    }
+
     /// The conflict reported for a transition the table does not permit.
     fn rejected(from: ServerStatus, to: ServerStatus) -> DomainError {
         DomainError::conflict(format!("a {from} server cannot become {to}"))
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use std::str::FromStr;
-
-    use super::*;
-
-    fn spec() -> ServerSpec {
-        ServerSpec::builder()
-            .cores(2)
-            .memory_mb(2048)
-            .disk_gb(20)
-            .image("images:ubuntu/26.04")
-            .build()
-            .expect("valid spec")
+/// Validate a DNS hostname: dot-separated labels of 1 to 63 letters, digits,
+/// or hyphens, not starting or ending with a hyphen, 253 characters at most.
+fn validate_hostname(hostname: &str) -> Result<(), DomainError> {
+    if hostname.is_empty() || hostname.len() > 253 {
+        return Err(DomainError::validation("hostname", "blank or too long"));
     }
 
-    fn server() -> Server {
-        Server::new(
-            ServerId::new(),
-            UserId::new(),
-            NodeId::new(),
-            "web-1".to_owned(),
-            ServerKind::Container,
-            spec(),
-        )
-        .expect("valid server")
-    }
-
-    /// Moves a fresh server to `target` through the permitted transitions.
-    fn drive_to(server: &mut Server, target: ServerStatus) {
-        match target {
-            ServerStatus::Provisioning => {}
-            ServerStatus::Running => server.mark_running().expect("to running"),
-            ServerStatus::Stopped => {
-                server.mark_running().expect("to running");
-                server.mark_stopped().expect("to stopped");
-            }
-            ServerStatus::Error => server.mark_failed("seeded"),
-            ServerStatus::Deleting => server.mark_deleting().expect("to deleting"),
+    for label in hostname.split('.') {
+        if label.is_empty() || label.len() > 63 {
+            return Err(DomainError::validation("hostname", "empty or long label"));
+        }
+        if label.starts_with('-') || label.ends_with('-') {
+            return Err(DomainError::validation(
+                "hostname",
+                "label starts or ends with a hyphen",
+            ));
+        }
+        if !label
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '-')
+        {
+            return Err(DomainError::validation(
+                "hostname",
+                "label contains an invalid character",
+            ));
         }
     }
 
-    #[test]
-    fn record_carries_owner_node_name_kind_and_spec() {
-        let server = server();
-
-        assert_eq!(server.name(), "web-1");
-        assert_eq!(server.kind(), ServerKind::Container);
-        assert_eq!(server.spec(), &spec());
-        assert_eq!(server.status(), ServerStatus::Provisioning);
-    }
-
-    #[test]
-    fn blank_name_is_rejected() {
-        let error = Server::new(
-            ServerId::new(),
-            UserId::new(),
-            NodeId::new(),
-            "  ".to_owned(),
-            ServerKind::Container,
-            spec(),
-        )
-        .expect_err("a server needs a name");
-
-        assert!(
-            matches!(error, DomainError::Validation { field, .. } if field == "name"),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn provisioning_completes() {
-        let mut server = server();
-
-        server.mark_running().expect("provisioning to running");
-
-        assert_eq!(server.status(), ServerStatus::Running);
-    }
-
-    #[test]
-    fn stop_and_restart_round_trips() {
-        let mut server = server();
-        server.mark_running().expect("provisioning to running");
-
-        server.mark_stopped().expect("running to stopped");
-        assert_eq!(server.status(), ServerStatus::Stopped);
-
-        server.mark_running().expect("stopped to running");
-        assert_eq!(server.status(), ServerStatus::Running);
-    }
-
-    #[test]
-    fn provisioning_to_stopped_is_rejected_and_the_state_is_kept() {
-        let mut server = server();
-
-        let error = server
-            .mark_stopped()
-            .expect_err("provisioning cannot jump to stopped");
-
-        assert!(matches!(error, DomainError::Conflict(_)), "{error}");
-        assert_eq!(server.status(), ServerStatus::Provisioning);
-    }
-
-    #[test]
-    fn failure_from_any_state_carries_the_reason() {
-        for start in ServerStatus::all() {
-            let mut server = server();
-            drive_to(&mut server, start);
-
-            if start == ServerStatus::Error {
-                // Already failed: the first reason must survive.
-                assert_eq!(server.error_reason(), Some("seeded"));
-                continue;
-            }
-
-            server.mark_failed("node agent timed out");
-
-            assert_eq!(server.status(), ServerStatus::Error, "from {start}");
-            assert_eq!(server.error_reason(), Some("node agent timed out"));
-        }
-    }
-
-    #[test]
-    fn deletion_is_allowed_from_any_state() {
-        for start in ServerStatus::all() {
-            if start == ServerStatus::Deleting {
-                continue;
-            }
-
-            let mut server = server();
-            drive_to(&mut server, start);
-
-            server.mark_deleting().expect("deletion is always allowed");
-
-            assert_eq!(server.status(), ServerStatus::Deleting, "from {start}");
-        }
-    }
-
-    #[test]
-    fn deleting_twice_is_rejected() {
-        let mut server = server();
-        server.mark_deleting().expect("to deleting");
-
-        let error = server
-            .mark_deleting()
-            .expect_err("the server is already being removed");
-
-        assert!(matches!(error, DomainError::Conflict(_)), "{error}");
-    }
-
-    #[test]
-    fn running_a_deleting_server_is_rejected() {
-        let mut server = server();
-        server.mark_deleting().expect("to deleting");
-
-        let error = server
-            .mark_running()
-            .expect_err("a server being removed cannot come back");
-
-        assert!(matches!(error, DomainError::Conflict(_)), "{error}");
-        assert_eq!(server.status(), ServerStatus::Deleting);
-    }
-
-    #[test]
-    fn every_status_pair_matches_the_transition_table() {
-        for from in ServerStatus::all() {
-            for to in ServerStatus::all() {
-                let mut server = server();
-                drive_to(&mut server, from);
-
-                let accepted = transition(&mut server, to);
-                let expected = permitted(from, to);
-
-                assert_eq!(
-                    accepted,
-                    expected,
-                    "{from} -> {to} should be {}",
-                    if expected { "accepted" } else { "rejected" }
-                );
-
-                if !expected {
-                    assert_eq!(server.status(), from, "a rejected transition must not move");
-                }
-            }
-        }
-    }
-
-    /// Applies `to` and reports whether the domain accepted it.
-    fn transition(server: &mut Server, to: ServerStatus) -> bool {
-        match to {
-            ServerStatus::Running => server.mark_running().is_ok(),
-            ServerStatus::Stopped => server.mark_stopped().is_ok(),
-            ServerStatus::Deleting => server.mark_deleting().is_ok(),
-            // Failure is infallible, so it counts as accepted unless the
-            // server already failed.
-            ServerStatus::Error => {
-                let already = server.status() == ServerStatus::Error;
-                server.mark_failed("test");
-                !already
-            }
-            // Creation is the only way into provisioning.
-            ServerStatus::Provisioning => false,
-        }
-    }
-
-    /// The transition table from the `servers` spec, stated once for the
-    /// exhaustive test.
-    fn permitted(from: ServerStatus, to: ServerStatus) -> bool {
-        match (from, to) {
-            (ServerStatus::Provisioning | ServerStatus::Stopped, ServerStatus::Running)
-            | (ServerStatus::Running, ServerStatus::Stopped) => true,
-            (_, ServerStatus::Error | ServerStatus::Deleting) => from != to,
-            _ => false,
-        }
-    }
-
-    #[test]
-    fn an_errored_server_cannot_be_started_directly() {
-        let mut server = server();
-        server.mark_failed("disk full");
-
-        let error = server
-            .mark_running()
-            .expect_err("the spec has no error -> running transition");
-
-        assert!(matches!(error, DomainError::Conflict(_)), "{error}");
-        assert_eq!(server.status(), ServerStatus::Error);
-        assert_eq!(server.error_reason(), Some("disk full"));
-    }
-
-    #[test]
-    fn blank_rename_is_rejected() {
-        let mut server = server();
-
-        let error = server.rename(" ".to_owned()).expect_err("a blank name");
-
-        assert!(
-            matches!(error, DomainError::Validation { field, .. } if field == "name"),
-            "{error}"
-        );
-        assert_eq!(server.name(), "web-1");
-    }
-
-    #[test]
-    fn server_round_trips_through_serde() {
-        let server = server();
-        let json = serde_json::to_string(&server).expect("serializes");
-
-        assert_eq!(
-            serde_json::from_str::<Server>(&json).expect("deserializes"),
-            server
-        );
-        assert_eq!(
-            ServerId::from_str(&server.id().to_string()).expect("valid"),
-            server.id()
-        );
-    }
+    Ok(())
 }
+
+#[cfg(test)]
+#[path = "server_tests.rs"]
+mod tests;

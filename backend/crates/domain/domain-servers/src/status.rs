@@ -23,19 +23,52 @@ pub enum ServerStatus {
     Error,
     /// The instance is being removed.
     Deleting,
+    /// The instance's OS is being reinstalled.
+    Rebuilding,
+    /// The instance is being cloned to a new server.
+    Cloning,
+    /// The instance is being moved to another node.
+    Migrating,
+    /// The instance's resources are being changed.
+    Resizing,
+    /// The instance is booted into the rescue image.
+    Rescuing,
+    /// The instance's disks are being restored from a backup.
+    RestoringBackup,
 }
 
 impl ServerStatus {
     /// Every status, in declaration order.
     #[must_use]
-    pub fn all() -> [Self; 5] {
+    pub fn all() -> [Self; 11] {
         [
             Self::Provisioning,
             Self::Running,
             Self::Stopped,
             Self::Error,
             Self::Deleting,
+            Self::Rebuilding,
+            Self::Cloning,
+            Self::Migrating,
+            Self::Resizing,
+            Self::Rescuing,
+            Self::RestoringBackup,
         ]
+    }
+
+    /// Whether the status is one of the transient operation states a server
+    /// enters while a long-running lifecycle action runs.
+    #[must_use]
+    pub fn is_operation(&self) -> bool {
+        matches!(
+            self,
+            Self::Rebuilding
+                | Self::Cloning
+                | Self::Migrating
+                | Self::Resizing
+                | Self::Rescuing
+                | Self::RestoringBackup
+        )
     }
 
     /// The wire form of the status.
@@ -47,6 +80,12 @@ impl ServerStatus {
             Self::Stopped => "stopped",
             Self::Error => "error",
             Self::Deleting => "deleting",
+            Self::Rebuilding => "rebuilding",
+            Self::Cloning => "cloning",
+            Self::Migrating => "migrating",
+            Self::Resizing => "resizing",
+            Self::Rescuing => "rescuing",
+            Self::RestoringBackup => "restoring_backup",
         }
     }
 }
@@ -67,6 +106,12 @@ impl FromStr for ServerStatus {
             "stopped" => Ok(Self::Stopped),
             "error" => Ok(Self::Error),
             "deleting" => Ok(Self::Deleting),
+            "rebuilding" => Ok(Self::Rebuilding),
+            "cloning" => Ok(Self::Cloning),
+            "migrating" => Ok(Self::Migrating),
+            "resizing" => Ok(Self::Resizing),
+            "rescuing" => Ok(Self::Rescuing),
+            "restoring_backup" => Ok(Self::RestoringBackup),
             other => Err(DomainError::validation(
                 "status",
                 format!("unknown server status `{other}`"),
