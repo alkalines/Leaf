@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use app_access::{ClientFeatures, RoleService, SubuserService};
 use app_auth::AuthService;
 use app_nodes::NodeService;
 use app_servers::ServerService;
@@ -14,6 +15,7 @@ use axum::extract::{FromRequestParts, Query, State};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
+use domain_access::{Actor, AdminPermission};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::UserId;
 use serde::{Deserialize, Serialize};
@@ -39,6 +41,12 @@ pub struct AppState {
     pub nodes: Arc<NodeService>,
     /// Server use cases.
     pub servers: Arc<ServerService>,
+    /// Role management, assignment, and actor resolution.
+    pub roles: Arc<RoleService>,
+    /// Server subuser management and the server access helper.
+    pub subusers: Arc<SubuserService>,
+    /// Client feature flags.
+    pub features: ClientFeatures,
     /// How long the stats streams wait between readings.
     ///
     /// A field rather than a constant so a test can shrink it and a deployment
@@ -263,7 +271,8 @@ pub fn page_query(query: Option<Query<PageQuery>>) -> Result<PageQuery, ApiError
 pub struct CurrentUser {
     /// The account id.
     pub id: UserId,
-    /// Whether the account administers the installation.
+    /// Whether the account administers the installation: Root Admin or
+    /// holding at least one role permission.
     pub is_admin: bool,
 }
 
@@ -285,18 +294,94 @@ impl FromRequestParts<AppState> for CurrentUser {
             .ok_or_else(ApiError::unauthorized)?;
 
         let user = state.auth.find_user(id).await.map_err(ApiError::from)?;
+        let actor = state
+            .roles
+            .actor_for(user.id(), user.is_admin())
+            .await
+            .map_err(ApiError::from)?;
 
         Ok(Self {
             id: user.id(),
-            is_admin: user.is_admin(),
+            is_admin: actor.is_admin(),
         })
     }
+}
+
+/// The authenticated account with their role permissions resolved.
+///
+/// Handlers that require a specific permission take this extractor and call
+/// [`Actor::can`]; the "logged in" answer stays distinct from the "allowed"
+/// one, so no session is `401` and a missing permission is `403`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthenticatedActor {
+    /// The authenticated account.
+    pub user: CurrentUser,
+    /// The resolved permissions and node scope.
+    pub actor: Actor,
+}
+
+impl FromRequestParts<AppState> for AuthenticatedActor {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let user = CurrentUser::from_request_parts(parts, state).await?;
+        let account = state
+            .auth
+            .find_user(user.id)
+            .await
+            .map_err(ApiError::from)?;
+        let actor = state
+            .roles
+            .actor_for(account.id(), account.is_admin())
+            .await
+            .map_err(ApiError::from)?;
+
+        Ok(Self { user, actor })
+    }
+}
+
+/// Require one administrative permission from a resolved actor.
+///
+/// # Errors
+///
+/// Returns `403` when the actor lacks the permission.
+pub fn require_permission(actor: &Actor, permission: AdminPermission) -> Result<(), ApiError> {
+    if actor.can(permission) {
+        Ok(())
+    } else {
+        Err(ApiError::forbidden())
+    }
+}
+
+/// Resolve the server access helper for an actor and a server.
+///
+/// Every server-scoped handler and WebSocket upgrade calls this and then
+/// `require(permission)`, so owner, administrator, and subuser rules live in
+/// one place. A stranger or an out-of-scope node-restricted actor gets `404`.
+///
+/// # Errors
+///
+/// Returns `404` when the server is invisible to the actor.
+pub async fn server_access(
+    state: &AppState,
+    actor: &Actor,
+    server: &domain_servers::Server,
+) -> Result<domain_access::ServerAccess, ApiError> {
+    state
+        .subusers
+        .access_for(actor, server)
+        .await
+        .map_err(ApiError::from)
 }
 
 /// The authenticated administrator behind a request.
 ///
 /// Wrapping [`CurrentUser`] keeps the "logged in" and "allowed" answers
-/// distinct: no session is `401`, a session without the role is `403`.
+/// distinct: no session is `401`, a session without the role is `403`. A user
+/// holding any administrative role permission is an administrator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AdminOnly(pub CurrentUser);
 
