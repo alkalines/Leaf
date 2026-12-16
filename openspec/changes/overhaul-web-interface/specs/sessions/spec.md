@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Device session management
-Each login SHALL create a tracked device session carrying a name, IP address, user agent, creation time, and last active time. A user SHALL list their sessions, rename one, revoke one, and revoke all others. A revoked session SHALL stop authenticating requests. Sessions SHALL expire after a configured inactivity period and remember-me sessions after a configured absolute period.
+Each login SHALL create a tracked device session carrying a name, IP address, user agent, creation time, and last active time. A user SHALL list their sessions, rename one, revoke one, and revoke all others. A revoked session SHALL stop authenticating requests. Sessions SHALL persist across panel restarts and SHALL expire after a configured inactivity period and remember-me sessions after a configured absolute period.
 
 #### Scenario: List sessions
 - **WHEN** a user logs in from two clients and lists sessions
@@ -13,12 +13,16 @@ Each login SHALL create a tracked device session carrying a name, IP address, us
 - **WHEN** a user revokes one of their sessions
 - **THEN** that client's next request is unauthenticated while the current session keeps working
 
+#### Scenario: Session survives restart
+- **WHEN** the panel restarts while a user is logged in
+- **THEN** the session still authenticates requests
+
 #### Scenario: Inactive session expires
 - **WHEN** a session has been inactive beyond the configured period
 - **THEN** its next request is unauthenticated
 
 ### Requirement: Credential changes revoke other sessions
-Changing or resetting a password SHALL revoke every other device session of the user while keeping the session that performed the change.
+Changing or resetting a password SHALL revoke every other device session of the user while keeping the session that performed the change. A password reset SHALL revoke all existing sessions.
 
 #### Scenario: Password change signs out others
 - **WHEN** a user changes their password from one device
@@ -27,17 +31,6 @@ Changing or resetting a password SHALL revoke every other device session of the 
 #### Scenario: Reset signs out all
 - **WHEN** a user completes a password reset
 - **THEN** all existing sessions stop authenticating
-
-### Requirement: Login captcha
-When a captcha provider is configured, login and registration SHALL require a valid captcha response and SHALL reject requests without one or with an invalid one with 422 and a captcha error.
-
-#### Scenario: Missing captcha rejected
-- **WHEN** captcha is enabled and a login omits the captcha response
-- **THEN** the response is 422
-
-#### Scenario: Valid captcha accepted
-- **WHEN** captcha is enabled and a login includes a valid response
-- **THEN** the login proceeds normally
 
 ### Requirement: Required two-factor levels
 The installation SHALL configure two-factor requirement as none, administrators only, or all users. A user covered by the requirement without active two-factor SHALL be allowed only to complete setup and logout; every other authenticated endpoint SHALL refuse with 403.
@@ -50,10 +43,21 @@ The installation SHALL configure two-factor requirement as none, administrators 
 - **WHEN** the user activates two-factor with a valid code
 - **THEN** other endpoints are allowed
 
+### Requirement: Login captcha
+When a captcha provider is configured, login and registration SHALL require a valid captcha response and SHALL reject requests without one or with an invalid one with 422 and a captcha error.
+
+#### Scenario: Missing captcha rejected
+- **WHEN** captcha is enabled and a login omits the captcha response
+- **THEN** the response is 422
+
+#### Scenario: Valid captcha accepted
+- **WHEN** captcha is enabled and a login includes a valid response
+- **THEN** the login proceeds normally
+
 ## MODIFIED Requirements
 
 ### Requirement: Two-factor as a second gate
-When a user has 2FA active, login SHALL require a valid TOTP code after the password; without it the login fails. A user SHALL be able to activate 2FA (pending secret and otpauth URI, confirmed by a first valid code), deactivate it with a valid code, and use single-use recovery codes in place of a TOTP code. A user SHALL optionally enable a second factor by email. Two-factor SHALL be optional unless the installation requires it for administrators or all users.
+When a user has 2FA active, login SHALL require a valid second factor after the password through a challenge step before the session is authenticated. A user SHALL activate 2FA (pending secret and otpauth URI, confirmed by a first valid code), deactivate it with a valid code, and use single-use recovery codes. Two-factor SHALL be optional unless the installation requires it for administrators or all users.
 
 #### Scenario: Login with 2FA active
 - **WHEN** a user with active 2FA logs in with the correct password and a valid code
@@ -84,7 +88,7 @@ When a user has 2FA active, login SHALL require a valid TOTP code after the pass
 - **THEN** a code is sent to their email and the login completes only with that code
 
 ### Requirement: Sessions over HTTP
-`POST /sessions` SHALL log a user in and start a session, requiring a TOTP code when the account has 2FA active; `GET /sessions/current` SHALL return the logged-in user; `DELETE /sessions/current` SHALL log out. A failed login SHALL receive 401 without saying whether the email or the password was wrong. `GET /sessions` SHALL list the caller's device sessions, and `DELETE /sessions/{id}` SHALL revoke one.
+`POST /sessions` SHALL log in with email or username and password; when 2FA is active it SHALL return a challenge instead of a session, completed through `POST /sessions/verifications`. `GET /sessions/current` SHALL return the logged-in user; `DELETE /sessions/current` SHALL log out. `GET /sessions` SHALL list device sessions and `DELETE /sessions/{id}` SHALL revoke one. A failed login SHALL receive 401 without revealing which field was wrong.
 
 #### Scenario: Login over HTTP
 - **WHEN** the correct email and password are posted to `/sessions`
@@ -92,7 +96,7 @@ When a user has 2FA active, login SHALL require a valid TOTP code after the pass
 
 #### Scenario: Login with 2FA
 - **WHEN** the account has 2FA active and the login omits a valid code
-- **THEN** the response is 401
+- **THEN** the response is 202 with a challenge and `GET /sessions/current` returns 401
 
 #### Scenario: Logout
 - **WHEN** the logged-in user deletes the current session
@@ -101,3 +105,18 @@ When a user has 2FA active, login SHALL require a valid TOTP code after the pass
 #### Scenario: Revoke device over HTTP
 - **WHEN** the user deletes another of their device sessions
 - **THEN** the response is 204 and that session stops authenticating
+
+### Requirement: Login and registration screens
+The interface SHALL offer a sign-in view accepting email or username and a registration view. A successful login lands on the authenticated area; a login needing a second factor routes to a two-factor challenge view before authentication; a failed login shows an error that does not say whether the identifier or the password was wrong.
+
+#### Scenario: Login through the interface
+- **WHEN** a registered user submits the login form with the right credentials
+- **THEN** the interface shows the authenticated area
+
+#### Scenario: Wrong credentials
+- **WHEN** the login form is submitted with a wrong password
+- **THEN** the screen shows a generic failure and stays on the login screen
+
+#### Scenario: Registration through the interface
+- **WHEN** a new user submits the registration form
+- **THEN** the account exists and the user can log in with it
