@@ -226,6 +226,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "app-access"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "domain-access",
+ "domain-nodes",
+ "domain-servers",
+ "domain-users",
+ "futures",
+ "hex",
+ "hmac",
+ "ipnet",
+ "jiff",
+ "leaf-kernel",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
 name = "app-auth"
 version = "0.1.0"
 dependencies = [
@@ -235,6 +261,139 @@ dependencies = [
  "jiff",
  "leaf-kernel",
  "serde",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
+name = "app-backups"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-backups",
+ "domain-nodes",
+ "domain-servers",
+ "futures",
+ "jiff",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
+name = "app-clustering"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-nodes",
+ "domain-platform",
+ "domain-servers",
+ "futures",
+ "jiff",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
+name = "app-content"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-content",
+ "domain-nodes",
+ "domain-servers",
+ "futures",
+ "jiff",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
+name = "app-dns"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-networking",
+ "domain-nodes",
+ "domain-servers",
+ "futures",
+ "jiff",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
+name = "app-firewall"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-firewall",
+ "domain-nodes",
+ "domain-servers",
+ "futures",
+ "jiff",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
+name = "app-media"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-media",
+ "domain-nodes",
+ "domain-servers",
+ "futures",
+ "jiff",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
+name = "app-networking"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-networking",
+ "domain-nodes",
+ "domain-servers",
+ "futures",
+ "jiff",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "uuid",
@@ -259,6 +418,67 @@ dependencies = [
 ]
 
 [[package]]
+name = "app-operations"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-nodes",
+ "domain-operations",
+ "domain-servers",
+ "futures",
+ "jiff",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
+name = "app-ops"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-access",
+ "domain-nodes",
+ "domain-ops",
+ "domain-servers",
+ "futures",
+ "hex",
+ "hmac",
+ "jiff",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
+name = "app-platform"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-nodes",
+ "domain-platform",
+ "domain-servers",
+ "futures",
+ "jiff",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
 name = "app-servers"
 version = "0.1.0"
 dependencies = [
@@ -269,6 +489,25 @@ dependencies = [
  "jiff",
  "leaf-kernel",
  "serde",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
+name = "app-storage"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-nodes",
+ "domain-servers",
+ "domain-storage",
+ "futures",
+ "jiff",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "uuid",
@@ -1274,6 +1513,110 @@ dependencies = [
 ]
 
 [[package]]
+name = "domain-access"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-access",
+ "futures",
+ "ipnet",
+ "jiff",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
+name = "domain-backups"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-backups",
+ "futures",
+ "jiff",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
+name = "domain-content"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-content",
+ "futures",
+ "jiff",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
+name = "domain-firewall"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-firewall",
+ "futures",
+ "jiff",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
+name = "domain-media"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-media",
+ "futures",
+ "jiff",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
+name = "domain-networking"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-networking",
+ "futures",
+ "jiff",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
 name = "domain-nodes"
 version = "0.1.0"
 dependencies = [
@@ -1291,11 +1634,82 @@ dependencies = [
 ]
 
 [[package]]
+name = "domain-operations"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-operations",
+ "futures",
+ "jiff",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
+name = "domain-ops"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-ops",
+ "futures",
+ "hex",
+ "hmac",
+ "jiff",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
+name = "domain-platform"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-platform",
+ "futures",
+ "jiff",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
 name = "domain-servers"
 version = "0.1.0"
 dependencies = [
  "async-trait",
  "domain-servers",
+ "futures",
+ "jiff",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
+name = "domain-storage"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-storage",
  "futures",
  "jiff",
  "leaf-kernel",
@@ -1805,6 +2219,49 @@ dependencies = [
 ]
 
 [[package]]
+name = "http-access"
+version = "0.1.0"
+dependencies = [
+ "app-access",
+ "axum",
+ "domain-access",
+ "domain-users",
+ "futures",
+ "http-core",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "tower-sessions",
+ "tracing",
+ "utoipa",
+ "workspace-hack",
+]
+
+[[package]]
+name = "http-backups"
+version = "0.1.0"
+dependencies = [
+ "app-backups",
+ "axum",
+ "domain-backups",
+ "futures",
+ "http-core",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "tower-sessions",
+ "tracing",
+ "utoipa",
+ "workspace-hack",
+]
+
+[[package]]
 name = "http-body"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1825,6 +2282,29 @@ dependencies = [
  "http",
  "http-body",
  "pin-project-lite",
+]
+
+[[package]]
+name = "http-content"
+version = "0.1.0"
+dependencies = [
+ "app-content",
+ "axum",
+ "domain-content",
+ "domain-nodes",
+ "domain-servers",
+ "futures",
+ "http-core",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "tower-sessions",
+ "tracing",
+ "utoipa",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -1852,6 +2332,69 @@ dependencies = [
 ]
 
 [[package]]
+name = "http-firewall"
+version = "0.1.0"
+dependencies = [
+ "app-firewall",
+ "axum",
+ "domain-firewall",
+ "futures",
+ "http-core",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "tower-sessions",
+ "tracing",
+ "utoipa",
+ "workspace-hack",
+]
+
+[[package]]
+name = "http-media"
+version = "0.1.0"
+dependencies = [
+ "app-media",
+ "axum",
+ "domain-media",
+ "futures",
+ "http-core",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "tower-sessions",
+ "tracing",
+ "utoipa",
+ "workspace-hack",
+]
+
+[[package]]
+name = "http-networking"
+version = "0.1.0"
+dependencies = [
+ "app-networking",
+ "axum",
+ "domain-networking",
+ "futures",
+ "http-core",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "tower-sessions",
+ "tracing",
+ "utoipa",
+ "workspace-hack",
+]
+
+[[package]]
 name = "http-nodes"
 version = "0.1.0"
 dependencies = [
@@ -1872,6 +2415,71 @@ dependencies = [
  "tokio",
  "tower",
  "tower-sessions",
+ "utoipa",
+ "workspace-hack",
+]
+
+[[package]]
+name = "http-operations"
+version = "0.1.0"
+dependencies = [
+ "app-operations",
+ "axum",
+ "domain-operations",
+ "futures",
+ "http-core",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "tower-sessions",
+ "tracing",
+ "utoipa",
+ "workspace-hack",
+]
+
+[[package]]
+name = "http-ops"
+version = "0.1.0"
+dependencies = [
+ "app-ops",
+ "axum",
+ "domain-access",
+ "domain-ops",
+ "domain-servers",
+ "futures",
+ "http-core",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "tower-sessions",
+ "tracing",
+ "utoipa",
+ "workspace-hack",
+]
+
+[[package]]
+name = "http-platform"
+version = "0.1.0"
+dependencies = [
+ "app-platform",
+ "axum",
+ "domain-platform",
+ "futures",
+ "http-core",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "tower-sessions",
+ "tracing",
  "utoipa",
  "workspace-hack",
 ]
@@ -1913,6 +2521,27 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tower-sessions",
+ "utoipa",
+ "workspace-hack",
+]
+
+[[package]]
+name = "http-storage"
+version = "0.1.0"
+dependencies = [
+ "app-storage",
+ "axum",
+ "domain-storage",
+ "futures",
+ "http-core",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "tower-sessions",
+ "tracing",
  "utoipa",
  "workspace-hack",
 ]
@@ -5729,6 +6358,7 @@ dependencies = [
  "futures-sink",
  "futures-task",
  "futures-util",
+ "getrandom 0.2.17",
  "getrandom 0.3.4",
  "hyper",
  "hyper-util",
@@ -5754,6 +6384,7 @@ dependencies = [
  "serde_core",
  "serde_json",
  "sha1 0.11.0",
+ "sha2",
  "slab",
  "smallvec",
  "sqlx",
