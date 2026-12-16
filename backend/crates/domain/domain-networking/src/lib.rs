@@ -1,1 +1,79 @@
-//! Networking parity capability (domain).
+//! Networking: IP pools, IPv6 subnets, VPCs, security groups, and bandwidth.
+
+pub mod ids;
+pub mod pool;
+pub mod ports;
+pub mod vpc;
+
+#[cfg(feature = "fakes")]
+pub mod fakes;
+
+pub use ids::{
+    IpAddressId, IpLogId, IpPoolId, Ipv4Cidr, Ipv6Cidr, Ipv6SubnetId, NatGatewayId, PeeringId,
+    PoolAddress, SecurityGroupId, ServerGroupId, VpcId, VpcSubnetId,
+};
+pub use pool::{IpLogAction, IpLogEntry, IpPool, IpState, Ipv6Subnet, PoolIp};
+pub use ports::{
+    BandwidthRecord, BandwidthSample, IpPoolRepository, Ipv6SubnetRepository,
+    NetworkOperationsRepository, SecurityGroupRepository, VpcRepository,
+};
+pub use vpc::{
+    NatGateway, Peering, PeeringState, RuleDirection, SecurityGroup, SecurityRule, Vpc,
+    VpcNetworkSettings, VpcSubnet, VpcTopology,
+};
+
+#[cfg(feature = "fakes")]
+#[cfg(test)]
+mod contract_tests {
+    use std::sync::Arc;
+
+    use super::fakes::{
+        InMemoryIpPoolRepository, InMemoryIpv6SubnetRepository,
+        InMemoryNetworkOperationsRepository, InMemorySecurityGroupRepository,
+        InMemoryVpcRepository,
+    };
+    use super::ports::{
+        IpPoolRepository, Ipv6SubnetRepository, NetworkOperationsRepository,
+        SecurityGroupRepository, VpcRepository, run_ip_pool_contract, run_ipv6_subnet_contract,
+        run_network_operations_contract, run_security_group_contract, run_vpc_contract,
+    };
+
+    #[tokio::test]
+    async fn in_memory_ip_pool_repository_honours_the_contract() {
+        run_ip_pool_contract(|| {
+            Arc::new(InMemoryIpPoolRepository::default()) as Arc<dyn IpPoolRepository>
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn in_memory_ipv6_subnet_repository_honours_the_contract() {
+        run_ipv6_subnet_contract(|| {
+            Arc::new(InMemoryIpv6SubnetRepository::default()) as Arc<dyn Ipv6SubnetRepository>
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn in_memory_vpc_repository_honours_the_contract() {
+        run_vpc_contract(|| Arc::new(InMemoryVpcRepository::default()) as Arc<dyn VpcRepository>)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn in_memory_security_group_repository_honours_the_contract() {
+        run_security_group_contract(|| {
+            Arc::new(InMemorySecurityGroupRepository::default()) as Arc<dyn SecurityGroupRepository>
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn in_memory_network_operations_repository_honours_the_contract() {
+        run_network_operations_contract(|| {
+            Arc::new(InMemoryNetworkOperationsRepository::default())
+                as Arc<dyn NetworkOperationsRepository>
+        })
+        .await;
+    }
+}

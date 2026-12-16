@@ -1,0 +1,182 @@
+//! In-memory doubles for the backup repository ports, behind the `fakes` feature.
+
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use async_trait::async_trait;
+use leaf_kernel::error::DomainError;
+use leaf_kernel::id::ServerId;
+
+use crate::backup::{Backup, PanelDatabaseBackup};
+use crate::destination::{BackupId, BackupPlan, BackupPlanId, BackupServer, BackupServerId};
+use crate::ports::{BackupPlanRepository, BackupRepository, BackupServerRepository};
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A [`BackupServerRepository`] that keeps records in memory.
+#[derive(Debug, Default)]
+pub struct InMemoryBackupServerRepository {
+    servers: Mutex<Vec<BackupServer>>,
+}
+
+#[async_trait]
+impl BackupServerRepository for InMemoryBackupServerRepository {
+    async fn create(&self, server: &BackupServer) -> Result<(), DomainError> {
+        let mut servers = lock(&self.servers);
+        if servers.iter().any(|stored| stored.id() == server.id()) {
+            return Err(DomainError::conflict("backup server already exists"));
+        }
+        servers.push(server.clone());
+        Ok(())
+    }
+
+    async fn find_by_id(&self, id: BackupServerId) -> Result<Option<BackupServer>, DomainError> {
+        Ok(lock(&self.servers)
+            .iter()
+            .find(|server| server.id() == id)
+            .cloned())
+    }
+
+    async fn update(&self, server: &BackupServer) -> Result<(), DomainError> {
+        let mut servers = lock(&self.servers);
+        let stored = servers
+            .iter_mut()
+            .find(|stored| stored.id() == server.id())
+            .ok_or_else(|| DomainError::not_found("backup server"))?;
+        *stored = server.clone();
+        Ok(())
+    }
+
+    async fn delete(&self, id: BackupServerId) -> Result<(), DomainError> {
+        lock(&self.servers).retain(|server| server.id() != id);
+        Ok(())
+    }
+
+    async fn list(&self) -> Result<Vec<BackupServer>, DomainError> {
+        Ok(lock(&self.servers).clone())
+    }
+}
+
+/// A [`BackupPlanRepository`] that keeps records in memory.
+#[derive(Debug, Default)]
+pub struct InMemoryBackupPlanRepository {
+    plans: Mutex<Vec<BackupPlan>>,
+}
+
+#[async_trait]
+impl BackupPlanRepository for InMemoryBackupPlanRepository {
+    async fn create(&self, plan: &BackupPlan) -> Result<(), DomainError> {
+        let mut plans = lock(&self.plans);
+        if plans.iter().any(|stored| stored.id() == plan.id()) {
+            return Err(DomainError::conflict("backup plan already exists"));
+        }
+        plans.push(plan.clone());
+        Ok(())
+    }
+
+    async fn find_by_id(&self, id: BackupPlanId) -> Result<Option<BackupPlan>, DomainError> {
+        Ok(lock(&self.plans)
+            .iter()
+            .find(|plan| plan.id() == id)
+            .cloned())
+    }
+
+    async fn update(&self, plan: &BackupPlan) -> Result<(), DomainError> {
+        let mut plans = lock(&self.plans);
+        let stored = plans
+            .iter_mut()
+            .find(|stored| stored.id() == plan.id())
+            .ok_or_else(|| DomainError::not_found("backup plan"))?;
+        *stored = plan.clone();
+        Ok(())
+    }
+
+    async fn delete(&self, id: BackupPlanId) -> Result<(), DomainError> {
+        lock(&self.plans).retain(|plan| plan.id() != id);
+        Ok(())
+    }
+
+    async fn list(&self) -> Result<Vec<BackupPlan>, DomainError> {
+        Ok(lock(&self.plans).clone())
+    }
+}
+
+/// The in-memory state behind [`InMemoryBackupRepository`].
+#[derive(Debug, Default)]
+struct BackupStore {
+    backups: Vec<Backup>,
+    panel: Vec<PanelDatabaseBackup>,
+}
+
+/// A [`BackupRepository`] that keeps records in memory.
+#[derive(Debug, Default)]
+pub struct InMemoryBackupRepository {
+    store: Mutex<BackupStore>,
+}
+
+#[async_trait]
+impl BackupRepository for InMemoryBackupRepository {
+    async fn create(&self, backup: &Backup) -> Result<(), DomainError> {
+        let mut store = lock(&self.store);
+        if store
+            .backups
+            .iter()
+            .any(|stored| stored.id() == backup.id())
+        {
+            return Err(DomainError::conflict("backup already exists"));
+        }
+        store.backups.push(backup.clone());
+        Ok(())
+    }
+
+    async fn find_by_id(&self, id: BackupId) -> Result<Option<Backup>, DomainError> {
+        Ok(lock(&self.store)
+            .backups
+            .iter()
+            .find(|backup| backup.id() == id)
+            .cloned())
+    }
+
+    async fn update(&self, backup: &Backup) -> Result<(), DomainError> {
+        let mut store = lock(&self.store);
+        let stored = store
+            .backups
+            .iter_mut()
+            .find(|stored| stored.id() == backup.id())
+            .ok_or_else(|| DomainError::not_found("backup"))?;
+        *stored = backup.clone();
+        Ok(())
+    }
+
+    async fn delete(&self, id: BackupId) -> Result<(), DomainError> {
+        lock(&self.store).backups.retain(|backup| backup.id() != id);
+        Ok(())
+    }
+
+    async fn list_by_server(&self, server_id: ServerId) -> Result<Vec<Backup>, DomainError> {
+        let mut backups: Vec<Backup> = lock(&self.store)
+            .backups
+            .iter()
+            .filter(|backup| backup.server_id() == server_id)
+            .cloned()
+            .collect();
+        backups.sort_by_key(Backup::created_at);
+        Ok(backups)
+    }
+
+    async fn list_all(&self) -> Result<Vec<Backup>, DomainError> {
+        let mut backups = lock(&self.store).backups.clone();
+        backups.sort_by_key(Backup::created_at);
+        Ok(backups)
+    }
+
+    async fn record_panel_backup(&self, backup: &PanelDatabaseBackup) -> Result<(), DomainError> {
+        lock(&self.store).panel.push(backup.clone());
+        Ok(())
+    }
+
+    async fn list_panel_backups(&self) -> Result<Vec<PanelDatabaseBackup>, DomainError> {
+        Ok(lock(&self.store).panel.clone())
+    }
+}

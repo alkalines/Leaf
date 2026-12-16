@@ -17,6 +17,10 @@ use crate::server::Server;
 /// Work the worker performs against a node.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "Provision carries the whole server and callers construct it directly"
+)]
 pub enum Job {
     /// Create the instance on its node and drive it to `running`.
     Provision {

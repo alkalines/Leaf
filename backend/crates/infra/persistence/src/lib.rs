@@ -4,11 +4,14 @@
 //! domain entities here and nowhere else, and the domain never sees a
 //! `SeaORM` type.
 
+mod aggregate;
 pub mod error;
 pub mod node;
+pub mod parity;
 pub mod server;
 pub mod user;
 
 pub use node::PgNodeRepository;
+pub use parity::*;
 pub use server::PgServerRepository;
 pub use user::PgUserRepository;
