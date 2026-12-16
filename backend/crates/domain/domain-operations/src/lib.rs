@@ -1,0 +1,1 @@
+//! Operations parity capability (domain).

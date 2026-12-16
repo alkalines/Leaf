@@ -1,0 +1,379 @@
+{
+  "units": [
+    {
+      "id": "pelican-1-access",
+      "change": "add-pelican-parity",
+      "title": "Permissions, roles, and subusers",
+      "packages": "domain-access,app-access,http-access,domain-users,http-core",
+      "allowed": [
+        "backend/crates/domain/domain-access/",
+        "backend/crates/app/app-access/",
+        "backend/crates/http/http-access/",
+        "backend/crates/domain/domain-users/",
+        "backend/crates/http/http-core/",
+        "backend/Cargo.toml"
+      ],
+      "specs": [
+        "openspec/changes/add-pelican-parity/specs/roles/spec.md",
+        "openspec/changes/add-pelican-parity/specs/subusers/spec.md"
+      ],
+      "tasks": "1.1, 1.2, 1.3, 1.4, 1.5, 1.6",
+      "deps": []
+    },
+    {
+      "id": "pelican-2-tokens",
+      "change": "add-pelican-parity",
+      "title": "Programmable API and bearer authentication",
+      "packages": "domain-access,app-access,http-access,http-core",
+      "allowed": [
+        "backend/crates/domain/domain-access/",
+        "backend/crates/app/app-access/",
+        "backend/crates/http/http-access/",
+        "backend/crates/http/http-core/"
+      ],
+      "specs": [
+        "openspec/changes/add-pelican-parity/specs/programmable-api/spec.md"
+      ],
+      "tasks": "2.1, 2.2, 2.3",
+      "deps": ["pelican-1-access"]
+    },
+    {
+      "id": "pelican-3-activity",
+      "change": "add-pelican-parity",
+      "title": "Activity log, audit, and webhooks",
+      "packages": "domain-ops,app-ops,http-ops",
+      "allowed": [
+        "backend/crates/domain/domain-ops/",
+        "backend/crates/app/app-ops/",
+        "backend/crates/http/http-ops/"
+      ],
+      "specs": [
+        "openspec/changes/add-pelican-parity/specs/activity-log/spec.md",
+        "openspec/changes/add-pelican-parity/specs/webhooks/spec.md"
+      ],
+      "tasks": "3.1, 3.2, 3.3, 3.4, 3.5",
+      "deps": []
+    },
+    {
+      "id": "pelican-4-server-lifecycle",
+      "change": "add-pelican-parity",
+      "title": "Server lifecycle, limits, settings",
+      "packages": "domain-servers,app-servers,http-servers",
+      "allowed": [
+        "backend/crates/domain/domain-servers/",
+        "backend/crates/app/app-servers/",
+        "backend/crates/http/http-servers/"
+      ],
+      "specs": [
+        "openspec/changes/add-pelican-parity/specs/servers/spec.md",
+        "openspec/changes/add-pelican-parity/specs/provisioning/spec.md"
+      ],
+      "tasks": "4.1, 4.2, 4.3, 4.4, 4.5, 4.6, 4.7, 4.8",
+      "deps": []
+    },
+    {
+      "id": "pelican-5-deployment",
+      "change": "add-pelican-parity",
+      "title": "Deployment, transfers, allocations",
+      "packages": "domain-servers,domain-nodes,app-servers,http-servers",
+      "allowed": [
+        "backend/crates/domain/domain-servers/",
+        "backend/crates/domain/domain-nodes/",
+        "backend/crates/app/app-servers/",
+        "backend/crates/http/http-servers/"
+      ],
+      "specs": [
+        "openspec/changes/add-pelican-parity/specs/deployment/spec.md",
+        "openspec/changes/add-pelican-parity/specs/transfers/spec.md",
+        "openspec/changes/add-pelican-parity/specs/nodes/spec.md"
+      ],
+      "tasks": "5.1, 5.2, 5.3, 5.4, 5.5, 5.6",
+      "deps": []
+    },
+    {
+      "id": "pelican-6-content",
+      "change": "add-pelican-parity",
+      "title": "Eggs, startup, mounts, databases",
+      "packages": "domain-content,app-content,http-content",
+      "allowed": [
+        "backend/crates/domain/domain-content/",
+        "backend/crates/app/app-content/",
+        "backend/crates/http/http-content/"
+      ],
+      "specs": [
+        "openspec/changes/add-pelican-parity/specs/eggs/spec.md",
+        "openspec/changes/add-pelican-parity/specs/mounts/spec.md",
+        "openspec/changes/add-pelican-parity/specs/databases/spec.md"
+      ],
+      "tasks": "6.1, 6.2, 6.2b, 6.3, 6.4, 6.5, 6.6, 6.7, 6.8",
+      "deps": []
+    },
+    {
+      "id": "pelican-7-files-backups",
+      "change": "add-pelican-parity",
+      "title": "Files and backups through the agent",
+      "packages": "domain-content,app-content,http-content,agent-core,agent-grpc,provider-incus,provider-wings,wings-shim,proto",
+      "allowed": [
+        "backend/crates/domain/domain-content/",
+        "backend/crates/app/app-content/",
+        "backend/crates/http/http-content/",
+        "backend/crates/node/agent-core/",
+        "backend/crates/node/agent-grpc/",
+        "backend/crates/node/provider-incus/",
+        "backend/crates/node/provider-wings/",
+        "backend/crates/node/wings-shim/",
+        "backend/crates/proto/"
+      ],
+      "specs": [
+        "openspec/changes/add-pelican-parity/specs/files/spec.md",
+        "openspec/changes/add-pelican-parity/specs/backups/spec.md",
+        "openspec/changes/add-pelican-parity/specs/agent-protocol/spec.md"
+      ],
+      "tasks": "7.1, 7.2, 7.3, 7.4, 7.5, 7.6, 7.7, 7.8, 7.9",
+      "deps": []
+    },
+    {
+      "id": "pelican-8-schedules",
+      "change": "add-pelican-parity",
+      "title": "Schedules",
+      "packages": "domain-content,app-content,http-content",
+      "allowed": [
+        "backend/crates/domain/domain-content/",
+        "backend/crates/app/app-content/",
+        "backend/crates/http/http-content/"
+      ],
+      "specs": [
+        "openspec/changes/add-pelican-parity/specs/schedules/spec.md"
+      ],
+      "tasks": "8.1, 8.2, 8.3, 8.4, 8.5",
+      "deps": []
+    },
+    {
+      "id": "pelican-9-panel-ops",
+      "change": "add-pelican-parity",
+      "title": "Nodes, agents, and panel operations",
+      "packages": "domain-ops,app-ops,http-ops,domain-nodes",
+      "allowed": [
+        "backend/crates/domain/domain-ops/",
+        "backend/crates/app/app-ops/",
+        "backend/crates/http/http-ops/",
+        "backend/crates/domain/domain-nodes/"
+      ],
+      "specs": [
+        "openspec/changes/add-pelican-parity/specs/nodes/spec.md",
+        "openspec/changes/add-pelican-parity/specs/panel-settings/spec.md",
+        "openspec/changes/add-pelican-parity/specs/panel-health/spec.md",
+        "openspec/changes/add-pelican-parity/specs/panel-logs/spec.md",
+        "openspec/changes/add-pelican-parity/specs/panel-updater/spec.md",
+        "openspec/changes/add-pelican-parity/specs/panel-installer/spec.md"
+      ],
+      "tasks": "9.1, 9.2, 9.3, 9.4, 9.5, 9.6, 9.7, 9.8, 9.9",
+      "deps": []
+    },
+    {
+      "id": "pelican-10-security",
+      "change": "add-pelican-parity",
+      "title": "Account security, sessions, notifications",
+      "packages": "domain-users,app-auth,http-users,http-sessions,domain-ops,app-ops,http-ops",
+      "allowed": [
+        "backend/crates/domain/domain-users/",
+        "backend/crates/app/app-auth/",
+        "backend/crates/http/http-users/",
+        "backend/crates/http/http-sessions/",
+        "backend/crates/domain/domain-ops/",
+        "backend/crates/app/app-ops/",
+        "backend/crates/http/http-ops/"
+      ],
+      "specs": [
+        "openspec/changes/add-pelican-parity/specs/users/spec.md",
+        "openspec/changes/add-pelican-parity/specs/sessions/spec.md",
+        "openspec/changes/add-pelican-parity/specs/account-security/spec.md",
+        "openspec/changes/add-pelican-parity/specs/notifications/spec.md"
+      ],
+      "tasks": "10.1, 10.2, 10.3, 10.4, 10.5, 10.6, 10.7",
+      "deps": []
+    },
+    {
+      "id": "pelican-11-extensions",
+      "change": "add-pelican-parity",
+      "title": "Localization, themes, extensions",
+      "packages": "domain-ops,app-ops,http-ops,domain-access",
+      "allowed": [
+        "backend/crates/domain/domain-ops/",
+        "backend/crates/app/app-ops/",
+        "backend/crates/http/http-ops/",
+        "backend/crates/domain/domain-access/"
+      ],
+      "specs": [
+        "openspec/changes/add-pelican-parity/specs/localization/spec.md",
+        "openspec/changes/add-pelican-parity/specs/themes/spec.md",
+        "openspec/changes/add-pelican-parity/specs/plugins/spec.md"
+      ],
+      "tasks": "11.1, 11.2, 11.3, 11.4, 11.5, 11.6, 11.7",
+      "deps": []
+    },
+    {
+      "id": "pelican-12-frontend",
+      "change": "add-pelican-parity",
+      "title": "Frontend and verification",
+      "packages": "http-core,http-access,http-content,http-ops,http-servers,http-nodes,http-users,http-sessions",
+      "allowed": [
+        "frontend/src/",
+        "backend/crates/http/"
+      ],
+      "specs": [
+        "openspec/changes/add-pelican-parity/specs/http-api/spec.md",
+        "openspec/changes/add-pelican-parity/specs/servers/spec.md"
+      ],
+      "tasks": "12.1, 12.2, 12.3",
+      "deps": ["pelican-1-access", "pelican-2-tokens", "pelican-3-activity", "pelican-4-server-lifecycle", "pelican-5-deployment", "pelican-6-content", "pelican-7-files-backups", "pelican-8-schedules", "pelican-9-panel-ops", "pelican-10-security", "pelican-11-extensions"]
+    },
+    {
+      "id": "virtualizor-1-domain",
+      "change": "add-virtualizor-parity",
+      "title": "Domain model and persistence",
+      "packages": "domain-media,domain-storage,domain-networking,domain-firewall,domain-backups,domain-operations,domain-platform,domain-servers,persistence,db-entities,db-migration",
+      "allowed": [
+        "backend/crates/domain/domain-media/",
+        "backend/crates/domain/domain-storage/",
+        "backend/crates/domain/domain-networking/",
+        "backend/crates/domain/domain-firewall/",
+        "backend/crates/domain/domain-backups/",
+        "backend/crates/domain/domain-operations/",
+        "backend/crates/domain/domain-platform/",
+        "backend/crates/domain/domain-servers/",
+        "backend/crates/infra/persistence/",
+        "backend/crates/infra/db-entities/",
+        "backend/crates/infra/db-migration/"
+      ],
+      "specs": [
+        "openspec/changes/add-virtualizor-parity/specs/vm-lifecycle/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/images/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/storage/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/ip-management/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/firewall/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/backups/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/tasks/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/plans/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/admin-acl/spec.md"
+      ],
+      "tasks": "1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 1.10",
+      "deps": []
+    },
+    {
+      "id": "virtualizor-2-provider",
+      "change": "add-virtualizor-parity",
+      "title": "Provider protocol and agent",
+      "packages": "agent-core,agent-grpc,provider-incus,provider-wings,wings-shim,proto",
+      "allowed": [
+        "backend/crates/node/agent-core/",
+        "backend/crates/node/agent-grpc/",
+        "backend/crates/node/provider-incus/",
+        "backend/crates/node/provider-wings/",
+        "backend/crates/node/wings-shim/",
+        "backend/crates/proto/"
+      ],
+      "specs": [
+        "openspec/changes/add-virtualizor-parity/specs/agent-protocol/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/provisioning/spec.md"
+      ],
+      "tasks": "2.1, 2.2, 2.3, 2.4, 2.5, 2.6, 2.7",
+      "deps": ["virtualizor-1-domain"]
+    },
+    {
+      "id": "virtualizor-3-apps",
+      "change": "add-virtualizor-parity",
+      "title": "Application services",
+      "packages": "app-media,app-storage,app-networking,app-firewall,app-dns,app-backups,app-operations,app-clustering,app-platform,app-servers",
+      "allowed": [
+        "backend/crates/app/app-media/",
+        "backend/crates/app/app-storage/",
+        "backend/crates/app/app-networking/",
+        "backend/crates/app/app-firewall/",
+        "backend/crates/app/app-dns/",
+        "backend/crates/app/app-backups/",
+        "backend/crates/app/app-operations/",
+        "backend/crates/app/app-clustering/",
+        "backend/crates/app/app-platform/",
+        "backend/crates/app/app-servers/"
+      ],
+      "specs": [
+        "openspec/changes/add-virtualizor-parity/specs/vm-lifecycle/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/vm-resize/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/vm-migration/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/images/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/isos/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/volumes/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/storage/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/ip-management/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/dns/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/vpc/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/firewall/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/bandwidth/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/backups/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/clustering/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/monitoring/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/tasks/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/recipes/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/imports/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/baremetal/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/load-balancer/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/passthrough/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/workloads/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/vps-tools/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/plans/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/admin-acl/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/api-credentials/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/notifications/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/branding/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/panel-operations/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/panel-security/spec.md"
+      ],
+      "tasks": "3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9, 3.10, 3.11, 3.12",
+      "deps": ["virtualizor-1-domain"]
+    },
+    {
+      "id": "virtualizor-4-http",
+      "change": "add-virtualizor-parity",
+      "title": "HTTP API",
+      "packages": "http-media,http-storage,http-networking,http-firewall,http-backups,http-operations,http-platform,http-core,http-servers,http-nodes",
+      "allowed": [
+        "backend/crates/http/http-media/",
+        "backend/crates/http/http-storage/",
+        "backend/crates/http/http-networking/",
+        "backend/crates/http/http-firewall/",
+        "backend/crates/http/http-backups/",
+        "backend/crates/http/http-operations/",
+        "backend/crates/http/http-platform/",
+        "backend/crates/http/http-core/",
+        "backend/crates/http/http-servers/",
+        "backend/crates/http/http-nodes/"
+      ],
+      "specs": [
+        "openspec/changes/add-virtualizor-parity/specs/servers/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/vm-lifecycle/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/console/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/nodes/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/audit-logs/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/api-credentials/spec.md"
+      ],
+      "tasks": "4.1, 4.2, 4.3, 4.4, 4.5, 4.6, 4.7, 4.8, 4.9, 4.10, 4.11",
+      "deps": ["virtualizor-2-provider", "virtualizor-3-apps"]
+    },
+    {
+      "id": "virtualizor-5-frontend",
+      "change": "add-virtualizor-parity",
+      "title": "Frontend",
+      "packages": "http-core",
+      "allowed": [
+        "frontend/src/"
+      ],
+      "specs": [
+        "openspec/changes/add-virtualizor-parity/specs/servers/spec.md",
+        "openspec/changes/add-virtualizor-parity/specs/vm-lifecycle/spec.md"
+      ],
+      "tasks": "5.1, 5.2, 5.3, 5.4, 5.5",
+      "deps": ["virtualizor-4-http"]
+    }
+  ]
+}

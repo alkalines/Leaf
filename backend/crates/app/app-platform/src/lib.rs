@@ -1,0 +1,1 @@
+//! Platform parity capability (app).

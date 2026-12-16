@@ -66,6 +66,38 @@ leaf-proto = { path = "crates/proto" }
 domain-users = { path = "crates/domain/domain-users" }
 domain-nodes = { path = "crates/domain/domain-nodes" }
 domain-servers = { path = "crates/domain/domain-servers" }
+domain-access = { path = "crates/domain/domain-access" }
+domain-content = { path = "crates/domain/domain-content" }
+domain-ops = { path = "crates/domain/domain-ops" }
+app-access = { path = "crates/app/app-access" }
+app-content = { path = "crates/app/app-content" }
+app-ops = { path = "crates/app/app-ops" }
+http-access = { path = "crates/http/http-access" }
+http-content = { path = "crates/http/http-content" }
+http-ops = { path = "crates/http/http-ops" }
+domain-media = { path = "crates/domain/domain-media" }
+domain-storage = { path = "crates/domain/domain-storage" }
+domain-networking = { path = "crates/domain/domain-networking" }
+domain-firewall = { path = "crates/domain/domain-firewall" }
+domain-backups = { path = "crates/domain/domain-backups" }
+domain-operations = { path = "crates/domain/domain-operations" }
+domain-platform = { path = "crates/domain/domain-platform" }
+app-media = { path = "crates/app/app-media" }
+app-storage = { path = "crates/app/app-storage" }
+app-networking = { path = "crates/app/app-networking" }
+app-firewall = { path = "crates/app/app-firewall" }
+app-dns = { path = "crates/app/app-dns" }
+app-backups = { path = "crates/app/app-backups" }
+app-operations = { path = "crates/app/app-operations" }
+app-clustering = { path = "crates/app/app-clustering" }
+app-platform = { path = "crates/app/app-platform" }
+http-media = { path = "crates/http/http-media" }
+http-storage = { path = "crates/http/http-storage" }
+http-networking = { path = "crates/http/http-networking" }
+http-firewall = { path = "crates/http/http-firewall" }
+http-backups = { path = "crates/http/http-backups" }
+http-operations = { path = "crates/http/http-operations" }
+http-platform = { path = "crates/http/http-platform" }
 app-auth = { path = "crates/app/app-auth" }
 app-nodes = { path = "crates/app/app-nodes" }
 app-servers = { path = "crates/app/app-servers" }
@@ -132,3 +164,10 @@ utoipa = "6.0.0"
 utoipa-axum = "0.3.0"
 uuid = { version = "1.29.3", features = ["v7", "serde"] }
 reqwest = { version = "0.13.1", features = ["rustls", "json"] }
+ipnet = "2.12.3"
+url = "2.5.9"
+hmac = "0.13.0"
+sha2 = "0.11.3"
+hex = "0.4.3"
+base64 = "0.22.1"
+rand = "0.8.8"
