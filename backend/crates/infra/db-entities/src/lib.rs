@@ -1,5 +1,6 @@
 //! `SeaORM` entities mirroring the panel schema.
 
+pub mod access;
 pub mod allocation;
 pub mod node;
 pub mod parity;

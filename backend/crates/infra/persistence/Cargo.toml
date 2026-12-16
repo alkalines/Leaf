@@ -12,6 +12,7 @@ db-tests = []
 
 [dependencies]
 domain-users.workspace = true
+domain-access.workspace = true
 domain-nodes.workspace = true
 domain-servers.workspace = true
 domain-media.workspace = true
