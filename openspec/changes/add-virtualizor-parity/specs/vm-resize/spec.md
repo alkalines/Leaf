@@ -7,7 +7,7 @@ Changing the resources assigned to an existing server and moving it to a larger 
 ## ADDED Requirements
 
 ### Requirement: Vertical scaling
-An administrator or a user with resize permission SHALL change a server's CPU cores, memory, and disk size. Scaling up SHALL be allowed on a running server when the node supports live resize; scaling down SHALL require the server to be stopped. A resize SHALL validate that the new values are positive and within the node's capacity, SHALL record the change, and SHALL leave the server in its prior state on success.
+An administrator or a user with resize permission SHALL change a server's CPU cores, memory, and disk size. Scaling up SHALL be allowed on a running server when the node supports live resize; scaling down SHALL require the server to be stopped. A resize SHALL validate that the new values are positive and within the node's capacity, SHALL record the change, and SHALL leave the server in its prior state on success. A locked server SHALL refuse resize with 409.
 
 #### Scenario: Scale up running server
 - **WHEN** the owner raises a running server's memory and the node supports live resize
@@ -19,6 +19,25 @@ An administrator or a user with resize permission SHALL change a server's CPU co
 
 #### Scenario: Invalid resize rejected
 - **WHEN** the owner requests zero memory
+- **THEN** the response is 422
+
+#### Scenario: Locked server resize refused
+- **WHEN** the owner resizes a locked server
+- **THEN** the response is 409
+
+### Requirement: Automatic vertical scaling
+A server SHALL carry automatic scaling settings: maximum RAM, RAM threshold, RAM increment or decrement, maximum CPU, CPU threshold, CPU increment or decrement, and whether exceeding a threshold raises an alert or suspends the server. When a threshold is crossed and an action is selected, the panel SHALL scale or suspend the server as configured. Enabling automatic scaling without a threshold or without an action SHALL be rejected with 422.
+
+#### Scenario: RAM scale triggered
+- **WHEN** a server with automatic RAM scaling crosses its threshold and has an increment configured
+- **THEN** the server's RAM is raised toward its maximum and the change is recorded
+
+#### Scenario: CPU threshold suspends server
+- **WHEN** a server with automatic scaling set to suspend crosses its CPU threshold
+- **THEN** the server is suspended and the event is recorded
+
+#### Scenario: Missing action rejected
+- **WHEN** automatic scaling is enabled without an alert or suspend action
 - **THEN** the response is 422
 
 ### Requirement: Disk resize
