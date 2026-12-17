@@ -1,9 +1,12 @@
-//! `POST /sessions`, `GET /sessions/current`, `DELETE /sessions/current`.
+//! `POST /sessions`, `GET /sessions/current`, `DELETE /sessions/current`, and
+//! the panel security endpoints.
 //!
 //! Login is session creation: the session carries the user id, and every later
 //! request reads it back through [`http_core::CurrentUser`].
 
-use app_auth::Credentials;
+pub mod security;
+
+use app_auth::LoginOutcome;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::{get, post};
@@ -56,31 +59,57 @@ pub struct SessionView {
 pub async fn login(
     State(state): State<AppState>,
     session: Session,
+    security::ClientDevice(device): security::ClientDevice,
     Json(request): Json<LoginRequest>,
 ) -> Result<Json<SessionView>, ApiError> {
-    let authenticated = state
-        .auth
-        .login(&Credentials {
-            email: request.email,
-            password: request.password,
-            totp_code: request.totp_code,
-        })
+    let attempt = app_auth::LoginAttempt {
+        email: request.email,
+        password: request.password,
+        totp_code: request.totp_code,
+        email_code: None,
+    };
+    let outcome = state
+        .security
+        .login(&attempt, &device)
         .await
         .map_err(|error| match error {
             leaf_kernel::error::DomainError::Forbidden => ApiError::unauthorized(),
             other => ApiError::from(other),
         })?;
 
+    let LoginOutcome::Authenticated { user, session_id } = outcome else {
+        return Err(ApiError::unauthorized());
+    };
+
     session
-        .insert(SESSION_USER_KEY, authenticated.user.id())
+        .insert(SESSION_USER_KEY, user.id())
+        .await
+        .map_err(|_| ApiError::unauthorized())?;
+    session
+        .insert(http_core::SESSION_ID_KEY, session_id)
         .await
         .map_err(|_| ApiError::unauthorized())?;
 
     Ok(Json(SessionView {
-        user_id: authenticated.user.id().to_string(),
-        email: authenticated.user.email().as_str().to_owned(),
-        is_admin: authenticated.user.is_admin(),
+        user_id: user.id().to_string(),
+        email: user.email().as_str().to_owned(),
+        is_admin: is_admin(&state, &user).await?,
     }))
+}
+
+/// Whether the account is an administrator, considering both the legacy flag
+/// and administrative role assignments.
+pub(crate) async fn is_admin(
+    state: &AppState,
+    user: &domain_users::User,
+) -> Result<bool, ApiError> {
+    let actor = state
+        .roles
+        .actor_for(user.id(), user.is_admin())
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(actor.is_admin())
 }
 
 /// `GET /sessions/current`: who the session belongs to.
@@ -110,7 +139,7 @@ pub async fn current(
     Ok(Json(SessionView {
         user_id: account.id().to_string(),
         email: account.email().as_str().to_owned(),
-        is_admin: account.is_admin(),
+        is_admin: is_admin(&state, &account).await?,
     }))
 }
 
@@ -132,8 +161,46 @@ pub async fn logout(session: Session) -> StatusCode {
 pub fn document() -> utoipa::openapi::OpenApi {
     #[derive(utoipa::OpenApi)]
     #[openapi(
-        paths(login, current, logout),
-        components(schemas(LoginRequest, SessionView))
+        paths(
+            login,
+            current,
+            logout,
+            security::secure_login,
+            security::request_password_reset,
+            security::reset_password,
+            security::sso_login,
+            security::support_login,
+            security::list_sessions,
+            security::revoke_session,
+            security::issue_sso_token,
+            security::set_email_two_factor,
+            security::admin_disable_two_factor,
+            security::get_ldap,
+            security::save_ldap,
+            security::get_social,
+            security::save_social,
+            security::get_throttle,
+            security::save_throttle,
+        ),
+        components(schemas(
+            LoginRequest,
+            SessionView,
+            security::SecureLoginRequest,
+            security::LoginResultView,
+            security::ForgotPassword,
+            security::ResetPassword,
+            security::SsoLogin,
+            security::SupportLogin,
+            security::UserSessionView,
+            security::LdapView,
+            security::SaveLdap,
+            security::SocialView,
+            security::SaveSocial,
+            security::ThrottleView,
+            security::SaveThrottle,
+            security::SetEmailTwoFactor,
+            security::SsoTokenView,
+        ))
     )]
     struct Document;
 
@@ -153,4 +220,5 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/sessions", post(login))
         .route("/api/v1/sessions/current", get(current).delete(logout))
+        .merge(security::router())
 }

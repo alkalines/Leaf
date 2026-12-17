@@ -8,10 +8,17 @@ publish.workspace = true
 [features]
 # The router harness, consumed only by other crates' `[dev-dependencies]`.
 testing = [
-    "dep:domain-nodes",
-    "dep:domain-users",
     "domain-access/fakes",
     "domain-servers/fakes",
+    "domain-media/fakes",
+    "domain-storage/fakes",
+    "domain-networking/fakes",
+    "domain-firewall/fakes",
+    "domain-backups/fakes",
+    "domain-platform/fakes",
+    "domain-operations/fakes",
+    "domain-users/fakes",
+    "domain-nodes/fakes",
     "leaf-kernel/fakes",
 ]
 
@@ -20,8 +27,26 @@ app-access.workspace = true
 app-auth.workspace = true
 app-nodes.workspace = true
 app-servers.workspace = true
+app-media.workspace = true
+app-storage.workspace = true
+app-networking.workspace = true
+app-firewall.workspace = true
+app-backups.workspace = true
+app-operations.workspace = true
+app-clustering.workspace = true
+app-platform.workspace = true
+app-dns.workspace = true
 domain-access.workspace = true
 domain-servers.workspace = true
+domain-platform.workspace = true
+domain-operations.workspace = true
+domain-users.workspace = true
+domain-nodes.workspace = true
+domain-media.workspace = true
+domain-storage.workspace = true
+domain-networking.workspace = true
+domain-firewall.workspace = true
+domain-backups.workspace = true
 leaf-kernel.workspace = true
 axum.workspace = true
 tower.workspace = true
@@ -34,10 +59,6 @@ tower-sessions.workspace = true
 tracing.workspace = true
 jiff.workspace = true
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
-
-# Assembled by the `testing` harness, so they are optional.
-domain-nodes = { workspace = true, features = ["fakes"], optional = true }
-domain-users = { workspace = true, features = ["fakes"], optional = true }
 
 [lints]
 workspace = true

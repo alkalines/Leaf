@@ -8,7 +8,10 @@ publish.workspace = true
 [dependencies]
 http-core.workspace = true
 app-storage.workspace = true
+app-servers.workspace = true
 domain-storage.workspace = true
+domain-platform.workspace = true
+domain-access.workspace = true
 leaf-kernel.workspace = true
 axum.workspace = true
 serde.workspace = true
@@ -23,6 +26,8 @@ workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 [dev-dependencies]
 http-core = { workspace = true, features = ["testing"] }
 domain-storage = { workspace = true, features = ["fakes"] }
+http-sessions.workspace = true
+domain-servers = { workspace = true, features = ["fakes"] }
 tower.workspace = true
 tower-sessions.workspace = true
 tokio.workspace = true

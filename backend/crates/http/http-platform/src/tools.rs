@@ -1,0 +1,1332 @@
+//! `VirtAI` settings, VPS tools (containers, terminal, files, SFTP), and
+//! installers.
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::Response;
+use axum::routing::{delete, get as route_get, post as route_post, put as route_put};
+use axum::{Json, Router};
+use domain_access::ServerPermission;
+use domain_platform::{
+    ComposeProject, Container, ContainerStatus, FileEntry, InstalledApplication, Installer,
+    PortMapping, RestartPolicy, TerminalSession, VirtAiOverride, VirtAiSettings,
+};
+use domain_servers::Server;
+use http_core::{
+    ApiError, AppState, AuthenticatedActor, CurrentUser, require_admin_for, server_access,
+};
+use leaf_kernel::error::DomainError;
+use leaf_kernel::id::ServerId;
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+// --- VirtAI -------------------------------------------------------------
+
+///  administrator settings as reads render them; the key is omitted.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct VirtAiSettingsView {
+    /// Whether  is enabled.
+    pub enabled: bool,
+    /// The provider.
+    pub provider: String,
+    /// Whether an API key is stored.
+    pub has_api_key: bool,
+    /// The model.
+    pub model: String,
+    /// The custom endpoint, when set.
+    pub endpoint: Option<String>,
+    /// The bot display name.
+    pub bot_name: String,
+    /// Whether end users may bring their own key.
+    pub allow_byok: bool,
+}
+
+/// What an administrator posts to save `VirtAI` settings.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct SaveVirtAi {
+    /// Whether  is enabled.
+    #[serde(default)]
+    pub enabled: bool,
+    /// The provider.
+    #[serde(default)]
+    pub provider: String,
+    /// A new API key, when set.
+    pub api_key: Option<String>,
+    /// The model.
+    #[serde(default)]
+    pub model: String,
+    /// The custom endpoint.
+    pub endpoint: Option<String>,
+    /// The bot display name.
+    #[serde(default)]
+    pub bot_name: String,
+    /// Whether end users may bring their own key.
+    #[serde(default)]
+    pub allow_byok: bool,
+}
+
+/// A user's `VirtAI` override as reads render it; the key is omitted.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct VirtAiOverrideView {
+    /// The provider.
+    pub provider: String,
+    /// Whether an API key is stored.
+    pub has_api_key: bool,
+    /// The model.
+    pub model: String,
+    /// The custom endpoint, when set.
+    pub endpoint: Option<String>,
+}
+
+/// What a user posts to save their own provider.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct SaveVirtAiOverride {
+    /// The provider.
+    pub provider: String,
+    /// A new API key, when set.
+    pub api_key: Option<String>,
+    /// The model.
+    #[serde(default)]
+    pub model: String,
+    /// The custom endpoint.
+    pub endpoint: Option<String>,
+}
+
+/// The provider configuration an assistant request uses.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct EffectiveVirtAiView {
+    /// The provider.
+    pub provider: String,
+    /// The model.
+    pub model: String,
+    /// The custom endpoint.
+    pub endpoint: Option<String>,
+    /// Whether a key is stored.
+    pub has_key: bool,
+    /// Whether the configuration comes from a user override.
+    pub from_override: bool,
+}
+
+/// `GET /virtai/settings`.
+///
+/// # Errors
+///
+/// Returns `403` for a non-administrator.
+#[utoipa::path(get, path = "/api/v1/virtai/settings", operation_id = "getVirtAiSettings", responses((status = 200, body = VirtAiSettingsView), (status = 401, description = "no session"), (status = 403, description = "refused")))]
+pub async fn get_virtai_settings(
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    State(state): State<AppState>,
+) -> Result<Json<Option<VirtAiSettingsView>>, ApiError> {
+    require_admin_for(&state, &actor, domain_platform::AclResource::Settings).await?;
+    let settings = state.tools.virtai().await.map_err(ApiError::from)?;
+    Ok(Json(settings.as_ref().map(virtai_settings_view)))
+}
+
+/// `PUT /virtai/settings`.
+///
+/// # Errors
+///
+/// Returns `403` for a non-administrator and `422` when enabled without a
+/// provider.
+#[utoipa::path(put, path = "/api/v1/virtai/settings", operation_id = "saveVirtAiSettings", request_body = SaveVirtAi, responses((status = 200, body = VirtAiSettingsView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation")))]
+pub async fn save_virtai_settings(
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    State(state): State<AppState>,
+    Json(request): Json<SaveVirtAi>,
+) -> Result<Json<VirtAiSettingsView>, ApiError> {
+    require_admin_for(&state, &actor, domain_platform::AclResource::Settings).await?;
+    let settings = state
+        .tools
+        .save_virtai(
+            request.enabled,
+            request.provider,
+            request.api_key,
+            request.model,
+            request.endpoint,
+            request.bot_name,
+            request.allow_byok,
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(virtai_settings_view(&settings)))
+}
+
+/// `GET /virtai/override`.
+///
+/// # Errors
+///
+/// Propagates storage failures.
+#[utoipa::path(get, path = "/api/v1/virtai/override", operation_id = "getVirtAiOverride", responses((status = 200, body = VirtAiOverrideView), (status = 401, description = "no session")))]
+pub async fn get_virtai_override(
+    user: CurrentUser,
+    State(state): State<AppState>,
+) -> Result<Json<Option<VirtAiOverrideView>>, ApiError> {
+    let own = state
+        .tools
+        .virtai_override_for(user.id, user.id)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(own.as_ref().map(virtai_override_view)))
+}
+
+/// `PUT /virtai/override`.
+///
+/// # Errors
+///
+/// Returns `403` when BYOK is disabled and `422` for an invalid provider.
+#[utoipa::path(put, path = "/api/v1/virtai/override", operation_id = "saveVirtAiOverride", request_body = SaveVirtAiOverride, responses((status = 200, body = VirtAiOverrideView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation")))]
+pub async fn save_virtai_override(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Json(request): Json<SaveVirtAiOverride>,
+) -> Result<Json<VirtAiOverrideView>, ApiError> {
+    let own = state
+        .tools
+        .save_virtai_override(
+            user.id,
+            request.provider,
+            request.api_key,
+            request.model,
+            request.endpoint,
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(virtai_override_view(&own)))
+}
+
+/// `GET /virtai/effective`: the provider configuration an assistant request
+/// uses for the caller.
+///
+/// # Errors
+///
+/// Propagates storage failures.
+#[utoipa::path(get, path = "/api/v1/virtai/effective", operation_id = "getEffectiveVirtAi", responses((status = 200, body = EffectiveVirtAiView), (status = 401, description = "no session"), (status = 404, description = "disabled")))]
+pub async fn get_effective_virtai(
+    user: CurrentUser,
+    State(state): State<AppState>,
+) -> Result<Json<EffectiveVirtAiView>, ApiError> {
+    let settings = state
+        .tools
+        .virtai()
+        .await
+        .map_err(ApiError::from)?
+        .ok_or_else(|| ApiError::from(DomainError::not_found("virtai settings")))?;
+    let own = state
+        .tools
+        .virtai_override_for(user.id, user.id)
+        .await
+        .map_err(ApiError::from)?;
+    let from_override = settings.allows_byok() && own.is_some();
+    let effective = settings
+        .effective_for(own.as_ref())
+        .ok_or_else(|| ApiError::from(DomainError::not_found("virtai settings")))?;
+    Ok(Json(EffectiveVirtAiView {
+        provider: effective.provider,
+        model: effective.model,
+        endpoint: effective.endpoint,
+        has_key: effective.api_key_ciphertext.is_some(),
+        from_override,
+    }))
+}
+
+fn virtai_settings_view(settings: &VirtAiSettings) -> VirtAiSettingsView {
+    VirtAiSettingsView {
+        enabled: settings.is_enabled(),
+        provider: settings.provider().to_owned(),
+        has_api_key: settings.has_api_key(),
+        model: settings.model().to_owned(),
+        endpoint: settings.endpoint().map(ToOwned::to_owned),
+        bot_name: settings.bot_name().to_owned(),
+        allow_byok: settings.allows_byok(),
+    }
+}
+
+fn virtai_override_view(settings: &VirtAiOverride) -> VirtAiOverrideView {
+    VirtAiOverrideView {
+        provider: settings.provider().to_owned(),
+        has_api_key: settings.has_api_key(),
+        model: settings.model().to_owned(),
+        endpoint: settings.endpoint().map(ToOwned::to_owned),
+    }
+}
+
+// --- Containers -------------------------------------------------------------
+
+/// A port mapping on the wire.
+#[derive(Debug, Clone, Deserialize, Serialize, ToSchema)]
+pub struct PortMappingView {
+    /// Host port.
+    pub host: u16,
+    /// Container port.
+    pub container: u16,
+    /// `tcp` or `udp`.
+    #[serde(default = "default_protocol")]
+    pub protocol: String,
+}
+
+fn default_protocol() -> String {
+    "tcp".to_owned()
+}
+
+/// One container as the API renders it.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ContainerView {
+    /// The container id.
+    pub id: String,
+    /// The server hosting it.
+    pub server_id: String,
+    /// The container name.
+    pub name: String,
+    /// The image.
+    pub image: String,
+    /// Published ports.
+    pub ports: Vec<PortMappingView>,
+    /// CPU cores granted.
+    pub cores: u32,
+    /// Memory in megabytes.
+    pub memory_mb: u64,
+    /// The restart policy.
+    pub restart_policy: String,
+    /// The status.
+    pub status: String,
+}
+
+/// What an owner posts to run a container.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct RunContainer {
+    /// The container name.
+    pub name: String,
+    /// The image.
+    pub image: String,
+    /// Published ports.
+    #[serde(default)]
+    pub ports: Vec<PortMappingView>,
+    /// CPU cores.
+    pub cores: u32,
+    /// Memory in megabytes.
+    pub memory_mb: u64,
+    /// The restart policy.
+    #[serde(default = "default_policy")]
+    pub restart_policy: String,
+}
+
+fn default_policy() -> String {
+    "unless_stopped".to_owned()
+}
+
+/// What an owner posts to deploy a compose project.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct DeployCompose {
+    /// The project name.
+    #[serde(default = "default_project")]
+    pub name: String,
+    /// The compose YAML document.
+    pub compose: String,
+}
+
+fn default_project() -> String {
+    "project".to_owned()
+}
+
+/// What an owner posts to set a restart policy.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct SetRestartPolicy {
+    /// The policy.
+    pub policy: String,
+}
+
+/// `GET /servers/{id}/containers`.
+///
+/// # Errors
+///
+/// Returns `404` for an invisible server and `403` without permission.
+#[utoipa::path(get, path = "/api/v1/servers/{id}/containers", operation_id = "listContainers", params(("id" = String, description = "The server id")), responses((status = 200, body = Vec<ContainerView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+pub async fn list_containers(
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<ContainerView>>, ApiError> {
+    let server = load_server(&state, &actor, &id).await?;
+    let access = server_access(&state, &actor, &server).await?;
+    access
+        .require(ServerPermission::ControlStart)
+        .map_err(ApiError::from)?;
+    let containers = state
+        .tools
+        .containers(server.id())
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(
+        containers
+            .iter()
+            .filter(|container| container.status() != ContainerStatus::Removed)
+            .map(container_view)
+            .collect(),
+    ))
+}
+
+/// `GET /servers/{id}/containers/images`.
+///
+/// # Errors
+///
+/// Returns `404` for an invisible server and `403` without permission.
+#[utoipa::path(get, path = "/api/v1/servers/{id}/containers/images", operation_id = "listContainerImages", params(("id" = String, description = "The server id")), responses((status = 200, body = Vec<String>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+pub async fn list_container_images(
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<String>>, ApiError> {
+    let server = load_server(&state, &actor, &id).await?;
+    let access = server_access(&state, &actor, &server).await?;
+    access
+        .require(ServerPermission::ControlStart)
+        .map_err(ApiError::from)?;
+    let images = state
+        .tools
+        .container_images(server.id())
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(images))
+}
+
+/// `POST /servers/{id}/containers`.
+///
+/// # Errors
+///
+/// Returns `403` without permission, `404` for an invisible server, `409` for
+/// a duplicate name or port, and `422` for a quota above the server.
+#[utoipa::path(post, path = "/api/v1/servers/{id}/containers", operation_id = "runContainer", request_body = RunContainer, params(("id" = String, description = "The server id")), responses((status = 201, body = ContainerView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"), (status = 422, description = "validation")))]
+pub async fn run_container(
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<RunContainer>,
+) -> Result<(StatusCode, Json<ContainerView>), ApiError> {
+    let server = load_server(&state, &actor, &id).await?;
+    let access = server_access(&state, &actor, &server).await?;
+    access
+        .require(ServerPermission::ControlStart)
+        .map_err(ApiError::from)?;
+    let ports = parse_ports(request.ports)?;
+    let policy = RestartPolicy::parse(&request.restart_policy).map_err(ApiError::from)?;
+    let container = state
+        .tools
+        .run_container(
+            server.id(),
+            request.name,
+            request.image,
+            ports,
+            request.cores,
+            request.memory_mb,
+            policy,
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok((StatusCode::CREATED, Json(container_view(&container))))
+}
+
+/// `POST /servers/{id}/compose`.
+///
+/// # Errors
+///
+/// Returns `403` without permission, `404` for an invisible server, and `422`
+/// for an invalid compose document or quota.
+#[utoipa::path(post, path = "/api/v1/servers/{id}/compose", operation_id = "deployCompose", request_body = DeployCompose, params(("id" = String, description = "The server id")), responses((status = 201, body = Vec<ContainerView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
+pub async fn deploy_compose(
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<DeployCompose>,
+) -> Result<(StatusCode, Json<Vec<ContainerView>>), ApiError> {
+    let server = load_server(&state, &actor, &id).await?;
+    let access = server_access(&state, &actor, &server).await?;
+    access
+        .require(ServerPermission::ControlStart)
+        .map_err(ApiError::from)?;
+    let project =
+        ComposeProject::parse_yaml(request.name, &request.compose).map_err(ApiError::from)?;
+    let containers = state
+        .tools
+        .deploy_compose_checked(server.id(), project)
+        .await
+        .map_err(ApiError::from)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(containers.iter().map(container_view).collect()),
+    ))
+}
+
+/// `POST /servers/{id}/containers/{container}/start`.
+///
+/// # Errors
+///
+/// Returns `403` without permission and `404` for an unknown container.
+#[utoipa::path(post, path = "/api/v1/servers/{id}/containers/{container}/start", operation_id = "startContainer", params(("id" = String, description = "The server id"), ("container" = String, description = "The container id")), responses((status = 200, body = ContainerView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+pub async fn start_container(
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    State(state): State<AppState>,
+    Path((id, container)): Path<(String, String)>,
+) -> Result<Json<ContainerView>, ApiError> {
+    container_action(
+        state,
+        actor,
+        id,
+        container,
+        "start",
+        ServerPermission::ControlStart,
+    )
+    .await
+}
+
+/// `POST /servers/{id}/containers/{container}/stop`.
+///
+/// # Errors
+///
+/// Returns `403` without permission and `404` for an unknown container.
+#[utoipa::path(post, path = "/api/v1/servers/{id}/containers/{container}/stop", operation_id = "stopContainer", params(("id" = String, description = "The server id"), ("container" = String, description = "The container id")), responses((status = 200, body = ContainerView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+pub async fn stop_container(
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    State(state): State<AppState>,
+    Path((id, container)): Path<(String, String)>,
+) -> Result<Json<ContainerView>, ApiError> {
+    container_action(
+        state,
+        actor,
+        id,
+        container,
+        "stop",
+        ServerPermission::ControlStop,
+    )
+    .await
+}
+
+/// `DELETE /servers/{id}/containers/{container}`.
+///
+/// # Errors
+///
+/// Returns `403` without permission and `404` for an unknown container.
+#[utoipa::path(delete, path = "/api/v1/servers/{id}/containers/{container}", operation_id = "removeContainer", params(("id" = String, description = "The server id"), ("container" = String, description = "The container id")), responses((status = 200, body = ContainerView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+pub async fn remove_container(
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    State(state): State<AppState>,
+    Path((id, container)): Path<(String, String)>,
+) -> Result<Json<ContainerView>, ApiError> {
+    container_action(
+        state,
+        actor,
+        id,
+        container,
+        "remove",
+        ServerPermission::ControlStart,
+    )
+    .await
+}
+
+async fn container_action(
+    state: AppState,
+    actor: domain_access::Actor,
+    id: String,
+    container: String,
+    action: &str,
+    permission: ServerPermission,
+) -> Result<Json<ContainerView>, ApiError> {
+    let server = load_server(&state, &actor, &id).await?;
+    let access = server_access(&state, &actor, &server).await?;
+    access.require(permission).map_err(ApiError::from)?;
+    let container_id = uuid::Uuid::parse_str(&container)
+        .map_err(|_| ApiError::bad_request("malformed container id"))?;
+    let result = state
+        .tools
+        .container_action(server.id(), container_id, action)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(container_view(&result)))
+}
+
+/// `PUT /servers/{id}/containers/{container}/restart-policy`.
+///
+/// # Errors
+///
+/// Returns `403` without permission, `404` for an unknown container, and `422`
+/// for an unknown policy.
+#[utoipa::path(put, path = "/api/v1/servers/{id}/containers/{container}/restart-policy", operation_id = "setContainerRestartPolicy", request_body = SetRestartPolicy, params(("id" = String, description = "The server id"), ("container" = String, description = "The container id")), responses((status = 200, body = ContainerView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
+pub async fn set_restart_policy(
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    State(state): State<AppState>,
+    Path((id, container)): Path<(String, String)>,
+    Json(request): Json<SetRestartPolicy>,
+) -> Result<Json<ContainerView>, ApiError> {
+    let server = load_server(&state, &actor, &id).await?;
+    let access = server_access(&state, &actor, &server).await?;
+    access
+        .require(ServerPermission::ControlStart)
+        .map_err(ApiError::from)?;
+    let container_id = uuid::Uuid::parse_str(&container)
+        .map_err(|_| ApiError::bad_request("malformed container id"))?;
+    let policy = RestartPolicy::parse(&request.policy).map_err(ApiError::from)?;
+    let result = state
+        .tools
+        .set_restart_policy(server.id(), container_id, policy)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(container_view(&result)))
+}
+
+fn parse_ports(ports: Vec<PortMappingView>) -> Result<Vec<PortMapping>, ApiError> {
+    ports
+        .into_iter()
+        .map(|port| PortMapping::new(port.host, port.container, port.protocol))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(ApiError::from)
+}
+
+fn container_view(container: &Container) -> ContainerView {
+    ContainerView {
+        id: container.id().to_string(),
+        server_id: container.server_id().to_string(),
+        name: container.name().to_owned(),
+        image: container.image().to_owned(),
+        ports: container
+            .ports()
+            .iter()
+            .map(|port| PortMappingView {
+                host: port.host,
+                container: port.container,
+                protocol: port.protocol.clone(),
+            })
+            .collect(),
+        cores: container.cores(),
+        memory_mb: container.memory_mb(),
+        restart_policy: container.restart_policy().as_str().to_owned(),
+        status: container.status().as_str().to_owned(),
+    }
+}
+
+// --- Web terminal -----------------------------------------------------------
+
+/// What a caller posts to open a terminal.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct OpenTerminal {
+    /// `shell` or `podman`.
+    #[serde(default = "default_runtime")]
+    pub runtime: String,
+}
+
+fn default_runtime() -> String {
+    "shell".to_owned()
+}
+
+/// A recorded terminal session.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct TerminalSessionView {
+    /// The session id.
+    pub id: String,
+    /// The server.
+    pub server_id: String,
+    /// The user that opened it.
+    pub user_id: String,
+    /// The runtime.
+    pub runtime: String,
+    /// When it opened.
+    pub opened_at: String,
+}
+
+/// `POST /servers/{id}/terminal`: authorize and record a terminal session.
+///
+/// # Errors
+///
+/// Returns `403` without permission, `404` for an invisible server, and `422`
+/// for a Podman terminal without Podman.
+#[utoipa::path(post, path = "/api/v1/servers/{id}/terminal", operation_id = "openTerminal", request_body = OpenTerminal, params(("id" = String, description = "The server id")), responses((status = 201, body = TerminalSessionView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
+pub async fn open_terminal(
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<OpenTerminal>,
+) -> Result<(StatusCode, Json<TerminalSessionView>), ApiError> {
+    let server = load_server(&state, &actor, &id).await?;
+    let access = server_access(&state, &actor, &server).await?;
+    access
+        .require(ServerPermission::ControlConsole)
+        .map_err(ApiError::from)?;
+    let session = state
+        .tools
+        .open_terminal(actor.user_id(), server.id(), &request.runtime)
+        .await
+        .map_err(ApiError::from)?;
+    Ok((StatusCode::CREATED, Json(terminal_view(&session))))
+}
+
+/// Query parameters for the terminal socket.
+#[derive(Debug, Clone, Deserialize)]
+pub struct TerminalQuery {
+    /// `shell` or `podman`; defaults to `shell`.
+    #[serde(default)]
+    pub runtime: Option<String>,
+}
+
+/// `GET /servers/{id}/terminal/ws`: an interactive terminal over WebSocket.
+///
+/// Each text frame is one command run inside the server; the answer is a JSON
+/// frame with `output` and `exit_code`, or an `error`.
+///
+/// # Errors
+///
+/// Returns `403` without permission, `404` for an invisible server, `422` for
+/// an unknown runtime or a Podman terminal without Podman, and `400` for a
+/// request that is not a WebSocket upgrade.
+pub async fn terminal_socket(
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<TerminalQuery>,
+    upgrade: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
+) -> Result<Response, ApiError> {
+    let server = load_server(&state, &actor, &id).await?;
+    let access = server_access(&state, &actor, &server).await?;
+    access
+        .require(ServerPermission::ControlConsole)
+        .map_err(ApiError::from)?;
+    let runtime = query.runtime.unwrap_or_else(|| "shell".to_owned());
+    state
+        .tools
+        .open_terminal(actor.user_id(), server.id(), &runtime)
+        .await
+        .map_err(ApiError::from)?;
+    let upgrade = upgrade.map_err(|_| ApiError::bad_request("expected a websocket upgrade"))?;
+    Ok(upgrade.on_upgrade(move |socket| bridge_terminal(socket, state, server, runtime)))
+}
+
+async fn bridge_terminal(mut socket: WebSocket, state: AppState, server: Server, runtime: String) {
+    while let Some(message) = socket.recv().await {
+        let command = match message {
+            Ok(Message::Text(text)) => text.to_string(),
+            Ok(Message::Binary(bytes)) => String::from_utf8_lossy(&bytes).into_owned(),
+            Ok(Message::Close(_)) | Err(_) => break,
+            Ok(Message::Ping(_) | Message::Pong(_)) => continue,
+        };
+        if command.trim().is_empty() {
+            continue;
+        }
+        let payload = match tokio::time::timeout(
+            TERMINAL_COMMAND_TIMEOUT,
+            state
+                .tools
+                .run_terminal_command(server.id(), &runtime, &command),
+        )
+        .await
+        {
+            Ok(Ok(output)) => serde_json::json!({
+                "type": "output",
+                "output": truncate_terminal_output(output.output),
+                "exit_code": output.exit_code,
+            }),
+            Ok(Err(error)) => serde_json::json!({
+                "type": "error",
+                "error": error.to_string(),
+            }),
+            Err(_) => serde_json::json!({
+                "type": "error",
+                "error": "the command timed out",
+            }),
+        };
+        if socket
+            .send(Message::Text(payload.to_string().into()))
+            .await
+            .is_err()
+        {
+            break;
+        }
+    }
+    let _ = socket.send(Message::Close(None)).await;
+}
+
+/// How long one terminal command may run before the socket reports a timeout.
+const TERMINAL_COMMAND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Cap the bytes of one terminal reply so a flooding command cannot exhaust
+/// the socket's memory.
+const TERMINAL_OUTPUT_LIMIT: usize = 64 * 1024;
+
+fn truncate_terminal_output(mut output: String) -> String {
+    if output.len() > TERMINAL_OUTPUT_LIMIT {
+        output.truncate(TERMINAL_OUTPUT_LIMIT);
+        while !output.is_char_boundary(output.len()) {
+            output.pop();
+        }
+        output.push_str("\n[output truncated]");
+    }
+    output
+}
+
+fn terminal_view(session: &TerminalSession) -> TerminalSessionView {
+    TerminalSessionView {
+        id: session.id.to_string(),
+        server_id: session.server_id.to_string(),
+        user_id: session.user_id.to_string(),
+        runtime: session.runtime.clone(),
+        opened_at: session.opened_at.to_string(),
+    }
+}
+
+// --- File manager -----------------------------------------------------------
+
+/// One file entry as the API renders it; content is omitted from listings.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct FileEntryView {
+    /// The absolute path.
+    pub path: String,
+    /// Whether it is a directory.
+    pub is_dir: bool,
+    /// Size in bytes.
+    pub size_bytes: u64,
+    /// Permission bits.
+    pub permissions: String,
+    /// The content, when uploaded or downloaded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+}
+
+/// What an owner posts to upload a file.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct UploadFile {
+    /// The absolute path.
+    pub path: String,
+    /// The content.
+    pub content: String,
+    /// Permission bits.
+    #[serde(default = "default_permissions")]
+    pub permissions: String,
+}
+
+fn default_permissions() -> String {
+    "644".to_owned()
+}
+
+/// What an owner posts to rename a file.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct RenameFile {
+    /// The current path.
+    pub path: String,
+    /// The new path.
+    pub new_path: String,
+}
+
+/// What an owner posts to change permissions.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct ChmodFile {
+    /// The path.
+    pub path: String,
+    /// The new permission bits.
+    pub permissions: String,
+}
+
+/// Query parameters for deleting a file.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PathQuery {
+    /// The file path.
+    pub path: String,
+}
+
+/// Query parameters for listing a directory.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ListFilesQuery {
+    /// The directory to list; defaults to the root.
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+/// One downloaded file as the API renders it.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct DownloadedFileView {
+    /// The file path.
+    pub path: String,
+    /// The file content, base64-encoded.
+    pub content_base64: String,
+}
+/// `GET /servers/{id}/files`.
+///
+/// # Errors
+///
+/// Returns `403` without permission and `404` for an invisible server.
+#[utoipa::path(get, path = "/api/v1/servers/{id}/files", operation_id = "listServerFiles", params(("id" = String, description = "The server id"), ("path" = Option<String>, Query, description = "The directory to list")), responses((status = 200, body = Vec<FileEntryView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+pub async fn list_files(
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<ListFilesQuery>,
+) -> Result<Json<Vec<FileEntryView>>, ApiError> {
+    let server = load_server(&state, &actor, &id).await?;
+    let access = server_access(&state, &actor, &server).await?;
+    access
+        .require(ServerPermission::FileRead)
+        .map_err(ApiError::from)?;
+    let files = state
+        .tools
+        .files(server.id(), query.path.as_deref().unwrap_or("/"))
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(files.iter().map(file_view).collect()))
+}
+
+/// `GET /servers/{id}/files/download`.
+///
+/// # Errors
+///
+/// Returns `403` without permission and `404` for an invisible server.
+#[utoipa::path(get, path = "/api/v1/servers/{id}/files/download", operation_id = "downloadServerFile", params(("id" = String, description = "The server id"), ("path" = String, Query, description = "The file path")), responses((status = 200, body = DownloadedFileView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+pub async fn download_file(
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<PathQuery>,
+) -> Result<Json<DownloadedFileView>, ApiError> {
+    let server = load_server(&state, &actor, &id).await?;
+    let access = server_access(&state, &actor, &server).await?;
+    access
+        .require(ServerPermission::FileRead)
+        .map_err(ApiError::from)?;
+    let content = state
+        .tools
+        .download_file(server.id(), &query.path)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(DownloadedFileView {
+        path: query.path,
+        content_base64: content,
+    }))
+}
+
+/// `POST /servers/{id}/files`.
+///
+/// # Errors
+///
+/// Returns `403` without permission and `422` for an invalid path or mode.
+#[utoipa::path(post, path = "/api/v1/servers/{id}/files", operation_id = "uploadServerFile", request_body = UploadFile, params(("id" = String, description = "The server id")), responses((status = 201, body = FileEntryView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation")))]
+pub async fn upload_file(
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<UploadFile>,
+) -> Result<(StatusCode, Json<FileEntryView>), ApiError> {
+    let server = load_server(&state, &actor, &id).await?;
+    let access = server_access(&state, &actor, &server).await?;
+    access
+        .require(ServerPermission::FileCreate)
+        .map_err(ApiError::from)?;
+    let entry = state
+        .tools
+        .upload_file(
+            server.id(),
+            request.path,
+            request.content,
+            request.permissions,
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok((StatusCode::CREATED, Json(file_view(&entry))))
+}
+
+/// `POST /servers/{id}/files/rename`.
+///
+/// # Errors
+///
+/// Returns `403` without permission, `404` for an unknown file, and `422` for
+/// a relative path.
+#[utoipa::path(post, path = "/api/v1/servers/{id}/files/rename", operation_id = "renameServerFile", request_body = RenameFile, params(("id" = String, description = "The server id")), responses((status = 200, body = FileEntryView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
+pub async fn rename_file(
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<RenameFile>,
+) -> Result<Json<FileEntryView>, ApiError> {
+    let server = load_server(&state, &actor, &id).await?;
+    let access = server_access(&state, &actor, &server).await?;
+    access
+        .require(ServerPermission::FileUpdate)
+        .map_err(ApiError::from)?;
+    let entry = state
+        .tools
+        .rename_file(server.id(), &request.path, request.new_path)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(file_view(&entry)))
+}
+
+/// `PUT /servers/{id}/files/permissions`.
+///
+/// # Errors
+///
+/// Returns `403` without permission, `404` for an unknown file, and `422` for
+/// a malformed mode.
+#[utoipa::path(put, path = "/api/v1/servers/{id}/files/permissions", operation_id = "chmodServerFile", request_body = ChmodFile, params(("id" = String, description = "The server id")), responses((status = 200, body = FileEntryView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
+pub async fn chmod_file(
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<ChmodFile>,
+) -> Result<Json<FileEntryView>, ApiError> {
+    let server = load_server(&state, &actor, &id).await?;
+    let access = server_access(&state, &actor, &server).await?;
+    access
+        .require(ServerPermission::FileUpdate)
+        .map_err(ApiError::from)?;
+    let entry = state
+        .tools
+        .chmod_file(server.id(), &request.path, request.permissions)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(file_view(&entry)))
+}
+
+/// `DELETE /servers/{id}/files`.
+///
+/// # Errors
+///
+/// Returns `403` without permission and `404` for an unknown file.
+#[utoipa::path(delete, path = "/api/v1/servers/{id}/files", operation_id = "deleteServerFile", params(("id" = String, description = "The server id"), ("path" = String, description = "The file path")), responses((status = 204, description = "deleted"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+pub async fn delete_file(
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<PathQuery>,
+) -> Result<StatusCode, ApiError> {
+    let server = load_server(&state, &actor, &id).await?;
+    let access = server_access(&state, &actor, &server).await?;
+    access
+        .require(ServerPermission::FileDelete)
+        .map_err(ApiError::from)?;
+    state
+        .tools
+        .delete_file(server.id(), &query.path)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn file_view(entry: &FileEntry) -> FileEntryView {
+    FileEntryView {
+        path: entry.path.clone(),
+        is_dir: entry.is_dir,
+        size_bytes: entry.size_bytes,
+        permissions: entry.permissions.clone(),
+        content: entry.content.clone(),
+    }
+}
+
+// --- SFTP -------------------------------------------------------------------
+
+/// Generated SFTP credentials as the API renders them; the password is shown
+/// once.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct SftpCredentialView {
+    /// The server.
+    pub server_id: String,
+    /// The SFTP username.
+    pub username: String,
+    /// The credential fingerprint.
+    pub fingerprint: String,
+    /// The generated password, shown once.
+    pub password: String,
+}
+
+/// What a caller posts to verify SFTP credentials.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct SftpLogin {
+    /// The server.
+    pub server_id: String,
+    /// The SFTP username.
+    pub username: String,
+    /// The password.
+    pub password: String,
+}
+
+/// `POST /servers/{id}/sftp/credentials`.
+///
+/// # Errors
+///
+/// Returns `403` without permission and `404` for an invisible server.
+#[utoipa::path(post, path = "/api/v1/servers/{id}/sftp/credentials", operation_id = "generateSftpCredentials", params(("id" = String, description = "The server id")), responses((status = 201, body = SftpCredentialView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+pub async fn generate_sftp_credentials(
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<(StatusCode, Json<SftpCredentialView>), ApiError> {
+    let server = load_server(&state, &actor, &id).await?;
+    let access = server_access(&state, &actor, &server).await?;
+    access
+        .require(ServerPermission::FileSftp)
+        .map_err(ApiError::from)?;
+    let (credential, password) = state
+        .tools
+        .generate_sftp_credentials(actor.user_id(), server.id())
+        .await
+        .map_err(ApiError::from)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(SftpCredentialView {
+            server_id: credential.server_id().to_string(),
+            username: credential.username().to_owned(),
+            fingerprint: credential.fingerprint().to_owned(),
+            password,
+        }),
+    ))
+}
+
+/// `POST /sftp/authenticate`: verify SFTP credentials against the panel.
+///
+/// # Errors
+///
+/// Returns `403` when the credentials do not match.
+#[utoipa::path(post, path = "/api/v1/sftp/authenticate", operation_id = "authenticateSftp", request_body = SftpLogin, responses((status = 204, description = "authenticated"), (status = 403, description = "refused")))]
+pub async fn authenticate_sftp(
+    State(state): State<AppState>,
+    Json(request): Json<SftpLogin>,
+) -> Result<StatusCode, ApiError> {
+    let server: ServerId = request
+        .server_id
+        .parse()
+        .map_err(|_| ApiError::bad_request("malformed server id"))?;
+    state
+        .tools
+        .authenticate_sftp(server, &request.username, &request.password)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// --- Installers -------------------------------------------------------------
+
+/// One installer as the API renders it.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct InstallerView {
+    /// The installer slug.
+    pub id: String,
+    /// The display name.
+    pub name: String,
+    /// `panel` or `app`.
+    pub kind: String,
+    /// Supported operating systems.
+    pub supported_os: Vec<String>,
+    /// Access details reported after installation.
+    pub access_url: String,
+}
+
+/// What an owner posts to install an application.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct InstallApplication {
+    /// The installer slug.
+    pub installer: String,
+    /// The server's operating system.
+    pub os: String,
+}
+
+/// An installed application as the API renders it.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct InstalledApplicationView {
+    /// The installer slug.
+    pub installer: String,
+    /// The server.
+    pub server_id: String,
+    /// The access details.
+    pub details: std::collections::BTreeMap<String, String>,
+}
+
+/// The install task started by `POST /servers/{id}/installers`.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct InstallTaskView {
+    /// The task id to follow through the operations API.
+    pub task_id: String,
+    /// The installer slug.
+    pub installer: String,
+    /// The server.
+    pub server_id: String,
+}
+
+/// `GET /installers`.
+///
+/// # Errors
+///
+/// Never fails.
+#[utoipa::path(get, path = "/api/v1/installers", operation_id = "listInstallers", responses((status = 200, body = Vec<InstallerView>), (status = 401, description = "no session")))]
+pub async fn list_installers(
+    _user: CurrentUser,
+    State(state): State<AppState>,
+) -> Json<Vec<InstallerView>> {
+    Json(
+        state
+            .tools
+            .installers()
+            .iter()
+            .map(installer_view)
+            .collect(),
+    )
+}
+
+/// `POST /servers/{id}/installers`.
+///
+/// # Errors
+///
+/// Returns `403` without permission, `404` for an unknown installer, and `422`
+/// for an unsupported OS.
+#[utoipa::path(post, path = "/api/v1/servers/{id}/installers", operation_id = "installApplication", request_body = InstallApplication, params(("id" = String, description = "The server id")), responses((status = 202, body = InstallTaskView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
+pub async fn install_application(
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<InstallApplication>,
+) -> Result<(StatusCode, Json<InstallTaskView>), ApiError> {
+    let server = load_server(&state, &actor, &id).await?;
+    let access = server_access(&state, &actor, &server).await?;
+    access
+        .require(ServerPermission::SettingsReinstall)
+        .map_err(ApiError::from)?;
+    let (application, task_id) = state
+        .tools
+        .install_application(server.id(), &request.installer, &request.os)
+        .await
+        .map_err(ApiError::from)?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(InstallTaskView {
+            task_id: task_id.to_string(),
+            installer: application.installer,
+            server_id: application.server_id.to_string(),
+        }),
+    ))
+}
+
+/// `GET /servers/{id}/applications`.
+///
+/// # Errors
+///
+/// Returns `404` for an invisible server.
+#[utoipa::path(get, path = "/api/v1/servers/{id}/applications", operation_id = "listInstalledApplications", params(("id" = String, description = "The server id")), responses((status = 200, body = Vec<InstalledApplicationView>), (status = 401, description = "no session"), (status = 404, description = "not found")))]
+pub async fn list_applications(
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<InstalledApplicationView>>, ApiError> {
+    let server = load_server(&state, &actor, &id).await?;
+    let applications = state
+        .tools
+        .installed_applications(server.id())
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(
+        applications
+            .iter()
+            .map(installed_application_view)
+            .collect(),
+    ))
+}
+
+fn installer_view(installer: &Installer) -> InstallerView {
+    InstallerView {
+        id: installer.id.clone(),
+        name: installer.name.clone(),
+        kind: installer.kind.clone(),
+        supported_os: installer.supported_os.clone(),
+        access_url: installer.access_url.clone(),
+    }
+}
+
+fn installed_application_view(application: &InstalledApplication) -> InstalledApplicationView {
+    InstalledApplicationView {
+        installer: application.installer.clone(),
+        server_id: application.server_id.to_string(),
+        details: application.details.clone(),
+    }
+}
+
+async fn load_server(
+    state: &AppState,
+    actor: &domain_access::Actor,
+    id: &str,
+) -> Result<Server, ApiError> {
+    let server_id: ServerId = id
+        .parse()
+        .map_err(|_| ApiError::bad_request("malformed server id"))?;
+    state
+        .servers
+        .get(
+            app_servers::service::Actor {
+                user_id: actor.user_id(),
+                is_admin: actor.is_admin(),
+            },
+            server_id,
+        )
+        .await
+        .map_err(ApiError::from)
+}
+
+/// Build the tools router.
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route(
+            "/api/v1/virtai/settings",
+            route_get(get_virtai_settings).put(save_virtai_settings),
+        )
+        .route(
+            "/api/v1/virtai/override",
+            route_get(get_virtai_override).put(save_virtai_override),
+        )
+        .route("/api/v1/virtai/effective", route_get(get_effective_virtai))
+        .route(
+            "/api/v1/servers/{id}/containers",
+            route_get(list_containers).post(run_container),
+        )
+        .route(
+            "/api/v1/servers/{id}/containers/images",
+            route_get(list_container_images),
+        )
+        .route("/api/v1/servers/{id}/compose", route_post(deploy_compose))
+        .route(
+            "/api/v1/servers/{id}/containers/{container}/start",
+            route_post(start_container),
+        )
+        .route(
+            "/api/v1/servers/{id}/containers/{container}/stop",
+            route_post(stop_container),
+        )
+        .route(
+            "/api/v1/servers/{id}/containers/{container}/restart-policy",
+            route_put(set_restart_policy),
+        )
+        .route(
+            "/api/v1/servers/{id}/containers/{container}",
+            delete(remove_container),
+        )
+        .route("/api/v1/servers/{id}/terminal", route_post(open_terminal))
+        .route(
+            "/api/v1/servers/{id}/terminal/ws",
+            route_get(terminal_socket),
+        )
+        .route(
+            "/api/v1/servers/{id}/files",
+            route_get(list_files).post(upload_file).delete(delete_file),
+        )
+        .route("/api/v1/servers/{id}/files/rename", route_post(rename_file))
+        .route(
+            "/api/v1/servers/{id}/files/download",
+            route_get(download_file),
+        )
+        .route(
+            "/api/v1/servers/{id}/files/permissions",
+            route_put(chmod_file),
+        )
+        .route(
+            "/api/v1/servers/{id}/sftp/credentials",
+            route_post(generate_sftp_credentials),
+        )
+        .route("/api/v1/sftp/authenticate", route_post(authenticate_sftp))
+        .route("/api/v1/installers", route_get(list_installers))
+        .route(
+            "/api/v1/servers/{id}/installers",
+            route_post(install_application),
+        )
+        .route(
+            "/api/v1/servers/{id}/applications",
+            route_get(list_applications),
+        )
+}

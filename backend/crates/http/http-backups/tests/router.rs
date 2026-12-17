@@ -1,0 +1,702 @@
+//! Router tests for backups: destinations, plans, records, restore, history,
+//! and panel database backups.
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use axum::response::Response;
+use domain_backups::{BackupId, BackupPlanId, BackupServerId};
+use domain_servers::{Server, ServerKind, ServerRepository, ServerSpec};
+use http_core::testing::Harness;
+use leaf_kernel::id::{NodeId, ServerId, UserId};
+use tower::ServiceExt;
+use tower_sessions::SessionManagerLayer;
+
+fn app(harness: &Harness) -> Router {
+    Router::new()
+        .merge(http_sessions::router())
+        .merge(http_backups::router())
+        .layer(SessionManagerLayer::new(harness.store.clone()))
+        .with_state(harness.state.clone())
+}
+
+async fn send(app: &Router, request: Request<Body>) -> Response {
+    app.clone()
+        .oneshot(request)
+        .await
+        .expect("the router answers")
+}
+
+async fn json(response: Response) -> serde_json::Value {
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("the body reads");
+    serde_json::from_slice(&bytes).expect("a JSON body")
+}
+
+async fn login(app: &Router, email: &str, password: &str) -> String {
+    let body = format!(r#"{{"email":"{email}","password":"{password}"}}"#);
+    let response = send(
+        app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/sessions")
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK, "login succeeds");
+    response
+        .headers()
+        .get("set-cookie")
+        .expect("a session cookie")
+        .to_str()
+        .expect("an ascii cookie")
+        .split(';')
+        .next()
+        .expect("the name=value pair")
+        .to_owned()
+}
+
+async fn call(
+    app: &Router,
+    method: &str,
+    cookie: &str,
+    path: &str,
+    body: Option<serde_json::Value>,
+) -> Response {
+    let builder = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("cookie", cookie)
+        .header("content-type", "application/json");
+    let body = body.map_or_else(Body::empty, |value| Body::from(value.to_string()));
+    send(app, builder.body(body).expect("a valid request")).await
+}
+
+fn server(owner: UserId, node: NodeId, name: &str) -> Server {
+    Server::new(
+        ServerId::new(),
+        owner,
+        node,
+        name.to_owned(),
+        ServerKind::Container,
+        ServerSpec::builder()
+            .cores(1)
+            .memory_mb(512)
+            .disk_gb(10)
+            .image("images:alpine/3.22")
+            .build()
+            .expect("a valid spec"),
+    )
+    .expect("a valid server")
+}
+
+struct Fixture {
+    harness: Harness,
+    admin: String,
+    owner: String,
+    owner_id: UserId,
+    node: NodeId,
+}
+
+async fn fixture() -> Fixture {
+    let node = NodeId::new();
+    let harness = Harness::new(node);
+    let app = app(&harness);
+    harness
+        .state
+        .auth
+        .register("admin@example.com", "pw")
+        .await
+        .expect("registers");
+    let owner = harness
+        .state
+        .auth
+        .register("owner@example.com", "pw")
+        .await
+        .expect("registers");
+    Fixture {
+        admin: login(&app, "admin@example.com", "pw").await,
+        owner: login(&app, "owner@example.com", "pw").await,
+        owner_id: owner.id(),
+        harness,
+        node,
+    }
+}
+
+async fn create_destination(app: &Router, cookie: &str) -> serde_json::Value {
+    let response = call(
+        app,
+        "POST",
+        cookie,
+        "/api/v1/backups/servers",
+        Some(serde_json::json!({
+            "name": "offsite",
+            "kind": "s3",
+            "bucket": "leaf-backups",
+            "directory": "prod",
+            "endpoint": "127.0.0.1:9000",
+            "credentials": "enc:v1:secret",
+            "nodes": []
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    json(response).await
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the destination scenario covers creation, listing, connectivity, validation, and deletion"
+)]
+async fn destinations_hide_credentials_and_test_connectivity() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a local listener");
+    let address = listener.local_addr().expect("an address");
+
+    let destination = json(
+        call(
+            &app,
+            "POST",
+            &fixture.admin,
+            "/api/v1/backups/servers",
+            Some(serde_json::json!({
+                "name": "offsite",
+                "kind": "s3",
+                "bucket": "leaf-backups",
+                "directory": "prod",
+                "endpoint": address.to_string(),
+                "credentials": "enc:v1:secret",
+                "nodes": []
+            })),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(destination["kind"], "s3");
+    assert_eq!(destination["has_credentials"], true);
+    assert!(destination.get("credentials").is_none());
+    let id = destination["id"].as_str().expect("an id");
+
+    let listed =
+        json(call(&app, "GET", &fixture.admin, "/api/v1/backups/servers", None).await).await;
+    let entries = listed["data"].as_array().expect("a page");
+    assert_eq!(entries.len(), 1);
+    assert!(entries[0].get("credentials").is_none());
+
+    let reachable = json(
+        call(
+            &app,
+            "POST",
+            &fixture.admin,
+            &format!("/api/v1/backups/servers/{id}/test"),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(reachable["reachable"], true);
+
+    let without_credentials = json(
+        call(
+            &app,
+            "POST",
+            &fixture.admin,
+            "/api/v1/backups/servers",
+            Some(serde_json::json!({
+                "name": "no-creds",
+                "kind": "s3",
+                "bucket": "leaf-backups",
+                "directory": "prod"
+            })),
+        )
+        .await,
+    )
+    .await;
+    let no_creds_id = without_credentials["id"].as_str().expect("an id");
+    let failed = json(
+        call(
+            &app,
+            "POST",
+            &fixture.admin,
+            &format!("/api/v1/backups/servers/{no_creds_id}/test"),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(failed["reachable"], false);
+    assert!(failed["reason"].is_string());
+
+    let missing_bucket = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/backups/servers",
+        Some(serde_json::json!({
+            "name": "broken",
+            "kind": "s3",
+            "bucket": " ",
+            "directory": "prod"
+        })),
+    )
+    .await;
+    assert_eq!(missing_bucket.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let bad_kind = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/backups/servers",
+        Some(serde_json::json!({
+            "name": "broken",
+            "kind": "carrier-pigeon",
+            "directory": "prod"
+        })),
+    )
+    .await;
+    assert_eq!(bad_kind.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let refused = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        "/api/v1/backups/servers",
+        Some(serde_json::json!({
+            "name": "mine",
+            "kind": "local",
+            "directory": "/backups"
+        })),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+
+    let deleted = call(
+        &app,
+        "DELETE",
+        &fixture.admin,
+        &format!("/api/v1/backups/servers/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+
+    let unknown = call(
+        &app,
+        "DELETE",
+        &fixture.admin,
+        &format!("/api/v1/backups/servers/{}", BackupServerId::new()),
+        None,
+    )
+    .await;
+    assert_eq!(unknown.status(), StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the plan scenario covers creation, validation, listing, and deletion"
+)]
+async fn plans_require_a_destination_and_a_five_part_cron() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let destination = create_destination(&app, &fixture.admin).await;
+    let destination_id = destination["id"].as_str().expect("an id");
+
+    let created = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/backups/plans",
+        Some(serde_json::json!({
+            "name": "nightly",
+            "backup_type": "full",
+            "frequency_cron": "0 2 * * *",
+            "run_time": "02:00",
+            "rotation": 7,
+            "compression": true,
+            "target": destination_id
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let plan = json(created).await;
+    assert_eq!(plan["backup_type"], "full");
+    assert_eq!(plan["rotation"], 7);
+    let plan_id = plan["id"].as_str().expect("an id");
+
+    let short_cron = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/backups/plans",
+        Some(serde_json::json!({
+            "name": "broken",
+            "backup_type": "full",
+            "frequency_cron": "daily",
+            "run_time": "02:00",
+            "rotation": 7,
+            "target": destination_id
+        })),
+    )
+    .await;
+    assert_eq!(short_cron.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let zero_rotation = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/backups/plans",
+        Some(serde_json::json!({
+            "name": "broken",
+            "backup_type": "full",
+            "frequency_cron": "0 2 * * *",
+            "run_time": "02:00",
+            "rotation": 0,
+            "target": destination_id
+        })),
+    )
+    .await;
+    assert_eq!(zero_rotation.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let bad_type = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/backups/plans",
+        Some(serde_json::json!({
+            "name": "broken",
+            "backup_type": "snapshot",
+            "frequency_cron": "0 2 * * *",
+            "run_time": "02:00",
+            "rotation": 7,
+            "target": destination_id
+        })),
+    )
+    .await;
+    assert_eq!(bad_type.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let unknown_destination = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/backups/plans",
+        Some(serde_json::json!({
+            "name": "broken",
+            "backup_type": "full",
+            "frequency_cron": "0 2 * * *",
+            "run_time": "02:00",
+            "rotation": 7,
+            "target": BackupServerId::new().to_string()
+        })),
+    )
+    .await;
+    assert_eq!(unknown_destination.status(), StatusCode::NOT_FOUND);
+
+    let refused = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        "/api/v1/backups/plans",
+        Some(serde_json::json!({
+            "name": "mine",
+            "backup_type": "full",
+            "frequency_cron": "0 2 * * *",
+            "run_time": "02:00",
+            "rotation": 7,
+            "target": destination_id
+        })),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+
+    let listed = json(call(&app, "GET", &fixture.admin, "/api/v1/backups/plans", None).await).await;
+    assert_eq!(listed["data"].as_array().expect("a page").len(), 1);
+
+    let deleted = call(
+        &app,
+        "DELETE",
+        &fixture.admin,
+        &format!("/api/v1/backups/plans/{plan_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+
+    let unknown = call(
+        &app,
+        "DELETE",
+        &fixture.admin,
+        &format!("/api/v1/backups/plans/{}", BackupPlanId::new()),
+        None,
+    )
+    .await;
+    assert_eq!(unknown.status(), StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the backup scenario covers creation, completion, restore, failure, and history"
+)]
+async fn a_manual_backup_completes_rotates_and_restores_only_after_success() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let destination = create_destination(&app, &fixture.admin).await;
+    let destination_id = destination["id"].as_str().expect("an id");
+
+    let mut record = server(fixture.owner_id, fixture.node, "web");
+    record.mark_running().expect("a running server");
+    fixture
+        .harness
+        .servers
+        .create(&record)
+        .await
+        .expect("stored");
+    let server_id = record.id().to_string();
+
+    let created = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        "/api/v1/backups",
+        Some(serde_json::json!({
+            "server_id": server_id,
+            "destination_id": destination_id,
+            "backup_type": "full"
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let backup = json(created).await;
+    assert_eq!(backup["status"], "pending");
+    let backup_id = backup["id"].as_str().expect("an id");
+
+    let early_restore = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &format!("/api/v1/backups/{backup_id}/restore"),
+        None,
+    )
+    .await;
+    assert_eq!(early_restore.status(), StatusCode::CONFLICT);
+
+    let completed = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &format!("/api/v1/backups/{backup_id}/complete"),
+        Some(serde_json::json!({
+            "archive_path": "/backups/web.tar.zst",
+            "size_bytes": 4096
+        })),
+    )
+    .await;
+    assert_eq!(completed.status(), StatusCode::OK);
+    let completed = json(completed).await;
+    assert_eq!(completed["status"], "successful");
+    assert_eq!(completed["size_bytes"], 4096);
+
+    let history = json(
+        call(
+            &app,
+            "GET",
+            &fixture.owner,
+            &format!("/api/v1/servers/{server_id}/backups"),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(history.as_array().expect("a list").len(), 1);
+
+    let master =
+        json(call(&app, "GET", &fixture.admin, "/api/v1/backups/history", None).await).await;
+    let entries = master["data"].as_array().expect("a page");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["server_name"], "web");
+
+    let refused_history = call(&app, "GET", &fixture.owner, "/api/v1/backups/history", None).await;
+    assert_eq!(refused_history.status(), StatusCode::FORBIDDEN);
+
+    let restored = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &format!("/api/v1/backups/{backup_id}/restore"),
+        None,
+    )
+    .await;
+    assert_eq!(restored.status(), StatusCode::OK);
+    assert_eq!(
+        json(restored).await["status"],
+        "successful",
+        "the backup is marked restored when the worker completes"
+    );
+    assert!(
+        fixture
+            .harness
+            .jobs
+            .enqueued()
+            .iter()
+            .any(|job| matches!(job, domain_servers::job::Job::Restore { .. })),
+        "the restore job is queued"
+    );
+
+    let second = json(
+        call(
+            &app,
+            "POST",
+            &fixture.owner,
+            "/api/v1/backups",
+            Some(serde_json::json!({
+                "server_id": server_id,
+                "destination_id": destination_id,
+                "backup_type": "incremental"
+            })),
+        )
+        .await,
+    )
+    .await;
+    let second_id = second["id"].as_str().expect("an id");
+
+    let failed = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &format!("/api/v1/backups/{second_id}/fail"),
+        Some(serde_json::json!({ "reason": "disk full" })),
+    )
+    .await;
+    assert_eq!(failed.status(), StatusCode::OK);
+    assert_eq!(json(failed).await["status"], "failed: disk full");
+
+    let refused_complete = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &format!("/api/v1/backups/{second_id}/complete"),
+        Some(serde_json::json!({
+            "archive_path": "/backups/web2.tar.zst",
+            "size_bytes": 10
+        })),
+    )
+    .await;
+    assert_eq!(refused_complete.status(), StatusCode::FORBIDDEN);
+
+    let unknown = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &format!("/api/v1/backups/{}/fail", BackupId::new()),
+        Some(serde_json::json!({ "reason": "nope" })),
+    )
+    .await;
+    assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_destination_restricted_to_other_nodes_refuses_the_backup() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let destination = json(
+        call(
+            &app,
+            "POST",
+            &fixture.admin,
+            "/api/v1/backups/servers",
+            Some(serde_json::json!({
+                "name": "other-node",
+                "kind": "local",
+                "directory": "/backups",
+                "nodes": [NodeId::new().to_string()]
+            })),
+        )
+        .await,
+    )
+    .await;
+    let destination_id = destination["id"].as_str().expect("an id");
+
+    let record = server(fixture.owner_id, fixture.node, "web");
+    fixture
+        .harness
+        .servers
+        .create(&record)
+        .await
+        .expect("stored");
+
+    let refused = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        "/api/v1/backups",
+        Some(serde_json::json!({
+            "server_id": record.id().to_string(),
+            "destination_id": destination_id,
+            "backup_type": "full"
+        })),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+
+    let invisible = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        "/api/v1/backups",
+        Some(serde_json::json!({
+            "server_id": ServerId::new().to_string(),
+            "destination_id": destination_id,
+            "backup_type": "full"
+        })),
+    )
+    .await;
+    assert_eq!(invisible.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn panel_backups_are_recorded_and_reject_blank_locations() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let created = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/backups/panel",
+        Some(serde_json::json!({
+            "location": "/backups/panel.sql.zst",
+            "size_bytes": 2048
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    assert_eq!(json(created).await["size_bytes"], 2048);
+
+    let blank = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/backups/panel",
+        Some(serde_json::json!({
+            "location": " ",
+            "size_bytes": 2048
+        })),
+    )
+    .await;
+    assert_eq!(blank.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let listed = json(call(&app, "GET", &fixture.admin, "/api/v1/backups/panel", None).await).await;
+    assert_eq!(listed.as_array().expect("a list").len(), 1);
+
+    let refused = call(&app, "GET", &fixture.owner, "/api/v1/backups/panel", None).await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+}

@@ -1,4 +1,10 @@
 //! `/servers`: CRUD, power actions, the stats stream and the console.
+//!
+//! Console VNC subresources live in [`console`].
+
+pub mod console;
+
+pub mod lifecycle;
 
 use std::sync::Arc;
 
@@ -30,13 +36,29 @@ pub struct CreateServer {
     /// `vm`, `container` or `game`.
     pub kind: String,
     /// Virtual CPU cores.
+    #[serde(default)]
     pub cores: u32,
     /// Memory, in megabytes.
+    #[serde(default)]
     pub memory_mb: u64,
     /// Disk, in gigabytes.
+    #[serde(default)]
     pub disk_gb: u64,
     /// The image to create it from.
+    #[serde(default)]
     pub image: String,
+    /// The OS template to create it from, when chosen.
+    #[serde(default)]
+    pub template_id: Option<String>,
+    /// The ISO to create it from, when chosen.
+    #[serde(default)]
+    pub iso_id: Option<String>,
+    /// The VPS plan to place it on, when chosen.
+    #[serde(default)]
+    pub plan_id: Option<String>,
+    /// Whether the server also requests an IPv6 address.
+    #[serde(default)]
+    pub ipv6: bool,
 }
 
 /// What an owner changes about a server.
@@ -55,6 +77,10 @@ pub struct PowerRequest {
 
 /// One server as the API renders it.
 #[derive(Debug, Clone, Serialize, ToSchema)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the API view mirrors independent flags stored on the server"
+)]
 pub struct ServerView {
     /// The server id.
     pub id: String,
@@ -78,6 +104,88 @@ pub struct ServerView {
     pub disk_gb: u64,
     /// The image it was created from.
     pub image: String,
+    /// The guest hostname, when set.
+    pub hostname: Option<String>,
+    /// The OS template the server was created from, when any.
+    pub template_id: Option<String>,
+    /// The ISO the server was created from, when any.
+    pub iso_id: Option<String>,
+    /// Notes attached to the server.
+    pub notes: String,
+    /// Tags attached to the server.
+    pub tags: Vec<String>,
+    /// Whether the server is locked.
+    pub locked: bool,
+    /// Whether rescue mode is enabled.
+    pub rescue_enabled: bool,
+    /// Whether the server is suspended.
+    pub suspended: bool,
+    /// The plan the server references, when any.
+    pub plan_id: Option<String>,
+    /// The OS reinstall limit; zero means unlimited.
+    pub reinstall_limit: u32,
+    /// How many times the server was reinstalled.
+    pub reinstall_count: u32,
+    /// Monthly bandwidth allowance in gigabytes; zero means unlimited.
+    pub bandwidth_limit_gb: u64,
+    /// Bandwidth used this month in bytes.
+    pub bandwidth_used_bytes: u64,
+    /// Whether bandwidth overuse suspended the network.
+    pub bandwidth_suspended: bool,
+    /// The upload cap in Mbps; zero means unlimited.
+    pub speed_cap_upload_mbps: u32,
+    /// The download cap in Mbps; zero means unlimited.
+    pub speed_cap_download_mbps: u32,
+    /// The interface speed in Mbps; zero means unlimited.
+    pub speed_cap_interface_mbps: u32,
+    /// The configured self-shutdown time, when any.
+    pub self_shutdown: Option<SelfShutdownView>,
+    /// The VNC keymap.
+    pub vnc_keymap: String,
+    /// Advanced VM configuration.
+    pub advanced: AdvancedView,
+}
+
+/// The configured self-shutdown time.
+#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+pub struct SelfShutdownView {
+    /// Hour of the day in UTC.
+    pub hour: u8,
+    /// Minute of the hour.
+    pub minute: u8,
+}
+
+/// Advanced VM configuration as the API renders it.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct AdvancedView {
+    /// Boot order, first device first.
+    pub boot_order: Vec<String>,
+    /// CPU mode.
+    pub cpu_mode: String,
+    /// CPU topology: sockets, cores per socket, threads per core.
+    pub cpu_topology: Option<Vec<u16>>,
+    /// Pinned host core indices.
+    pub cpu_pinning: Vec<u16>,
+    /// Whether NUMA is enabled.
+    pub numa: bool,
+    /// NUMA node placement, when any.
+    pub numa_node: Option<u8>,
+    /// Disk cache mode.
+    pub disk_cache: String,
+    /// I/O mode.
+    pub io_mode: String,
+    /// Disk IOPS limit, when any.
+    pub iops_limit: Option<u32>,
+    /// Disk bandwidth limit in Mbps, when any.
+    pub disk_bandwidth_limit_mbps: Option<u32>,
+    /// Memory overcommit percentage.
+    pub memory_overcommit_percent: u16,
+    /// Whether MAC anti-spoofing is enabled.
+    pub mac_anti_spoofing: bool,
+    /// The ISO attached to the primary CD-ROM slot, when any.
+    pub cdrom_primary: Option<String>,
+    /// The ISO attached to the secondary CD-ROM slot, when any.
+    pub cdrom_secondary: Option<String>,
 }
 
 /// One entry of a server's power history.
@@ -106,6 +214,54 @@ pub struct StatsMessage {
     pub disk_used_gb: u64,
 }
 
+/// One network address a server holds.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ServerAddressView {
+    /// The address in text form.
+    pub address: String,
+    /// The pool the address belongs to, when any.
+    pub pool_id: Option<String>,
+    /// Whether it is the server's primary IPv4 address.
+    pub primary: bool,
+    /// Whether the address is IPv6.
+    pub ipv6: bool,
+}
+
+/// `GET /servers/{id}/addresses`: the addresses a server holds.
+///
+/// # Errors
+///
+/// Returns `404` for a server the caller may not see.
+#[utoipa::path(
+    get,
+    path = "/api/v1/servers/{id}/addresses",
+    operation_id = "listServerAddresses",
+    params(("id" = String, description = "The server id")),
+    responses((status = 200, body = Vec<ServerAddressView>), (status = 401, description = "no session"), (status = 404, description = "not found"))
+)]
+pub async fn addresses(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<ServerAddressView>>, ApiError> {
+    let addresses = state
+        .servers
+        .addresses(actor(user), parse_server(&id)?)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(
+        addresses
+            .into_iter()
+            .map(|address| ServerAddressView {
+                address: address.address,
+                pool_id: address.pool_id,
+                primary: address.primary,
+                ipv6: address.ipv6,
+            })
+            .collect(),
+    ))
+}
+
 /// `GET /servers`: the servers the caller may see.
 ///
 /// # Errors
@@ -115,7 +271,13 @@ pub struct StatsMessage {
     get,
     path = "/api/v1/servers",
     operation_id = "listServers",
-    responses((status = 200, body = http_core::PageOf<ServerView>), (status = 401, description = "no session"), (status = 401, description = "refused"))
+    params(
+        ("owner_id" = Option<String>, Query, description = "Only this owner's servers"),
+        ("tag" = Option<String>, Query, description = "Only servers carrying this tag"),
+        ("kind" = Option<String>, Query, description = "Only servers of this kind"),
+        ("state" = Option<String>, Query, description = "Only servers in this state")
+    ),
+    responses((status = 200, body = http_core::PageOf<ServerView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list(
     user: CurrentUser,
@@ -125,21 +287,40 @@ pub async fn list(
     let actor = actor(user);
     let servers = state.servers.list(actor).await.map_err(ApiError::from)?;
 
-    let owned: Vec<Server> = match query.owner_id.as_deref() {
-        Some(text) => {
-            let owner: UserId = text
-                .parse()
-                .map_err(|_| ApiError::bad_request("malformed owner id"))?;
-
-            servers
-                .into_iter()
-                .filter(|server| server.owner_id() == owner)
-                .collect()
-        }
-        None => servers,
+    let owner: Option<UserId> = match query.owner_id.as_deref() {
+        Some(text) => Some(
+            text.parse()
+                .map_err(|_| ApiError::bad_request("malformed owner id"))?,
+        ),
+        None => None,
     };
+    let kind = match query.kind.as_deref() {
+        Some(text) => Some(parse_kind(text)?),
+        None => None,
+    };
+    let status = match query.state.as_deref() {
+        Some(text) => Some(
+            text.parse::<domain_servers::ServerStatus>()
+                .map_err(ApiError::from)?,
+        ),
+        None => None,
+    };
+    let matching: Vec<Server> = servers
+        .into_iter()
+        .filter(|server| owner.is_none_or(|owner| server.owner_id() == owner))
+        .filter(|server| kind.is_none_or(|kind| server.kind() == kind))
+        .filter(|server| status.is_none_or(|status| server.status() == status))
+        .filter(|server| {
+            query
+                .tag
+                .as_deref()
+                .is_none_or(|tag| server.tags().contains(tag))
+        })
+        .collect();
 
-    Ok(Json(query.page.paginate(owned.iter().map(view).collect())))
+    Ok(Json(
+        query.page.paginate(matching.iter().map(view).collect()),
+    ))
 }
 
 /// The list filters of `GET /servers`.
@@ -147,6 +328,12 @@ pub async fn list(
 pub struct ListQuery {
     /// Only this owner's servers, which only an administrator may narrow.
     pub owner_id: Option<String>,
+    /// Only servers carrying this tag.
+    pub tag: Option<String>,
+    /// Only servers of this kind.
+    pub kind: Option<String>,
+    /// Only servers in this state.
+    pub state: Option<String>,
     /// The page to read.
     #[serde(flatten)]
     pub page: PageQuery,
@@ -175,29 +362,222 @@ pub async fn create(
         .parse()
         .map_err(|_| ApiError::bad_request("malformed node id"))?;
     let kind = parse_kind(&request.kind)?;
-    let spec = ServerSpec::builder()
-        .cores(request.cores)
-        .memory_mb(request.memory_mb)
-        .disk_gb(request.disk_gb)
-        .image(request.image)
-        .build()
-        .map_err(ApiError::from)?;
+    let actor = actor(user);
+
+    let template = match request.template_id.as_deref() {
+        Some(text) => Some(validate_template(&state, actor, node_id, text).await?),
+        None => None,
+    };
+    if let Some(text) = request.iso_id.as_deref() {
+        validate_iso(&state, actor, node_id, text).await?;
+    }
+
+    let (spec, plan_id, reinstall_limit, bandwidth_gb) =
+        if let Some(text) = request.plan_id.as_deref() {
+            let plan = resolve_plan(&state, actor, text).await?;
+            let resources = plan.resources();
+            let image = match &template {
+                Some(template) => template.name().to_owned(),
+                None if request.image.is_empty() => {
+                    return Err(DomainError::validation("image", "blank").into());
+                }
+                None => request.image.clone(),
+            };
+            let spec = ServerSpec::builder()
+                .cores(resources.cores())
+                .memory_mb(resources.memory_mb())
+                .disk_gb(resources.disk_gb())
+                .image(image)
+                .build()
+                .map_err(ApiError::from)?;
+            (
+                spec,
+                Some(plan.id().as_uuid()),
+                plan.reinstall_limit(),
+                resources.bandwidth_gb(),
+            )
+        } else {
+            let image = match &template {
+                Some(template) => template.name().to_owned(),
+                None if request.image.trim().is_empty() => {
+                    return Err(DomainError::validation("image", "blank").into());
+                }
+                None => request.image.clone(),
+            };
+            let spec = ServerSpec::builder()
+                .cores(request.cores)
+                .memory_mb(request.memory_mb)
+                .disk_gb(request.disk_gb)
+                .image(image)
+                .build()
+                .map_err(ApiError::from)?;
+            (spec, None, 0, 0)
+        };
+
+    enforce_user_caps(&state, actor, &spec).await?;
+    enforce_node_kind(&state, node_id, kind).await?;
+
+    let template_id = template.as_ref().map(|template| template.id().as_uuid());
+    let iso_id = match request.iso_id.as_deref() {
+        Some(text) => Some(
+            text.parse::<domain_media::IsoId>()
+                .map_err(ApiError::from)?
+                .as_uuid(),
+        ),
+        None => None,
+    };
 
     let server = state
         .servers
         .create(
-            actor(user),
+            actor,
             NewServer {
                 node_id,
                 name: request.name,
                 kind,
                 spec,
+                template_id,
+                iso_id,
+                plan_id,
+                reinstall_limit,
+                bandwidth_gb,
+                ipv6: request.ipv6,
             },
         )
         .await
         .map_err(ApiError::from)?;
 
     Ok((StatusCode::ACCEPTED, Json(view(&server))))
+}
+
+/// Resolve a template the caller may use on the node.
+async fn validate_template(
+    state: &AppState,
+    actor: Actor,
+    node: NodeId,
+    text: &str,
+) -> Result<domain_media::Template, ApiError> {
+    let id: domain_media::TemplateId = text.parse().map_err(ApiError::from)?;
+    let template = state.media.template(id).await.map_err(ApiError::from)?;
+    if !template.is_available_on(node) {
+        return Err(DomainError::validation("template_id", "not available on the node").into());
+    }
+    if !actor.is_admin {
+        let groups = state
+            .media
+            .user_groups(actor.user_id)
+            .await
+            .map_err(ApiError::from)?;
+        if !template.visible_to(&groups) {
+            return Err(DomainError::validation("template_id", "not visible to the caller").into());
+        }
+    }
+    Ok(template)
+}
+
+/// Check an ISO the caller may use on the node.
+pub(crate) async fn validate_iso(
+    state: &AppState,
+    actor: Actor,
+    node: NodeId,
+    text: &str,
+) -> Result<(), ApiError> {
+    let id: domain_media::IsoId = text.parse().map_err(ApiError::from)?;
+    let iso = state.media.iso(id).await.map_err(ApiError::from)?;
+    if !iso.is_available_on(node) {
+        return Err(DomainError::validation("iso_id", "not available on the node").into());
+    }
+    if !actor.is_admin {
+        let groups = state
+            .media
+            .user_groups(actor.user_id)
+            .await
+            .map_err(ApiError::from)?;
+        if !iso.visible_to(actor.user_id, &groups) {
+            return Err(DomainError::validation("iso_id", "not visible to the caller").into());
+        }
+    }
+    Ok(())
+}
+
+/// Resolve a VPS plan the caller may select.
+async fn resolve_plan(
+    state: &AppState,
+    actor: Actor,
+    text: &str,
+) -> Result<domain_platform::VpsPlan, ApiError> {
+    let id: domain_platform::VpsPlanId = text.parse().map_err(ApiError::from)?;
+    let plan = state.platform.vps_plan(id).await.map_err(ApiError::from)?;
+    if !actor.is_admin {
+        let user_plan = state
+            .platform
+            .user_plan_for(actor.user_id)
+            .await
+            .map_err(ApiError::from)?;
+        if !plan.is_visible_to(user_plan.as_ref().map(domain_platform::UserPlan::id), false) {
+            return Err(DomainError::validation("plan_id", "not available to the caller").into());
+        }
+    }
+    Ok(plan)
+}
+
+/// Refuse creation that would exceed the owner's user-plan caps.
+async fn enforce_user_caps(
+    state: &AppState,
+    actor: Actor,
+    spec: &ServerSpec,
+) -> Result<(), ApiError> {
+    if actor.is_admin {
+        return Ok(());
+    }
+    let owned = state
+        .servers
+        .servers()
+        .list_by_owner(actor.user_id)
+        .await
+        .map_err(ApiError::from)?;
+    let usage = domain_platform::UserUsage {
+        servers: u32::try_from(owned.len()).unwrap_or(u32::MAX),
+        memory_mb: owned.iter().map(|server| server.spec().memory_mb()).sum(),
+        disk_gb: owned.iter().map(|server| server.spec().disk_gb()).sum(),
+        bandwidth_gb: owned
+            .iter()
+            .map(|server| server.bandwidth_limit().as_gb())
+            .sum(),
+        backups: 0,
+        vpcs: 0,
+    };
+    let requested = domain_platform::RequestedResources {
+        memory_mb: spec.memory_mb(),
+        disk_gb: spec.disk_gb(),
+        bandwidth_gb: 0,
+    };
+    state
+        .platform
+        .check_user_caps(actor.user_id, usage, requested)
+        .await
+        .map_err(ApiError::from)
+}
+
+/// Refuse creation for a kind the node is not configured to serve.
+async fn enforce_node_kind(
+    state: &AppState,
+    node: NodeId,
+    kind: ServerKind,
+) -> Result<(), ApiError> {
+    let virtualization = state
+        .panel
+        .node_virtualization(node)
+        .await
+        .map_err(ApiError::from)?;
+    let wanted = match kind {
+        ServerKind::Vm => domain_platform::VirtualizationKind::Vm,
+        ServerKind::Container => domain_platform::VirtualizationKind::Container,
+        ServerKind::Game => domain_platform::VirtualizationKind::Game,
+    };
+    virtualization
+        .ensure_accepts(wanted)
+        .map_err(ApiError::from)
 }
 
 /// `GET /servers/{id}`: one server.
@@ -504,15 +884,17 @@ async fn bridge_console(socket: WebSocket, state: AppState, server: Server) {
     writer.abort();
 }
 
-fn actor(user: CurrentUser) -> Actor {
+pub(crate) fn actor(user: CurrentUser) -> Actor {
     Actor {
         user_id: user.id,
         is_admin: user.is_admin,
     }
 }
 
-fn view(server: &Server) -> ServerView {
+pub(crate) fn view(server: &Server) -> ServerView {
     let spec = server.spec();
+    let caps = server.speed_caps();
+    let advanced = server.advanced();
 
     ServerView {
         id: server.id().to_string(),
@@ -526,6 +908,58 @@ fn view(server: &Server) -> ServerView {
         memory_mb: spec.memory_mb(),
         disk_gb: spec.disk_gb(),
         image: spec.image().to_string(),
+        hostname: server.hostname().map(std::borrow::ToOwned::to_owned),
+        template_id: server.template_id().map(|id| id.to_string()),
+        iso_id: server.iso_id().map(|id| id.to_string()),
+        notes: server.notes().to_owned(),
+        tags: server.tags().iter().cloned().collect(),
+        locked: server.is_locked(),
+        rescue_enabled: server.rescue_enabled(),
+        suspended: server.is_suspended(),
+        plan_id: server.plan_id().map(|id| id.to_string()),
+        reinstall_limit: server.reinstall_limit(),
+        reinstall_count: server.reinstall_count(),
+        bandwidth_limit_gb: server.bandwidth_limit().as_gb(),
+        bandwidth_used_bytes: server.bandwidth_usage().used_bytes(),
+        bandwidth_suspended: server.is_bandwidth_suspended(),
+        speed_cap_upload_mbps: caps.upload().as_mbps(),
+        speed_cap_download_mbps: caps.download().as_mbps(),
+        speed_cap_interface_mbps: caps.interface_speed().as_mbps(),
+        self_shutdown: server.self_shutdown().map(|at| SelfShutdownView {
+            hour: at.hour(),
+            minute: at.minute(),
+        }),
+        vnc_keymap: server.vnc_keymap().to_owned(),
+        advanced: AdvancedView {
+            boot_order: advanced
+                .boot_order()
+                .iter()
+                .map(|device| device.as_str().to_owned())
+                .collect(),
+            cpu_mode: advanced.cpu_mode().as_str().to_owned(),
+            cpu_topology: advanced.cpu_topology().map(|topology| {
+                vec![
+                    topology.sockets(),
+                    topology.cores_per_socket(),
+                    topology.threads_per_core(),
+                ]
+            }),
+            cpu_pinning: advanced.cpu_pinning().to_vec(),
+            numa: advanced.numa().enabled(),
+            numa_node: advanced.numa().node(),
+            disk_cache: advanced.disk_cache().as_str().to_owned(),
+            io_mode: advanced.io_mode().as_str().to_owned(),
+            iops_limit: advanced.iops_limit(),
+            disk_bandwidth_limit_mbps: advanced.disk_bandwidth_limit_mbps(),
+            memory_overcommit_percent: advanced.memory_overcommit().percent(),
+            mac_anti_spoofing: advanced.mac_anti_spoofing(),
+            cdrom_primary: advanced
+                .cdrom(domain_servers::CdRomSlot::Primary)
+                .map(|id| id.to_string()),
+            cdrom_secondary: advanced
+                .cdrom(domain_servers::CdRomSlot::Secondary)
+                .map(|id| id.to_string()),
+        },
     }
 }
 
@@ -548,7 +982,7 @@ fn power_status(status: PowerActionStatus) -> String {
     .to_owned()
 }
 
-fn parse_server(text: &str) -> Result<ServerId, ApiError> {
+pub(crate) fn parse_server(text: &str) -> Result<ServerId, ApiError> {
     text.parse()
         .map_err(|_| ApiError::bad_request("malformed server id"))
 }
@@ -585,7 +1019,10 @@ pub fn router() -> Router<AppState> {
             route_get(power_history).post(power),
         )
         .route("/api/v1/servers/{id}/stats/stream", route_get(stats_stream))
+        .route("/api/v1/servers/{id}/addresses", route_get(addresses))
         .route("/api/v1/servers/{id}/console", route_get(console))
+        .merge(lifecycle::router())
+        .merge(console::router())
 }
 
 /// The `OpenAPI` paths this crate owns.
@@ -593,14 +1030,69 @@ pub fn router() -> Router<AppState> {
 pub fn document() -> utoipa::openapi::OpenApi {
     #[derive(utoipa::OpenApi)]
     #[openapi(
-        paths(list, create, get, update, remove, power, power_history),
+        paths(
+            list,
+            create,
+            get,
+            addresses,
+            update,
+            remove,
+            power,
+            power_history,
+            lifecycle::rebuild,
+            lifecycle::clone,
+            lifecycle::rescue,
+            lifecycle::disable_rescue,
+            lifecycle::set_lock,
+            lifecycle::set_hostname,
+            lifecycle::set_root_password,
+            lifecycle::set_notes,
+            lifecycle::set_configuration,
+            lifecycle::resize,
+            lifecycle::upgrade_plan,
+            lifecycle::migrate,
+            lifecycle::migrate_disk,
+            lifecycle::set_self_shutdown,
+            lifecycle::suspend,
+            lifecycle::unsuspend,
+            lifecycle::attach_iso,
+            lifecycle::detach_iso,
+            console::get_keymap,
+            console::set_keymap,
+            console::set_password,
+            console::open_session,
+            console::list_sessions
+        ),
         components(schemas(
             ServerView,
+            ServerAddressView,
+            SelfShutdownView,
+            AdvancedView,
             CreateServer,
             UpdateServer,
             PowerRequest,
             PowerActionView,
-            StatsMessage
+            StatsMessage,
+            lifecycle::RebuildRequest,
+            lifecycle::CloneRequest,
+            lifecycle::RescueRequest,
+            lifecycle::LockRequest,
+            lifecycle::HostnameRequest,
+            lifecycle::RootPasswordRequest,
+            lifecycle::NotesTagsRequest,
+            lifecycle::AdvancedRequest,
+            lifecycle::ResizeRequest,
+            lifecycle::PlanUpgradeRequest,
+            lifecycle::MigrateRequest,
+            lifecycle::MigrateDiskRequest,
+            lifecycle::SelfShutdownRequest,
+            lifecycle::AttachIsoRequest,
+            lifecycle::DetachIsoRequest,
+            console::KeymapView,
+            console::KeymapRequest,
+            console::VncPasswordRequest,
+            console::VncSessionView,
+            console::ConsoleSessionView
         ))
     )]
     struct Document;

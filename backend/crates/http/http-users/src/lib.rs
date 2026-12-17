@@ -4,7 +4,9 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get as route_get, post as route_post, put as route_put};
 use axum::{Json, Router};
-use http_core::{AdminOnly, ApiError, AppState, CurrentUser, Page, PageQuery};
+use http_core::{
+    ApiError, AppState, AuthenticatedActor, CurrentUser, Page, PageQuery, require_admin_for,
+};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::UserId;
 use serde::{Deserialize, Serialize};
@@ -92,20 +94,18 @@ pub struct TotpActivationView {
     responses((status = 200, body = http_core::PageOf<UserView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list(
-    AdminOnly(_): AdminOnly,
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
     State(state): State<AppState>,
     query: Query<PageQuery>,
 ) -> Result<Json<Page<UserView>>, ApiError> {
-    let users = state
-        .auth
-        .list_users()
-        .await
-        .map_err(ApiError::from)?
-        .into_iter()
-        .map(|user| view(&user))
-        .collect();
+    require_admin_for(&state, &actor, domain_platform::AclResource::Users).await?;
+    let users = state.auth.list_users().await.map_err(ApiError::from)?;
+    let mut views = Vec::with_capacity(users.len());
+    for user in &users {
+        views.push(view(&state, user).await?);
+    }
 
-    Ok(Json(query.0.paginate(users)))
+    Ok(Json(query.0.paginate(views)))
 }
 
 /// `POST /users`: register an account.
@@ -128,10 +128,10 @@ pub async fn register(
 ) -> Result<(StatusCode, Json<UserView>), ApiError> {
     let wants_admin = request.is_admin.unwrap_or(false);
     if wants_admin {
-        let user = current_user(&state, session).await?;
-        if !user.is_some_and(|user| user.is_admin) {
-            return Err(ApiError::forbidden());
-        }
+        let actor = current_actor(&state, session)
+            .await?
+            .ok_or_else(ApiError::forbidden)?;
+        require_admin_for(&state, &actor, domain_platform::AclResource::Users).await?;
     }
 
     let user = state
@@ -154,7 +154,7 @@ pub async fn register(
         .await
         .map_err(ApiError::from)?;
 
-    Ok((StatusCode::CREATED, Json(view(&stored))))
+    Ok((StatusCode::CREATED, Json(view(&state, &stored).await?)))
 }
 
 /// `GET /users/{id}`: one account.
@@ -172,16 +172,16 @@ pub async fn register(
     responses((status = 200, body = UserView), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn get(
-    user: CurrentUser,
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<UserView>, ApiError> {
     let id = parse_id(&id)?;
-    authorize(user, id)?;
+    authorize_target(&state, &actor, id).await?;
 
     let account = state.auth.find_user(id).await.map_err(ApiError::from)?;
 
-    Ok(Json(view(&account)))
+    Ok(Json(view(&state, &account).await?))
 }
 
 /// `PATCH /users/{id}`: change an account.
@@ -201,15 +201,15 @@ pub async fn get(
     responses((status = 200, body = UserView), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn update(
-    user: CurrentUser,
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(changes): Json<UpdateUser>,
 ) -> Result<Json<UserView>, ApiError> {
     let id = parse_id(&id)?;
-    authorize(user, id)?;
+    authorize_target(&state, &actor, id).await?;
 
-    if changes.is_admin.is_some() && !user.is_admin {
+    if changes.is_admin.is_some() && !actor.is_root_admin() {
         return Err(ApiError::forbidden());
     }
 
@@ -230,7 +230,7 @@ pub async fn update(
 
     let account = state.auth.find_user(id).await.map_err(ApiError::from)?;
 
-    Ok(Json(view(&account)))
+    Ok(Json(view(&state, &account).await?))
 }
 
 /// `DELETE /users/{id}`: remove an account.
@@ -248,18 +248,17 @@ pub async fn update(
     responses((status = 204, description = "removed"), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn remove(
-    user: CurrentUser,
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let id = parse_id(&id)?;
-    authorize(user, id)?;
+    authorize_target(&state, &actor, id).await?;
 
     state.auth.delete_user(id).await.map_err(ApiError::from)?;
 
     Ok(StatusCode::NO_CONTENT)
 }
-
 /// `GET /users/me`: the logged-in account.
 ///
 /// # Errors
@@ -281,7 +280,7 @@ pub async fn me(
         .await
         .map_err(ApiError::from)?;
 
-    Ok(Json(view(&account)))
+    Ok(Json(view(&state, &account).await?))
 }
 
 /// `PATCH /users/me`: change the logged-in account.
@@ -315,7 +314,7 @@ pub async fn update_me(
         .await
         .map_err(ApiError::from)?;
 
-    Ok(Json(view(&account)))
+    Ok(Json(view(&state, &account).await?))
 }
 
 /// `PUT /users/me/password`: change the password.
@@ -425,11 +424,14 @@ pub async fn disable_two_factor(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// The account behind a session, when there is one.
+/// The role-resolved actor behind a session, when there is one.
 ///
 /// Registration is open to anybody, so the handler reads the session itself
-/// instead of demanding a [`CurrentUser`].
-async fn current_user(state: &AppState, session: Session) -> Result<Option<CurrentUser>, ApiError> {
+/// instead of demanding an authenticated actor extractor.
+async fn current_actor(
+    state: &AppState,
+    session: Session,
+) -> Result<Option<domain_access::Actor>, ApiError> {
     let id: Option<UserId> = session
         .get(http_core::SESSION_USER_KEY)
         .await
@@ -440,20 +442,28 @@ async fn current_user(state: &AppState, session: Session) -> Result<Option<Curre
     };
 
     let user = state.auth.find_user(id).await.map_err(ApiError::from)?;
+    let actor = state
+        .roles
+        .actor_for(user.id(), user.is_admin())
+        .await
+        .map_err(ApiError::from)?;
 
-    Ok(Some(CurrentUser {
-        id: user.id(),
-        is_admin: user.is_admin(),
-    }))
+    Ok(Some(actor))
 }
 
-fn view(user: &domain_users::User) -> UserView {
-    UserView {
+async fn view(state: &AppState, user: &domain_users::User) -> Result<UserView, ApiError> {
+    let actor = state
+        .roles
+        .actor_for(user.id(), user.is_admin())
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(UserView {
         id: user.id().to_string(),
         email: user.email().as_str().to_owned(),
-        is_admin: user.is_admin(),
+        is_admin: actor.is_admin(),
         two_factor_active: user.totp_secret().is_some(),
-    }
+    })
 }
 
 /// Parse a path id.
@@ -466,18 +476,25 @@ fn parse_id(text: &str) -> Result<UserId, ApiError> {
         .map_err(|_| ApiError::bad_request("malformed id"))
 }
 
-/// A caller may act on their own account, or on any account as an administrator.
+/// A caller may act on their own account; any other account needs an
+/// administrator holding the `users` ACL grant.
 ///
 /// # Errors
 ///
-/// Returns `404`, not `403`, for somebody else's account: the panel must not
-/// confirm that an account exists.
-fn authorize(user: CurrentUser, target: UserId) -> Result<(), ApiError> {
-    if user.is_admin || user.id == target {
+/// Returns `404`, not `403`, for a non-administrator acting on somebody
+/// else's account: the panel must not confirm that the account exists.
+async fn authorize_target(
+    state: &AppState,
+    actor: &domain_access::Actor,
+    target: UserId,
+) -> Result<(), ApiError> {
+    if actor.user_id() == target {
         return Ok(());
     }
-
-    Err(DomainError::not_found("user").into())
+    if !actor.is_admin() {
+        return Err(DomainError::not_found("user").into());
+    }
+    require_admin_for(state, actor, domain_platform::AclResource::Users).await
 }
 
 /// Build the user router.

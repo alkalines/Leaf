@@ -11,7 +11,9 @@ use axum::{Json, Router};
 use domain_nodes::NodeStatus;
 use domain_servers::Allocation;
 use futures::SinkExt;
-use http_core::{AdminOnly, ApiError, AppState, CurrentUser, Page, PageQuery};
+use http_core::{
+    ApiError, AppState, AuthenticatedActor, CurrentUser, Page, PageQuery, require_admin_for,
+};
 use leaf_kernel::id::{AllocationId, NodeId};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -46,6 +48,12 @@ pub struct NodeView {
     pub status: String,
     /// When the node last reported, RFC 3339, or `null`.
     pub last_seen: Option<String>,
+    /// The instance kinds the node serves.
+    pub kinds: Vec<String>,
+    /// Total memory, in megabytes; zero means unknown.
+    pub memory_total_mb: u64,
+    /// Total disk, in gigabytes; zero means unknown.
+    pub disk_total_gb: u64,
 }
 
 /// What an administrator changes about a node.
@@ -61,6 +69,12 @@ pub struct UpdateNode {
     pub location: Option<String>,
     /// The status an administrator sets, which is how maintenance is entered.
     pub status: Option<String>,
+    /// The instance kinds the node serves.
+    pub kinds: Option<Vec<String>>,
+    /// Total memory, in megabytes.
+    pub memory_total_mb: Option<u64>,
+    /// Total disk, in gigabytes.
+    pub disk_total_gb: Option<u64>,
 }
 
 /// A port allocation on a node.
@@ -99,10 +113,11 @@ pub struct CreateAllocation {
     responses((status = 200, body = http_core::PageOf<NodeView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list(
-    AdminOnly(_): AdminOnly,
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
     State(state): State<AppState>,
     query: Query<PageQuery>,
 ) -> Result<Json<Page<NodeView>>, ApiError> {
+    require_admin_for(&state, &actor, domain_platform::AclResource::Nodes).await?;
     let nodes = state.nodes.list().await.map_err(ApiError::from)?;
     let views: Vec<NodeView> = nodes.iter().map(view).collect();
 
@@ -122,10 +137,11 @@ pub async fn list(
     responses((status = 201, body = NodeView), (status = 401, description = "no session"), (status = 409, description = "refused"))
 )]
 pub async fn register(
-    AdminOnly(_): AdminOnly,
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
     State(state): State<AppState>,
     Json(request): Json<RegisterNode>,
 ) -> Result<(StatusCode, Json<NodeView>), ApiError> {
+    require_admin_for(&state, &actor, domain_platform::AclResource::Nodes).await?;
     let node = state
         .nodes
         .register(app_nodes::NewNode {
@@ -155,10 +171,11 @@ pub async fn register(
     responses((status = 200, body = NodeView), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn get(
-    AdminOnly(_): AdminOnly,
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<NodeView>, ApiError> {
+    require_admin_for(&state, &actor, domain_platform::AclResource::Nodes).await?;
     let node = state
         .nodes
         .get(parse_node(&id)?)
@@ -184,11 +201,12 @@ pub async fn get(
     responses((status = 200, body = NodeView), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn update(
-    AdminOnly(_): AdminOnly,
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(changes): Json<UpdateNode>,
 ) -> Result<Json<NodeView>, ApiError> {
+    require_admin_for(&state, &actor, domain_platform::AclResource::Nodes).await?;
     let status = match changes.status {
         Some(status) => Some(status.parse::<NodeStatus>().map_err(ApiError::from)?),
         None => None,
@@ -204,6 +222,9 @@ pub async fn update(
                 port: changes.port,
                 location: changes.location,
                 status,
+                kinds: changes.kinds,
+                memory_total_mb: changes.memory_total_mb,
+                disk_total_gb: changes.disk_total_gb,
             },
         )
         .await
@@ -227,10 +248,11 @@ pub async fn update(
     responses((status = 204, description = "removed"), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn remove(
-    AdminOnly(_): AdminOnly,
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
+    require_admin_for(&state, &actor, domain_platform::AclResource::Nodes).await?;
     state
         .nodes
         .remove(parse_node(&id)?)
@@ -300,11 +322,12 @@ pub async fn placement(
     responses((status = 200, body = http_core::PageOf<AllocationView>), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn list_allocations(
-    AdminOnly(_): AdminOnly,
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     query: Query<PageQuery>,
 ) -> Result<Json<Page<AllocationView>>, ApiError> {
+    require_admin_for(&state, &actor, domain_platform::AclResource::Nodes).await?;
     let node = parse_node(&id)?;
     state.nodes.get(node).await.map_err(ApiError::from)?;
 
@@ -337,11 +360,12 @@ pub async fn list_allocations(
     responses((status = 201, body = AllocationView), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn create_allocation(
-    AdminOnly(_): AdminOnly,
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<CreateAllocation>,
 ) -> Result<(StatusCode, Json<AllocationView>), ApiError> {
+    require_admin_for(&state, &actor, domain_platform::AclResource::Nodes).await?;
     let node = parse_node(&id)?;
     state.nodes.get(node).await.map_err(ApiError::from)?;
 
@@ -376,10 +400,11 @@ pub async fn create_allocation(
     responses((status = 200, body = AllocationView), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn get_allocation(
-    AdminOnly(_): AdminOnly,
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<AllocationView>, ApiError> {
+    require_admin_for(&state, &actor, domain_platform::AclResource::Nodes).await?;
     let allocation = state
         .servers
         .servers()
@@ -406,10 +431,11 @@ pub async fn get_allocation(
     responses((status = 204, description = "released"), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn remove_allocation(
-    AdminOnly(_): AdminOnly,
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
+    require_admin_for(&state, &actor, domain_platform::AclResource::Nodes).await?;
     let allocation = state
         .servers
         .servers()
@@ -435,11 +461,12 @@ pub async fn remove_allocation(
 /// Returns `404` for an unknown node and `400` for a request that is not a
 /// WebSocket upgrade.
 pub async fn stats_stream(
-    AdminOnly(_): AdminOnly,
+    AuthenticatedActor { actor, .. }: AuthenticatedActor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     upgrade: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
 ) -> Result<Response, ApiError> {
+    require_admin_for(&state, &actor, domain_platform::AclResource::Nodes).await?;
     let node = parse_node(&id)?;
     state.nodes.get(node).await.map_err(ApiError::from)?;
     let upgrade = upgrade.map_err(|_| ApiError::bad_request("expected a websocket upgrade"))?;
@@ -493,6 +520,9 @@ fn view(node: &domain_nodes::Node) -> NodeView {
         location: node.location().to_string(),
         status: node.status().as_str().to_owned(),
         last_seen: node.last_seen().map(|seen| seen.to_string()),
+        kinds: node.kinds().to_vec(),
+        memory_total_mb: node.memory_total_mb(),
+        disk_total_gb: node.disk_total_gb(),
     }
 }
 
