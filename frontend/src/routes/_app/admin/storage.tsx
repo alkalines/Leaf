@@ -15,6 +15,7 @@ import {
   removeOrphanedDisk,
   resizeVolume,
 } from "@/client"
+import { AdminPageHeader } from "@/components/admin/common"
 import { requireAdminPermission } from "@/components/admin/guard"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -155,7 +156,10 @@ function StorageScreen() {
 
   return (
     <div className="flex flex-col gap-4">
-      <h1 className="text-xl font-semibold">Storage</h1>
+      <AdminPageHeader
+        title="Storage"
+        description="Storage pools, servers, volumes, and orphaned disks."
+      />
 
       <Section
         title="Storage pools"

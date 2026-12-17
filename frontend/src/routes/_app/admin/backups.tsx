@@ -11,6 +11,7 @@ import {
   recordPanelBackup,
   testBackupDestination,
 } from "@/client"
+import { AdminPageHeader } from "@/components/admin/common"
 import { requireAdminPermission } from "@/components/admin/guard"
 import { Button } from "@/components/ui/button"
 import {
@@ -123,7 +124,10 @@ function BackupsScreen() {
 
   return (
     <div className="flex flex-col gap-4">
-      <h1 className="text-xl font-semibold">Backups</h1>
+      <AdminPageHeader
+        title="Backups"
+        description="Destinations, schedules, history, and panel backups."
+      />
 
       <Section
         title="Destinations"

@@ -1,14 +1,15 @@
 import { useQuery } from "@tanstack/react-query"
 import { createFileRoute, Link } from "@tanstack/react-router"
-import { listServers } from "@/client"
-import { Badge, serverStatusTone } from "@/components/ui/badge"
+import { Bell, CirclePlay, Server, Square, TriangleAlert } from "lucide-react"
+import { listNotices, listServers } from "@/client"
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
+  EmptyState,
+  PageHeader,
+  StatCard,
+  Surface,
+} from "@/components/interface/primitives"
+import { Badge, serverStatusTone } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { keys, toApiError } from "@/lib/api"
 
 export const Route = createFileRoute("/_app/")({
@@ -29,68 +30,107 @@ function Dashboard() {
     },
   })
 
+  const notices = useQuery({
+    queryKey: keys.resource("notices"),
+    queryFn: async () => {
+      try {
+        const { data } = await listNotices({ throwOnError: true })
+
+        return data ?? []
+      } catch (error) {
+        throw toApiError(error)
+      }
+    },
+  })
+
   const items = servers.data ?? []
   const running = items.filter((server) => server.status === "running").length
   const failing = items.filter((server) => server.status === "error").length
+  const stopped = items.filter((server) => server.status === "stopped").length
+  const activeNotices = (notices.data ?? []).filter(
+    (notice) => notice.active,
+  ).length
 
   return (
-    <div className="flex flex-col gap-4">
-      <h1 className="text-xl font-semibold">Dashboard</h1>
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        title="Dashboard"
+        description="A quick view of your servers and notifications."
+      />
 
-      <div className="grid gap-3 sm:grid-cols-3">
-        <Card>
-          <CardHeader>
-            <CardDescription>Servers</CardDescription>
-            <CardTitle className="text-2xl">{items.length}</CardTitle>
-          </CardHeader>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardDescription>Running</CardDescription>
-            <CardTitle className="text-2xl">{running}</CardTitle>
-          </CardHeader>
-        </Card>
-        <Card>
-          <CardHeader>
-            <CardDescription>Failing</CardDescription>
-            <CardTitle className="text-2xl">{failing}</CardTitle>
-          </CardHeader>
-        </Card>
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard
+          label="Servers up"
+          value={running}
+          hint={`${items.length} total`}
+          icon={CirclePlay}
+          tone="success"
+        />
+        <StatCard
+          label="Errors"
+          value={failing}
+          hint="Servers reporting errors"
+          icon={TriangleAlert}
+          tone="destructive"
+        />
+        <StatCard
+          label="Stopped"
+          value={stopped}
+          hint="Servers powered off"
+          icon={Square}
+          tone="neutral"
+        />
+        <StatCard
+          label="Notifications"
+          value={activeNotices}
+          hint={`${notices.data?.length ?? 0} notices`}
+          icon={Bell}
+          tone="info"
+        />
       </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Recent servers</CardTitle>
-          <CardDescription>
-            Open one to power it or attach a console.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-2">
-          {items.length === 0 ? (
+      <Surface className="flex flex-col gap-4 p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex flex-col gap-1">
+            <h2 className="text-sm font-medium">Recent servers</h2>
             <p className="text-sm text-muted-foreground">
-              No servers yet.{" "}
-              <Link to="/servers" className="underline underline-offset-4">
-                Create one
-              </Link>
-              .
+              Open one to power it or attach a console.
             </p>
-          ) : (
-            items.slice(0, 5).map((server) => (
+          </div>
+          <Button variant="outline" size="sm" asChild>
+            <Link to="/servers">View servers</Link>
+          </Button>
+        </div>
+
+        {items.length === 0 ? (
+          <EmptyState
+            icon={Server}
+            title="No servers yet"
+            description="Create a server to see it here and manage its power, console, and lifecycle."
+            action={
+              <Button size="sm" asChild>
+                <Link to="/servers">Create a server</Link>
+              </Button>
+            }
+          />
+        ) : (
+          <div className="flex flex-col divide-y rounded-lg border">
+            {items.slice(0, 5).map((server) => (
               <Link
                 key={server.id}
                 to="/servers/$serverId"
                 params={{ serverId: server.id }}
-                className="flex items-center justify-between rounded-md px-2 py-1.5 text-sm hover:bg-muted"
+                className="flex items-center justify-between gap-3 px-3 py-2.5 text-sm transition-colors hover:bg-muted"
               >
-                <span>{server.name}</span>
+                <span className="truncate font-medium">{server.name}</span>
                 <Badge variant={serverStatusTone(server.status)}>
                   {server.status}
                 </Badge>
               </Link>
-            ))
-          )}
-        </CardContent>
-      </Card>
+            ))}
+          </div>
+        )}
+      </Surface>
     </div>
   )
 }

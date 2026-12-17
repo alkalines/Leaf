@@ -16,36 +16,38 @@ test("an administrator manages media, storage, backups, and sees the parity sect
 }) => {
   await page.goto("/auth/sign-in")
   await page.getByLabel("Email or username").fill(admin.email)
-  await page.getByLabel("Password").fill(admin.password)
+  await page.getByLabel("Password", { exact: true }).fill(admin.password)
   await page.getByRole("button", { name: "Sign in" }).click()
-  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible()
+  await expect(
+    page.getByRole("heading", { name: "Dashboard", exact: true }),
+  ).toBeVisible()
 
-  // Every administration section the root administrator holds is in the menu.
-  for (const name of [
-    "Nodes",
-    "Users",
-    "Access Control",
-    "Organizations",
-    "Servers",
-    "General Settings",
-    "Media",
-    "Storage",
-    "Network",
-    "DNS",
-    "Firewall",
-    "Backups",
-    "Operations",
-    "Clustering",
-    "Platform",
-    "Panel",
-  ]) {
-    await expect(page.getByRole("link", { name, exact: true })).toBeVisible()
+  // Every administration section the root administrator holds is in the
+  // category navigation.
+  await page.getByRole("button", { name: "Account menu" }).click()
+  await page.getByRole("menuitem", { name: "Admin dashboard" }).click()
+  for (const [category, links] of [
+    [
+      "Infrastructure",
+      ["Nodes", "Servers", "Storage", "Network", "DNS", "Firewall", "Backups"],
+    ],
+    ["Access", ["Users", "Access Control", "Organizations"]],
+    ["Operations", ["Operations"]],
+    ["Media", ["OS Templates", "ISOs", "Media Groups"]],
+    ["System", ["General Settings", "Platform", "Clustering", "Panel"]],
+  ] as const) {
+    await page.getByRole("button", { name: category }).click()
+    for (const name of links) {
+      await expect(page.getByRole("link", { name, exact: true })).toBeVisible()
+    }
   }
 
   // Media: a template created through the screen appears in the table, with the
   // architecture wire value the API accepts.
-  await page.getByRole("link", { name: "Media", exact: true }).click()
-  await expect(page.getByRole("heading", { name: "Media" })).toBeVisible()
+  await page.getByRole("link", { name: "OS Templates", exact: true }).click()
+  await expect(
+    page.getByRole("heading", { name: "OS Templates", exact: true }),
+  ).toBeVisible()
   const suffix = Date.now()
   await page.locator("#template-name").fill(`ubuntu-${suffix}.qcow2`)
   await page.locator("#template-distribution").fill("Ubuntu")
@@ -61,7 +63,9 @@ test("an administrator manages media, storage, backups, and sees the parity sect
 
   // Storage: a pool created through the screen appears in the table.
   await page.getByRole("link", { name: "Storage", exact: true }).click()
-  await expect(page.getByRole("heading", { name: "Storage" })).toBeVisible()
+  await expect(
+    page.getByRole("heading", { name: "Storage", exact: true }),
+  ).toBeVisible()
   await page.locator("#pool-name").fill(`local-${suffix}`)
   await page.locator("#pool-path").fill("/var/lib/leaf")
   await page.getByRole("button", { name: "Create pool" }).click()
@@ -79,7 +83,9 @@ test("an administrator manages media, storage, backups, and sees the parity sect
 
   // Backups: a panel database backup recorded through the screen.
   await page.getByRole("link", { name: "Backups", exact: true }).click()
-  await expect(page.getByRole("heading", { name: "Backups" })).toBeVisible()
+  await expect(
+    page.getByRole("heading", { name: "Backups", exact: true }),
+  ).toBeVisible()
   await page
     .locator("#panel-backup-location")
     .fill(`/backups/panel-${suffix}.sql`)
@@ -95,7 +101,9 @@ test("an administrator manages media, storage, backups, and sees the parity sect
     ["Operations", "Operations"],
   ] as const) {
     await page.getByRole("link", { name: link, exact: true }).click()
-    await expect(page.getByRole("heading", { name: heading })).toBeVisible()
+    await expect(
+      page.getByRole("heading", { name: heading, exact: true }),
+    ).toBeVisible()
     await expect(page.getByRole("alert")).toHaveCount(0)
   }
 })
@@ -111,9 +119,11 @@ test("a non-root administrator without a grant sees only the permitted sections"
 
   await page.goto("/auth/sign-in")
   await page.getByLabel("Email or username").fill(admin.email)
-  await page.getByLabel("Password").fill(admin.password)
+  await page.getByLabel("Password", { exact: true }).fill(admin.password)
   await page.getByRole("button", { name: "Sign in" }).click()
-  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible()
+  await expect(
+    page.getByRole("heading", { name: "Dashboard", exact: true }),
+  ).toBeVisible()
 
   const role = await page.request.post("/api/v1/roles", {
     data: { name: `media-viewer-${suffix}`, permissions: ["media list"] },
@@ -132,34 +142,41 @@ test("a non-root administrator without a grant sees only the permitted sections"
   })
   expect(assigned.ok()).toBeTruthy()
 
-  await page.getByRole("button", { name: /owner@example\.com/ }).click()
+  await page.getByRole("button", { name: "Account menu" }).click()
   await page.getByRole("menuitem", { name: "Sign out" }).click()
   await page.goto("/auth/sign-in")
   await page.getByLabel("Email or username").fill(email)
-  await page.getByLabel("Password").fill(password)
+  await page.getByLabel("Password", { exact: true }).fill(password)
   await page.getByRole("button", { name: "Sign in" }).click()
-  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible()
-
-  // Only the granted section is in the menu; the rest are hidden.
   await expect(
-    page.getByRole("link", { name: "Media", exact: true }),
+    page.getByRole("heading", { name: "Dashboard", exact: true }),
   ).toBeVisible()
+
+  // Only the granted category and section are in the administration menu.
+  await page.getByRole("button", { name: "Account menu" }).click()
+  await page.getByRole("menuitem", { name: "Admin dashboard" }).click()
+  await expect(
+    page.getByRole("button", { name: "Infrastructure" }),
+  ).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Access" })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Operations" })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "System" })).toHaveCount(0)
+  await page.getByRole("button", { name: "Media" }).click()
+  for (const name of ["OS Templates", "ISOs", "Media Groups"]) {
+    await expect(page.getByRole("link", { name, exact: true })).toBeVisible()
+  }
   await expect(
     page.getByRole("link", { name: "DNS", exact: true }),
   ).toHaveCount(0)
-  await expect(
-    page.getByRole("link", { name: "Storage", exact: true }),
-  ).toHaveCount(0)
-  await expect(
-    page.getByRole("link", { name: "Backups", exact: true }),
-  ).toHaveCount(0)
 
   // The granted screen opens; an ungranted one redirects to the admin overview.
-  await page.getByRole("link", { name: "Media", exact: true }).click()
-  await expect(page.getByRole("heading", { name: "Media" })).toBeVisible()
+  await page.getByRole("link", { name: "OS Templates", exact: true }).click()
+  await expect(
+    page.getByRole("heading", { name: "OS Templates", exact: true }),
+  ).toBeVisible()
 
   await page.goto("/admin/dns")
   await expect(
-    page.getByRole("heading", { name: "Administration" }),
+    page.getByRole("heading", { name: "Administration", exact: true }),
   ).toBeVisible()
 })

@@ -53,6 +53,12 @@ beforeEach(() => {
   // optional on the screen and empty answers keep the test focused.
   panel.on("GET /api/v1/branding", () => json(branding))
   panel.on("GET /api/v1/sso/sign-in-providers", () => json([]))
+  panel.on("GET /api/v1/organizations", () =>
+    json({ data: [], meta: { page: 1, per_page: 20, total: 0 } }),
+  )
+  panel.on("GET /api/v1/organizations/active", () =>
+    json({ organization_id: null }),
+  )
 })
 
 describe("auth layout", () => {

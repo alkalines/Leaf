@@ -8,6 +8,7 @@ import {
   listFirewallPlans,
   setFirewallPlanRules,
 } from "@/client"
+import { AdminPageHeader } from "@/components/admin/common"
 import { requireAdminPermission } from "@/components/admin/guard"
 import { Button } from "@/components/ui/button"
 import {
@@ -99,7 +100,10 @@ function FirewallScreen() {
 
   return (
     <div className="flex flex-col gap-4">
-      <h1 className="text-xl font-semibold">Firewall</h1>
+      <AdminPageHeader
+        title="Firewall"
+        description="Firewall rules and policies."
+      />
 
       <Section
         title="Firewall plans"

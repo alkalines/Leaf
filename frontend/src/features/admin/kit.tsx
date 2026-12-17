@@ -1,15 +1,24 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import {
+  type ColumnDef,
+  type PaginationState,
+  type SortingState,
+  useTable,
+} from "@tanstack/react-table"
 import { cn } from "cn"
 import type * as React from "react"
-import { useState } from "react"
-import { Button } from "@/components/ui/button"
+import { useMemo, useState } from "react"
+import { Surface } from "@/components/interface/primitives"
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
+  DataGrid,
+  DataGridContainer,
+  type DataGridFeatures,
+  dataGridFeatures,
+} from "@/components/reui/data-grid/data-grid"
+import { DataGridPagination } from "@/components/reui/data-grid/data-grid-pagination"
+import { DataGridScrollArea } from "@/components/reui/data-grid/data-grid-scroll-area"
+import { DataGridTable } from "@/components/reui/data-grid/data-grid-table"
+import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
@@ -19,14 +28,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
 import { errorMessage } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
 
@@ -36,7 +37,8 @@ export type Column<T> = {
   render: (row: T) => React.ReactNode
 }
 
-/// A card holding a titled section with optional actions and an error line.
+/// A titled surface holding one group of controls with an optional action row
+/// and an error line.
 export function Section({
   title,
   description,
@@ -51,30 +53,34 @@ export function Section({
   children: React.ReactNode
 }) {
   return (
-    <Card>
-      <CardHeader className="flex flex-row items-start justify-between gap-2">
-        <div className="flex flex-col gap-1">
-          <CardTitle>{title}</CardTitle>
+    <section data-slot="settings-group" className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="flex min-w-0 flex-col gap-1">
+          <h2 className="text-sm font-medium">{title}</h2>
           {description ? (
-            <CardDescription>{description}</CardDescription>
+            <p className="max-w-2xl text-sm text-muted-foreground">
+              {description}
+            </p>
           ) : null}
         </div>
-        {actions ? <div className="flex gap-2">{actions}</div> : null}
-      </CardHeader>
-      <CardContent className="flex flex-col gap-3">
+        {actions ? (
+          <div className="flex shrink-0 items-center gap-2">{actions}</div>
+        ) : null}
+      </div>
+      <Surface className="flex flex-col gap-4 p-4">
         {error ? (
           <p role="alert" className="text-sm text-destructive">
             {errorMessage(error)}
           </p>
         ) : null}
         {children}
-      </CardContent>
-    </Card>
+      </Surface>
+    </section>
   )
 }
 
-/// A read-only table of rows.
-export function DataTable<T>({
+/// A read-only ReUI data grid for simple row lists inside a section surface.
+export function DataTable<T extends object>({
   columns,
   rows,
   rowKey,
@@ -85,29 +91,55 @@ export function DataTable<T>({
   rowKey: (row: T, index: number) => string
   empty?: string
 }) {
+  const [pagination, setPagination] = useState<PaginationState>({
+    pageIndex: 0,
+    pageSize: 20,
+  })
+  const [sorting, setSorting] = useState<SortingState>([])
+  const tableColumns = useMemo<ColumnDef<DataGridFeatures, T>[]>(
+    () =>
+      columns.map((column, index) => ({
+        id: `data-table-${index}-${column.header || "actions"}`,
+        header: column.header,
+        cell: ({ row }) => column.render(row.original),
+        enableSorting: false,
+      })),
+    [columns],
+  )
+  const table = useTable({
+    features: dataGridFeatures,
+    columns: tableColumns,
+    data: rows,
+    pageCount: Math.max(1, Math.ceil(rows.length / pagination.pageSize)),
+    getRowId: (row, index) => rowKey(row, index),
+    state: { pagination, sorting },
+    onPaginationChange: setPagination,
+    onSortingChange: setSorting,
+  })
+
   if (rows.length === 0) {
     return <p className="text-sm text-muted-foreground">{empty}</p>
   }
 
   return (
-    <Table>
-      <TableHeader>
-        <TableRow>
-          {columns.map((column) => (
-            <TableHead key={column.header}>{column.header}</TableHead>
-          ))}
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {rows.map((row, index) => (
-          <TableRow key={rowKey(row, index)}>
-            {columns.map((column) => (
-              <TableCell key={column.header}>{column.render(row)}</TableCell>
-            ))}
-          </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+    <DataGrid
+      table={table}
+      recordCount={rows.length}
+      tableClassNames={{ edgeCell: "px-3" }}
+      tableLayout={{
+        columnsResizable: true,
+        columnsVisibility: true,
+      }}
+    >
+      <DataGridContainer className="rounded-lg border">
+        <DataGridScrollArea>
+          <DataGridTable />
+        </DataGridScrollArea>
+      </DataGridContainer>
+      <div className="flex justify-end">
+        <DataGridPagination />
+      </div>
+    </DataGrid>
   )
 }
 

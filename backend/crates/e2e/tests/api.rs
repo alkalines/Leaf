@@ -106,7 +106,7 @@ impl Panel {
         let response = self
             .post_json(
                 "/api/v1/sessions",
-                json!({ "email": email, "password": password }),
+                json!({ "identifier": email, "password": password }),
             )
             .await;
 

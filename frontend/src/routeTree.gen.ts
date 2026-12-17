@@ -37,7 +37,6 @@ import { Route as AppAdminBackupsRouteImport } from './routes/_app/admin/backups
 import { Route as AppAdminClusteringRouteImport } from './routes/_app/admin/clustering'
 import { Route as AppAdminDnsRouteImport } from './routes/_app/admin/dns'
 import { Route as AppAdminFirewallRouteImport } from './routes/_app/admin/firewall'
-import { Route as AppAdminMediaRouteImport } from './routes/_app/admin/media'
 import { Route as AppAdminMonitoringRouteImport } from './routes/_app/admin/monitoring'
 import { Route as AppAdminNetworkRouteImport } from './routes/_app/admin/network'
 import { Route as AppAdminNetworkingRouteImport } from './routes/_app/admin/networking'
@@ -62,6 +61,10 @@ import { Route as AppSettingsAccountRouteImport } from './routes/_app/settings/a
 import { Route as AppSettingsAppearanceRouteImport } from './routes/_app/settings/appearance'
 import { Route as AppSettingsOrganizationsRouteImport } from './routes/_app/settings/organizations'
 import { Route as AppSettingsSecurityRouteImport } from './routes/_app/settings/security'
+import { Route as AppAdminMediaIndexRouteImport } from './routes/_app/admin/media/index'
+import { Route as AppAdminMediaGroupsRouteImport } from './routes/_app/admin/media/groups'
+import { Route as AppAdminMediaIsosRouteImport } from './routes/_app/admin/media/isos'
+import { Route as AppAdminMediaTemplatesRouteImport } from './routes/_app/admin/media/templates'
 import { Route as AppOrganizationSlugViewRouteImport } from './routes/_app/organization/$slug.$view'
 
 const AppRoute = AppRouteImport.update({
@@ -203,11 +206,6 @@ const AppAdminFirewallRoute = AppAdminFirewallRouteImport.update({
   path: '/firewall',
   getParentRoute: () => AppAdminRoute,
 } as any)
-const AppAdminMediaRoute = AppAdminMediaRouteImport.update({
-  id: '/media',
-  path: '/media',
-  getParentRoute: () => AppAdminRoute,
-} as any)
 const AppAdminMonitoringRoute = AppAdminMonitoringRouteImport.update({
   id: '/monitoring',
   path: '/monitoring',
@@ -329,6 +327,26 @@ const AppSettingsSecurityRoute = AppSettingsSecurityRouteImport.update({
   path: '/security',
   getParentRoute: () => AppSettingsRoute,
 } as any)
+const AppAdminMediaIndexRoute = AppAdminMediaIndexRouteImport.update({
+  id: '/media/',
+  path: '/media/',
+  getParentRoute: () => AppAdminRoute,
+} as any)
+const AppAdminMediaGroupsRoute = AppAdminMediaGroupsRouteImport.update({
+  id: '/media/groups',
+  path: '/media/groups',
+  getParentRoute: () => AppAdminRoute,
+} as any)
+const AppAdminMediaIsosRoute = AppAdminMediaIsosRouteImport.update({
+  id: '/media/isos',
+  path: '/media/isos',
+  getParentRoute: () => AppAdminRoute,
+} as any)
+const AppAdminMediaTemplatesRoute = AppAdminMediaTemplatesRouteImport.update({
+  id: '/media/templates',
+  path: '/media/templates',
+  getParentRoute: () => AppAdminRoute,
+} as any)
 const AppOrganizationSlugViewRoute = AppOrganizationSlugViewRouteImport.update({
   id: '/$slug/$view',
   path: '/$slug/$view',
@@ -362,7 +380,6 @@ export interface FileRoutesByFullPath {
   '/admin/clustering': typeof AppAdminClusteringRoute
   '/admin/dns': typeof AppAdminDnsRoute
   '/admin/firewall': typeof AppAdminFirewallRoute
-  '/admin/media': typeof AppAdminMediaRoute
   '/admin/monitoring': typeof AppAdminMonitoringRoute
   '/admin/network': typeof AppAdminNetworkRoute
   '/admin/networking': typeof AppAdminNetworkingRoute
@@ -388,7 +405,11 @@ export interface FileRoutesByFullPath {
   '/organization/': typeof AppOrganizationIndexRoute
   '/servers/': typeof AppServersIndexRoute
   '/settings/': typeof AppSettingsIndexRoute
+  '/admin/media/groups': typeof AppAdminMediaGroupsRoute
+  '/admin/media/isos': typeof AppAdminMediaIsosRoute
+  '/admin/media/templates': typeof AppAdminMediaTemplatesRoute
   '/organization/$slug/$view': typeof AppOrganizationSlugViewRoute
+  '/admin/media/': typeof AppAdminMediaIndexRoute
 }
 export interface FileRoutesByTo {
   '/login': typeof LoginRoute
@@ -413,7 +434,6 @@ export interface FileRoutesByTo {
   '/admin/clustering': typeof AppAdminClusteringRoute
   '/admin/dns': typeof AppAdminDnsRoute
   '/admin/firewall': typeof AppAdminFirewallRoute
-  '/admin/media': typeof AppAdminMediaRoute
   '/admin/monitoring': typeof AppAdminMonitoringRoute
   '/admin/network': typeof AppAdminNetworkRoute
   '/admin/networking': typeof AppAdminNetworkingRoute
@@ -439,7 +459,11 @@ export interface FileRoutesByTo {
   '/organization': typeof AppOrganizationIndexRoute
   '/servers': typeof AppServersIndexRoute
   '/settings': typeof AppSettingsIndexRoute
+  '/admin/media/groups': typeof AppAdminMediaGroupsRoute
+  '/admin/media/isos': typeof AppAdminMediaIsosRoute
+  '/admin/media/templates': typeof AppAdminMediaTemplatesRoute
   '/organization/$slug/$view': typeof AppOrganizationSlugViewRoute
+  '/admin/media': typeof AppAdminMediaIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -470,7 +494,6 @@ export interface FileRoutesById {
   '/_app/admin/clustering': typeof AppAdminClusteringRoute
   '/_app/admin/dns': typeof AppAdminDnsRoute
   '/_app/admin/firewall': typeof AppAdminFirewallRoute
-  '/_app/admin/media': typeof AppAdminMediaRoute
   '/_app/admin/monitoring': typeof AppAdminMonitoringRoute
   '/_app/admin/network': typeof AppAdminNetworkRoute
   '/_app/admin/networking': typeof AppAdminNetworkingRoute
@@ -496,7 +519,11 @@ export interface FileRoutesById {
   '/_app/organization/': typeof AppOrganizationIndexRoute
   '/_app/servers/': typeof AppServersIndexRoute
   '/_app/settings/': typeof AppSettingsIndexRoute
+  '/_app/admin/media/groups': typeof AppAdminMediaGroupsRoute
+  '/_app/admin/media/isos': typeof AppAdminMediaIsosRoute
+  '/_app/admin/media/templates': typeof AppAdminMediaTemplatesRoute
   '/_app/organization/$slug/$view': typeof AppOrganizationSlugViewRoute
+  '/_app/admin/media/': typeof AppAdminMediaIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -527,7 +554,6 @@ export interface FileRouteTypes {
     | '/admin/clustering'
     | '/admin/dns'
     | '/admin/firewall'
-    | '/admin/media'
     | '/admin/monitoring'
     | '/admin/network'
     | '/admin/networking'
@@ -553,7 +579,11 @@ export interface FileRouteTypes {
     | '/organization/'
     | '/servers/'
     | '/settings/'
+    | '/admin/media/groups'
+    | '/admin/media/isos'
+    | '/admin/media/templates'
     | '/organization/$slug/$view'
+    | '/admin/media/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/login'
@@ -578,7 +608,6 @@ export interface FileRouteTypes {
     | '/admin/clustering'
     | '/admin/dns'
     | '/admin/firewall'
-    | '/admin/media'
     | '/admin/monitoring'
     | '/admin/network'
     | '/admin/networking'
@@ -604,7 +633,11 @@ export interface FileRouteTypes {
     | '/organization'
     | '/servers'
     | '/settings'
+    | '/admin/media/groups'
+    | '/admin/media/isos'
+    | '/admin/media/templates'
     | '/organization/$slug/$view'
+    | '/admin/media'
   id:
     | '__root__'
     | '/_app'
@@ -634,7 +667,6 @@ export interface FileRouteTypes {
     | '/_app/admin/clustering'
     | '/_app/admin/dns'
     | '/_app/admin/firewall'
-    | '/_app/admin/media'
     | '/_app/admin/monitoring'
     | '/_app/admin/network'
     | '/_app/admin/networking'
@@ -660,7 +692,11 @@ export interface FileRouteTypes {
     | '/_app/organization/'
     | '/_app/servers/'
     | '/_app/settings/'
+    | '/_app/admin/media/groups'
+    | '/_app/admin/media/isos'
+    | '/_app/admin/media/templates'
     | '/_app/organization/$slug/$view'
+    | '/_app/admin/media/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -868,13 +904,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAdminFirewallRouteImport
       parentRoute: typeof AppAdminRoute
     }
-    '/_app/admin/media': {
-      id: '/_app/admin/media'
-      path: '/media'
-      fullPath: '/admin/media'
-      preLoaderRoute: typeof AppAdminMediaRouteImport
-      parentRoute: typeof AppAdminRoute
-    }
     '/_app/admin/monitoring': {
       id: '/_app/admin/monitoring'
       path: '/monitoring'
@@ -1043,6 +1072,34 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsSecurityRouteImport
       parentRoute: typeof AppSettingsRoute
     }
+    '/_app/admin/media/': {
+      id: '/_app/admin/media/'
+      path: '/media'
+      fullPath: '/admin/media/'
+      preLoaderRoute: typeof AppAdminMediaIndexRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
+    '/_app/admin/media/groups': {
+      id: '/_app/admin/media/groups'
+      path: '/media/groups'
+      fullPath: '/admin/media/groups'
+      preLoaderRoute: typeof AppAdminMediaGroupsRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
+    '/_app/admin/media/isos': {
+      id: '/_app/admin/media/isos'
+      path: '/media/isos'
+      fullPath: '/admin/media/isos'
+      preLoaderRoute: typeof AppAdminMediaIsosRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
+    '/_app/admin/media/templates': {
+      id: '/_app/admin/media/templates'
+      path: '/media/templates'
+      fullPath: '/admin/media/templates'
+      preLoaderRoute: typeof AppAdminMediaTemplatesRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
     '/_app/organization/$slug/$view': {
       id: '/_app/organization/$slug/$view'
       path: '/$slug/$view'
@@ -1059,7 +1116,6 @@ interface AppAdminRouteChildren {
   AppAdminClusteringRoute: typeof AppAdminClusteringRoute
   AppAdminDnsRoute: typeof AppAdminDnsRoute
   AppAdminFirewallRoute: typeof AppAdminFirewallRoute
-  AppAdminMediaRoute: typeof AppAdminMediaRoute
   AppAdminMonitoringRoute: typeof AppAdminMonitoringRoute
   AppAdminNetworkRoute: typeof AppAdminNetworkRoute
   AppAdminNetworkingRoute: typeof AppAdminNetworkingRoute
@@ -1074,6 +1130,10 @@ interface AppAdminRouteChildren {
   AppAdminUsersRoute: typeof AppAdminUsersRoute
   AppAdminVolumesRoute: typeof AppAdminVolumesRoute
   AppAdminIndexRoute: typeof AppAdminIndexRoute
+  AppAdminMediaGroupsRoute: typeof AppAdminMediaGroupsRoute
+  AppAdminMediaIsosRoute: typeof AppAdminMediaIsosRoute
+  AppAdminMediaTemplatesRoute: typeof AppAdminMediaTemplatesRoute
+  AppAdminMediaIndexRoute: typeof AppAdminMediaIndexRoute
 }
 
 const AppAdminRouteChildren: AppAdminRouteChildren = {
@@ -1082,7 +1142,6 @@ const AppAdminRouteChildren: AppAdminRouteChildren = {
   AppAdminClusteringRoute: AppAdminClusteringRoute,
   AppAdminDnsRoute: AppAdminDnsRoute,
   AppAdminFirewallRoute: AppAdminFirewallRoute,
-  AppAdminMediaRoute: AppAdminMediaRoute,
   AppAdminMonitoringRoute: AppAdminMonitoringRoute,
   AppAdminNetworkRoute: AppAdminNetworkRoute,
   AppAdminNetworkingRoute: AppAdminNetworkingRoute,
@@ -1097,6 +1156,10 @@ const AppAdminRouteChildren: AppAdminRouteChildren = {
   AppAdminUsersRoute: AppAdminUsersRoute,
   AppAdminVolumesRoute: AppAdminVolumesRoute,
   AppAdminIndexRoute: AppAdminIndexRoute,
+  AppAdminMediaGroupsRoute: AppAdminMediaGroupsRoute,
+  AppAdminMediaIsosRoute: AppAdminMediaIsosRoute,
+  AppAdminMediaTemplatesRoute: AppAdminMediaTemplatesRoute,
+  AppAdminMediaIndexRoute: AppAdminMediaIndexRoute,
 }
 
 const AppAdminRouteWithChildren = AppAdminRoute._addFileChildren(

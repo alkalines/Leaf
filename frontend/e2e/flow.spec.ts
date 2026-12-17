@@ -24,13 +24,18 @@ test("an administrator brings a node online and a user runs a server on it", asy
 
   await page.goto("/auth/sign-in")
   await page.getByLabel("Email or username").fill(admin.email)
-  await page.getByLabel("Password").fill(admin.password)
+  await page.getByLabel("Password", { exact: true }).fill(admin.password)
   await page.getByRole("button", { name: "Sign in" }).click()
-  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible()
+  await expect(
+    page.getByRole("heading", { name: "Dashboard", exact: true }),
+  ).toBeVisible()
 
   // A node, which the worker's heartbeat turns online. The name is the
   // certificate the mock agent serves, so it is the one the recipe issued.
-  await page.getByRole("link", { name: "Nodes" }).click()
+  await page.getByRole("button", { name: "Account menu" }).click()
+  await page.getByRole("menuitem", { name: "Admin dashboard" }).click()
+  await page.getByRole("button", { name: "Infrastructure" }).click()
+  await page.getByRole("link", { name: "Nodes", exact: true }).click()
   await page.locator("#node-name").fill("agent")
   await page.locator("#node-hostname").fill("127.0.0.1")
   await page.locator("#node-port").fill("7171")
@@ -42,17 +47,19 @@ test("an administrator brings a node online and a user runs a server on it", asy
     timeout: 60_000,
   })
 
-  await page.getByRole("button", { name: /owner@example\.com/ }).click()
+  await page.getByRole("button", { name: "Account menu" }).click()
   await page.getByRole("menuitem", { name: "Sign out" }).click()
 
   // The account that owns the server, registered through the screen.
   await page.goto("/auth/sign-up")
   await page.getByLabel("Email").fill(ownerEmail)
-  await page.getByLabel("Password").fill(password)
+  await page.getByLabel("Password", { exact: true }).fill(password)
   await page.getByRole("button", { name: "Create account" }).click()
-  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible()
+  await expect(
+    page.getByRole("heading", { name: "Dashboard", exact: true }),
+  ).toBeVisible()
 
-  await page.getByRole("link", { name: "Servers" }).click()
+  await page.getByRole("link", { name: "Servers", exact: true }).click()
   await page.getByRole("button", { name: "New server" }).click()
   await page.locator("#name").fill("browser-server")
   await page.getByRole("button", { name: "Create" }).click()

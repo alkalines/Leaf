@@ -7,6 +7,7 @@ import {
   listTasks,
   pruneAuditLogs,
 } from "@/client"
+import { AdminPageHeader } from "@/components/admin/common"
 import { requireAdminPermission } from "@/components/admin/guard"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -68,7 +69,10 @@ function OperationsScreen() {
 
   return (
     <div className="flex flex-col gap-4">
-      <h1 className="text-xl font-semibold">Operations</h1>
+      <AdminPageHeader
+        title="Operations"
+        description="Tasks, alerts, and audit logs."
+      />
 
       <Section title="Tasks" error={tasks.error ?? cancel.error}>
         <DataTable

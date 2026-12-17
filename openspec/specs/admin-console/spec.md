@@ -7,23 +7,46 @@ The administration area of the panel: a permission-aware shell and management sc
 ## Requirements
 
 ### Requirement: Admin shell and navigation
-The interface SHALL provide an administration area reachable only by users with administrative permissions. Its sections SHALL be listed in the main sidebar under an Administration category filtered by the caller's permissions and available capabilities; the administration area SHALL NOT render a second navigation sidebar. A non-admin SHALL be kept out.
+The interface SHALL provide an administration area reachable only by users with administrative permissions. Administration routes SHALL render a dedicated shell that replaces the normal sidebar and organization switcher. The brand link SHALL open the administration overview, the sidebar SHALL contain the link back to the normal dashboard, and the navigation SHALL NOT list an Overview entry. A non-admin SHALL be kept out.
 
 #### Scenario: Admin navigation
 - **WHEN** an administrator opens the administration area
-- **THEN** the main sidebar lists Overview and the permitted admin sections under Administration
+- **THEN** the dedicated administration shell lists the permitted categories and sections, with no Overview entry
 
-#### Scenario: No nested admin sidebar
+#### Scenario: Normal shell replaced
 - **WHEN** an administrator opens an admin screen
-- **THEN** only the main sidebar navigation is rendered for the administration area
+- **THEN** the normal sidebar and organization switcher are not rendered and Back to dashboard is in the sidebar
+
+#### Scenario: Brand opens the administration overview
+- **WHEN** an administrator clicks the brand name or logo in the administration sidebar
+- **THEN** the administration overview opens
+
+#### Scenario: Administration overview metrics
+- **WHEN** an administrator opens the administration overview
+- **THEN** operational metrics for servers, errors, nodes, alerts, and notifications appear instead of category links
 
 #### Scenario: Non-admin kept out
 - **WHEN** a non-admin navigates to an admin route
 - **THEN** the interface keeps them out and the API refuses admin calls
 
+### Requirement: Admin navigation categories
+The administration navigation SHALL show permission-filtered categories as collapsible buttons with nested section links. General Settings, Platform, Clustering, and Panel SHALL share the System category. Media SHALL be its own category containing OS Templates, ISOs, and Media Groups. A category with no permitted sections SHALL be hidden.
+
+#### Scenario: Admin categories are collapsible buttons
+- **WHEN** an administrator opens the administration navigation
+- **THEN** categories are buttons that expand and collapse their nested section links, and the active section's category is open
+
+#### Scenario: Related sections share a category
+- **WHEN** an administrator opens the System category
+- **THEN** General Settings, Platform, Clustering, and Panel are listed together
+
+#### Scenario: Media has its own category
+- **WHEN** an administrator opens the Media category
+- **THEN** OS Templates, ISOs, and Media Groups are listed as separate sections
+
 #### Scenario: Section gated by permission
 - **WHEN** an administrator lacks permission for a section
-- **THEN** that section is not offered in navigation
+- **THEN** that section is not offered in navigation, and a category with no permitted sections is hidden
 
 ### Requirement: Node management screen
 The admin nodes screen SHALL list nodes with status and last-seen time and allow registration, edits, maintenance toggle, and removal, surfacing the API refusal when a node with servers is removed.
@@ -104,11 +127,15 @@ The admin monitoring screen SHALL show node and fleet health, resource utilizati
 - **THEN** current node utilization is shown
 
 ### Requirement: General settings screen
-The admin general settings screen SHALL expose branding, colors, theme default, mode enablement, naming, favicon, attribution, and authentication provider configuration, backed by persisted settings.
+The admin general settings screen SHALL expose branding, colors, theme default, mode enablement, naming, favicon, attribution, authentication provider configuration, LDAP, login throttling, and support access as stacked settings groups, backed by persisted settings. It SHALL NOT use page-level tabs.
 
 #### Scenario: Save general settings
 - **WHEN** an administrator saves general settings
 - **THEN** the settings persist and apply across the panel
+
+#### Scenario: Settings groups stay visible
+- **WHEN** an administrator opens General Settings
+- **THEN** branding, appearance, authentication providers, LDAP, login throttling, and support access are reachable without switching tabs
 
 ### Requirement: No control without a backend
 The interface SHALL NOT render a control, action, or navigation entry whose backing API endpoint is unavailable; features whose backend arrives in another change SHALL remain hidden until integrated.

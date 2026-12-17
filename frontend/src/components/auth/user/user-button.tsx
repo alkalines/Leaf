@@ -1,10 +1,17 @@
-import { useNavigate } from "@tanstack/react-router"
+import { Link, useNavigate } from "@tanstack/react-router"
 import { cn } from "cn"
-import { ChevronsUpDown, LogOut, Settings } from "lucide-react"
+import {
+  Briefcase,
+  Globe,
+  KeyRound,
+  LayoutDashboard,
+  LogOut,
+  Palette,
+  Shield,
+  User2,
+} from "lucide-react"
 import { useState } from "react"
-import { toast } from "sonner"
-import { CreateOrganizationDialog } from "@/components/auth/organization/create-organization-dialog"
-import { OrganizationMenuItems } from "@/components/auth/organization/organization-menu"
+import { canAccessAdmin } from "@/components/admin/permissions"
 import { ThemeToggleItem } from "@/components/auth/theme/theme-toggle-item"
 import { buttonVariants } from "@/components/ui/button"
 import {
@@ -15,8 +22,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { errorMessage, useLogout, useSession } from "@/features/sessions/hooks"
-import { useSetActiveOrganization } from "@/features/settings/hooks"
+import { useLogout, useSession } from "@/features/sessions/hooks"
 import { UserAvatar } from "./user-avatar"
 import { UserView } from "./user-view"
 
@@ -25,28 +31,24 @@ export type UserButtonProps = {
   align?: "center" | "end" | "start"
   side?: "top" | "right" | "bottom" | "left"
   sideOffset?: number
-  size?: "icon" | "default"
-  variant?: "ghost" | "outline"
-  hideSettings?: boolean
+  inAdmin?: boolean
 }
 
-/// Account dropdown with organization switching, settings, theme switching,
-/// and sign out.
+/// The topbar account menu: the trigger is only the account icon, while the
+/// menu holds identity, account and settings links, theme and language, the
+/// administration entry for administrators, and sign out.
 export function UserButton({
   className,
-  align,
-  side,
-  sideOffset,
-  size = "default",
-  variant = "ghost",
-  hideSettings,
+  align = "end",
+  side = "bottom",
+  sideOffset = 6,
+  inAdmin = false,
 }: UserButtonProps) {
   const navigate = useNavigate()
   const logout = useLogout()
   const session = useSession()
-  const setActive = useSetActiveOrganization()
+  const account = session.data
   const [menuOpen, setMenuOpen] = useState(false)
-  const [createOpen, setCreateOpen] = useState(false)
 
   async function signOut() {
     try {
@@ -57,97 +59,96 @@ export function UserButton({
   }
 
   return (
-    <>
-      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-        <DropdownMenuTrigger
-          aria-label={size === "icon" ? "Account" : undefined}
-          className={
-            size === "icon"
-              ? cn(
-                  buttonVariants({ variant, size: "icon" }),
-                  "rounded-full",
-                  className,
-                )
-              : cn(
-                  buttonVariants({ variant, size: "lg" }),
-                  "h-auto py-2.5 font-normal",
-                  className,
-                )
-          }
-        >
-          {size === "icon" ? (
-            <UserAvatar className="size-8" />
-          ) : (
-            <>
-              <UserView />
-              <ChevronsUpDown className="ml-auto size-4" />
-            </>
-          )}
-        </DropdownMenuTrigger>
+    <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+      <DropdownMenuTrigger
+        aria-label="Account menu"
+        className={cn(
+          buttonVariants({ variant: "ghost", size: "icon" }),
+          "rounded-full",
+          className,
+        )}
+      >
+        <UserAvatar className="size-8" />
+      </DropdownMenuTrigger>
 
-        <DropdownMenuContent
-          className="max-w-[48svw] min-w-40 md:min-w-56"
-          side={side}
-          sideOffset={sideOffset}
-          align={align}
-        >
-          <DropdownMenuLabel className="text-sm font-normal">
-            <UserView />
-          </DropdownMenuLabel>
-          <DropdownMenuSeparator />
+      <DropdownMenuContent
+        className="min-w-64"
+        side={side}
+        sideOffset={sideOffset}
+        align={align}
+      >
+        <DropdownMenuLabel className="text-sm font-normal">
+          <UserView />
+        </DropdownMenuLabel>
+        <DropdownMenuSeparator />
 
-          <OrganizationMenuItems
-            hideSettings={hideSettings}
-            onNavigate={() => setMenuOpen(false)}
-            onOpenCreate={() => setCreateOpen(true)}
-          />
-
-          <DropdownMenuSeparator />
-
-          {!hideSettings && (
-            <DropdownMenuItem asChild>
-              <button
-                type="button"
-                className="flex w-full items-center gap-2"
-                onClick={() => void navigate({ to: "/settings/account" })}
+        <DropdownMenuItem asChild>
+          <Link to="/settings/account" onClick={() => setMenuOpen(false)}>
+            <User2 className="text-muted-foreground" />
+            Account
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link to="/settings/security" onClick={() => setMenuOpen(false)}>
+            <Shield className="text-muted-foreground" />
+            Security
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link to="/settings/appearance" onClick={() => setMenuOpen(false)}>
+            <Palette className="text-muted-foreground" />
+            Appearance
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link to="/settings/organizations" onClick={() => setMenuOpen(false)}>
+            <Briefcase className="text-muted-foreground" />
+            Organizations
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <ThemeToggleItem />
+        {!inAdmin && account && canAccessAdmin(account) ? (
+          <DropdownMenuItem asChild className="font-medium">
+            <Link to="/admin" onClick={() => setMenuOpen(false)}>
+              <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+                <LayoutDashboard className="size-3.5" />
+              </span>
+              <span>Admin dashboard</span>
+              <span
+                aria-hidden="true"
+                className="ml-auto text-xs text-muted-foreground"
               >
-                <Settings className="text-muted-foreground" />
-                Settings
-              </button>
-            </DropdownMenuItem>
-          )}
-
-          <ThemeToggleItem />
-
-          <DropdownMenuSeparator />
-
-          <DropdownMenuItem
-            disabled={logout.isPending || session.isPending}
-            onClick={() => void signOut()}
-          >
-            <LogOut className="text-muted-foreground" />
-            Sign out
+                →
+              </span>
+            </Link>
           </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+        ) : null}
+        <DropdownMenuItem asChild>
+          <Link to="/settings/security" onClick={() => setMenuOpen(false)}>
+            <KeyRound className="text-muted-foreground" />
+            API keys
+          </Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
+          <Link to="/settings/account" onClick={() => setMenuOpen(false)}>
+            <Globe className="text-muted-foreground" />
+            <span>Language</span>
+            <span className="ml-auto text-xs text-muted-foreground">
+              {account?.language ?? "en-US"}
+            </span>
+          </Link>
+        </DropdownMenuItem>
 
-      <CreateOrganizationDialog
-        open={createOpen}
-        onOpenChange={setCreateOpen}
-        onCreated={(organization) => {
-          void (async () => {
-            try {
-              await setActive.mutateAsync(organization.id)
-              await navigate({
-                to: "/organization/$slug/$view",
-                params: { slug: organization.slug, view: "settings" },
-              })
-            } catch (error) {
-              toast.error(errorMessage(error))
-            }
-          })()
-        }}
-      />
-    </>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          disabled={logout.isPending || session.isPending}
+          onClick={() => void signOut()}
+        >
+          <LogOut className="text-muted-foreground" />
+          Sign out
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 }

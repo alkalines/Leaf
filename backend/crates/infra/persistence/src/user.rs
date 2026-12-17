@@ -152,6 +152,16 @@ fn appearance_mode(text: &str) -> AppearanceMode {
     }
 }
 
+/// The column is NOT NULL with an empty-object default, so the default and an
+/// explicit empty object both mean "no customization values set".
+fn customization_from_column(value: serde_json::Value) -> Option<serde_json::Value> {
+    if value.is_null() || value.as_object().is_some_and(serde_json::Map::is_empty) {
+        None
+    } else {
+        Some(value)
+    }
+}
+
 /// Map a row onto the domain entity, validating the values it stores.
 fn to_domain(row: user::Model) -> Result<User, DomainError> {
     let id = UserId::from_uuid(row.id);
@@ -164,11 +174,7 @@ fn to_domain(row: user::Model) -> Result<User, DomainError> {
         .transpose()?;
 
     let appearance = row.appearance.as_deref().map(appearance_mode);
-    let customization = if row.customization.is_null() {
-        None
-    } else {
-        Some(row.customization)
-    };
+    let customization = customization_from_column(row.customization);
     let profile = ProfilePreferences::with_extras(
         row.display_name,
         row.language,

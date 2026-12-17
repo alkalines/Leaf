@@ -77,6 +77,10 @@ const page = <T,>(items: T[]) => ({
 
 beforeEach(() => {
   panel = installPanel()
+  panel.on("GET /api/v1/organizations", () => json(page([])))
+  panel.on("GET /api/v1/organizations/active", () =>
+    json({ organization_id: null }),
+  )
 })
 
 describe("the server list", () => {

@@ -12,9 +12,9 @@ import {
   updateBranding,
   updateSsoProvider,
 } from "@/client"
+import { SettingsGroup, SettingsRow } from "@/components/interface/primitives"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
 import {
   ColorPicker,
   ColorPickerArea,
@@ -50,15 +50,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { DataTable } from "@/features/admin/kit"
 import { useSession } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
 import { AdminPageHeader, ErrorAlert } from "./common"
@@ -144,43 +136,40 @@ function BrandingColorField({
   onChange: (value: string) => void
 }) {
   return (
-    <div className="flex flex-col gap-1.5">
-      <Label htmlFor={id}>{label}</Label>
-      <ColorPicker
-        className="w-full"
-        value={value}
-        format="hsla"
-        positioning={{ placement: "bottom-start", gutter: 6 }}
-        disabled={disabled}
-        onValueChange={(details) =>
-          onChange(details.value.toString("hex").toLowerCase())
-        }
-      >
-        <ColorPickerControl>
-          <InputGroup>
-            <InputGroupAddon>
-              <ColorPickerTrigger
-                aria-label={`Choose ${label.toLowerCase()}`}
-                className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <ColorPickerSwatchPreview />
-              </ColorPickerTrigger>
-            </InputGroupAddon>
-            <ColorPickerInput asChild id={id}>
-              <InputGroupInput aria-label={label} disabled={disabled} />
-            </ColorPickerInput>
-          </InputGroup>
-        </ColorPickerControl>
-        <ColorPickerContent>
-          <ColorPickerArea>
-            <ColorPickerAreaThumb />
-          </ColorPickerArea>
-          <ColorPickerView format="hsla">
-            <ColorPickerSlider channel="hue" />
-          </ColorPickerView>
-        </ColorPickerContent>
-      </ColorPicker>
-    </div>
+    <ColorPicker
+      className="w-full sm:w-64"
+      value={value}
+      format="hsla"
+      positioning={{ placement: "bottom-start", gutter: 6 }}
+      disabled={disabled}
+      onValueChange={(details) =>
+        onChange(details.value.toString("hex").toLowerCase())
+      }
+    >
+      <ColorPickerControl>
+        <InputGroup>
+          <InputGroupAddon>
+            <ColorPickerTrigger
+              aria-label={`Choose ${label.toLowerCase()}`}
+              className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <ColorPickerSwatchPreview />
+            </ColorPickerTrigger>
+          </InputGroupAddon>
+          <ColorPickerInput asChild id={id}>
+            <InputGroupInput aria-label={label} disabled={disabled} />
+          </ColorPickerInput>
+        </InputGroup>
+      </ColorPickerControl>
+      <ColorPickerContent>
+        <ColorPickerArea>
+          <ColorPickerAreaThumb />
+        </ColorPickerArea>
+        <ColorPickerView format="hsla">
+          <ColorPickerSlider channel="hue" />
+        </ColorPickerView>
+      </ColorPickerContent>
+    </ColorPicker>
   )
 }
 
@@ -337,497 +326,500 @@ export function AdminSettingsScreen() {
     removeProvider.error
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-8">
       <AdminPageHeader
         title="General Settings"
         description="Branding, themes, naming, attribution, and authentication providers."
       />
 
-      <Tabs defaultValue="general" className="gap-4">
-        <TabsList className="h-auto flex-wrap justify-start">
-          <TabsTrigger value="general">General</TabsTrigger>
-          <TabsTrigger value="ldap">LDAP</TabsTrigger>
-          <TabsTrigger value="throttle">Login throttling</TabsTrigger>
-          <TabsTrigger value="support">Support access</TabsTrigger>
-        </TabsList>
-        <TabsContent value="general" className="flex flex-col gap-4">
-          <ErrorAlert error={failure} />
+      <ErrorAlert error={failure} />
 
-          {draft ? (
+      {draft ? (
+        <form
+          className="flex flex-col gap-8"
+          onSubmit={(event) => {
+            event.preventDefault()
+            saveBranding.mutate(draft)
+          }}
+        >
+          <SettingsGroup
+            title="Branding"
+            description="Name, identity, colors, and appearance defaults shown across the panel."
+          >
+            <SettingsRow
+              title="Site name"
+              description="Shown in the browser title and wordmark."
+              htmlFor="branding-site-name"
+            >
+              <Input
+                id="branding-site-name"
+                className="w-full sm:w-64"
+                value={draft.siteName}
+                disabled={!canUpdate}
+                onChange={(event) =>
+                  setDraft({ ...draft, siteName: event.target.value })
+                }
+              />
+            </SettingsRow>
+            <SettingsRow
+              title="Avatar provider"
+              description="Choose where user avatars come from."
+              htmlFor="branding-avatar-provider"
+            >
+              <Select
+                value={draft.avatarProvider}
+                disabled={!canUpdate}
+                onValueChange={(value) =>
+                  setDraft({ ...draft, avatarProvider: value })
+                }
+              >
+                <SelectTrigger
+                  id="branding-avatar-provider"
+                  className="w-full sm:w-44"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {AVATAR_PROVIDERS.map((provider) => (
+                    <SelectItem key={provider} value={provider}>
+                      {provider}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </SettingsRow>
+            <SettingsRow
+              title="Primary color"
+              description="Used for primary actions and brand surfaces."
+            >
+              <BrandingColorField
+                id="branding-primary"
+                label="Primary color"
+                value={draft.primaryColor}
+                disabled={!canUpdate}
+                onChange={(value) =>
+                  setDraft({ ...draft, primaryColor: value })
+                }
+              />
+            </SettingsRow>
+            <SettingsRow
+              title="Accent color"
+              description="Used for highlights and interactive details."
+            >
+              <BrandingColorField
+                id="branding-accent"
+                label="Accent color"
+                value={draft.accentColor}
+                disabled={!canUpdate}
+                onChange={(value) => setDraft({ ...draft, accentColor: value })}
+              />
+            </SettingsRow>
+            <SettingsRow
+              title="Logo"
+              description="Data URI for the wordmark logo. Leave empty to show the site name."
+              htmlFor="branding-logo"
+            >
+              <Input
+                id="branding-logo"
+                className="w-full sm:w-64"
+                value={draft.logo}
+                disabled={!canUpdate}
+                onChange={(event) =>
+                  setDraft({ ...draft, logo: event.target.value })
+                }
+              />
+            </SettingsRow>
+            <SettingsRow
+              title="Favicon"
+              description="Data URI for the browser tab icon."
+              htmlFor="branding-favicon"
+            >
+              <Input
+                id="branding-favicon"
+                className="w-full sm:w-64"
+                value={draft.favicon}
+                disabled={!canUpdate}
+                onChange={(event) =>
+                  setDraft({ ...draft, favicon: event.target.value })
+                }
+              />
+            </SettingsRow>
+          </SettingsGroup>
+
+          <SettingsGroup
+            title="Appearance"
+            description="Control which modes are offered and which one loads first."
+          >
+            <SettingsRow
+              title="Default theme"
+              description="Applied when a user has no saved preference."
+              htmlFor="branding-default-theme"
+            >
+              <Select
+                value={draft.defaultTheme}
+                disabled={!canUpdate}
+                onValueChange={(value) =>
+                  setDraft({ ...draft, defaultTheme: value })
+                }
+              >
+                <SelectTrigger
+                  id="branding-default-theme"
+                  className="w-full sm:w-40"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {THEMES.map((theme) => (
+                    <SelectItem key={theme} value={theme}>
+                      {theme}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </SettingsRow>
+            <SettingsRow
+              title="Forced theme"
+              description="Overrides every user choice while set."
+              htmlFor="branding-forced-theme"
+            >
+              <Select
+                value={draft.forcedTheme}
+                disabled={!canUpdate}
+                onValueChange={(value) =>
+                  setDraft({ ...draft, forcedTheme: value })
+                }
+              >
+                <SelectTrigger
+                  id="branding-forced-theme"
+                  className="w-full sm:w-40"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">Not forced</SelectItem>
+                  {THEMES.map((theme) => (
+                    <SelectItem key={theme} value={theme}>
+                      {theme}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </SettingsRow>
+            <SettingsRow
+              title="Light mode"
+              description="Offer the light palette to users."
+            >
+              <Switch
+                id="branding-light-enabled"
+                aria-label="Light mode enabled"
+                checked={draft.lightEnabled}
+                disabled={!canUpdate}
+                onCheckedChange={(checked) =>
+                  setDraft({ ...draft, lightEnabled: checked })
+                }
+              />
+            </SettingsRow>
+            <SettingsRow
+              title="Dark mode"
+              description="Offer the dark palette to users."
+            >
+              <Switch
+                id="branding-dark-enabled"
+                aria-label="Dark mode enabled"
+                checked={draft.darkEnabled}
+                disabled={!canUpdate}
+                onCheckedChange={(checked) =>
+                  setDraft({ ...draft, darkEnabled: checked })
+                }
+              />
+            </SettingsRow>
+            <SettingsRow
+              title="Attribution footer"
+              description="Show “Powered by Alkalines Leaf” at the bottom of the panel."
+            >
+              <Switch
+                id="branding-attribution-visible"
+                aria-label="Show attribution footer"
+                checked={draft.attributionVisible}
+                disabled={!canUpdate}
+                onCheckedChange={(checked) =>
+                  setDraft({ ...draft, attributionVisible: checked })
+                }
+              />
+            </SettingsRow>
+          </SettingsGroup>
+
+          {canUpdate ? (
+            <div>
+              <Button type="submit" disabled={saveBranding.isPending}>
+                {saveBranding.isPending ? "Saving" : "Save general settings"}
+              </Button>
+            </div>
+          ) : null}
+        </form>
+      ) : null}
+
+      {canSsoList ? (
+        <SettingsGroup
+          title="Authentication providers"
+          description="Configure OIDC, social, and organization-scoped sign-in providers."
+          actions={
+            canSsoCreate ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setProviderEditor({ provider: null })
+                  setProviderForm(providerDraft(null))
+                }}
+              >
+                Add provider
+              </Button>
+            ) : null
+          }
+        >
+          <div className="p-4">
+            <DataTable
+              rows={providers.data ?? []}
+              rowKey={(provider) => provider.id}
+              empty="No authentication providers configured."
+              columns={[
+                {
+                  header: "Provider",
+                  render: (provider) => (
+                    <span className="font-medium">{provider.provider_id}</span>
+                  ),
+                },
+                { header: "Kind", render: (provider) => provider.kind },
+                {
+                  header: "Status",
+                  render: (provider) => (
+                    <Badge variant={provider.enabled ? "default" : "outline"}>
+                      {provider.enabled ? "enabled" : "disabled"}
+                    </Badge>
+                  ),
+                },
+                {
+                  header: "",
+                  render: (provider: ProviderView) => (
+                    <div className="flex flex-nowrap gap-2">
+                      {canSsoUpdate ? (
+                        <>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={toggleProvider.isPending}
+                            onClick={() => {
+                              toggleProvider.mutate({
+                                id: provider.id,
+                                enabled: !provider.enabled,
+                              })
+                            }}
+                          >
+                            {provider.enabled ? "Disable" : "Enable"}
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              setProviderEditor({ provider })
+                              setProviderForm(providerDraft(provider))
+                            }}
+                          >
+                            Edit
+                          </Button>
+                        </>
+                      ) : null}
+                      {canSsoDelete ? (
+                        <Button
+                          variant="destructive"
+                          size="sm"
+                          disabled={removeProvider.isPending}
+                          onClick={() => {
+                            removeProvider.mutate(provider.id)
+                          }}
+                        >
+                          Remove
+                        </Button>
+                      ) : null}
+                    </div>
+                  ),
+                },
+              ]}
+            />
+          </div>
+        </SettingsGroup>
+      ) : null}
+
+      {providerEditor ? (
+        <Dialog open onOpenChange={(open) => !open && setProviderEditor(null)}>
+          <DialogContent className="max-w-lg">
+            <DialogHeader>
+              <DialogTitle>
+                {providerEditor.provider
+                  ? "Edit authentication provider"
+                  : "Add authentication provider"}
+              </DialogTitle>
+              <DialogDescription>
+                Configure an OIDC, social, or organization-scoped provider.
+              </DialogDescription>
+            </DialogHeader>
             <form
-              className="flex flex-col gap-3 rounded-xl border p-3"
+              className="flex flex-col gap-3"
               onSubmit={(event) => {
                 event.preventDefault()
-                saveBranding.mutate(draft)
+                saveProvider.mutate({
+                  id: providerEditor.provider?.id ?? null,
+                  draft: providerForm,
+                })
               }}
             >
-              <h2 className="text-sm font-semibold">Branding</h2>
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="branding-site-name">Site name</Label>
-                  <Input
-                    id="branding-site-name"
-                    value={draft.siteName}
-                    disabled={!canUpdate}
-                    onChange={(event) =>
-                      setDraft({ ...draft, siteName: event.target.value })
-                    }
-                  />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="branding-avatar-provider">
-                    Avatar provider
-                  </Label>
-                  <Select
-                    value={draft.avatarProvider}
-                    disabled={!canUpdate}
-                    onValueChange={(value) =>
-                      setDraft({ ...draft, avatarProvider: value })
-                    }
-                  >
-                    <SelectTrigger
-                      id="branding-avatar-provider"
-                      className="w-full"
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {AVATAR_PROVIDERS.map((provider) => (
-                        <SelectItem key={provider} value={provider}>
-                          {provider}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <BrandingColorField
-                  id="branding-primary"
-                  label="Primary color"
-                  value={draft.primaryColor}
-                  disabled={!canUpdate}
-                  onChange={(value) =>
-                    setDraft({ ...draft, primaryColor: value })
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="provider-kind">Kind</Label>
+                <Select
+                  value={providerForm.kind}
+                  onValueChange={(value) =>
+                    setProviderForm({ ...providerForm, kind: value })
                   }
-                />
-                <BrandingColorField
-                  id="branding-accent"
-                  label="Accent color"
-                  value={draft.accentColor}
-                  disabled={!canUpdate}
-                  onChange={(value) =>
-                    setDraft({ ...draft, accentColor: value })
-                  }
-                />
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="branding-logo">Logo data URI</Label>
-                  <Input
-                    id="branding-logo"
-                    value={draft.logo}
-                    disabled={!canUpdate}
-                    onChange={(event) =>
-                      setDraft({ ...draft, logo: event.target.value })
-                    }
-                  />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="branding-favicon">Favicon data URI</Label>
-                  <Input
-                    id="branding-favicon"
-                    value={draft.favicon}
-                    disabled={!canUpdate}
-                    onChange={(event) =>
-                      setDraft({ ...draft, favicon: event.target.value })
-                    }
-                  />
-                </div>
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-3">
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="branding-default-theme">Default theme</Label>
-                  <Select
-                    value={draft.defaultTheme}
-                    disabled={!canUpdate}
-                    onValueChange={(value) =>
-                      setDraft({ ...draft, defaultTheme: value })
-                    }
-                  >
-                    <SelectTrigger
-                      id="branding-default-theme"
-                      className="w-full"
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {THEMES.map((theme) => (
-                        <SelectItem key={theme} value={theme}>
-                          {theme}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="branding-forced-theme">Forced theme</Label>
-                  <Select
-                    value={draft.forcedTheme}
-                    disabled={!canUpdate}
-                    onValueChange={(value) =>
-                      setDraft({ ...draft, forcedTheme: value })
-                    }
-                  >
-                    <SelectTrigger
-                      id="branding-forced-theme"
-                      className="w-full"
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="none">Not forced</SelectItem>
-                      {THEMES.map((theme) => (
-                        <SelectItem key={theme} value={theme}>
-                          {theme}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="flex flex-col gap-2">
-                  <label
-                    htmlFor="branding-light-enabled"
-                    className="flex items-center gap-2 text-sm"
-                  >
-                    <Checkbox
-                      id="branding-light-enabled"
-                      checked={draft.lightEnabled}
-                      disabled={!canUpdate}
-                      onCheckedChange={(checked) =>
-                        setDraft({ ...draft, lightEnabled: checked === true })
-                      }
-                    />
-                    Light mode enabled
-                  </label>
-                  <label
-                    htmlFor="branding-dark-enabled"
-                    className="flex items-center gap-2 text-sm"
-                  >
-                    <Checkbox
-                      id="branding-dark-enabled"
-                      checked={draft.darkEnabled}
-                      disabled={!canUpdate}
-                      onCheckedChange={(checked) =>
-                        setDraft({ ...draft, darkEnabled: checked === true })
-                      }
-                    />
-                    Dark mode enabled
-                  </label>
-                  <label
-                    htmlFor="branding-attribution-visible"
-                    className="flex items-center gap-2 text-sm"
-                  >
-                    <Checkbox
-                      id="branding-attribution-visible"
-                      checked={draft.attributionVisible}
-                      disabled={!canUpdate}
-                      onCheckedChange={(checked) =>
-                        setDraft({
-                          ...draft,
-                          attributionVisible: checked === true,
-                        })
-                      }
-                    />
-                    Show attribution footer
-                  </label>
-                </div>
-              </div>
-
-              {canUpdate ? (
-                <div>
-                  <Button type="submit" disabled={saveBranding.isPending}>
-                    {saveBranding.isPending
-                      ? "Saving"
-                      : "Save general settings"}
-                  </Button>
-                </div>
-              ) : null}
-            </form>
-          ) : null}
-
-          {canSsoList ? (
-            <section className="flex flex-col gap-2 rounded-xl border p-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-semibold">
-                  Authentication providers
-                </h2>
-                {canSsoCreate ? (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setProviderEditor({ provider: null })
-                      setProviderForm(providerDraft(null))
-                    }}
-                  >
-                    Add provider
-                  </Button>
-                ) : null}
-              </div>
-
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Provider</TableHead>
-                    <TableHead>Kind</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead />
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {(providers.data ?? []).map((provider: ProviderView) => (
-                    <TableRow key={provider.id}>
-                      <TableCell className="font-medium">
-                        {provider.provider_id}
-                      </TableCell>
-                      <TableCell>{provider.kind}</TableCell>
-                      <TableCell>
-                        <Badge
-                          variant={provider.enabled ? "default" : "outline"}
-                        >
-                          {provider.enabled ? "enabled" : "disabled"}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-nowrap gap-2">
-                          {canSsoUpdate ? (
-                            <>
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                disabled={toggleProvider.isPending}
-                                onClick={() => {
-                                  toggleProvider.mutate({
-                                    id: provider.id,
-                                    enabled: !provider.enabled,
-                                  })
-                                }}
-                              >
-                                {provider.enabled ? "Disable" : "Enable"}
-                              </Button>
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => {
-                                  setProviderEditor({ provider })
-                                  setProviderForm(providerDraft(provider))
-                                }}
-                              >
-                                Edit
-                              </Button>
-                            </>
-                          ) : null}
-                          {canSsoDelete ? (
-                            <Button
-                              variant="destructive"
-                              size="sm"
-                              disabled={removeProvider.isPending}
-                              onClick={() => {
-                                removeProvider.mutate(provider.id)
-                              }}
-                            >
-                              Remove
-                            </Button>
-                          ) : null}
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </section>
-          ) : null}
-
-          {providerEditor ? (
-            <Dialog
-              open
-              onOpenChange={(open) => !open && setProviderEditor(null)}
-            >
-              <DialogContent className="max-w-lg">
-                <DialogHeader>
-                  <DialogTitle>
-                    {providerEditor.provider
-                      ? "Edit authentication provider"
-                      : "Add authentication provider"}
-                  </DialogTitle>
-                  <DialogDescription>
-                    Configure an OIDC, social, or organization-scoped provider.
-                  </DialogDescription>
-                </DialogHeader>
-                <form
-                  className="flex flex-col gap-3"
-                  onSubmit={(event) => {
-                    event.preventDefault()
-                    saveProvider.mutate({
-                      id: providerEditor.provider?.id ?? null,
-                      draft: providerForm,
-                    })
-                  }}
                 >
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="provider-kind">Kind</Label>
-                    <Select
-                      value={providerForm.kind}
-                      onValueChange={(value) =>
-                        setProviderForm({ ...providerForm, kind: value })
-                      }
-                    >
-                      <SelectTrigger id="provider-kind" className="w-full">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {PROVIDER_KINDS.map((kind) => (
-                          <SelectItem key={kind} value={kind}>
-                            {kind}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="provider-id">Provider id</Label>
-                    <Input
-                      id="provider-id"
-                      required
-                      value={providerForm.providerId}
-                      onChange={(event) =>
-                        setProviderForm({
-                          ...providerForm,
-                          providerId: event.target.value,
-                        })
-                      }
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="provider-issuer">Issuer URL</Label>
-                    <Input
-                      id="provider-issuer"
-                      value={providerForm.issuer}
-                      onChange={(event) =>
-                        setProviderForm({
-                          ...providerForm,
-                          issuer: event.target.value,
-                        })
-                      }
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="provider-client-id">Client id</Label>
-                    <Input
-                      id="provider-client-id"
-                      required
-                      value={providerForm.clientId}
-                      onChange={(event) =>
-                        setProviderForm({
-                          ...providerForm,
-                          clientId: event.target.value,
-                        })
-                      }
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="provider-client-secret">
-                      Client secret
-                    </Label>
-                    <Input
-                      id="provider-client-secret"
-                      type="password"
-                      required
-                      value={providerForm.clientSecret}
-                      onChange={(event) =>
-                        setProviderForm({
-                          ...providerForm,
-                          clientSecret: event.target.value,
-                        })
-                      }
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="provider-callback-url">Callback URL</Label>
-                    <Input
-                      id="provider-callback-url"
-                      required
-                      value={providerForm.callbackUrl}
-                      onChange={(event) =>
-                        setProviderForm({
-                          ...providerForm,
-                          callbackUrl: event.target.value,
-                        })
-                      }
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="provider-scopes">
-                      Scopes (comma-separated)
-                    </Label>
-                    <Input
-                      id="provider-scopes"
-                      value={providerForm.scopes}
-                      onChange={(event) =>
-                        setProviderForm({
-                          ...providerForm,
-                          scopes: event.target.value,
-                        })
-                      }
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="provider-organization">
-                      Organization id (for organization-scoped providers)
-                    </Label>
-                    <Input
-                      id="provider-organization"
-                      value={providerForm.organizationId}
-                      onChange={(event) =>
-                        setProviderForm({
-                          ...providerForm,
-                          organizationId: event.target.value,
-                        })
-                      }
-                    />
-                  </div>
-                  <label
-                    htmlFor="provider-enabled"
-                    className="flex items-center gap-2 text-sm"
-                  >
-                    <Switch
-                      id="provider-enabled"
-                      checked={providerForm.enabled}
-                      onCheckedChange={(checked) =>
-                        setProviderForm({ ...providerForm, enabled: checked })
-                      }
-                    />
-                    Enable provider
-                  </label>
-                  <DialogFooter>
-                    <Button type="submit" disabled={saveProvider.isPending}>
-                      {saveProvider.isPending ? "Saving" : "Save provider"}
-                    </Button>
-                  </DialogFooter>
-                </form>
-              </DialogContent>
-            </Dialog>
-          ) : null}
-        </TabsContent>
-        <TabsContent value="ldap">
-          <LdapSettingsTab />
-        </TabsContent>
-        <TabsContent value="throttle">
-          <LoginThrottleSettingsTab />
-        </TabsContent>
-        <TabsContent value="support">
-          <SupportAccessSettingsTab />
-        </TabsContent>
-      </Tabs>
+                  <SelectTrigger id="provider-kind" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {PROVIDER_KINDS.map((kind) => (
+                      <SelectItem key={kind} value={kind}>
+                        {kind}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="provider-id">Provider id</Label>
+                <Input
+                  id="provider-id"
+                  required
+                  value={providerForm.providerId}
+                  onChange={(event) =>
+                    setProviderForm({
+                      ...providerForm,
+                      providerId: event.target.value,
+                    })
+                  }
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="provider-issuer">Issuer URL</Label>
+                <Input
+                  id="provider-issuer"
+                  value={providerForm.issuer}
+                  onChange={(event) =>
+                    setProviderForm({
+                      ...providerForm,
+                      issuer: event.target.value,
+                    })
+                  }
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="provider-client-id">Client id</Label>
+                <Input
+                  id="provider-client-id"
+                  required
+                  value={providerForm.clientId}
+                  onChange={(event) =>
+                    setProviderForm({
+                      ...providerForm,
+                      clientId: event.target.value,
+                    })
+                  }
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="provider-client-secret">Client secret</Label>
+                <Input
+                  id="provider-client-secret"
+                  type="password"
+                  required
+                  value={providerForm.clientSecret}
+                  onChange={(event) =>
+                    setProviderForm({
+                      ...providerForm,
+                      clientSecret: event.target.value,
+                    })
+                  }
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="provider-callback-url">Callback URL</Label>
+                <Input
+                  id="provider-callback-url"
+                  required
+                  value={providerForm.callbackUrl}
+                  onChange={(event) =>
+                    setProviderForm({
+                      ...providerForm,
+                      callbackUrl: event.target.value,
+                    })
+                  }
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="provider-scopes">
+                  Scopes (comma-separated)
+                </Label>
+                <Input
+                  id="provider-scopes"
+                  value={providerForm.scopes}
+                  onChange={(event) =>
+                    setProviderForm({
+                      ...providerForm,
+                      scopes: event.target.value,
+                    })
+                  }
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="provider-organization">
+                  Organization id (for organization-scoped providers)
+                </Label>
+                <Input
+                  id="provider-organization"
+                  value={providerForm.organizationId}
+                  onChange={(event) =>
+                    setProviderForm({
+                      ...providerForm,
+                      organizationId: event.target.value,
+                    })
+                  }
+                />
+              </div>
+              <label
+                htmlFor="provider-enabled"
+                className="flex items-center gap-2 text-sm"
+              >
+                <Switch
+                  id="provider-enabled"
+                  checked={providerForm.enabled}
+                  onCheckedChange={(checked) =>
+                    setProviderForm({ ...providerForm, enabled: checked })
+                  }
+                />
+                Enable provider
+              </label>
+              <DialogFooter>
+                <Button type="submit" disabled={saveProvider.isPending}>
+                  {saveProvider.isPending ? "Saving" : "Save provider"}
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+      ) : null}
+
+      <LdapSettingsTab />
+      <LoginThrottleSettingsTab />
+      <SupportAccessSettingsTab />
     </div>
   )
 }

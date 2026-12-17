@@ -16,6 +16,7 @@ import {
   refreshPassthroughDevices,
   setImportDiscovered,
 } from "@/client"
+import { AdminPageHeader } from "@/components/admin/common"
 import { requireAdminPermission } from "@/components/admin/guard"
 import { Button } from "@/components/ui/button"
 import {
@@ -148,7 +149,10 @@ function ClusteringScreen() {
 
   return (
     <div className="flex flex-col gap-4">
-      <h1 className="text-xl font-semibold">Clustering</h1>
+      <AdminPageHeader
+        title="Clustering"
+        description="Node groups, server groups, imports, baremetal, load balancers, and passthrough devices."
+      />
 
       <Section
         title="Node groups"
