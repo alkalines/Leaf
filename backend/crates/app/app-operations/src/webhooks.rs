@@ -1,0 +1,634 @@
+//! Webhook configuration, catalogs, delivery, signing, and retries.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use domain_operations::{
+    NewWebhook, Webhook, WebhookDelivery, WebhookDeliveryId, WebhookId, WebhookRepository,
+    WebhookScope, endpoint_host,
+};
+use leaf_kernel::clock::Clock;
+use leaf_kernel::error::DomainError;
+use leaf_kernel::id::ServerId;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WebhookType {
+    /// The type name.
+    pub name: String,
+    /// The optional payload template.
+    pub payload_template: Option<String>,
+    /// How many delivery attempts the type allows.
+    pub max_retries: u32,
+}
+
+/// What a dispatcher returns for one attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendOutcome {
+    /// The HTTP status, when a response arrived.
+    pub status: Option<u16>,
+    /// Whether the delivery succeeded.
+    pub success: bool,
+    /// The failure reason, when it failed.
+    pub error: Option<String>,
+}
+
+/// The transport that sends one webhook request.
+#[async_trait]
+pub trait WebhookDispatcher: Send + Sync {
+    /// Send one attempt.
+    async fn send(
+        &self,
+        endpoint: &str,
+        headers: &BTreeMap<String, String>,
+        body: Vec<u8>,
+    ) -> SendOutcome;
+}
+
+/// A dispatcher that never succeeds; useful when delivery is disabled.
+#[derive(Debug, Default)]
+pub struct DisabledDispatcher;
+
+#[async_trait]
+impl WebhookDispatcher for DisabledDispatcher {
+    async fn send(
+        &self,
+        _endpoint: &str,
+        _headers: &BTreeMap<String, String>,
+        _body: Vec<u8>,
+    ) -> SendOutcome {
+        SendOutcome {
+            status: None,
+            success: false,
+            error: Some("delivery disabled".to_owned()),
+        }
+    }
+}
+
+/// An HTTP dispatcher over `reqwest`.
+pub struct HttpWebhookDispatcher {
+    client: reqwest::Client,
+}
+
+impl HttpWebhookDispatcher {
+    /// Build a dispatcher with the configured timeout.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unavailable`] when the client cannot be built.
+    pub fn new(timeout: Duration) -> Result<Self, DomainError> {
+        let client = reqwest::Client::builder()
+            .timeout(timeout)
+            .build()
+            .map_err(|_| DomainError::unavailable("building the webhook client"))?;
+        Ok(Self { client })
+    }
+}
+
+#[async_trait]
+impl WebhookDispatcher for HttpWebhookDispatcher {
+    async fn send(
+        &self,
+        endpoint: &str,
+        headers: &BTreeMap<String, String>,
+        body: Vec<u8>,
+    ) -> SendOutcome {
+        let mut request = self
+            .client
+            .post(endpoint)
+            .header("content-type", "application/json");
+        for (key, value) in headers {
+            request = request.header(key, value);
+        }
+        match request.body(body).send().await {
+            Ok(response) => {
+                let status = response.status().as_u16();
+                SendOutcome {
+                    status: Some(status),
+                    success: response.status().is_success(),
+                    error: (!response.status().is_success()).then(|| format!("status {status}")),
+                }
+            }
+            Err(error) => SendOutcome {
+                status: None,
+                success: false,
+                error: Some(error.without_url().to_string()),
+            },
+        }
+    }
+}
+
+/// Webhook configuration and delivery use cases.
+pub struct WebhookService {
+    repository: Arc<dyn WebhookRepository>,
+    clock: Arc<dyn Clock>,
+    dispatcher: Arc<dyn WebhookDispatcher>,
+    types: Vec<WebhookType>,
+    timeout: Duration,
+    retention_days: i64,
+}
+
+impl WebhookService {
+    /// Build the service over its ports.
+    #[must_use]
+    pub fn new(
+        repository: Arc<dyn WebhookRepository>,
+        clock: Arc<dyn Clock>,
+        dispatcher: Arc<dyn WebhookDispatcher>,
+    ) -> Self {
+        Self {
+            repository,
+            clock,
+            dispatcher,
+            types: vec![
+                WebhookType {
+                    name: "generic".to_owned(),
+                    payload_template: None,
+                    max_retries: 3,
+                },
+                WebhookType {
+                    name: "discord".to_owned(),
+                    payload_template: Some(
+                        r#"{"content":"{{event}}","payload":{{data}}}"#.to_owned(),
+                    ),
+                    max_retries: 2,
+                },
+            ],
+            timeout: Duration::from_secs(5),
+            retention_days: 30,
+        }
+    }
+
+    /// Set the delivery timeout.
+    #[must_use]
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    /// Set the delivery retention in days.
+    #[must_use]
+    pub fn with_retention(mut self, days: i64) -> Self {
+        self.retention_days = days;
+        self
+    }
+
+    /// The registered webhook types.
+    #[must_use]
+    pub fn types(&self) -> &[WebhookType] {
+        &self.types
+    }
+
+    /// The events a scope may watch.
+    #[must_use]
+    pub fn events(&self, scope: WebhookScope) -> &'static [(&'static str, &'static str)] {
+        scope.catalog()
+    }
+
+    fn type_of(&self, name: &str) -> Option<&WebhookType> {
+        self.types.iter().find(|kind| kind.name == name)
+    }
+
+    /// Create a webhook configuration.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for an unknown type or invalid
+    /// configuration.
+    pub async fn create(&self, new: NewWebhook) -> Result<Webhook, DomainError> {
+        if self.type_of(&new.webhook_type).is_none() {
+            return Err(DomainError::validation("type", "unknown webhook type"));
+        }
+        let webhook = Webhook::new(WebhookId::new(), new)?;
+        self.repository.create(&webhook).await?;
+        Ok(webhook)
+    }
+
+    /// List webhook configurations.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn list(&self, include_deleted: bool) -> Result<Vec<Webhook>, DomainError> {
+        self.repository.list(include_deleted).await
+    }
+
+    /// Read one webhook configuration.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] when absent.
+    pub async fn get(&self, id: WebhookId) -> Result<Webhook, DomainError> {
+        self.repository
+            .find(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("webhook"))
+    }
+
+    /// Replace a webhook configuration.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] when absent and validation errors
+    /// from the new configuration.
+    pub async fn update(&self, id: WebhookId, new: NewWebhook) -> Result<Webhook, DomainError> {
+        if self.type_of(&new.webhook_type).is_none() {
+            return Err(DomainError::validation("type", "unknown webhook type"));
+        }
+        let mut webhook = self.get(id).await?;
+        webhook.update(new)?;
+        self.repository.update(&webhook).await?;
+        Ok(webhook)
+    }
+
+    /// Soft-delete a webhook configuration.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] when absent.
+    pub async fn delete(&self, id: WebhookId) -> Result<(), DomainError> {
+        let mut webhook = self.get(id).await?;
+        webhook.delete(self.clock.now());
+        self.repository.update(&webhook).await
+    }
+
+    /// Restore a soft-deleted configuration.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] when absent.
+    pub async fn restore(&self, id: WebhookId) -> Result<Webhook, DomainError> {
+        let mut webhook = self.get(id).await?;
+        webhook.restore();
+        self.repository.update(&webhook).await?;
+        Ok(webhook)
+    }
+
+    /// Replicate a configuration with the same endpoint, events, scope,
+    /// type, headers, and template.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] when the source is absent.
+    pub async fn replicate(&self, id: WebhookId) -> Result<Webhook, DomainError> {
+        let source = self.get(id).await?;
+        let copy = Webhook::new(
+            WebhookId::new(),
+            NewWebhook {
+                name: format!("{} (copy)", source.name()),
+                description: source.description().map(str::to_owned),
+                endpoint: source.endpoint().to_owned(),
+                events: source.events().to_vec(),
+                webhook_type: source.webhook_type().to_owned(),
+                payload_template: source.payload_template().map(str::to_owned),
+                headers: source.headers().clone(),
+                secret: source.secret().to_owned(),
+                scope: source.scope(),
+                server_id: source.server_id(),
+            },
+        )?;
+        self.repository.create(&copy).await?;
+        Ok(copy)
+    }
+
+    /// Deliver a test payload to one configuration.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] when absent.
+    pub async fn test_delivery(&self, id: WebhookId) -> Result<WebhookDelivery, DomainError> {
+        let webhook = self.get(id).await?;
+        let event = webhook
+            .events()
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "test".to_owned());
+        let payload = serde_json::json!({
+            "event": event,
+            "data": { "test": true, "message": "Test delivery" }
+        });
+        Ok(self.deliver(&webhook, &event, &payload).await)
+    }
+
+    /// Deliver an event to every matching webhook. Failures are recorded and
+    /// never propagated.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures while loading configurations.
+    pub async fn dispatch(
+        &self,
+        event: &str,
+        server: Option<ServerId>,
+        data: serde_json::Value,
+    ) -> Result<usize, DomainError> {
+        let payload = serde_json::json!({ "event": event, "data": data });
+        let webhooks = self.repository.list(false).await?;
+        let mut delivered = 0;
+        for webhook in webhooks {
+            if webhook.watches(event, server) {
+                self.deliver(&webhook, event, &payload).await;
+                delivered += 1;
+            }
+        }
+        Ok(delivered)
+    }
+
+    async fn deliver(
+        &self,
+        webhook: &Webhook,
+        event: &str,
+        payload: &serde_json::Value,
+    ) -> WebhookDelivery {
+        let max_retries = self
+            .type_of(webhook.webhook_type())
+            .map_or(0, |kind| kind.max_retries);
+        let type_template = self
+            .type_of(webhook.webhook_type())
+            .and_then(|kind| kind.payload_template.clone());
+        let template = webhook
+            .payload_template()
+            .map(str::to_owned)
+            .or(type_template);
+        let body = build_body(template.as_deref(), event, payload);
+        let signature = leaf_kernel::webhook::signature(webhook.secret(), body.as_bytes());
+        let mut headers = webhook.headers().clone();
+        headers.insert("X-Leaf-Signature".to_owned(), format!("sha256={signature}"));
+
+        let mut last = WebhookDelivery {
+            id: WebhookDeliveryId::new(),
+            webhook_id: webhook.id(),
+            event: event.to_owned(),
+            endpoint_host: endpoint_host(webhook.endpoint()),
+            payload: payload.clone(),
+            success: false,
+            status: None,
+            error: Some("no attempt".to_owned()),
+            attempted_at: self.clock.now(),
+        };
+        for attempt in 0..=max_retries {
+            let outcome = self
+                .dispatcher
+                .send(webhook.endpoint(), &headers, body.as_bytes().to_vec())
+                .await;
+            last = WebhookDelivery {
+                id: WebhookDeliveryId::new(),
+                webhook_id: webhook.id(),
+                event: event.to_owned(),
+                endpoint_host: endpoint_host(webhook.endpoint()),
+                payload: payload.clone(),
+                success: outcome.success,
+                status: outcome.status,
+                error: outcome.error,
+                attempted_at: self.clock.now(),
+            };
+            let _ = self.repository.record_delivery(&last).await;
+            if outcome.success {
+                break;
+            }
+            if attempt < max_retries {
+                let backoff = self
+                    .timeout
+                    .min(Duration::from_millis(50 * u64::from(attempt + 1)));
+                tokio::time::sleep(backoff).await;
+            }
+        }
+        last
+    }
+
+    /// List deliveries for a configuration.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn deliveries(
+        &self,
+        webhook_id: WebhookId,
+    ) -> Result<Vec<WebhookDelivery>, DomainError> {
+        self.repository.list_deliveries(webhook_id).await
+    }
+
+    /// Prune deliveries older than the configured retention.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn prune(&self) -> Result<u64, DomainError> {
+        let cutoff = self.clock.now()
+            - jiff::SignedDuration::from_hours(self.retention_days.saturating_mul(24));
+        self.repository.prune_deliveries(cutoff).await
+    }
+}
+
+fn build_body(template: Option<&str>, event: &str, payload: &serde_json::Value) -> String {
+    match template {
+        Some(template) => template
+            .replace("{{event}}", event)
+            .replace("{{data}}", &payload["data"].to_string()),
+        None => payload.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use domain_operations::fakes::InMemoryWebhookRepository;
+    use leaf_kernel::clock::FixedClock;
+    use std::sync::Mutex;
+    type Attempt = (String, BTreeMap<String, String>, String);
+
+    #[derive(Default)]
+    struct RecordingDispatcher {
+        attempts: Mutex<Vec<Attempt>>,
+        fail_first: Mutex<usize>,
+    }
+
+    #[async_trait]
+    impl WebhookDispatcher for RecordingDispatcher {
+        async fn send(
+            &self,
+            endpoint: &str,
+            headers: &BTreeMap<String, String>,
+            body: Vec<u8>,
+        ) -> SendOutcome {
+            self.attempts.lock().expect("lock").push((
+                endpoint.to_owned(),
+                headers.clone(),
+                String::from_utf8(body).expect("utf8"),
+            ));
+            let mut fail_first = self.fail_first.lock().expect("lock");
+            if *fail_first > 0 {
+                *fail_first -= 1;
+                return SendOutcome {
+                    status: Some(500),
+                    success: false,
+                    error: Some("status 500".to_owned()),
+                };
+            }
+            SendOutcome {
+                status: Some(204),
+                success: true,
+                error: None,
+            }
+        }
+    }
+
+    fn new_webhook(scope: WebhookScope, server: Option<ServerId>) -> NewWebhook {
+        NewWebhook {
+            name: "hook".to_owned(),
+            description: None,
+            endpoint: "https://example.com/hook?token=secret".to_owned(),
+            events: vec![if scope == WebhookScope::Global {
+                "activity.logged".to_owned()
+            } else {
+                "server:power.start".to_owned()
+            }],
+            webhook_type: "generic".to_owned(),
+            payload_template: None,
+            headers: BTreeMap::new(),
+            secret: "s3cret".to_owned(),
+            scope,
+            server_id: server,
+        }
+    }
+
+    fn service() -> (
+        WebhookService,
+        Arc<RecordingDispatcher>,
+        Arc<InMemoryWebhookRepository>,
+    ) {
+        let repository = Arc::new(InMemoryWebhookRepository::default());
+        let dispatcher = Arc::new(RecordingDispatcher::default());
+        let clock = Arc::new(FixedClock::new(
+            "2026-12-17T12:00:00Z".parse().expect("instant"),
+        ));
+        (
+            WebhookService::new(repository.clone(), clock, dispatcher.clone()),
+            dispatcher,
+            repository,
+        )
+    }
+
+    #[tokio::test]
+    async fn a_delivery_is_signed_and_recorded() {
+        let (service, dispatcher, _) = service();
+        let webhook = service
+            .create(new_webhook(WebhookScope::Global, None))
+            .await
+            .expect("created");
+
+        let count = service
+            .dispatch("activity.logged", None, serde_json::json!({"x": 1}))
+            .await
+            .expect("dispatched");
+
+        assert_eq!(count, 1);
+        {
+            let attempts = dispatcher.attempts.lock().expect("lock");
+            assert_eq!(attempts.len(), 1);
+            let signature = attempts[0]
+                .1
+                .get("X-Leaf-Signature")
+                .expect("signed")
+                .clone();
+            assert!(signature.starts_with("sha256="));
+        }
+        let deliveries = service.deliveries(webhook.id()).await.expect("listed");
+        assert_eq!(deliveries.len(), 1);
+        assert!(deliveries[0].success);
+        assert_eq!(deliveries[0].endpoint_host, "example.com");
+    }
+
+    #[tokio::test]
+    async fn failed_deliveries_retry_and_record_each_attempt() {
+        let (service, dispatcher, _) = service();
+        *dispatcher.fail_first.lock().expect("lock") = 2;
+        let webhook = service
+            .create(new_webhook(WebhookScope::Server, Some(ServerId::new())))
+            .await
+            .expect("created");
+
+        let delivery = service.test_delivery(webhook.id()).await.expect("tested");
+
+        assert!(delivery.success);
+        assert_eq!(dispatcher.attempts.lock().expect("lock").len(), 3);
+        assert_eq!(
+            service
+                .deliveries(webhook.id())
+                .await
+                .expect("listed")
+                .len(),
+            3
+        );
+    }
+
+    #[tokio::test]
+    async fn type_template_and_headers_apply() {
+        let (service, dispatcher, _) = service();
+        let mut new = new_webhook(WebhookScope::Global, None);
+        new.webhook_type = "discord".to_owned();
+        new.headers.insert("X-Custom".to_owned(), "yes".to_owned());
+        let webhook = service.create(new).await.expect("created");
+
+        service.test_delivery(webhook.id()).await.expect("tested");
+
+        let attempts = dispatcher.attempts.lock().expect("lock");
+        assert_eq!(
+            attempts[0].1.get("X-Custom").map(String::as_str),
+            Some("yes")
+        );
+        assert!(attempts[0].2.contains("\"content\":\"activity.logged\""));
+    }
+
+    #[tokio::test]
+    async fn deleted_configurations_keep_history_and_restore() {
+        let (service, _, _) = service();
+        let webhook = service
+            .create(new_webhook(WebhookScope::Global, None))
+            .await
+            .expect("created");
+        service.test_delivery(webhook.id()).await.expect("tested");
+
+        service.delete(webhook.id()).await.expect("deleted");
+        let listed = service.list(false).await.expect("listed");
+        assert_eq!(listed.len(), 0);
+        assert_eq!(
+            service
+                .deliveries(webhook.id())
+                .await
+                .expect("history")
+                .len(),
+            1
+        );
+
+        let restored = service.restore(webhook.id()).await.expect("restored");
+        assert!(restored.deleted_at().is_none());
+        assert_eq!(service.list(false).await.expect("listed").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn invalid_configurations_are_rejected() {
+        let (service, _, _) = service();
+        let mut empty = new_webhook(WebhookScope::Global, None);
+        empty.events.clear();
+        assert!(service.create(empty).await.is_err());
+
+        let mut bad_header = new_webhook(WebhookScope::Global, None);
+        bad_header
+            .headers
+            .insert("X-Bad".to_owned(), "line\nbreak".to_owned());
+        assert!(service.create(bad_header).await.is_err());
+
+        assert!(
+            service
+                .create(new_webhook(WebhookScope::Server, None))
+                .await
+                .is_err()
+        );
+
+        let mut unknown = new_webhook(WebhookScope::Global, None);
+        unknown.events = vec!["nope".to_owned()];
+        assert!(service.create(unknown).await.is_err());
+    }
+}

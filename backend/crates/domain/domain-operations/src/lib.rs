@@ -4,6 +4,7 @@ pub mod activity;
 pub mod monitoring;
 pub mod ports;
 pub mod task;
+pub mod webhook;
 
 #[cfg(feature = "fakes")]
 pub mod fakes;
@@ -19,7 +20,11 @@ pub use monitoring::{
 pub use ports::{AuditLogRepository, MonitoringRepository, TaskRepository};
 pub use task::{
     ActivityId, AlertId, AuditLogId, BulkAction, BulkOperationReport, MonitoringSampleId, Task,
-    TaskFilter, TaskId, TaskStatus, TaskSubject, TaskType,
+    TaskFilter, TaskId, TaskStatus, TaskSubject, TaskType, WebhookDeliveryId, WebhookId,
+};
+pub use webhook::{
+    GLOBAL_EVENTS, NewWebhook, SERVER_EVENTS, Webhook, WebhookDelivery, WebhookRepository,
+    WebhookScope, endpoint_host,
 };
 
 #[cfg(feature = "fakes")]

@@ -2,6 +2,7 @@
 //! logs, monitoring samples, and alerts.
 
 mod activity;
+mod webhooks;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get as route_get, post as route_post};
@@ -1077,6 +1078,34 @@ pub fn router() -> Router<AppState> {
             "/api/v1/nodes/{id}/activity",
             route_post(activity::ingest_node_activity),
         )
+        .route(
+            "/api/v1/webhooks",
+            route_get(webhooks::list).post(webhooks::create),
+        )
+        .route("/api/v1/webhooks/types", route_get(webhooks::list_types))
+        .route("/api/v1/webhooks/events", route_get(webhooks::list_events))
+        .route(
+            "/api/v1/webhooks/{id}",
+            route_get(webhooks::get)
+                .patch(webhooks::update)
+                .delete(webhooks::remove),
+        )
+        .route(
+            "/api/v1/webhooks/{id}/restore",
+            route_post(webhooks::restore),
+        )
+        .route(
+            "/api/v1/webhooks/{id}/replicate",
+            route_post(webhooks::replicate),
+        )
+        .route(
+            "/api/v1/webhooks/{id}/test",
+            route_post(webhooks::test_delivery),
+        )
+        .route(
+            "/api/v1/webhooks/{id}/deliveries",
+            route_get(webhooks::list_deliveries),
+        )
 }
 
 /// The `OpenAPI` paths this crate owns.
@@ -1106,6 +1135,17 @@ pub fn document() -> utoipa::openapi::OpenApi {
             activity::list_admin_activity,
             activity::list_server_activity,
             activity::ingest_node_activity,
+            webhooks::list_types,
+            webhooks::list_events,
+            webhooks::list,
+            webhooks::create,
+            webhooks::get,
+            webhooks::update,
+            webhooks::remove,
+            webhooks::restore,
+            webhooks::replicate,
+            webhooks::test_delivery,
+            webhooks::list_deliveries,
         ),
         components(schemas(
             TaskView,

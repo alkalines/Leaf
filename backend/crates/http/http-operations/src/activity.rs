@@ -232,11 +232,37 @@ pub async fn ingest_node_activity(
             },
         });
     }
+    let dispatch_events = events.clone();
     let stored = state
         .activity
         .ingest_node_events(node, &servers, events)
         .await
         .map_err(ApiError::from)?;
+    for event in dispatch_events {
+        if !event.event.starts_with("server:")
+            || !servers
+                .iter()
+                .any(|server| server.id() == event.server_id && server.node_id() == node)
+        {
+            continue;
+        }
+        let _ = state
+            .webhooks
+            .dispatch(
+                &event.event,
+                Some(event.server_id),
+                event.properties.clone(),
+            )
+            .await;
+        let _ = state
+            .webhooks
+            .dispatch(
+                "activity.logged",
+                Some(event.server_id),
+                serde_json::json!({ "event": event.event, "properties": event.properties }),
+            )
+            .await;
+    }
     Ok(Json(NodeActivityReport { stored }))
 }
 

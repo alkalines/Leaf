@@ -20,7 +20,7 @@ Personal and organization API keys and bearer authentication were delivered by `
 - [ ] 3.2 Record activity from every mutating service path (servers, files, backups, schedules, subusers, databases, allocations, startup, settings, transfers, users, roles, tokens) and verify representative events are written with the expected actor and subjects
 - [x] 3.3 Add account and server activity feed endpoints with IP visibility and audit-record hiding, plus daemon activity ingestion that keeps only the reporting node's server events, defaults the IP, and keeps unparseable timestamps, and verify feed and ingestion scenarios
 - [x] 3.4 Add administrative audit records on managed-record changes with changed-fields-only and secret redaction, and verify changed-field, redacted-secret, and unchanged-save scenarios
-- [ ] 3.5 Add webhook configuration and delivery tables, the closed event enum shared with activity events, webhook type registration with payload templates, CRUD endpoints, validation, test delivery, HMAC signing, timeout and retry with delivery log, pruning, and soft-delete history, and verify delivery, retry, validation, and redaction scenarios
+- [x] 3.5 Add webhook configuration and delivery tables, the closed event enum shared with activity events, webhook type registration with payload templates, CRUD endpoints, validation, test delivery, HMAC signing, timeout and retry with delivery log, pruning, and soft-delete history, and verify delivery, retry, validation, and redaction scenarios
 - [x] 3.6 Add the administrative global activity feed with event, actor, and server filters and verify the admin feed scenario
 
 ## 4. Server lifecycle, limits, and settings

@@ -1,0 +1,356 @@
+//! Webhook configurations, deliveries, catalogs, and the repository port.
+
+use std::collections::BTreeMap;
+
+use async_trait::async_trait;
+use leaf_kernel::error::DomainError;
+use leaf_kernel::id::ServerId;
+use serde::{Deserialize, Serialize};
+
+use crate::task::{WebhookDeliveryId, WebhookId};
+
+/// The events a server-scoped webhook may watch.
+pub const SERVER_EVENTS: &[(&str, &str)] = &[
+    ("server:create", "Server created"),
+    ("server:power.start", "Server started"),
+    ("server:power.stop", "Server stopped"),
+    ("server:power.restart", "Server restarted"),
+    ("server:power.kill", "Server killed"),
+    ("server:file.write", "File written"),
+    ("server:file.delete", "File deleted"),
+    ("server:backup.complete", "Backup completed"),
+    ("server:subuser.create", "Subuser added"),
+    ("server:subuser.update", "Subuser updated"),
+    ("server:subuser.delete", "Subuser removed"),
+    ("server:schedule.create", "Schedule created"),
+    ("server:schedule.execute", "Schedule executed"),
+    ("server:startup.update", "Startup updated"),
+    ("server:settings.update", "Settings updated"),
+    ("server:allocation.create", "Allocation created"),
+    ("server:database.create", "Database created"),
+    ("server:sftp.deny", "SFTP access denied"),
+];
+
+/// The events a global webhook may watch.
+pub const GLOBAL_EVENTS: &[(&str, &str)] = &[
+    ("activity.logged", "Activity logged"),
+    ("server:create", "Server created"),
+    ("server:power.start", "Server started"),
+    ("server:power.stop", "Server stopped"),
+    ("server:power.restart", "Server restarted"),
+    ("server:power.kill", "Server killed"),
+    ("server:file.delete", "File deleted"),
+    ("server:backup.complete", "Backup completed"),
+    ("admin:node.update", "Node updated"),
+];
+
+/// Whether a webhook watches one server or the whole panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebhookScope {
+    /// The whole panel.
+    Global,
+    /// One server.
+    Server,
+}
+
+impl WebhookScope {
+    /// The wire and storage form.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Global => "global",
+            Self::Server => "server",
+        }
+    }
+
+    /// Parse the wire form.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for an unknown scope.
+    pub fn parse(text: &str) -> Result<Self, DomainError> {
+        match text {
+            "global" => Ok(Self::Global),
+            "server" => Ok(Self::Server),
+            other => Err(DomainError::validation(
+                "scope",
+                format!("unknown scope `{other}`"),
+            )),
+        }
+    }
+
+    /// The events a webhook of this scope may watch.
+    #[must_use]
+    pub fn catalog(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            Self::Global => GLOBAL_EVENTS,
+            Self::Server => SERVER_EVENTS,
+        }
+    }
+}
+
+/// One webhook configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_field_names,
+    reason = "webhook_type names the registry type and is part of the API contract"
+)]
+pub struct Webhook {
+    id: WebhookId,
+    name: String,
+    description: Option<String>,
+    endpoint: String,
+    events: Vec<String>,
+    webhook_type: String,
+    payload_template: Option<String>,
+    headers: BTreeMap<String, String>,
+    secret: String,
+    scope: WebhookScope,
+    server_id: Option<ServerId>,
+    deleted_at: Option<jiff::Timestamp>,
+}
+
+/// The fields needed to build a webhook configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewWebhook {
+    /// The display name.
+    pub name: String,
+    /// The optional description.
+    pub description: Option<String>,
+    /// The endpoint URL.
+    pub endpoint: String,
+    /// The watched events.
+    pub events: Vec<String>,
+    /// The registered type name.
+    pub webhook_type: String,
+    /// The optional payload template.
+    pub payload_template: Option<String>,
+    /// Extra request headers.
+    pub headers: BTreeMap<String, String>,
+    /// The signing secret.
+    pub secret: String,
+    /// The scope.
+    pub scope: WebhookScope,
+    /// The server for a server-scoped webhook.
+    pub server_id: Option<ServerId>,
+}
+
+impl Webhook {
+    /// Build and validate a webhook configuration.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for a blank name, non-http endpoint,
+    /// line breaks in headers, empty events, unknown events for the scope, or
+    /// a scope/server mismatch.
+    pub fn new(id: WebhookId, new: NewWebhook) -> Result<Self, DomainError> {
+        if new.name.trim().is_empty() {
+            return Err(DomainError::validation("name", "blank"));
+        }
+        let endpoint = new.endpoint.trim();
+        if !(endpoint.starts_with("http://") || endpoint.starts_with("https://")) {
+            return Err(DomainError::validation("endpoint", "must be http or https"));
+        }
+        if new.events.is_empty() {
+            return Err(DomainError::validation("events", "at least one required"));
+        }
+        for event in &new.events {
+            if !new.scope.catalog().iter().any(|(name, _)| name == event) {
+                return Err(DomainError::validation(
+                    "events",
+                    format!("unknown event `{event}` for scope"),
+                ));
+            }
+        }
+        for (key, value) in &new.headers {
+            if key.contains(['\r', '\n']) || value.contains(['\r', '\n']) {
+                return Err(DomainError::validation("headers", "line break"));
+            }
+        }
+        match (new.scope, new.server_id) {
+            (WebhookScope::Server, None) => {
+                return Err(DomainError::validation(
+                    "server_id",
+                    "required for server scope",
+                ));
+            }
+            (WebhookScope::Global, Some(_)) => {
+                return Err(DomainError::validation(
+                    "server_id",
+                    "must be absent for global scope",
+                ));
+            }
+            _ => {}
+        }
+        if new.secret.trim().is_empty() {
+            return Err(DomainError::validation("secret", "blank"));
+        }
+        Ok(Self {
+            id,
+            name: new.name,
+            description: new.description,
+            endpoint: endpoint.to_owned(),
+            events: new.events,
+            webhook_type: new.webhook_type,
+            payload_template: new.payload_template,
+            headers: new.headers,
+            secret: new.secret,
+            scope: new.scope,
+            server_id: new.server_id,
+            deleted_at: None,
+        })
+    }
+
+    /// The configuration id.
+    #[must_use]
+    pub fn id(&self) -> WebhookId {
+        self.id
+    }
+    /// The display name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+    /// The optional description.
+    #[must_use]
+    pub fn description(&self) -> Option<&str> {
+        self.description.as_deref()
+    }
+    /// The endpoint URL.
+    #[must_use]
+    pub fn endpoint(&self) -> &str {
+        &self.endpoint
+    }
+    /// The watched events.
+    #[must_use]
+    pub fn events(&self) -> &[String] {
+        &self.events
+    }
+    /// The registered type name.
+    #[must_use]
+    pub fn webhook_type(&self) -> &str {
+        &self.webhook_type
+    }
+    /// The optional payload template.
+    #[must_use]
+    pub fn payload_template(&self) -> Option<&str> {
+        self.payload_template.as_deref()
+    }
+    /// Extra request headers.
+    #[must_use]
+    pub fn headers(&self) -> &BTreeMap<String, String> {
+        &self.headers
+    }
+    /// The signing secret.
+    #[must_use]
+    pub fn secret(&self) -> &str {
+        &self.secret
+    }
+    /// The scope.
+    #[must_use]
+    pub fn scope(&self) -> WebhookScope {
+        self.scope
+    }
+    /// The server for a server-scoped webhook.
+    #[must_use]
+    pub fn server_id(&self) -> Option<ServerId> {
+        self.server_id
+    }
+    /// When the configuration was soft-deleted.
+    #[must_use]
+    pub fn deleted_at(&self) -> Option<jiff::Timestamp> {
+        self.deleted_at
+    }
+
+    /// Whether this webhook watches `event` for `server`.
+    #[must_use]
+    pub fn watches(&self, event: &str, server: Option<ServerId>) -> bool {
+        if self.deleted_at.is_some() || !self.events.iter().any(|name| name == event) {
+            return false;
+        }
+        match self.scope {
+            WebhookScope::Global => true,
+            WebhookScope::Server => self.server_id.is_some() && self.server_id == server,
+        }
+    }
+
+    /// Soft-delete the configuration, keeping its history.
+    pub fn delete(&mut self, at: jiff::Timestamp) {
+        self.deleted_at = Some(at);
+    }
+
+    /// Restore a soft-deleted configuration.
+    pub fn restore(&mut self) {
+        self.deleted_at = None;
+    }
+
+    /// Apply replacement fields while preserving the id and deletion state.
+    ///
+    /// # Errors
+    ///
+    /// Returns the validation error from [`Webhook::new`].
+    pub fn update(&mut self, new: NewWebhook) -> Result<(), DomainError> {
+        let deleted_at = self.deleted_at;
+        *self = Self::new(self.id, new)?;
+        self.deleted_at = deleted_at;
+        Ok(())
+    }
+}
+
+/// One delivery attempt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebhookDelivery {
+    /// The delivery id.
+    pub id: WebhookDeliveryId,
+    /// The webhook configuration id.
+    pub webhook_id: WebhookId,
+    /// The event delivered.
+    pub event: String,
+    /// The endpoint host (never the path or query).
+    pub endpoint_host: String,
+    /// The delivered payload.
+    pub payload: serde_json::Value,
+    /// Whether the attempt succeeded.
+    pub success: bool,
+    /// The HTTP status, when received.
+    pub status: Option<u16>,
+    /// The failure reason, when failed.
+    pub error: Option<String>,
+    /// When the attempt ran.
+    pub attempted_at: jiff::Timestamp,
+}
+
+/// Storage for webhook configurations and deliveries.
+#[async_trait]
+pub trait WebhookRepository: Send + Sync {
+    /// Store a new configuration.
+    async fn create(&self, webhook: &Webhook) -> Result<(), DomainError>;
+    /// Replace an existing configuration.
+    async fn update(&self, webhook: &Webhook) -> Result<(), DomainError>;
+    /// Find a configuration, including soft-deleted ones.
+    async fn find(&self, id: WebhookId) -> Result<Option<Webhook>, DomainError>;
+    /// List configurations, including soft-deleted ones when requested.
+    async fn list(&self, include_deleted: bool) -> Result<Vec<Webhook>, DomainError>;
+    /// Record a delivery attempt.
+    async fn record_delivery(&self, delivery: &WebhookDelivery) -> Result<(), DomainError>;
+    /// List deliveries for a configuration, oldest first.
+    async fn list_deliveries(
+        &self,
+        webhook_id: WebhookId,
+    ) -> Result<Vec<WebhookDelivery>, DomainError>;
+    /// Remove deliveries attempted before `cutoff`.
+    async fn prune_deliveries(&self, cutoff: jiff::Timestamp) -> Result<u64, DomainError>;
+}
+
+/// The host of an endpoint URL, without path or query.
+#[must_use]
+pub fn endpoint_host(endpoint: &str) -> String {
+    endpoint
+        .split_once("://")
+        .map_or(endpoint, |(_, rest)| rest)
+        .split('/')
+        .next()
+        .unwrap_or(endpoint)
+        .to_owned()
+}

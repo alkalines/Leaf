@@ -82,6 +82,8 @@ pub struct AppState {
     pub clustering: Arc<ClusteringService>,
     /// Append-only activity recording and retention.
     pub activity: Arc<app_operations::ActivityService>,
+    /// Webhook configuration and delivery.
+    pub webhooks: Arc<app_operations::WebhookService>,
     /// Plans, notices, email, recipes, hooks, and panel operations.
     pub platform: Arc<PlatformService>,
     /// DNS servers, zones, records, reverse zones, plans, and forwarding.

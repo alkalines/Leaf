@@ -8,6 +8,7 @@ pub mod mail;
 pub mod policy;
 pub mod sso;
 pub mod transfer;
+pub mod webhook;
 
 #[cfg(feature = "fakes")]
 pub mod fakes;

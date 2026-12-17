@@ -83,6 +83,10 @@ identifier! {
     AlertId,
     /// Identifier of an activity log record.
     ActivityId,
+    /// Identifier of a webhook configuration.
+    WebhookId,
+    /// Identifier of a webhook delivery attempt.
+    WebhookDeliveryId,
 }
 
 /// What kind of long-running operation a task performs.

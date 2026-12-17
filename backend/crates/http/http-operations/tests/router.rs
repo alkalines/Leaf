@@ -919,3 +919,145 @@ async fn daemon_ingestion_keeps_only_owned_server_events() {
     assert_eq!(records.len(), 2);
     assert_eq!(records[1].properties()["reported_timestamp"], "garbage");
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the webhook scenario covers catalogs, validation, delivery, replication, and deletion"
+)]
+async fn webhooks_validate_create_test_and_keep_history_after_delete() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let types = call(&app, "GET", &fixture.admin, "/api/v1/webhooks/types", None).await;
+    assert_eq!(types.status(), StatusCode::OK);
+    assert!(
+        json(types)
+            .await
+            .as_array()
+            .expect("array")
+            .iter()
+            .any(|kind| kind["name"] == "generic")
+    );
+
+    let events = call(
+        &app,
+        "GET",
+        &fixture.admin,
+        "/api/v1/webhooks/events?scope=server",
+        None,
+    )
+    .await;
+    assert_eq!(events.status(), StatusCode::OK);
+    assert!(
+        json(events)
+            .await
+            .as_array()
+            .expect("array")
+            .iter()
+            .any(|event| event["name"] == "server:power.start")
+    );
+
+    let created = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/webhooks",
+        Some(serde_json::json!({
+            "name": "hook",
+            "endpoint": "https://example.com/hook?token=secret",
+            "events": ["activity.logged"],
+            "secret": "s3cret",
+            "scope": "global"
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let webhook = json(created).await;
+    let id = webhook["id"].as_str().expect("id").to_owned();
+    assert_eq!(webhook["type"], "generic");
+
+    for invalid in [
+        serde_json::json!({"name":"bad","endpoint":"https://example.com","events":[],"secret":"s","scope":"global"}),
+        serde_json::json!({"name":"bad","endpoint":"https://example.com","events":["activity.logged"],"secret":"s","scope":"global","headers":{"X-Bad":"a\nb"}}),
+        serde_json::json!({"name":"bad","endpoint":"https://example.com","events":["activity.logged"],"secret":"s","scope":"server"}),
+        serde_json::json!({"name":"bad","endpoint":"https://example.com","events":["nope"],"secret":"s","scope":"global"}),
+    ] {
+        let response = call(
+            &app,
+            "POST",
+            &fixture.admin,
+            "/api/v1/webhooks",
+            Some(invalid),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    let tested = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &format!("/api/v1/webhooks/{id}/test"),
+        None,
+    )
+    .await;
+    assert_eq!(tested.status(), StatusCode::ACCEPTED);
+    assert_eq!(json(tested).await["endpoint_host"], "example.com");
+
+    let replicated = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &format!("/api/v1/webhooks/{id}/replicate"),
+        None,
+    )
+    .await;
+    assert_eq!(replicated.status(), StatusCode::CREATED);
+    let copy = json(replicated).await;
+    assert_eq!(copy["endpoint"], "https://example.com/hook?token=secret");
+
+    let deleted = call(
+        &app,
+        "DELETE",
+        &fixture.admin,
+        &format!("/api/v1/webhooks/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+
+    let listed = call(&app, "GET", &fixture.admin, "/api/v1/webhooks", None).await;
+    assert_eq!(json(listed).await.as_array().expect("array").len(), 1);
+    let all = call(
+        &app,
+        "GET",
+        &fixture.admin,
+        "/api/v1/webhooks?include_deleted=true",
+        None,
+    )
+    .await;
+    assert_eq!(json(all).await.as_array().expect("array").len(), 2);
+
+    let deliveries = call(
+        &app,
+        "GET",
+        &fixture.admin,
+        &format!("/api/v1/webhooks/{id}/deliveries"),
+        None,
+    )
+    .await;
+    assert_eq!(deliveries.status(), StatusCode::OK);
+    assert_ne!(json(deliveries).await.as_array().expect("array").len(), 0);
+
+    let restored = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &format!("/api/v1/webhooks/{id}/restore"),
+        None,
+    )
+    .await;
+    assert_eq!(restored.status(), StatusCode::OK);
+    assert_eq!(json(restored).await["deleted"], false);
+}

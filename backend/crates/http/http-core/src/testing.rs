@@ -515,6 +515,11 @@ impl Harness {
             Arc::new(app_api_keys::Sha256SecretHasher),
         ));
 
+        let webhook_service = Arc::new(app_operations::WebhookService::new(
+            Arc::new(domain_operations::fakes::InMemoryWebhookRepository::default()),
+            Arc::clone(&clock),
+            Arc::new(app_operations::DisabledDispatcher),
+        ));
         Self {
             state: AppState {
                 auth,
@@ -531,6 +536,7 @@ impl Harness {
                 backups,
                 operations,
                 activity: activity_service,
+                webhooks: webhook_service,
                 clustering,
                 platform,
                 dns,

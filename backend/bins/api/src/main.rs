@@ -841,6 +841,14 @@ async fn build_state(
         .await
         .context("seeding the Root Admin role")?;
 
+    let webhook_service = Arc::new(app_operations::WebhookService::new(
+        Arc::new(persistence::PgWebhookRepository::new(connection.clone())),
+        Arc::clone(&clock),
+        Arc::new(
+            app_operations::HttpWebhookDispatcher::new(std::time::Duration::from_secs(5))
+                .context("building the webhook dispatcher")?,
+        ),
+    ));
     Ok(http_core::AppState {
         auth,
         session_service,
@@ -856,6 +864,7 @@ async fn build_state(
         backups,
         operations,
         activity: activity_service,
+        webhooks: webhook_service,
         clustering,
         platform,
         dns,

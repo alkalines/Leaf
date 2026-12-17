@@ -2,6 +2,7 @@
 //! monitoring with CPU-threshold auto-suspension.
 
 pub mod activity;
+pub mod webhooks;
 
 use std::sync::Arc;
 
@@ -16,6 +17,10 @@ use domain_operations::{
 use domain_servers::{ServerRepository, ServerStatus};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
+pub use webhooks::{
+    DisabledDispatcher, HttpWebhookDispatcher, SendOutcome, WebhookDispatcher, WebhookService,
+    WebhookType,
+};
 
 /// Task, audit, and monitoring use cases.
 pub struct OperationsService {
