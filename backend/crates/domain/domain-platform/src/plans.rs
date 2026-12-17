@@ -445,6 +445,16 @@ pub struct DnsPlan {
     name: String,
     max_zones: u32,
     max_records: u32,
+    #[serde(default)]
+    max_records_per_domain: u32,
+    #[serde(default = "default_dns_ttl")]
+    default_ttl: u32,
+    #[serde(default)]
+    server_id: Option<uuid::Uuid>,
+}
+
+fn default_dns_ttl() -> u32 {
+    300
 }
 
 impl DnsPlan {
@@ -468,6 +478,50 @@ impl DnsPlan {
             name,
             max_zones,
             max_records,
+            max_records_per_domain: max_records,
+            default_ttl: default_dns_ttl(),
+            server_id: None,
+        })
+    }
+
+    /// Create a fully configured DNS plan.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the name or server is missing
+    /// or the limits or TTL are zero.
+    pub fn configure(
+        id: DnsPlanId,
+        name: String,
+        max_zones: u32,
+        max_records_per_domain: u32,
+        default_ttl: u32,
+        server_id: uuid::Uuid,
+    ) -> Result<Self, DomainError> {
+        if name.trim().is_empty() {
+            return Err(DomainError::validation("name", "blank"));
+        }
+        if max_zones == 0 {
+            return Err(DomainError::validation("max_zones", "must be positive"));
+        }
+        if max_records_per_domain == 0 {
+            return Err(DomainError::validation(
+                "max_records_per_domain",
+                "must be positive",
+            ));
+        }
+        if default_ttl == 0 {
+            return Err(DomainError::validation("default_ttl", "must be positive"));
+        }
+
+        Ok(Self {
+            id,
+            name,
+            max_zones,
+            max_records: max_records_per_domain,
+            max_records_per_domain,
+            default_ttl,
+            server_id: Some(server_id),
         })
     }
 
@@ -495,6 +549,24 @@ impl DnsPlan {
         self.max_records
     }
 
+    /// Maximum records in one domain; zero means unlimited.
+    #[must_use]
+    pub fn max_records_per_domain(&self) -> u32 {
+        self.max_records_per_domain
+    }
+
+    /// The default TTL for zones on this plan.
+    #[must_use]
+    pub fn default_ttl(&self) -> u32 {
+        self.default_ttl
+    }
+
+    /// The `PowerDNS` server that hosts this plan's zones, when set.
+    #[must_use]
+    pub fn server_id(&self) -> Option<uuid::Uuid> {
+        self.server_id
+    }
+
     /// Refuse creating a zone beyond the cap.
     ///
     /// # Errors
@@ -516,6 +588,21 @@ impl DnsPlan {
     pub fn check_record_cap(&self, current_records: u32) -> Result<(), DomainError> {
         if self.max_records > 0 && current_records >= self.max_records {
             return Err(DomainError::conflict("the dns plan record cap is reached"));
+        }
+
+        Ok(())
+    }
+
+    /// Refuse creating a record beyond the per-domain cap.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when the cap is reached.
+    pub fn check_domain_record_cap(&self, current_records: u32) -> Result<(), DomainError> {
+        if self.max_records_per_domain > 0 && current_records >= self.max_records_per_domain {
+            return Err(DomainError::conflict(
+                "the dns plan per-domain record cap is reached",
+            ));
         }
 
         Ok(())

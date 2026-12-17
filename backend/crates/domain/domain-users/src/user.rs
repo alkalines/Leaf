@@ -24,6 +24,8 @@ pub struct User {
     is_admin: bool,
     totp_secret: Option<String>,
     pending_totp_secret: Option<String>,
+    #[serde(default)]
+    email_two_factor: bool,
 }
 
 impl User {
@@ -37,9 +39,9 @@ impl User {
             is_admin,
             totp_secret: None,
             pending_totp_secret: None,
+            email_two_factor: false,
         }
     }
-
     /// The account identifier.
     #[must_use]
     pub fn id(&self) -> UserId {
@@ -132,6 +134,24 @@ impl User {
     pub fn deactivate_totp(&mut self) {
         self.totp_secret = None;
         self.pending_totp_secret = None;
+    }
+
+    /// Whether emailed one-time codes are a second factor for the account.
+    #[must_use]
+    pub fn email_two_factor(&self) -> bool {
+        self.email_two_factor
+    }
+
+    /// Enable or disable the emailed second factor.
+    pub fn set_email_two_factor(&mut self, enabled: bool) {
+        self.email_two_factor = enabled;
+    }
+
+    /// Turn off every second factor, used when an administrator disables 2FA.
+    pub fn disable_two_factor(&mut self) {
+        self.totp_secret = None;
+        self.pending_totp_secret = None;
+        self.email_two_factor = false;
     }
 }
 

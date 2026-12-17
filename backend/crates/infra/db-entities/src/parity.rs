@@ -416,3 +416,94 @@ parity_entity!(
     "panel_settings",
     {}
 );
+
+parity_entity!(
+    /// `dns_servers`.
+    dns_server,
+    "dns_servers",
+    {}
+);
+
+parity_entity!(
+    /// `dns_zones`.
+    dns_zone,
+    "dns_zones",
+    {
+        pub server_id: Uuid,
+    }
+);
+
+parity_entity!(
+    /// `domain_forwardings`.
+    domain_forwarding,
+    "domain_forwardings",
+    {
+        pub node_id: Uuid,
+    }
+);
+
+parity_entity!(
+    /// `console_sessions`.
+    console_session,
+    "console_sessions",
+    {
+        pub server_id: Uuid,
+        pub started_at: sea_orm::entity::prelude::DateTimeWithTimeZone,
+    }
+);
+
+parity_entity!(
+    /// `login_codes`.
+    login_code,
+    "login_codes",
+    {}
+);
+
+parity_entity!(
+    /// `user_sessions`.
+    user_session,
+    "user_sessions",
+    {}
+);
+
+parity_entity!(
+    /// `virtai_settings`.
+    virtai_setting,
+    "virtai_settings",
+    {}
+);
+
+parity_entity!(
+    /// `virtai_overrides`.
+    virtai_override,
+    "virtai_overrides",
+    {}
+);
+
+parity_entity!(
+    /// `server_containers`.
+    server_container,
+    "server_containers",
+    {}
+);
+
+parity_entity!(
+    /// `server_files`.
+    server_file,
+    "server_files",
+    {}
+);
+
+parity_entity!(
+    /// `sftp_credentials`.
+    sftp_credential,
+    "sftp_credentials",
+    {}
+);
+
+parity_entity!(
+    /// `installed_applications`.
+    installed_application,
+    "installed_applications",
+    {}
+);

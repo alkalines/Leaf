@@ -257,12 +257,16 @@ pub enum EmailTemplateKind {
     BackupResult,
     /// Task failure.
     TaskFailure,
+    /// Password reset instructions.
+    PasswordReset,
+    /// A login two-factor code.
+    TwoFactorCode,
 }
 
 impl EmailTemplateKind {
     /// Every template kind, in declaration order.
     #[must_use]
-    pub fn all() -> [Self; 8] {
+    pub fn all() -> [Self; 10] {
         [
             Self::ServerCreated,
             Self::ServerSuspended,
@@ -272,6 +276,8 @@ impl EmailTemplateKind {
             Self::AutoSuspended,
             Self::BackupResult,
             Self::TaskFailure,
+            Self::PasswordReset,
+            Self::TwoFactorCode,
         ]
     }
 
@@ -287,6 +293,8 @@ impl EmailTemplateKind {
             Self::AutoSuspended => "auto_suspended",
             Self::BackupResult => "backup_result",
             Self::TaskFailure => "task_failure",
+            Self::PasswordReset => "password_reset",
+            Self::TwoFactorCode => "two_factor_code",
         }
     }
 
@@ -300,7 +308,60 @@ impl EmailTemplateKind {
             }
             Self::AutoSuspendWarning | Self::AutoSuspended => &["hostname", "usage"],
             Self::BackupResult | Self::TaskFailure => &["name", "status", "error"],
+            Self::PasswordReset | Self::TwoFactorCode => &["code"],
         }
+    }
+
+    /// The default subject line.
+    #[must_use]
+    pub fn default_subject(&self) -> &'static str {
+        match self {
+            Self::ServerCreated => "Your server is ready",
+            Self::ServerSuspended => "Your server was suspended",
+            Self::ServerUnsuspended => "Your server was unsuspended",
+            Self::BandwidthOveruse => "Bandwidth overuse",
+            Self::AutoSuspendWarning => "Auto-suspend warning",
+            Self::AutoSuspended => "Your server was auto-suspended",
+            Self::BackupResult => "Backup result",
+            Self::TaskFailure => "Task failed",
+            Self::PasswordReset => "Reset your password",
+            Self::TwoFactorCode => "Your login code",
+        }
+    }
+
+    /// The default body text.
+    #[must_use]
+    pub fn default_body(&self) -> &'static str {
+        match self {
+            Self::ServerCreated => "Server {{name}} at {{ip}} is ready.",
+            Self::ServerSuspended => "Server {{name}} at {{ip}} was suspended.",
+            Self::ServerUnsuspended => "Server {{name}} at {{ip}} was unsuspended.",
+            Self::BandwidthOveruse => {
+                "Server {{hostname}} ({{ip}}) used {{usage}} of its bandwidth."
+            }
+            Self::AutoSuspendWarning => {
+                "Server {{hostname}} reached {{usage}} of its CPU allowance."
+            }
+            Self::AutoSuspended => "Server {{hostname}} was auto-suspended at {{usage}}.",
+            Self::BackupResult => "Backup for {{name}} finished with status {{status}}.",
+            Self::TaskFailure => "Task {{name}} failed with {{error}}.",
+            Self::PasswordReset => "Use code {{code}} to reset your password.",
+            Self::TwoFactorCode => "Use code {{code}} to complete your login.",
+        }
+    }
+
+    /// The default template for the kind.
+    ///
+    /// # Errors
+    ///
+    /// Never fails: the default subject and body are never blank.
+    pub fn default_template(&self) -> Result<EmailTemplate, DomainError> {
+        EmailTemplate::new(
+            EmailTemplateId::new(),
+            *self,
+            self.default_subject().to_owned(),
+            self.default_body().to_owned(),
+        )
     }
 }
 
@@ -379,6 +440,12 @@ impl EmailTemplate {
         self.subject = subject;
         self.body = body;
         Ok(())
+    }
+
+    /// Restore the default subject and body for the template's kind.
+    pub fn reset_to_default(&mut self) {
+        self.subject = self.kind.default_subject().to_owned();
+        self.body = self.kind.default_body().to_owned();
     }
 
     /// Render the template, substituting `{{variable}}` placeholders.
@@ -1013,6 +1080,9 @@ pub enum WriteRefusal {
 pub struct SupportGrant {
     expires_at: jiff::Timestamp,
     revoked: bool,
+    /// SHA-256 hex of the support token, when one was issued.
+    #[serde(default)]
+    token_hash: Option<String>,
 }
 
 impl SupportGrant {
@@ -1022,12 +1092,39 @@ impl SupportGrant {
         Self {
             expires_at,
             revoked: false,
+            token_hash: None,
         }
+    }
+
+    /// Attach the hash of the support token that authenticates the support
+    /// identity while the grant is active.
+    #[must_use]
+    pub fn with_token_hash(mut self, token_hash: String) -> Self {
+        self.token_hash = Some(token_hash);
+        self
+    }
+
+    /// The support token hash, when one was issued.
+    #[must_use]
+    pub fn token_hash(&self) -> Option<&str> {
+        self.token_hash.as_deref()
     }
 
     /// Revoke the grant.
     pub fn revoke(&mut self) {
         self.revoked = true;
+    }
+
+    /// When the grant expires.
+    #[must_use]
+    pub fn expires_at(&self) -> jiff::Timestamp {
+        self.expires_at
+    }
+
+    /// Whether the grant was revoked.
+    #[must_use]
+    pub fn is_revoked(&self) -> bool {
+        self.revoked
     }
 
     /// Whether the grant is active at `now`.

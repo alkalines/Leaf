@@ -537,11 +537,16 @@ fn hostname_change_is_validated_and_stored() {
         .expect("valid hostname");
     assert_eq!(server.hostname(), Some("db-1.example.com"));
 
+    server
+        .set_hostname("db_1.example.com".to_owned())
+        .expect("underscore allowed by the spec");
+    assert_eq!(server.hostname(), Some("db_1.example.com"));
+
     let error = server
         .set_hostname("-bad.example.com".to_owned())
         .expect_err("leading hyphen");
     assert!(matches!(error, DomainError::Validation { field, .. } if field == "hostname"));
-    assert_eq!(server.hostname(), Some("db-1.example.com"));
+    assert_eq!(server.hostname(), Some("db_1.example.com"));
 }
 
 #[test]

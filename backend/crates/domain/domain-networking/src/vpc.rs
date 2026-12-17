@@ -290,6 +290,17 @@ impl Vpc {
         Ok(())
     }
 
+    /// Detach a server from every subnet, releasing its addresses.
+    pub fn detach_server(&mut self, server: ServerId) -> bool {
+        let mut detached = false;
+        for subnet in &mut self.subnets {
+            if subnet.detach(server).is_some() {
+                detached = true;
+            }
+        }
+        detached
+    }
+
     /// Record a peering the VPC participates in.
     pub fn add_peering(&mut self, peering: PeeringId) {
         self.peering_ids.insert(peering);

@@ -16,6 +16,12 @@ pub struct Model {
     pub status: String,
     pub last_seen: Option<DateTimeWithTimeZone>,
     pub certificate_fingerprint: Option<String>,
+    /// The instance kinds the node serves, as jsonb; null means every kind.
+    pub kinds: Option<Json>,
+    /// Total memory, in megabytes; zero means unknown.
+    pub memory_total_mb: i64,
+    /// Total disk, in gigabytes; zero means unknown.
+    pub disk_total_gb: i64,
 }
 
 /// A node hosts servers; the panel reads them through `servers.node_id`, so no

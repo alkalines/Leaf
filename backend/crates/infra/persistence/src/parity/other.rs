@@ -40,6 +40,8 @@ use sea_orm::{ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, Qu
 
 use crate::aggregate::{decode, encode, pg_crud_repository};
 
+use domain_servers::{ConsoleSession, ConsoleSessionRepository};
+
 pg_crud_repository!(
     /// `firewall_plans` behind `FirewallPlanRepository`.
     PgFirewallPlanRepository,
@@ -1056,4 +1058,71 @@ fn to_db_timestamp(instant: jiff::Timestamp) -> sea_orm::entity::prelude::DateTi
     sea_orm::entity::prelude::DateTimeUtc::from_timestamp(seconds, nanos)
         .unwrap_or_default()
         .fixed_offset()
+}
+
+/// `console_sessions` behind `ConsoleSessionRepository`.
+#[derive(Debug, Clone)]
+pub struct PgConsoleSessionRepository {
+    connection: DatabaseConnection,
+}
+
+impl PgConsoleSessionRepository {
+    /// Wrap an open connection.
+    #[must_use]
+    pub fn new(connection: DatabaseConnection) -> Self {
+        Self { connection }
+    }
+}
+
+#[async_trait]
+impl ConsoleSessionRepository for PgConsoleSessionRepository {
+    async fn create(&self, session: &ConsoleSession) -> Result<(), DomainError> {
+        db_entities::parity::console_session::ActiveModel {
+            id: Set(session.id()),
+            payload: Set(encode(session)?),
+            server_id: Set(session.server_id().as_uuid()),
+            started_at: Set(to_db_timestamp(session.started_at())),
+        }
+        .insert(&self.connection)
+        .await
+        .map_err(crate::error::from_db_err)?;
+        Ok(())
+    }
+
+    async fn find_by_id(&self, id: uuid::Uuid) -> Result<Option<ConsoleSession>, DomainError> {
+        let row = db_entities::parity::console_session::Entity::find_by_id(id)
+            .one(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+        row.map(|row| decode(&row.payload)).transpose()
+    }
+
+    async fn finish(&self, id: uuid::Uuid, at: jiff::Timestamp) -> Result<(), DomainError> {
+        let row = db_entities::parity::console_session::Entity::find_by_id(id)
+            .one(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?
+            .ok_or_else(|| DomainError::not_found("console session"))?;
+        let mut session: ConsoleSession = decode(&row.payload)?;
+        session.finish(at);
+        let mut active: db_entities::parity::console_session::ActiveModel = row.into();
+        active.payload = Set(encode(&session)?);
+        active
+            .update(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+        Ok(())
+    }
+
+    async fn list_by_server(
+        &self,
+        server_id: ServerId,
+    ) -> Result<Vec<ConsoleSession>, DomainError> {
+        let rows = db_entities::parity::console_session::Entity::find()
+            .filter(db_entities::parity::console_session::Column::ServerId.eq(server_id.as_uuid()))
+            .all(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+        rows.into_iter().map(|row| decode(&row.payload)).collect()
+    }
 }

@@ -5,13 +5,16 @@ use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{ServerId, UserId};
 
-/// Revokes a user's active file transfer sessions for one server.
+/// Revokes a user's SFTP access on one server.
 ///
-/// The adapter reaches the server's node through the agent and invalidates the
-/// SFTP sessions for the account. A no-op fake records the calls in tests.
+/// The adapter invalidates every active SFTP session of the account and
+/// deletes its stored SFTP credentials, so the user has to generate fresh
+/// credentials before connecting again. A no-op fake records the calls in
+/// tests.
 #[async_trait]
 pub trait SftpRevoker: Send + Sync {
-    /// Revoke every active SFTP session of `user_id` on `server_id`.
+    /// Revoke every active SFTP session of `user_id` on `server_id` and
+    /// invalidate its stored credentials.
     async fn revoke_sftp(&self, server_id: ServerId, user_id: UserId) -> Result<(), DomainError>;
 }
 

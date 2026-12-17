@@ -93,6 +93,14 @@ identifier! {
     IpLogId,
     /// Identifier of a server group.
     ServerGroupId,
+    /// Identifier of a `PowerDNS` server.
+    DnsServerId,
+    /// Identifier of a DNS zone.
+    DnsZoneId,
+    /// Identifier of a record inside a DNS zone.
+    DnsRecordId,
+    /// Identifier of a domain forwarding entry.
+    DomainForwardingId,
 }
 
 /// A validated IPv4 subnet in CIDR notation.

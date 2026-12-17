@@ -40,12 +40,16 @@ pub enum AclResource {
     Logs,
     /// Panel settings.
     Settings,
+    /// Storage pools, storage servers, volumes, and disks.
+    Storage,
+    /// API credential pairs and MCP keys.
+    ApiCredentials,
 }
 
 impl AclResource {
     /// Every resource, in declaration order.
     #[must_use]
-    pub fn all() -> [Self; 13] {
+    pub fn all() -> [Self; 15] {
         [
             Self::Servers,
             Self::Users,
@@ -60,6 +64,8 @@ impl AclResource {
             Self::Monitoring,
             Self::Logs,
             Self::Settings,
+            Self::Storage,
+            Self::ApiCredentials,
         ]
     }
 
@@ -80,6 +86,8 @@ impl AclResource {
             Self::Monitoring => "monitoring",
             Self::Logs => "logs",
             Self::Settings => "settings",
+            Self::Storage => "storage",
+            Self::ApiCredentials => "api_credentials",
         }
     }
 }
@@ -246,7 +254,15 @@ pub struct ApiCredential {
     scope: CredentialScope,
     secret_hash: String,
     memo: String,
+    #[serde(default)]
+    allowed_ips: Vec<String>,
+    #[serde(default = "default_logging")]
+    logging: bool,
     revoked: bool,
+}
+
+const fn default_logging() -> bool {
+    true
 }
 
 impl ApiCredential {
@@ -276,6 +292,8 @@ impl ApiCredential {
             scope,
             secret_hash,
             memo: String::new(),
+            allowed_ips: Vec::new(),
+            logging: true,
             revoked: false,
         })
     }
@@ -316,6 +334,18 @@ impl ApiCredential {
         &self.memo
     }
 
+    /// The allowed source addresses, as IPs or CIDRs; empty allows any.
+    #[must_use]
+    pub fn allowed_ips(&self) -> &[String] {
+        &self.allowed_ips
+    }
+
+    /// Whether calls made with the pair are written to the API log.
+    #[must_use]
+    pub fn is_logging(&self) -> bool {
+        self.logging
+    }
+
     /// Whether the pair is revoked.
     #[must_use]
     pub fn is_revoked(&self) -> bool {
@@ -327,6 +357,40 @@ impl ApiCredential {
         self.memo = memo;
     }
 
+    /// Replace the source address allowlist.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for an entry that is neither an IP
+    /// address nor a CIDR block.
+    pub fn set_allowed_ips(&mut self, allowed_ips: Vec<String>) -> Result<(), DomainError> {
+        for entry in &allowed_ips {
+            if !is_valid_allowlist_entry(entry) {
+                return Err(DomainError::validation(
+                    "allowed_ips",
+                    format!("`{entry}` is not an IP address or CIDR block"),
+                ));
+            }
+        }
+        self.allowed_ips = allowed_ips;
+        Ok(())
+    }
+
+    /// Enable or disable writing calls made with the pair to the API log.
+    pub fn set_logging(&mut self, logging: bool) {
+        self.logging = logging;
+    }
+
+    /// Whether a call from `address` passes the allowlist.
+    #[must_use]
+    pub fn allows_address(&self, address: std::net::IpAddr) -> bool {
+        self.allowed_ips.is_empty()
+            || self
+                .allowed_ips
+                .iter()
+                .any(|entry| allowlist_entry_allows(entry, address))
+    }
+
     /// Revoke the pair.
     pub fn revoke(&mut self) {
         self.revoked = true;
@@ -336,6 +400,51 @@ impl ApiCredential {
     #[must_use]
     pub fn acts_as(&self, actor: UserId) -> bool {
         !self.revoked && self.owner == actor
+    }
+}
+
+fn is_valid_allowlist_entry(entry: &str) -> bool {
+    if entry.parse::<std::net::IpAddr>().is_ok() {
+        return true;
+    }
+    let Some((base, prefix)) = entry.split_once('/') else {
+        return false;
+    };
+    match (base.parse::<std::net::IpAddr>(), prefix.parse::<u8>()) {
+        (Ok(std::net::IpAddr::V4(_)), Ok(bits)) => bits <= 32,
+        (Ok(std::net::IpAddr::V6(_)), Ok(bits)) => bits <= 128,
+        _ => false,
+    }
+}
+
+fn allowlist_entry_allows(entry: &str, address: std::net::IpAddr) -> bool {
+    if let Ok(ip) = entry.parse::<std::net::IpAddr>() {
+        return ip == address;
+    }
+    let Some((base, prefix)) = entry.split_once('/') else {
+        return false;
+    };
+    let Ok(bits) = prefix.parse::<u8>() else {
+        return false;
+    };
+    match (base.parse::<std::net::IpAddr>(), address) {
+        (Ok(std::net::IpAddr::V4(net)), std::net::IpAddr::V4(ip)) if bits <= 32 => {
+            let mask = if bits == 0 {
+                0
+            } else {
+                u32::MAX << (32 - u32::from(bits))
+            };
+            (u32::from(net) & mask) == (u32::from(ip) & mask)
+        }
+        (Ok(std::net::IpAddr::V6(net)), std::net::IpAddr::V6(ip)) if bits <= 128 => {
+            let mask = if bits == 0 {
+                0
+            } else {
+                u128::MAX << (128 - u32::from(bits))
+            };
+            (u128::from(net) & mask) == (u128::from(ip) & mask)
+        }
+        _ => false,
     }
 }
 

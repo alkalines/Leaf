@@ -90,6 +90,8 @@ pub enum BackupServerKind {
     Local,
     /// A remote host over SSH.
     Ssh,
+    /// An FTP server.
+    Ftp,
     /// An S3-compatible bucket.
     S3,
     /// Dropbox.
@@ -98,19 +100,23 @@ pub enum BackupServerKind {
     GoogleDrive,
     /// `OneDrive`.
     OneDrive,
+    /// A `Backuply` chain destination.
+    Backuply,
 }
 
 impl BackupServerKind {
     /// Every kind, in declaration order.
     #[must_use]
-    pub fn all() -> [Self; 6] {
+    pub fn all() -> [Self; 8] {
         [
             Self::Local,
             Self::Ssh,
+            Self::Ftp,
             Self::S3,
             Self::Dropbox,
             Self::GoogleDrive,
             Self::OneDrive,
+            Self::Backuply,
         ]
     }
 
@@ -120,10 +126,12 @@ impl BackupServerKind {
         match self {
             Self::Local => "local",
             Self::Ssh => "ssh",
+            Self::Ftp => "ftp",
             Self::S3 => "s3",
             Self::Dropbox => "dropbox",
             Self::GoogleDrive => "google_drive",
             Self::OneDrive => "onedrive",
+            Self::Backuply => "backuply",
         }
     }
 }
@@ -141,10 +149,12 @@ impl FromStr for BackupServerKind {
         match text {
             "local" => Ok(Self::Local),
             "ssh" => Ok(Self::Ssh),
+            "ftp" => Ok(Self::Ftp),
             "s3" => Ok(Self::S3),
             "dropbox" => Ok(Self::Dropbox),
             "google_drive" => Ok(Self::GoogleDrive),
             "onedrive" => Ok(Self::OneDrive),
+            "backuply" => Ok(Self::Backuply),
             other => Err(DomainError::validation(
                 "kind",
                 format!("unknown backup server kind `{other}`"),
@@ -199,6 +209,9 @@ pub struct BackupServer {
     kind: BackupServerKind,
     bucket: String,
     directory: String,
+    /// The remote host (with optional port) the destination answers on.
+    #[serde(default)]
+    endpoint: Option<String>,
     credentials: Option<BackupCredentials>,
     nodes: BTreeSet<NodeId>,
 }
@@ -230,9 +243,21 @@ impl BackupServer {
             kind,
             bucket,
             directory,
+            endpoint: None,
             credentials: None,
             nodes: BTreeSet::new(),
         })
+    }
+
+    /// The remote host the destination answers on.
+    #[must_use]
+    pub fn endpoint(&self) -> Option<&str> {
+        self.endpoint.as_deref()
+    }
+
+    /// Set the remote host the destination answers on.
+    pub fn set_endpoint(&mut self, endpoint: Option<String>) {
+        self.endpoint = endpoint.filter(|value| !value.trim().is_empty());
     }
 
     /// The destination identifier.
@@ -602,6 +627,8 @@ mod tests {
                 kind
             );
         }
-        assert!(BackupServerKind::from_str("ftp").is_err());
+        assert!(BackupServerKind::from_str("ftp").is_ok());
+        assert!(BackupServerKind::from_str("backuply").is_ok());
+        assert!(BackupServerKind::from_str("carrier-pigeon").is_err());
     }
 }

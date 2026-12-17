@@ -14,7 +14,10 @@ serde.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 jiff.workspace = true
-workspace-hack = { version = "0.1", path = "../../workspace-hack" }
+hmac.workspace = true
+sha2.workspace = true
+hex.workspace = true
+async-trait.workspace = true
 
 # The crate's own tests exercise the fakes, and `just test` runs without
 # `--features`. A dev-dependency on itself turns `fakes` on for the test target

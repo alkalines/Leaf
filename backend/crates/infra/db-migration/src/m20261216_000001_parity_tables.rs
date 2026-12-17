@@ -27,6 +27,7 @@ impl MigrationTrait for Migration {
         create_backups(manager).await?;
         create_operations(manager).await?;
         create_platform(manager).await?;
+        create_dns(manager).await?;
 
         Ok(())
     }
@@ -55,6 +56,10 @@ impl MigrationTrait for Migration {
 
 /// The new tables, in reverse dependency order for rollback.
 const DROPPED_TABLES: &[&str] = &[
+    "domain_forwardings",
+    "dns_zones",
+    "dns_servers",
+    "console_sessions",
     "panel_settings",
     "hooks",
     "recipes",
@@ -128,8 +133,14 @@ const SERVER_COLUMNS: &[&str] = &[
     "self_shutdown",
     "previous_status",
     "pending_node",
+    "vnc_keymap",
+    "vnc_password_ciphertext",
 ];
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the server column list is one additive alter table statement"
+)]
 async fn extend_servers(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     manager
         .alter_table(
@@ -219,6 +230,17 @@ async fn extend_servers(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                 )
                 .add_column(ColumnDef::new(Alias::new("previous_status")).text().null())
                 .add_column(ColumnDef::new(Alias::new("pending_node")).uuid().null())
+                .add_column(
+                    ColumnDef::new(Alias::new("vnc_keymap"))
+                        .text()
+                        .not_null()
+                        .default("en-us"),
+                )
+                .add_column(
+                    ColumnDef::new(Alias::new("vnc_password_ciphertext"))
+                        .text()
+                        .null(),
+                )
                 .to_owned(),
         )
         .await
@@ -501,6 +523,48 @@ async fn create_platform(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     aggregate_table(manager, "recipes", Vec::new()).await?;
     aggregate_table(manager, "hooks", Vec::new()).await?;
     aggregate_table(manager, "panel_settings", Vec::new()).await?;
+    aggregate_table(
+        manager,
+        "console_sessions",
+        vec![
+            ColumnDef::new(Alias::new("server_id"))
+                .uuid()
+                .not_null()
+                .to_owned(),
+            ColumnDef::new(Alias::new("started_at"))
+                .timestamp_with_time_zone()
+                .not_null()
+                .to_owned(),
+        ],
+    )
+    .await?;
+    Ok(())
+}
+
+async fn create_dns(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    aggregate_table(manager, "dns_servers", Vec::new()).await?;
+    aggregate_table(
+        manager,
+        "dns_zones",
+        vec![
+            ColumnDef::new(Alias::new("server_id"))
+                .uuid()
+                .not_null()
+                .to_owned(),
+        ],
+    )
+    .await?;
+    aggregate_table(
+        manager,
+        "domain_forwardings",
+        vec![
+            ColumnDef::new(Alias::new("node_id"))
+                .uuid()
+                .not_null()
+                .to_owned(),
+        ],
+    )
+    .await?;
     Ok(())
 }
 
