@@ -7,7 +7,7 @@ Informing users about account and server events through in-panel notifications a
 ## ADDED Requirements
 
 ### Requirement: Notification events
-The panel SHALL notify users about account creation, password changes, being added to or removed from a server, server installation completion, server reinstall completion, backup completion for manual and scheduled backups, and backup restore completion or failure. Each event SHALL be individually enabled or disabled by installation mail settings.
+The panel SHALL notify users about account creation, being added to or removed from a server, server installation completion, server reinstall completion, backup completion for manual and scheduled backups, and backup restore completion or failure. Each event SHALL be individually enabled or disabled by installation mail settings.
 
 #### Scenario: Account created notification
 - **WHEN** an account is created for a user
@@ -20,6 +20,22 @@ The panel SHALL notify users about account creation, password changes, being add
 #### Scenario: Removed from server notified
 - **WHEN** a subuser is removed from a server
 - **THEN** that user receives a notification naming the server
+
+#### Scenario: Install completed notified
+- **WHEN** a server's first install completes
+- **THEN** the server owner receives a notification
+
+#### Scenario: Reinstall completed notified
+- **WHEN** a server is reinstalled
+- **THEN** the server owner receives a notification
+
+#### Scenario: Backup completed notified
+- **WHEN** a manual backup completes and manual backup notifications are enabled for the owner
+- **THEN** the owner receives a notification naming the backup
+
+#### Scenario: Scheduled backup completion respects preference
+- **WHEN** a scheduled backup completes and the owner has scheduled backup notifications enabled
+- **THEN** the owner receives a notification and users with the preference disabled do not
 
 #### Scenario: Restore completed notified
 - **WHEN** a backup restore completes

@@ -21,8 +21,12 @@ A user with schedule create permission SHALL create a schedule with a name, cron
 - **WHEN** the owner changes the schedule's hour
 - **THEN** the next run time is recomputed
 
+#### Scenario: Next run uses schedule timezone
+- **WHEN** the owner creates a daily schedule at 04:00 in a non-UTC timezone
+- **THEN** the next run time is computed in that timezone
+
 ### Requirement: Tasks
-A user with schedule update permission SHALL add, update, reorder, and delete tasks on a schedule. Each task SHALL have an action of power, command, delete files, or backup, a payload, a sequence position, an offset from 0 to 900 seconds, a queued flag, and a continue-on-failure flag. Task permissions SHALL follow the action, and a schedule SHALL hold at most the configured task limit.
+A user with schedule update permission SHALL add, update, reorder, and delete tasks on a schedule. Each task SHALL have an action of power, command, delete files, or backup, a payload, a sequence position, an offset from 0 to 900 seconds, a queued flag, and a continue-on-failure flag. Task permissions SHALL follow the action, and a schedule SHALL hold at most the configured task limit. An extension may register another task action.
 
 #### Scenario: Add power task
 - **WHEN** the owner adds a restart task at offset 60
@@ -48,8 +52,12 @@ A user with schedule update permission SHALL add, update, reorder, and delete ta
 - **WHEN** the owner deletes the middle task
 - **THEN** later tasks shift down one position
 
+#### Scenario: Unknown task action rejected
+- **WHEN** the owner adds a task whose action is not registered
+- **THEN** the response is 422
+
 ### Requirement: Execution
-An active schedule SHALL run at its next run time, executing tasks in sequence order with their offsets. A schedule marked online-only SHALL skip execution when the server is offline or stopping, or when its state cannot be read, without failing the schedule. A user with schedule update permission SHALL run a schedule immediately regardless of its active flag. A schedule SHALL NOT run while already processing.
+An active schedule SHALL run at its next run time, executing tasks in sequence order with their offsets. An online-only schedule skips when the server is offline or stopping, or its state cannot be read. A user with schedule update permission runs a schedule immediately regardless of its active flag. A schedule never runs while already processing. A failed task ends the schedule unless it allows continuing on failure; a conflict state skips the task and ends the schedule.
 
 #### Scenario: Scheduled tasks run in order
 - **WHEN** a schedule with a restart task and a command task reaches its run time
@@ -66,6 +74,22 @@ An active schedule SHALL run at its next run time, executing tasks in sequence o
 #### Scenario: Disabled schedule does not run
 - **WHEN** an inactive schedule reaches its next run time
 - **THEN** no tasks execute
+
+#### Scenario: Failed task stops schedule
+- **WHEN** a task fails and does not allow continuing on failure
+- **THEN** later tasks do not run and the schedule ends processing
+
+#### Scenario: Continue on failure runs next task
+- **WHEN** a task allowing continuation fails to reach the node
+- **THEN** the next task runs and the schedule continues
+
+#### Scenario: Conflict state ends schedule
+- **WHEN** a queued task runs while the server is suspended, installing, transferring, or on a maintenance node
+- **THEN** the task is not executed and the schedule ends processing
+
+#### Scenario: Schedule already processing skipped
+- **WHEN** the run time arrives while the schedule is still processing
+- **THEN** no second run starts
 
 ### Requirement: Schedule management and events
 A user with schedule read permission SHALL list and view schedules with their tasks. A user with schedule delete permission SHALL delete a schedule and its tasks. Creating, updating, running, and deleting a schedule and its tasks SHALL record activity events.

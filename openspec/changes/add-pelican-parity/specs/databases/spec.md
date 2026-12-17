@@ -7,7 +7,7 @@ Provisioning and managing a server's databases on administrator-defined database
 ## ADDED Requirements
 
 ### Requirement: Database hosts
-An administrator SHALL manage database hosts with a name, hostname, port, administrator credentials, maximum database count, and associated nodes. Credentials SHALL be stored encrypted and never returned by read endpoints. A host SHALL report full when its database count reaches its maximum.
+An administrator SHALL manage database hosts with a name, hostname, port, administrator credentials, maximum database count, and associated nodes. Credentials SHALL be stored encrypted and never returned by read endpoints. A host SHALL report full when its database count reaches its maximum. A node-restricted administrator SHALL only see and choose accessible nodes.
 
 #### Scenario: Host created
 - **WHEN** an administrator creates a host with port 3306 and a limit of 10
@@ -17,8 +17,12 @@ An administrator SHALL manage database hosts with a name, hostname, port, admini
 - **WHEN** the host's database count reaches its limit
 - **THEN** it reports full and new databases on it are refused
 
+#### Scenario: Restricted admin scoped
+- **WHEN** a node-restricted administrator lists or edits database hosts
+- **THEN** only hosts associated with their nodes or with no nodes are offered
+
 ### Requirement: Server databases
-A user with database create permission SHALL create a database on a host associated with the server's node, choosing a name, a remote access pattern, and an optional maximum user connection count. The panel SHALL prefix the database name and username with the server identifier, generate a password, and provision the database, user, and grant. Creation SHALL respect the server's and host's limits.
+A user with database create permission SHALL create a database on a host linked to the server's node with a name, remote access pattern, and optional connection limit. The panel prefixes name and username with the server identifier, generates a password, and provisions database, user, and grant within server and host limits. With random host selection enabled it chooses a linked or global host and generates a missing name; a global host requires random selection.
 
 #### Scenario: Database created
 - **WHEN** the owner creates a database named `app` on a linked host
@@ -48,18 +52,14 @@ A user with database create permission SHALL create a database on a host associa
 - **WHEN** the owner sets a maximum connection count of 50
 - **THEN** the created user is limited to 50 connections
 
-#### Scenario: Random host selection
-- **WHEN** random host selection is enabled and the owner omits the host
-- **THEN** an available linked host is chosen and the database name is generated
+#### Scenario: Random host and name chosen
+- **WHEN** random host selection is enabled and the owner omits the host and name
+- **THEN** an available linked or global host is chosen and a name is generated
 
 #### Scenario: Client databases disabled
 - **WHEN** the client database feature is disabled
 - **THEN** creating a database returns 403
 
-
-#### Scenario: Random host and name chosen
-- **WHEN** random host selection is enabled and the owner omits the host and name
-- **THEN** an available linked or global host is chosen and a name is generated
 ### Requirement: Listing, password rotation, and deletion
 A user with database read permission SHALL list databases, seeing passwords only with database view password permission. A user with database update permission SHALL rotate a database's password, returning the new one, and a failed rotation SHALL leave the existing account usable. A user with database delete permission SHALL delete the database and its user.
 

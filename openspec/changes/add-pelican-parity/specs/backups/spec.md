@@ -7,7 +7,7 @@ Creating, storing, restoring, and downloading point-in-time backups of a server'
 ## ADDED Requirements
 
 ### Requirement: Backup hosts
-An administrator SHALL manage backup hosts, each with a name, a storage kind of node-local or S3-compatible, a configuration, and associated nodes. A node SHALL use its associated host or, when random host selection is enabled, a global host with no node associations. Host credentials SHALL be stored encrypted and never returned by read endpoints, and the configuration SHALL be visible only to users with update permission. A node-restricted administrator SHALL only associate accessible nodes.
+An administrator SHALL manage backup hosts, each with a name, a storage schema of node-local or S3-compatible, a configuration, and associated nodes; an extension may register another schema. A node uses its associated host or, when random host selection is enabled, a global host with no node associations. Host credentials are encrypted and never returned, configuration is visible only with update permission, and a node-restricted administrator only associates accessible nodes.
 
 #### Scenario: Host associated with node
 - **WHEN** an administrator creates an S3 host and associates a node
@@ -34,7 +34,7 @@ An administrator SHALL manage backup hosts, each with a name, a storage kind of 
 - **THEN** only accessible nodes can be associated
 
 ### Requirement: Creating a backup
-A user with backup create permission SHALL request a backup with a name, ignored files, an optional lock flag, and whether to include the server configuration. The backup SHALL start in progress, the node SHALL produce the archive, and the panel SHALL record its completion status, size, checksum, and completion time when reported. Concurrent creates for one server SHALL be serialized. A server SHALL NOT exceed its backup limit and SHALL be throttled by the configured backup throttle.
+A user with backup create permission SHALL request a backup with a name, ignored files, an optional lock flag, and whether to include the server configuration. The backup starts in progress and the panel records completion status, size, checksum, and completion time when the node reports. Concurrent creates for one server are serialized, the server's backup limit and the configured throttle apply, and a scheduled backup is marked as scheduled.
 
 #### Scenario: Backup completes
 - **WHEN** the owner requests a backup and the node reports success
@@ -79,7 +79,7 @@ A user with backup read permission SHALL list and view backups. A user with back
 - **THEN** the URL downloads the archive and expires
 
 ### Requirement: Restoring a backup
-A user with backup restore permission SHALL restore a successful backup into its server, choosing whether to truncate existing files. Restore SHALL be refused while the server is not installed, suspended, or already restoring, and SHALL set the server to restoring until the node reports the outcome. A backup SHALL be restorable into a newly created server, and an administrator SHALL restore from a backup, from an S3 object key, or from a public URL, with non-public URLs rejected.
+A user with backup restore permission SHALL restore a successful backup into its server, choosing whether to truncate existing files. Restore is refused while the server is not installed, suspended, or already restoring, and sets the server to restoring until the node reports the outcome. A backup is restorable into a newly created server that starts the restore after its install completes. An administrator may also restore from an S3 key or a public URL, rejecting non-public URLs.
 
 #### Scenario: Restore starts
 - **WHEN** the owner restores a successful backup with truncate enabled
@@ -95,6 +95,10 @@ A user with backup restore permission SHALL restore a successful backup into its
 
 #### Scenario: Restore while busy refused
 - **WHEN** a restore is requested while the server is restoring or suspended
+- **THEN** the response is 409
+
+#### Scenario: Restore on uninstalled server refused
+- **WHEN** a restore is requested for a server that is not installed
 - **THEN** the response is 409
 
 #### Scenario: Restore from URL
@@ -121,7 +125,7 @@ When a server is deleted with keep-backups requested, its successful backups SHA
 - **THEN** the new server receives the backup's configuration and contents
 
 ### Requirement: Server configuration export and import
-A backup created with configuration included SHALL contain the server's configuration document. An administrator SHALL export a server's configuration separately and SHALL create a server from a backup or configuration, restoring the configuration and contents.
+A backup created with configuration included SHALL contain the server's configuration document. An administrator SHALL export a server's configuration separately and SHALL create a server from a backup or configuration, restoring the configuration and contents. A restore into a newly created server SHALL be tracked with pending, running, completed, or failed status, and a node restart SHALL mark an interrupted restore failed.
 
 #### Scenario: Config included
 - **WHEN** a backup is created with configuration included
