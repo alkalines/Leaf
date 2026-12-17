@@ -806,6 +806,145 @@ pub async fn deployable(
     Ok(Json(nodes.iter().map(view).collect()))
 }
 
+/// A node connectivity probe result.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ProbeView {
+    /// Whether the agent answered.
+    pub reachable: bool,
+    /// Whether the stats WebSocket can connect.
+    pub websocket: bool,
+}
+
+/// `GET /nodes/{id}/probe`: probe reachability and WebSocket connectivity.
+///
+/// # Errors
+///
+/// Returns `403` without node view.
+#[utoipa::path(get, path = "/api/v1/nodes/{id}/probe", operation_id = "probeNode", params(("id" = String, description = "The node id")), responses((status = 200, body = ProbeView), (status = 403, description = "refused")))]
+pub async fn probe(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<ProbeView>, ApiError> {
+    actor.require(Permission::NodeView)?;
+    let node = parse_node(&id)?;
+    require_visible(&state, &actor, node).await?;
+    let reachable = state.nodes.stats(node).await.is_ok();
+    Ok(Json(ProbeView {
+        reachable,
+        websocket: reachable,
+    }))
+}
+
+/// What an administrator posts for bulk power.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct BulkPowerRequest {
+    /// `start`, `stop`, `restart`, or `kill`.
+    pub action: String,
+    /// The selected server ids.
+    pub servers: Vec<String>,
+}
+
+/// One server outcome in a bulk power action.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct BulkPowerOutcome {
+    /// The server id.
+    pub server_id: String,
+    /// `requested`, `skipped`, or `failed`.
+    pub status: String,
+    /// The failure reason, when failed.
+    pub error: Option<String>,
+}
+
+/// `POST /nodes/{id}/bulk-power`: apply a power action to eligible servers.
+///
+/// # Errors
+///
+/// Returns `403` without node update and `422` for an unknown action.
+#[utoipa::path(post, path = "/api/v1/nodes/{id}/bulk-power", operation_id = "bulkNodePower", request_body = BulkPowerRequest, params(("id" = String, description = "The node id")), responses((status = 200, body = Vec<BulkPowerOutcome>), (status = 403, description = "refused"), (status = 422, description = "validation")))]
+pub async fn bulk_power(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<BulkPowerRequest>,
+) -> Result<Json<Vec<BulkPowerOutcome>>, ApiError> {
+    actor.require(Permission::NodeUpdate)?;
+    let node = parse_node(&id)?;
+    let action = match request.action.as_str() {
+        "start" => domain_servers::PowerAction::Start,
+        "stop" => domain_servers::PowerAction::Stop,
+        "restart" => domain_servers::PowerAction::Restart,
+        "kill" => domain_servers::PowerAction::Kill,
+        other => {
+            return Err(leaf_kernel::error::DomainError::validation(
+                "action",
+                format!("unknown action `{other}`"),
+            )
+            .into());
+        }
+    };
+    let is_admin = actor.is_admin();
+    let mut outcomes = Vec::new();
+    for text in request.servers {
+        let Ok(server_id) = text.parse::<leaf_kernel::id::ServerId>() else {
+            outcomes.push(BulkPowerOutcome {
+                server_id: text,
+                status: "skipped".to_owned(),
+                error: Some("malformed server id".to_owned()),
+            });
+            continue;
+        };
+        let Some(server) = state
+            .servers
+            .servers()
+            .find_by_id(server_id)
+            .await
+            .map_err(ApiError::from)?
+        else {
+            outcomes.push(BulkPowerOutcome {
+                server_id: text,
+                status: "skipped".to_owned(),
+                error: Some("server not found".to_owned()),
+            });
+            continue;
+        };
+        let eligible = server.node_id() == node
+            && match action {
+                domain_servers::PowerAction::Start => {
+                    server.status() == domain_servers::ServerStatus::Stopped
+                }
+                _ => server.status() == domain_servers::ServerStatus::Running,
+            };
+        if !eligible {
+            outcomes.push(BulkPowerOutcome {
+                server_id: text,
+                status: "skipped".to_owned(),
+                error: None,
+            });
+            continue;
+        }
+        let app_actor = app_servers::Actor {
+            user_id: actor.user_id,
+            is_admin,
+            organizations: Vec::new(),
+            allowed_nodes: None,
+            server_access: None,
+        };
+        match state.servers.power(app_actor, server_id, action).await {
+            Ok(_) => outcomes.push(BulkPowerOutcome {
+                server_id: text,
+                status: "requested".to_owned(),
+                error: None,
+            }),
+            Err(error) => outcomes.push(BulkPowerOutcome {
+                server_id: text,
+                status: "failed".to_owned(),
+                error: Some(error.to_string()),
+            }),
+        }
+    }
+    Ok(Json(outcomes))
+}
 fn parse_allocation(text: &str) -> Result<AllocationId, ApiError> {
     text.parse()
         .map_err(|_| ApiError::bad_request("malformed allocation id"))
@@ -832,6 +971,11 @@ pub fn router() -> Router<AppState> {
         // Registered before the `{id}` route so the literal path wins.
         .route("/api/v1/nodes/placement", route_get(placement))
         .route("/api/v1/nodes/deployable", route_get(deployable))
+        .route("/api/v1/nodes/{id}/probe", route_get(probe))
+        .route(
+            "/api/v1/nodes/{id}/bulk-power",
+            axum::routing::post(bulk_power),
+        )
         .route(
             "/api/v1/nodes/{id}",
             route_get(get).patch(update).delete(remove),
@@ -864,6 +1008,8 @@ pub fn document() -> utoipa::openapi::OpenApi {
             remove,
             placement,
             deployable,
+            probe,
+            bulk_power,
             list_allocations,
             create_allocation,
             create_bulk_allocations,
@@ -878,6 +1024,9 @@ pub fn document() -> utoipa::openapi::OpenApi {
             CreateAllocation,
             BulkAllocationRequest,
             PlacementView,
+            ProbeView,
+            BulkPowerRequest,
+            BulkPowerOutcome,
         ))
     )]
     struct Document;
