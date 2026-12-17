@@ -6,6 +6,7 @@ import {
 } from "@tanstack/react-router"
 import { LayoutDashboard, LogOut, Server, User } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { hasResource, useGrants } from "@/features/sessions/grants"
 import { requireSession } from "@/features/sessions/guard"
 import { useLogout, useSession } from "@/features/sessions/hooks"
 
@@ -20,12 +21,33 @@ export const Route = createFileRoute("/_app")({
   component: AppLayout,
 })
 
+/// One administration link and the resource that unlocks it.
+const ADMIN_LINKS: { to: string; label: string; resource: string }[] = [
+  { to: "/admin/nodes", label: "Nodes", resource: "nodes" },
+  { to: "/admin/users", label: "Users", resource: "users" },
+  { to: "/admin/media", label: "Media", resource: "media" },
+  { to: "/admin/storage", label: "Storage", resource: "storage" },
+  { to: "/admin/network", label: "Network", resource: "ip_pools" },
+  { to: "/admin/dns", label: "DNS", resource: "dns" },
+  { to: "/admin/firewall", label: "Firewall", resource: "firewall" },
+  { to: "/admin/backups", label: "Backups", resource: "backups" },
+  { to: "/admin/operations", label: "Operations", resource: "monitoring" },
+  { to: "/admin/clustering", label: "Clustering", resource: "nodes" },
+  { to: "/admin/platform", label: "Platform", resource: "plans" },
+  { to: "/admin/panel", label: "Panel", resource: "settings" },
+  { to: "/admin/security", label: "Security", resource: "settings" },
+]
+
 function AppLayout() {
   const session = useSession()
   const logout = useLogout()
   const router = useRouter()
+  const grants = useGrants()
   const account = session.data
   const isAdmin = account?.is_admin ?? false
+  const links = isAdmin
+    ? ADMIN_LINKS.filter((link) => hasResource(grants.data, link.resource))
+    : []
 
   return (
     <div className="flex min-h-screen flex-col sm:flex-row">
@@ -64,23 +86,20 @@ function AppLayout() {
           Account
         </Link>
 
-        {isAdmin ? (
+        {links.length > 0 ? (
           <>
             <p className="mt-3 hidden px-2 text-xs font-medium text-muted-foreground sm:block">
               Administration
             </p>
-            <Link
-              to="/admin/nodes"
-              className="flex shrink-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground data-[status=active]:bg-muted data-[status=active]:text-foreground"
-            >
-              Nodes
-            </Link>
-            <Link
-              to="/admin/users"
-              className="flex shrink-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground data-[status=active]:bg-muted data-[status=active]:text-foreground"
-            >
-              Users
-            </Link>
+            {links.map((link) => (
+              <Link
+                key={link.to}
+                to={link.to}
+                className="flex shrink-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground data-[status=active]:bg-muted data-[status=active]:text-foreground"
+              >
+                {link.label}
+              </Link>
+            ))}
           </>
         ) : null}
 

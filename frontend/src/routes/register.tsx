@@ -34,7 +34,15 @@ function RegisterScreen() {
         onSuccess: () => {
           signIn.mutate(
             { email, password },
-            { onSuccess: () => void navigate({ to: "/" }) },
+            {
+              onSuccess: (result) => {
+                if (result.status === "authenticated") {
+                  void navigate({ to: "/" })
+                } else {
+                  void navigate({ to: "/login" })
+                }
+              },
+            },
           )
         },
       },

@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query"
 import { redirect } from "@tanstack/react-router"
-import { getMe } from "@/client"
+import { getMe, myGrants } from "@/client"
 import { keys, toApiError } from "@/lib/api"
 
 /// The account behind the session, or `null` when nobody is logged in.
@@ -48,6 +48,35 @@ export async function requireAdmin(queryClient: QueryClient) {
   const session = await requireSession(queryClient)
 
   if (!session.is_admin) {
+    throw redirect({ to: "/" })
+  }
+
+  return session
+}
+
+/// The admin guard for one ACL resource: an administrator without the
+/// resource grant goes back to the dashboard, matching the menu that omits
+/// the section. The server-side refusal still decides.
+export async function requireAdminResource(
+  queryClient: QueryClient,
+  resource: string,
+) {
+  const session = await requireAdmin(queryClient)
+  const grants = await queryClient.query({
+    queryKey: keys.grants,
+    staleTime: "static",
+    queryFn: async () => {
+      try {
+        const { data } = await myGrants({ throwOnError: true })
+
+        return data ?? { admin: false, resources: [] }
+      } catch (error) {
+        throw toApiError(error)
+      }
+    },
+  })
+
+  if (grants.admin !== true || !grants.resources.includes(resource)) {
     throw redirect({ to: "/" })
   }
 
