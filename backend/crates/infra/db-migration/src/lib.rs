@@ -8,6 +8,7 @@ pub mod m20261216_000003_parity_tables;
 pub mod m20261217_000001_access_tables;
 pub mod m20261218_000001_security_tables;
 pub mod m20261219_000001_node_capacity;
+pub mod m20261220_000001_activity_logs;
 
 /// Every migration, in the order they apply.
 pub struct Migrator;
@@ -23,6 +24,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261217_000001_access_tables::Migration),
             Box::new(m20261218_000001_security_tables::Migration),
             Box::new(m20261219_000001_node_capacity::Migration),
+            Box::new(m20261220_000001_activity_logs::Migration),
         ]
     }
 }

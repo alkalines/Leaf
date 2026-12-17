@@ -138,10 +138,13 @@ impl RateLimitPolicies {
     /// The policy for `action`.
     #[must_use]
     pub fn get(&self, action: RateLimitAction) -> RateLimitPolicy {
-        self.policies.get(&action).copied().unwrap_or(RateLimitPolicy {
-            limit: 10,
-            window_seconds: 60,
-        })
+        self.policies
+            .get(&action)
+            .copied()
+            .unwrap_or(RateLimitPolicy {
+                limit: 10,
+                window_seconds: 60,
+            })
     }
 }
 

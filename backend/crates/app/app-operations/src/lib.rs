@@ -1,8 +1,11 @@
 //! `OperationsService`: tasks, cancellation, bulk operations, audit logs, and
 //! monitoring with CPU-threshold auto-suspension.
 
+pub mod activity;
+
 use std::sync::Arc;
 
+pub use activity::{ActivityDraft, ActivityService, ActivitySink};
 use domain_operations::{
     Alert, AlertId, AlertKind, AlertSeverity, AuditLogEntry, AuditLogFilter, AuditLogId,
     AuditLogKind, AuditLogRepository, AutoSuspendOutcome, BulkAction, BulkOperationReport,

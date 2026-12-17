@@ -37,9 +37,17 @@ async fn connect_locked() -> DatabaseConnection {
 
 /// Empty the panel tables, in foreign-key order.
 async fn clear(connection: &DatabaseConnection) {
+    connection
+        .execute_unprepared(
+            "SET leaf.activity_prune = 'on';
+             DELETE FROM activity_subjects;
+             DELETE FROM activity_logs;
+             RESET leaf.activity_prune;",
+        )
+        .await
+        .expect("clearing the activity tables");
     for table in [
         "email_changes",
-        "passkeys",
         "linked_identities",
         "identity_providers",
         "auth_tokens",
@@ -617,6 +625,51 @@ async fn device_session_issuer_stores_a_handoff_session() {
 
     assert_eq!(stored.user_id(), user);
     assert_eq!(stored.name(), "Handoff");
+}
+
+#[tokio::test]
+async fn pg_activity_repository_honours_the_contract() {
+    use domain_operations::ActivityRepository;
+    use persistence::PgActivityRepository;
+
+    let connection = connect_locked().await;
+
+    domain_operations::activity::run_activity_contract(|| {
+        let connection = connection.clone();
+        async move {
+            clear(&connection).await;
+            Arc::new(PgActivityRepository::new(connection)) as Arc<dyn ActivityRepository>
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn activity_logs_reject_direct_updates_and_deletes() {
+    let connection = connect_locked().await;
+    clear(&connection).await;
+    connection
+        .execute_unprepared(
+            "INSERT INTO activity_logs (id, event, at, ip, properties)
+             VALUES ('0195f0a0-0000-7000-8000-000000000001', 'server:start', now(), '127.0.0.1', '{}'::jsonb)",
+        )
+        .await
+        .expect("seeding an activity record");
+
+    let update = connection
+        .execute_unprepared(
+            "UPDATE activity_logs SET event = 'server:stop' WHERE id = '0195f0a0-0000-7000-8000-000000000001'",
+        )
+        .await;
+    assert!(update.is_err(), "updating an activity record must fail");
+
+    let delete = connection
+        .execute_unprepared(
+            "DELETE FROM activity_logs WHERE id = '0195f0a0-0000-7000-8000-000000000001'",
+        )
+        .await;
+    assert!(delete.is_err(), "deleting an activity record must fail");
+    clear(&connection).await;
 }
 
 /// Insert the user and organization rows SSO contract seeds point at.

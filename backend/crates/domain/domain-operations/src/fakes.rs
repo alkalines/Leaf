@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId};
 
+use crate::activity::{ActivityFilter, ActivityRecord, ActivityRepository};
 use crate::monitoring::{Alert, AuditLogEntry, AuditLogFilter, MonitoringSample};
 use crate::ports::{AuditLogRepository, MonitoringRepository, TaskRepository};
 use crate::task::{AlertId, Task, TaskFilter, TaskId, TaskSubject};
@@ -190,5 +191,36 @@ impl MonitoringRepository for InMemoryMonitoringRepository {
             .collect();
         alerts.sort_by_key(Alert::raised_at);
         Ok(alerts)
+    }
+}
+
+/// An [`ActivityRepository`] that keeps records in memory.
+#[derive(Debug, Default)]
+pub struct InMemoryActivityRepository {
+    records: Mutex<Vec<ActivityRecord>>,
+}
+
+#[async_trait]
+impl ActivityRepository for InMemoryActivityRepository {
+    async fn append(&self, record: &ActivityRecord) -> Result<(), DomainError> {
+        lock(&self.records).push(record.clone());
+        Ok(())
+    }
+
+    async fn list(&self, filter: &ActivityFilter) -> Result<Vec<ActivityRecord>, DomainError> {
+        let mut records: Vec<ActivityRecord> = lock(&self.records)
+            .iter()
+            .filter(|record| filter.matches(record))
+            .cloned()
+            .collect();
+        records.sort_by_key(ActivityRecord::at);
+        Ok(records)
+    }
+
+    async fn prune_before(&self, cutoff: jiff::Timestamp) -> Result<u64, DomainError> {
+        let mut records = lock(&self.records);
+        let before = records.len();
+        records.retain(|record| record.at() >= cutoff);
+        Ok((before - records.len()) as u64)
     }
 }

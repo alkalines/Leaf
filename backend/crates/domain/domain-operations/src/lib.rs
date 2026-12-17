@@ -1,5 +1,6 @@
 //! Operations: tasks, bulk operations, audit logs, monitoring samples, and alerts.
 
+pub mod activity;
 pub mod monitoring;
 pub mod ports;
 pub mod task;
@@ -7,14 +8,18 @@ pub mod task;
 #[cfg(feature = "fakes")]
 pub mod fakes;
 
+pub use activity::{
+    ActivityFilter, ActivityRecord, ActivityRepository, ActivitySubject, ActivitySubjectKind,
+    run_activity_contract,
+};
 pub use monitoring::{
     Alert, AlertKind, AlertSeverity, AuditLogEntry, AuditLogFilter, AuditLogKind,
     AutoSuspendOutcome, CpuAutoSuspendPolicy, MonitoringSample,
 };
 pub use ports::{AuditLogRepository, MonitoringRepository, TaskRepository};
 pub use task::{
-    AlertId, AuditLogId, BulkAction, BulkOperationReport, MonitoringSampleId, Task, TaskFilter,
-    TaskId, TaskStatus, TaskSubject, TaskType,
+    ActivityId, AlertId, AuditLogId, BulkAction, BulkOperationReport, MonitoringSampleId, Task,
+    TaskFilter, TaskId, TaskStatus, TaskSubject, TaskType,
 };
 
 #[cfg(feature = "fakes")]
@@ -22,6 +27,7 @@ pub use task::{
 mod contract_tests {
     use std::sync::Arc;
 
+    use super::activity::run_activity_contract;
     use super::fakes::{
         InMemoryAuditLogRepository, InMemoryMonitoringRepository, InMemoryTaskRepository,
     };
@@ -50,6 +56,15 @@ mod contract_tests {
     async fn in_memory_monitoring_repository_honours_the_contract() {
         run_monitoring_contract(|| {
             Arc::new(InMemoryMonitoringRepository::default()) as Arc<dyn MonitoringRepository>
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn in_memory_activity_repository_honours_the_contract() {
+        run_activity_contract(|| async {
+            Arc::new(super::fakes::InMemoryActivityRepository::default())
+                as Arc<dyn super::activity::ActivityRepository>
         })
         .await;
     }

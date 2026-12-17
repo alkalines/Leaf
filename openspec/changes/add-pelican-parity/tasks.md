@@ -16,7 +16,7 @@ Personal and organization API keys and bearer authentication were delivered by `
 
 ## 3. Activity log and webhooks
 
-- [ ] 3.1 Add the append-only `activity_logs` and subject tables, the `ActivitySink` port, and the service helper that records event, actor, IP, properties, access token, and subjects, and verify tests reject updates and deletes and prune only old records
+- [x] 3.1 Add the append-only `activity_logs` and subject tables, the `ActivitySink` port, and the service helper that records event, actor, IP, properties, access token, and subjects, and verify tests reject updates and deletes and prune only old records
 - [ ] 3.2 Record activity from every mutating service path (servers, files, backups, schedules, subusers, databases, allocations, startup, settings, transfers, users, roles, tokens) and verify representative events are written with the expected actor and subjects
 - [ ] 3.3 Add account and server activity feed endpoints with IP visibility and audit-record hiding, plus daemon activity ingestion that keeps only the reporting node's server events, defaults the IP, and keeps unparseable timestamps, and verify feed and ingestion scenarios
 - [ ] 3.4 Add administrative audit records on managed-record changes with changed-fields-only and secret redaction, and verify changed-field, redacted-secret, and unchanged-save scenarios

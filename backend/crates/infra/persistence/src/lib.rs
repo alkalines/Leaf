@@ -6,6 +6,7 @@
 
 pub mod access;
 pub mod active_organization;
+pub mod activity;
 mod aggregate;
 pub mod api_key;
 pub mod auth;
@@ -27,6 +28,7 @@ pub mod user;
 
 pub use access::PgSubuserRepository;
 pub use active_organization::PgActiveOrganizationStore;
+pub use activity::PgActivityRepository;
 pub use api_key::PgApiKeyRepository;
 pub use auth::PgTokenRepository;
 pub use challenge::PgChallengeStore;

@@ -81,6 +81,8 @@ identifier! {
     MonitoringSampleId,
     /// Identifier of a system alert.
     AlertId,
+    /// Identifier of an activity log record.
+    ActivityId,
 }
 
 /// What kind of long-running operation a task performs.

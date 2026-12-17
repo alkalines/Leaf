@@ -835,6 +835,10 @@ async fn build_state(
         .await
         .context("seeding the Root Admin role")?;
 
+    let activity_service = Arc::new(app_operations::ActivityService::new(
+        Arc::new(persistence::PgActivityRepository::new(connection.clone())),
+        Arc::clone(&clock),
+    ));
     Ok(http_core::AppState {
         auth,
         session_service,
@@ -849,6 +853,7 @@ async fn build_state(
         firewall,
         backups,
         operations,
+        activity: activity_service,
         clustering,
         platform,
         dns,

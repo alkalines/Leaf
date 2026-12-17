@@ -80,6 +80,8 @@ pub struct AppState {
     pub operations: Arc<OperationsService>,
     /// Node groups, server groups, and high availability.
     pub clustering: Arc<ClusteringService>,
+    /// Append-only activity recording and retention.
+    pub activity: Arc<app_operations::ActivityService>,
     /// Plans, notices, email, recipes, hooks, and panel operations.
     pub platform: Arc<PlatformService>,
     /// DNS servers, zones, records, reverse zones, plans, and forwarding.
