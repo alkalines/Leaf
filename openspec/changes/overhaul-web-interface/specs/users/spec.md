@@ -88,6 +88,25 @@ The installation SHALL configure an avatar provider of generated initials, grava
 - **WHEN** uploads are disabled
 - **THEN** the avatar comes from the configured provider and upload is refused
 
+### Requirement: Operator user management command
+The panel SHALL provide an operator command for creating, editing, deleting, and granting Root Admin to accounts without the web interface. Creating an account SHALL accept an email, a password, and optional username, display name, and admin flag. Editing SHALL change email, username, display name, password, or admin status. Deleting SHALL refuse an account that still owns servers or the last Root Admin. An operator password reset SHALL revoke the account's device sessions.
+
+#### Scenario: Create an administrator
+- **WHEN** an operator creates an account with the admin flag
+- **THEN** the account exists with Root Admin
+
+#### Scenario: Operator password reset revokes sessions
+- **WHEN** an operator sets a new password for an account
+- **THEN** the new password logs in and the account's device sessions are revoked
+
+#### Scenario: Delete account with servers refused
+- **WHEN** an operator deletes an account that still owns a server
+- **THEN** the command fails without deleting the account
+
+#### Scenario: Last Root Admin protected
+- **WHEN** an operator tries to delete the last Root Admin
+- **THEN** the command fails without deleting the account
+
 ## MODIFIED Requirements
 
 ### Requirement: Administrative role

@@ -109,7 +109,7 @@ export function TwoFactorChallenge({
 
   if (isHydrated && !token) {
     return (
-      <Card className={cn("w-full", className)}>
+      <Card className={cn("w-full max-w-sm", className)}>
         <CardHeader>
           <h1 className="text-xl font-semibold">Two-factor authentication</h1>
           <CardDescription>

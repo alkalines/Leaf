@@ -6,6 +6,10 @@
 # target/ between runs. Run `just build-toolchain` once first.
 # Runbook: docs/agents/environment.md
 
+# Pass recipe arguments to the shell as positional parameters so `"$@"` keeps
+# spaces and special characters intact.
+set positional-arguments
+
 backend := "backend"
 frontend := "frontend"
 
@@ -43,6 +47,15 @@ dev-db:
 # Run database migrations.
 migrate:
     {{cargo-run-db}} run -p db-migration
+
+# Create, edit, delete, or grant Root Admin to a panel account.
+user *args:
+    # Usage:
+    #   just user create <email> <password> [--username <name>] [--display-name <name>] [--admin]
+    #   just user edit <identifier> [--email <email>] [--username <name>] [--display-name <name>] [--password <password>] [--admin|--no-admin]
+    #   just user delete <identifier>
+    #   just user admin <identifier>
+    {{docker-cmd}} compose run --rm -T -e API_DATABASE_URL=postgres://leaf:leaf@postgres:5432/leaf backend cargo run -q -p leaf-api -- user "$@"
 
 # --- The backend dev stack --------------------------------------------------
 

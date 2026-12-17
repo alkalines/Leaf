@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query"
 import { Link, useNavigate } from "@tanstack/react-router"
+import { cn } from "cn"
 import { Eye, EyeOff } from "lucide-react"
 import { useState } from "react"
 import { listSignInProviders, startSsoSignIn } from "@/client"
@@ -100,7 +101,7 @@ export function SignIn({ className, redirectTo }: SignInProps) {
   const availableProviders = providers.data ?? []
 
   return (
-    <Card className={className}>
+    <Card className={cn("w-full max-w-sm", className)}>
       <CardHeader>
         <h1 className="text-xl font-semibold">Sign in</h1>
       </CardHeader>

@@ -36,16 +36,3 @@ export function ErrorAlert({ error }: { error: unknown }) {
     </p>
   )
 }
-
-/// A successful mutation's confirmation.
-export function StatusMessage({ message }: { message: string | null }) {
-  if (!message) {
-    return null
-  }
-
-  return (
-    <p role="status" className="text-sm text-muted-foreground">
-      {message}
-    </p>
-  )
-}

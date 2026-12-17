@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
+import { toast } from "sonner"
 import {
   createRole,
   listPermissions,
@@ -38,7 +39,7 @@ import {
 } from "@/components/ui/table"
 import { useSession } from "@/features/sessions/hooks"
 import { keys, toApiError } from "@/lib/api"
-import { AdminPageHeader, ErrorAlert, StatusMessage } from "./common"
+import { AdminPageHeader, ErrorAlert } from "./common"
 import { hasPermission } from "./permissions"
 import { adminKeys } from "./query-keys"
 import { assignRoleToUser, deleteRoleById, updateRoleById } from "./role-sdk"
@@ -70,7 +71,6 @@ export function AdminAccessScreen() {
   const [draft, setDraft] = useState<RoleDraft>(roleDraft(null))
   const [assignTarget, setAssignTarget] = useState<UserView | null>(null)
   const [assignRoleId, setAssignRoleId] = useState("")
-  const [message, setMessage] = useState<string | null>(null)
 
   const permissions = useQuery({
     queryKey: adminKeys.permissions,
@@ -133,7 +133,7 @@ export function AdminAccessScreen() {
     },
     onSuccess: () => {
       setEditor(null)
-      setMessage("Role saved.")
+      toast.success("Role saved.")
       void queryClient.invalidateQueries({ queryKey: adminKeys.roles })
       void queryClient.invalidateQueries({ queryKey: keys.users })
     },
@@ -144,7 +144,7 @@ export function AdminAccessScreen() {
       await deleteRoleById(id)
     },
     onSuccess: () => {
-      setMessage("Role deleted.")
+      toast.success("Role deleted.")
       void queryClient.invalidateQueries({ queryKey: adminKeys.roles })
     },
   })
@@ -156,7 +156,7 @@ export function AdminAccessScreen() {
     onSuccess: () => {
       setAssignTarget(null)
       setAssignRoleId("")
-      setMessage("Role assigned.")
+      toast.success("Role assigned.")
       void queryClient.invalidateQueries({ queryKey: keys.users })
     },
   })
@@ -199,7 +199,6 @@ export function AdminAccessScreen() {
       />
 
       <ErrorAlert error={failure} />
-      <StatusMessage message={message} />
 
       <section className="flex flex-col gap-2">
         <h2 className="text-sm font-semibold">Roles</h2>
@@ -253,7 +252,6 @@ export function AdminAccessScreen() {
                         size="sm"
                         disabled={remove.isPending}
                         onClick={() => {
-                          setMessage(null)
                           remove.mutate(role.id)
                         }}
                       >
@@ -337,7 +335,6 @@ export function AdminAccessScreen() {
               className="flex flex-col gap-3"
               onSubmit={(event) => {
                 event.preventDefault()
-                setMessage(null)
                 save.mutate({
                   id: editor.role?.id ?? null,
                   draft,
@@ -434,7 +431,6 @@ export function AdminAccessScreen() {
               onSubmit={(event) => {
                 event.preventDefault()
                 if (assignRoleId !== "") {
-                  setMessage(null)
                   assign.mutate({
                     userId: assignTarget.id,
                     roleId: assignRoleId,

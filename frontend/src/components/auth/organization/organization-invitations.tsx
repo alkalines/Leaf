@@ -14,6 +14,13 @@ import {
   ItemMedia,
   ItemTitle,
 } from "@/components/ui/item"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { errorMessage } from "@/features/sessions/hooks"
 import {
@@ -107,19 +114,22 @@ export function OrganizationInvitations({
             </Field>
             <Field className="w-32">
               <FieldLabel htmlFor="invite-role">Role</FieldLabel>
-              <select
-                id="invite-role"
-                className="h-8 w-full rounded-lg border border-input bg-background px-2 text-sm"
+              <Select
                 value={role}
+                onValueChange={setRole}
                 disabled={invite.isPending}
-                onChange={(event) => setRole(event.target.value)}
               >
-                {ROLES.map((option) => (
-                  <option key={option} value={option}>
-                    {option}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger id="invite-role" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {ROLES.map((option) => (
+                    <SelectItem key={option} value={option}>
+                      {option}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </Field>
             <Button type="submit" size="sm" disabled={invite.isPending}>
               Invite

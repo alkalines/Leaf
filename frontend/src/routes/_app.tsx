@@ -1,7 +1,23 @@
 import { createFileRoute, Link, Outlet } from "@tanstack/react-router"
-import { LayoutDashboard, Server, Settings, Shield } from "lucide-react"
+import {
+  Activity,
+  Building2,
+  Cpu,
+  HardDrive,
+  KeyRound,
+  LayoutDashboard,
+  Network,
+  Server,
+  Settings,
+  Shield,
+  Users,
+} from "lucide-react"
 
-import { OrganizationSwitcher } from "@/components/auth/organization/organization-switcher"
+import {
+  type AdminSection,
+  canAccessAdmin,
+  visibleSections,
+} from "@/components/admin/permissions"
 import { UserButton } from "@/components/auth/user/user-button"
 import { requireSession } from "@/features/sessions/guard"
 import { useSession } from "@/features/sessions/hooks"
@@ -21,10 +37,23 @@ export const Route = createFileRoute("/_app")({
 const navClass =
   "flex shrink-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm whitespace-nowrap text-muted-foreground hover:bg-muted hover:text-foreground data-[status=active]:bg-muted data-[status=active]:text-foreground"
 
+const adminIcons: Record<AdminSection["key"], typeof Shield> = {
+  nodes: Cpu,
+  users: Users,
+  access: KeyRound,
+  organizations: Building2,
+  servers: Server,
+  settings: Settings,
+  volumes: HardDrive,
+  networking: Network,
+  monitoring: Activity,
+}
+
 function AppLayout() {
   const session = useSession()
   const account = session.data
-  const isAdmin = account?.is_admin ?? false
+  const adminSections = account ? visibleSections(account) : []
+  const showAdmin = account ? canAccessAdmin(account) : false
 
   return (
     <div className="flex min-h-dvh flex-col sm:flex-row">
@@ -32,7 +61,7 @@ function AppLayout() {
           wider screen: a second copy for small screens would double every link
           in the accessible tree. */}
       <aside className="sticky top-0 z-30 flex shrink-0 flex-col gap-2 border-b bg-background p-2 sm:h-dvh sm:w-56 sm:border-r sm:border-b-0 sm:p-3">
-        <div className="flex items-center gap-2 sm:flex-col sm:items-stretch sm:gap-1">
+        <div className="flex items-center justify-between gap-2 sm:flex-col sm:items-stretch sm:gap-1">
           <Link
             to="/"
             className="mb-2 hidden items-center gap-2 px-2 py-1 text-sm font-semibold sm:flex"
@@ -40,7 +69,6 @@ function AppLayout() {
             <Brandmark className="truncate" />
           </Link>
 
-          <OrganizationSwitcher className="min-w-0 flex-1 justify-start sm:mb-2 sm:w-full sm:flex-none" />
           <div className="sm:hidden">
             <UserButton size="icon" align="end" side="bottom" />
           </div>
@@ -63,15 +91,20 @@ function AppLayout() {
             Settings
           </Link>
 
-          {isAdmin ? (
+          {showAdmin ? (
             <>
               <p className="mt-3 hidden px-2 text-xs font-medium text-muted-foreground sm:block">
                 Administration
               </p>
-              <Link to="/admin" className={navClass}>
-                <Shield className="size-4" />
-                Admin
-              </Link>
+              {adminSections.map((section) => {
+                const Icon = adminIcons[section.key]
+                return (
+                  <Link key={section.key} to={section.to} className={navClass}>
+                    <Icon className="size-4" />
+                    {section.label}
+                  </Link>
+                )
+              })}
             </>
           ) : null}
         </nav>

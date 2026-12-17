@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
+import { toast } from "sonner"
 import {
   addOrganizationMember,
   adminDeleteOrganization,
@@ -42,7 +43,7 @@ import {
 } from "@/components/ui/table"
 import { useSession } from "@/features/sessions/hooks"
 import { keys, toApiError } from "@/lib/api"
-import { AdminPageHeader, ErrorAlert, StatusMessage } from "./common"
+import { AdminPageHeader, ErrorAlert } from "./common"
 import { hasPermission } from "./permissions"
 import { adminKeys } from "./query-keys"
 
@@ -62,7 +63,6 @@ export function AdminOrganizationsScreen() {
   const [draft, setDraft] = useState({ name: "", slug: "" })
   const [memberUserId, setMemberUserId] = useState("")
   const [memberRole, setMemberRole] = useState("member")
-  const [message, setMessage] = useState<string | null>(null)
 
   const organizations = useQuery({
     queryKey: adminKeys.organizations,
@@ -140,7 +140,7 @@ export function AdminOrganizationsScreen() {
     },
     onSuccess: (data) => {
       setSelected(data)
-      setMessage("Organization updated.")
+      toast.success("Organization updated.")
       void queryClient.invalidateQueries({
         queryKey: adminKeys.organizations,
       })
@@ -153,7 +153,7 @@ export function AdminOrganizationsScreen() {
     },
     onSuccess: () => {
       setSelected(null)
-      setMessage("Organization deleted.")
+      toast.success("Organization deleted.")
       void queryClient.invalidateQueries({
         queryKey: adminKeys.organizations,
       })
@@ -174,7 +174,7 @@ export function AdminOrganizationsScreen() {
     },
     onSuccess: () => {
       setMemberUserId("")
-      setMessage("Member added.")
+      toast.success("Member added.")
       if (selected) {
         void queryClient.invalidateQueries({
           queryKey: adminKeys.organizationMembers(selected.id),
@@ -196,7 +196,7 @@ export function AdminOrganizationsScreen() {
       })
     },
     onSuccess: () => {
-      setMessage("Member role updated.")
+      toast.success("Member role updated.")
       if (selected) {
         void queryClient.invalidateQueries({
           queryKey: adminKeys.organizationMembers(selected.id),
@@ -213,7 +213,7 @@ export function AdminOrganizationsScreen() {
       })
     },
     onSuccess: () => {
-      setMessage("Member removed.")
+      toast.success("Member removed.")
       if (selected) {
         void queryClient.invalidateQueries({
           queryKey: adminKeys.organizationMembers(selected.id),
@@ -244,7 +244,6 @@ export function AdminOrganizationsScreen() {
       />
 
       <ErrorAlert error={failure} />
-      <StatusMessage message={message} />
 
       <Table>
         <TableHeader>
@@ -270,7 +269,6 @@ export function AdminOrganizationsScreen() {
                         name: organization.name,
                         slug: organization.slug,
                       })
-                      setMessage(null)
                     }}
                   >
                     Inspect
@@ -281,7 +279,6 @@ export function AdminOrganizationsScreen() {
                       size="sm"
                       disabled={remove.isPending}
                       onClick={() => {
-                        setMessage(null)
                         remove.mutate(organization.id)
                       }}
                     >
@@ -311,7 +308,6 @@ export function AdminOrganizationsScreen() {
                   className="flex flex-col gap-3"
                   onSubmit={(event) => {
                     event.preventDefault()
-                    setMessage(null)
                     save.mutate({ id: selected.id, draft })
                   }}
                 >
@@ -367,7 +363,6 @@ export function AdminOrganizationsScreen() {
                             <Select
                               value={member.role}
                               onValueChange={(role) => {
-                                setMessage(null)
                                 changeMemberRole.mutate({
                                   organizationId: selected.id,
                                   userId: member.user_id,
@@ -391,7 +386,6 @@ export function AdminOrganizationsScreen() {
                               size="sm"
                               disabled={removeMember.isPending}
                               onClick={() => {
-                                setMessage(null)
                                 removeMember.mutate({
                                   organizationId: selected.id,
                                   userId: member.user_id,
@@ -412,7 +406,6 @@ export function AdminOrganizationsScreen() {
                   onSubmit={(event) => {
                     event.preventDefault()
                     if (memberUserId !== "") {
-                      setMessage(null)
                       addMember.mutate({
                         organizationId: selected.id,
                         userId: memberUserId,

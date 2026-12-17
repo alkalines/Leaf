@@ -70,6 +70,9 @@
 - [x] 9.5 Add the settings area (account, security, appearance, organizations) with the profile, two-factor, passkey, linked-identity, API-key, and session-management cards, and verify each settings flow
 - [x] 9.6 Add the organization shell, switcher, and people/settings tabs with members, invitations, roles, and organization API keys, and verify organization management flows
 - [x] 9.7 Apply branding (name, logo, favicon, colors, accent) and the attribution footer across authenticated and sign-in screens, and verify each branding scenario
+- [x] 9.8 Match the auth shell and every auth card to the Better Auth UI centered `max-w-sm` layout and verify the sign-in and sign-up cards span the standard auth column
+- [x] 9.9 Move the organization switcher into the sidebar user menu with Personal first, organizations after, and Create organization, and verify Personal is always offered and clears the active organization
+- [x] 9.10 Replace the native invitation role select with the standard shadcn/ui select and verify the role choice submits the selected role
 
 ## 10. Frontend: admin console
 
@@ -80,8 +83,17 @@
 - [x] 10.5 Build the admin servers screen with owner/organization filter, and verify all-servers listing and filtering
 - [x] 10.6 Build the admin general settings screen (branding, colors, theme, naming, favicon, attribution, auth providers), and verify save and apply across the panel
 - [x] 10.7 Add the admin volumes, networking, and monitoring screens behind capability availability checks, and verify they stay hidden until their endpoints exist and render when present
+- [x] 10.8 Move admin navigation into the main sidebar Administration category with permission-filtered sections and remove the nested admin sidebar, and verify the navigation links and gating
+- [x] 10.9 Add the reusable card-framed data-grid component from `@reui/c-data-grid-19`, use it for admin tables, and refactor admin users to a row actions menu with a consolidated edit dialog and confirmed deletion, and verify edit, role assignment, and delete flows
+- [x] 10.10 Add the shadcn-style color picker component and use it for branding colors, and verify editing and saving a color
+- [x] 10.11 Replace inline success messages in the admin screens with sonner toasts, and verify the confirmation appears after saving
 
-## 11. Verification
+## 11. Operator user management
 
-- [ ] 11.1 Run `just verify` and verify the full pipeline is green
-- [x] 11.2 Run `openspec validate --all --strict` and verify every change and spec is valid
+- [ ] 11.1 Add the `leaf-api user create|edit|delete|admin` command wired to the auth and access services, with parsing and service tests covering create, edit, password reset revoking sessions, delete protections, and Root Admin grant
+- [ ] 11.2 Expose the operator user command through `just user` against the dev database and verify the recipe invokes the command
+
+## 12. Verification
+
+- [ ] 12.1 Run `just verify` and verify the full pipeline is green
+- [x] 12.2 Run `openspec validate --all --strict` and verify every change and spec is valid

@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router"
+import { cn } from "cn"
 import { useEffect, useState } from "react"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { FieldDescription } from "@/components/ui/field"
@@ -27,7 +28,7 @@ export function ResetLinkSent({ className }: ResetLinkSentProps) {
   }, [])
 
   return (
-    <Card className={className}>
+    <Card className={cn("w-full max-w-sm", className)}>
       <CardHeader>
         <h1 className="text-xl font-semibold">Check your email</h1>
       </CardHeader>

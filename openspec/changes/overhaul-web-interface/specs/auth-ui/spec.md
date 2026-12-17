@@ -21,6 +21,17 @@ The interface SHALL connect the auth and settings components to the panel's REST
 - **WHEN** the panel runs without any Better Auth server process
 - **THEN** the authentication views still complete sign-in, sign-up, and settings flows
 
+### Requirement: Auth views use the standard Better Auth UI layout
+Every authentication view SHALL render its card full width within the standard narrow centered Better Auth UI column, keeping the site branding and attribution footer visible around it.
+
+#### Scenario: Sign-in card uses the standard width
+- **WHEN** a visitor opens the sign-in view
+- **THEN** the sign-in card spans the full width of the standard narrow auth column
+
+#### Scenario: Sign-up card uses the standard width
+- **WHEN** a visitor opens the registration view
+- **THEN** the registration card spans the full width of the standard narrow auth column
+
 ### Requirement: Email or username sign-in
 The sign-in view SHALL accept either an email address or a username as the identifier, along with a password, and SHALL offer a registration link.
 

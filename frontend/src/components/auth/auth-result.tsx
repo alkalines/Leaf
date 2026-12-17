@@ -30,7 +30,7 @@ export function AuthResult({
   const target = redirectTo?.startsWith("/") ? redirectTo : "/"
 
   return (
-    <Card className={cn("w-full", className)}>
+    <Card className={cn("w-full max-w-sm", className)}>
       <CardHeader className="justify-items-center text-center">
         <Icon
           aria-hidden="true"

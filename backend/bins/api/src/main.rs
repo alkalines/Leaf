@@ -13,7 +13,7 @@ use agent_client::{AgentPool, NodeAddress, NodeLookup, PkiMaterial};
 use anyhow::{Context, bail};
 use app_access::AccessService;
 use app_api_keys::ApiKeyService;
-use app_auth::AuthService;
+use app_auth::{AuthPorts, AuthService, RegisterInput};
 use app_nodes::NodeService;
 use app_organizations::OrganizationService;
 use app_servers::ServerService;
@@ -22,11 +22,12 @@ use app_sso::{SsoPorts, SsoService};
 use axum::Router;
 use axum::http::{HeaderValue, Method, header};
 use crypto::{Argon2Hasher, TotpCode};
+use domain_users::{ProfilePreferences, User};
 use jobs::ApalisJobQueue;
 use leaf_config::ApiConfig;
 use leaf_kernel::clock::Clock;
 use leaf_kernel::clock::SystemClock;
-use leaf_kernel::id::NodeId;
+use leaf_kernel::id::{NodeId, RoleId, UserId};
 use persistence::{
     DeviceSessionIssuer, PgActiveOrganizationStore, PgApiKeyRepository, PgChallengeStore,
     PgEmailChangeLog, PgEmailChangeRepository, PgIdentityProviderRepository,
@@ -53,7 +54,10 @@ async fn main() -> anyhow::Result<()> {
     match std::env::args().nth(1).as_deref() {
         Some("openapi") => print_openapi(),
         Some("pki") => pki_command(),
-        Some(other) => bail!("unknown command `{other}`; expected `openapi`, `pki` or nothing"),
+        Some("user") => user_command().await,
+        Some(other) => {
+            bail!("unknown command `{other}`; expected `openapi`, `pki`, `user` or nothing")
+        }
         None => serve().await,
     }
 }
@@ -120,6 +124,331 @@ fn pki_command() -> anyhow::Result<()> {
         }
         _ => bail!("expected `pki init` or `pki issue-node <name>`"),
     }
+}
+
+/// What an operator asked the `user` subcommand to do.
+#[derive(Debug, PartialEq, Eq)]
+enum UserCommand {
+    Create {
+        email: String,
+        password: String,
+        username: Option<String>,
+        display_name: Option<String>,
+        admin: bool,
+    },
+    Edit {
+        identifier: String,
+        email: Option<String>,
+        username: Option<String>,
+        display_name: Option<String>,
+        password: Option<String>,
+        admin: Option<bool>,
+    },
+    Delete {
+        identifier: String,
+    },
+    Admin {
+        identifier: String,
+    },
+}
+
+/// Parse `leaf-api user <create|edit|delete|admin> ...`.
+fn parse_user_command(args: &[String]) -> anyhow::Result<UserCommand> {
+    match args.first().map(String::as_str) {
+        Some("create") => parse_create_user(&args[1..]),
+        Some("edit") => parse_edit_user(&args[1..]),
+        Some("delete") => {
+            parse_identifier_command(args, |identifier| UserCommand::Delete { identifier })
+        }
+        Some("admin") => {
+            parse_identifier_command(args, |identifier| UserCommand::Admin { identifier })
+        }
+        _ => bail!(
+            "expected `user create <email> <password> [--username <name>] [--display-name <name>] [--admin]`, \
+             `user edit <identifier> [--email <email>] [--username <name>] [--display-name <name>] \
+             [--password <password>] [--admin|--no-admin]`, `user delete <identifier>`, or \
+             `user admin <identifier>`"
+        ),
+    }
+}
+
+fn parse_create_user(args: &[String]) -> anyhow::Result<UserCommand> {
+    let (email, password) = match args {
+        [email, password, ..] => (email.clone(), password.clone()),
+        _ => bail!("`user create` needs an email and a password"),
+    };
+    let mut username = None;
+    let mut display_name = None;
+    let mut admin = false;
+    let mut index = 2;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--username" => username = Some(flag_value(args, &mut index, "--username")?),
+            "--display-name" => {
+                display_name = Some(flag_value(args, &mut index, "--display-name")?);
+            }
+            "--admin" => admin = true,
+            other => bail!("unknown option `{other}` for `user create`"),
+        }
+        index += 1;
+    }
+
+    Ok(UserCommand::Create {
+        email,
+        password,
+        username,
+        display_name,
+        admin,
+    })
+}
+
+fn parse_edit_user(args: &[String]) -> anyhow::Result<UserCommand> {
+    let Some(identifier) = args.first().cloned() else {
+        bail!("`user edit` needs an email, username, or id");
+    };
+    let mut email = None;
+    let mut username = None;
+    let mut display_name = None;
+    let mut password = None;
+    let mut admin = None;
+    let mut index = 1;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--email" => email = Some(flag_value(args, &mut index, "--email")?),
+            "--username" => username = Some(flag_value(args, &mut index, "--username")?),
+            "--display-name" => {
+                display_name = Some(flag_value(args, &mut index, "--display-name")?);
+            }
+            "--password" => password = Some(flag_value(args, &mut index, "--password")?),
+            "--admin" => {
+                if admin.is_some() {
+                    bail!("`--admin` and `--no-admin` cannot be combined");
+                }
+                admin = Some(true);
+            }
+            "--no-admin" => {
+                if admin.is_some() {
+                    bail!("`--admin` and `--no-admin` cannot be combined");
+                }
+                admin = Some(false);
+            }
+            other => bail!("unknown option `{other}` for `user edit`"),
+        }
+        index += 1;
+    }
+
+    if email.is_none()
+        && username.is_none()
+        && display_name.is_none()
+        && password.is_none()
+        && admin.is_none()
+    {
+        bail!("`user edit` needs at least one change");
+    }
+
+    Ok(UserCommand::Edit {
+        identifier,
+        email,
+        username,
+        display_name,
+        password,
+        admin,
+    })
+}
+
+fn parse_identifier_command(
+    args: &[String],
+    build: impl FnOnce(String) -> UserCommand,
+) -> anyhow::Result<UserCommand> {
+    match args {
+        [_, identifier] => Ok(build(identifier.clone())),
+        _ => bail!("expected exactly one email, username, or id"),
+    }
+}
+
+fn flag_value(args: &[String], index: &mut usize, flag: &str) -> anyhow::Result<String> {
+    *index += 1;
+    args.get(*index)
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("`{flag}` needs a value"))
+}
+
+/// `leaf-api user ...`: create, edit, delete, and grant Root Admin.
+async fn user_command() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    let command = parse_user_command(&args)?;
+    let config = ApiConfig::load().context("loading the API config")?;
+    let connection = Database::connect(&config.database_url)
+        .await
+        .context("connecting to the database")?;
+    let repositories = Repositories::new(&connection);
+    let auth = build_auth_service(&config, &connection, repositories.users.clone())?;
+    let access = AccessService::new(repositories.roles.clone(), repositories.users.clone());
+
+    match command {
+        UserCommand::Create {
+            email,
+            password,
+            username,
+            display_name,
+            admin,
+        } => {
+            let user = auth
+                .register_account(RegisterInput {
+                    email,
+                    username,
+                    password,
+                    display_name,
+                    captcha_response: None,
+                })
+                .await
+                .context("creating the user")?;
+            if admin || user.is_admin() {
+                grant_root_admin(&access, user.id()).await?;
+            }
+            println!("created {} ({})", user.email().as_str(), user.id());
+        }
+        UserCommand::Edit {
+            identifier,
+            email,
+            username,
+            display_name,
+            password,
+            admin,
+        } => {
+            let target = resolve_user(&auth, &identifier).await?;
+            if let Some(email) = email {
+                auth.change_email_as_admin(target.id(), &email)
+                    .await
+                    .context("changing the email")?;
+            }
+            if let Some(username) = username {
+                auth.change_username_as_admin(target.id(), &username)
+                    .await
+                    .context("changing the username")?;
+            }
+            if let Some(display_name) = display_name {
+                let current = auth
+                    .find_user(target.id())
+                    .await
+                    .context("loading the user")?;
+                let profile = current.profile();
+                let preferences = ProfilePreferences::with_extras(
+                    Some(display_name),
+                    profile.language().map(ToOwned::to_owned),
+                    profile.timezone().map(ToOwned::to_owned),
+                    profile.appearance(),
+                    profile.avatar().map(ToOwned::to_owned),
+                    profile.customization().cloned(),
+                )
+                .context("validating the display name")?;
+                auth.update_profile(target.id(), preferences)
+                    .await
+                    .context("updating the display name")?;
+            }
+            if let Some(password) = password {
+                auth.set_password_as_admin(target.id(), &password)
+                    .await
+                    .context("setting the password")?;
+            }
+            if let Some(admin) = admin {
+                set_root_admin(&access, target.id(), admin).await?;
+            }
+            let updated = auth
+                .find_user(target.id())
+                .await
+                .context("loading the updated user")?;
+            println!("updated {} ({})", updated.email().as_str(), updated.id());
+        }
+        UserCommand::Delete { identifier } => {
+            let target = resolve_user(&auth, &identifier).await?;
+            let owned = domain_servers::ServerRepository::list_by_owner(
+                repositories.servers.as_ref(),
+                target.id(),
+            )
+            .await
+            .context("checking the user's servers")?;
+            if !owned.is_empty() {
+                bail!(
+                    "{} still owns {} server(s)",
+                    target.email().as_str(),
+                    owned.len()
+                );
+            }
+            access
+                .ensure_root_admin(RoleId::new())
+                .await
+                .context("seeding the Root Admin role")?;
+            if access
+                .is_root_admin(target.id())
+                .await
+                .context("reading the user's roles")?
+                && access
+                    .root_admin_count()
+                    .await
+                    .context("counting Root Admins")?
+                    <= 1
+            {
+                bail!("the last Root Admin cannot be deleted");
+            }
+            auth.delete_user(target.id())
+                .await
+                .context("deleting the user")?;
+            println!("deleted {} ({})", target.email().as_str(), target.id());
+        }
+        UserCommand::Admin { identifier } => {
+            let target = resolve_user(&auth, &identifier).await?;
+            grant_root_admin(&access, target.id()).await?;
+            println!(
+                "granted Root Admin to {} ({})",
+                target.email().as_str(),
+                target.id()
+            );
+        }
+    }
+
+    Ok(())
+}
+
+async fn resolve_user(auth: &AuthService, identifier: &str) -> anyhow::Result<User> {
+    if let Ok(id) = identifier.parse::<UserId>() {
+        return auth.find_user(id).await.context("looking up the user");
+    }
+
+    auth.find_by_identifier(identifier)
+        .await
+        .context("looking up the user")?
+        .ok_or_else(|| anyhow::anyhow!("no user matches `{identifier}`"))
+}
+
+async fn grant_root_admin(access: &AccessService, user_id: UserId) -> anyhow::Result<()> {
+    let root = access
+        .ensure_root_admin(RoleId::new())
+        .await
+        .context("seeding the Root Admin role")?;
+    access
+        .assign_root_admin(user_id, root.id())
+        .await
+        .context("granting Root Admin")
+}
+
+async fn set_root_admin(
+    access: &AccessService,
+    user_id: UserId,
+    admin: bool,
+) -> anyhow::Result<()> {
+    if admin {
+        return grant_root_admin(access, user_id).await;
+    }
+
+    let root = access
+        .ensure_root_admin(RoleId::new())
+        .await
+        .context("seeding the Root Admin role")?;
+    access
+        .unassign_role(user_id, root.id())
+        .await
+        .context("revoking Root Admin")
 }
 
 async fn serve() -> anyhow::Result<()> {
@@ -217,20 +546,7 @@ async fn build_state(
         settings,
     } = repositories;
 
-    let mailer =
-        leaf_mailer::SmtpMailer::from_config(config.mail.clone()).context("building the mailer")?;
-    let auth = Arc::new(AuthService::new(app_auth::AuthPorts {
-        users: users.clone(),
-        tokens: Arc::new(PgTokenRepository::new(connection.clone())),
-        sessions: sessions.clone(),
-        email_changes: Arc::new(PgEmailChangeLog::new(connection.clone())),
-        hasher: Arc::new(Argon2Hasher),
-        totp: Arc::new(TotpCode::default()),
-        secrets: Arc::new(crypto::SecureSecrets),
-        mailer: Arc::new(mailer),
-        captcha: Arc::new(app_auth::NoCaptcha),
-        clock: Arc::clone(&clock),
-    }));
+    let auth = build_auth_service(config, connection, users.clone())?;
     let session_policy = leaf_kernel::policy::SessionPolicy {
         inactivity_seconds: config.session_inactivity_seconds,
         remember_me_seconds: config.session_remember_me_seconds,
@@ -336,6 +652,29 @@ fn build_sso(
         clock,
         web: Arc::new(webauthn),
         challenges: Arc::new(PgChallengeStore::new(connection.clone())),
+    })))
+}
+
+/// Assemble the auth service over the Postgres-backed adapters.
+fn build_auth_service(
+    config: &ApiConfig,
+    connection: &DatabaseConnection,
+    users: Arc<PgUserRepository>,
+) -> anyhow::Result<Arc<AuthService>> {
+    let mailer =
+        leaf_mailer::SmtpMailer::from_config(config.mail.clone()).context("building the mailer")?;
+
+    Ok(Arc::new(AuthService::new(AuthPorts {
+        users,
+        tokens: Arc::new(PgTokenRepository::new(connection.clone())),
+        sessions: Arc::new(PgSessionRepository::new(connection.clone())),
+        email_changes: Arc::new(PgEmailChangeLog::new(connection.clone())),
+        hasher: Arc::new(Argon2Hasher),
+        totp: Arc::new(TotpCode::default()),
+        secrets: Arc::new(crypto::SecureSecrets),
+        mailer: Arc::new(mailer),
+        captcha: Arc::new(app_auth::NoCaptcha),
+        clock: Arc::new(SystemClock),
     })))
 }
 
@@ -512,5 +851,97 @@ mod tests {
 
         let secure = cookie_header(true).await;
         assert!(secure.contains("Secure"), "{secure}");
+    }
+
+    #[test]
+    fn parses_a_user_create_with_optional_fields() {
+        let command = parse_user_command(&[
+            "create".to_owned(),
+            "alice@example.com".to_owned(),
+            "secret".to_owned(),
+            "--username".to_owned(),
+            "alice".to_owned(),
+            "--display-name".to_owned(),
+            "Alice Smith".to_owned(),
+            "--admin".to_owned(),
+        ])
+        .expect("parses");
+
+        assert_eq!(
+            command,
+            UserCommand::Create {
+                email: "alice@example.com".to_owned(),
+                password: "secret".to_owned(),
+                username: Some("alice".to_owned()),
+                display_name: Some("Alice Smith".to_owned()),
+                admin: true,
+            }
+        );
+    }
+
+    #[test]
+    fn parses_a_user_edit_with_changes() {
+        let command = parse_user_command(&[
+            "edit".to_owned(),
+            "alice".to_owned(),
+            "--email".to_owned(),
+            "alice@example.com".to_owned(),
+            "--password".to_owned(),
+            "new secret".to_owned(),
+            "--no-admin".to_owned(),
+        ])
+        .expect("parses");
+
+        assert_eq!(
+            command,
+            UserCommand::Edit {
+                identifier: "alice".to_owned(),
+                email: Some("alice@example.com".to_owned()),
+                username: None,
+                display_name: None,
+                password: Some("new secret".to_owned()),
+                admin: Some(false),
+            }
+        );
+    }
+
+    #[test]
+    fn parses_user_delete_and_admin() {
+        assert_eq!(
+            parse_user_command(&["delete".to_owned(), "alice".to_owned()]).expect("parses"),
+            UserCommand::Delete {
+                identifier: "alice".to_owned()
+            }
+        );
+        assert_eq!(
+            parse_user_command(&["admin".to_owned(), "alice".to_owned()]).expect("parses"),
+            UserCommand::Admin {
+                identifier: "alice".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn refuses_malformed_user_commands() {
+        assert!(parse_user_command(&["create".to_owned()]).is_err());
+        assert!(parse_user_command(&["edit".to_owned(), "alice".to_owned()]).is_err());
+        assert!(
+            parse_user_command(&[
+                "edit".to_owned(),
+                "alice".to_owned(),
+                "--admin".to_owned(),
+                "--no-admin".to_owned(),
+            ])
+            .is_err()
+        );
+        assert!(
+            parse_user_command(&[
+                "create".to_owned(),
+                "alice@example.com".to_owned(),
+                "secret".to_owned(),
+                "--unknown".to_owned(),
+            ])
+            .is_err()
+        );
     }
 }
