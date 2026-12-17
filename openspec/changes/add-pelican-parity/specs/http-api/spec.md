@@ -35,11 +35,19 @@ Every new endpoint, including admin, client, and daemon-facing routes, SHALL app
 ## MODIFIED Requirements
 
 ### Requirement: Every request is authorized
-Each endpoint SHALL derive the caller from the verified session or access key and SHALL NOT accept a client-supplied user or owner id in place of it. Admin-only endpoints refuse callers lacking the required permission with 403. Endpoints that act on a server SHALL allow the owner, an administrator, or a subuser holding the matching server permission.
+Each endpoint SHALL derive the caller from the verified session or access key and SHALL NOT accept a client-supplied user or owner id in place of it. Admin-only endpoints refuse callers lacking the required permission with 403. Endpoints that act on a server SHALL allow the owner (the owning user or a member of the owning organization according to their role), an administrator, or a subuser holding the matching server permission.
 
 #### Scenario: Non-admin refused on an admin endpoint
 - **WHEN** a logged-in non-admin calls an admin-only endpoint
 - **THEN** the response is 403 problem+json
+
+#### Scenario: Organization member allowed by role
+- **WHEN** an organization member with the required role calls an endpoint for an organization resource
+- **THEN** the request succeeds
+
+#### Scenario: Member refused without permission
+- **WHEN** an organization member without the required role calls an endpoint for an organization resource
+- **THEN** the response is 403
 
 #### Scenario: Subuser allowed by permission
 - **WHEN** a subuser with file read calls the file listing endpoint
