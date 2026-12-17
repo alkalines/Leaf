@@ -108,14 +108,6 @@ function AppLayout() {
               <p className="mt-3 hidden px-2 text-xs font-medium text-muted-foreground sm:block">
                 Administration
               </p>
-              <Link
-                to="/admin"
-                activeOptions={{ exact: true }}
-                className={navClass}
-              >
-                <LayoutGrid className="size-4" />
-                Overview
-              </Link>
               {adminSections.map((section) => {
                 const Icon = adminIcons[section.key]
                 return (
