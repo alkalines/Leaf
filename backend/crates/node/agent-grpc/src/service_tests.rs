@@ -576,6 +576,28 @@ async fn open_vnc_returns_a_session_with_keymap() {
     assert!(session.port > 0);
 }
 
+#[tokio::test]
+async fn cancel_transfer_discards_an_active_transfer_and_rejects_unknown_instances() {
+    let service = service();
+    let id = created_id(&service, InstanceKind::Container).await;
+
+    service
+        .cancel_transfer(tonic::Request::new(v1::CancelTransferRequest {
+            provider_id: id,
+        }))
+        .await
+        .expect("the mock cancels an active transfer");
+
+    let status = service
+        .cancel_transfer(tonic::Request::new(v1::CancelTransferRequest {
+            provider_id: "mock-missing".to_owned(),
+        }))
+        .await
+        .expect_err("an unknown instance cannot be cancelled");
+
+    assert_eq!(status.code(), tonic::Code::NotFound);
+}
+
 /// The spec the tests create with, for a caller that wants the same defaults.
 #[allow(dead_code)]
 fn default_spec() -> InstanceSpec {

@@ -173,6 +173,15 @@ pub trait LifecycleProvider: Send + Sync {
         Err(DomainError::unsupported("disk migrate"))
     }
 
+    /// Cancel an in-progress transfer and discard its staged data.
+    ///
+    /// # Errors
+    ///
+    /// Returns the provider's own failure.
+    async fn cancel_transfer(&self, _id: &ExternalId) -> Result<(), DomainError> {
+        Ok(())
+    }
+
     /// Change the guest hostname.
     ///
     /// # Errors

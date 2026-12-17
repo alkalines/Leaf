@@ -409,6 +409,13 @@ impl NodeGatewayParity for AgentPool {
         parity_call!(self, node, request, migrate_disk).map(|_response| ())
     }
 
+    async fn cancel_transfer(&self, node: NodeId, provider_id: &str) -> Result<(), DomainError> {
+        let request = v1::CancelTransferRequest {
+            provider_id: provider_id.to_owned(),
+        };
+        parity_call!(self, node, request, cancel_transfer).map(|_response| ())
+    }
+
     async fn set_hostname(
         &self,
         node: NodeId,

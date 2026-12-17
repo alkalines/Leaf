@@ -660,6 +660,27 @@ impl NodeAgentService {
         Ok(tonic::Response::new(v1::MigrateDiskResponse {}))
     }
 
+    /// Cancel an in-progress transfer and discard staged data.
+    ///
+    /// # Errors
+    ///
+    /// Returns the provider's failure mapped to a gRPC status.
+    pub async fn parity_cancel_transfer(
+        &self,
+        request: v1::CancelTransferRequest,
+    ) -> Result<tonic::Response<v1::CancelTransferResponse>, tonic::Status> {
+        let provider = self
+            .registry_ref()
+            .lifecycle_for_instance(&ExternalId::new(request.provider_id.clone()))
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        provider
+            .cancel_transfer(&ExternalId::new(request.provider_id))
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        Ok(tonic::Response::new(v1::CancelTransferResponse {}))
+    }
+
     /// Change the guest hostname.
     ///
     /// # Errors

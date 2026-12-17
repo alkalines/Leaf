@@ -648,6 +648,13 @@ impl NodeAgent for NodeAgentService {
         self.parity_migrate_disk(request.into_inner()).await
     }
 
+    async fn cancel_transfer(
+        &self,
+        request: tonic::Request<v1::CancelTransferRequest>,
+    ) -> Result<tonic::Response<v1::CancelTransferResponse>, tonic::Status> {
+        self.parity_cancel_transfer(request.into_inner()).await
+    }
+
     async fn set_hostname(
         &self,
         request: tonic::Request<v1::SetHostnameRequest>,

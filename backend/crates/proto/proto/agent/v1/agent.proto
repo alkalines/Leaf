@@ -58,6 +58,7 @@ service NodeAgent {
   rpc Resize(ResizeRequest) returns (stream ProvisionProgress);
   rpc Migrate(MigrateRequest) returns (stream ProvisionProgress);
   rpc MigrateDisk(MigrateDiskRequest) returns (MigrateDiskResponse);
+  rpc CancelTransfer(CancelTransferRequest) returns (CancelTransferResponse);
   rpc SetHostname(SetHostnameRequest) returns (SetHostnameResponse);
   rpc SetRootPassword(SetRootPasswordRequest) returns (SetRootPasswordResponse);
   rpc RestoreBackup(RestoreBackupRequest) returns (RestoreBackupResponse);
@@ -450,6 +451,12 @@ message MigrateDiskRequest {
 }
 
 message MigrateDiskResponse {}
+
+message CancelTransferRequest {
+  string provider_id = 1;
+}
+
+message CancelTransferResponse {}
 
 message SetHostnameRequest {
   string provider_id = 1;

@@ -43,7 +43,7 @@ Personal and organization API keys and bearer authentication were delivered by `
 - [x] 5.4 Implement single-server transfer (capacity check, allocation reservation with rollback, backup selection, old-node request, success and failure reports, cancellation, power blocking) and verify every transfer scenario
 - [x] 5.5 Implement batch transfer (node exclusivity, aggregate capacity, per-item statuses, stop and restart, backup selection, cancellation, timeout) and verify batch success, conflict, capacity, cancel, restart, and timeout scenarios
 - [x] 5.6 Implement node reachability and WebSocket connectivity probes, bulk power actions, and the node transfer-batch listing, and verify probe, bulk-action, and skip-ineligible scenarios
-- [ ] 5.7 Add transfer cancellation to the agent protocol and verify the cancellation contract and node-side discard scenarios
+- [x] 5.7 Add transfer cancellation to the agent protocol and verify the cancellation contract and node-side discard scenarios
 
 ## 6. Eggs, startup, mounts, and databases
 
