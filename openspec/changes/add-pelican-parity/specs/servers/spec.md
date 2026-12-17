@@ -40,20 +40,16 @@ A user with the matching permission SHALL rename the server, change its descript
 - **WHEN** an administrator marks the server to skip install scripts
 - **THEN** a reinstall leaves the install script unrun
 
-### Requirement: Command submission and resource snapshot
-A user with console control permission SHALL send one or more commands to a running server's console; sending to an offline server SHALL fail with 502. The panel SHALL expose the server's current resource utilization (CPU, memory, disk, network) to the owner or an administrator.
-
-#### Scenario: Command sent
-- **WHEN** the owner sends `say hello` to a running server
-- **THEN** the node receives the command and an activity record is logged
-
-#### Scenario: Offline server
-- **WHEN** the owner sends a command to a stopped server
-- **THEN** the response is 502
+### Requirement: Resource utilization snapshot
+The panel SHALL expose the server's current resource utilization (CPU, memory, disk, network) to the owner or an administrator, and SHALL report the node as unreachable instead of returning empty readings.
 
 #### Scenario: Utilization read
 - **WHEN** the owner requests current resources
 - **THEN** the latest CPU, memory, disk, and network readings appear
+
+#### Scenario: Unreachable node on resources
+- **WHEN** the server's node cannot be reached
+- **THEN** the request reports the node as unreachable
 
 ### Requirement: Server allocations by the owner
 A user with allocation permission SHALL list the server's allocations, add a free allocation within the allocation limit, change notes, mark an allocation primary, and release an allocation. Releasing the last allocation SHALL be refused, releasing the primary SHALL promote the lowest-id remaining allocation, and releasing SHALL clear notes, lock, and port display flags.
@@ -90,21 +86,6 @@ A user with allocation permission SHALL list the server's allocations, add a fre
 - **WHEN** client allocation creation is enabled and no free allocation exists in the configured range
 - **THEN** a new allocation is created within the range and bound to the server
 
-### Requirement: Suspension and unsuspension
-An administrator SHALL suspend a server and unsuspend it. Suspension SHALL stop the server, mark it suspended, and push the state to its node; unsuspension SHALL clear the suspended state and push it again. Suspending an already suspended server or unsuspending a normal server SHALL be a no-op. Suspension SHALL be refused with 409 during an active transfer. A suspended server SHALL refuse user operations.
-
-#### Scenario: Suspend running server
-- **WHEN** an administrator suspends a running server
-- **THEN** the server is stopped, marked suspended, and the node is updated
-
-#### Scenario: Unsuspend restores use
-- **WHEN** an administrator unsuspends the server
-- **THEN** the server is normal and the owner can power it again
-
-#### Scenario: User action on suspended server
-- **WHEN** the owner tries a power action on a suspended server
-- **THEN** the response is 409
-
 ### Requirement: Reinstall
 A user with reinstall permission or an administrator SHALL reinstall a server, entering the installing state and asking the node to rerun the egg's install script. The node's success report SHALL return the server to its prior state; a failure SHALL set the reinstall-failed state with the reason. A suspended server SHALL remain suspended after reinstall.
 
@@ -136,7 +117,7 @@ An administrator SHALL mark a server installed or uninstalled and SHALL view the
 - **THEN** the node's install output is returned
 
 ### Requirement: Server deletion variants
-An administrator SHALL delete a server normally or with force. A normal deletion SHALL fail if the node cannot be reached; a forced deletion SHALL remove the panel record despite node errors and report the node error. Deletion SHALL release the server's allocations and SHALL optionally keep successful backups. Deleting a server the node reports as unknown SHALL still remove the panel record.
+An administrator SHALL delete a server normally or with force. A normal deletion SHALL fail if the node cannot be reached; a forced deletion SHALL remove the panel record despite node errors and report the node error. Deletion SHALL release the server's allocations and SHALL optionally keep successful backups. Deleting a server the node reports as unknown SHALL still remove the panel record. Deletion SHALL also remove the server's databases from their hosts.
 
 #### Scenario: Normal deletion
 - **WHEN** an administrator deletes a server and the node confirms
@@ -190,7 +171,7 @@ The server detail interface SHALL offer tabs for console, files, backups, schedu
 ## MODIFIED Requirements
 
 ### Requirement: Server record
-Every server SHALL have a unique id, a short identifier, an owner, a hosting node, a name, a kind (VM, container, or game), a resource spec of CPU cores, memory and disk, an image, and provider-specific extras. A resource spec with a non-positive value SHALL be rejected. A game server SHALL also carry an egg, a startup command, variable values, a description, an icon, an external identifier, custom Docker labels, a skip-install-scripts flag, and the time it was installed.
+Every server SHALL have a unique id, a short identifier, an owner, a hosting node, a name, a kind (VM, container, or game), a resource spec of CPU cores, memory and disk, an image, and provider-specific extras; a non-positive resource value is rejected. A server also carries optional hostname, template or ISO, notes, tags, lock and rescue flags, bandwidth, speed caps, plan, suspension flags, and VM configuration. A game server also carries its egg, startup, variables, and presentation fields.
 
 #### Scenario: Valid record accepted
 - **WHEN** a server is created with a positive resource spec
@@ -204,9 +185,13 @@ Every server SHALL have a unique id, a short identifier, an owner, a hosting nod
 - **WHEN** a server is created with an organization as its owner
 - **THEN** the record carries that organization as its owner
 
+#### Scenario: Lifecycle fields stored
+- **WHEN** a server is created with a hostname and template
+- **THEN** the record carries both and defaults its lock and rescue flags to off
+
 #### Scenario: Game server carries startup
 - **WHEN** a game server is created with an egg
-- **THEN** the record carries the egg, its startup command, and its variable values
+- **THEN** the record carries the egg, its startup command, variable values, description, icon, external identifier, Docker labels, skip-install-scripts flag, and install time
 
 #### Scenario: Short identifier assigned
 - **WHEN** a server is created
@@ -232,7 +217,7 @@ Reading, changing, powering, or deleting a server SHALL be allowed only to its o
 - **THEN** the action is accepted
 
 ### Requirement: Server state machine
-A server SHALL be in exactly one state: `provisioning`, `running`, `stopped`, `error`, `deleting`, `installing`, `install_failed`, `reinstall_failed`, `suspended`, or `restoring_backup`. Only the transitions defined by the lifecycle SHALL be accepted; any other transition SHALL fail with a conflict error.
+A server SHALL be in exactly one state: `provisioning`, `running`, `stopped`, `error`, `deleting`, `rebuilding`, `cloning`, `migrating`, `resizing`, `rescuing`, `installing`, `install_failed`, `reinstall_failed`, `suspended`, or `restoring_backup`. Only the transitions defined by the lifecycle SHALL be accepted; any other transition SHALL fail with a conflict error.
 
 #### Scenario: Install transitions
 - **WHEN** a provisioning, running, or stopped server starts an install
@@ -262,6 +247,10 @@ A server SHALL be in exactly one state: `provisioning`, `running`, `stopped`, `e
 - **WHEN** a server in any state is marked as errored with a reason
 - **THEN** its state becomes `error` and the record carries the failure reason
 
+#### Scenario: Suspension round trip
+- **WHEN** a running server is suspended and later unsuspended
+- **THEN** its state goes `running → suspended → stopped` and unsuspension returns it to `stopped`
+
 #### Scenario: Install failure recorded
 - **WHEN** a server in `installing` reports failure
 - **THEN** its state becomes `install_failed` with the reason
@@ -273,3 +262,30 @@ A server SHALL be in exactly one state: `provisioning`, `running`, `stopped`, `e
 #### Scenario: Reinstall preserves suspension
 - **WHEN** a suspended server finishes reinstalling
 - **THEN** its state remains `suspended`
+
+### Requirement: Suspension
+An administrator SHALL suspend a server, stopping the instance, marking it suspended, and pushing the state to its node; an administrator or the owner SHALL unsuspend it, clearing suspension, pushing the state, and leaving it stopped until started. Suspending a suspended server or unsuspending a normal one is a no-op. Suspension is refused with 409 during an active transfer. A suspended server refuses user power and lifecycle actions with 409, and suspension is logged.
+
+#### Scenario: Suspend running server
+- **WHEN** an administrator suspends a running server
+- **THEN** the instance stops and the server reports suspended
+
+#### Scenario: Suspended server refuses power
+- **WHEN** the owner tries to start a suspended server
+- **THEN** the response is 409
+
+#### Scenario: Unsuspend clears suspension
+- **WHEN** an administrator unsuspends a suspended server
+- **THEN** the server reports not suspended and can be started
+
+#### Scenario: Suspend pushes state to node
+- **WHEN** an administrator suspends a server whose node is reachable
+- **THEN** the node receives the suspended configuration and stops the instance
+
+#### Scenario: Suspend during transfer refused
+- **WHEN** an administrator suspends a server with an active transfer
+- **THEN** the response is 409
+
+#### Scenario: Suspension no-op
+- **WHEN** an administrator suspends an already suspended server
+- **THEN** the server stays suspended and no state change is recorded

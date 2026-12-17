@@ -17,6 +17,10 @@ An administrator with panel log view permission SHALL list the panel's log files
 - **WHEN** an administrator views a log file
 - **THEN** its most recent lines appear
 
+#### Scenario: Download log
+- **WHEN** an administrator downloads a log file
+- **THEN** the response returns the file's contents
+
 #### Scenario: Non-admin refused
 - **WHEN** a regular user opens the logs page
 - **THEN** the response is 403
@@ -53,7 +57,3 @@ An administrator SHALL collect diagnostics from a node, including recent log lin
 #### Scenario: Unreachable node
 - **WHEN** the node cannot be reached
 - **THEN** the request reports the node as unreachable instead of returning empty diagnostics
-
-#### Scenario: Upload reports link
-- **WHEN** an administrator requests node diagnostics
-- **THEN** the redacted diagnostics appear

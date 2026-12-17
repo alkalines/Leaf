@@ -18,7 +18,7 @@ The agent service SHALL expose per-instance file operations: list a directory, s
 - **THEN** the agent answers not found
 
 ### Requirement: Signed file transfers
-The agent SHALL issue short-lived signed URLs for downloading and uploading files directly to the node, scoped to one instance, one path, and one action. An expired, altered, or reused-for-another-action URL SHALL be rejected.
+The panel SHALL mint short-lived signed URLs for downloading and uploading files directly to the node, scoped to one instance, one path where applicable, and one action, and the agent SHALL verify each URL before touching the filesystem. An expired, altered, or reused-for-another-action URL SHALL be rejected by the agent.
 
 #### Scenario: Download URL works
 - **WHEN** a client fetches a signed download URL before expiry
@@ -33,7 +33,7 @@ The agent SHALL issue short-lived signed URLs for downloading and uploading file
 - **THEN** the node refuses the request
 
 ### Requirement: Backup operations over the protocol
-The agent SHALL expose backup creation, deletion, and restore for an instance, reporting completion asynchronously with status, size, checksum, and the storage location. A backup host of node-local or S3-compatible kind SHALL be selectable per request. The agent SHALL report progress and failure with the reason.
+The agent SHALL expose backup creation, deletion, and restore for an instance, reporting completion asynchronously with status, size, checksum, and the storage location. A backup host of node-local or S3-compatible kind SHALL be selectable per request, and an extension may register another backup adapter. The agent SHALL report progress and failure with the reason.
 
 #### Scenario: Backup created
 - **WHEN** the panel requests a backup and the agent completes it
@@ -48,7 +48,7 @@ The agent SHALL expose backup creation, deletion, and restore for an instance, r
 - **THEN** the agent restores the archive and reports the outcome
 
 ### Requirement: Configuration and install operations
-The agent SHALL accept a full instance configuration update (resources, environment, startup, image, allocations, mounts) and apply it to the running instance, and SHALL run an instance's install script on request. Configuration updates SHALL be idempotent.
+The agent SHALL accept a full instance configuration update (resources, environment, startup, image, allocations, mounts, and the egg's process configuration) and apply it to the running instance, and SHALL run an instance's install script on request. Configuration updates SHALL be idempotent.
 
 #### Scenario: Configuration applied
 - **WHEN** the panel updates a server's memory limit and sends the configuration
@@ -63,7 +63,7 @@ The agent SHALL accept a full instance configuration update (resources, environm
 - **THEN** the agent runs the script in the install container and reports the result
 
 ### Requirement: Transfer operations
-The agent SHALL export an instance for transfer to another node and import an exported instance on the receiving node, streaming progress and reporting failure with the reason. A transfer credential SHALL be scoped to one instance and SHALL expire.
+The agent SHALL export an instance for transfer to another node and import an exported instance on the receiving node, streaming progress and reporting failure with the reason. The agent SHALL cancel an in-progress transfer on request, stopping the export or import and discarding partial state. A transfer credential SHALL be scoped to one instance and SHALL expire.
 
 #### Scenario: Export and import
 - **WHEN** a node exports a server and another node imports it
@@ -76,3 +76,7 @@ The agent SHALL export an instance for transfer to another node and import an ex
 #### Scenario: Credential expiry
 - **WHEN** an import uses an expired transfer credential
 - **THEN** the node refuses the request
+
+#### Scenario: Transfer cancelled
+- **WHEN** the panel asks the node to cancel an in-progress transfer
+- **THEN** the node stops the transfer and discards partial state

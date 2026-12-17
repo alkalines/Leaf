@@ -35,7 +35,7 @@ The console SHALL keep the user's recent command history while the page is open 
 ## MODIFIED Requirements
 
 ### Requirement: Console endpoint
-`GET /servers/{id}/console` SHALL be a bidirectional WebSocket relaying the instance's console, restricted to the server's owner, an administrator, or a subuser holding websocket connect and console control. A user who has neither SHALL be refused.
+`GET /servers/{id}/console` SHALL be a bidirectional WebSocket relaying the instance's console, restricted to the server's owner, an administrator, or a subuser holding websocket connect and console control. A user who has neither SHALL be refused. For VMs the endpoint SHALL relay a VNC session proxied through the panel over noVNC, with a VNC password settable by the owner and a configurable keymap. For other kinds the endpoint SHALL relay the text console as before.
 
 #### Scenario: Console over WebSocket
 - **WHEN** the owner opens the console WebSocket and sends input
@@ -44,6 +44,14 @@ The console SHALL keep the user's recent command history while the page is open 
 #### Scenario: Stranger cannot open the console
 - **WHEN** a user who is neither owner, admin, nor permitted subuser opens a server's console
 - **THEN** the connection is refused
+
+#### Scenario: VNC session for a VM
+- **WHEN** the owner opens a running VM's console
+- **THEN** a noVNC session attaches and keyboard and video flow through it
+
+#### Scenario: VNC password changed
+- **WHEN** the owner sets a new VNC password
+- **THEN** the next console session requires it
 
 #### Scenario: Subuser without console permission refused
 - **WHEN** a subuser without console control opens the console

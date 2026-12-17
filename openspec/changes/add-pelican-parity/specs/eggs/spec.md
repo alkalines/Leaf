@@ -7,7 +7,7 @@ Reusable game server templates that define images, startup commands, install scr
 ## ADDED Requirements
 
 ### Requirement: Egg definition
-An administrator SHALL create, view, update, and delete eggs, each carrying a name, identifier, author, description, icon, Docker images (at least one), startup commands (at least one, distinct), install script container, entry point, privileged-script flag, and script, configuration files, startup, stop, and log configuration, features, a file denylist, a force-outgoing-IP flag, an update URL, and tags. An egg with servers using it or with child eggs SHALL NOT be deleted.
+An administrator SHALL create, view, update, and delete eggs, each carrying a name, identifier, author, description, icon, Docker images (at least one), startup commands (at least one, distinct), install script container, entry point, privileged-script flag, and script, configuration files, startup detection, stop command, log configuration, features, a file denylist, a force-outgoing-IP flag, an update URL, and tags. An egg with servers using it or with child eggs SHALL NOT be deleted.
 
 #### Scenario: Egg created
 - **WHEN** an administrator creates an egg with an image and a startup command
@@ -39,6 +39,29 @@ An egg SHALL define variables with a name, description, environment name, defaul
 #### Scenario: Reserved environment name rejected
 - **WHEN** an administrator uses `SERVER_PORT` as an environment name
 - **THEN** the response is 422
+
+### Requirement: Egg configuration files and process configuration
+An egg SHALL declare configuration files, startup detection, a stop command, and log configuration, and the panel SHALL include them in the server configuration sent to the node. Each configuration file names a path, a parser, and find keys mapped to variable values with optional conditional replacement; a malformed entry is skipped. The stop command is a console command or, prefixed with `^`, a kill signal. Placeholders resolve to server values, memory, and the primary allocation.
+
+#### Scenario: Config file resolves variable
+- **WHEN** an egg configuration file maps a find key to a variable and the server has a value for it
+- **THEN** the server configuration sent to the node contains the file, its parser, and the replacement with the server's value
+
+#### Scenario: Conditional replacement
+- **WHEN** a find key maps different replacements for different values and the variable matches one
+- **THEN** only the matching replacement is included
+
+#### Scenario: Malformed config entry skipped
+- **WHEN** an egg configuration file entry has no find keys
+- **THEN** the entry is skipped and the rest of the configuration is sent
+
+#### Scenario: Stop signal
+- **WHEN** an egg's stop command starts with `^`
+- **THEN** the node receives a kill signal with that value instead of a console command
+
+#### Scenario: Startup detection lines
+- **WHEN** an egg declares startup detection lines
+- **THEN** the node receives those lines and the ANSI stripping setting
 
 ### Requirement: Egg import and export
 An administrator SHALL export an egg as a YAML or JSON document and import an egg from a document or URL. Import SHALL validate the document, rename reserved environment names and rewrite matching startup placeholders, and reject malformed documents. The panel SHALL check configured eggs for updates from their update URL and cache the available version.
@@ -83,7 +106,7 @@ The panel SHALL refresh an egg catalog from a configured index, search it, and i
 - **THEN** the request reports the failure and existing eggs are unchanged
 
 ### Requirement: Egg features
-An egg SHALL declare supported features, and the panel SHALL apply each feature's validation and behavior for servers using the egg, including process limits, Steam disk space, Java version, Minecraft EULA, and GSL token where declared.
+An egg SHALL declare supported features, and the panel SHALL apply each feature's validation and behavior for servers using the egg, including process limits, Steam disk space, Java version, Minecraft EULA, and GSL token where declared. An extension may register another feature rule.
 
 #### Scenario: Feature behavior applied
 - **WHEN** a server uses an egg declaring a supported feature

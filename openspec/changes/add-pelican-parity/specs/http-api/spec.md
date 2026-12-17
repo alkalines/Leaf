@@ -2,7 +2,6 @@
 
 ## ADDED Requirements
 
-
 ### Requirement: Per-resource rate limits
 The panel SHALL rate limit resource-consuming actions per server and per user, including websocket connections, allocation creation, backup restore, database creation, schedule creation, subuser creation, and file pull. Requests beyond a limit SHALL receive 429. A user lacking the permission for the resource SHALL be throttled separately so they cannot exhaust the server's allowance.
 
@@ -15,7 +14,7 @@ The panel SHALL rate limit resource-consuming actions per server and per user, i
 - **THEN** they are throttled on their own key without affecting other users' allowances
 
 ### Requirement: Signed URL responses
-Endpoints that hand off binary transfer SHALL return a signed URL object with the URL and its expiry. The URL SHALL be usable without a session and SHALL expire after its stated lifetime.
+Endpoints that hand off binary transfer SHALL return a signed URL object with the URL and its expiry. The URL SHALL be usable without a session and SHALL expire after its stated lifetime. The panel SHALL mint the signed URL and the node agent SHALL verify it.
 
 #### Scenario: Signed URL returned
 - **WHEN** a client requests a file download
@@ -30,12 +29,12 @@ Every new endpoint, including admin, client, and daemon-facing routes, SHALL app
 
 #### Scenario: New routes in document
 - **WHEN** the OpenAPI document is fetched
-- **THEN** it lists the file, backup, schedule, egg, subuser, activity, webhook, mount, database, transfer, and node configuration routes
+- **THEN** it lists the file, backup, schedule, egg, role, subuser, plugin, activity, webhook, mount, database, transfer, node configuration, and daemon-facing routes
 
 ## MODIFIED Requirements
 
 ### Requirement: Every request is authorized
-Each endpoint SHALL derive the caller from the verified session or access key and SHALL NOT accept a client-supplied user or owner id in place of it. Admin-only endpoints refuse callers lacking the required permission with 403. Endpoints that act on a server SHALL allow the owner (the owning user or a member of the owning organization according to their role), an administrator, or a subuser holding the matching server permission.
+Each endpoint SHALL derive the caller from the verified session or API key and SHALL NOT accept a client-supplied user or owner id in place of it. Admin-only endpoints refuse callers lacking the required permission with 403. Endpoints that act on a server SHALL allow the owner (the owning user or a member of the owning organization according to their role), an administrator, or a subuser holding the matching server permission.
 
 #### Scenario: Non-admin refused on an admin endpoint
 - **WHEN** a logged-in non-admin calls an admin-only endpoint

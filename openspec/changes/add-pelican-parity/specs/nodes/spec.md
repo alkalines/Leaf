@@ -32,8 +32,12 @@ A node SHALL carry an address, a scheme of HTTP or HTTPS, a behind-proxy flag, d
 - **WHEN** a node is marked behind a proxy
 - **THEN** its listen port equals its connect port
 
+#### Scenario: Node tags and public flag stored
+- **WHEN** an administrator marks a node public and assigns tags
+- **THEN** the node reports the public flag and its tags
+
 ### Requirement: Node configuration document and deployment
-The panel SHALL produce a node's configuration document from its fields and credentials, redacting credentials for callers without node update permission, and SHALL generate a copyable deployment command carrying a short-lived credential for the node. Rotating the credential SHALL invalidate the previous one. Updating a node SHALL push the new configuration to its agent; if the push fails the change SHALL still be saved and the failure reported.
+The panel SHALL produce a node's configuration document from its fields and credentials, redacting credentials for callers without node update permission, and SHALL generate a copyable deployment command carrying a short-lived credential. Rotating the credential invalidates the previous one. Updating a node pushes the new configuration to its agent; if the push fails the change is saved and the failure reported. Daemon configuration overrides stay in the agent configuration.
 
 #### Scenario: Configuration document
 - **WHEN** an administrator requests a node's configuration
@@ -125,22 +129,26 @@ An allocation's lock SHALL prevent release by users without node update permissi
 ## MODIFIED Requirements
 
 ### Requirement: Node identity
-Every node SHALL have a unique id, a name, an address made of a hostname and a gRPC port, a location label, and a connection status drawn from a fixed set. An id, name, hostname, and port are required; a status outside the fixed set SHALL be rejected.
+Every node SHALL have a unique id, a name, an address made of a hostname and a gRPC port, a location label, a hypervisor kind, membership in a node group, a maintenance flag, and a connection status drawn from a fixed set. An id, name, hostname, and port are required; a status outside the fixed set SHALL be rejected. A node in maintenance SHALL refuse server creation with 409.
 
 #### Scenario: Node record fields
 - **WHEN** a node is created
-- **THEN** it carries id, name, hostname, gRPC port, location, and status
+- **THEN** it carries id, name, hostname, gRPC port, location, kind, group, maintenance flag, and status
 
 #### Scenario: Unknown status rejected
 - **WHEN** a node status value outside the fixed set is used
 - **THEN** building or updating the node fails with a validation error
 
+#### Scenario: Maintenance blocks creation
+- **WHEN** a server is created naming a node in maintenance
+- **THEN** the response is 409
+
 ### Requirement: Registering a node
-An administrator SHALL be able to register a node with its name, address, and location, and list, inspect, update, and remove nodes. A node with servers still on it SHALL NOT be removable. Listing and inspecting nodes SHALL report liveness computed from the last report.
+An administrator SHALL be able to register a node with its name, address, location, hypervisor kind, and group, and list, inspect, update, and remove nodes. A node with servers still on it SHALL NOT be removable. Node reads SHALL include capacity (CPU, memory, disk totals and allocation) and the versions of the software it runs.
 
 #### Scenario: Register and list
 - **WHEN** an administrator registers a node
-- **THEN** the node appears in the list with the registered fields
+- **THEN** the node appears in the list with the registered fields and capacity
 
 #### Scenario: Removal with servers blocked
 - **WHEN** an administrator removes a node that still hosts a server
@@ -151,7 +159,7 @@ An administrator SHALL be able to register a node with its name, address, and lo
 - **THEN** the node appears offline in the list
 
 ### Requirement: Node administration over HTTP
-Node and allocation endpoints SHALL require the matching administrative permission: create, list, inspect, update, and delete nodes (409 when the node still has servers), manage allocations per node, and stream node stats over WebSocket. A user without the permission receives 403. A node-restricted user SHALL only see and act on nodes in their restriction. The node collection SHALL support filtering and sorting, the deployable query, the configuration document, and the deployment command.
+Node and allocation endpoints SHALL require the matching administrative permission: node create, list, inspect, update, and delete (409 with servers), allocations and IP pools, node terminal, media sync, DHCP rebuild, and stats over WebSocket. A user without the permission receives 403. A node-restricted user only sees and acts on nodes in their restriction. The node collection supports filtering, sorting, deployable query, configuration document, and deployment command.
 
 #### Scenario: Admin manages nodes
 - **WHEN** an administrator creates and lists nodes

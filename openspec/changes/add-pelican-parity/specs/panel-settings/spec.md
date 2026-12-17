@@ -7,7 +7,7 @@ Runtime settings an administrator changes from the panel without redeploying.
 ## ADDED Requirements
 
 ### Requirement: Settings page
-An administrator with settings view permission SHALL see the panel's runtime settings grouped by area, including general display, mail, captcha, backup, and miscellaneous options. An administrator with settings update permission SHALL change them. A user without view permission SHALL be refused. Branding, themes, and authentication provider configuration belong to `overhaul-web-interface`.
+An administrator with settings view permission SHALL see the panel's runtime settings grouped by area, including general display, mail, captcha, backup, and miscellaneous options. An administrator with settings update permission SHALL change them. A user without view permission SHALL be refused. Branding and authentication provider configuration were delivered by `overhaul-web-interface` and live in its merged specs.
 
 #### Scenario: Admin reads settings
 - **WHEN** an administrator opens settings
@@ -47,12 +47,19 @@ Each settings save SHALL produce an audit record with the changed keys, with sec
 - **WHEN** an administrator changes the mail password
 - **THEN** the audit record names the key without its old or new value
 
-#### Scenario: Mail test
+### Requirement: Mail test
+An administrator SHALL send a test mail to a configured address and SHALL see the outcome.
+
+#### Scenario: Mail test succeeds
 - **WHEN** an administrator sends a test mail
 - **THEN** the panel sends a message to the configured address and reports the outcome
 
+#### Scenario: Mail test fails
+- **WHEN** the mail transport rejects the test message
+- **THEN** the panel reports the failure without changing the saved settings
+
 ### Requirement: Operational settings
-The settings SHALL include display units, display width, default navigation layout, avatar upload and provider, client allocation and database feature flags, allocation port range, editable server descriptions, file edit limit, transfer batch timeout, and backup throttle.
+The settings SHALL include display units, display width, default navigation layout, avatar upload and provider, client allocation and database feature flags, allocation creation and port range, editable server descriptions, file edit limit, transfer batch timeout, backup throttle, and the mail notification toggles for account creation, added and removed subusers, install completion, and reinstall completion.
 
 #### Scenario: Binary prefix applied
 - **WHEN** binary prefix display is selected
@@ -62,6 +69,9 @@ The settings SHALL include display units, display width, default navigation layo
 - **WHEN** the client database feature is disabled
 - **THEN** database creation returns 403
 
+#### Scenario: Client allocations configured
+- **WHEN** client allocation creation is enabled with a port range
+- **THEN** a server can add a new allocation within that range
 
 #### Scenario: File edit limit enforced
 - **WHEN** the file edit limit is set to 1 MB and a 2 MB file is read
@@ -70,6 +80,10 @@ The settings SHALL include display units, display width, default navigation layo
 #### Scenario: Backup throttle configured
 - **WHEN** an administrator sets the backup throttle limit and period
 - **THEN** backup creations beyond the limit in the period receive 429
+
+#### Scenario: Transfer batch timeout configured
+- **WHEN** an administrator sets the transfer batch timeout to 60 minutes
+- **THEN** a batch item waiting longer is marked failed
 
 ### Requirement: Operations settings
 The settings SHALL include activity retention and hide-administrator flag, webhook retention and timeout, per-action rate limits and periods, mail notification toggles, the dashboard update entry, and extension safe mode, development mode, import size, hub URL, and hub credentials.

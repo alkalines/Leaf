@@ -29,7 +29,7 @@ Activity records SHALL NOT be updated or deleted through normal application oper
 - **THEN** records older than 30 days are removed and newer records remain
 
 ### Requirement: Feeds and visibility
-The panel SHALL expose the caller's account activity feed and, to server owners, subusers with activity read, and administrators, a server activity feed. A record's IP address SHALL appear only to the actor and to users with activity IP view permission. Administrative audit records SHALL NOT appear in user feeds. When hiding administrator activity is enabled, records by administrators who are not the server's owner or a subuser SHALL NOT appear in that server's feed.
+The panel SHALL expose account, server, and administrator global activity feeds. Server feeds are visible to the owner, administrators, and subusers with activity read. IP addresses appear only to the actor and to activity IP view permission. Administrative audit records never appear in user feeds, and hiding administrator activity removes records by administrators who are not the server's owner or a subuser from server feeds.
 
 #### Scenario: Owner reads server feed
 - **WHEN** the owner requests the server's activity
@@ -51,8 +51,12 @@ The panel SHALL expose the caller's account activity feed and, to server owners,
 - **WHEN** hiding administrator activity is disabled
 - **THEN** the server feed includes the administrator's record
 
+#### Scenario: Admin reads global feed
+- **WHEN** an administrator opens the activity page
+- **THEN** records from every server and account appear and can be filtered
+
 ### Requirement: Daemon activity ingestion
-The panel SHALL accept activity batches reported by a node daemon. It SHALL keep only server events for servers owned by the reporting node, resolve the actor by user identifier when present, and record the original timestamp when it cannot be parsed.
+The panel SHALL accept activity batches reported by a node daemon. It SHALL keep only server events for servers owned by the reporting node, resolve the actor by user identifier when present, default a missing IP address to loopback, and record the original timestamp when it cannot be parsed while keeping the reported value in properties.
 
 #### Scenario: Daemon event stored
 - **WHEN** a node reports a file write event for one of its servers
@@ -61,6 +65,14 @@ The panel SHALL accept activity batches reported by a node daemon. It SHALL keep
 #### Scenario: Foreign server ignored
 - **WHEN** a node reports an event for a server on another node
 - **THEN** the event is not stored
+
+#### Scenario: Non-server event ignored
+- **WHEN** a node reports an event whose name does not start with `server:`
+- **THEN** the event is not stored
+
+#### Scenario: Unparseable timestamp kept
+- **WHEN** a node reports an event whose timestamp cannot be parsed
+- **THEN** the record uses the current time and stores the reported timestamp in properties
 
 ### Requirement: Administrative audit
 Administrator changes to managed records SHALL produce audit records carrying only changed fields, with secrets, passwords, tokens, access tokens, webhook headers, and endpoints redacted.
