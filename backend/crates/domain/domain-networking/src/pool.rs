@@ -324,6 +324,19 @@ impl IpPool {
         self.addresses.iter().find(|ip| ip.address() == address)
     }
 
+    /// Set the PTR name for an address in the pool.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] when the address is absent and
+    /// [`DomainError::Validation`] when the name is blank.
+    pub fn set_ptr(&mut self, address: Ipv4Addr, ptr: String) -> Result<(), DomainError> {
+        let Some(existing) = self.addresses.iter_mut().find(|ip| ip.address() == address) else {
+            return Err(DomainError::not_found("ip address"));
+        };
+        existing.set_ptr(ptr)
+    }
+
     /// Remove an address that is not assigned to a server.
     ///
     /// # Errors
@@ -714,5 +727,26 @@ mod tests {
         ip.set_ptr("host.example.com".to_owned())
             .expect("valid ptr");
         assert_eq!(ip.ptr(), Some("host.example.com"));
+    }
+
+    #[test]
+    fn ptr_can_be_set_on_an_assigned_address() {
+        let mut pool = pool();
+        let address = Ipv4Addr::new(10, 0, 0, 10);
+        pool.add_address(PoolIp::new(IpAddressId::new(), address))
+            .expect("valid");
+        pool.allocate(ServerId::new()).expect("allocate");
+
+        pool.set_ptr(address, "web.example.com".to_owned())
+            .expect("ptr set on assigned address");
+        let stored = pool
+            .find_address_by_value(address)
+            .expect("address present");
+        assert_eq!(stored.ptr(), Some("web.example.com"));
+
+        let missing = pool
+            .set_ptr(Ipv4Addr::new(10, 0, 0, 99), "x".to_owned())
+            .expect_err("unknown address");
+        assert!(matches!(missing, DomainError::NotFound { .. }));
     }
 }

@@ -89,6 +89,8 @@ identifier! {
 pub enum TaskType {
     /// Create a template from a server.
     TemplateCreate,
+    /// Download a template onto the nodes.
+    TemplateDownload,
     /// Download an ISO.
     IsoDownload,
     /// Create a backup.
@@ -118,9 +120,10 @@ pub enum TaskType {
 impl TaskType {
     /// Every type, in declaration order.
     #[must_use]
-    pub fn all() -> [Self; 13] {
+    pub fn all() -> [Self; 14] {
         [
             Self::TemplateCreate,
+            Self::TemplateDownload,
             Self::IsoDownload,
             Self::Backup,
             Self::Restore,
@@ -141,6 +144,7 @@ impl TaskType {
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::TemplateCreate => "template_create",
+            Self::TemplateDownload => "template_download",
             Self::IsoDownload => "iso_download",
             Self::Backup => "backup",
             Self::Restore => "restore",
@@ -161,7 +165,12 @@ impl TaskType {
     pub fn is_cancellable(&self) -> bool {
         matches!(
             self,
-            Self::TemplateCreate | Self::IsoDownload | Self::Import | Self::Recipe | Self::Install
+            Self::TemplateCreate
+                | Self::TemplateDownload
+                | Self::IsoDownload
+                | Self::Import
+                | Self::Recipe
+                | Self::Install
         )
     }
 }

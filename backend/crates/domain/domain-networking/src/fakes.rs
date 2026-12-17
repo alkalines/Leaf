@@ -6,13 +6,15 @@ use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId};
 
+use crate::dns::{DnsServer, DnsZone, DomainForwarding};
 use crate::ids::{
-    IpPoolId, Ipv6SubnetId, NatGatewayId, PeeringId, SecurityGroupId, ServerGroupId, VpcId,
-    VpcSubnetId,
+    DnsServerId, DnsZoneId, DomainForwardingId, IpPoolId, Ipv6SubnetId, NatGatewayId, PeeringId,
+    SecurityGroupId, ServerGroupId, VpcId, VpcSubnetId,
 };
 use crate::pool::{IpLogEntry, IpPool, Ipv6Subnet};
 use crate::ports::{
-    BandwidthRecord, BandwidthSample, IpPoolRepository, Ipv6SubnetRepository,
+    BandwidthRecord, BandwidthSample, DnsServerRepository, DnsZoneRepository,
+    DomainForwardingRepository, IpPoolRepository, Ipv6SubnetRepository,
     NetworkOperationsRepository, SecurityGroupRepository, VpcRepository,
 };
 use crate::vpc::{NatGateway, Peering, SecurityGroup, Vpc};
@@ -354,5 +356,146 @@ impl NetworkOperationsRepository for InMemoryNetworkOperationsRepository {
             .collect();
         samples.sort_by_key(|sample| sample.at);
         Ok(samples)
+    }
+}
+
+/// A [`DnsServerRepository`] that keeps records in memory.
+#[derive(Debug, Default)]
+pub struct InMemoryDnsServerRepository {
+    servers: Mutex<Vec<DnsServer>>,
+}
+
+#[async_trait]
+impl DnsServerRepository for InMemoryDnsServerRepository {
+    async fn create(&self, server: &DnsServer) -> Result<(), DomainError> {
+        let mut servers = lock(&self.servers);
+        if servers.iter().any(|stored| stored.id() == server.id()) {
+            return Err(DomainError::conflict("dns server already exists"));
+        }
+        servers.push(server.clone());
+        Ok(())
+    }
+
+    async fn find_by_id(&self, id: DnsServerId) -> Result<Option<DnsServer>, DomainError> {
+        Ok(lock(&self.servers)
+            .iter()
+            .find(|server| server.id() == id)
+            .cloned())
+    }
+
+    async fn update(&self, server: &DnsServer) -> Result<(), DomainError> {
+        let mut servers = lock(&self.servers);
+        let stored = servers
+            .iter_mut()
+            .find(|stored| stored.id() == server.id())
+            .ok_or_else(|| DomainError::not_found("dns server"))?;
+        *stored = server.clone();
+        Ok(())
+    }
+
+    async fn delete(&self, id: DnsServerId) -> Result<(), DomainError> {
+        lock(&self.servers).retain(|server| server.id() != id);
+        Ok(())
+    }
+
+    async fn list(&self) -> Result<Vec<DnsServer>, DomainError> {
+        Ok(lock(&self.servers).clone())
+    }
+}
+
+/// A [`DnsZoneRepository`] that keeps records in memory.
+#[derive(Debug, Default)]
+pub struct InMemoryDnsZoneRepository {
+    zones: Mutex<Vec<DnsZone>>,
+}
+
+#[async_trait]
+impl DnsZoneRepository for InMemoryDnsZoneRepository {
+    async fn create(&self, zone: &DnsZone) -> Result<(), DomainError> {
+        let mut zones = lock(&self.zones);
+        if zones.iter().any(|stored| stored.id() == zone.id()) {
+            return Err(DomainError::conflict("dns zone already exists"));
+        }
+        zones.push(zone.clone());
+        Ok(())
+    }
+
+    async fn find_by_id(&self, id: DnsZoneId) -> Result<Option<DnsZone>, DomainError> {
+        Ok(lock(&self.zones)
+            .iter()
+            .find(|zone| zone.id() == id)
+            .cloned())
+    }
+
+    async fn update(&self, zone: &DnsZone) -> Result<(), DomainError> {
+        let mut zones = lock(&self.zones);
+        let stored = zones
+            .iter_mut()
+            .find(|stored| stored.id() == zone.id())
+            .ok_or_else(|| DomainError::not_found("dns zone"))?;
+        *stored = zone.clone();
+        Ok(())
+    }
+
+    async fn delete(&self, id: DnsZoneId) -> Result<(), DomainError> {
+        lock(&self.zones).retain(|zone| zone.id() != id);
+        Ok(())
+    }
+
+    async fn list(&self) -> Result<Vec<DnsZone>, DomainError> {
+        Ok(lock(&self.zones).clone())
+    }
+
+    async fn list_by_server(&self, server_id: DnsServerId) -> Result<Vec<DnsZone>, DomainError> {
+        Ok(lock(&self.zones)
+            .iter()
+            .filter(|zone| zone.server_id() == server_id)
+            .cloned()
+            .collect())
+    }
+}
+
+/// A [`DomainForwardingRepository`] that keeps records in memory.
+#[derive(Debug, Default)]
+pub struct InMemoryDomainForwardingRepository {
+    entries: Mutex<Vec<DomainForwarding>>,
+}
+
+#[async_trait]
+impl DomainForwardingRepository for InMemoryDomainForwardingRepository {
+    async fn create(&self, entry: &DomainForwarding) -> Result<(), DomainError> {
+        let mut entries = lock(&self.entries);
+        if entries.iter().any(|stored| stored.id() == entry.id()) {
+            return Err(DomainError::conflict("forwarding already exists"));
+        }
+        entries.push(entry.clone());
+        Ok(())
+    }
+
+    async fn find_by_id(
+        &self,
+        id: DomainForwardingId,
+    ) -> Result<Option<DomainForwarding>, DomainError> {
+        Ok(lock(&self.entries)
+            .iter()
+            .find(|entry| entry.id() == id)
+            .cloned())
+    }
+
+    async fn delete(&self, id: DomainForwardingId) -> Result<(), DomainError> {
+        lock(&self.entries).retain(|entry| entry.id() != id);
+        Ok(())
+    }
+
+    async fn list(&self) -> Result<Vec<DomainForwarding>, DomainError> {
+        Ok(lock(&self.entries).clone())
+    }
+
+    async fn list_by_node(&self, node: NodeId) -> Result<Vec<DomainForwarding>, DomainError> {
+        Ok(lock(&self.entries)
+            .iter()
+            .filter(|entry| entry.node_id() == node)
+            .cloned()
+            .collect())
     }
 }

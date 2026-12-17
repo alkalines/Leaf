@@ -9,11 +9,17 @@ mod aggregate;
 pub mod error;
 pub mod node;
 pub mod parity;
+pub mod security;
 pub mod server;
 pub mod user;
 
 pub use access::{PgRoleRepository, PgSubuserRepository};
 pub use node::PgNodeRepository;
 pub use parity::*;
+pub use security::{
+    PgContainerRepository, PgFileRepository, PgInstalledApplicationRepository,
+    PgLoginCodeRepository, PgSecuritySettingsRepository, PgSftpCredentialRepository,
+    PgUserSessionRepository, PgVirtAiOverrideRepository, PgVirtAiSettingsRepository, PgVirtAiStore,
+};
 pub use server::PgServerRepository;
 pub use user::PgUserRepository;

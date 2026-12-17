@@ -76,6 +76,10 @@ pub struct Server {
     previous_status: Option<ServerStatus>,
     #[serde(default)]
     pending_node: Option<NodeId>,
+    #[serde(default)]
+    vnc_keymap: String,
+    #[serde(default)]
+    vnc_password_ciphertext: Option<String>,
 }
 
 impl Server {
@@ -129,6 +133,8 @@ impl Server {
             self_shutdown: None,
             previous_status: None,
             pending_node: None,
+            vnc_keymap: "en-us".to_owned(),
+            vnc_password_ciphertext: None,
         })
     }
 
@@ -612,6 +618,47 @@ impl Server {
         self.self_shutdown = at;
     }
 
+    /// The VNC keymap configured for the server.
+    #[must_use]
+    pub fn vnc_keymap(&self) -> &str {
+        &self.vnc_keymap
+    }
+
+    /// Replace the VNC keymap.
+    ///
+    /// The caller validates the value against the node-supported list before
+    /// storing it; the domain rejects a blank keymap.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the keymap is blank.
+    pub fn set_vnc_keymap(&mut self, keymap: String) -> Result<(), DomainError> {
+        if keymap.trim().is_empty() {
+            return Err(DomainError::validation("keymap", "blank"));
+        }
+        self.vnc_keymap = keymap;
+        Ok(())
+    }
+
+    /// The stored VNC password ciphertext, when a password was set.
+    #[must_use]
+    pub fn vnc_password_ciphertext(&self) -> Option<&str> {
+        self.vnc_password_ciphertext.as_deref()
+    }
+
+    /// Store the encrypted VNC password.
+    pub fn set_vnc_password_ciphertext(&mut self, ciphertext: Option<String>) {
+        self.vnc_password_ciphertext = ciphertext;
+    }
+
+    /// Restore stored VNC settings when loading from storage.
+    pub fn restore_vnc(&mut self, keymap: String, password_ciphertext: Option<String>) {
+        if !keymap.trim().is_empty() {
+            self.vnc_keymap = keymap;
+        }
+        self.vnc_password_ciphertext = password_ciphertext;
+    }
+
     /// Begin an OS rebuild from a template.
     ///
     /// Refused while the server is provisioning, deleting, migrating, or
@@ -641,8 +688,15 @@ impl Server {
             return Err(DomainError::conflict("the reinstall limit is reached"));
         }
 
+        let previous = if self.status == ServerStatus::Stopped {
+            ServerStatus::Stopped
+        } else {
+            // A rebuild reinstalls and starts the OS, so anything but a
+            // stopped server comes back running.
+            ServerStatus::Running
+        };
         self.reinstall_count = self.reinstall_count.saturating_add(1);
-        self.previous_status = Some(ServerStatus::Running);
+        self.previous_status = Some(previous);
         self.status = ServerStatus::Rebuilding;
         Ok(())
     }
@@ -1021,8 +1075,9 @@ impl Server {
     }
 }
 
-/// Validate a DNS hostname: dot-separated labels of 1 to 63 letters, digits,
-/// or hyphens, not starting or ending with a hyphen, 253 characters at most.
+/// Validate a hostname: dot-separated labels of 1 to 63 letters, digits,
+/// underscores, or hyphens, not starting or ending with a hyphen, 253
+/// characters at most. The lifecycle spec permits underscores in hostnames.
 fn validate_hostname(hostname: &str) -> Result<(), DomainError> {
     if hostname.is_empty() || hostname.len() > 253 {
         return Err(DomainError::validation("hostname", "blank or too long"));
@@ -1038,15 +1093,56 @@ fn validate_hostname(hostname: &str) -> Result<(), DomainError> {
                 "label starts or ends with a hyphen",
             ));
         }
-        if !label
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || character == '-')
-        {
+        if !label.chars().all(|character| {
+            character.is_ascii_alphanumeric() || character == '-' || character == '_'
+        }) {
             return Err(DomainError::validation(
                 "hostname",
                 "label contains an invalid character",
             ));
         }
+    }
+
+    Ok(())
+}
+
+/// Validate a root password supplied for an OS rebuild.
+///
+/// The password needs at least eight characters and characters from at least
+/// two of the four classes (lowercase, uppercase, digits, others), the
+/// strength floor the lifecycle spec sets for reinstalls.
+///
+/// # Errors
+///
+/// Returns [`DomainError::Validation`] when the password is too short or too
+/// weak.
+pub fn validate_rebuild_password(password: &str) -> Result<(), DomainError> {
+    if password.len() < 8 {
+        return Err(DomainError::validation(
+            "root_password",
+            "must be at least 8 characters",
+        ));
+    }
+
+    let has_lower = password
+        .chars()
+        .any(|character| character.is_ascii_lowercase());
+    let has_upper = password
+        .chars()
+        .any(|character| character.is_ascii_uppercase());
+    let has_digit = password.chars().any(|character| character.is_ascii_digit());
+    let has_other = password
+        .chars()
+        .any(|character| !character.is_ascii_alphanumeric());
+    let classes = [has_lower, has_upper, has_digit, has_other]
+        .into_iter()
+        .filter(|present| *present)
+        .count();
+    if classes < 2 {
+        return Err(DomainError::validation(
+            "root_password",
+            "must mix at least two character classes",
+        ));
     }
 
     Ok(())

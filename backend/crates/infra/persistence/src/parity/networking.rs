@@ -3,10 +3,11 @@
 use async_trait::async_trait;
 use db_entities::parity::security_group as row_security_group;
 use domain_networking::{
-    BandwidthRecord, BandwidthSample, IpLogEntry, IpPool, IpPoolId, IpPoolRepository, Ipv6Subnet,
-    Ipv6SubnetId, Ipv6SubnetRepository, NatGateway, NatGatewayId, NetworkOperationsRepository,
-    Peering, PeeringId, SecurityGroup, SecurityGroupId, SecurityGroupRepository, ServerGroupId,
-    Vpc, VpcId, VpcRepository,
+    BandwidthRecord, BandwidthSample, DnsServer, DnsServerId, DnsServerRepository, DnsZone,
+    DnsZoneId, DnsZoneRepository, DomainForwarding, DomainForwardingId, DomainForwardingRepository,
+    IpLogEntry, IpPool, IpPoolId, IpPoolRepository, Ipv6Subnet, Ipv6SubnetId, Ipv6SubnetRepository,
+    NatGateway, NatGatewayId, NetworkOperationsRepository, Peering, PeeringId, SecurityGroup,
+    SecurityGroupId, SecurityGroupRepository, ServerGroupId, Vpc, VpcId, VpcRepository,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId};
@@ -555,4 +556,214 @@ async fn list_payloads<T: serde::de::DeserializeOwned>(
         .into_iter()
         .map(|payload| decode(&payload))
         .collect()
+}
+
+/// `dns_servers` behind `DnsServerRepository`.
+#[derive(Debug, Clone)]
+pub struct PgDnsServerRepository {
+    connection: DatabaseConnection,
+}
+
+impl PgDnsServerRepository {
+    /// Wrap an open connection.
+    #[must_use]
+    pub fn new(connection: DatabaseConnection) -> Self {
+        Self { connection }
+    }
+}
+
+#[async_trait]
+impl DnsServerRepository for PgDnsServerRepository {
+    async fn create(&self, server: &DnsServer) -> Result<(), DomainError> {
+        db_entities::parity::dns_server::ActiveModel {
+            id: Set(server.id().as_uuid()),
+            payload: Set(encode(server)?),
+        }
+        .insert(&self.connection)
+        .await
+        .map_err(crate::error::from_db_err)?;
+        Ok(())
+    }
+
+    async fn find_by_id(&self, id: DnsServerId) -> Result<Option<DnsServer>, DomainError> {
+        let row = db_entities::parity::dns_server::Entity::find_by_id(id.as_uuid())
+            .one(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+        row.map(|row| decode(&row.payload)).transpose()
+    }
+
+    async fn update(&self, server: &DnsServer) -> Result<(), DomainError> {
+        let existing = db_entities::parity::dns_server::Entity::find_by_id(server.id().as_uuid())
+            .one(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?
+            .ok_or_else(|| DomainError::not_found("dns server"))?;
+        let mut active: db_entities::parity::dns_server::ActiveModel = existing.into();
+        active.payload = Set(encode(server)?);
+        active
+            .update(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+        Ok(())
+    }
+
+    async fn delete(&self, id: DnsServerId) -> Result<(), DomainError> {
+        db_entities::parity::dns_server::Entity::delete_by_id(id.as_uuid())
+            .exec(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+        Ok(())
+    }
+
+    async fn list(&self) -> Result<Vec<DnsServer>, DomainError> {
+        let rows = db_entities::parity::dns_server::Entity::find()
+            .all(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+        rows.into_iter().map(|row| decode(&row.payload)).collect()
+    }
+}
+
+/// `dns_zones` behind `DnsZoneRepository`.
+#[derive(Debug, Clone)]
+pub struct PgDnsZoneRepository {
+    connection: DatabaseConnection,
+}
+
+impl PgDnsZoneRepository {
+    /// Wrap an open connection.
+    #[must_use]
+    pub fn new(connection: DatabaseConnection) -> Self {
+        Self { connection }
+    }
+}
+
+#[async_trait]
+impl DnsZoneRepository for PgDnsZoneRepository {
+    async fn create(&self, zone: &DnsZone) -> Result<(), DomainError> {
+        db_entities::parity::dns_zone::ActiveModel {
+            id: Set(zone.id().as_uuid()),
+            server_id: Set(zone.server_id().as_uuid()),
+            payload: Set(encode(zone)?),
+        }
+        .insert(&self.connection)
+        .await
+        .map_err(crate::error::from_db_err)?;
+        Ok(())
+    }
+
+    async fn find_by_id(&self, id: DnsZoneId) -> Result<Option<DnsZone>, DomainError> {
+        let row = db_entities::parity::dns_zone::Entity::find_by_id(id.as_uuid())
+            .one(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+        row.map(|row| decode(&row.payload)).transpose()
+    }
+
+    async fn update(&self, zone: &DnsZone) -> Result<(), DomainError> {
+        let existing = db_entities::parity::dns_zone::Entity::find_by_id(zone.id().as_uuid())
+            .one(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?
+            .ok_or_else(|| DomainError::not_found("dns zone"))?;
+        let mut active: db_entities::parity::dns_zone::ActiveModel = existing.into();
+        active.server_id = Set(zone.server_id().as_uuid());
+        active.payload = Set(encode(zone)?);
+        active
+            .update(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+        Ok(())
+    }
+
+    async fn delete(&self, id: DnsZoneId) -> Result<(), DomainError> {
+        db_entities::parity::dns_zone::Entity::delete_by_id(id.as_uuid())
+            .exec(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+        Ok(())
+    }
+
+    async fn list(&self) -> Result<Vec<DnsZone>, DomainError> {
+        let rows = db_entities::parity::dns_zone::Entity::find()
+            .all(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+        rows.into_iter().map(|row| decode(&row.payload)).collect()
+    }
+
+    async fn list_by_server(&self, server_id: DnsServerId) -> Result<Vec<DnsZone>, DomainError> {
+        let rows = db_entities::parity::dns_zone::Entity::find()
+            .filter(db_entities::parity::dns_zone::Column::ServerId.eq(server_id.as_uuid()))
+            .all(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+        rows.into_iter().map(|row| decode(&row.payload)).collect()
+    }
+}
+
+/// `domain_forwardings` behind `DomainForwardingRepository`.
+#[derive(Debug, Clone)]
+pub struct PgDomainForwardingRepository {
+    connection: DatabaseConnection,
+}
+
+impl PgDomainForwardingRepository {
+    /// Wrap an open connection.
+    #[must_use]
+    pub fn new(connection: DatabaseConnection) -> Self {
+        Self { connection }
+    }
+}
+
+#[async_trait]
+impl DomainForwardingRepository for PgDomainForwardingRepository {
+    async fn create(&self, entry: &DomainForwarding) -> Result<(), DomainError> {
+        db_entities::parity::domain_forwarding::ActiveModel {
+            id: Set(entry.id().as_uuid()),
+            node_id: Set(entry.node_id().as_uuid()),
+            payload: Set(encode(entry)?),
+        }
+        .insert(&self.connection)
+        .await
+        .map_err(crate::error::from_db_err)?;
+        Ok(())
+    }
+
+    async fn find_by_id(
+        &self,
+        id: DomainForwardingId,
+    ) -> Result<Option<DomainForwarding>, DomainError> {
+        let row = db_entities::parity::domain_forwarding::Entity::find_by_id(id.as_uuid())
+            .one(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+        row.map(|row| decode(&row.payload)).transpose()
+    }
+
+    async fn delete(&self, id: DomainForwardingId) -> Result<(), DomainError> {
+        db_entities::parity::domain_forwarding::Entity::delete_by_id(id.as_uuid())
+            .exec(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+        Ok(())
+    }
+
+    async fn list(&self) -> Result<Vec<DomainForwarding>, DomainError> {
+        let rows = db_entities::parity::domain_forwarding::Entity::find()
+            .all(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+        rows.into_iter().map(|row| decode(&row.payload)).collect()
+    }
+
+    async fn list_by_node(&self, node: NodeId) -> Result<Vec<DomainForwarding>, DomainError> {
+        let rows = db_entities::parity::domain_forwarding::Entity::find()
+            .filter(db_entities::parity::domain_forwarding::Column::NodeId.eq(node.as_uuid()))
+            .all(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+        rows.into_iter().map(|row| decode(&row.payload)).collect()
+    }
 }

@@ -5,8 +5,10 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{AllocationId, NodeId, ServerId, UserId};
+use uuid::Uuid;
 
 use crate::allocation::Allocation;
+use crate::console::{ConsoleSession, ConsoleSessionRepository};
 use crate::job::{Job, JobQueue};
 use crate::power::{PowerAction, PowerActionRecord, PowerActionStatus};
 use crate::repository::ServerRepository;
@@ -62,8 +64,8 @@ impl ServerRepository for InMemoryServerRepository {
     }
 
     async fn update(&self, server: &Server) -> Result<(), DomainError> {
+        tokio::task::yield_now().await;
         let mut store = self.lock();
-
         let stored = store
             .servers
             .iter_mut()
@@ -100,6 +102,7 @@ impl ServerRepository for InMemoryServerRepository {
     }
 
     async fn list(&self) -> Result<Vec<Server>, DomainError> {
+        tokio::task::yield_now().await;
         Ok(self.lock().servers.clone())
     }
 
@@ -228,5 +231,56 @@ impl JobQueue for FakeJobQueue {
     async fn enqueue(&self, job: Job) -> Result<(), DomainError> {
         self.lock().push(job);
         Ok(())
+    }
+}
+
+/// A [`ConsoleSessionRepository`] that keeps records in memory.
+#[derive(Debug, Default)]
+pub struct InMemoryConsoleSessionRepository {
+    sessions: Mutex<Vec<ConsoleSession>>,
+}
+
+#[async_trait]
+impl ConsoleSessionRepository for InMemoryConsoleSessionRepository {
+    async fn create(&self, session: &ConsoleSession) -> Result<(), DomainError> {
+        self.sessions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(session.clone());
+        Ok(())
+    }
+
+    async fn find_by_id(&self, id: Uuid) -> Result<Option<ConsoleSession>, DomainError> {
+        Ok(self
+            .sessions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|session| session.id() == id)
+            .cloned())
+    }
+
+    async fn finish(&self, id: Uuid, at: jiff::Timestamp) -> Result<(), DomainError> {
+        let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        let stored = sessions
+            .iter_mut()
+            .find(|session| session.id() == id)
+            .ok_or_else(|| DomainError::not_found("console session"))?;
+        stored.finish(at);
+        Ok(())
+    }
+
+    async fn list_by_server(
+        &self,
+        server_id: ServerId,
+    ) -> Result<Vec<ConsoleSession>, DomainError> {
+        Ok(self
+            .sessions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|session| session.server_id() == server_id)
+            .cloned()
+            .collect())
     }
 }

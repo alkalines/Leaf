@@ -23,6 +23,15 @@ pub struct Node {
     status: NodeStatus,
     last_seen: Option<Timestamp>,
     certificate_fingerprint: Option<String>,
+    /// Instance kinds the node serves; empty means every kind.
+    #[serde(default)]
+    kinds: Vec<String>,
+    /// Total memory, in megabytes; zero means unknown.
+    #[serde(default)]
+    memory_total_mb: u64,
+    /// Total disk, in gigabytes; zero means unknown.
+    #[serde(default)]
+    disk_total_gb: u64,
 }
 
 impl Node {
@@ -64,7 +73,45 @@ impl Node {
             status,
             last_seen: None,
             certificate_fingerprint: None,
+            kinds: default_kinds(),
+            memory_total_mb: 0,
+            disk_total_gb: 0,
         })
+    }
+
+    /// The instance kinds the node serves.
+    #[must_use]
+    pub fn kinds(&self) -> &[String] {
+        &self.kinds
+    }
+
+    /// Whether the node serves an instance kind.
+    #[must_use]
+    pub fn serves_kind(&self, kind: &str) -> bool {
+        self.kinds.is_empty() || self.kinds.iter().any(|served| served == kind)
+    }
+
+    /// Set the instance kinds the node serves.
+    pub fn set_kinds(&mut self, kinds: Vec<String>) {
+        self.kinds = kinds;
+    }
+
+    /// Total memory, in megabytes; zero means unknown.
+    #[must_use]
+    pub fn memory_total_mb(&self) -> u64 {
+        self.memory_total_mb
+    }
+
+    /// Total disk, in gigabytes; zero means unknown.
+    #[must_use]
+    pub fn disk_total_gb(&self) -> u64 {
+        self.disk_total_gb
+    }
+
+    /// Set the node's total memory and disk capacity.
+    pub fn set_capacity(&mut self, memory_total_mb: u64, disk_total_gb: u64) {
+        self.memory_total_mb = memory_total_mb;
+        self.disk_total_gb = disk_total_gb;
     }
 
     /// The node identifier.
@@ -190,6 +237,11 @@ impl Node {
     pub fn set_last_seen(&mut self, last_seen: Option<Timestamp>) {
         self.last_seen = last_seen;
     }
+}
+
+/// The instance kinds a node serves when none is configured.
+fn default_kinds() -> Vec<String> {
+    vec!["container".to_owned(), "vm".to_owned(), "game".to_owned()]
 }
 
 #[cfg(test)]

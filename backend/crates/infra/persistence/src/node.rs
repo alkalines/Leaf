@@ -36,6 +36,9 @@ impl NodeRepository for PgNodeRepository {
             status: Set(node.status().as_str().to_owned()),
             last_seen: Set(node.last_seen().map(to_db_timestamp)),
             certificate_fingerprint: Set(node.certificate_fingerprint().map(str::to_owned)),
+            kinds: Set(Some(serde_json::json!(node.kinds()))),
+            memory_total_mb: Set(to_db_capacity(node.memory_total_mb())),
+            disk_total_gb: Set(to_db_capacity(node.disk_total_gb())),
         }
         .insert(&self.connection)
         .await
@@ -78,6 +81,9 @@ impl NodeRepository for PgNodeRepository {
         active.status = Set(node.status().as_str().to_owned());
         active.last_seen = Set(node.last_seen().map(to_db_timestamp));
         active.certificate_fingerprint = Set(node.certificate_fingerprint().map(str::to_owned));
+        active.kinds = Set(Some(serde_json::json!(node.kinds())));
+        active.memory_total_mb = Set(to_db_capacity(node.memory_total_mb()));
+        active.disk_total_gb = Set(to_db_capacity(node.disk_total_gb()));
 
         active
             .update(&self.connection)
@@ -124,7 +130,16 @@ fn to_domain(row: node::Model) -> Result<Node, DomainError> {
 
     node.set_certificate_fingerprint(row.certificate_fingerprint);
     node.set_last_seen(row.last_seen.map(from_db_timestamp));
-
+    if let Some(kinds) = row
+        .kinds
+        .and_then(|kinds| serde_json::from_value::<Vec<String>>(kinds).ok())
+    {
+        node.set_kinds(kinds);
+    }
+    node.set_capacity(
+        row.memory_total_mb.max(0).cast_unsigned(),
+        row.disk_total_gb.max(0).cast_unsigned(),
+    );
     Ok(node)
 }
 
@@ -147,4 +162,8 @@ fn from_db_timestamp(value: DateTimeWithTimeZone) -> jiff::Timestamp {
         i128::from(value.timestamp()) * 1_000_000_000 + i128::from(value.timestamp_subsec_nanos());
 
     jiff::Timestamp::from_nanosecond(nanos).unwrap_or_default()
+}
+
+fn to_db_capacity(value: u64) -> i64 {
+    i64::try_from(value).unwrap_or(i64::MAX)
 }

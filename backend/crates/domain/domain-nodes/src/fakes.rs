@@ -7,7 +7,8 @@ use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
 
 use crate::gateway::{
-    ConsoleFrame, InstanceRequest, InstanceStats, NodeGateway, NodeInfo, NodeStats, PowerAction,
+    CloneSpec, ConsoleFrame, InstanceRequest, InstanceStats, MediaEntry, MigrateSpec, NodeGateway,
+    NodeGatewayParity, NodeInfo, NodeStats, PowerAction,
 };
 use crate::node::Node;
 use crate::repository::NodeRepository;
@@ -80,6 +81,8 @@ pub struct FakeNodeGateway {
     stats: NodeStats,
     calls: Arc<Mutex<Vec<String>>>,
     refusal: Arc<Mutex<Option<String>>>,
+    media: Arc<Mutex<Vec<MediaEntry>>>,
+    exec_stdout: Arc<Mutex<String>>,
 }
 
 impl FakeNodeGateway {
@@ -99,6 +102,8 @@ impl FakeNodeGateway {
             },
             calls: Arc::new(Mutex::new(Vec::new())),
             refusal: Arc::new(Mutex::new(None)),
+            media: Arc::new(Mutex::new(Vec::new())),
+            exec_stdout: Arc::new(Mutex::new(String::new())),
         }
     }
 
@@ -149,12 +154,36 @@ impl FakeNodeGateway {
             .push(call);
     }
 
+    /// Set what `exec` writes to standard output.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding the internal lock.
+    pub fn set_exec_stdout(&self, stdout: &str) {
+        stdout.clone_into(
+            &mut self
+                .exec_stdout
+                .lock()
+                .expect("no test panics while holding it"),
+        );
+    }
     fn ensure_known(&self, node: NodeId) -> Result<(), DomainError> {
         if node == self.known {
             Ok(())
         } else {
             Err(DomainError::not_found("node"))
         }
+    }
+
+    /// Seed the media entries the gateway reports.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding the internal lock.
+    #[must_use]
+    pub fn with_media(self, entries: Vec<MediaEntry>) -> Self {
+        *self.media.lock().expect("no test panics while holding it") = entries;
+        self
     }
 }
 
@@ -265,5 +294,195 @@ impl NodeGateway for FakeNodeGateway {
         }
 
         Ok(())
+    }
+}
+
+#[async_trait]
+impl NodeGatewayParity for FakeNodeGateway {
+    async fn list_media(&self, node: NodeId, kind: &str) -> Result<Vec<MediaEntry>, DomainError> {
+        self.ensure_known(node)?;
+        Ok(self
+            .media
+            .lock()
+            .expect("no test panics while holding it")
+            .iter()
+            .filter(|entry| entry.kind == kind)
+            .cloned()
+            .collect())
+    }
+
+    async fn attach_iso(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        iso_id: &str,
+        slot: &str,
+        boot: bool,
+    ) -> Result<(), DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!("attach_iso {provider_id} {iso_id} {slot} {boot}"));
+        Ok(())
+    }
+
+    async fn detach_iso(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        slot: &str,
+    ) -> Result<(), DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!("detach_iso {provider_id} {slot}"));
+        Ok(())
+    }
+    async fn vnc_keymaps(&self, node: NodeId) -> Result<Vec<String>, DomainError> {
+        self.ensure_known(node)?;
+        Ok(vec![
+            "en-us".to_owned(),
+            "de-de".to_owned(),
+            "pt-br".to_owned(),
+        ])
+    }
+
+    async fn open_vnc(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        keymap: &str,
+    ) -> Result<crate::gateway::VncSessionInfo, DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!("open_vnc {provider_id} {keymap}"));
+        Ok(crate::gateway::VncSessionInfo {
+            host: "127.0.0.1".to_owned(),
+            port: 5900,
+            password: "fake-vnc".to_owned(),
+            keymap: keymap.to_owned(),
+            websocket_path: None,
+        })
+    }
+
+    async fn set_vnc_password(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        password: &str,
+    ) -> Result<(), DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!("set_vnc_password {provider_id} {password}"));
+        Ok(())
+    }
+
+    async fn clone(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        spec: &CloneSpec,
+    ) -> Result<String, DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!(
+            "clone {provider_id} {} snapshot={}",
+            spec.name, spec.snapshot
+        ));
+        Ok(format!("{provider_id}-clone"))
+    }
+
+    async fn rebuild(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        template: &str,
+        _root_password: &str,
+        hostname: Option<&str>,
+    ) -> Result<(), DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!(
+            "rebuild {provider_id} {template} {}",
+            hostname.unwrap_or("-")
+        ));
+        Ok(())
+    }
+
+    async fn migrate(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        spec: &MigrateSpec,
+    ) -> Result<(), DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!(
+            "migrate {provider_id} {} live={}",
+            spec.target_node, spec.live
+        ));
+        Ok(())
+    }
+
+    async fn restore_backup(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        archive: &str,
+    ) -> Result<(), DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!("restore_backup {provider_id} {archive}"));
+        Ok(())
+    }
+
+    async fn apply_speed_caps(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        upload_kbps: u64,
+        download_kbps: u64,
+    ) -> Result<(), DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!(
+            "apply_speed_caps {provider_id} {upload_kbps} {download_kbps}"
+        ));
+        Ok(())
+    }
+
+    async fn download_media(
+        &self,
+        node: NodeId,
+        kind: &str,
+        id: &str,
+        name: &str,
+        source: &str,
+    ) -> Result<(), DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!("download_media {kind} {id} {name} {source}"));
+        Ok(())
+    }
+
+    async fn create_template(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        name: &str,
+        description: &str,
+    ) -> Result<(), DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!(
+            "create_template {provider_id} {name} {description}"
+        ));
+        Ok(())
+    }
+
+    async fn exec(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        command: &[String],
+    ) -> Result<crate::gateway::ExecOutput, DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!("exec {provider_id} {}", command.join(" ")));
+        Ok(crate::gateway::ExecOutput {
+            exit_code: 0,
+            stdout: self
+                .exec_stdout
+                .lock()
+                .expect("no test panics while holding it")
+                .clone(),
+            stderr: String::new(),
+        })
     }
 }

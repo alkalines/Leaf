@@ -7,9 +7,12 @@ use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId};
 use serde::{Deserialize, Serialize};
 
+use crate::dns::{
+    DnsRecord, DnsRole, DnsServer, DnsZone, DomainForwarding, ForwardProtocol, RecordType,
+};
 use crate::ids::{
-    IpLogId, IpPoolId, Ipv6SubnetId, NatGatewayId, PeeringId, SecurityGroupId, ServerGroupId,
-    VpcId, VpcSubnetId,
+    DnsRecordId, DnsServerId, DnsZoneId, DomainForwardingId, IpLogId, IpPoolId, Ipv6SubnetId,
+    NatGatewayId, PeeringId, SecurityGroupId, ServerGroupId, VpcId, VpcSubnetId,
 };
 use crate::pool::{IpLogEntry, IpPool, Ipv6Subnet};
 use crate::vpc::{NatGateway, Peering, SecurityGroup, Vpc};
@@ -417,4 +420,207 @@ pub async fn run_network_operations_contract(
         .await
         .expect("list");
     assert_eq!(samples, vec![sample]);
+}
+
+/// Storage for [`DnsServer`] records.
+#[async_trait]
+pub trait DnsServerRepository: Send + Sync {
+    /// Store a new server.
+    async fn create(&self, server: &DnsServer) -> Result<(), DomainError>;
+
+    /// Find a server by identifier.
+    async fn find_by_id(&self, id: DnsServerId) -> Result<Option<DnsServer>, DomainError>;
+
+    /// Replace the stored record of an existing server.
+    async fn update(&self, server: &DnsServer) -> Result<(), DomainError>;
+
+    /// Remove a server.
+    async fn delete(&self, id: DnsServerId) -> Result<(), DomainError>;
+
+    /// Every server.
+    async fn list(&self) -> Result<Vec<DnsServer>, DomainError>;
+}
+
+/// Storage for [`DnsZone`] records.
+#[async_trait]
+pub trait DnsZoneRepository: Send + Sync {
+    /// Store a new zone.
+    async fn create(&self, zone: &DnsZone) -> Result<(), DomainError>;
+
+    /// Find a zone by identifier.
+    async fn find_by_id(&self, id: DnsZoneId) -> Result<Option<DnsZone>, DomainError>;
+
+    /// Replace the stored record of an existing zone.
+    async fn update(&self, zone: &DnsZone) -> Result<(), DomainError>;
+
+    /// Remove a zone.
+    async fn delete(&self, id: DnsZoneId) -> Result<(), DomainError>;
+
+    /// Every zone.
+    async fn list(&self) -> Result<Vec<DnsZone>, DomainError>;
+
+    /// Zones hosted on one server.
+    async fn list_by_server(&self, server_id: DnsServerId) -> Result<Vec<DnsZone>, DomainError>;
+}
+
+/// Storage for [`DomainForwarding`] records.
+#[async_trait]
+pub trait DomainForwardingRepository: Send + Sync {
+    /// Store a new entry.
+    async fn create(&self, entry: &DomainForwarding) -> Result<(), DomainError>;
+
+    /// Find an entry by identifier.
+    async fn find_by_id(
+        &self,
+        id: DomainForwardingId,
+    ) -> Result<Option<DomainForwarding>, DomainError>;
+
+    /// Remove an entry.
+    async fn delete(&self, id: DomainForwardingId) -> Result<(), DomainError>;
+
+    /// Every entry.
+    async fn list(&self) -> Result<Vec<DomainForwarding>, DomainError>;
+
+    /// Entries served by one node.
+    async fn list_by_node(&self, node: NodeId) -> Result<Vec<DomainForwarding>, DomainError>;
+}
+
+/// Run the [`DnsServerRepository`] contract against one implementation.
+///
+/// # Panics
+///
+/// Panics when the implementation under test breaks the contract.
+pub async fn run_dns_server_contract(build: impl Fn() -> Arc<dyn DnsServerRepository>) {
+    let repository = build();
+    let mut server = DnsServer::new(
+        DnsServerId::new(),
+        "pdns".to_owned(),
+        "10.0.0.10",
+        3306,
+        "pdns".to_owned(),
+        "pdns".to_owned(),
+        "cipher".to_owned(),
+    )
+    .expect("valid server");
+    repository.create(&server).await.expect("create");
+    assert_eq!(
+        repository.find_by_id(server.id()).await.expect("lookup"),
+        Some(server.clone())
+    );
+    assert!(
+        matches!(
+            repository.create(&server).await,
+            Err(DomainError::Conflict(_))
+        ),
+        "duplicate create is refused"
+    );
+    server.set_role(DnsRole::Secondary);
+    repository.update(&server).await.expect("update");
+    assert_eq!(
+        repository.find_by_id(server.id()).await.expect("lookup"),
+        Some(server.clone())
+    );
+    assert_eq!(repository.list().await.expect("list"), vec![server.clone()]);
+    repository.delete(server.id()).await.expect("delete");
+    assert_eq!(
+        repository.find_by_id(server.id()).await.expect("lookup"),
+        None
+    );
+}
+
+/// Run the [`DnsZoneRepository`] contract against one implementation.
+///
+/// # Panics
+///
+/// Panics when the implementation under test breaks the contract.
+pub async fn run_dns_zone_contract(build: impl Fn() -> Arc<dyn DnsZoneRepository>) {
+    let repository = build();
+    let server_id = DnsServerId::new();
+    let mut zone =
+        DnsZone::new(DnsZoneId::new(), server_id, "example.com", None, 3600).expect("valid zone");
+    repository.create(&zone).await.expect("create");
+    assert_eq!(
+        repository.find_by_id(zone.id()).await.expect("lookup"),
+        Some(zone.clone())
+    );
+    assert!(
+        matches!(
+            repository.create(&zone).await,
+            Err(DomainError::Conflict(_))
+        ),
+        "duplicate create is refused"
+    );
+    zone.add_record(
+        DnsRecord::new(
+            DnsRecordId::new(),
+            "www".to_owned(),
+            RecordType::A,
+            "203.0.113.10".to_owned(),
+            300,
+        )
+        .expect("valid record"),
+    )
+    .expect("added");
+    repository.update(&zone).await.expect("update");
+    assert_eq!(
+        repository.find_by_id(zone.id()).await.expect("lookup"),
+        Some(zone.clone())
+    );
+    assert_eq!(
+        repository
+            .list_by_server(server_id)
+            .await
+            .expect("list by server"),
+        vec![zone.clone()]
+    );
+    repository.delete(zone.id()).await.expect("delete");
+    assert_eq!(
+        repository.find_by_id(zone.id()).await.expect("lookup"),
+        None
+    );
+}
+
+/// Run the [`DomainForwardingRepository`] contract against one implementation.
+///
+/// # Panics
+///
+/// Panics when the implementation under test breaks the contract.
+pub async fn run_domain_forwarding_contract(
+    build: impl Fn() -> Arc<dyn DomainForwardingRepository>,
+) {
+    let repository = build();
+    let node = NodeId::new();
+    let at: jiff::Timestamp = "2026-12-16T10:00:00Z".parse().expect("valid");
+    let entry = DomainForwarding::new(
+        DomainForwardingId::new(),
+        node,
+        ServerId::new(),
+        "app.example.com",
+        ForwardProtocol::Https,
+        8443,
+        "203.0.113.10".parse().expect("valid"),
+        at,
+    )
+    .expect("valid forwarding");
+    repository.create(&entry).await.expect("create");
+    assert_eq!(
+        repository.find_by_id(entry.id()).await.expect("lookup"),
+        Some(entry.clone())
+    );
+    assert!(
+        matches!(
+            repository.create(&entry).await,
+            Err(DomainError::Conflict(_))
+        ),
+        "duplicate create is refused"
+    );
+    assert_eq!(
+        repository.list_by_node(node).await.expect("list by node"),
+        vec![entry.clone()]
+    );
+    repository.delete(entry.id()).await.expect("delete");
+    assert_eq!(
+        repository.find_by_id(entry.id()).await.expect("lookup"),
+        None
+    );
 }

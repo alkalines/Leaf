@@ -17,6 +17,9 @@ futures.workspace = true
 uuid.workspace = true
 jiff.workspace = true
 serde_json.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+hex.workspace = true
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 [dev-dependencies]

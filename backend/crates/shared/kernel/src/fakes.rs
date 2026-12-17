@@ -4,7 +4,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use jiff::{SignedDuration, Timestamp};
 
+use crate::cipher::SecretCipher;
 use crate::clock::Clock;
+use crate::error::DomainError;
 
 /// A clock pinned to one instant, for tests that assert on timestamps.
 #[derive(Debug, Clone)]
@@ -35,6 +37,63 @@ impl FixedClock {
 impl Clock for FixedClock {
     fn now(&self) -> Timestamp {
         *self.lock()
+    }
+}
+
+/// A [`SecretCipher`] for tests: reverses the characters, so the stored value
+/// is never the plaintext while still round-tripping.
+#[derive(Debug, Default)]
+pub struct ReverseCipher;
+
+impl SecretCipher for ReverseCipher {
+    fn encrypt(&self, plaintext: &str) -> Result<String, DomainError> {
+        Ok(plaintext.chars().rev().collect())
+    }
+
+    fn decrypt(&self, ciphertext: &str) -> Result<String, DomainError> {
+        Ok(ciphertext.chars().rev().collect())
+    }
+}
+
+/// A [`Mailer`] that records every delivered message, and can be told to fail.
+#[derive(Debug, Default)]
+pub struct RecordingMailer {
+    messages: Mutex<Vec<crate::mail::OutgoingMail>>,
+    fail: Mutex<Option<String>>,
+}
+
+impl RecordingMailer {
+    /// Every message delivered so far.
+    #[must_use]
+    pub fn messages(&self) -> Vec<crate::mail::OutgoingMail> {
+        self.messages
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Make every delivery fail with this reason.
+    pub fn fail_with(&self, reason: Option<String>) {
+        *self.fail.lock().unwrap_or_else(PoisonError::into_inner) = reason;
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::mail::Mailer for RecordingMailer {
+    async fn send(&self, mail: &crate::mail::OutgoingMail) -> Result<(), DomainError> {
+        if let Some(reason) = self
+            .fail
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        {
+            return Err(DomainError::unavailable(reason));
+        }
+        self.messages
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(mail.clone());
+        Ok(())
     }
 }
 

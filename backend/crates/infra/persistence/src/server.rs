@@ -71,6 +71,8 @@ impl ServerRepository for PgServerRepository {
                 .previous_status()
                 .map(|status| status.as_str().to_owned())),
             pending_node: Set(server.pending_node().map(|node| node.as_uuid())),
+            vnc_keymap: Set(server.vnc_keymap().to_owned()),
+            vnc_password_ciphertext: Set(server.vnc_password_ciphertext().map(str::to_owned)),
         }
         .insert(&self.connection)
         .await
@@ -96,7 +98,12 @@ impl ServerRepository for PgServerRepository {
             .ok_or_else(|| DomainError::not_found("server"))?;
 
         let mut active: server::ActiveModel = existing.into();
+        active.cores = Set(i32::try_from(server.spec().cores()).unwrap_or(i32::MAX));
+        active.memory_mb = Set(i64::try_from(server.spec().memory_mb()).unwrap_or(i64::MAX));
+        active.disk_gb = Set(i64::try_from(server.spec().disk_gb()).unwrap_or(i64::MAX));
+        active.image = Set(server.spec().image().to_owned());
         active.name = Set(server.name().to_owned());
+        active.node_id = Set(server.node_id().as_uuid());
         active.status = Set(server.status().as_str().to_owned());
         active.error_reason = Set(server.error_reason().map(str::to_owned));
         active.provider_id = Set(server.provider_id().map(str::to_owned));
@@ -125,6 +132,8 @@ impl ServerRepository for PgServerRepository {
             .previous_status()
             .map(|status| status.as_str().to_owned()));
         active.pending_node = Set(server.pending_node().map(|node| node.as_uuid()));
+        active.vnc_keymap = Set(server.vnc_keymap().to_owned());
+        active.vnc_password_ciphertext = Set(server.vnc_password_ciphertext().map(str::to_owned));
         active
             .update(&self.connection)
             .await
@@ -421,7 +430,7 @@ fn to_domain(row: server::Model) -> Result<Server, DomainError> {
         previous,
         row.pending_node.map(NodeId::from_uuid),
     )?;
-
+    server.restore_vnc(row.vnc_keymap, row.vnc_password_ciphertext);
     Ok(server)
 }
 

@@ -8,7 +8,11 @@ pub mod status;
 #[cfg(feature = "fakes")]
 pub mod fakes;
 
-pub use gateway::{NodeGateway, NodeInfo, NodeStats};
+pub use gateway::{
+    BandwidthCounters, CloneSpec, DiskResizeOutcome, FirewallRuleSpec, MediaEntry, MigrateDiskSpec,
+    MigrateSpec, NodeGateway, NodeGatewayParity, NodeInfo, NodeStats, OrphanedDiskInfo,
+    PassthroughDeviceInfo, PoolInfo, RaidArrayInfo, SmartDiskInfo, VncSessionInfo, VolumeInfo,
+};
 pub use node::Node;
 pub use repository::NodeRepository;
 pub use status::NodeStatus;

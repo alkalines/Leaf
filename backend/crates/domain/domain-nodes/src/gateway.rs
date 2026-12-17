@@ -92,7 +92,7 @@ pub enum ConsoleFrame {
 
 /// Calls the panel makes to a node's agent.
 #[async_trait]
-pub trait NodeGateway: Send + Sync {
+pub trait NodeGateway: NodeGatewayParity + Send + Sync {
     /// Ask the agent who it is, which doubles as a reachability check.
     async fn info(&self, node: NodeId) -> Result<NodeInfo, DomainError>;
 
@@ -135,6 +135,711 @@ pub trait NodeGateway: Send + Sync {
         input: tokio::sync::mpsc::UnboundedReceiver<ConsoleFrame>,
         output: tokio::sync::mpsc::UnboundedSender<ConsoleFrame>,
     ) -> Result<(), DomainError>;
+}
+
+/// A media entry a node reports.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaEntry {
+    /// The provider's identifier.
+    pub id: String,
+    /// The display name.
+    pub name: String,
+    /// `template` or `iso`.
+    pub kind: String,
+    /// Whether the node holds a ready copy.
+    pub available: bool,
+    /// Size in bytes.
+    pub size_bytes: u64,
+}
+
+/// A pool the node reports.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PoolInfo {
+    /// The pool name.
+    pub name: String,
+    /// The pool type.
+    pub kind: String,
+    /// Total capacity in bytes, when known.
+    pub total_bytes: Option<u64>,
+    /// Used capacity in bytes, when known.
+    pub used_bytes: Option<u64>,
+}
+
+/// A volume the node reports.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VolumeInfo {
+    /// The volume name.
+    pub name: String,
+    /// The pool holding it.
+    pub pool: String,
+    /// Size in gigabytes.
+    pub size_gb: u64,
+    /// The instance it is attached to, when attached.
+    pub attached_to: Option<String>,
+}
+
+/// The outcome of growing a server disk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiskResizeOutcome {
+    /// The volume size after the grow, in gigabytes.
+    pub volume_size_gb: u64,
+    /// Why the filesystem resize failed, when it did.
+    pub filesystem_error: Option<String>,
+}
+
+/// A disk the node holds that no server owns.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OrphanedDiskInfo {
+    /// The provider's identifier.
+    pub id: String,
+    /// The pool holding it.
+    pub pool: String,
+    /// Size in gigabytes.
+    pub size_gb: u64,
+}
+
+/// SMART health for one physical disk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SmartDiskInfo {
+    /// The device identifier.
+    pub device: String,
+    /// The reported health.
+    pub health: String,
+}
+
+/// One RAID array on the node.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RaidArrayInfo {
+    /// The array device.
+    pub device: String,
+    /// The reported state.
+    pub state: String,
+}
+
+/// A firewall rule as the panel sends it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FirewallRuleSpec {
+    /// `allow` or `deny`.
+    pub action: String,
+    /// `tcp`, `udp`, `icmp`, or `any`.
+    pub protocol: String,
+    /// Source address or CIDR.
+    pub source: String,
+    /// Destination address or CIDR.
+    pub destination: String,
+    /// Port or port range.
+    pub ports: String,
+}
+
+/// Bandwidth counters for one instance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct BandwidthCounters {
+    /// Bytes received.
+    pub rx_bytes: u64,
+    /// Bytes transmitted.
+    pub tx_bytes: u64,
+}
+
+/// A VNC session the node opened.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VncSessionInfo {
+    /// The host the browser connects to.
+    pub host: String,
+    /// The VNC port.
+    pub port: u16,
+    /// The session password.
+    pub password: String,
+    /// The keymap the session was configured with.
+    pub keymap: String,
+    /// The websocket path, when the node serves one.
+    pub websocket_path: Option<String>,
+}
+
+/// A passthrough device the node reports.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PassthroughDeviceInfo {
+    /// The node's identifier for the device.
+    pub id: String,
+    /// The display name.
+    pub name: String,
+    /// `pci` or `usb`.
+    pub kind: String,
+    /// The vendor identifier.
+    pub vendor: String,
+    /// The product identifier.
+    pub product: String,
+    /// The instance the device is assigned to, when assigned.
+    pub assigned_to: Option<String>,
+}
+
+/// A clone request as the panel sends it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CloneSpec {
+    /// The new instance name.
+    pub name: String,
+    /// Whether to take an internal snapshot for a live clone.
+    pub snapshot: bool,
+    /// Whether to copy the disks.
+    pub include_disks: bool,
+    /// An optional destination node.
+    pub target_node: Option<String>,
+}
+
+/// A migration request as the panel sends it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MigrateSpec {
+    /// The destination node.
+    pub target_node: String,
+    /// Whether the instance stays running.
+    pub live: bool,
+    /// Whether only the disks move.
+    pub disk_only: bool,
+    /// An optional destination pool.
+    pub pool: Option<String>,
+    /// An optional target disk format.
+    pub format: Option<String>,
+}
+
+/// A disk migration request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MigrateDiskSpec {
+    /// The source pool.
+    pub from_pool: String,
+    /// The destination pool.
+    pub to_pool: String,
+    /// An optional target disk format.
+    pub format: Option<String>,
+}
+
+/// Parity operations a node may serve; a gateway that does not implement one
+/// inherits [`DomainError::Unsupported`].
+#[async_trait]
+pub trait NodeGatewayParity: Send + Sync {
+    /// List templates or ISOs.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve media.
+    async fn list_media(&self, _node: NodeId, _kind: &str) -> Result<Vec<MediaEntry>, DomainError> {
+        Err(DomainError::unsupported("media list"))
+    }
+
+    /// Delete a template or ISO.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve media.
+    async fn delete_media(&self, _node: NodeId, _kind: &str, _id: &str) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("media delete"))
+    }
+
+    /// Download a template or ISO from a URL onto the node.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve media
+    /// downloads.
+    async fn download_media(
+        &self,
+        _node: NodeId,
+        _kind: &str,
+        _id: &str,
+        _name: &str,
+        _source: &str,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("media download"))
+    }
+
+    /// Create a template from a stopped instance on the node.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve
+    /// template creation.
+    async fn create_template(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _name: &str,
+        _description: &str,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("template create"))
+    }
+
+    /// Attach an ISO to a server's CD-ROM slot.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve ISOs.
+    async fn attach_iso(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _iso_id: &str,
+        _slot: &str,
+        _boot: bool,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("iso attach"))
+    }
+
+    /// Detach the ISO from a server's CD-ROM slot.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve ISOs.
+    async fn detach_iso(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _slot: &str,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("iso detach"))
+    }
+
+    /// List storage pools.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve storage.
+    async fn list_pools(&self, _node: NodeId) -> Result<Vec<PoolInfo>, DomainError> {
+        Err(DomainError::unsupported("storage pools"))
+    }
+
+    /// Create a volume.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve storage.
+    async fn create_volume(
+        &self,
+        _node: NodeId,
+        _pool: &str,
+        _name: &str,
+        _size_gb: u64,
+    ) -> Result<VolumeInfo, DomainError> {
+        Err(DomainError::unsupported("volume create"))
+    }
+
+    /// Delete a volume.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve storage.
+    async fn delete_volume(
+        &self,
+        _node: NodeId,
+        _pool: &str,
+        _name: &str,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("volume delete"))
+    }
+
+    /// Resize a volume.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve storage.
+    async fn resize_volume(
+        &self,
+        _node: NodeId,
+        _pool: &str,
+        _name: &str,
+        _size_gb: u64,
+    ) -> Result<VolumeInfo, DomainError> {
+        Err(DomainError::unsupported("volume resize"))
+    }
+
+    /// Grow an instance disk.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve storage.
+    async fn resize_disk(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _disk: &str,
+        _size_gb: u64,
+        _resize_filesystem: bool,
+    ) -> Result<DiskResizeOutcome, DomainError> {
+        Err(DomainError::unsupported("disk resize"))
+    }
+
+    /// List orphaned disks.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve storage.
+    async fn list_orphaned_disks(
+        &self,
+        _node: NodeId,
+    ) -> Result<Vec<OrphanedDiskInfo>, DomainError> {
+        Err(DomainError::unsupported("orphaned disks"))
+    }
+
+    /// Remove an orphaned disk.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve storage.
+    async fn remove_orphaned_disk(&self, _node: NodeId, _id: &str) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("orphaned disk removal"))
+    }
+
+    /// List SMART reports.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve storage.
+    async fn list_smart(&self, _node: NodeId) -> Result<Vec<SmartDiskInfo>, DomainError> {
+        Err(DomainError::unsupported("smart health"))
+    }
+
+    /// List RAID arrays.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve storage.
+    async fn list_raid(&self, _node: NodeId) -> Result<Vec<RaidArrayInfo>, DomainError> {
+        Err(DomainError::unsupported("raid health"))
+    }
+
+    /// Rebuild an instance from a template.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve rebuilds.
+    async fn rebuild(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _template: &str,
+        _root_password: &str,
+        _hostname: Option<&str>,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("rebuild"))
+    }
+
+    /// Clone an instance.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve clones.
+    async fn clone(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _spec: &CloneSpec,
+    ) -> Result<String, DomainError> {
+        Err(DomainError::unsupported("clone"))
+    }
+
+    /// Enable rescue mode.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve rescue.
+    async fn rescue(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _password: &str,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("rescue"))
+    }
+
+    /// Disable rescue mode.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve rescue.
+    async fn disable_rescue(&self, _node: NodeId, _provider_id: &str) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("rescue disable"))
+    }
+
+    /// Resize an instance.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve resize.
+    async fn resize(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _cores: u32,
+        _memory_mb: u64,
+        _disk_gb: u64,
+        _live: bool,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("resize"))
+    }
+
+    /// Migrate an instance.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve migration.
+    async fn migrate(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _spec: &MigrateSpec,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("migrate"))
+    }
+
+    /// Migrate an instance disk to another pool.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve disk migration.
+    async fn migrate_disk(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _spec: &MigrateDiskSpec,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("disk migrate"))
+    }
+
+    /// Change the guest hostname.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve hostname changes.
+    async fn set_hostname(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _hostname: &str,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("hostname"))
+    }
+
+    /// Change the root password.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve password changes.
+    async fn set_root_password(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _password: &str,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("root password"))
+    }
+
+    /// Apply firewall rules to an instance.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve firewalls.
+    async fn apply_firewall(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _rules: &[FirewallRuleSpec],
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("firewall apply"))
+    }
+
+    /// Remove firewall rules from an instance.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve firewalls.
+    async fn remove_firewall(&self, _node: NodeId, _provider_id: &str) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("firewall remove"))
+    }
+
+    /// Read one instance's bandwidth counters.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve metering.
+    async fn bandwidth_usage(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+    ) -> Result<BandwidthCounters, DomainError> {
+        Err(DomainError::unsupported("bandwidth metering"))
+    }
+
+    /// Apply speed caps to an instance.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve speed caps.
+    async fn apply_speed_caps(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _upload_kbps: u64,
+        _download_kbps: u64,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("speed caps"))
+    }
+
+    /// Open a VNC session.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve VNC.
+    async fn open_vnc(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _keymap: &str,
+    ) -> Result<VncSessionInfo, DomainError> {
+        Err(DomainError::unsupported("vnc"))
+    }
+
+    /// Set the VNC password.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve VNC.
+    async fn set_vnc_password(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _password: &str,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("vnc password"))
+    }
+
+    /// The VNC keymaps the node supports.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve VNC.
+    async fn vnc_keymaps(&self, _node: NodeId) -> Result<Vec<String>, DomainError> {
+        Err(DomainError::unsupported("vnc keymaps"))
+    }
+
+    /// List passthrough devices.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve passthrough.
+    async fn list_passthrough_devices(
+        &self,
+        _node: NodeId,
+    ) -> Result<Vec<PassthroughDeviceInfo>, DomainError> {
+        Err(DomainError::unsupported("passthrough devices"))
+    }
+
+    /// Attach a passthrough device.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve passthrough.
+    async fn attach_passthrough_device(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _device_id: &str,
+        _kind: &str,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("passthrough attach"))
+    }
+
+    /// Detach a passthrough device.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve passthrough.
+    async fn detach_passthrough_device(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _device_id: &str,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("passthrough detach"))
+    }
+
+    /// Restore an instance from a backup archive.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve restores.
+    async fn restore_backup(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _archive: &str,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("restore backup"))
+    }
+
+    /// Configure a VPC subnet on a node.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve VPCs.
+    async fn configure_vpc_subnet(
+        &self,
+        _node: NodeId,
+        _subnet_id: &str,
+        _cidr: &str,
+        _gateway: &str,
+        _dhcp: bool,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("vpc subnet"))
+    }
+
+    /// Configure a VPC tunnel on a node.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve VPCs.
+    async fn configure_vpc_tunnel(
+        &self,
+        _node: NodeId,
+        _peering_id: &str,
+        _local_vpc: &str,
+        _remote_vpc: &str,
+        _endpoint: &str,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("vpc tunnel"))
+    }
+
+    /// Rebuild DHCP configuration for a node network.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve DHCP.
+    async fn rebuild_dhcp(&self, _node: NodeId, _network: &str) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("dhcp rebuild"))
+    }
+
+    /// Run one non-interactive command inside an instance and capture its
+    /// output.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve
+    /// execution.
+    async fn exec(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _command: &[String],
+    ) -> Result<ExecOutput, DomainError> {
+        Err(DomainError::unsupported("exec"))
+    }
+}
+
+/// The outcome of one command run inside an instance on a node.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecOutput {
+    /// The command's exit code.
+    pub exit_code: i32,
+    /// What the command wrote to standard output.
+    pub stdout: String,
+    /// What the command wrote to standard error.
+    pub stderr: String,
 }
 
 /// Run the [`NodeGateway`] contract against one implementation.

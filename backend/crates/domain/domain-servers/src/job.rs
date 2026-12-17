@@ -39,6 +39,49 @@ pub enum Job {
         /// What to do to it.
         action: PowerAction,
     },
+    /// Reinstall a server's OS from a template.
+    Rebuild {
+        /// The server being rebuilt.
+        server_id: ServerId,
+        /// The OS template name to install.
+        template: String,
+        /// The new root password.
+        root_password: String,
+        /// The optional new hostname.
+        hostname: Option<String>,
+    },
+    /// Resize a server's resources.
+    Resize {
+        /// The server being resized.
+        server_id: ServerId,
+        /// The target resource spec.
+        spec: crate::spec::ServerSpec,
+    },
+    /// Migrate a server to another node.
+    Migrate {
+        /// The server being moved.
+        server_id: ServerId,
+        /// Whether the instance stays running during the move.
+        live: bool,
+    },
+    /// Restore a server from a backup.
+    Restore {
+        /// The server being restored.
+        server_id: ServerId,
+        /// The backup record to mark restored on success, when known.
+        backup_id: Option<uuid::Uuid>,
+        /// The backup archive to restore.
+        archive: String,
+    },
+    /// Install a control panel or application inside a server.
+    InstallApplication {
+        /// The server to install on.
+        server_id: ServerId,
+        /// The installer slug.
+        installer: String,
+        /// The shell command the node runs.
+        command: String,
+    },
 }
 
 /// Where the panel hands work to the worker.
@@ -97,6 +140,30 @@ async fn enqueues_every_job_shape(queue: &dyn JobQueue) {
         Job::Power {
             server_id: ServerId::new(),
             action: PowerAction::Restart,
+        },
+        Job::Rebuild {
+            server_id: ServerId::new(),
+            template: "alpine-3.22".to_owned(),
+            root_password: "s3cret-pass".to_owned(),
+            hostname: Some("web-1".to_owned()),
+        },
+        Job::Resize {
+            server_id: ServerId::new(),
+            spec: server().spec().clone(),
+        },
+        Job::Migrate {
+            server_id: ServerId::new(),
+            live: true,
+        },
+        Job::Restore {
+            server_id: ServerId::new(),
+            backup_id: Some(uuid::Uuid::now_v7()),
+            archive: "/backups/s1.tar.zst".to_owned(),
+        },
+        Job::InstallApplication {
+            server_id: ServerId::new(),
+            installer: "cpanel".to_owned(),
+            command: "sh install.sh".to_owned(),
         },
     ];
 

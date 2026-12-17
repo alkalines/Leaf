@@ -17,6 +17,12 @@ pub struct ApiConfig {
     pub cors_origins: Vec<String>,
     /// How many seconds a stats stream waits between readings.
     pub stats_interval_ms: u64,
+    /// Secret used to encrypt stored credentials at rest.
+    pub secret_key: String,
+    /// Optional URL of the signed update manifest.
+    pub update_url: Option<String>,
+    /// HMAC key that verifies update packages.
+    pub update_key: String,
 }
 
 impl Default for ApiConfig {
@@ -27,6 +33,9 @@ impl Default for ApiConfig {
             pki_dir: "./data/pki".to_owned(),
             cors_origins: vec!["http://localhost:5173".to_owned()],
             stats_interval_ms: 1_000,
+            secret_key: "leaf-development-secret".to_owned(),
+            update_url: None,
+            update_key: "leaf-update-key".to_owned(),
         }
     }
 }

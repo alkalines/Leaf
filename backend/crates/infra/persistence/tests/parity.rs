@@ -27,6 +27,9 @@ async fn connect_locked() -> DatabaseConnection {
 /// Empty the parity tables, in foreign-key-free order.
 async fn clear(connection: &DatabaseConnection) {
     for table in [
+        "domain_forwardings",
+        "dns_zones",
+        "dns_servers",
         "panel_settings",
         "hooks",
         "recipes",
@@ -399,6 +402,35 @@ async fn pg_platform_repositories_honour_the_contract() {
         let connection = connection.clone();
         Arc::new(PgHighAvailabilityRepository::new(connection))
             as Arc<dyn domain_platform::HighAvailabilityRepository>
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn pg_dns_repositories_honour_the_contract() {
+    use persistence::{PgDnsServerRepository, PgDnsZoneRepository, PgDomainForwardingRepository};
+
+    let connection = connect_locked().await;
+
+    clear(&connection).await;
+    domain_networking::ports::run_dns_server_contract(|| {
+        let connection = connection.clone();
+        Arc::new(PgDnsServerRepository::new(connection))
+            as Arc<dyn domain_networking::DnsServerRepository>
+    })
+    .await;
+    clear(&connection).await;
+    domain_networking::ports::run_dns_zone_contract(|| {
+        let connection = connection.clone();
+        Arc::new(PgDnsZoneRepository::new(connection))
+            as Arc<dyn domain_networking::DnsZoneRepository>
+    })
+    .await;
+    clear(&connection).await;
+    domain_networking::ports::run_domain_forwarding_contract(|| {
+        let connection = connection.clone();
+        Arc::new(PgDomainForwardingRepository::new(connection))
+            as Arc<dyn domain_networking::DomainForwardingRepository>
     })
     .await;
 }

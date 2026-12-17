@@ -14,6 +14,8 @@ pub struct Model {
     pub is_admin: bool,
     pub totp_secret: Option<String>,
     pub pending_totp_secret: Option<String>,
+    #[sea_orm(default_value = false)]
+    pub email_two_factor: bool,
 }
 
 /// A user owns servers; the relation is declared on the owning side only,

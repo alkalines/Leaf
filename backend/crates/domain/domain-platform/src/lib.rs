@@ -3,13 +3,22 @@
 //! panel settings.
 
 pub mod access;
+pub mod host_ports;
 pub mod ids;
 pub mod infrastructure;
+pub mod mcp;
 pub mod panel;
 pub mod plans;
 pub mod ports;
+pub mod tools;
+pub mod tools_ports;
+pub mod workloads;
 
 pub use access::{AclResource, AdminAcl, ApiCredential, CredentialScope};
+pub use host_ports::{
+    CertificateIssuer, DatabaseMaintenance, HostInfo, IssuedCertificate, PanelHost, ServiceState,
+    UpdateManifest, UpdateSource,
+};
 pub use ids::{
     AclId, ApiCredentialId, BaremetalId, DatacenterId, DnsPlanId, EmailTemplateId, FloorId,
     ImportSourceId, LoadBalancerId, NodeGroupId, NoticeId, PassthroughDeviceId, RackId,
@@ -22,6 +31,7 @@ pub use infrastructure::{
     LoadBalancerStats, ManagementController, NodeGroup, PassthroughDevice, Rack, RackPosition,
     ServerGroup,
 };
+pub use mcp::{McpKey, McpSettings};
 pub use panel::{
     Branding, CloudSetup, EmailSettings, EmailTemplate, EmailTemplateKind, HookPoint,
     HookRegistration, HookValues, LicenseInfo, MailTransport, NodeVirtualization, Notice,
@@ -40,3 +50,12 @@ pub use ports::{
     PanelSettingsRepository, PassthroughDeviceRepository, RecipeRepository, ServerGroupRepository,
     UserPlanRepository, VpsPlanRepository,
 };
+pub use tools::{
+    ComposeProject, ComposeService, Container, ContainerRuntime, ContainerStatus, FileEntry,
+    InstalledApplication, Installer, PortMapping, RestartPolicy, SftpCredential, TerminalSession,
+    find_installer, installer_catalog,
+};
+pub use tools_ports::{
+    ApplicationStore, ContainerStore, FileStore, SftpCredentialStore, VirtAiStore,
+};
+pub use workloads::{EffectiveVirtAi, VirtAiOverride, VirtAiSettings};

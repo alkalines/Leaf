@@ -49,6 +49,8 @@ pub struct Model {
     pub self_shutdown: Option<Json>,
     pub previous_status: Option<String>,
     pub pending_node: Option<Uuid>,
+    pub vnc_keymap: String,
+    pub vnc_password_ciphertext: Option<String>,
 }
 
 /// A server points at its owner and node; the repository filters by the id

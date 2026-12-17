@@ -12,18 +12,19 @@ pub use media::{
     PgDistributionRepository, PgIsoRepository, PgMediaGroupRepository, PgTemplateRepository,
 };
 pub use networking::{
-    PgIpPoolRepository, PgIpv6SubnetRepository, PgNetworkOperationsRepository,
-    PgSecurityGroupRepository, PgVpcRepository,
+    PgDnsServerRepository, PgDnsZoneRepository, PgDomainForwardingRepository, PgIpPoolRepository,
+    PgIpv6SubnetRepository, PgNetworkOperationsRepository, PgSecurityGroupRepository,
+    PgVpcRepository,
 };
 pub use other::{
     PgAclRepository, PgApiCredentialRepository, PgAuditLogRepository, PgBackupPlanRepository,
-    PgBackupRepository, PgBackupServerRepository, PgBaremetalRepository, PgDatacenterRepository,
-    PgDnsPlanRepository, PgEmailTemplateRepository, PgFirewallPlanRepository,
-    PgHighAvailabilityRepository, PgHookRepository, PgImportSourceRepository,
-    PgLoadBalancerRepository, PgMonitoringRepository, PgNodeGroupRepository, PgNoticeRepository,
-    PgPanelSettingsRepository, PgPassthroughDeviceRepository, PgRecipeRepository,
-    PgServerFirewallRepository, PgServerGroupRepository, PgTaskRepository, PgUserPlanRepository,
-    PgVpsPlanRepository,
+    PgBackupRepository, PgBackupServerRepository, PgBaremetalRepository,
+    PgConsoleSessionRepository, PgDatacenterRepository, PgDnsPlanRepository,
+    PgEmailTemplateRepository, PgFirewallPlanRepository, PgHighAvailabilityRepository,
+    PgHookRepository, PgImportSourceRepository, PgLoadBalancerRepository, PgMonitoringRepository,
+    PgNodeGroupRepository, PgNoticeRepository, PgPanelSettingsRepository,
+    PgPassthroughDeviceRepository, PgRecipeRepository, PgServerFirewallRepository,
+    PgServerGroupRepository, PgTaskRepository, PgUserPlanRepository, PgVpsPlanRepository,
 };
 pub use storage::{
     PgDiskRepository, PgPoolRepository, PgStorageServerRepository, PgVolumeRepository,
