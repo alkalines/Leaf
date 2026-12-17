@@ -4,11 +4,11 @@
 use async_trait::async_trait;
 use db_entities::{allocation, power_action, server};
 use domain_servers::{
-    Allocation, PowerAction, PowerActionRecord, PowerActionStatus, Server, ServerKind,
+    Allocation, PowerAction, PowerActionRecord, PowerActionStatus, Server, ServerKind, ServerOwner,
     ServerRepository, ServerSpec, ServerStatus,
 };
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{AllocationId, NodeId, ServerId, UserId};
+use leaf_kernel::id::{AllocationId, NodeId, OrganizationId, ServerId, UserId};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
     QueryFilter, QueryOrder, Set, TransactionTrait,
@@ -33,7 +33,8 @@ impl ServerRepository for PgServerRepository {
     async fn create(&self, server: &Server) -> Result<(), DomainError> {
         server::ActiveModel {
             id: Set(server.id().as_uuid()),
-            owner_id: Set(server.owner_id().as_uuid()),
+            owner_type: Set(server.owner().kind().to_owned()),
+            owner_id: Set(owner_uuid(server.owner())),
             node_id: Set(server.node_id().as_uuid()),
             name: Set(server.name().to_owned()),
             kind: Set(server.kind().as_str().to_owned()),
@@ -71,6 +72,9 @@ impl ServerRepository for PgServerRepository {
 
         let mut active: server::ActiveModel = existing.into();
         active.name = Set(server.name().to_owned());
+        let (owner_type, owner_id) = owner_columns(server.owner());
+        active.owner_type = Set(owner_type);
+        active.owner_id = Set(owner_id);
         active.status = Set(server.status().as_str().to_owned());
         active.error_reason = Set(server.error_reason().map(str::to_owned));
         active.provider_id = Set(server.provider_id().map(str::to_owned));
@@ -106,7 +110,23 @@ impl ServerRepository for PgServerRepository {
 
     async fn list_by_owner(&self, owner: UserId) -> Result<Vec<Server>, DomainError> {
         let rows = server::Entity::find()
+            .filter(server::Column::OwnerType.eq("user"))
             .filter(server::Column::OwnerId.eq(owner.as_uuid()))
+            .order_by_asc(server::Column::Name)
+            .all(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+
+        rows.into_iter().map(to_domain).collect()
+    }
+
+    async fn list_by_organization(
+        &self,
+        organization: OrganizationId,
+    ) -> Result<Vec<Server>, DomainError> {
+        let rows = server::Entity::find()
+            .filter(server::Column::OwnerType.eq("organization"))
+            .filter(server::Column::OwnerId.eq(organization.as_uuid()))
             .order_by_asc(server::Column::Name)
             .all(&self.connection)
             .await
@@ -316,9 +336,10 @@ fn to_domain(row: server::Model) -> Result<Server, DomainError> {
         .image(row.image)
         .build()?;
 
+    let owner = owner_from_columns(&row.owner_type, row.owner_id)?;
     let mut server = Server::new(
         ServerId::from_uuid(row.id),
-        UserId::from_uuid(row.owner_id),
+        owner,
         NodeId::from_uuid(row.node_id),
         row.name,
         row.kind.parse::<ServerKind>()?,
@@ -429,6 +450,34 @@ fn status_str(status: PowerActionStatus) -> &'static str {
         PowerActionStatus::Requested => "requested",
         PowerActionStatus::Completed => "completed",
         PowerActionStatus::Failed => "failed",
+    }
+}
+
+/// Encode an owner as the `owner_type` and `owner_id` columns store it.
+fn owner_columns(owner: ServerOwner) -> (String, uuid::Uuid) {
+    match owner {
+        ServerOwner::User(id) => ("user".to_owned(), id.as_uuid()),
+        ServerOwner::Organization(id) => ("organization".to_owned(), id.as_uuid()),
+    }
+}
+
+/// The owner UUID of a server, whichever kind it is.
+fn owner_uuid(owner: ServerOwner) -> uuid::Uuid {
+    match owner {
+        ServerOwner::User(id) => id.as_uuid(),
+        ServerOwner::Organization(id) => id.as_uuid(),
+    }
+}
+
+/// Decode the owner columns, rejecting an unknown owner kind.
+fn owner_from_columns(kind: &str, id: uuid::Uuid) -> Result<ServerOwner, DomainError> {
+    match kind {
+        "user" => Ok(ServerOwner::User(UserId::from_uuid(id))),
+        "organization" => Ok(ServerOwner::Organization(OrganizationId::from_uuid(id))),
+        other => Err(DomainError::validation(
+            "owner_type",
+            format!("unknown owner type `{other}`"),
+        )),
     }
 }
 

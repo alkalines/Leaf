@@ -3,6 +3,7 @@
 pub mod clock;
 pub mod error;
 pub mod id;
+pub mod policy;
 
 #[cfg(feature = "fakes")]
 pub mod fakes;

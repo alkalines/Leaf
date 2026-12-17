@@ -8,6 +8,9 @@ publish.workspace = true
 [dependencies]
 http-core.workspace = true
 app-auth.workspace = true
+domain-sessions.workspace = true
+domain-users.workspace = true
+domain-access.workspace = true
 leaf-kernel.workspace = true
 axum.workspace = true
 serde.workspace = true
@@ -19,3 +22,10 @@ workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+http-core = { workspace = true, features = ["testing"] }
+http-users.workspace = true
+tower.workspace = true
+tokio.workspace = true
+serde_json.workspace = true

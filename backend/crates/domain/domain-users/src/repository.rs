@@ -3,6 +3,7 @@
 //! Every implementation (the in-memory fake here, `PgUserRepository` later)
 //! runs [`run_contract`], so a fake cannot drift from the real adapter.
 
+use std::future::Future;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -11,6 +12,7 @@ use leaf_kernel::id::UserId;
 
 use crate::email::Email;
 use crate::user::User;
+use crate::username::Username;
 
 /// Storage for [`User`] records.
 #[async_trait]
@@ -23,6 +25,12 @@ pub trait UserRepository: Send + Sync {
 
     /// Find a user by the address they log in with.
     async fn find_by_email(&self, email: &Email) -> Result<Option<User>, DomainError>;
+
+    /// Find a user by their canonical username.
+    async fn find_by_username(&self, username: &Username) -> Result<Option<User>, DomainError>;
+
+    /// Find a user by an external directory identifier.
+    async fn find_by_external_id(&self, external_id: &str) -> Result<Option<User>, DomainError>;
 
     /// Replace the stored record for an existing user.
     async fn update(&self, user: &User) -> Result<(), DomainError>;
@@ -43,11 +51,15 @@ pub trait UserRepository: Send + Sync {
 pub async fn run_contract<F, Fut>(build: F)
 where
     F: Fn() -> Fut,
-    Fut: std::future::Future<Output = Arc<dyn UserRepository>>,
+    Fut: Future<Output = Arc<dyn UserRepository>>,
 {
     creates_and_finds_by_id(build().await.as_ref()).await;
     creates_and_finds_by_email(build().await.as_ref()).await;
+    creates_and_finds_by_username(build().await.as_ref()).await;
     rejects_a_taken_email(build().await.as_ref()).await;
+    rejects_a_taken_username(build().await.as_ref()).await;
+    finds_by_external_id(build().await.as_ref()).await;
+    rejects_a_taken_external_id(build().await.as_ref()).await;
     updates_an_existing_user(build().await.as_ref()).await;
     deletes_a_user(build().await.as_ref()).await;
     lists_every_user(build().await.as_ref()).await;
@@ -93,6 +105,23 @@ async fn creates_and_finds_by_email(repository: &dyn UserRepository) {
     );
 }
 
+async fn creates_and_finds_by_username(repository: &dyn UserRepository) {
+    let mut stored = user("by-username@example.com");
+    let username: Username = "alice".parse().expect("valid");
+    stored
+        .set_username(username.clone())
+        .expect("a fresh account accepts a username");
+    repository.create(&stored).await.expect("create succeeds");
+
+    assert_eq!(
+        repository
+            .find_by_username(&username)
+            .await
+            .expect("lookup succeeds"),
+        Some(stored)
+    );
+}
+
 async fn rejects_a_taken_email(repository: &dyn UserRepository) {
     let stored = user("taken@example.com");
     repository.create(&stored).await.expect("create succeeds");
@@ -101,6 +130,63 @@ async fn rejects_a_taken_email(repository: &dyn UserRepository) {
         .create(&user("taken@example.com"))
         .await
         .expect_err("a second account cannot hold the same address");
+
+    assert!(matches!(error, DomainError::Conflict(_)), "{error}");
+}
+
+async fn rejects_a_taken_username(repository: &dyn UserRepository) {
+    let mut first = user("first@example.com");
+    first
+        .set_username("taken".parse().expect("valid"))
+        .expect("sets");
+    repository.create(&first).await.expect("create succeeds");
+
+    let mut second = user("second@example.com");
+    second
+        .set_username("taken".parse().expect("valid"))
+        .expect("sets");
+
+    let error = repository
+        .create(&second)
+        .await
+        .expect_err("a username identifies one account");
+
+    assert!(matches!(error, DomainError::Conflict(_)), "{error}");
+}
+
+async fn finds_by_external_id(repository: &dyn UserRepository) {
+    let mut stored = user("external@example.com");
+    stored.set_external_identity(Some("ext-1".to_owned()), false);
+    repository.create(&stored).await.expect("create succeeds");
+
+    assert_eq!(
+        repository
+            .find_by_external_id("ext-1")
+            .await
+            .expect("lookup succeeds"),
+        Some(stored)
+    );
+    assert_eq!(
+        repository
+            .find_by_external_id("ext-none")
+            .await
+            .expect("lookup succeeds"),
+        None
+    );
+}
+
+async fn rejects_a_taken_external_id(repository: &dyn UserRepository) {
+    let mut first = user("ext-first@example.com");
+    first.set_external_identity(Some("dup".to_owned()), false);
+    repository.create(&first).await.expect("create succeeds");
+
+    let mut second = user("ext-second@example.com");
+    second.set_external_identity(Some("dup".to_owned()), false);
+
+    let error = repository
+        .create(&second)
+        .await
+        .expect_err("an external identifier is unique");
 
     assert!(matches!(error, DomainError::Conflict(_)), "{error}");
 }

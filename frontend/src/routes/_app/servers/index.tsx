@@ -15,7 +15,13 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Select, SelectItem } from "@/components/ui/select"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import {
   Table,
   TableBody,
@@ -126,7 +132,7 @@ function ServersScreen() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-xl font-semibold">Servers</h1>
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild>
@@ -159,29 +165,33 @@ function ServersScreen() {
               </div>
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="kind">Kind</Label>
-                <Select
-                  id="kind"
-                  value={kind}
-                  onChange={(event) => setKind(event.target.value)}
-                >
-                  <SelectItem value="container">Container</SelectItem>
-                  <SelectItem value="vm">Virtual machine</SelectItem>
-                  <SelectItem value="game">Game server</SelectItem>
+                <Select value={kind} onValueChange={setKind}>
+                  <SelectTrigger id="kind" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="container">Container</SelectItem>
+                    <SelectItem value="vm">Virtual machine</SelectItem>
+                    <SelectItem value="game">Game server</SelectItem>
+                  </SelectContent>
                 </Select>
               </div>
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="node">Node</Label>
                 <Select
-                  id="node"
-                  value={nodeId}
-                  onChange={(event) => setNodeId(event.target.value)}
+                  value={nodeId === "" ? undefined : nodeId}
+                  onValueChange={setNodeId}
                 >
-                  <SelectItem value="">Pick a node</SelectItem>
-                  {online.map((node) => (
-                    <SelectItem key={node.id} value={node.id}>
-                      {node.name}
-                    </SelectItem>
-                  ))}
+                  <SelectTrigger id="node" className="w-full">
+                    <SelectValue placeholder="Pick a node" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {online.map((node) => (
+                      <SelectItem key={node.id} value={node.id}>
+                        {node.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
                 </Select>
               </div>
               <div className="grid grid-cols-3 gap-3">
@@ -260,7 +270,7 @@ function ServersScreen() {
               <TableCell className="font-medium">{server.name}</TableCell>
               <TableCell>{server.kind}</TableCell>
               <TableCell>
-                <Badge tone={serverStatusTone(server.status)}>
+                <Badge variant={serverStatusTone(server.status)}>
                   {server.status}
                 </Badge>
               </TableCell>
