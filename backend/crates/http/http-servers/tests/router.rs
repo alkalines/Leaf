@@ -2430,3 +2430,94 @@ async fn single_transfer_reserves_allocations_reports_and_blocks_power() {
     .await;
     assert_eq!(cancel.status(), StatusCode::NOT_ACCEPTABLE);
 }
+
+#[tokio::test]
+async fn batch_transfers_refuse_conflicts_capacity_and_cancel() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let target_id = NodeId::new();
+    let mut target = domain_nodes::Node::new(
+        target_id,
+        "node-b".to_owned(),
+        "10.0.0.6".to_owned(),
+        7171,
+        "rack-b".to_owned(),
+        domain_nodes::NodeStatus::Online,
+    )
+    .expect("node");
+    target
+        .set_capacity_details(8, 4096, 100, 0, 0, 0)
+        .expect("capacity");
+    fixture.harness.nodes.create(&target).await.expect("stored");
+    let start = |body: String| {
+        let app = app.clone();
+        let cookie = fixture.admin.clone();
+        let path = format!("/api/v1/nodes/{}/transfer-batches", fixture.node);
+        async move {
+            send(
+                &app,
+                Request::builder()
+                    .method("POST")
+                    .uri(path)
+                    .header("cookie", cookie)
+                    .header("content-type", "application/json")
+                    .body(Body::from(body))
+                    .expect("a valid request"),
+            )
+            .await
+        }
+    };
+
+    let started = start(format!(
+        r#"{{"target_node":"{target_id}","servers":["{}"]}}"#,
+        fixture.server
+    ))
+    .await;
+    assert_eq!(started.status(), StatusCode::ACCEPTED);
+    let bytes = axum::body::to_bytes(started.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let batch: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    let batch_id = batch["id"].as_str().expect("id").to_owned();
+    assert_eq!(batch["items"][0]["status"], "queued");
+
+    let conflict = start(format!(
+        r#"{{"target_node":"{target_id}","servers":["{}"]}}"#,
+        fixture.server
+    ))
+    .await;
+    assert_eq!(conflict.status(), StatusCode::CONFLICT);
+
+    let cancel = send(
+        &app,
+        Request::builder()
+            .method("DELETE")
+            .uri(format!("/api/v1/transfer-batches/{batch_id}"))
+            .header("cookie", &fixture.admin)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(cancel.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(cancel.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let cancelled: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(cancelled["status"], "cancelled");
+
+    let mut tiny = fixture
+        .harness
+        .nodes
+        .find_by_id(target_id)
+        .await
+        .expect("reads")
+        .expect("exists");
+    tiny.set_capacity_details(1, 256, 1, 0, 0, 0).expect("tiny");
+    fixture.harness.nodes.update(&tiny).await.expect("updated");
+    let no_capacity = start(format!(
+        r#"{{"target_node":"{target_id}","servers":["{}"]}}"#,
+        fixture.server
+    ))
+    .await;
+    assert_eq!(no_capacity.status(), StatusCode::NOT_ACCEPTABLE);
+}

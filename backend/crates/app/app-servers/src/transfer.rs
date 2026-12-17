@@ -4,10 +4,13 @@ use std::sync::Arc;
 
 use domain_nodes::NodeGateway;
 use domain_nodes::NodeRepository;
-use domain_servers::{ServerRepository, ServerStatus, Transfer, TransferRepository};
+use domain_servers::{
+    BatchItem, BatchItemStatus, BatchStatus, ServerRepository, ServerStatus, Transfer,
+    TransferBatch, TransferRepository,
+};
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{AllocationId, NodeId, ServerId, TransferId};
+use leaf_kernel::id::{AllocationId, NodeId, ServerId, TransferBatchId, TransferId};
 
 use crate::service::Actor;
 
@@ -30,6 +33,7 @@ pub struct TransferService {
     gateway: Arc<dyn NodeGateway>,
     activity: Arc<dyn app_operations::ActivitySink>,
     clock: Arc<dyn Clock>,
+    batches: std::sync::Mutex<Vec<TransferBatch>>,
 }
 
 impl TransferService {
@@ -50,6 +54,7 @@ impl TransferService {
             gateway,
             activity,
             clock,
+            batches: std::sync::Mutex::new(Vec::new()),
         }
     }
 
@@ -283,5 +288,173 @@ impl TransferService {
         transfer.cancel(self.clock.now());
         self.transfers.update(&transfer).await?;
         Ok(transfer)
+    }
+
+    /// Start a batch transfer between two nodes.
+    ///
+    /// # Errors
+    ///
+    /// Returns `403` for a non-administrator, `406` without aggregate target
+    /// capacity, and `409` when a node already runs a batch.
+    pub async fn start_batch(
+        &self,
+        actor: &Actor,
+        source_node: NodeId,
+        target_node: NodeId,
+        servers: Vec<ServerId>,
+    ) -> Result<TransferBatch, DomainError> {
+        if !actor.is_admin {
+            return Err(DomainError::Forbidden);
+        }
+        if source_node == target_node {
+            return Err(DomainError::validation(
+                "target_node",
+                "source and target must differ",
+            ));
+        }
+        {
+            let batches = self
+                .batches
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if batches.iter().any(|batch| {
+                batch.is_active()
+                    && [batch.source_node(), batch.target_node()]
+                        .iter()
+                        .any(|node| *node == source_node || *node == target_node)
+            }) {
+                return Err(DomainError::conflict(
+                    "a batch transfer is already running on one of the nodes",
+                ));
+            }
+        }
+        let target = self
+            .nodes
+            .find_by_id(target_node)
+            .await?
+            .ok_or_else(|| DomainError::not_found("node"))?;
+        let residents = self.servers.list_by_node(target_node).await?;
+        let mut allocated_cpu: u32 = residents.iter().map(|s| s.spec().cores()).sum();
+        let mut allocated_memory: u64 = residents.iter().map(|s| s.spec().memory_mb()).sum();
+        let mut allocated_disk: u64 = residents.iter().map(|s| s.spec().disk_gb()).sum();
+        let mut items = Vec::new();
+        for id in servers {
+            let server = self
+                .servers
+                .find_by_id(id)
+                .await?
+                .ok_or_else(|| DomainError::not_found("server"))?;
+            if server.node_id() != source_node {
+                return Err(DomainError::validation(
+                    "servers",
+                    "every server must be on the source node",
+                ));
+            }
+            allocated_cpu = allocated_cpu.saturating_add(server.spec().cores());
+            allocated_memory = allocated_memory.saturating_add(server.spec().memory_mb());
+            allocated_disk = allocated_disk.saturating_add(server.spec().disk_gb());
+            items.push(BatchItem {
+                server_id: id,
+                status: BatchItemStatus::Queued,
+                was_running: server.status() == ServerStatus::Running,
+                error: None,
+            });
+        }
+        if !target.viable_for(0, 0, 0, allocated_cpu, allocated_memory, allocated_disk) {
+            return Err(DomainError::not_acceptable(
+                "the target node lacks aggregate capacity",
+            ));
+        }
+        let batch = TransferBatch::new(
+            TransferBatchId::new(),
+            source_node,
+            target_node,
+            items,
+            self.clock.now(),
+        );
+        self.batches
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(batch.clone());
+        Ok(batch)
+    }
+
+    /// Cancel a batch transfer.
+    ///
+    /// # Errors
+    ///
+    /// Returns `406` when the batch is not active and `404` when unknown.
+    pub fn cancel_batch(
+        &self,
+        actor: &Actor,
+        id: TransferBatchId,
+    ) -> Result<TransferBatch, DomainError> {
+        if !actor.is_admin {
+            return Err(DomainError::Forbidden);
+        }
+        let mut batches = self
+            .batches
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let batch = batches
+            .iter_mut()
+            .find(|batch| batch.id() == id)
+            .ok_or_else(|| DomainError::not_found("transfer batch"))?;
+        if !batch.is_active() {
+            return Err(DomainError::not_acceptable("the batch is not active"));
+        }
+        batch.cancel(self.clock.now());
+        Ok(batch.clone())
+    }
+
+    /// List transfer batches, optionally only those touching a node.
+    #[must_use]
+    pub fn list_batches(&self, node: Option<NodeId>) -> Vec<TransferBatch> {
+        self.batches
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .filter(|batch| {
+                node.is_none_or(|node| batch.source_node() == node || batch.target_node() == node)
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Mark a batch item complete and settle the batch when done.
+    ///
+    /// # Errors
+    ///
+    /// Returns `404` for an unknown batch.
+    pub fn finish_batch_item(
+        &self,
+        id: TransferBatchId,
+        server_id: ServerId,
+        success: bool,
+        error: Option<String>,
+    ) -> Result<TransferBatch, DomainError> {
+        let mut batches = self
+            .batches
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let batch = batches
+            .iter_mut()
+            .find(|batch| batch.id() == id)
+            .ok_or_else(|| DomainError::not_found("transfer batch"))?;
+        if let Some(item) = batch
+            .items_mut()
+            .iter_mut()
+            .find(|item| item.server_id == server_id)
+        {
+            item.status = if success {
+                BatchItemStatus::Successful
+            } else {
+                BatchItemStatus::Failed
+            };
+            item.error = error;
+        }
+        batch.settle(self.clock.now());
+        let _ = BatchStatus::InProgress;
+        Ok(batch.clone())
     }
 }

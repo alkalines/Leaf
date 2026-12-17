@@ -2602,6 +2602,168 @@ pub async fn report_transfer(
         .map_err(ApiError::from)?;
     Ok(Json(transfer.into()))
 }
+
+/// What an administrator posts to start a batch transfer.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct BatchStartRequest {
+    /// The target node id.
+    pub target_node: String,
+    /// The servers to move.
+    pub servers: Vec<String>,
+}
+
+/// One batch item as the API renders it.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct BatchItemView {
+    /// The server id.
+    pub server_id: String,
+    /// The item status.
+    pub status: String,
+    /// Whether the server was running before the batch.
+    pub was_running: bool,
+    /// The failure reason.
+    pub error: Option<String>,
+}
+
+/// One batch transfer as the API renders it.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct BatchView {
+    /// The batch id.
+    pub id: String,
+    /// The source node.
+    pub source_node: String,
+    /// The target node.
+    pub target_node: String,
+    /// The batch status.
+    pub status: String,
+    /// The items.
+    pub items: Vec<BatchItemView>,
+}
+
+impl From<domain_servers::TransferBatch> for BatchView {
+    fn from(batch: domain_servers::TransferBatch) -> Self {
+        Self {
+            id: batch.id().to_string(),
+            source_node: batch.source_node().to_string(),
+            target_node: batch.target_node().to_string(),
+            status: batch.status().as_str().to_owned(),
+            items: batch
+                .items()
+                .iter()
+                .map(|item| BatchItemView {
+                    server_id: item.server_id.to_string(),
+                    status: item.status.as_str().to_owned(),
+                    was_running: item.was_running,
+                    error: item.error.clone(),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// `POST /nodes/{id}/transfer-batches`: start a batch transfer.
+///
+/// # Errors
+///
+/// Returns `406` without aggregate target capacity and `409` on a conflicting
+/// batch.
+#[utoipa::path(post, path = "/api/v1/nodes/{id}/transfer-batches", operation_id = "startTransferBatch", request_body = BatchStartRequest, params(("id" = String, description = "The source node id")), responses((status = 202, body = BatchView), (status = 406, description = "no capacity"), (status = 409, description = "conflict")))]
+pub async fn start_batch(
+    actor: http_core::Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<BatchStartRequest>,
+) -> Result<(StatusCode, Json<BatchView>), ApiError> {
+    actor.require(domain_access::Permission::NodeUpdate)?;
+    let source_node: NodeId = id
+        .parse()
+        .map_err(|_| ApiError::bad_request("malformed node id"))?;
+    let target_node: NodeId = request
+        .target_node
+        .parse()
+        .map_err(|_| ApiError::bad_request("malformed node id"))?;
+    let servers = request
+        .servers
+        .iter()
+        .map(|text| {
+            text.parse()
+                .map_err(|_| ApiError::bad_request("malformed server id"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let is_admin = actor.is_admin();
+    let (_, app_actor) = actor_for_server(
+        &state,
+        actor.user_id,
+        actor.permissions,
+        is_admin,
+        servers
+            .first()
+            .copied()
+            .ok_or_else(|| ApiError::bad_request("at least one server is required"))?,
+        &[],
+    )
+    .await?;
+    let batch = state
+        .transfers
+        .start_batch(&app_actor, source_node, target_node, servers)
+        .await
+        .map_err(ApiError::from)?;
+    Ok((StatusCode::ACCEPTED, Json(batch.into())))
+}
+
+/// `GET /nodes/{id}/transfer-batches`: batches touching a node.
+///
+/// # Errors
+///
+/// Returns `403` without node view.
+#[utoipa::path(get, path = "/api/v1/nodes/{id}/transfer-batches", operation_id = "listTransferBatches", params(("id" = String, description = "The node id")), responses((status = 200, body = Vec<BatchView>), (status = 403, description = "refused")))]
+pub async fn list_batches(
+    actor: http_core::Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<BatchView>>, ApiError> {
+    actor.require(domain_access::Permission::NodeView)?;
+    let node: NodeId = id
+        .parse()
+        .map_err(|_| ApiError::bad_request("malformed node id"))?;
+    Ok(Json(
+        state
+            .transfers
+            .list_batches(Some(node))
+            .into_iter()
+            .map(BatchView::from)
+            .collect(),
+    ))
+}
+
+/// `DELETE /transfer-batches/{id}`: cancel a batch transfer.
+///
+/// # Errors
+///
+/// Returns `406` when the batch is not active.
+#[utoipa::path(delete, path = "/api/v1/transfer-batches/{id}", operation_id = "cancelTransferBatch", params(("id" = String, description = "The batch id")), responses((status = 200, body = BatchView), (status = 406, description = "not active")))]
+pub async fn cancel_batch(
+    actor: http_core::Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<BatchView>, ApiError> {
+    actor.require(domain_access::Permission::NodeUpdate)?;
+    let batch_id: leaf_kernel::id::TransferBatchId = id
+        .parse()
+        .map_err(|_| ApiError::bad_request("malformed batch id"))?;
+    let app_actor = app_servers::Actor {
+        user_id: actor.user_id,
+        is_admin: actor.is_admin(),
+        organizations: Vec::new(),
+        allowed_nodes: None,
+        server_access: None,
+    };
+    let batch = state
+        .transfers
+        .cancel_batch(&app_actor, batch_id)
+        .map_err(ApiError::from)?;
+    Ok(Json(batch.into()))
+}
 /// Build the server router.
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -2624,6 +2786,14 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v1/servers/{id}/transfer/report",
             axum::routing::post(report_transfer),
+        )
+        .route(
+            "/api/v1/nodes/{id}/transfer-batches",
+            route_get(list_batches).post(start_batch),
+        )
+        .route(
+            "/api/v1/transfer-batches/{id}",
+            axum::routing::delete(cancel_batch),
         )
         .route("/api/v1/servers/{id}/stats/stream", route_get(stats_stream))
         .route("/api/v1/servers/{id}/addresses", route_get(addresses))
@@ -2711,6 +2881,9 @@ pub fn document() -> utoipa::openapi::OpenApi {
             get_transfer,
             cancel_transfer,
             report_transfer,
+            start_batch,
+            list_batches,
+            cancel_batch,
             lifecycle::rebuild,
             lifecycle::clone,
             lifecycle::rescue,
@@ -2742,6 +2915,9 @@ pub fn document() -> utoipa::openapi::OpenApi {
             TransferStartRequest,
             TransferReport,
             TransferView,
+            BatchStartRequest,
+            BatchItemView,
+            BatchView,
             ServerAddressView,
             InstallLogsView,
             InstallStateRequest,
