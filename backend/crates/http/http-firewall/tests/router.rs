@@ -6,7 +6,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
 use domain_firewall::FirewallPlanId;
-use domain_servers::{Server, ServerKind, ServerRepository, ServerSpec};
+use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec};
 use http_core::testing::Harness;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
 use tower::ServiceExt;
@@ -35,7 +35,7 @@ async fn json(response: Response) -> serde_json::Value {
 }
 
 async fn login(app: &Router, email: &str, password: &str) -> String {
-    let body = format!(r#"{{"email":"{email}","password":"{password}"}}"#);
+    let body = format!(r#"{{"identifier":"{email}","password":"{password}"}}"#);
     let response = send(
         app,
         Request::builder()
@@ -88,7 +88,7 @@ fn rule(action: &str, ports: &str) -> serde_json::Value {
 fn server(owner: UserId, node: NodeId, name: &str) -> Server {
     Server::new(
         ServerId::new(),
-        owner,
+        ServerOwner::User(owner),
         node,
         name.to_owned(),
         ServerKind::Container,
@@ -115,12 +115,13 @@ async fn fixture() -> Fixture {
     let node = NodeId::new();
     let harness = Harness::new(node);
     let app = app(&harness);
-    harness
+    let admin = harness
         .state
         .auth
         .register("admin@example.com", "pw")
         .await
         .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
     let owner = harness
         .state
         .auth
@@ -554,4 +555,43 @@ async fn node_firewall_reports_unsupported_and_refuses_to_enable_it() {
     )
     .await;
     assert_eq!(malformed.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_view_permission_reads_the_node_firewall_but_cannot_change_it() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let viewer = fixture
+        .harness
+        .state
+        .auth
+        .register("viewer@example.com", "pw")
+        .await
+        .expect("registers");
+    fixture
+        .harness
+        .grant(viewer.id(), domain_access::Permission::FirewallView)
+        .await;
+    let cookie = login(&app, "viewer@example.com", "pw").await;
+    let node = NodeId::new();
+
+    let state_response = call(
+        &app,
+        "GET",
+        &cookie,
+        &format!("/api/v1/nodes/{node}/firewall"),
+        None,
+    )
+    .await;
+    assert_eq!(state_response.status(), StatusCode::OK);
+
+    let refused = call(
+        &app,
+        "PUT",
+        &cookie,
+        &format!("/api/v1/nodes/{node}/firewall"),
+        Some(serde_json::json!({ "enabled": true })),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
 }

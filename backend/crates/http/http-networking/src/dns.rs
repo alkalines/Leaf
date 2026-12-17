@@ -8,12 +8,12 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get as route_get, post as route_post};
 use axum::{Json, Router};
+use domain_access::Permission;
 use domain_networking::{
     DnsRecord, DnsServer, DnsZone, DomainForwarding, ForwardProtocol, RecordType,
 };
-use domain_platform::AclResource;
 use domain_platform::DnsPlan;
-use http_core::{ApiError, AppState, AuthenticatedActor, Page, PageQuery, require_admin_for};
+use http_core::{Actor, ApiError, AppState, Page, PageQuery};
 use leaf_kernel::error::DomainError;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -292,11 +292,11 @@ fn forwarding_view(entry: &DomainForwarding) -> ForwardingView {
     responses((status = 200, body = http_core::PageOf<DnsServerView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_dns_servers(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     query: Query<PageQuery>,
 ) -> Result<Json<Page<DnsServerView>>, ApiError> {
-    require_admin_for(&state, &actor, AclResource::Dns).await?;
+    actor.require(Permission::DnsList)?;
     let servers = state.dns.list_servers().await.map_err(ApiError::from)?;
     Ok(Json(
         query.0.paginate(servers.iter().map(server_view).collect()),
@@ -316,11 +316,11 @@ pub async fn list_dns_servers(
     responses((status = 201, body = DnsServerView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
 )]
 pub async fn create_dns_server(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<CreateDnsServer>,
 ) -> Result<(StatusCode, Json<DnsServerView>), ApiError> {
-    require_admin_for(&state, &actor, AclResource::Dns).await?;
+    actor.require(Permission::DnsCreate)?;
     let server = state
         .dns
         .register_server(NewDnsServer {
@@ -349,11 +349,11 @@ pub async fn create_dns_server(
     responses((status = 204, description = "deleted"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn delete_dns_server(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    require_admin_for(&state, &actor, AclResource::Dns).await?;
+    actor.require(Permission::DnsDelete)?;
     let id = id.parse().map_err(ApiError::from)?;
     state.dns.delete_server(id).await.map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)
@@ -372,11 +372,11 @@ pub async fn delete_dns_server(
     responses((status = 200, body = ConnectivityView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn test_dns_server(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<ConnectivityView>, ApiError> {
-    require_admin_for(&state, &actor, AclResource::Dns).await?;
+    actor.require(Permission::DnsView)?;
     let id = id.parse().map_err(ApiError::from)?;
     let result = state.dns.test_server(id).await.map_err(ApiError::from)?;
     Ok(Json(ConnectivityView {
@@ -398,13 +398,13 @@ pub async fn test_dns_server(
     responses((status = 200, body = http_core::PageOf<DnsZoneView>), (status = 401, description = "no session"))
 )]
 pub async fn list_dns_zones(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     query: Query<PageQuery>,
 ) -> Result<Json<Page<DnsZoneView>>, ApiError> {
     let zones = state
         .dns
-        .list_zones(actor.user_id(), actor.is_admin())
+        .list_zones(actor.user_id, actor.is_admin())
         .await
         .map_err(ApiError::from)?;
     Ok(Json(
@@ -426,7 +426,7 @@ pub async fn list_dns_zones(
     responses((status = 201, body = DnsZoneView), (status = 401, description = "no session"), (status = 409, description = "conflict"), (status = 422, description = "validation"))
 )]
 pub async fn create_dns_zone(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<CreateZone>,
 ) -> Result<(StatusCode, Json<DnsZoneView>), ApiError> {
@@ -438,7 +438,7 @@ pub async fn create_dns_zone(
         .map_err(ApiError::from)?;
     let zone = state
         .dns
-        .create_zone(request.domain, Some(actor.user_id()), plan_id)
+        .create_zone(request.domain, Some(actor.user_id), plan_id)
         .await
         .map_err(ApiError::from)?;
     Ok((StatusCode::CREATED, Json(zone_view(&zone))))
@@ -457,7 +457,7 @@ pub async fn create_dns_zone(
     responses((status = 204, description = "deleted"), (status = 401, description = "no session"), (status = 404, description = "not found"))
 )]
 pub async fn delete_dns_zone(
-    AuthenticatedActor { .. }: AuthenticatedActor,
+    _actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
@@ -481,7 +481,7 @@ pub async fn delete_dns_zone(
     responses((status = 201, body = DnsZoneView), (status = 401, description = "no session"), (status = 404, description = "not found"), (status = 409, description = "conflict"), (status = 422, description = "validation"))
 )]
 pub async fn add_dns_record(
-    AuthenticatedActor { .. }: AuthenticatedActor,
+    _actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<CreateRecord>,
@@ -522,7 +522,7 @@ pub async fn add_dns_record(
     responses((status = 200, body = DnsZoneView), (status = 401, description = "no session"), (status = 404, description = "not found"))
 )]
 pub async fn remove_dns_record(
-    AuthenticatedActor { .. }: AuthenticatedActor,
+    _actor: Actor,
     State(state): State<AppState>,
     Path((id, record_id)): Path<(String, String)>,
 ) -> Result<Json<DnsZoneView>, ApiError> {
@@ -550,11 +550,11 @@ pub async fn remove_dns_record(
     responses((status = 200, body = DnsZoneView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"))
 )]
 pub async fn enable_reverse_dns(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<EnableReverseDns>,
 ) -> Result<Json<DnsZoneView>, ApiError> {
-    require_admin_for(&state, &actor, AclResource::Dns).await?;
+    actor.require(Permission::DnsCreate)?;
     let pool_id = request.pool_id.parse().map_err(ApiError::from)?;
     let zone = state
         .dns
@@ -577,7 +577,7 @@ pub async fn enable_reverse_dns(
     responses((status = 200, body = crate::IpPoolView), (status = 401, description = "no session"), (status = 404, description = "not found"), (status = 422, description = "validation"))
 )]
 pub async fn set_dns_ptr(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    _actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<SetPoolPtr>,
 ) -> Result<Json<crate::IpPoolView>, ApiError> {
@@ -591,7 +591,6 @@ pub async fn set_dns_ptr(
         .set_ptr(pool_id, address, request.ptr)
         .await
         .map_err(ApiError::from)?;
-    let _ = actor;
     Ok(Json(crate::pool_view(&pool)))
 }
 
@@ -607,11 +606,11 @@ pub async fn set_dns_ptr(
     responses((status = 200, body = http_core::PageOf<DnsPlanView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_dns_plans(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     query: Query<PageQuery>,
 ) -> Result<Json<Page<DnsPlanView>>, ApiError> {
-    require_admin_for(&state, &actor, AclResource::Dns).await?;
+    actor.require(Permission::DnsList)?;
     let plans = state.dns.list_plans().await.map_err(ApiError::from)?;
     Ok(Json(
         query.0.paginate(plans.iter().map(plan_view).collect()),
@@ -632,11 +631,11 @@ pub async fn list_dns_plans(
     responses((status = 201, body = DnsPlanView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 409, description = "conflict"), (status = 422, description = "validation"))
 )]
 pub async fn create_dns_plan(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<CreateDnsPlan>,
 ) -> Result<(StatusCode, Json<DnsPlanView>), ApiError> {
-    require_admin_for(&state, &actor, AclResource::Dns).await?;
+    actor.require(Permission::DnsCreate)?;
     let plan = state
         .dns
         .create_plan(
@@ -662,13 +661,13 @@ pub async fn create_dns_plan(
     responses((status = 200, body = http_core::PageOf<ForwardingView>), (status = 401, description = "no session"))
 )]
 pub async fn list_domain_forwardings(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     query: Query<PageQuery>,
 ) -> Result<Json<Page<ForwardingView>>, ApiError> {
     let entries = state
         .dns
-        .list_forwardings(actor.user_id(), actor.is_admin())
+        .list_forwardings(actor.user_id, actor.is_admin())
         .await
         .map_err(ApiError::from)?;
     Ok(Json(
@@ -692,7 +691,7 @@ pub async fn list_domain_forwardings(
     responses((status = 201, body = ForwardingView), (status = 401, description = "no session"), (status = 404, description = "not found"), (status = 409, description = "conflict"), (status = 422, description = "validation"))
 )]
 pub async fn create_domain_forwarding(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<CreateForwarding>,
 ) -> Result<(StatusCode, Json<ForwardingView>), ApiError> {
@@ -708,7 +707,7 @@ pub async fn create_domain_forwarding(
     let entry = state
         .dns
         .add_forwarding(
-            actor.user_id(),
+            actor.user_id,
             actor.is_admin(),
             app_dns::NewForwarding {
                 server_id,
@@ -737,14 +736,14 @@ pub async fn create_domain_forwarding(
     responses((status = 204, description = "deleted"), (status = 401, description = "no session"), (status = 404, description = "not found"))
 )]
 pub async fn delete_domain_forwarding(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let id = id.parse().map_err(ApiError::from)?;
     state
         .dns
-        .remove_forwarding(actor.user_id(), actor.is_admin(), id)
+        .remove_forwarding(actor.user_id, actor.is_admin(), id)
         .await
         .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)

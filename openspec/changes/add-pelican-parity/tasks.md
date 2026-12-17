@@ -1,19 +1,18 @@
 # Tasks
 
-## 1. Foundation: permissions, roles, and access
+## 1. Foundation: subusers and permissions
 
-- [ ] 1.1 Add the admin permission vocabulary (`<action> <resource>` plus special permissions) and the Root Admin seed to `domain-users` and the panel migration, and verify unit tests cover every permission string and Root Admin bypass
-- [ ] 1.2 Implement the `roles` service and repository (create, list, view, update, delete, assign, remove, node restriction), and verify tests cover Root Admin protection, assigned-role deletion conflict, and node-restricted visibility
-- [ ] 1.3 Wire permission checks into the `Actor` used by every service and admin HTTP extractor, replacing the `is_admin` boolean check where a role permission exists, and verify a non-admin with a role permission passes while a non-admin without it gets 403
+Roles, Root Admin, and the permission vocabulary moved to `overhaul-web-interface` (`access-control`). This change builds subusers on that permission model once it lands.
+
 - [ ] 1.4 Implement the `subusers` domain, repository, and service with the closed server permission set, actor clamping, self-edit refusal, owner exclusion, duplicate rejection, and SFTP revocation hook, and verify the contract tests and HTTP router tests
 - [ ] 1.5 Add the server access helper that checks owner, admin, or subuser permission and use it in every server-scoped handler and WebSocket upgrade, and verify subuser allow and deny scenarios over HTTP
 - [ ] 1.6 Add the server permission catalog endpoint and the client allocation and database feature flags, and verify the catalog and disabled-feature scenarios
 
 ## 2. Programmable API and authentication
 
-- [ ] 2.1 Add the `access_tokens` table, domain entity, repository, and token creation/verification service (identifier plus encrypted secret, owner, permission subset, allowed CIDRs, expiry, memo, last-used), and verify tests cover creation, lookup, expiry, IP restriction, and permission clamping
-- [ ] 2.2 Add bearer token authentication to `http-core` alongside session cookies, intersecting the token scope with the owner's current permissions and mapping missing, unknown, expired, or revoked tokens to 401 and missing permission to 403, and verify router tests for each case
-- [ ] 2.3 Add the account and application access token endpoints and screens with OpenAPI annotations, and verify the list/create/revoke flow hides the secret after creation and that application tokens respect their permission map
+Access tokens and API keys moved to `overhaul-web-interface` (`api-keys`, `http-api`). This section keeps only per-resource rate limits and signed URLs.
+
+- [ ] 2.4 Add per-resource rate limits and signed transfer URLs, and verify limit and signed-URL scenarios
 
 ## 3. Activity log and webhooks
 
@@ -89,18 +88,16 @@
 
 ## 10. Account security, sessions, and notifications
 
-- [ ] 10.1 Add username, profile preferences (language, timezone, avatar, customization), external identity and managed flag, email change throttle, and password reset to users, and verify each scenario
-- [ ] 10.2 Implement device session tracking (list, rename, revoke one, revoke others, inactivity and remember expiry) and revoke other sessions on password change or reset, and verify every session scenario
-- [ ] 10.3 Implement recovery codes on 2FA activation, recovery-code login, and regeneration, and verify login, reuse refusal, and regeneration scenarios
-- [ ] 10.4 Implement passkeys, generic OIDC identity linking and unlinking, SSH keys with validation and SFTP authentication, and email verification, and verify each account-security scenario
+Account security, username, sessions, and password reset moved to `overhaul-web-interface` (`auth-ui`, `users`, `sessions`, `sso`). This section keeps notifications and demo read-only behavior.
+
 - [ ] 10.5 Add notifications (account created, password changed, added to and removed from server, install complete, manual and scheduled backup completion) with per-server notification preferences, mail configuration respect, and failure isolation, and verify each notification scenario
-- [ ] 10.6 Implement email MFA, the all-users required-2FA level, and login captcha with a pluggable captcha provider, and verify each scenario
 - [ ] 10.7 Add backup restore notifications and demo read-only permission behavior, and verify both scenarios
 
 ## 11. Localization, themes, and extensions
 
+Theme selection and per-user appearance moved to `overhaul-web-interface` (`themes`, `branding`). This section keeps localization, render hooks, and extensions.
+
 - [ ] 11.1 Add language catalogs with compile-time key checking, per-user language resolution, fallback to English, and plugin language pack merging, and verify known, unknown, fallback, user-language, and plugin-language scenarios
-- [ ] 11.2 Add theme selection (default, plugin themes, forced theme, fallback) and per-user customization preferences with validation, and verify theme and preference scenarios
 - [ ] 11.3 Add named render hook positions in the layout, and verify an extension contributes content to a hook
 - [ ] 11.4 Add the extension host crate with manifest discovery, sandboxed WASI execution, capability declaration, crash containment, and lifecycle (import, install, enable, disable, update, uninstall, load order, compatibility), and verify discovery, crash, capability, import, traversal, compatibility, and uninstall scenarios
 - [ ] 11.5 Add extension points (admin screens, role and subuser permissions, access token resource names, webhook types, language packs, themes, render-hook content, background tasks) and the extension hub (browse, search, install and update with checksum and credentials), and verify extension-point and hub scenarios
@@ -109,6 +106,6 @@
 
 ## 12. Frontend and verification
 
-- [ ] 12.1 Regenerate the API client and add screens for roles, access tokens (account and application), subusers, activity, webhooks, files, backups, schedules, databases, mounts, eggs, startup, transfers, settings, health, logs, installer, extensions, account security, and sessions, and verify each screen against the API
+- [ ] 12.1 Regenerate the API client and add screens for subusers, activity, webhooks, files, backups, schedules, databases, mounts, eggs, startup, transfers, settings, health, logs, installer, extensions, and notifications, and verify each screen against the API
 - [ ] 12.2 Extend the server detail and node detail screens with the new tabs and operations and hide controls the caller lacks permission for, and verify owner, subuser, and admin views
 - [ ] 12.3 Run `just verify` and verify the full pipeline is green

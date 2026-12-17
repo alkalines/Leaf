@@ -1,4 +1,4 @@
-//! Notices, email settings and templates, branding, recipes, hooks, and panel
+//! Notices, email settings and templates, recipes, hooks, and panel
 //! settings.
 
 use std::collections::BTreeMap;
@@ -477,154 +477,6 @@ fn substitute(template: &str, variables: &BTreeMap<String, String>) -> String {
     rendered
 }
 
-/// Whitelabel branding shown across the panel.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Branding {
-    site_name: String,
-    logo_url: Option<String>,
-    login_background_url: Option<String>,
-    favicon_url: Option<String>,
-    footer_copyright: String,
-    default_theme: String,
-    default_language: String,
-}
-
-impl Default for Branding {
-    fn default() -> Self {
-        Self {
-            site_name: "Leaf".to_owned(),
-            logo_url: None,
-            login_background_url: None,
-            favicon_url: None,
-            footer_copyright: String::new(),
-            default_theme: "default".to_owned(),
-            default_language: "en".to_owned(),
-        }
-    }
-}
-
-impl Branding {
-    /// Replace the site name.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::Validation`] when the name is blank.
-    pub fn set_site_name(&mut self, name: String) -> Result<(), DomainError> {
-        if name.trim().is_empty() {
-            return Err(DomainError::validation("site_name", "blank"));
-        }
-        self.site_name = name;
-        Ok(())
-    }
-
-    /// Set the logo URL.
-    pub fn set_logo(&mut self, url: Option<String>) {
-        self.logo_url = url;
-    }
-
-    /// Set the login background URL.
-    pub fn set_login_background(&mut self, url: Option<String>) {
-        self.login_background_url = url;
-    }
-
-    /// Set the favicon URL.
-    pub fn set_favicon(&mut self, url: Option<String>) {
-        self.favicon_url = url;
-    }
-
-    /// Set the footer copyright text.
-    pub fn set_footer_copyright(&mut self, text: String) {
-        self.footer_copyright = text;
-    }
-
-    /// Set the default theme.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::Validation`] when the theme is blank.
-    pub fn set_default_theme(&mut self, theme: String) -> Result<(), DomainError> {
-        if theme.trim().is_empty() {
-            return Err(DomainError::validation("theme", "blank"));
-        }
-        self.default_theme = theme;
-        Ok(())
-    }
-
-    /// Set the default language.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::Validation`] when the language is blank.
-    pub fn set_default_language(&mut self, language: String) -> Result<(), DomainError> {
-        if language.trim().is_empty() {
-            return Err(DomainError::validation("language", "blank"));
-        }
-        self.default_language = language;
-        Ok(())
-    }
-
-    /// The site name.
-    #[must_use]
-    pub fn site_name(&self) -> &str {
-        &self.site_name
-    }
-
-    /// The logo URL.
-    #[must_use]
-    pub fn logo_url(&self) -> Option<&str> {
-        self.logo_url.as_deref()
-    }
-
-    /// The login background URL.
-    #[must_use]
-    pub fn login_background_url(&self) -> Option<&str> {
-        self.login_background_url.as_deref()
-    }
-
-    /// The favicon URL.
-    #[must_use]
-    pub fn favicon_url(&self) -> Option<&str> {
-        self.favicon_url.as_deref()
-    }
-
-    /// The footer copyright text.
-    #[must_use]
-    pub fn footer_copyright(&self) -> &str {
-        &self.footer_copyright
-    }
-
-    /// The default theme.
-    #[must_use]
-    pub fn default_theme(&self) -> &str {
-        &self.default_theme
-    }
-
-    /// The default language.
-    #[must_use]
-    pub fn default_language(&self) -> &str {
-        &self.default_language
-    }
-
-    /// Resolve a user's theme, falling back to the default.
-    #[must_use]
-    pub fn theme_for<'a>(&'a self, user_theme: Option<&'a str>) -> &'a str {
-        user_theme.unwrap_or(&self.default_theme)
-    }
-
-    /// Resolve a user's language, falling back to the default.
-    #[must_use]
-    pub fn language_for<'a>(
-        &'a self,
-        user_language: Option<&'a str>,
-        available: &[&str],
-    ) -> &'a str {
-        match user_language {
-            Some(language) if available.contains(&language) => language,
-            _ => &self.default_language,
-        }
-    }
-}
-
 /// A post-installation script.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Recipe {
@@ -961,6 +813,87 @@ pub fn ordered_hooks(
 
 /// A server value map flowing through a filter hook.
 pub type HookValues = BTreeMap<String, String>;
+
+/// The installed panel TLS certificate, with its private key encrypted at rest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PanelCertificate {
+    domain: String,
+    certificate_pem: String,
+    private_key_ciphertext: String,
+    issuer: String,
+    expires_at: jiff::Timestamp,
+    self_signed: bool,
+}
+
+impl PanelCertificate {
+    /// Build a certificate record.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when a required field is blank.
+    pub fn new(
+        domain: String,
+        certificate_pem: String,
+        private_key_ciphertext: String,
+        issuer: String,
+        expires_at: jiff::Timestamp,
+        self_signed: bool,
+    ) -> Result<Self, DomainError> {
+        if domain.trim().is_empty() {
+            return Err(DomainError::validation("domain", "blank"));
+        }
+        if certificate_pem.trim().is_empty() {
+            return Err(DomainError::validation("certificate_pem", "blank"));
+        }
+        if private_key_ciphertext.trim().is_empty() {
+            return Err(DomainError::validation("private_key", "blank"));
+        }
+        Ok(Self {
+            domain,
+            certificate_pem,
+            private_key_ciphertext,
+            issuer,
+            expires_at,
+            self_signed,
+        })
+    }
+
+    /// The domain the certificate covers.
+    #[must_use]
+    pub fn domain(&self) -> &str {
+        &self.domain
+    }
+
+    /// The certificate PEM.
+    #[must_use]
+    pub fn certificate_pem(&self) -> &str {
+        &self.certificate_pem
+    }
+
+    /// The encrypted private key; never returned by reads.
+    #[must_use]
+    pub fn private_key_ciphertext(&self) -> &str {
+        &self.private_key_ciphertext
+    }
+
+    /// The issuer name.
+    #[must_use]
+    pub fn issuer(&self) -> &str {
+        &self.issuer
+    }
+
+    /// The expiry instant.
+    #[must_use]
+    pub fn expires_at(&self) -> jiff::Timestamp {
+        self.expires_at
+    }
+
+    /// Whether the certificate was self-signed.
+    #[must_use]
+    pub fn is_self_signed(&self) -> bool {
+        self.self_signed
+    }
+}
 
 /// A panel setting stored in the database.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1474,31 +1407,6 @@ mod tests {
         assert!(!settings.has_password());
         settings.set_password(Some("enc:v1:pw".to_owned()));
         assert!(settings.has_password());
-    }
-
-    #[test]
-    fn branding_applies_and_resolves_user_theme_and_language() {
-        let mut branding = Branding::default();
-        branding
-            .set_site_name("Acme Cloud".to_owned())
-            .expect("valid name");
-        branding.set_logo(Some("https://cdn.example.test/logo.svg".to_owned()));
-        branding
-            .set_default_theme("dark".to_owned())
-            .expect("valid theme");
-        branding
-            .set_default_language("en".to_owned())
-            .expect("valid language");
-
-        assert_eq!(branding.site_name(), "Acme Cloud");
-        assert_eq!(branding.theme_for(None), "dark");
-        assert_eq!(branding.theme_for(Some("light")), "light");
-        assert_eq!(
-            branding.language_for(Some("pt-BR"), &["en", "pt-BR"]),
-            "pt-BR"
-        );
-        assert_eq!(branding.language_for(Some("fr"), &["en", "pt-BR"]), "en");
-        assert!(branding.set_site_name(" ".to_owned()).is_err());
     }
 
     #[test]

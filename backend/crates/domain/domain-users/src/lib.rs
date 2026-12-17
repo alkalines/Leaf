@@ -1,23 +1,24 @@
 //! Users: accounts that log into the panel, own servers and administer it.
 
-pub mod code;
+pub mod directory;
 pub mod email;
 pub mod password;
+pub mod profile;
 pub mod repository;
-pub mod security;
-pub mod session;
+pub mod token;
+pub mod token_repository;
 pub mod user;
+pub mod username;
 
 #[cfg(feature = "fakes")]
 pub mod fakes;
 
-pub use code::{CodeKind, LoginCode, LoginCodeRepository};
+pub use directory::{AuthSettingsRepository, DirectoryAuthenticator, LdapSettings, LoginThrottle};
 pub use email::Email;
 pub use password::PasswordHash;
+pub use profile::{AppearanceMode, AvatarProvider, ProfilePreferences};
 pub use repository::UserRepository;
-pub use security::{
-    DirectoryAuthenticator, LdapSettings, LoginThrottle, PanelCertificate, SecuritySettings,
-    SecuritySettingsRepository, SocialLoginSettings,
-};
-pub use session::{SessionKind, UserSession, UserSessionRepository};
+pub use token::{AuthToken, TokenKind};
+pub use token_repository::TokenRepository;
 pub use user::User;
+pub use username::Username;

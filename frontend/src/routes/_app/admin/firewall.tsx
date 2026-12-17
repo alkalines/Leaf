@@ -8,22 +8,23 @@ import {
   listFirewallPlans,
   setFirewallPlanRules,
 } from "@/client"
+import { requireAdminPermission } from "@/components/admin/guard"
 import { Button } from "@/components/ui/button"
-import { Select, SelectItem } from "@/components/ui/select"
 import {
   DataTable,
   Field,
   FormRow,
   Section,
+  SelectInput,
+  SelectOption,
   useAction,
   useList,
   useText,
 } from "@/features/admin/kit"
-import { requireAdminResource } from "@/features/sessions/guard"
 
 export const Route = createFileRoute("/_app/admin/firewall")({
   beforeLoad: async ({ context }) => {
-    await requireAdminResource(context.queryClient, "firewall")
+    await requireAdminPermission(context.queryClient, ["firewall list"])
   },
   component: FirewallScreen,
 })
@@ -167,18 +168,18 @@ function FirewallScreen() {
           onSubmit={() => applyPlan.mutate(undefined)}
         >
           <div className="flex flex-col gap-1.5">
-            <Select
+            <SelectInput
               id="apply-plan"
               value={applyPlanId}
-              onChange={(event) => setApplyPlanId(event.target.value)}
+              onChange={setApplyPlanId}
             >
-              <SelectItem value="">Pick a plan</SelectItem>
+              <SelectOption value="">Pick a plan</SelectOption>
               {(plans.data ?? []).map((plan) => (
-                <SelectItem key={plan.id} value={plan.id}>
+                <SelectOption key={plan.id} value={plan.id}>
                   {plan.name}
-                </SelectItem>
+                </SelectOption>
               ))}
-            </Select>
+            </SelectInput>
           </div>
           <Field
             id="apply-server"
@@ -194,18 +195,18 @@ function FirewallScreen() {
           onSubmit={() => bulkApply.mutate(undefined)}
         >
           <div className="flex flex-col gap-1.5">
-            <Select
+            <SelectInput
               id="bulk-plan"
               value={bulkPlanId}
-              onChange={(event) => setBulkPlanId(event.target.value)}
+              onChange={setBulkPlanId}
             >
-              <SelectItem value="">Pick a plan</SelectItem>
+              <SelectOption value="">Pick a plan</SelectOption>
               {(plans.data ?? []).map((plan) => (
-                <SelectItem key={plan.id} value={plan.id}>
+                <SelectOption key={plan.id} value={plan.id}>
                   {plan.name}
-                </SelectItem>
+                </SelectOption>
               ))}
-            </Select>
+            </SelectInput>
           </div>
           <Field
             id="bulk-servers"
@@ -221,18 +222,14 @@ function FirewallScreen() {
           onSubmit={() => setRules.mutate(undefined)}
         >
           <div className="flex flex-col gap-1.5">
-            <Select
-              id="rule-plan"
-              value={rulePlan}
-              onChange={(event) => setRulePlan(event.target.value)}
-            >
-              <SelectItem value="">Pick a plan</SelectItem>
+            <SelectInput id="rule-plan" value={rulePlan} onChange={setRulePlan}>
+              <SelectOption value="">Pick a plan</SelectOption>
               {(plans.data ?? []).map((plan) => (
-                <SelectItem key={plan.id} value={plan.id}>
+                <SelectOption key={plan.id} value={plan.id}>
                   {plan.name}
-                </SelectItem>
+                </SelectOption>
               ))}
-            </Select>
+            </SelectInput>
           </div>
           <Field
             id="rule-source"

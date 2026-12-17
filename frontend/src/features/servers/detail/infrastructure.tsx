@@ -11,7 +11,6 @@ import {
   listIsos,
   listServerBackups,
   listServerDisks,
-  listServerIpLog,
   listServerVolumes,
   removeServerFirewall,
   restoreBackup,
@@ -20,12 +19,13 @@ import {
   setServerHa,
 } from "@/client"
 import { Button } from "@/components/ui/button"
-import { Select, SelectItem } from "@/components/ui/select"
 import {
   DataTable,
   Field,
   FormRow,
   Section,
+  SelectInput,
+  SelectOption,
   useAction,
   useList,
   useText,
@@ -150,18 +150,18 @@ export function BackupsTab({ server }: { server: ServerView }) {
         onSubmit={() => create.mutate(undefined)}
       >
         <div className="flex flex-col gap-1.5">
-          <Select
+          <SelectInput
             id="backup-destination"
             value={destinationId}
-            onChange={(event) => setDestinationId(event.target.value)}
+            onChange={setDestinationId}
           >
-            <SelectItem value="">Pick a destination</SelectItem>
+            <SelectOption value="">Pick a destination</SelectOption>
             {(destinations.data ?? []).map((destination) => (
-              <SelectItem key={destination.id} value={destination.id}>
+              <SelectOption key={destination.id} value={destination.id}>
                 {destination.name}
-              </SelectItem>
+              </SelectOption>
             ))}
-          </Select>
+          </SelectInput>
         </div>
         <Field
           id="backup-type"
@@ -423,38 +423,26 @@ export function ConfigurationTab({ server }: { server: ServerView }) {
         onSubmit={() => attachIso.mutate(undefined)}
       >
         <div className="flex flex-col gap-1.5">
-          <Select
-            id="iso-select"
-            value={isoId}
-            onChange={(event) => setIsoId(event.target.value)}
-          >
-            <SelectItem value="">Pick an ISO</SelectItem>
+          <SelectInput id="iso-select" value={isoId} onChange={setIsoId}>
+            <SelectOption value="">Pick an ISO</SelectOption>
             {(isos.data ?? []).map((iso) => (
-              <SelectItem key={iso.id} value={iso.id}>
+              <SelectOption key={iso.id} value={iso.id}>
                 {iso.name}
-              </SelectItem>
+              </SelectOption>
             ))}
-          </Select>
+          </SelectInput>
         </div>
         <div className="flex flex-col gap-1.5">
-          <Select
-            id="iso-slot"
-            value={isoSlot}
-            onChange={(event) => setIsoSlot(event.target.value)}
-          >
-            <SelectItem value="primary">Primary</SelectItem>
-            <SelectItem value="secondary">Secondary</SelectItem>
-          </Select>
+          <SelectInput id="iso-slot" value={isoSlot} onChange={setIsoSlot}>
+            <SelectOption value="primary">Primary</SelectOption>
+            <SelectOption value="secondary">Secondary</SelectOption>
+          </SelectInput>
         </div>
         <div className="flex flex-col gap-1.5">
-          <Select
-            id="iso-boot"
-            value={isoBoot}
-            onChange={(event) => setIsoBoot(event.target.value)}
-          >
-            <SelectItem value="false">Boot from disk</SelectItem>
-            <SelectItem value="true">Boot from CD-ROM</SelectItem>
-          </Select>
+          <SelectInput id="iso-boot" value={isoBoot} onChange={setIsoBoot}>
+            <SelectOption value="false">Boot from disk</SelectOption>
+            <SelectOption value="true">Boot from CD-ROM</SelectOption>
+          </SelectInput>
         </div>
       </FormRow>
       <div className="flex flex-wrap gap-2">
@@ -511,14 +499,10 @@ export function ConfigurationTab({ server }: { server: ServerView }) {
             onChange={setCpuPinning}
           />
           <div className="flex flex-col gap-1.5">
-            <Select
-              id="config-numa"
-              value={numa}
-              onChange={(event) => setNuma(event.target.value)}
-            >
-              <SelectItem value="false">NUMA off</SelectItem>
-              <SelectItem value="true">NUMA on</SelectItem>
-            </Select>
+            <SelectInput id="config-numa" value={numa} onChange={setNuma}>
+              <SelectOption value="false">NUMA off</SelectOption>
+              <SelectOption value="true">NUMA on</SelectOption>
+            </SelectInput>
           </div>
           <Field
             id="config-numa-node"
@@ -559,14 +543,14 @@ export function ConfigurationTab({ server }: { server: ServerView }) {
             onChange={setOvercommit}
           />
           <div className="flex flex-col gap-1.5">
-            <Select
+            <SelectInput
               id="config-mac-anti-spoofing"
               value={macAntiSpoofing}
-              onChange={(event) => setMacAntiSpoofing(event.target.value)}
+              onChange={setMacAntiSpoofing}
             >
-              <SelectItem value="false">Anti-spoofing off</SelectItem>
-              <SelectItem value="true">Anti-spoofing on</SelectItem>
-            </Select>
+              <SelectOption value="false">Anti-spoofing off</SelectOption>
+              <SelectOption value="true">Anti-spoofing on</SelectOption>
+            </SelectInput>
           </div>
         </FormRow>
       </Section>
@@ -594,6 +578,3 @@ export function ConfigurationTab({ server }: { server: ServerView }) {
     </div>
   )
 }
-
-/// Unused import guard.
-export const _ipLog = listServerIpLog

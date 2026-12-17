@@ -15,7 +15,7 @@ use leaf_kernel::cipher::SecretCipher;
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{ServerId, UserId};
-use rand::Rng as _;
+use rand::RngExt as _;
 
 /// , VPS tools, and installer use cases over their ports.
 pub struct ToolsService {
@@ -1053,8 +1053,8 @@ pub struct TerminalOutput {
 }
 
 fn random_password() -> String {
-    rand::thread_rng()
-        .sample_iter(&rand::distributions::Alphanumeric)
+    rand::rng()
+        .sample_iter(&rand::distr::Alphanumeric)
         .take(32)
         .map(char::from)
         .collect()

@@ -22,6 +22,14 @@ domain-firewall.workspace = true
 domain-backups.workspace = true
 domain-operations.workspace = true
 domain-platform.workspace = true
+domain-sessions.workspace = true
+domain-organizations.workspace = true
+domain-api-keys.workspace = true
+app-organizations.workspace = true
+app-sso.workspace = true
+app-auth.workspace = true
+domain-settings.workspace = true
+domain-sso.workspace = true
 db-entities.workspace = true
 leaf-kernel.workspace = true
 sea-orm.workspace = true
@@ -44,6 +52,12 @@ domain-firewall = { path = "../../domain/domain-firewall", features = ["fakes"] 
 domain-backups = { path = "../../domain/domain-backups", features = ["fakes"] }
 domain-operations = { path = "../../domain/domain-operations", features = ["fakes"] }
 domain-platform = { path = "../../domain/domain-platform", features = ["fakes"] }
+domain-access = { path = "../../domain/domain-access", features = ["fakes"] }
+domain-sessions = { path = "../../domain/domain-sessions", features = ["fakes"] }
+domain-organizations = { path = "../../domain/domain-organizations", features = ["fakes"] }
+domain-api-keys = { path = "../../domain/domain-api-keys", features = ["fakes"] }
+domain-settings = { path = "../../domain/domain-settings", features = ["fakes"] }
+domain-sso = { path = "../../domain/domain-sso", features = ["fakes"] }
 leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
 db-migration.workspace = true
 sea-orm-migration.workspace = true

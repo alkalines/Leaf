@@ -9,7 +9,7 @@ use leaf_kernel::id::{ServerId, UserId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::permission::ServerPermissionSet;
+use crate::server_permission::ServerPermissionSet;
 
 /// Identifier of a subuser assignment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -131,7 +131,7 @@ impl Subuser {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::permission::ServerPermission;
+    use crate::server_permission::ServerPermission;
 
     #[test]
     fn a_new_subuser_always_includes_websocket_connect() {

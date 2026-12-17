@@ -12,6 +12,7 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub id: Uuid,
+    pub owner_type: String,
     pub owner_id: Uuid,
     pub node_id: Uuid,
     pub name: String,

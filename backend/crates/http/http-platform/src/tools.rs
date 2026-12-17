@@ -6,15 +6,13 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{delete, get as route_get, post as route_post, put as route_put};
 use axum::{Json, Router};
-use domain_access::ServerPermission;
+use domain_access::{Permission, ServerPermission};
 use domain_platform::{
     ComposeProject, Container, ContainerStatus, FileEntry, InstalledApplication, Installer,
     PortMapping, RestartPolicy, TerminalSession, VirtAiOverride, VirtAiSettings,
 };
 use domain_servers::Server;
-use http_core::{
-    ApiError, AppState, AuthenticatedActor, CurrentUser, require_admin_for, server_access,
-};
+use http_core::{Actor, ApiError, AppState, CurrentUser};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::ServerId;
 use serde::{Deserialize, Serialize};
@@ -114,10 +112,10 @@ pub struct EffectiveVirtAiView {
 /// Returns `403` for a non-administrator.
 #[utoipa::path(get, path = "/api/v1/virtai/settings", operation_id = "getVirtAiSettings", responses((status = 200, body = VirtAiSettingsView), (status = 401, description = "no session"), (status = 403, description = "refused")))]
 pub async fn get_virtai_settings(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
 ) -> Result<Json<Option<VirtAiSettingsView>>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Settings).await?;
+    actor.require(Permission::PanelView)?;
     let settings = state.tools.virtai().await.map_err(ApiError::from)?;
     Ok(Json(settings.as_ref().map(virtai_settings_view)))
 }
@@ -130,11 +128,11 @@ pub async fn get_virtai_settings(
 /// provider.
 #[utoipa::path(put, path = "/api/v1/virtai/settings", operation_id = "saveVirtAiSettings", request_body = SaveVirtAi, responses((status = 200, body = VirtAiSettingsView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation")))]
 pub async fn save_virtai_settings(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<SaveVirtAi>,
 ) -> Result<Json<VirtAiSettingsView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Settings).await?;
+    actor.require(Permission::PanelUpdate)?;
     let settings = state
         .tools
         .save_virtai(
@@ -342,7 +340,7 @@ pub struct SetRestartPolicy {
 /// Returns `404` for an invisible server and `403` without permission.
 #[utoipa::path(get, path = "/api/v1/servers/{id}/containers", operation_id = "listContainers", params(("id" = String, description = "The server id")), responses((status = 200, body = Vec<ContainerView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub async fn list_containers(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<ContainerView>>, ApiError> {
@@ -372,7 +370,7 @@ pub async fn list_containers(
 /// Returns `404` for an invisible server and `403` without permission.
 #[utoipa::path(get, path = "/api/v1/servers/{id}/containers/images", operation_id = "listContainerImages", params(("id" = String, description = "The server id")), responses((status = 200, body = Vec<String>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub async fn list_container_images(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<String>>, ApiError> {
@@ -397,7 +395,7 @@ pub async fn list_container_images(
 /// a duplicate name or port, and `422` for a quota above the server.
 #[utoipa::path(post, path = "/api/v1/servers/{id}/containers", operation_id = "runContainer", request_body = RunContainer, params(("id" = String, description = "The server id")), responses((status = 201, body = ContainerView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"), (status = 422, description = "validation")))]
 pub async fn run_container(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<RunContainer>,
@@ -433,7 +431,7 @@ pub async fn run_container(
 /// for an invalid compose document or quota.
 #[utoipa::path(post, path = "/api/v1/servers/{id}/compose", operation_id = "deployCompose", request_body = DeployCompose, params(("id" = String, description = "The server id")), responses((status = 201, body = Vec<ContainerView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
 pub async fn deploy_compose(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<DeployCompose>,
@@ -463,7 +461,7 @@ pub async fn deploy_compose(
 /// Returns `403` without permission and `404` for an unknown container.
 #[utoipa::path(post, path = "/api/v1/servers/{id}/containers/{container}/start", operation_id = "startContainer", params(("id" = String, description = "The server id"), ("container" = String, description = "The container id")), responses((status = 200, body = ContainerView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub async fn start_container(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path((id, container)): Path<(String, String)>,
 ) -> Result<Json<ContainerView>, ApiError> {
@@ -485,7 +483,7 @@ pub async fn start_container(
 /// Returns `403` without permission and `404` for an unknown container.
 #[utoipa::path(post, path = "/api/v1/servers/{id}/containers/{container}/stop", operation_id = "stopContainer", params(("id" = String, description = "The server id"), ("container" = String, description = "The container id")), responses((status = 200, body = ContainerView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub async fn stop_container(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path((id, container)): Path<(String, String)>,
 ) -> Result<Json<ContainerView>, ApiError> {
@@ -507,7 +505,7 @@ pub async fn stop_container(
 /// Returns `403` without permission and `404` for an unknown container.
 #[utoipa::path(delete, path = "/api/v1/servers/{id}/containers/{container}", operation_id = "removeContainer", params(("id" = String, description = "The server id"), ("container" = String, description = "The container id")), responses((status = 200, body = ContainerView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub async fn remove_container(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path((id, container)): Path<(String, String)>,
 ) -> Result<Json<ContainerView>, ApiError> {
@@ -524,7 +522,7 @@ pub async fn remove_container(
 
 async fn container_action(
     state: AppState,
-    actor: domain_access::Actor,
+    actor: Actor,
     id: String,
     container: String,
     action: &str,
@@ -551,7 +549,7 @@ async fn container_action(
 /// for an unknown policy.
 #[utoipa::path(put, path = "/api/v1/servers/{id}/containers/{container}/restart-policy", operation_id = "setContainerRestartPolicy", request_body = SetRestartPolicy, params(("id" = String, description = "The server id"), ("container" = String, description = "The container id")), responses((status = 200, body = ContainerView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
 pub async fn set_restart_policy(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path((id, container)): Path<(String, String)>,
     Json(request): Json<SetRestartPolicy>,
@@ -639,7 +637,7 @@ pub struct TerminalSessionView {
 /// for a Podman terminal without Podman.
 #[utoipa::path(post, path = "/api/v1/servers/{id}/terminal", operation_id = "openTerminal", request_body = OpenTerminal, params(("id" = String, description = "The server id")), responses((status = 201, body = TerminalSessionView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
 pub async fn open_terminal(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<OpenTerminal>,
@@ -651,7 +649,7 @@ pub async fn open_terminal(
         .map_err(ApiError::from)?;
     let session = state
         .tools
-        .open_terminal(actor.user_id(), server.id(), &request.runtime)
+        .open_terminal(actor.user_id, server.id(), &request.runtime)
         .await
         .map_err(ApiError::from)?;
     Ok((StatusCode::CREATED, Json(terminal_view(&session))))
@@ -676,7 +674,7 @@ pub struct TerminalQuery {
 /// an unknown runtime or a Podman terminal without Podman, and `400` for a
 /// request that is not a WebSocket upgrade.
 pub async fn terminal_socket(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Query(query): Query<TerminalQuery>,
@@ -690,7 +688,7 @@ pub async fn terminal_socket(
     let runtime = query.runtime.unwrap_or_else(|| "shell".to_owned());
     state
         .tools
-        .open_terminal(actor.user_id(), server.id(), &runtime)
+        .open_terminal(actor.user_id, server.id(), &runtime)
         .await
         .map_err(ApiError::from)?;
     let upgrade = upgrade.map_err(|_| ApiError::bad_request("expected a websocket upgrade"))?;
@@ -851,7 +849,7 @@ pub struct DownloadedFileView {
 /// Returns `403` without permission and `404` for an invisible server.
 #[utoipa::path(get, path = "/api/v1/servers/{id}/files", operation_id = "listServerFiles", params(("id" = String, description = "The server id"), ("path" = Option<String>, Query, description = "The directory to list")), responses((status = 200, body = Vec<FileEntryView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub async fn list_files(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Query(query): Query<ListFilesQuery>,
@@ -876,7 +874,7 @@ pub async fn list_files(
 /// Returns `403` without permission and `404` for an invisible server.
 #[utoipa::path(get, path = "/api/v1/servers/{id}/files/download", operation_id = "downloadServerFile", params(("id" = String, description = "The server id"), ("path" = String, Query, description = "The file path")), responses((status = 200, body = DownloadedFileView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub async fn download_file(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Query(query): Query<PathQuery>,
@@ -904,7 +902,7 @@ pub async fn download_file(
 /// Returns `403` without permission and `422` for an invalid path or mode.
 #[utoipa::path(post, path = "/api/v1/servers/{id}/files", operation_id = "uploadServerFile", request_body = UploadFile, params(("id" = String, description = "The server id")), responses((status = 201, body = FileEntryView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation")))]
 pub async fn upload_file(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<UploadFile>,
@@ -935,7 +933,7 @@ pub async fn upload_file(
 /// a relative path.
 #[utoipa::path(post, path = "/api/v1/servers/{id}/files/rename", operation_id = "renameServerFile", request_body = RenameFile, params(("id" = String, description = "The server id")), responses((status = 200, body = FileEntryView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
 pub async fn rename_file(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<RenameFile>,
@@ -961,7 +959,7 @@ pub async fn rename_file(
 /// a malformed mode.
 #[utoipa::path(put, path = "/api/v1/servers/{id}/files/permissions", operation_id = "chmodServerFile", request_body = ChmodFile, params(("id" = String, description = "The server id")), responses((status = 200, body = FileEntryView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
 pub async fn chmod_file(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<ChmodFile>,
@@ -986,7 +984,7 @@ pub async fn chmod_file(
 /// Returns `403` without permission and `404` for an unknown file.
 #[utoipa::path(delete, path = "/api/v1/servers/{id}/files", operation_id = "deleteServerFile", params(("id" = String, description = "The server id"), ("path" = String, description = "The file path")), responses((status = 204, description = "deleted"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub async fn delete_file(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Query(query): Query<PathQuery>,
@@ -1048,7 +1046,7 @@ pub struct SftpLogin {
 /// Returns `403` without permission and `404` for an invisible server.
 #[utoipa::path(post, path = "/api/v1/servers/{id}/sftp/credentials", operation_id = "generateSftpCredentials", params(("id" = String, description = "The server id")), responses((status = 201, body = SftpCredentialView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub async fn generate_sftp_credentials(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<(StatusCode, Json<SftpCredentialView>), ApiError> {
@@ -1059,7 +1057,7 @@ pub async fn generate_sftp_credentials(
         .map_err(ApiError::from)?;
     let (credential, password) = state
         .tools
-        .generate_sftp_credentials(actor.user_id(), server.id())
+        .generate_sftp_credentials(actor.user_id, server.id())
         .await
         .map_err(ApiError::from)?;
     Ok((
@@ -1171,7 +1169,7 @@ pub async fn list_installers(
 /// for an unsupported OS.
 #[utoipa::path(post, path = "/api/v1/servers/{id}/installers", operation_id = "installApplication", request_body = InstallApplication, params(("id" = String, description = "The server id")), responses((status = 202, body = InstallTaskView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
 pub async fn install_application(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<InstallApplication>,
@@ -1203,7 +1201,7 @@ pub async fn install_application(
 /// Returns `404` for an invisible server.
 #[utoipa::path(get, path = "/api/v1/servers/{id}/applications", operation_id = "listInstalledApplications", params(("id" = String, description = "The server id")), responses((status = 200, body = Vec<InstalledApplicationView>), (status = 401, description = "no session"), (status = 404, description = "not found")))]
 pub async fn list_applications(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<InstalledApplicationView>>, ApiError> {
@@ -1239,23 +1237,34 @@ fn installed_application_view(application: &InstalledApplication) -> InstalledAp
     }
 }
 
-async fn load_server(
-    state: &AppState,
-    actor: &domain_access::Actor,
-    id: &str,
-) -> Result<Server, ApiError> {
+async fn load_server(state: &AppState, _actor: &Actor, id: &str) -> Result<Server, ApiError> {
     let server_id: ServerId = id
         .parse()
         .map_err(|_| ApiError::bad_request("malformed server id"))?;
     state
         .servers
-        .get(
-            app_servers::service::Actor {
-                user_id: actor.user_id(),
-                is_admin: actor.is_admin(),
-            },
-            server_id,
-        )
+        .servers()
+        .find_by_id(server_id)
+        .await
+        .map_err(ApiError::from)?
+        .ok_or_else(|| ApiError::from(DomainError::not_found("server")))
+}
+
+async fn server_access(
+    state: &AppState,
+    actor: &Actor,
+    server: &Server,
+) -> Result<domain_access::ServerAccess, ApiError> {
+    let allowed_nodes = state
+        .access
+        .allowed_node_ids(actor.user_id)
+        .await
+        .map_err(ApiError::from)?;
+    let subuser_actor =
+        app_access::Actor::new(actor.user_id, actor.permissions.clone(), allowed_nodes);
+    state
+        .subusers
+        .access_for(&subuser_actor, server)
         .await
         .map_err(ApiError::from)
 }

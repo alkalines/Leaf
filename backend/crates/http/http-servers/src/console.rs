@@ -13,6 +13,8 @@ use leaf_kernel::error::DomainError;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use app_servers::service::Actor as ServiceActor;
+
 use crate::{ServerView, actor, parse_server, view};
 
 /// The server's VNC keymap as the API renders it.
@@ -91,7 +93,7 @@ pub async fn get_keymap(
 ) -> Result<Json<KeymapView>, ApiError> {
     let server = state
         .servers
-        .get(actor(user), parse_server(&id)?)
+        .get(actor(&state, user).await?, parse_server(&id)?)
         .await
         .map_err(ApiError::from)?;
 
@@ -121,7 +123,11 @@ pub async fn set_keymap(
 ) -> Result<Json<KeymapView>, ApiError> {
     let server = state
         .servers
-        .set_vnc_keymap(actor(user), parse_server(&id)?, request.keymap)
+        .set_vnc_keymap(
+            actor(&state, user).await?,
+            parse_server(&id)?,
+            request.keymap,
+        )
         .await
         .map_err(ApiError::from)?;
 
@@ -151,7 +157,11 @@ pub async fn set_password(
 ) -> Result<Json<ServerView>, ApiError> {
     let server = state
         .servers
-        .set_vnc_password(actor(user), parse_server(&id)?, request.password)
+        .set_vnc_password(
+            actor(&state, user).await?,
+            parse_server(&id)?,
+            request.password,
+        )
         .await
         .map_err(ApiError::from)?;
 
@@ -178,7 +188,7 @@ pub async fn open_session(
 ) -> Result<Json<VncSessionView>, ApiError> {
     let session = state
         .servers
-        .open_vnc_session(actor(user), parse_server(&id)?)
+        .open_vnc_session(actor(&state, user).await?, parse_server(&id)?)
         .await
         .map_err(ApiError::from)?;
 
@@ -210,7 +220,7 @@ pub async fn list_sessions(
 ) -> Result<Json<Vec<ConsoleSessionView>>, ApiError> {
     let sessions = state
         .servers
-        .console_sessions(actor(user), parse_server(&id)?)
+        .console_sessions(actor(&state, user).await?, parse_server(&id)?)
         .await
         .map_err(ApiError::from)?;
     let now = jiff::Timestamp::now();
@@ -249,9 +259,10 @@ pub async fn vnc_proxy(
     Path(id): Path<String>,
     upgrade: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
 ) -> Result<Response, ApiError> {
+    let actor = actor(&state, user).await?;
     let server = state
         .servers
-        .get(actor(user), parse_server(&id)?)
+        .get(actor.clone(), parse_server(&id)?)
         .await
         .map_err(ApiError::from)?;
     if server.kind() != ServerKind::Vm {
@@ -266,21 +277,17 @@ pub async fn vnc_proxy(
     }
     let upgrade = upgrade.map_err(|_| ApiError::bad_request("expected a websocket upgrade"))?;
 
-    Ok(upgrade.on_upgrade(move |socket| bridge_vnc(socket, state, server, user)))
+    Ok(upgrade.on_upgrade(move |socket| bridge_vnc(socket, state, server, actor)))
 }
 
 async fn bridge_vnc(
     socket: WebSocket,
     state: AppState,
     server: domain_servers::Server,
-    user: CurrentUser,
+    actor: ServiceActor,
 ) {
     let mut browser = socket;
-    let Ok(session) = state
-        .servers
-        .open_vnc_session(actor(user), server.id())
-        .await
-    else {
+    let Ok(session) = state.servers.open_vnc_session(actor, server.id()).await else {
         let _ = browser.close().await;
         return;
     };

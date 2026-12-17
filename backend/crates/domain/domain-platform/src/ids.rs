@@ -77,8 +77,6 @@ identifier! {
     UserPlanId,
     /// Identifier of a DNS plan.
     DnsPlanId,
-    /// Identifier of an administrator ACL.
-    AclId,
     /// Identifier of an API credential pair.
     ApiCredentialId,
     /// Identifier of a node group.

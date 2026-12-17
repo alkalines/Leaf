@@ -1,4 +1,6 @@
-//! Argon2 password hasher and TOTP implementation of the panel ports.
+//! Argon2 password hasher, TOTP, and secret generation for the panel ports.
+
+pub mod secrets;
 
 pub mod cipher;
 
@@ -11,6 +13,7 @@ use argon2::password_hash::phc::PasswordHash as PhcHash;
 use argon2::{Algorithm, Argon2, Params, Version};
 use domain_users::PasswordHash;
 use leaf_kernel::error::DomainError;
+pub use secrets::SecureSecrets;
 use totp_rs::{Builder, Secret};
 
 /// Argon2id with the OWASP-recommended parameters for interactive login:

@@ -12,6 +12,7 @@ cd /workspace/backend
 
 database_url="${DATABASE_URL:-postgres://leaf:leaf@postgres:5432/leaf}"
 pki_dir="${API_PKI_DIR:-/workspace/backend/data/pki}"
+export API_SESSION_COOKIE_SECURE="${API_SESSION_COOKIE_SECURE:-false}"
 node_name="${AGENT_NODE_ID:-agent}"
 
 tmp="$(mktemp -d)"

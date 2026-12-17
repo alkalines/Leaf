@@ -5,7 +5,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
-use domain_servers::{Server, ServerKind, ServerRepository, ServerSpec};
+use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec};
 use http_core::testing::Harness;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
 use tower::ServiceExt;
@@ -34,7 +34,7 @@ async fn json(response: Response) -> serde_json::Value {
 }
 
 async fn login(app: &Router, email: &str, password: &str) -> String {
-    let body = format!(r#"{{"email":"{email}","password":"{password}"}}"#);
+    let body = format!(r#"{{"identifier":"{email}","password":"{password}"}}"#);
     let response = send(
         app,
         Request::builder()
@@ -96,12 +96,13 @@ async fn fixture() -> Fixture {
     let node = NodeId::new();
     let harness = Harness::new(node);
     let app = app(&harness);
-    harness
+    let admin = harness
         .state
         .auth
         .register("admin@example.com", "pw")
         .await
         .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
     let owner = harness
         .state
         .auth
@@ -513,7 +514,7 @@ async fn forwarding_refuses_duplicates_and_can_be_removed() {
     let node = NodeId::new();
     let mut server = Server::new(
         ServerId::new(),
-        owner_id,
+        ServerOwner::User(owner_id),
         node,
         "web".to_owned(),
         ServerKind::Vm,
@@ -587,4 +588,41 @@ async fn forwarding_refuses_duplicates_and_can_be_removed() {
     assert_eq!(removed.status(), StatusCode::NO_CONTENT);
     let listed = json(get(&app, &fixture.owner, "/api/v1/domain-forwardings").await).await;
     assert_eq!(listed["data"].as_array().expect("entries").len(), 0);
+}
+
+#[tokio::test]
+async fn a_list_permission_reads_dns_servers_but_cannot_create_them() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let viewer = fixture
+        .harness
+        .state
+        .auth
+        .register("viewer@example.com", "pw")
+        .await
+        .expect("registers");
+    fixture
+        .harness
+        .grant(viewer.id(), domain_access::Permission::DnsList)
+        .await;
+    let cookie = login(&app, "viewer@example.com", "pw").await;
+
+    let listed = get(&app, &cookie, "/api/v1/dns-servers").await;
+    assert_eq!(listed.status(), StatusCode::OK);
+
+    let refused = post(
+        &app,
+        &cookie,
+        "/api/v1/dns-servers",
+        serde_json::json!({
+            "name": "primary",
+            "address": "10.0.0.5",
+            "port": 3306,
+            "database": "pdns",
+            "username": "pdns",
+            "password": "secret"
+        }),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
 }

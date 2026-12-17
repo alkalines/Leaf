@@ -660,7 +660,7 @@ mod tests {
         InMemorySftpCredentialStore, InMemoryVirtAiStore,
     };
     use domain_servers::fakes::{FakeJobQueue, InMemoryServerRepository};
-    use domain_servers::{Server, ServerKind, ServerRepository as _, ServerSpec};
+    use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository as _, ServerSpec};
     use leaf_kernel::clock::SystemClock;
     use leaf_kernel::id::NodeId;
     use leaf_kernel::id::UserId;
@@ -677,7 +677,7 @@ mod tests {
         let servers = Arc::new(InMemoryServerRepository::default());
         let mut server = Server::new(
             ServerId::new(),
-            UserId::new(),
+            ServerOwner::User(UserId::new()),
             node_id,
             "web-1".to_owned(),
             ServerKind::Container,
@@ -695,7 +695,7 @@ mod tests {
         servers.create(&server).await.expect("stored");
         let mut second = Server::new(
             ServerId::new(),
-            server.owner_id(),
+            server.owner(),
             node_id,
             "web-2".to_owned(),
             ServerKind::Container,

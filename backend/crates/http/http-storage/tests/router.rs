@@ -5,7 +5,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
-use domain_servers::{Server, ServerKind, ServerRepository, ServerSpec};
+use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec};
 use domain_storage::OrphanedDiskId;
 use http_core::testing::Harness;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
@@ -35,7 +35,7 @@ async fn json(response: Response) -> serde_json::Value {
 }
 
 async fn login(app: &Router, email: &str, password: &str) -> String {
-    let body = format!(r#"{{"email":"{email}","password":"{password}"}}"#);
+    let body = format!(r#"{{"identifier":"{email}","password":"{password}"}}"#);
     let response = send(
         app,
         Request::builder()
@@ -78,7 +78,7 @@ async fn call(
 fn server(owner: UserId, node: NodeId, name: &str) -> Server {
     Server::new(
         ServerId::new(),
-        owner,
+        ServerOwner::User(owner),
         node,
         name.to_owned(),
         ServerKind::Container,
@@ -105,12 +105,13 @@ async fn fixture() -> Fixture {
     let node = NodeId::new();
     let harness = Harness::new(node);
     let app = app(&harness);
-    harness
+    let admin = harness
         .state
         .auth
         .register("admin@example.com", "pw")
         .await
         .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
     let owner = harness
         .state
         .auth
@@ -621,6 +622,41 @@ async fn node_capacity_and_health_report_unsupported_when_the_node_lacks_them() 
         &fixture.owner,
         &format!("/api/v1/storage/nodes/{node}/health"),
         None,
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_list_permission_reads_pools_but_cannot_create_them() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let viewer = fixture
+        .harness
+        .state
+        .auth
+        .register("viewer@example.com", "pw")
+        .await
+        .expect("registers");
+    fixture
+        .harness
+        .grant(viewer.id(), domain_access::Permission::StorageList)
+        .await;
+    let cookie = login(&app, "viewer@example.com", "pw").await;
+
+    let listed = call(&app, "GET", &cookie, "/api/v1/storage/pools", None).await;
+    assert_eq!(listed.status(), StatusCode::OK);
+
+    let refused = call(
+        &app,
+        "POST",
+        &cookie,
+        "/api/v1/storage/pools",
+        Some(serde_json::json!({
+            "name": "mine",
+            "kind": "file",
+            "path": "/srv"
+        })),
     )
     .await;
     assert_eq!(refused.status(), StatusCode::FORBIDDEN);

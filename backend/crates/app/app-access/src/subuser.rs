@@ -5,14 +5,16 @@ use std::sync::Arc;
 
 use app_auth::PasswordHasher;
 use domain_access::{
-    AccessEvent, AccessEvents, Actor, ServerAccess, ServerPermission, ServerPermissionArea,
+    AccessEvent, AccessEvents, Permission, ServerAccess, ServerPermission, ServerPermissionArea,
     ServerPermissionSet, SftpRevoker, Subuser, SubuserId, SubuserRepository,
 };
-use domain_servers::{Server, ServerRepository};
+use domain_servers::{Server, ServerOwner, ServerRepository};
 use domain_users::{Email, User, UserRepository};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{ServerId, UserId};
-use rand::Rng as _;
+use rand::distr::{Alphanumeric, SampleString};
+
+use crate::actor::Actor;
 
 /// A subuser assignment together with the account's email address.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,12 +79,10 @@ impl SubuserService {
             .subusers
             .find_by_server_and_user(server.id(), actor.user_id())
             .await?;
-
-        let access = ServerAccess::new(
-            actor.clone(),
-            server.owner_id(),
-            server.node_id(),
-            subuser.map(|subuser| subuser.permissions().clone()),
+        let access = build_access(
+            actor,
+            server,
+            subuser.map(|stored| stored.permissions().clone()),
         );
 
         if !access.is_visible() {
@@ -131,23 +131,25 @@ impl SubuserService {
         Ok(visible)
     }
 
-    /// Every subuser of a server, for an actor holding `user.read`.
+    /// Every subuser of a server.
+    ///
+    /// A server owner, an actor holding `subuser list`, or a subuser holding
+    /// `user.read` may list the subusers.
     ///
     /// # Errors
     ///
     /// Returns [`DomainError::NotFound`] for an unknown or invisible server and
-    /// [`DomainError::Forbidden`] without `user.read`.
+    /// [`DomainError::Forbidden`] without the required permission.
     pub async fn list(
         &self,
         actor: &Actor,
         server_id: ServerId,
     ) -> Result<Vec<SubuserEntry>, DomainError> {
-        let server = self.load_server(server_id).await?;
-        let access = self.access_for(actor, &server).await?;
-        access.require(ServerPermission::UserRead)?;
+        let (server, access) = self.management_access(actor, server_id).await?;
+        access.require_subuser_management(Permission::SubuserList, ServerPermission::UserRead)?;
 
         let mut entries = Vec::new();
-        for subuser in self.subusers.list_by_server(server_id).await? {
+        for subuser in self.subusers.list_by_server(server.id()).await? {
             if let Some(email) = self.email_of(subuser.user_id()).await? {
                 entries.push(SubuserEntry { subuser, email });
             }
@@ -157,25 +159,24 @@ impl SubuserService {
         Ok(entries)
     }
 
-    /// One subuser of a server, for an actor holding `user.read`.
+    /// One subuser of a server.
     ///
     /// # Errors
     ///
     /// Returns [`DomainError::NotFound`] for an unknown or invisible server or
-    /// subuser, and [`DomainError::Forbidden`] without `user.read`.
+    /// subuser, and [`DomainError::Forbidden`] without the required permission.
     pub async fn get(
         &self,
         actor: &Actor,
         server_id: ServerId,
         user_id: UserId,
     ) -> Result<SubuserEntry, DomainError> {
-        let server = self.load_server(server_id).await?;
-        let access = self.access_for(actor, &server).await?;
-        access.require(ServerPermission::UserRead)?;
+        let (server, access) = self.management_access(actor, server_id).await?;
+        access.require_subuser_management(Permission::SubuserView, ServerPermission::UserRead)?;
 
         let subuser = self
             .subusers
-            .find_by_server_and_user(server_id, user_id)
+            .find_by_server_and_user(server.id(), user_id)
             .await?
             .ok_or_else(|| DomainError::not_found("subuser"))?;
         let email = self
@@ -186,7 +187,7 @@ impl SubuserService {
         Ok(SubuserEntry { subuser, email })
     }
 
-    /// Add a subuser by email, for an actor holding `user.create`.
+    /// Add a subuser by email.
     ///
     /// An unknown email creates a regular account first. The owner cannot be a
     /// subuser, a duplicate assignment is a conflict, and the granted
@@ -196,7 +197,7 @@ impl SubuserService {
     /// # Errors
     ///
     /// Returns [`DomainError::NotFound`] for an unknown or invisible server,
-    /// [`DomainError::Forbidden`] without `user.create`,
+    /// [`DomainError::Forbidden`] without the required permission,
     /// [`DomainError::Validation`] for a malformed email or the owner's email,
     /// and [`DomainError::Conflict`] for an existing subuser.
     pub async fn add(
@@ -206,9 +207,9 @@ impl SubuserService {
         email: &str,
         requested: &[String],
     ) -> Result<SubuserEntry, DomainError> {
-        let server = self.load_server(server_id).await?;
-        let access = self.access_for(actor, &server).await?;
-        access.require(ServerPermission::UserCreate)?;
+        let (server, access) = self.management_access(actor, server_id).await?;
+        access
+            .require_subuser_management(Permission::SubuserCreate, ServerPermission::UserCreate)?;
 
         let parsed: Email = email.parse()?;
         let user = match self.users.find_by_email(&parsed).await? {
@@ -216,7 +217,7 @@ impl SubuserService {
             None => self.create_regular_account(parsed).await?,
         };
 
-        if user.id() == server.owner_id() {
+        if server.owner() == ServerOwner::User(user.id()) {
             return Err(DomainError::validation(
                 "email",
                 "the server owner cannot be a subuser",
@@ -225,7 +226,7 @@ impl SubuserService {
 
         if self
             .subusers
-            .find_by_server_and_user(server_id, user.id())
+            .find_by_server_and_user(server.id(), user.id())
             .await?
             .is_some()
         {
@@ -234,8 +235,8 @@ impl SubuserService {
             ));
         }
 
-        let permissions = clamp(requested, &access);
-        let subuser = Subuser::new(SubuserId::new(), server_id, user.id(), permissions);
+        let permissions = clamp(requested, &access, Permission::SubuserCreate);
+        let subuser = Subuser::new(SubuserId::new(), server.id(), user.id(), permissions);
         self.subusers.create(&subuser).await?;
 
         self.events
@@ -243,7 +244,7 @@ impl SubuserService {
                 event: "server:subuser.create".to_owned(),
                 actor_id: actor.user_id(),
                 subject_user_id: user.id(),
-                server_id,
+                server_id: server.id(),
                 permissions: subuser.permissions().names(),
                 previous_permissions: None,
             })
@@ -255,7 +256,7 @@ impl SubuserService {
         })
     }
 
-    /// Change a subuser's permissions, for an actor holding `user.update`.
+    /// Change a subuser's permissions.
     ///
     /// A subuser cannot edit their own permissions. The granted permissions are
     /// clamped to what the actor holds, the change revokes the subuser's active
@@ -264,8 +265,8 @@ impl SubuserService {
     /// # Errors
     ///
     /// Returns [`DomainError::NotFound`] for an unknown or invisible server or
-    /// subuser, [`DomainError::Forbidden`] without `user.update` or when the
-    /// actor targets themselves.
+    /// subuser, [`DomainError::Forbidden`] without the required permission or
+    /// when the actor targets themselves.
     pub async fn update(
         &self,
         actor: &Actor,
@@ -273,9 +274,9 @@ impl SubuserService {
         user_id: UserId,
         requested: &[String],
     ) -> Result<SubuserEntry, DomainError> {
-        let server = self.load_server(server_id).await?;
-        let access = self.access_for(actor, &server).await?;
-        access.require(ServerPermission::UserUpdate)?;
+        let (server, access) = self.management_access(actor, server_id).await?;
+        access
+            .require_subuser_management(Permission::SubuserUpdate, ServerPermission::UserUpdate)?;
 
         if user_id == actor.user_id() {
             return Err(DomainError::Forbidden);
@@ -283,7 +284,7 @@ impl SubuserService {
 
         let mut subuser = self
             .subusers
-            .find_by_server_and_user(server_id, user_id)
+            .find_by_server_and_user(server.id(), user_id)
             .await?
             .ok_or_else(|| DomainError::not_found("subuser"))?;
         let email = self
@@ -292,17 +293,17 @@ impl SubuserService {
             .ok_or_else(|| DomainError::not_found("subuser"))?;
 
         let previous = subuser.permissions().names();
-        let permissions = clamp(requested, &access);
+        let permissions = clamp(requested, &access, Permission::SubuserUpdate);
         subuser.set_permissions(permissions);
         self.subusers.update(&subuser).await?;
 
-        self.revoker.revoke_sftp(server_id, user_id).await?;
+        self.revoker.revoke_sftp(server.id(), user_id).await?;
         self.events
             .record(&AccessEvent {
                 event: "server:subuser.update".to_owned(),
                 actor_id: actor.user_id(),
                 subject_user_id: user_id,
-                server_id,
+                server_id: server.id(),
                 permissions: subuser.permissions().names(),
                 previous_permissions: Some(previous),
             })
@@ -311,7 +312,7 @@ impl SubuserService {
         Ok(SubuserEntry { subuser, email })
     }
 
-    /// Remove a subuser, for an actor holding `user.delete`.
+    /// Remove a subuser.
     ///
     /// A subuser cannot remove themselves. Removal revokes the subuser's active
     /// file transfer sessions and records an activity event.
@@ -319,17 +320,17 @@ impl SubuserService {
     /// # Errors
     ///
     /// Returns [`DomainError::NotFound`] for an unknown or invisible server or
-    /// subuser, and [`DomainError::Forbidden`] without `user.delete` or when
-    /// the actor targets themselves.
+    /// subuser, and [`DomainError::Forbidden`] without the required permission
+    /// or when the actor targets themselves.
     pub async fn remove(
         &self,
         actor: &Actor,
         server_id: ServerId,
         user_id: UserId,
     ) -> Result<(), DomainError> {
-        let server = self.load_server(server_id).await?;
-        let access = self.access_for(actor, &server).await?;
-        access.require(ServerPermission::UserDelete)?;
+        let (server, access) = self.management_access(actor, server_id).await?;
+        access
+            .require_subuser_management(Permission::SubuserDelete, ServerPermission::UserDelete)?;
 
         if user_id == actor.user_id() {
             return Err(DomainError::Forbidden);
@@ -337,25 +338,44 @@ impl SubuserService {
 
         let subuser = self
             .subusers
-            .find_by_server_and_user(server_id, user_id)
+            .find_by_server_and_user(server.id(), user_id)
             .await?
             .ok_or_else(|| DomainError::not_found("subuser"))?;
         let previous = subuser.permissions().names();
 
         self.subusers.delete(subuser.id()).await?;
-        self.revoker.revoke_sftp(server_id, user_id).await?;
+        self.revoker.revoke_sftp(server.id(), user_id).await?;
         self.events
             .record(&AccessEvent {
                 event: "server:subuser.delete".to_owned(),
                 actor_id: actor.user_id(),
                 subject_user_id: user_id,
-                server_id,
+                server_id: server.id(),
                 permissions: Vec::new(),
                 previous_permissions: Some(previous),
             })
             .await?;
 
         Ok(())
+    }
+
+    async fn management_access(
+        &self,
+        actor: &Actor,
+        server_id: ServerId,
+    ) -> Result<(Server, ServerAccess), DomainError> {
+        let server = self.load_server(server_id).await?;
+        let subuser = self
+            .subusers
+            .find_by_server_and_user(server.id(), actor.user_id())
+            .await?;
+        let access = build_access(
+            actor,
+            &server,
+            subuser.map(|stored| stored.permissions().clone()),
+        );
+
+        Ok((server, access))
     }
 
     async fn create_regular_account(&self, email: Email) -> Result<User, DomainError> {
@@ -383,8 +403,36 @@ impl SubuserService {
     }
 }
 
-fn clamp(requested: &[String], access: &ServerAccess) -> ServerPermissionSet {
-    let held = access.effective_permissions();
+fn build_access(
+    actor: &Actor,
+    server: &Server,
+    subuser_permissions: Option<ServerPermissionSet>,
+) -> ServerAccess {
+    let owner_id = match server.owner() {
+        ServerOwner::User(id) => Some(id),
+        ServerOwner::Organization(_) => None,
+    };
+
+    ServerAccess::new(
+        actor.user_id(),
+        actor.permissions().clone(),
+        actor.allowed_nodes().cloned(),
+        owner_id,
+        server.node_id(),
+        subuser_permissions,
+    )
+}
+
+fn clamp(
+    requested: &[String],
+    access: &ServerAccess,
+    admin_permission: Permission,
+) -> ServerPermissionSet {
+    let held = if access.admin_allows(admin_permission) {
+        ServerPermissionSet::all()
+    } else {
+        access.effective_permissions()
+    };
     let asked = ServerPermissionSet::from_names(requested);
     let allowed: Vec<ServerPermission> = asked
         .iter()
@@ -395,9 +443,5 @@ fn clamp(requested: &[String], access: &ServerAccess) -> ServerPermissionSet {
 }
 
 fn random_password() -> String {
-    rand::thread_rng()
-        .sample_iter(&rand::distributions::Alphanumeric)
-        .take(32)
-        .map(char::from)
-        .collect()
+    Alphanumeric.sample_string(&mut rand::rng(), 32)
 }

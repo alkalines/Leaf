@@ -5,11 +5,12 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::get as route_get;
 use axum::{Json, Router};
+use domain_access::Permission;
 use domain_media::{
     Architecture, Distribution, DistributionId, Iso, IsoId, MediaGroup, MediaGroupId, MediaSource,
     Template, TemplateFormat, TemplateId,
 };
-use http_core::{ApiError, AppState, AuthenticatedActor, Page, PageQuery, require_admin_for};
+use http_core::{Actor, ApiError, AppState, Page, PageQuery};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
 use serde::{Deserialize, Serialize};
@@ -169,7 +170,7 @@ pub struct CreateDistribution {
     responses((status = 200, body = http_core::PageOf<TemplateView>), (status = 401, description = "no session"))
 )]
 pub async fn list_templates(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     query: Query<TemplateQuery>,
 ) -> Result<Json<Page<TemplateView>>, ApiError> {
@@ -187,7 +188,7 @@ pub async fn list_templates(
     let viewer = if actor.is_admin() {
         None
     } else {
-        Some(actor.user_id())
+        Some(actor.user_id)
     };
     let templates = state
         .media
@@ -227,11 +228,11 @@ pub struct TemplateQuery {
     responses((status = 201, body = TemplateView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
 )]
 pub async fn create_template(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<CreateTemplate>,
 ) -> Result<(StatusCode, Json<TemplateView>), ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Media).await?;
+    actor.require(Permission::MediaCreate)?;
     let template = state
         .media
         .create_template(NewTemplate {
@@ -269,12 +270,12 @@ pub async fn create_template(
     responses((status = 200, body = TemplateView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn update_template(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(changes): Json<UpdateTemplate>,
 ) -> Result<Json<TemplateView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Media).await?;
+    actor.require(Permission::MediaUpdate)?;
     let id: TemplateId = id.parse().map_err(ApiError::from)?;
     let current = state
         .media
@@ -324,12 +325,12 @@ pub async fn update_template(
     responses((status = 204, description = "deleted"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 409, description = "in use"))
 )]
 pub async fn delete_template(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     query: Query<DeleteTemplateQuery>,
 ) -> Result<StatusCode, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Media).await?;
+    actor.require(Permission::MediaDelete)?;
     let id: TemplateId = id.parse().map_err(ApiError::from)?;
     let servers = state
         .servers
@@ -370,13 +371,13 @@ pub struct DeleteTemplateQuery {
     responses((status = 200, body = http_core::PageOf<IsoView>), (status = 401, description = "no session"))
 )]
 pub async fn list_isos(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     query: Query<PageQuery>,
 ) -> Result<Json<Page<IsoView>>, ApiError> {
     let isos = state
         .media
-        .list_isos(Some(actor.user_id()), actor.is_admin())
+        .list_isos(Some(actor.user_id), actor.is_admin())
         .await
         .map_err(ApiError::from)?;
     let views = isos.iter().map(iso_view).collect();
@@ -397,14 +398,14 @@ pub async fn list_isos(
     responses((status = 201, body = IsoView), (status = 401, description = "no session"), (status = 422, description = "validation"))
 )]
 pub async fn create_iso(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<CreateIso>,
 ) -> Result<(StatusCode, Json<IsoView>), ApiError> {
     let owner = if actor.is_admin() {
         None
     } else {
-        Some(actor.user_id())
+        Some(actor.user_id)
     };
     let iso = state
         .media
@@ -434,7 +435,7 @@ pub async fn create_iso(
     responses((status = 204, description = "deleted"), (status = 401, description = "no session"), (status = 404, description = "not found"), (status = 409, description = "attached"))
 )]
 pub async fn delete_iso(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
@@ -453,7 +454,7 @@ pub async fn delete_iso(
     if !actor.is_admin() {
         let iso = state
             .media
-            .list_isos(Some(actor.user_id()), false)
+            .list_isos(Some(actor.user_id), false)
             .await
             .map_err(ApiError::from)?
             .into_iter()
@@ -483,11 +484,11 @@ pub async fn delete_iso(
     responses((status = 200, body = http_core::PageOf<MediaGroupView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_media_groups(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     query: Query<PageQuery>,
 ) -> Result<Json<Page<MediaGroupView>>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Media).await?;
+    actor.require(Permission::MediaList)?;
     let groups = state.media.list_groups().await.map_err(ApiError::from)?;
     let views = groups.iter().map(group_view).collect();
 
@@ -507,11 +508,11 @@ pub async fn list_media_groups(
     responses((status = 201, body = MediaGroupView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
 )]
 pub async fn create_media_group(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<CreateMediaGroup>,
 ) -> Result<(StatusCode, Json<MediaGroupView>), ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Media).await?;
+    actor.require(Permission::MediaCreate)?;
     let group = state
         .media
         .create_group(request.name)
@@ -534,11 +535,11 @@ pub async fn create_media_group(
     responses((status = 204, description = "deleted"), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn delete_media_group(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Media).await?;
+    actor.require(Permission::MediaDelete)?;
     let id: MediaGroupId = id.parse().map_err(ApiError::from)?;
     state.media.delete_group(id).await.map_err(ApiError::from)?;
 
@@ -557,11 +558,11 @@ pub async fn delete_media_group(
     responses((status = 200, body = http_core::PageOf<DistributionView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_distributions(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     query: Query<PageQuery>,
 ) -> Result<Json<Page<DistributionView>>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Media).await?;
+    actor.require(Permission::MediaList)?;
     let distributions = state
         .media
         .list_distributions()
@@ -585,11 +586,11 @@ pub async fn list_distributions(
     responses((status = 201, body = DistributionView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
 )]
 pub async fn create_distribution(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<CreateDistribution>,
 ) -> Result<(StatusCode, Json<DistributionView>), ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Media).await?;
+    actor.require(Permission::MediaCreate)?;
     let distribution = state
         .media
         .create_distribution(
@@ -618,11 +619,11 @@ pub async fn create_distribution(
     responses((status = 204, description = "deleted"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 409, description = "in use"))
 )]
 pub async fn delete_distribution(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Media).await?;
+    actor.require(Permission::MediaDelete)?;
     let id: DistributionId = id.parse().map_err(ApiError::from)?;
     state
         .media
@@ -748,11 +749,11 @@ pub fn router() -> Router<AppState> {
     responses((status = 204, description = "refreshed"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn refresh_node_media(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Media).await?;
+    actor.require(Permission::MediaUpdate)?;
     let node: NodeId = id
         .parse()
         .map_err(|_| ApiError::bad_request("malformed node id"))?;

@@ -8,7 +8,7 @@ use axum::http::{Request, StatusCode};
 use axum::response::Response;
 use base64::Engine as _;
 use domain_platform::UpdateManifest;
-use domain_servers::{Server, ServerKind, ServerRepository, ServerSpec};
+use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec};
 use domain_users::UserRepository as _;
 use http_core::testing::Harness;
 use leaf_kernel::id::{NodeId, ServerId};
@@ -51,7 +51,7 @@ async fn text(response: Response) -> String {
 }
 
 async fn login(app: &Router, email: &str, password: &str) -> String {
-    let body = format!(r#"{{"email":"{email}","password":"{password}"}}"#);
+    let body = format!(r#"{{"identifier":"{email}","password":"{password}"}}"#);
     let response = send(
         app,
         Request::builder()
@@ -94,12 +94,13 @@ async fn call(
 async fn fixture() -> (Harness, Router, String, String) {
     let harness = Harness::new(NodeId::new());
     let app = app(&harness);
-    harness
+    let root_account = harness
         .state
         .auth
         .register("root@example.com", "pw")
         .await
         .expect("registers");
+    harness.grant_root_admin(root_account.id()).await;
     harness
         .state
         .auth
@@ -114,7 +115,7 @@ async fn fixture() -> (Harness, Router, String, String) {
 fn seed_server(owner: leaf_kernel::id::UserId, name: &str) -> Server {
     Server::new(
         ServerId::new(),
-        owner,
+        ServerOwner::User(owner),
         NodeId::new(),
         name.to_owned(),
         ServerKind::Container,

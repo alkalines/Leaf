@@ -92,7 +92,7 @@ async fn every_job_shape_survives_the_round_trip_through_postgres() {
 
         domain_servers::Server::new(
             leaf_kernel::id::ServerId::new(),
-            leaf_kernel::id::UserId::new(),
+            domain_servers::ServerOwner::User(leaf_kernel::id::UserId::new()),
             leaf_kernel::id::NodeId::new(),
             "round-trip".to_owned(),
             domain_servers::ServerKind::Container,

@@ -14,7 +14,7 @@ use domain_networking::{
     RecordType, SecretCipher,
 };
 use domain_platform::{DnsPlan, DnsPlanId, DnsPlanRepository};
-use domain_servers::ServerRepository;
+use domain_servers::{ServerOwner, ServerRepository};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{ServerId, UserId};
 
@@ -450,7 +450,7 @@ impl DnsService {
             .find_by_id(new.server_id)
             .await?
             .ok_or_else(|| DomainError::not_found("server"))?;
-        if !admin && server.owner_id() != actor {
+        if !admin && server.owner() != ServerOwner::User(actor) {
             return Err(DomainError::not_found("server"));
         }
         let node = server.node_id();
@@ -492,7 +492,7 @@ impl DnsService {
         let mut visible = Vec::new();
         for entry in entries {
             if let Some(server) = self.machines.find_by_id(entry.server_id()).await?
-                && server.owner_id() == actor
+                && server.owner() == ServerOwner::User(actor)
             {
                 visible.push(entry);
             }
@@ -523,7 +523,7 @@ impl DnsService {
                 .find_by_id(entry.server_id())
                 .await?
                 .ok_or_else(|| DomainError::not_found("domain forwarding"))?;
-            if server.owner_id() != actor {
+            if server.owner() != ServerOwner::User(actor) {
                 return Err(DomainError::not_found("domain forwarding"));
             }
         }

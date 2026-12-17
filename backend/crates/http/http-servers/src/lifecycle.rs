@@ -224,7 +224,7 @@ pub async fn rebuild(
     let server = state
         .servers
         .rebuild(
-            actor(user),
+            actor(&state, user).await?,
             parse_server(&id)?,
             request.template,
             request.root_password,
@@ -265,7 +265,7 @@ pub async fn clone(
     };
     let clone = app_servers::ServerService::clone(
         &state.servers,
-        actor(user),
+        actor(&state, user).await?,
         parse_server(&id)?,
         request.name,
         request.include_disks,
@@ -299,7 +299,11 @@ pub async fn rescue(
 ) -> Result<(StatusCode, Json<ServerView>), ApiError> {
     let server = state
         .servers
-        .enable_rescue(actor(user), parse_server(&id)?, request.password)
+        .enable_rescue(
+            actor(&state, user).await?,
+            parse_server(&id)?,
+            request.password,
+        )
         .await
         .map_err(ApiError::from)?;
 
@@ -325,7 +329,7 @@ pub async fn disable_rescue(
 ) -> Result<Json<ServerView>, ApiError> {
     let server = state
         .servers
-        .disable_rescue(actor(user), parse_server(&id)?)
+        .disable_rescue(actor(&state, user).await?, parse_server(&id)?)
         .await
         .map_err(ApiError::from)?;
 
@@ -346,14 +350,16 @@ pub async fn disable_rescue(
     responses((status = 200, body = ServerView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn set_lock(
-    user: CurrentUser,
+    request_actor: http_core::Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<LockRequest>,
 ) -> Result<Json<ServerView>, ApiError> {
+    request_actor.require(domain_access::Permission::ServerUpdate)?;
+    let actor = crate::actor_for(&state, request_actor.user_id, request_actor.is_admin()).await?;
     let server = state
         .servers
-        .set_lock(actor(user), parse_server(&id)?, request.locked)
+        .set_lock(actor, parse_server(&id)?, request.locked)
         .await
         .map_err(ApiError::from)?;
 
@@ -382,7 +388,11 @@ pub async fn set_hostname(
 ) -> Result<Json<ServerView>, ApiError> {
     let server = state
         .servers
-        .set_hostname(actor(user), parse_server(&id)?, request.hostname)
+        .set_hostname(
+            actor(&state, user).await?,
+            parse_server(&id)?,
+            request.hostname,
+        )
         .await
         .map_err(ApiError::from)?;
 
@@ -411,7 +421,11 @@ pub async fn set_root_password(
 ) -> Result<Json<ServerView>, ApiError> {
     let server = state
         .servers
-        .set_root_password(actor(user), parse_server(&id)?, request.root_password)
+        .set_root_password(
+            actor(&state, user).await?,
+            parse_server(&id)?,
+            request.root_password,
+        )
         .await
         .map_err(ApiError::from)?;
 
@@ -439,7 +453,12 @@ pub async fn set_notes(
 ) -> Result<Json<ServerView>, ApiError> {
     let server = state
         .servers
-        .set_notes_and_tags(actor(user), parse_server(&id)?, request.notes, request.tags)
+        .set_notes_and_tags(
+            actor(&state, user).await?,
+            parse_server(&id)?,
+            request.notes,
+            request.tags,
+        )
         .await
         .map_err(ApiError::from)?;
 
@@ -461,20 +480,22 @@ pub async fn set_notes(
     responses((status = 200, body = ServerView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation"))
 )]
 pub async fn set_configuration(
-    user: CurrentUser,
+    request_actor: http_core::Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<AdvancedRequest>,
 ) -> Result<Json<ServerView>, ApiError> {
+    request_actor.require(domain_access::Permission::ServerUpdate)?;
+    let actor = crate::actor_for(&state, request_actor.user_id, request_actor.is_admin()).await?;
     let server = state
         .servers
-        .get(actor(user), parse_server(&id)?)
+        .get(actor.clone(), parse_server(&id)?)
         .await
         .map_err(ApiError::from)?;
     let advanced = apply_advanced(&server, request)?;
     let server = state
         .servers
-        .set_advanced(actor(user), server.id(), advanced)
+        .set_advanced(actor, server.id(), advanced)
         .await
         .map_err(ApiError::from)?;
 
@@ -501,9 +522,10 @@ pub async fn resize(
     Path(id): Path<String>,
     Json(request): Json<ResizeRequest>,
 ) -> Result<(StatusCode, Json<ServerView>), ApiError> {
+    let actor = actor(&state, user).await?;
     let server = state
         .servers
-        .get(actor(user), parse_server(&id)?)
+        .get(actor.clone(), parse_server(&id)?)
         .await
         .map_err(ApiError::from)?;
     let spec = ServerSpec::builder()
@@ -515,7 +537,7 @@ pub async fn resize(
         .map_err(ApiError::from)?;
     let server = state
         .servers
-        .resize(actor(user), server.id(), spec)
+        .resize(actor, server.id(), spec)
         .await
         .map_err(ApiError::from)?;
 
@@ -542,9 +564,10 @@ pub async fn upgrade_plan(
     Path(id): Path<String>,
     Json(request): Json<PlanUpgradeRequest>,
 ) -> Result<Json<ServerView>, ApiError> {
+    let actor = actor(&state, user).await?;
     let server = state
         .servers
-        .get(actor(user), parse_server(&id)?)
+        .get(actor.clone(), parse_server(&id)?)
         .await
         .map_err(ApiError::from)?;
     let plan_id = uuid::Uuid::parse_str(&request.plan_id)
@@ -558,7 +581,7 @@ pub async fn upgrade_plan(
         .map_err(ApiError::from)?;
     let server = state
         .servers
-        .upgrade_plan(actor(user), server.id(), plan_id, spec)
+        .upgrade_plan(actor, server.id(), plan_id, spec)
         .await
         .map_err(ApiError::from)?;
 
@@ -580,18 +603,20 @@ pub async fn upgrade_plan(
     responses((status = 202, body = ServerView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation"))
 )]
 pub async fn migrate(
-    user: CurrentUser,
+    request_actor: http_core::Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<MigrateRequest>,
 ) -> Result<(StatusCode, Json<ServerView>), ApiError> {
+    request_actor.require(domain_access::Permission::ServerUpdate)?;
     let target: NodeId = request
         .target_node
         .parse()
         .map_err(|_| ApiError::bad_request("malformed node id"))?;
+    let actor = crate::actor_for(&state, request_actor.user_id, request_actor.is_admin()).await?;
     let server = state
         .servers
-        .migrate(actor(user), parse_server(&id)?, target, request.live)
+        .migrate(actor, parse_server(&id)?, target, request.live)
         .await
         .map_err(ApiError::from)?;
 
@@ -613,15 +638,17 @@ pub async fn migrate(
     responses((status = 202, body = ServerView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn migrate_disk(
-    user: CurrentUser,
+    request_actor: http_core::Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<MigrateDiskRequest>,
 ) -> Result<(StatusCode, Json<ServerView>), ApiError> {
+    request_actor.require(domain_access::Permission::ServerUpdate)?;
+    let actor = crate::actor_for(&state, request_actor.user_id, request_actor.is_admin()).await?;
     let server = state
         .servers
         .migrate_disk(
-            actor(user),
+            actor,
             parse_server(&id)?,
             request.from_pool,
             request.to_pool,
@@ -665,7 +692,7 @@ pub async fn set_self_shutdown(
     };
     let server = state
         .servers
-        .set_self_shutdown(actor(user), parse_server(&id)?, at)
+        .set_self_shutdown(actor(&state, user).await?, parse_server(&id)?, at)
         .await
         .map_err(ApiError::from)?;
 
@@ -685,13 +712,15 @@ pub async fn set_self_shutdown(
     responses((status = 200, body = ServerView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn suspend(
-    user: CurrentUser,
+    request_actor: http_core::Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<ServerView>, ApiError> {
+    request_actor.require(domain_access::Permission::ServerUpdate)?;
+    let actor = crate::actor_for(&state, request_actor.user_id, request_actor.is_admin()).await?;
     let server = state
         .servers
-        .suspend(actor(user), parse_server(&id)?)
+        .suspend(actor, parse_server(&id)?)
         .await
         .map_err(ApiError::from)?;
 
@@ -717,7 +746,7 @@ pub async fn unsuspend(
 ) -> Result<Json<ServerView>, ApiError> {
     let server = state
         .servers
-        .unsuspend(actor(user), parse_server(&id)?)
+        .unsuspend(actor(&state, user).await?, parse_server(&id)?)
         .await
         .map_err(ApiError::from)?;
 
@@ -744,12 +773,13 @@ pub async fn attach_iso(
     Path(id): Path<String>,
     Json(request): Json<AttachIsoRequest>,
 ) -> Result<Json<ServerView>, ApiError> {
+    let actor = actor(&state, user).await?;
     let server = state
         .servers
-        .get(actor(user), parse_server(&id)?)
+        .get(actor.clone(), parse_server(&id)?)
         .await
         .map_err(ApiError::from)?;
-    validate_iso(&state, actor(user), server.node_id(), &request.iso_id).await?;
+    validate_iso(&state, actor.clone(), server.node_id(), &request.iso_id).await?;
     let iso_id = request
         .iso_id
         .parse::<domain_media::IsoId>()
@@ -758,7 +788,7 @@ pub async fn attach_iso(
     let slot = parse_slot(&request.slot)?;
     let server = state
         .servers
-        .attach_iso(actor(user), server.id(), iso_id, slot, request.boot)
+        .attach_iso(actor, server.id(), iso_id, slot, request.boot)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(view(&server)))
@@ -786,7 +816,7 @@ pub async fn detach_iso(
     let slot = parse_slot(&request.slot)?;
     let server = state
         .servers
-        .detach_iso(actor(user), parse_server(&id)?, slot)
+        .detach_iso(actor(&state, user).await?, parse_server(&id)?, slot)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(view(&server)))

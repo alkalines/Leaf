@@ -1,0 +1,243 @@
+import type { UserView } from "@/client"
+
+/// The subset of the session response the admin shell needs to authorize
+/// navigation and routes.
+export type AdminSession = Pick<UserView, "is_admin" | "permissions"> & {
+  roles?: string[] | null
+}
+
+/// The special permission held only by the built-in Root Admin role.
+export const ROOT_ADMIN_PERMISSION = "root admin"
+
+/// The built-in role name reported by the panel.
+export const ROOT_ADMIN_ROLE = "Root Admin"
+
+function permissionList(session: AdminSession): readonly string[] | null {
+  return Array.isArray(session.permissions) ? session.permissions : null
+}
+
+/// Whether the session is a Root Admin, which bypasses every permission check.
+export function isRootAdmin(session: AdminSession): boolean {
+  if ((session.roles ?? []).includes(ROOT_ADMIN_ROLE)) {
+    return true
+  }
+
+  const permissions = permissionList(session)
+
+  if (permissions !== null) {
+    return permissions.includes(ROOT_ADMIN_PERMISSION)
+  }
+
+  return session.is_admin
+}
+
+/// Whether the session holds one exact permission, or is a Root Admin.
+export function hasPermission(
+  session: AdminSession,
+  permission: string,
+): boolean {
+  if (isRootAdmin(session)) {
+    return true
+  }
+
+  const permissions = permissionList(session)
+
+  if (permissions !== null) {
+    return permissions.includes(permission)
+  }
+
+  return session.is_admin
+}
+
+/// Whether the session holds any of the listed permissions.
+export function hasAnyPermission(
+  session: AdminSession,
+  permissions: readonly string[],
+): boolean {
+  return permissions.some((permission) => hasPermission(session, permission))
+}
+
+/// Whether the session may enter the administration area at all.
+export function canAccessAdmin(session: AdminSession): boolean {
+  if (isRootAdmin(session) || session.is_admin) {
+    return true
+  }
+
+  const permissions = permissionList(session)
+
+  return permissions !== null && permissions.length > 0
+}
+
+/// One entry of the administration navigation.
+export type AdminSection = {
+  key:
+    | "nodes"
+    | "users"
+    | "access"
+    | "organizations"
+    | "servers"
+    | "settings"
+    | "media"
+    | "storage"
+    | "network"
+    | "dns"
+    | "firewall"
+    | "backups"
+    | "operations"
+    | "clustering"
+    | "platform"
+    | "panel"
+  label: string
+  to:
+    | "/admin/nodes"
+    | "/admin/users"
+    | "/admin/access"
+    | "/admin/organizations"
+    | "/admin/servers"
+    | "/admin/settings"
+    | "/admin/media"
+    | "/admin/storage"
+    | "/admin/network"
+    | "/admin/dns"
+    | "/admin/firewall"
+    | "/admin/backups"
+    | "/admin/operations"
+    | "/admin/clustering"
+    | "/admin/platform"
+    | "/admin/panel"
+  permissions: readonly string[]
+}
+
+/// The admin sections in navigation order. Each entry names the permissions
+/// that make it reachable; a Root Admin bypasses the permission check.
+export const ADMIN_SECTIONS: readonly AdminSection[] = [
+  {
+    key: "nodes",
+    label: "Nodes",
+    to: "/admin/nodes",
+    permissions: ["node list"],
+  },
+  {
+    key: "users",
+    label: "Users",
+    to: "/admin/users",
+    permissions: ["user list"],
+  },
+  {
+    key: "access",
+    label: "Access Control",
+    to: "/admin/access",
+    permissions: ["role list"],
+  },
+  {
+    key: "organizations",
+    label: "Organizations",
+    to: "/admin/organizations",
+    permissions: ["organization list"],
+  },
+  {
+    key: "servers",
+    label: "Servers",
+    to: "/admin/servers",
+    permissions: ["server list"],
+  },
+  {
+    key: "settings",
+    label: "General Settings",
+    to: "/admin/settings",
+    permissions: ["settings view", "settings list"],
+  },
+  {
+    key: "media",
+    label: "Media",
+    to: "/admin/media",
+    permissions: ["media list"],
+  },
+  {
+    key: "storage",
+    label: "Storage",
+    to: "/admin/storage",
+    permissions: ["storage list", "volume list"],
+  },
+  {
+    key: "network",
+    label: "Network",
+    to: "/admin/network",
+    permissions: ["network list", "ip-pool list"],
+  },
+  {
+    key: "dns",
+    label: "DNS",
+    to: "/admin/dns",
+    permissions: ["dns list"],
+  },
+  {
+    key: "firewall",
+    label: "Firewall",
+    to: "/admin/firewall",
+    permissions: ["firewall list"],
+  },
+  {
+    key: "backups",
+    label: "Backups",
+    to: "/admin/backups",
+    permissions: ["backup list"],
+  },
+  {
+    key: "operations",
+    label: "Operations",
+    to: "/admin/operations",
+    permissions: ["monitoring view", "log list"],
+  },
+  {
+    key: "clustering",
+    label: "Clustering",
+    to: "/admin/clustering",
+    permissions: [
+      "clustering list",
+      "import list",
+      "baremetal list",
+      "load-balancer list",
+      "passthrough list",
+      "node list",
+    ],
+  },
+  {
+    key: "platform",
+    label: "Platform",
+    to: "/admin/platform",
+    permissions: [
+      "plan list",
+      "api-credential list",
+      "notice list",
+      "email list",
+      "recipe list",
+    ],
+  },
+  {
+    key: "panel",
+    label: "Panel",
+    to: "/admin/panel",
+    permissions: [
+      "panel view",
+      "panel update",
+      "settings view",
+      "settings list",
+    ],
+  },
+]
+
+/// The sections the session may see in navigation.
+export function visibleSections(session: AdminSession): AdminSection[] {
+  return ADMIN_SECTIONS.filter((section) =>
+    hasAnyPermission(session, section.permissions),
+  )
+}
+
+/// Whether a route's permission list admits the session.
+export function canUsePermissions(
+  session: AdminSession,
+  permissions: readonly string[],
+): boolean {
+  return hasAnyPermission(session, permissions)
+}

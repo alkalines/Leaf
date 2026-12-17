@@ -8,6 +8,7 @@ import {
   removeServer,
   requestPower,
 } from "@/client"
+import { hasAnyPermission } from "@/components/admin/permissions"
 import { Badge, serverStatusTone } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -20,13 +21,13 @@ import {
   VolumesTab,
 } from "@/features/servers/detail/infrastructure"
 import { LifecycleTab } from "@/features/servers/detail/lifecycle"
+import { SubusersTab } from "@/features/servers/detail/subusers"
 import {
   ConsoleSettingsTab,
   ContainersTab,
   ToolsTab,
 } from "@/features/servers/detail/tools"
 import { StatsChart } from "@/features/servers/stats-chart"
-import { hasResource, useGrants } from "@/features/sessions/grants"
 import { errorMessage, useSession } from "@/features/sessions/hooks"
 import { keys, toApiError } from "@/lib/api"
 import { connect, socketUrl } from "@/lib/socket"
@@ -40,7 +41,6 @@ function ServerDetail() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const session = useSession()
-  const grants = useGrants()
   const [readings, setReadings] = useState<{ cpu: number; memory: number }[]>(
     [],
   )
@@ -181,22 +181,35 @@ function ServerDetail() {
   }
 
   const detail = server.data
-  const isAdmin = session.data?.is_admin === true
-  const canAdminServers = hasResource(grants.data, "servers")
-  const canManageBackups = hasResource(grants.data, "backups")
-  const canAdmin = isAdmin && canAdminServers
+  const account = session.data
+  const canAdmin = account
+    ? hasAnyPermission(account, [
+        "server update",
+        "server delete",
+        "server power",
+      ])
+    : false
+  const canManageBackups = account
+    ? hasAnyPermission(account, ["backup list", "backup create"])
+    : false
 
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-xl font-semibold">{detail.name}</h1>
-          <Badge tone={serverStatusTone(detail.status)}>{detail.status}</Badge>
-          {detail.locked ? <Badge tone="warning">locked</Badge> : null}
-          {detail.rescue_enabled ? <Badge tone="warning">rescue</Badge> : null}
-          {detail.suspended ? <Badge tone="error">suspended</Badge> : null}
+          <Badge variant={serverStatusTone(detail.status)}>
+            {detail.status}
+          </Badge>
+          {detail.locked ? <Badge variant="secondary">locked</Badge> : null}
+          {detail.rescue_enabled ? (
+            <Badge variant="secondary">rescue</Badge>
+          ) : null}
+          {detail.suspended ? (
+            <Badge variant="destructive">suspended</Badge>
+          ) : null}
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {(["start", "stop", "restart", "kill"] as const).map((action) => (
             <Button
               key={action}
@@ -239,6 +252,7 @@ function ServerDetail() {
           <TabsTrigger value="containers">Containers</TabsTrigger>
           <TabsTrigger value="tools">Tools</TabsTrigger>
           <TabsTrigger value="console-settings">VNC</TabsTrigger>
+          <TabsTrigger value="subusers">Subusers</TabsTrigger>
           <TabsTrigger value="history">Power history</TabsTrigger>
         </TabsList>
 
@@ -288,6 +302,14 @@ function ServerDetail() {
               <p>
                 <span className="text-muted-foreground">Notes</span>{" "}
                 {detail.notes === "" ? "none" : detail.notes}
+              </p>
+              <p>
+                <span className="text-muted-foreground">Owner</span>{" "}
+                {detail.owner_type} {detail.owner_id}
+              </p>
+              <p>
+                <span className="text-muted-foreground">Organization</span>{" "}
+                {detail.organization_id ?? "none"}
               </p>
               <p>
                 <span className="text-muted-foreground">Bandwidth</span>{" "}
@@ -362,6 +384,10 @@ function ServerDetail() {
 
         <TabsContent value="console-settings">
           <ConsoleSettingsTab server={detail} />
+        </TabsContent>
+
+        <TabsContent value="subusers">
+          <SubusersTab server={detail} />
         </TabsContent>
 
         <TabsContent value="history">

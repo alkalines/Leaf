@@ -5,7 +5,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
-use domain_servers::{Server, ServerKind, ServerRepository, ServerSpec};
+use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec};
 use http_core::testing::Harness;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
 use tower::ServiceExt;
@@ -43,7 +43,7 @@ async fn text(response: Response) -> String {
 }
 
 async fn login(app: &Router, email: &str, password: &str) -> String {
-    let body = format!(r#"{{"email":"{email}","password":"{password}"}}"#);
+    let body = format!(r#"{{"identifier":"{email}","password":"{password}"}}"#);
     let response = send(
         app,
         Request::builder()
@@ -99,12 +99,13 @@ async fn fixture() -> Fixture {
     let node = NodeId::new();
     let harness = Harness::new(node);
     let app = app(&harness);
-    harness
+    let admin = harness
         .state
         .auth
         .register("admin@example.com", "pw")
         .await
         .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
     let owner = harness
         .state
         .auth
@@ -119,7 +120,7 @@ async fn fixture() -> Fixture {
         .expect("registers");
     let mut server = Server::new(
         ServerId::new(),
-        owner.id(),
+        ServerOwner::User(owner.id()),
         node,
         "web-1".to_owned(),
         ServerKind::Container,

@@ -1,30 +1,28 @@
-//! `PlatformService`: plans, per-action ACLs, API credentials, notices, email,
-//! branding, recipes, hooks, panel operations, imports, baremetal, load
-//! balancers, and passthrough devices.
+//! `PlatformService`: plans, API credentials, notices, email, recipes, hooks,
+//! panel operations, imports, baremetal, load balancers, and passthrough
+//! devices.
 
 pub mod panel_service;
 pub mod tools;
 pub use panel_service::{PanelPorts, PanelService};
-use std::collections::BTreeSet;
 use std::sync::Arc;
 pub use tools::ToolsService;
 
 use domain_nodes::NodeGateway;
 use domain_nodes::gateway::NodeGatewayParity;
 use domain_platform::{
-    AclId, AclRepository, AclResource, AdminAcl, ApiCredential, ApiCredentialId,
-    ApiCredentialRepository, BaremetalId, BaremetalRepository, BaremetalServer, Branding,
-    CredentialScope, DeviceKind, DiscoveredInstance, EmailSettings, EmailTemplate, EmailTemplateId,
-    EmailTemplateKind, EmailTemplateRepository, HighAvailability, HighAvailabilityRepository,
-    HookPoint, HookRegistration, HookRepository, ImportPlatform, ImportSource, ImportSourceId,
-    ImportSourceRepository, LoadBalancer, LoadBalancerAlgorithm, LoadBalancerId,
-    LoadBalancerMember, LoadBalancerMode, LoadBalancerRepository, LoadBalancerStats,
-    ManagementController, NodeGroup, NodeGroupId, NodeGroupRepository, Notice, NoticeAudience,
-    NoticeId, NoticeRepository, PanelOperations, PanelSetting, PanelSettingsRepository,
-    PassthroughDevice, PassthroughDeviceId, PassthroughDeviceRepository, PlanFeatures,
-    PlanResources, Recipe, RecipeId, RecipeRepository, RequestedResources, ServerGroupId, UserPlan,
-    UserPlanCaps, UserPlanId, UserPlanRepository, UserUsage, VpsPlan, VpsPlanId, VpsPlanRepository,
-    WriteRefusal, ordered_hooks,
+    ApiCredential, ApiCredentialId, ApiCredentialRepository, BaremetalId, BaremetalRepository,
+    BaremetalServer, CredentialScope, DeviceKind, DiscoveredInstance, EmailSettings, EmailTemplate,
+    EmailTemplateId, EmailTemplateKind, EmailTemplateRepository, HighAvailability,
+    HighAvailabilityRepository, HookPoint, HookRegistration, HookRepository, ImportPlatform,
+    ImportSource, ImportSourceId, ImportSourceRepository, LoadBalancer, LoadBalancerAlgorithm,
+    LoadBalancerId, LoadBalancerMember, LoadBalancerMode, LoadBalancerRepository,
+    LoadBalancerStats, ManagementController, NodeGroup, NodeGroupId, NodeGroupRepository, Notice,
+    NoticeAudience, NoticeId, NoticeRepository, PanelOperations, PanelSetting,
+    PanelSettingsRepository, PassthroughDevice, PassthroughDeviceId, PassthroughDeviceRepository,
+    PlanFeatures, PlanResources, Recipe, RecipeId, RecipeRepository, RequestedResources,
+    ServerGroupId, UserPlan, UserPlanCaps, UserPlanId, UserPlanRepository, UserUsage, VpsPlan,
+    VpsPlanId, VpsPlanRepository, WriteRefusal, ordered_hooks,
 };
 use domain_servers::ServerRepository;
 use leaf_kernel::error::DomainError;
@@ -51,7 +49,6 @@ pub enum CredentialAuth {
 pub struct PlatformService {
     vps_plans: Arc<dyn VpsPlanRepository>,
     user_plans: Arc<dyn UserPlanRepository>,
-    acls: Arc<dyn AclRepository>,
     credentials: Arc<dyn ApiCredentialRepository>,
     node_groups: Arc<dyn NodeGroupRepository>,
     imports: Arc<dyn ImportSourceRepository>,
@@ -78,7 +75,6 @@ impl PlatformService {
     pub fn new(
         vps_plans: Arc<dyn VpsPlanRepository>,
         user_plans: Arc<dyn UserPlanRepository>,
-        acls: Arc<dyn AclRepository>,
         credentials: Arc<dyn ApiCredentialRepository>,
         node_groups: Arc<dyn NodeGroupRepository>,
         imports: Arc<dyn ImportSourceRepository>,
@@ -97,7 +93,6 @@ impl PlatformService {
         Self {
             vps_plans,
             user_plans,
-            acls,
             credentials,
             node_groups,
             imports,
@@ -232,140 +227,6 @@ impl PlatformService {
             plan.check_new_server(usage, requested)?;
         }
         Ok(())
-    }
-
-    // --- ACLs ----------------------------------------------------------------
-
-    /// Create an administrator ACL.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::Validation`] for a blank name and
-    /// [`DomainError::Conflict`] for a duplicate name.
-    pub async fn create_acl(
-        &self,
-        name: String,
-        resources: impl IntoIterator<Item = AclResource>,
-    ) -> Result<AdminAcl, DomainError> {
-        let acl = AdminAcl::new(AclId::new(), name, resources)?;
-        if self
-            .acls
-            .list()
-            .await?
-            .iter()
-            .any(|existing| existing.name().eq_ignore_ascii_case(acl.name()))
-        {
-            return Err(DomainError::conflict("an acl with this name exists"));
-        }
-        self.acls.create(&acl).await?;
-        Ok(acl)
-    }
-
-    /// Every ACL.
-    ///
-    /// # Errors
-    ///
-    /// Propagates storage failures.
-    pub async fn list_acls(&self) -> Result<Vec<AdminAcl>, DomainError> {
-        self.acls.list().await
-    }
-
-    /// Edit an ACL's name and granted resources.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::NotFound`] for an unknown ACL,
-    /// [`DomainError::Conflict`] for a duplicate name, and
-    /// [`DomainError::Validation`] for a blank name.
-    pub async fn update_acl(
-        &self,
-        id: AclId,
-        name: Option<String>,
-        resources: Option<Vec<AclResource>>,
-    ) -> Result<AdminAcl, DomainError> {
-        let mut acl = self
-            .acls
-            .find_by_id(id)
-            .await?
-            .ok_or_else(|| DomainError::not_found("acl"))?;
-        if let Some(name) = name {
-            if self.acls.list().await?.iter().any(|existing| {
-                existing.id() != acl.id() && existing.name().eq_ignore_ascii_case(&name)
-            }) {
-                return Err(DomainError::conflict("an acl with this name exists"));
-            }
-            acl.rename(name)?;
-        }
-        if let Some(resources) = resources {
-            acl.set_resources(resources);
-        }
-        self.acls.update(&acl).await?;
-        Ok(acl)
-    }
-
-    /// Assign an ACL to an account.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::NotFound`] for an unknown ACL.
-    pub async fn assign_acl(&self, id: AclId, account: UserId) -> Result<AdminAcl, DomainError> {
-        let mut acl = self
-            .acls
-            .find_by_id(id)
-            .await?
-            .ok_or_else(|| DomainError::not_found("acl"))?;
-        acl.assign(account);
-        self.acls.update(&acl).await?;
-        Ok(acl)
-    }
-
-    /// Delete an ACL not assigned to any account.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::NotFound`] for an unknown ACL and
-    /// [`DomainError::Conflict`] when assigned.
-    pub async fn delete_acl(&self, id: AclId) -> Result<(), DomainError> {
-        let acl = self
-            .acls
-            .find_by_id(id)
-            .await?
-            .ok_or_else(|| DomainError::not_found("acl"))?;
-        acl.ensure_deletable()?;
-        self.acls.delete(id).await
-    }
-
-    /// Authorize an administrative operation against the actor's ACLs.
-    ///
-    /// The root administrator bypasses ACLs; any other administrator needs at
-    /// least one assigned ACL granting the resource.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::Forbidden`] when no assigned ACL grants the
-    /// resource.
-    pub async fn authorize(
-        &self,
-        actor: UserId,
-        actor_is_root: bool,
-        resource: AclResource,
-    ) -> Result<(), DomainError> {
-        if actor_is_root {
-            return Ok(());
-        }
-        let assigned: Vec<AdminAcl> = self
-            .acls
-            .list()
-            .await?
-            .into_iter()
-            .filter(|acl| acl.is_assigned_to(actor))
-            .collect();
-        for acl in assigned {
-            if acl.authorize(resource, false).is_ok() {
-                return Ok(());
-            }
-        }
-        Err(DomainError::Forbidden)
     }
 
     // --- API credentials -----------------------------------------------------
@@ -564,7 +425,7 @@ impl PlatformService {
         Self::refuse_write(&operations, actor_is_admin)
     }
 
-    // --- Notices, email, branding -------------------------------------------
+    // --- Notices, email ------------------------------------------------------
 
     /// Create a notice.
     ///
@@ -676,24 +537,6 @@ impl PlatformService {
     /// Propagates storage failures.
     pub async fn email_settings(&self) -> Result<Option<EmailSettings>, DomainError> {
         self.settings.load_email_settings().await
-    }
-
-    /// The branding document.
-    ///
-    /// # Errors
-    ///
-    /// Propagates storage failures.
-    pub async fn branding(&self) -> Result<Branding, DomainError> {
-        self.settings.load_branding().await
-    }
-
-    /// Replace the branding document.
-    ///
-    /// # Errors
-    ///
-    /// Propagates storage failures.
-    pub async fn save_branding(&self, branding: &Branding) -> Result<(), DomainError> {
-        self.settings.save_branding(branding).await
     }
 
     // --- Recipes and hooks ---------------------------------------------------
@@ -1100,32 +943,6 @@ impl PlatformService {
     /// Propagates storage failures.
     pub async fn ha_for(&self, server: ServerId) -> Result<Option<HighAvailability>, DomainError> {
         self.availability.find_by_server(server).await
-    }
-
-    /// Set of resource names granted to an account.
-    ///
-    /// Mirrors [`Self::authorize`]: an account is granted only what its
-    /// assigned ACLs allow, so an account with no ACLs is granted nothing.
-    ///
-    /// # Errors
-    ///
-    /// Propagates storage failures.
-    pub async fn granted_resources(
-        &self,
-        account: UserId,
-    ) -> Result<BTreeSet<AclResource>, DomainError> {
-        let assigned: Vec<AdminAcl> = self
-            .acls
-            .list()
-            .await?
-            .into_iter()
-            .filter(|acl| acl.is_assigned_to(account))
-            .collect();
-        let mut granted = BTreeSet::new();
-        for acl in assigned {
-            granted.extend(acl.resources().iter().copied());
-        }
-        Ok(granted)
     }
 }
 

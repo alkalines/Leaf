@@ -1,203 +1,107 @@
-//! `Pg` adapters for the panel security and tools tables: login codes, user
-//! sessions, `VirtAI` settings, containers, files, SFTP credentials, and
-//! installed applications.
+//! `Pg` adapters for auth settings and the tools tables: LDAP and login
+//! throttling keys in `settings`, `VirtAI` settings, containers, files, SFTP
+//! credentials, and installed applications.
 
 use async_trait::async_trait;
 use db_entities::parity::{
-    installed_application, login_code, panel_setting, server_container, server_file,
-    sftp_credential, user_session, virtai_override, virtai_setting,
+    installed_application, server_container, server_file, sftp_credential, virtai_override,
+    virtai_setting,
 };
+use db_entities::settings;
 use domain_platform::{
     ApplicationStore, Container, ContainerStore, FileEntry, FileStore, InstalledApplication,
     SftpCredential, SftpCredentialStore, VirtAiOverride, VirtAiSettings, VirtAiStore,
 };
-use domain_users::{
-    CodeKind, LoginCode, LoginCodeRepository, SecuritySettings, SecuritySettingsRepository,
-    SessionKind, UserSession, UserSessionRepository,
-};
+use domain_users::{AuthSettingsRepository, LdapSettings, LoginThrottle};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{ServerId, UserId};
 use sea_orm::{ActiveModelTrait, DatabaseConnection, EntityTrait, Set};
 
 use crate::aggregate::{decode, encode};
 
-/// `login_codes` behind `LoginCodeRepository`.
+/// The settings row key the LDAP configuration lives under.
+const LDAP_KEY: &str = "ldap";
+/// The settings row key the login throttling policy lives under.
+const LOGIN_THROTTLE_KEY: &str = "login_throttle";
+
+/// `settings` keys behind `AuthSettingsRepository`: LDAP and login throttling.
 #[derive(Debug, Clone)]
-pub struct PgLoginCodeRepository {
+pub struct PgAuthSettingsRepository {
     connection: DatabaseConnection,
 }
 
-impl PgLoginCodeRepository {
+impl PgAuthSettingsRepository {
     /// Wrap an open connection.
     #[must_use]
     pub fn new(connection: DatabaseConnection) -> Self {
         Self { connection }
     }
-}
 
-#[async_trait]
-impl LoginCodeRepository for PgLoginCodeRepository {
-    async fn create(&self, code: &LoginCode) -> Result<(), DomainError> {
-        login_code::ActiveModel {
-            id: Set(code.id()),
-            payload: Set(encode(code)?),
-        }
-        .insert(&self.connection)
-        .await
-        .map_err(crate::error::from_db_err)?;
-        Ok(())
-    }
-
-    async fn update(&self, code: &LoginCode) -> Result<(), DomainError> {
-        let existing = login_code::Entity::find_by_id(code.id())
+    async fn load_json(&self, key: &str) -> Result<Option<serde_json::Value>, DomainError> {
+        let row = settings::Entity::find_by_id(key.to_owned())
             .one(&self.connection)
             .await
-            .map_err(crate::error::from_db_err)?
-            .ok_or_else(|| DomainError::not_found("login code"))?;
-        let mut active: login_code::ActiveModel = existing.into();
-        active.payload = Set(encode(code)?);
-        active
-            .update(&self.connection)
-            .await
             .map_err(crate::error::from_db_err)?;
-        Ok(())
+        Ok(row.map(|row| row.value))
     }
 
-    async fn find_by_code(
-        &self,
-        kind: CodeKind,
-        code: &str,
-    ) -> Result<Option<LoginCode>, DomainError> {
-        let rows = login_code::Entity::find()
-            .all(&self.connection)
+    async fn save_json(&self, key: &str, value: serde_json::Value) -> Result<(), DomainError> {
+        let existing = settings::Entity::find_by_id(key.to_owned())
+            .one(&self.connection)
             .await
             .map_err(crate::error::from_db_err)?;
-        let mut found: Option<LoginCode> = None;
-        for row in rows {
-            let stored: LoginCode = decode(&row.payload)?;
-            if stored.kind() == kind && stored.code() == code {
-                found = Some(stored);
+        if existing.is_some() {
+            let mut active = settings::ActiveModel {
+                key: Set(key.to_owned()),
+                value: Set(value),
+            };
+            active.key = sea_orm::Unchanged(key.to_owned());
+            active
+                .update(&self.connection)
+                .await
+                .map_err(crate::error::from_db_err)?;
+        } else {
+            settings::ActiveModel {
+                key: Set(key.to_owned()),
+                value: Set(value),
             }
-        }
-        Ok(found)
-    }
-
-    async fn list_for(
-        &self,
-        user_id: UserId,
-        kind: CodeKind,
-    ) -> Result<Vec<LoginCode>, DomainError> {
-        let rows = login_code::Entity::find()
-            .all(&self.connection)
+            .insert(&self.connection)
             .await
             .map_err(crate::error::from_db_err)?;
-        let mut codes = Vec::new();
-        for row in rows {
-            let stored: LoginCode = decode(&row.payload)?;
-            if stored.user_id() == user_id && stored.kind() == kind {
-                codes.push(stored);
-            }
-        }
-        Ok(codes)
-    }
-
-    async fn delete_for(&self, user_id: UserId, kind: CodeKind) -> Result<(), DomainError> {
-        let rows = login_code::Entity::find()
-            .all(&self.connection)
-            .await
-            .map_err(crate::error::from_db_err)?;
-        for row in rows {
-            let stored: LoginCode = decode(&row.payload)?;
-            if stored.user_id() == user_id && stored.kind() == kind {
-                login_code::Entity::delete_by_id(row.id)
-                    .exec(&self.connection)
-                    .await
-                    .map_err(crate::error::from_db_err)?;
-            }
         }
         Ok(())
-    }
-}
-
-/// `user_sessions` behind `UserSessionRepository`.
-#[derive(Debug, Clone)]
-pub struct PgUserSessionRepository {
-    connection: DatabaseConnection,
-}
-
-impl PgUserSessionRepository {
-    /// Wrap an open connection.
-    #[must_use]
-    pub fn new(connection: DatabaseConnection) -> Self {
-        Self { connection }
     }
 }
 
 #[async_trait]
-impl UserSessionRepository for PgUserSessionRepository {
-    async fn create(&self, session: &UserSession) -> Result<(), DomainError> {
-        user_session::ActiveModel {
-            id: Set(session.id()),
-            payload: Set(encode(session)?),
+impl AuthSettingsRepository for PgAuthSettingsRepository {
+    async fn load_ldap(&self) -> Result<Option<LdapSettings>, DomainError> {
+        match self.load_json(LDAP_KEY).await? {
+            Some(value) => serde_json::from_value(value)
+                .map(Some)
+                .map_err(|error| DomainError::validation("ldap", error.to_string())),
+            None => Ok(None),
         }
-        .insert(&self.connection)
-        .await
-        .map_err(crate::error::from_db_err)?;
-        Ok(())
     }
 
-    async fn find_by_id(&self, id: uuid::Uuid) -> Result<Option<UserSession>, DomainError> {
-        let row = user_session::Entity::find_by_id(id)
-            .one(&self.connection)
-            .await
-            .map_err(crate::error::from_db_err)?;
-        row.map(|row| decode(&row.payload)).transpose()
+    async fn save_ldap(&self, settings: &LdapSettings) -> Result<(), DomainError> {
+        let value = serde_json::to_value(settings)
+            .map_err(|error| DomainError::validation("ldap", error.to_string()))?;
+        self.save_json(LDAP_KEY, value).await
     }
 
-    async fn update(&self, session: &UserSession) -> Result<(), DomainError> {
-        let existing = user_session::Entity::find_by_id(session.id())
-            .one(&self.connection)
-            .await
-            .map_err(crate::error::from_db_err)?
-            .ok_or_else(|| DomainError::not_found("session"))?;
-        let mut active: user_session::ActiveModel = existing.into();
-        active.payload = Set(encode(session)?);
-        active
-            .update(&self.connection)
-            .await
-            .map_err(crate::error::from_db_err)?;
-        Ok(())
-    }
-
-    async fn list_by_user(&self, user_id: UserId) -> Result<Vec<UserSession>, DomainError> {
-        let rows = user_session::Entity::find()
-            .all(&self.connection)
-            .await
-            .map_err(crate::error::from_db_err)?;
-        let mut sessions = Vec::new();
-        for row in rows {
-            let stored: UserSession = decode(&row.payload)?;
-            if stored.user_id() == user_id {
-                sessions.push(stored);
-            }
+    async fn load_login_throttle(&self) -> Result<LoginThrottle, DomainError> {
+        match self.load_json(LOGIN_THROTTLE_KEY).await? {
+            Some(value) => serde_json::from_value(value)
+                .map_err(|error| DomainError::validation("login_throttle", error.to_string())),
+            None => Ok(LoginThrottle::default()),
         }
-        sessions.sort_by_key(domain_users::UserSession::created_at);
-        Ok(sessions)
     }
 
-    async fn list_support(&self) -> Result<Vec<UserSession>, DomainError> {
-        let rows = user_session::Entity::find()
-            .all(&self.connection)
-            .await
-            .map_err(crate::error::from_db_err)?;
-        let mut sessions = Vec::new();
-        for row in rows {
-            let stored: UserSession = decode(&row.payload)?;
-            if stored.kind() == SessionKind::Support {
-                sessions.push(stored);
-            }
-        }
-        Ok(sessions)
+    async fn save_login_throttle(&self, throttle: &LoginThrottle) -> Result<(), DomainError> {
+        let value = serde_json::to_value(throttle)
+            .map_err(|error| DomainError::validation("login_throttle", error.to_string()))?;
+        self.save_json(LOGIN_THROTTLE_KEY, value).await
     }
 }
 
@@ -790,71 +694,5 @@ impl VirtAiStore for PgVirtAiStore {
 
     async fn save_override(&self, settings: &VirtAiOverride) -> Result<(), DomainError> {
         self.overrides.save(settings).await
-    }
-}
-
-/// `panel_settings` behind `SecuritySettingsRepository`.
-#[derive(Debug, Clone)]
-pub struct PgSecuritySettingsRepository {
-    connection: DatabaseConnection,
-}
-
-impl PgSecuritySettingsRepository {
-    /// Wrap an open connection.
-    #[must_use]
-    pub fn new(connection: DatabaseConnection) -> Self {
-        Self { connection }
-    }
-
-    async fn find_row(&self) -> Result<Option<panel_setting::Model>, DomainError> {
-        let rows = panel_setting::Entity::find()
-            .all(&self.connection)
-            .await
-            .map_err(crate::error::from_db_err)?;
-        Ok(rows.into_iter().find(|row| {
-            row.payload.get("key").and_then(serde_json::Value::as_str) == Some("security")
-        }))
-    }
-}
-
-#[async_trait]
-impl SecuritySettingsRepository for PgSecuritySettingsRepository {
-    async fn load(&self) -> Result<SecuritySettings, DomainError> {
-        match self.find_row().await? {
-            Some(row) => {
-                let value = row
-                    .payload
-                    .get("security")
-                    .cloned()
-                    .ok_or_else(|| DomainError::validation("security", "missing settings"))?;
-                serde_json::from_value(value)
-                    .map_err(|error| DomainError::validation("security", error.to_string()))
-            }
-            None => Ok(SecuritySettings::default()),
-        }
-    }
-
-    async fn save(&self, settings: &SecuritySettings) -> Result<(), DomainError> {
-        let payload = serde_json::json!({ "key": "security", "security": settings });
-        match self.find_row().await? {
-            Some(row) => {
-                let mut active: panel_setting::ActiveModel = row.into();
-                active.payload = Set(payload);
-                active
-                    .update(&self.connection)
-                    .await
-                    .map_err(crate::error::from_db_err)?;
-            }
-            None => {
-                panel_setting::ActiveModel {
-                    id: Set(uuid::Uuid::now_v7()),
-                    payload: Set(payload),
-                }
-                .insert(&self.connection)
-                .await
-                .map_err(crate::error::from_db_err)?;
-            }
-        }
-        Ok(())
     }
 }

@@ -1,0 +1,85 @@
+import { cn } from "cn"
+import { Monitor, Moon, Sun } from "lucide-react"
+import { useTheme } from "next-themes"
+import { useEffect, useState } from "react"
+import { Card, CardContent } from "@/components/ui/card"
+import {
+  Field,
+  FieldContent,
+  FieldLabel,
+  FieldTitle,
+} from "@/components/ui/field"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+
+export type AppearanceProps = {
+  className?: string
+}
+
+const OPTIONS = [
+  { value: "system", label: "System", icon: Monitor },
+  { value: "light", label: "Light", icon: Sun },
+  { value: "dark", label: "Dark", icon: Moon },
+] as const
+
+/// Appearance selector backed by `next-themes` and the account preference.
+export function Appearance({ className }: AppearanceProps) {
+  const { theme, setTheme, themes = [], forcedTheme } = useTheme()
+  const [mounted, setMounted] = useState(false)
+
+  useEffect(() => setMounted(true), [])
+
+  const available =
+    themes.length > 0
+      ? OPTIONS.filter((option) => themes.includes(option.value))
+      : [...OPTIONS]
+  const current = forcedTheme ?? (mounted ? (theme ?? "system") : "")
+
+  function choose(value: string) {
+    if (forcedTheme) return
+    setTheme(value)
+  }
+
+  return (
+    <div>
+      <h2 className="mb-3 text-sm font-semibold">Appearance</h2>
+      <Card className={cn(className)}>
+        <CardContent>
+          <Field>
+            <FieldLabel>Theme</FieldLabel>
+            <RadioGroup
+              value={current}
+              onValueChange={choose}
+              className="grid grid-cols-2 gap-3 sm:grid-cols-3"
+              disabled={!mounted || Boolean(forcedTheme)}
+            >
+              {available.map((option) => {
+                const Icon = option.icon
+                return (
+                  <FieldLabel
+                    key={option.value}
+                    htmlFor={`theme-${option.value}`}
+                  >
+                    <Field orientation="horizontal">
+                      <FieldContent>
+                        <div className="flex items-center justify-between gap-2">
+                          <FieldTitle>
+                            <Icon className="size-4 text-muted-foreground" />
+                            {option.label}
+                          </FieldTitle>
+                          <RadioGroupItem
+                            value={option.value}
+                            id={`theme-${option.value}`}
+                          />
+                        </div>
+                      </FieldContent>
+                    </Field>
+                  </FieldLabel>
+                )
+              })}
+            </RadioGroup>
+          </Field>
+        </CardContent>
+      </Card>
+    </div>
+  )
+}

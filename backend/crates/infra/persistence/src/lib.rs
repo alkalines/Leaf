@@ -5,21 +5,47 @@
 //! `SeaORM` type.
 
 pub mod access;
+pub mod active_organization;
 mod aggregate;
+pub mod api_key;
+pub mod auth;
+pub mod challenge;
+pub mod email_log;
 pub mod error;
+pub mod identity;
 pub mod node;
+pub mod organization;
 pub mod parity;
+pub mod role;
 pub mod security;
 pub mod server;
+pub mod session;
+pub mod session_issuer;
+pub mod settings;
+pub mod timestamp;
 pub mod user;
 
-pub use access::{PgRoleRepository, PgSubuserRepository};
+pub use access::PgSubuserRepository;
+pub use active_organization::PgActiveOrganizationStore;
+pub use api_key::PgApiKeyRepository;
+pub use auth::PgTokenRepository;
+pub use challenge::PgChallengeStore;
+pub use email_log::PgEmailChangeLog;
+pub use identity::{
+    PgEmailChangeRepository, PgIdentityProviderRepository, PgLinkedIdentityRepository,
+    PgPasskeyRepository,
+};
 pub use node::PgNodeRepository;
+pub use organization::PgOrganizationRepository;
 pub use parity::*;
+pub use role::PgRoleRepository;
 pub use security::{
-    PgContainerRepository, PgFileRepository, PgInstalledApplicationRepository,
-    PgLoginCodeRepository, PgSecuritySettingsRepository, PgSftpCredentialRepository,
-    PgUserSessionRepository, PgVirtAiOverrideRepository, PgVirtAiSettingsRepository, PgVirtAiStore,
+    PgAuthSettingsRepository, PgContainerRepository, PgFileRepository,
+    PgInstalledApplicationRepository, PgSftpCredentialRepository, PgVirtAiOverrideRepository,
+    PgVirtAiSettingsRepository, PgVirtAiStore,
 };
 pub use server::PgServerRepository;
+pub use session::PgSessionRepository;
+pub use session_issuer::DeviceSessionIssuer;
+pub use settings::PgSettingsRepository;
 pub use user::PgUserRepository;

@@ -4,7 +4,7 @@ use app_access::SubuserEntry;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::{Json, Router};
-use http_core::{ApiError, AppState, AuthenticatedActor, Page, PageQuery};
+use http_core::{Actor, ApiError, AppState, Page, PageQuery};
 use leaf_kernel::id::{ServerId, UserId};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -42,7 +42,7 @@ pub struct UpdateSubuser {
 /// # Errors
 ///
 /// Returns `404` for an unknown or invisible server and `403` without the
-/// `user.read` server permission.
+/// required permission.
 #[utoipa::path(
     get,
     path = "/api/v1/servers/{id}/subusers",
@@ -51,11 +51,12 @@ pub struct UpdateSubuser {
     responses((status = 200, body = http_core::PageOf<SubuserView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn list(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     query: Query<PageQuery>,
 ) -> Result<Json<Page<SubuserView>>, ApiError> {
+    let actor = access_actor(&state, actor).await?;
     let entries = state
         .subusers
         .list(&actor, parse_server(&id)?)
@@ -70,9 +71,9 @@ pub async fn list(
 ///
 /// # Errors
 ///
-/// Returns `403` without the `user.create` server permission, `404` for an
-/// unknown or invisible server, `409` for an existing subuser, and `422` for
-/// the owner's email or a malformed address.
+/// Returns `403` without the required permission, `404` for an unknown or
+/// invisible server, `409` for an existing subuser, and `422` for the owner's
+/// email or a malformed address.
 #[utoipa::path(
     post,
     path = "/api/v1/servers/{id}/subusers",
@@ -82,11 +83,12 @@ pub async fn list(
     responses((status = 201, body = SubuserView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 409, description = "conflict"), (status = 422, description = "validation"))
 )]
 pub async fn add(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<AddSubuser>,
 ) -> Result<(StatusCode, Json<SubuserView>), ApiError> {
+    let actor = access_actor(&state, actor).await?;
     let entry = state
         .subusers
         .add(
@@ -106,7 +108,7 @@ pub async fn add(
 /// # Errors
 ///
 /// Returns `404` for an unknown or invisible server or subuser and `403`
-/// without the `user.read` server permission.
+/// without the required permission.
 #[utoipa::path(
     get,
     path = "/api/v1/servers/{id}/subusers/{user_id}",
@@ -118,10 +120,11 @@ pub async fn add(
     responses((status = 200, body = SubuserView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn get(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path((id, user_id)): Path<(String, String)>,
 ) -> Result<Json<SubuserView>, ApiError> {
+    let actor = access_actor(&state, actor).await?;
     let entry = state
         .subusers
         .get(&actor, parse_server(&id)?, parse_user(&user_id)?)
@@ -135,8 +138,8 @@ pub async fn get(
 ///
 /// # Errors
 ///
-/// Returns `403` without the `user.update` server permission or when a subuser
-/// targets themselves, `404` for an unknown or invisible server or subuser.
+/// Returns `403` without the required permission or when a subuser targets
+/// themselves, `404` for an unknown or invisible server or subuser.
 #[utoipa::path(
     patch,
     path = "/api/v1/servers/{id}/subusers/{user_id}",
@@ -149,11 +152,12 @@ pub async fn get(
     responses((status = 200, body = SubuserView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn update(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path((id, user_id)): Path<(String, String)>,
     Json(request): Json<UpdateSubuser>,
 ) -> Result<Json<SubuserView>, ApiError> {
+    let actor = access_actor(&state, actor).await?;
     let entry = state
         .subusers
         .update(
@@ -172,8 +176,8 @@ pub async fn update(
 ///
 /// # Errors
 ///
-/// Returns `403` without the `user.delete` server permission or when a subuser
-/// targets themselves, `404` for an unknown or invisible server or subuser.
+/// Returns `403` without the required permission or when a subuser targets
+/// themselves, `404` for an unknown or invisible server or subuser.
 #[utoipa::path(
     delete,
     path = "/api/v1/servers/{id}/subusers/{user_id}",
@@ -185,10 +189,11 @@ pub async fn update(
     responses((status = 204, description = "removed"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn remove(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path((id, user_id)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
+    let actor = access_actor(&state, actor).await?;
     state
         .subusers
         .remove(&actor, parse_server(&id)?, parse_user(&user_id)?)
@@ -209,6 +214,20 @@ pub fn router() -> Router<AppState> {
             "/api/v1/servers/{id}/subusers/{user_id}",
             axum::routing::get(get).patch(update).delete(remove),
         )
+}
+
+async fn access_actor(state: &AppState, actor: Actor) -> Result<app_access::Actor, ApiError> {
+    let allowed_nodes = state
+        .access
+        .allowed_node_ids(actor.user_id)
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(app_access::Actor::new(
+        actor.user_id,
+        actor.permissions,
+        allowed_nodes,
+    ))
 }
 
 fn view(entry: &SubuserEntry) -> SubuserView {

@@ -1,24 +1,29 @@
 //! The single helper every server-scoped handler and WebSocket upgrade uses to
 //! decide whether an actor may act on a server.
 
+use std::collections::BTreeSet;
+
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, UserId};
 
-use crate::actor::Actor;
-use crate::permission::{AdminPermission, ServerPermission, ServerPermissionSet};
+use crate::permission::Permission;
+use crate::server_permission::{ServerPermission, ServerPermissionSet};
+use crate::set::PermissionSet;
 
 /// The resolved answer to "may this actor act on this server?".
 ///
 /// The caller loads the server and, when the actor is a subuser of it, the
 /// subuser's permission set. Every check below then follows the same rules:
 /// Root Admin passes everything, the owner and an administrator holding
-/// `update server` hold every server permission, and a subuser holds only
+/// `server update` hold every server permission, and a subuser holds only
 /// their explicit set. A stranger, or a node-restricted actor outside their
 /// node scope, sees the server as absent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerAccess {
-    actor: Actor,
-    owner_id: UserId,
+    actor_id: UserId,
+    permissions: PermissionSet,
+    allowed_nodes: Option<BTreeSet<NodeId>>,
+    owner_id: Option<UserId>,
     node_id: NodeId,
     subuser_permissions: Option<ServerPermissionSet>,
 }
@@ -26,41 +31,82 @@ pub struct ServerAccess {
 impl ServerAccess {
     /// Assemble the helper from the actor, the server's ownership and node, and
     /// the actor's subuser grant when one exists.
+    ///
+    /// `allowed_nodes` is the node restriction of the actor's roles, or `None`
+    /// when the actor is unrestricted.
     #[must_use]
     pub fn new(
-        actor: Actor,
-        owner_id: UserId,
+        actor_id: UserId,
+        permissions: PermissionSet,
+        allowed_nodes: Option<BTreeSet<NodeId>>,
+        owner_id: Option<UserId>,
         node_id: NodeId,
         subuser_permissions: Option<ServerPermissionSet>,
     ) -> Self {
         Self {
-            actor,
+            actor_id,
+            permissions,
+            allowed_nodes,
             owner_id,
             node_id,
             subuser_permissions,
         }
     }
 
+    /// Whether the actor is a Root Admin.
+    #[must_use]
+    pub fn is_root_admin(&self) -> bool {
+        self.permissions.is_root_admin()
+    }
+
+    /// Whether the actor holds an administrative permission.
+    #[must_use]
+    pub fn admin_allows(&self, permission: Permission) -> bool {
+        self.permissions.allows(permission)
+    }
+
+    fn node_allowed(&self) -> bool {
+        if self.is_root_admin() {
+            return true;
+        }
+
+        self.allowed_nodes
+            .as_ref()
+            .is_none_or(|allowed| allowed.contains(&self.node_id))
+    }
+
+    fn has_subuser_admin_permission(&self) -> bool {
+        [
+            Permission::SubuserList,
+            Permission::SubuserView,
+            Permission::SubuserCreate,
+            Permission::SubuserUpdate,
+            Permission::SubuserDelete,
+        ]
+        .iter()
+        .any(|permission| self.permissions.allows(*permission))
+    }
+
     /// Whether the actor may see the server at all.
     #[must_use]
     pub fn is_visible(&self) -> bool {
-        if self.actor.is_node_restricted() && !self.actor.may_access_node(self.node_id) {
+        if !self.node_allowed() {
             return false;
         }
 
-        self.actor.is_root_admin()
-            || self.actor.user_id() == self.owner_id
-            || self.actor.can(AdminPermission::ViewServer)
-            || self.actor.can(AdminPermission::UpdateServer)
+        self.is_root_admin()
+            || self.owner_id == Some(self.actor_id)
+            || self.permissions.allows(Permission::ServerView)
+            || self.permissions.allows(Permission::ServerUpdate)
             || self.subuser_permissions.is_some()
     }
 
     /// Whether the actor holds every server permission unconditionally.
     #[must_use]
     pub fn holds_all_permissions(&self) -> bool {
-        self.actor.is_root_admin()
-            || self.actor.user_id() == self.owner_id
-            || self.actor.can(AdminPermission::UpdateServer)
+        self.is_root_admin()
+            || self.owner_id == Some(self.actor_id)
+            || self.permissions.allows(Permission::ServerUpdate)
     }
 
     /// Whether the actor may perform `permission` on the server.
@@ -77,7 +123,7 @@ impl ServerAccess {
         // An administrator with only "view server" may connect to the websocket,
         // because viewing the console is part of viewing the server.
         if permission == ServerPermission::WebsocketConnect
-            && self.actor.can(AdminPermission::ViewServer)
+            && self.permissions.allows(Permission::ServerView)
         {
             return true;
         }
@@ -127,6 +173,42 @@ impl ServerAccess {
         }
     }
 
+    /// Require the right to manage a server's subusers.
+    ///
+    /// An actor holding the administrative `admin_permission` may manage
+    /// subusers on any server within their node scope. Otherwise the actor must
+    /// be able to see the server and hold the matching server permission as
+    /// owner, administrator, or subuser.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] when the server is outside the actor's
+    /// node scope or invisible, and [`DomainError::Forbidden`] when the actor
+    /// sees the server but lacks both permissions.
+    pub fn require_subuser_management(
+        &self,
+        admin_permission: Permission,
+        server_permission: ServerPermission,
+    ) -> Result<(), DomainError> {
+        if !self.node_allowed() {
+            return Err(DomainError::not_found("server"));
+        }
+
+        if self.is_root_admin() || self.permissions.allows(admin_permission) {
+            return Ok(());
+        }
+
+        if self.is_visible() && self.allows(server_permission) {
+            return Ok(());
+        }
+
+        if self.is_visible() || self.has_subuser_admin_permission() {
+            Err(DomainError::Forbidden)
+        } else {
+            Err(DomainError::not_found("server"))
+        }
+    }
+
     /// The permissions the actor effectively holds on this server, which is what
     /// subuser management clamps a new grant to.
     #[must_use]
@@ -144,7 +226,7 @@ impl ServerAccess {
             .clone()
             .unwrap_or_else(ServerPermissionSet::websocket_only);
 
-        if self.actor.can(AdminPermission::ViewServer) {
+        if self.permissions.allows(Permission::ServerView) {
             let mut permissions = set.iter().collect::<Vec<_>>();
             permissions.push(ServerPermission::WebsocketConnect);
             set = ServerPermissionSet::new(permissions);
@@ -159,28 +241,49 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
-    use crate::role::{Role, RoleId};
+    use crate::role::Role;
+    use leaf_kernel::id::RoleId;
 
-    fn actor_with(permissions: &[AdminPermission], nodes: &[NodeId]) -> Actor {
+    fn permissions(grants: &[Permission]) -> PermissionSet {
         let role = Role::new(
             RoleId::new(),
             "operator",
-            permissions.iter().copied().collect::<BTreeSet<_>>(),
-            nodes.iter().copied().collect::<BTreeSet<_>>(),
+            grants.iter().copied().collect(),
+            None,
         )
         .expect("valid role");
 
-        Actor::from_roles(UserId::new(), &[role], false)
+        PermissionSet::from_roles(&[role])
     }
 
-    fn subuser(permissions: &[ServerPermission]) -> ServerPermissionSet {
-        ServerPermissionSet::new(permissions.iter().copied())
+    fn actor_with(
+        grants: &[Permission],
+        nodes: &[NodeId],
+    ) -> (PermissionSet, Option<BTreeSet<NodeId>>) {
+        let node_scope = if nodes.is_empty() {
+            None
+        } else {
+            Some(nodes.iter().copied().collect())
+        };
+
+        (permissions(grants), node_scope)
+    }
+
+    fn subuser(grants: &[ServerPermission]) -> ServerPermissionSet {
+        ServerPermissionSet::new(grants.iter().copied())
     }
 
     #[test]
     fn owner_holds_every_server_permission() {
         let owner = UserId::new();
-        let access = ServerAccess::new(Actor::regular(owner), owner, NodeId::new(), None);
+        let access = ServerAccess::new(
+            owner,
+            PermissionSet::empty(),
+            None,
+            Some(owner),
+            NodeId::new(),
+            None,
+        );
 
         for permission in ServerPermission::ALL {
             assert!(access.allows(*permission), "owner must hold {permission}");
@@ -191,8 +294,10 @@ mod tests {
     #[test]
     fn root_admin_holds_every_server_permission() {
         let access = ServerAccess::new(
-            Actor::root_admin(UserId::new()),
             UserId::new(),
+            PermissionSet::from_roles(&[Role::root_admin(RoleId::new())]),
+            None,
+            Some(UserId::new()),
             NodeId::new(),
             None,
         );
@@ -204,9 +309,12 @@ mod tests {
 
     #[test]
     fn administrator_with_server_update_holds_every_permission() {
+        let (permissions, scope) = actor_with(&[Permission::ServerUpdate], &[]);
         let access = ServerAccess::new(
-            actor_with(&[AdminPermission::UpdateServer], &[]),
             UserId::new(),
+            permissions,
+            scope,
+            Some(UserId::new()),
             NodeId::new(),
             None,
         );
@@ -217,10 +325,12 @@ mod tests {
 
     #[test]
     fn subuser_without_control_start_is_refused() {
-        let actor = Actor::regular(UserId::new());
+        let actor = UserId::new();
         let access = ServerAccess::new(
             actor,
-            UserId::new(),
+            PermissionSet::empty(),
+            None,
+            Some(UserId::new()),
             NodeId::new(),
             Some(subuser(&[ServerPermission::ControlStop])),
         );
@@ -235,8 +345,10 @@ mod tests {
     #[test]
     fn subuser_with_control_restart_is_allowed() {
         let access = ServerAccess::new(
-            Actor::regular(UserId::new()),
             UserId::new(),
+            PermissionSet::empty(),
+            None,
+            Some(UserId::new()),
             NodeId::new(),
             Some(subuser(&[ServerPermission::ControlRestart])),
         );
@@ -247,8 +359,10 @@ mod tests {
     #[test]
     fn stranger_sees_the_server_as_absent() {
         let access = ServerAccess::new(
-            Actor::regular(UserId::new()),
             UserId::new(),
+            PermissionSet::empty(),
+            None,
+            Some(UserId::new()),
             NodeId::new(),
             None,
         );
@@ -263,8 +377,10 @@ mod tests {
     #[test]
     fn subuser_requires_both_websocket_connect_and_console_control() {
         let access = ServerAccess::new(
-            Actor::regular(UserId::new()),
             UserId::new(),
+            PermissionSet::empty(),
+            None,
+            Some(UserId::new()),
             NodeId::new(),
             Some(subuser(&[ServerPermission::WebsocketConnect])),
         );
@@ -280,9 +396,12 @@ mod tests {
 
     #[test]
     fn administrator_with_only_view_server_connects_to_the_websocket() {
+        let (permissions, scope) = actor_with(&[Permission::ServerView], &[]);
         let access = ServerAccess::new(
-            actor_with(&[AdminPermission::ViewServer], &[]),
             UserId::new(),
+            permissions,
+            scope,
+            Some(UserId::new()),
             NodeId::new(),
             None,
         );
@@ -298,11 +417,18 @@ mod tests {
     fn node_restricted_actor_cannot_target_a_server_outside_their_nodes() {
         let allowed = NodeId::new();
         let other = NodeId::new();
-        let actor = actor_with(
-            &[AdminPermission::UpdateServer, AdminPermission::UpdateNode],
+        let (permissions, scope) = actor_with(
+            &[Permission::ServerUpdate, Permission::NodeUpdate],
             &[allowed],
         );
-        let access = ServerAccess::new(actor, UserId::new(), other, None);
+        let access = ServerAccess::new(
+            UserId::new(),
+            permissions,
+            scope,
+            Some(UserId::new()),
+            other,
+            None,
+        );
 
         assert!(!access.is_visible());
         assert_eq!(
@@ -314,8 +440,10 @@ mod tests {
     #[test]
     fn effective_permissions_clamp_to_what_the_actor_holds() {
         let manager = ServerAccess::new(
-            Actor::regular(UserId::new()),
             UserId::new(),
+            PermissionSet::empty(),
+            None,
+            Some(UserId::new()),
             NodeId::new(),
             Some(subuser(&[
                 ServerPermission::UserCreate,
@@ -329,7 +457,14 @@ mod tests {
         assert!(!held.contains(ServerPermission::BackupCreate));
 
         let owner_id = UserId::new();
-        let owner = ServerAccess::new(Actor::regular(owner_id), owner_id, NodeId::new(), None);
+        let owner = ServerAccess::new(
+            owner_id,
+            PermissionSet::empty(),
+            None,
+            Some(owner_id),
+            NodeId::new(),
+            None,
+        );
         assert_eq!(owner.effective_permissions(), ServerPermissionSet::all());
     }
 }

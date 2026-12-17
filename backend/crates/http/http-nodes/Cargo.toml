@@ -10,6 +10,7 @@ http-core.workspace = true
 domain-platform.workspace = true
 app-nodes.workspace = true
 app-servers.workspace = true
+domain-access.workspace = true
 domain-nodes.workspace = true
 domain-servers.workspace = true
 leaf-kernel.workspace = true

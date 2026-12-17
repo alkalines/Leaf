@@ -6,8 +6,8 @@
 
 use std::sync::Arc;
 
-use app_access::{ClientFeatures, RoleService, SubuserService};
-use app_auth::{AuthService, SecurityService};
+use app_access::{ClientFeatures, SubuserService};
+use app_auth::AuthService;
 use app_backups::BackupService;
 use app_clustering::ClusteringService;
 use app_firewall::FirewallService;
@@ -23,7 +23,7 @@ use axum::extract::{FromRequestParts, Query, State};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
-use domain_access::{Actor, AdminPermission};
+use domain_access::{Permission, PermissionSet};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::UserId;
 use serde::{Deserialize, Serialize};
@@ -37,6 +37,13 @@ use utoipa::{IntoParams, ToSchema};
 #[cfg(feature = "testing")]
 pub mod testing;
 
+/// The session key the logged-in user id is stored under.
+pub const SESSION_USER_KEY: &str = "user_id";
+/// The session key the tracked device-session id is stored under.
+pub const SESSION_DEVICE_KEY: &str = "device_session_id";
+/// The session key the active organization id is stored under.
+pub const SESSION_ACTIVE_ORG_KEY: &str = "active_organization_id";
+
 /// The services every handler may use.
 ///
 /// Concrete services, not ports: the composition root is the only place that
@@ -45,19 +52,16 @@ pub mod testing;
 pub struct AppState {
     /// Registration, login, 2FA and password change.
     pub auth: Arc<AuthService>,
-    /// Panel security: email second factors, LDAP, social login, throttling,
-    /// SSO, sessions, and password reset.
-    pub security: Arc<SecurityService>,
+    /// Device sessions: tracking, expiry, renaming and revocation.
+    pub session_service: Arc<app_auth::SessionService>,
     /// `VirtAI` settings, containers, files, SFTP, and installers.
     pub tools: Arc<ToolsService>,
-    /// Panel operations, notifications, and MCP.
+    /// Panel operations, notifications, and panel security settings.
     pub panel: Arc<PanelService>,
     /// Node administration and liveness.
     pub nodes: Arc<NodeService>,
     /// Server use cases.
     pub servers: Arc<ServerService>,
-    /// Role management, assignment, and actor resolution.
-    pub roles: Arc<RoleService>,
     /// Server subuser management and the server access helper.
     pub subusers: Arc<SubuserService>,
     /// Media: templates, ISOs, groups, and distributions.
@@ -74,7 +78,7 @@ pub struct AppState {
     pub operations: Arc<OperationsService>,
     /// Node groups, server groups, and high availability.
     pub clustering: Arc<ClusteringService>,
-    /// Plans, ACLs, API credentials, notices, branding, recipes, and hooks.
+    /// Plans, notices, email, recipes, hooks, and panel operations.
     pub platform: Arc<PlatformService>,
     /// DNS servers, zones, records, reverse zones, plans, and forwarding.
     pub dns: Arc<app_dns::DnsService>,
@@ -82,15 +86,32 @@ pub struct AppState {
     pub cipher: Arc<dyn leaf_kernel::cipher::SecretCipher>,
     /// Client feature flags.
     pub features: ClientFeatures,
+    /// Role and permission use cases.
+    pub access: Arc<app_access::AccessService>,
+    /// Organization use cases.
+    pub organizations: Arc<app_organizations::OrganizationService>,
+    /// Branding and theme settings.
+    pub settings: Arc<app_settings::SettingsService>,
+    /// External identity providers, linking, handoff and passkeys.
+    pub sso: Arc<app_sso::SsoService>,
     /// How long the stats streams wait between readings.
-    ///
-    /// A field rather than a constant so a test can shrink it and a deployment
-    /// can tune the cadence without a rebuild.
     pub stats_interval: std::time::Duration,
+    /// The installation's two-factor requirement.
+    pub two_factor_requirement: leaf_kernel::policy::TwoFactorRequirement,
+    /// API key management and bearer authentication, when enabled.
+    pub api_keys: Option<Arc<app_api_keys::ApiKeyService>>,
+    /// The clock, for session expiry checks.
+    pub clock: Arc<dyn leaf_kernel::clock::Clock>,
 }
 
-/// The session key the logged-in user id is stored under.
-pub const SESSION_USER_KEY: &str = "user_id";
+/// What a valid API key resolves to.
+#[derive(Debug, Clone)]
+pub struct ApiKeyIdentity {
+    /// The user the request runs as.
+    pub user_id: UserId,
+    /// The effective permission scope of the key.
+    pub permissions: PermissionSet,
+}
 
 /// The session key the recorded device session id is stored under.
 pub const SESSION_ID_KEY: &str = "device_session_id";
@@ -140,6 +161,39 @@ impl ApiError {
             "unauthorized",
             "Not logged in",
             "This endpoint needs a session.",
+        )
+    }
+
+    /// Wrong email, username, or password.
+    #[must_use]
+    pub fn wrong_credentials() -> Self {
+        Self::new(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "Not logged in",
+            "Wrong email or password.",
+        )
+    }
+
+    /// Wrong or expired two-factor code.
+    #[must_use]
+    pub fn invalid_code() -> Self {
+        Self::new(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "Not logged in",
+            "Invalid or expired code.",
+        )
+    }
+
+    /// An external sign-in could not be completed.
+    #[must_use]
+    pub fn sign_in_failed() -> Self {
+        Self::new(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "Not logged in",
+            "Sign-in could not be completed.",
         )
     }
 
@@ -213,7 +267,7 @@ impl From<DomainError> for ApiError {
                 "unsupported",
                 "Unsupported operation",
             ),
-            DomainError::RateLimited { .. } => (
+            DomainError::RateLimited { .. } | DomainError::TooManyRequests(_) => (
                 StatusCode::TOO_MANY_REQUESTS,
                 "rate-limited",
                 "Too many requests",
@@ -315,13 +369,185 @@ pub fn page_query(query: Option<Query<PageQuery>>) -> Result<PageQuery, ApiError
 }
 
 /// The authenticated user behind a request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// Carries the resolved permission set and whether the account administers the
+/// installation, so handlers gate on a permission without a second lookup.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CurrentUser {
     /// The account id.
     pub id: UserId,
     /// Whether the account administers the installation: Root Admin or
     /// holding at least one role permission.
     pub is_admin: bool,
+    /// The account's effective permissions.
+    pub permissions: PermissionSet,
+}
+
+impl CurrentUser {
+    /// Whether the caller holds `permission`.
+    #[must_use]
+    pub fn allows(&self, permission: Permission) -> bool {
+        self.permissions.allows(permission)
+    }
+
+    /// Require `permission`, refusing with `403` when absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns `403` when the caller lacks the permission.
+    pub fn require(&self, permission: Permission) -> Result<(), ApiError> {
+        if self.allows(permission) {
+            Ok(())
+        } else {
+            Err(ApiError::forbidden())
+        }
+    }
+}
+
+/// The identity a handler acts as, resolved from a session cookie or a bearer
+/// API key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Actor {
+    /// The acting user.
+    pub user_id: UserId,
+    /// The acting permissions.
+    pub permissions: PermissionSet,
+    /// Whether the identity came from an API key.
+    pub from_api_key: bool,
+}
+
+impl Actor {
+    /// Whether the actor holds `permission`.
+    #[must_use]
+    pub fn allows(&self, permission: Permission) -> bool {
+        self.permissions.allows(permission)
+    }
+
+    /// Require `permission`, refusing with `403` when absent.
+    ///
+    /// # Errors
+    ///
+    /// Returns `403` when the permission is absent.
+    pub fn require(&self, permission: Permission) -> Result<(), ApiError> {
+        if self.allows(permission) {
+            Ok(())
+        } else {
+            Err(ApiError::forbidden())
+        }
+    }
+
+    /// Whether the actor is a Root Admin.
+    #[must_use]
+    pub fn is_root_admin(&self) -> bool {
+        self.permissions.is_root_admin()
+    }
+
+    /// Whether the actor holds any administrative permission.
+    #[must_use]
+    pub fn is_admin(&self) -> bool {
+        self.permissions.is_admin()
+    }
+}
+
+/// Resolve the caller from a bearer key or a session cookie.
+///
+/// A bearer key and a session cookie are never combined: presenting a bearer
+/// credential selects the API-key path exclusively.
+///
+/// # Errors
+///
+/// Returns `401` without a valid credential, `403` for a covered account that
+/// has not enrolled two-factor, and `403` for a key outside its allowlist.
+pub async fn resolve_actor(parts: &mut Parts, state: &AppState) -> Result<Actor, ApiError> {
+    if let Some(authorization) = parts
+        .headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        && let Some(secret) = authorization.strip_prefix("Bearer ")
+    {
+        let Some(keys) = &state.api_keys else {
+            return Err(ApiError::unauthorized());
+        };
+        // Without a known client address a restricted key cannot match its
+        // allowlist; an unrestricted key ignores the address entirely.
+        let ip = parts
+            .extensions
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .map_or(
+                std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
+                |info| info.0.ip(),
+            );
+        let authenticated = keys
+            .authenticate(secret, ip)
+            .await
+            .map_err(|error| match error {
+                app_api_keys::AuthError::Unauthenticated => ApiError::unauthorized(),
+                app_api_keys::AuthError::Forbidden => ApiError::forbidden(),
+                app_api_keys::AuthError::Store(error) => ApiError::from(error),
+            })?;
+        let user_id = match authenticated.owner {
+            domain_api_keys::KeyOwner::User(id) => id,
+            domain_api_keys::KeyOwner::Organization(_) => authenticated.key.created_by(),
+        };
+        return Ok(Actor {
+            user_id,
+            permissions: authenticated.effective_scope,
+            from_api_key: true,
+        });
+    }
+
+    let session = Session::from_request_parts(parts, state)
+        .await
+        .map_err(|_| ApiError::unauthorized())?;
+
+    let id: UserId = session
+        .get(SESSION_USER_KEY)
+        .await
+        .map_err(|_| ApiError::unauthorized())?
+        .ok_or_else(ApiError::unauthorized)?;
+
+    let device: leaf_kernel::id::SessionId = session
+        .get(SESSION_DEVICE_KEY)
+        .await
+        .map_err(|_| ApiError::unauthorized())?
+        .ok_or_else(ApiError::unauthorized)?;
+
+    let tracked = state
+        .session_service
+        .authenticate(device)
+        .await
+        .map_err(|_| ApiError::unauthorized())?;
+    if tracked.user_id() != id {
+        return Err(ApiError::unauthorized());
+    }
+
+    let user = state.auth.find_user(id).await.map_err(ApiError::from)?;
+    let permissions = state
+        .access
+        .permissions_of(user.id())
+        .await
+        .map_err(ApiError::from)?;
+
+    let covered = state.two_factor_requirement.covers(permissions.is_admin());
+    let enrolled = user.totp_secret().is_some() || user.email_mfa_enabled();
+    if covered && !enrolled && !two_factor_setup_path(parts) {
+        return Err(ApiError::forbidden());
+    }
+
+    Ok(Actor {
+        user_id: user.id(),
+        permissions,
+        from_api_key: false,
+    })
+}
+
+/// Whether the request targets an endpoint a covered, unenrolled account may
+/// still use: two-factor setup, reading self, and logout.
+fn two_factor_setup_path(parts: &Parts) -> bool {
+    let path = parts.uri.path();
+    path.starts_with("/api/v1/users/me/two-factor")
+        || path == "/api/v1/sessions/current"
+        || path == "/api/v1/users/me"
 }
 
 impl FromRequestParts<AppState> for CurrentUser {
@@ -331,144 +557,96 @@ impl FromRequestParts<AppState> for CurrentUser {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        if let Some(header) = parts.headers.get(axum::http::header::AUTHORIZATION) {
-            let value = header.to_str().map_err(|_| ApiError::unauthorized())?;
-            let token = value
-                .strip_prefix("Bearer ")
-                .ok_or_else(ApiError::unauthorized)?;
-            let (key_id, secret) = token.split_once(':').ok_or_else(ApiError::unauthorized)?;
-            let source = parts
-                .extensions
-                .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
-                .map(|info| info.0.ip());
-            let method = parts.method.to_string();
-            let path = parts.uri.path().to_owned();
-            return authenticate_bearer(state, key_id, secret, source, &method, &path).await;
-        }
-
-        let session = Session::from_request_parts(parts, state)
-            .await
-            .map_err(|_| ApiError::unauthorized())?;
-
-        let id: UserId = session
-            .get(SESSION_USER_KEY)
-            .await
-            .map_err(|_| ApiError::unauthorized())?
-            .ok_or_else(ApiError::unauthorized)?;
-
-        if let Some(device_session_id) = session
-            .get::<uuid::Uuid>(SESSION_ID_KEY)
-            .await
-            .map_err(|_| ApiError::unauthorized())?
-        {
-            if !state
-                .security
-                .session_active(device_session_id)
-                .await
-                .map_err(ApiError::from)?
-            {
-                return Err(ApiError::unauthorized());
-            }
-            if state
-                .security
-                .session_kind(device_session_id)
-                .await
-                .map_err(ApiError::from)?
-                == Some(domain_users::SessionKind::Support)
-            {
-                let grant = state.panel.support_access().await.map_err(ApiError::from)?;
-                if !grant.is_some_and(|grant| grant.is_active(state.panel.now())) {
-                    return Err(ApiError::unauthorized());
-                }
-            }
-        }
-
-        let user = state.auth.find_user(id).await.map_err(ApiError::from)?;
-        let actor = state
-            .roles
-            .actor_for(user.id(), user.is_admin())
-            .await
-            .map_err(ApiError::from)?;
+        let actor = resolve_actor(parts, state).await?;
 
         Ok(Self {
-            id: user.id(),
-            is_admin: actor.is_admin(),
+            id: actor.user_id,
+            is_admin: actor.permissions.is_admin(),
+            permissions: actor.permissions,
         })
     }
 }
 
-async fn authenticate_bearer(
-    state: &AppState,
-    key_id: &str,
-    secret: &str,
-    source: Option<std::net::IpAddr>,
-    method: &str,
-    path: &str,
-) -> Result<CurrentUser, ApiError> {
-    let action = format!("{method} {path}");
-    match state
-        .platform
-        .authenticate_credential(key_id, secret, source)
-        .await
-        .map_err(ApiError::from)?
-    {
-        app_platform::CredentialAuth::Authenticated { owner, logging } => {
-            let user = state.auth.find_user(owner).await.map_err(ApiError::from)?;
-            let actor = state
-                .roles
-                .actor_for(user.id(), user.is_admin())
-                .await
-                .map_err(ApiError::from)?;
-            if logging {
-                let _ = state
-                    .operations
-                    .log(
-                        domain_operations::AuditLogKind::Api,
-                        Some(owner),
-                        action,
-                        None,
-                        serde_json::json!({ "key_id": key_id }),
-                        true,
-                        jiff::Timestamp::now(),
-                    )
-                    .await;
-            }
-            Ok(CurrentUser {
-                id: user.id(),
-                is_admin: actor.is_admin(),
-            })
-        }
-        app_platform::CredentialAuth::AddressRefused => {
-            let _ = state
-                .operations
-                .log(
-                    domain_operations::AuditLogKind::Api,
-                    None,
-                    action,
-                    None,
-                    serde_json::json!({ "key_id": key_id, "reason": "address not allowed" }),
-                    false,
-                    jiff::Timestamp::now(),
-                )
-                .await;
-            Err(ApiError::forbidden())
-        }
-        app_platform::CredentialAuth::Refused => {
-            let _ = state
-                .operations
-                .log(
-                    domain_operations::AuditLogKind::Api,
-                    None,
-                    action,
-                    None,
-                    serde_json::json!({ "key_id": key_id, "reason": "invalid credentials" }),
-                    false,
-                    jiff::Timestamp::now(),
-                )
-                .await;
-            Err(ApiError::unauthorized())
-        }
+impl FromRequestParts<AppState> for Actor {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        resolve_actor(parts, state).await
     }
+}
+
+/// The authenticated administrator behind a request.
+///
+/// Wrapping [`CurrentUser`] keeps the "logged in" and "allowed" answers
+/// distinct: no session is `401`, a session without an administrative
+/// permission is `403`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminOnly(pub CurrentUser);
+
+impl FromRequestParts<AppState> for AdminOnly {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let user = CurrentUser::from_request_parts(parts, state).await?;
+
+        if !user.is_admin {
+            return Err(ApiError::forbidden());
+        }
+
+        Ok(Self(user))
+    }
+}
+
+/// Requires an authenticated actor, which a handler then checks with
+/// [`Actor::require`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequirePermission(pub Actor);
+
+impl RequirePermission {
+    /// Require `permission` from the wrapped actor.
+    ///
+    /// # Errors
+    ///
+    /// Returns `403` when the permission is absent.
+    pub fn require(&self, permission: Permission) -> Result<(), ApiError> {
+        self.0.require(permission)
+    }
+}
+
+impl FromRequestParts<AppState> for RequirePermission {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        Ok(Self(resolve_actor(parts, state).await?))
+    }
+}
+
+/// The health answer, which the E2E flow waits for.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct Health {
+    /// Always `ok` once the process is serving.
+    pub status: String,
+}
+
+/// `GET /health`.
+pub async fn health() -> Json<Health> {
+    Json(Health {
+        status: "ok".to_owned(),
+    })
+}
+
+/// The health route, which the E2E flow and compose wait for.
+pub fn health_router() -> axum::Router<AppState> {
+    axum::Router::new().route("/api/v1/health", axum::routing::get(health))
 }
 
 /// Refuse non-administrator write requests while the panel is in maintenance
@@ -502,169 +680,6 @@ pub async fn maintenance_guard(
     }
     next.run(axum::extract::Request::from_parts(parts, body))
         .await
-}
-
-/// The authenticated account with their role permissions resolved.
-///
-/// Handlers that require a specific permission take this extractor and call
-/// [`Actor::can`]; the "logged in" answer stays distinct from the "allowed"
-/// one, so no session is `401` and a missing permission is `403`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AuthenticatedActor {
-    /// The authenticated account.
-    pub user: CurrentUser,
-    /// The resolved permissions and node scope.
-    pub actor: Actor,
-}
-
-impl FromRequestParts<AppState> for AuthenticatedActor {
-    type Rejection = ApiError;
-
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
-        let user = CurrentUser::from_request_parts(parts, state).await?;
-        let account = state
-            .auth
-            .find_user(user.id)
-            .await
-            .map_err(ApiError::from)?;
-        let actor = state
-            .roles
-            .actor_for(account.id(), account.is_admin())
-            .await
-            .map_err(ApiError::from)?;
-
-        Ok(Self { user, actor })
-    }
-}
-
-/// Require one administrative permission from a resolved actor.
-///
-/// # Errors
-///
-/// Returns `403` when the actor lacks the permission.
-pub fn require_permission(actor: &Actor, permission: AdminPermission) -> Result<(), ApiError> {
-    if actor.can(permission) {
-        Ok(())
-    } else {
-        Err(ApiError::forbidden())
-    }
-}
-
-/// Require an administrator, honouring per-resource ACL assignments.
-///
-/// A non-administrator is `403`. An administrator whose assigned ACLs do not
-/// grant `resource` is also `403`; the root administrator bypasses ACLs.
-///
-/// # Errors
-///
-/// Returns `403` when the actor may not perform the operation.
-pub async fn require_admin_for(
-    state: &AppState,
-    actor: &Actor,
-    resource: domain_platform::AclResource,
-) -> Result<(), ApiError> {
-    if !actor.is_admin() {
-        return Err(ApiError::forbidden());
-    }
-    state
-        .platform
-        .authorize(actor.user_id(), actor.is_root_admin(), resource)
-        .await
-        .map_err(ApiError::from)
-}
-
-/// Require an administrator without an ACL resource check.
-///
-/// # Errors
-///
-/// Returns `403` for a non-administrator.
-pub fn require_admin(actor: &Actor) -> Result<(), ApiError> {
-    if actor.is_admin() {
-        Ok(())
-    } else {
-        Err(ApiError::forbidden())
-    }
-}
-
-/// Resolve the server access helper for an actor and a server.
-///
-/// Every server-scoped handler and WebSocket upgrade calls this and then
-/// `require(permission)`, so owner, administrator, and subuser rules live in
-/// one place. A stranger or an out-of-scope node-restricted actor gets `404`.
-///
-/// # Errors
-///
-/// Returns `404` when the server is invisible to the actor.
-pub async fn server_access(
-    state: &AppState,
-    actor: &Actor,
-    server: &domain_servers::Server,
-) -> Result<domain_access::ServerAccess, ApiError> {
-    state
-        .subusers
-        .access_for(actor, server)
-        .await
-        .map_err(ApiError::from)
-}
-
-/// The authenticated administrator behind a request.
-///
-/// Wrapping [`CurrentUser`] keeps the "logged in" and "allowed" answers
-/// distinct: no session is `401`, a session without the role is `403`. A user
-/// holding any administrative role permission is an administrator.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AdminOnly(pub CurrentUser);
-
-impl FromRequestParts<AppState> for AdminOnly {
-    type Rejection = ApiError;
-
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
-        let user = CurrentUser::from_request_parts(parts, state).await?;
-
-        if !user.is_admin {
-            return Err(ApiError::forbidden());
-        }
-
-        Ok(Self(user))
-    }
-}
-
-/// Require the root administrator, for ACL management.
-///
-/// # Errors
-///
-/// Returns `403` unless the actor is the root administrator.
-pub fn require_root(actor: &Actor) -> Result<(), ApiError> {
-    if actor.is_root_admin() {
-        Ok(())
-    } else {
-        Err(ApiError::forbidden())
-    }
-}
-
-/// The health answer, which the E2E flow waits for.
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct Health {
-    /// Always `ok` once the process is serving.
-    pub status: String,
-}
-
-/// `GET /health`.
-pub async fn health() -> Json<Health> {
-    Json(Health {
-        status: "ok".to_owned(),
-    })
-}
-
-/// The health route, which the E2E flow and compose wait for.
-pub fn health_router() -> axum::Router<AppState> {
-    axum::Router::new().route("/api/v1/health", axum::routing::get(health))
 }
 
 /// Read the state a handler needs.
@@ -706,6 +721,10 @@ mod tests {
             (
                 DomainError::unavailable("incus"),
                 StatusCode::SERVICE_UNAVAILABLE,
+            ),
+            (
+                DomainError::TooManyRequests("slow down".to_owned()),
+                StatusCode::TOO_MANY_REQUESTS,
             ),
         ];
 

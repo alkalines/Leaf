@@ -25,12 +25,13 @@ import {
   uploadServerFile,
 } from "@/client"
 import { Button } from "@/components/ui/button"
-import { Select, SelectItem } from "@/components/ui/select"
 import {
   DataTable,
   Field,
   FormRow,
   Section,
+  SelectInput,
+  SelectOption,
   useAction,
   useList,
   useText,
@@ -150,18 +151,14 @@ export function ContainersTab({ server }: { server: ServerView }) {
             required
           />
           <div className="flex flex-col gap-1.5">
-            <Select
-              id="container-image"
-              value={image}
-              onChange={(event) => setImage(event.target.value)}
-            >
-              <SelectItem value="">Pick an image</SelectItem>
+            <SelectInput id="container-image" value={image} onChange={setImage}>
+              <SelectOption value="">Pick an image</SelectOption>
               {(images.data ?? []).map((value) => (
-                <SelectItem key={value} value={value}>
+                <SelectOption key={value} value={value}>
                   {value}
-                </SelectItem>
+                </SelectOption>
               ))}
-            </Select>
+            </SelectInput>
           </div>
           <Field
             id="container-cores"
@@ -527,18 +524,18 @@ export function ToolsTab({ server }: { server: ServerView }) {
           onSubmit={() => install.mutate(undefined)}
         >
           <div className="flex flex-col gap-1.5">
-            <Select
+            <SelectInput
               id="installer-pick"
               value={installer}
-              onChange={(event) => setInstaller(event.target.value)}
+              onChange={setInstaller}
             >
-              <SelectItem value="">Pick an installer</SelectItem>
+              <SelectOption value="">Pick an installer</SelectOption>
               {(installers.data ?? []).map((item) => (
-                <SelectItem key={item.id} value={item.name}>
+                <SelectOption key={item.id} value={item.name}>
                   {item.name} ({item.kind})
-                </SelectItem>
+                </SelectOption>
               ))}
-            </Select>
+            </SelectInput>
           </div>
           <Field
             id="installer-os"

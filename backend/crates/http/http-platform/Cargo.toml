@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 http-core.workspace = true
+app-access.workspace = true
 app-platform.workspace = true
 domain-platform.workspace = true
 domain-users.workspace = true
