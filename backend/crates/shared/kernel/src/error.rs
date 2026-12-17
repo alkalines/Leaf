@@ -42,6 +42,10 @@ pub enum DomainError {
     #[error("unsupported operation: {0}")]
     Unsupported(String),
 
+    /// The operation cannot proceed with the current capacity or state.
+    #[error("{0}")]
+    NotAcceptable(String),
+
     /// The caller is throttled and may retry after a wait.
     #[error("too many attempts; retry in {retry_after_seconds} seconds")]
     RateLimited {
@@ -74,6 +78,12 @@ impl DomainError {
     #[must_use]
     pub fn conflict(message: impl Into<String>) -> Self {
         Self::Conflict(message.into())
+    }
+
+    /// Build a [`DomainError::NotAcceptable`].
+    #[must_use]
+    pub fn not_acceptable(reason: impl Into<String>) -> Self {
+        Self::NotAcceptable(reason.into())
     }
 
     /// Build a [`DomainError::Unavailable`].

@@ -13,5 +13,6 @@ pub mod role;
 pub mod server;
 pub mod session;
 pub mod settings;
+pub mod transfer;
 pub mod user;
 pub mod webhook;

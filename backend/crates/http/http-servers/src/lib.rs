@@ -2394,6 +2394,214 @@ pub async fn command_history(
     }
     Ok(Json(commands))
 }
+
+/// What an administrator posts to start a server transfer.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct TransferStartRequest {
+    /// The target node id.
+    pub target_node: String,
+    /// The target allocation ids to reserve.
+    #[serde(default)]
+    pub allocations: Vec<String>,
+    /// The backup identifiers to move.
+    #[serde(default)]
+    pub backups: Vec<String>,
+}
+
+/// What a node reports about a transfer.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct TransferReport {
+    /// `old` or `new`.
+    pub from: String,
+    /// Whether the transfer succeeded.
+    pub success: bool,
+    /// The failure reason, when it failed.
+    pub error: Option<String>,
+}
+
+/// One transfer as the API renders it.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct TransferView {
+    /// The transfer id.
+    pub id: String,
+    /// The server being transferred.
+    pub server_id: String,
+    /// The source node.
+    pub source_node: String,
+    /// The target node.
+    pub target_node: String,
+    /// The transfer status.
+    pub status: String,
+    /// The failure reason, when failed.
+    pub error: Option<String>,
+    /// The reserved target allocations.
+    pub allocations: Vec<String>,
+    /// The requested backups.
+    pub backups: Vec<String>,
+    /// When the transfer started.
+    pub created_at: String,
+    /// When the transfer finished.
+    pub finished_at: Option<String>,
+}
+
+impl From<domain_servers::Transfer> for TransferView {
+    fn from(transfer: domain_servers::Transfer) -> Self {
+        Self {
+            id: transfer.id().to_string(),
+            server_id: transfer.server_id().to_string(),
+            source_node: transfer.source_node().to_string(),
+            target_node: transfer.target_node().to_string(),
+            status: transfer.status().as_str().to_owned(),
+            error: transfer.error().map(str::to_owned),
+            allocations: transfer
+                .allocations()
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
+            backups: transfer.backups().to_vec(),
+            created_at: transfer.created_at().to_string(),
+            finished_at: transfer.finished_at().map(|at| at.to_string()),
+        }
+    }
+}
+
+/// `POST /servers/{id}/transfer`: start a node transfer.
+///
+/// # Errors
+///
+/// Returns `403` for a non-administrator, `406` without target capacity, and
+/// `409` when the server is busy.
+#[utoipa::path(post, path = "/api/v1/servers/{id}/transfer", operation_id = "startServerTransfer", request_body = TransferStartRequest, params(("id" = String, description = "The server id")), responses((status = 202, body = TransferView), (status = 403, description = "refused"), (status = 406, description = "no capacity"), (status = 409, description = "conflict")))]
+pub async fn start_transfer(
+    actor: http_core::Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<TransferStartRequest>,
+) -> Result<(StatusCode, Json<TransferView>), ApiError> {
+    actor.require(domain_access::Permission::ServerUpdate)?;
+    let id = parse_server(&id)?;
+    let is_admin = actor.is_admin();
+    let (_, app_actor) =
+        actor_for_server(&state, actor.user_id, actor.permissions, is_admin, id, &[]).await?;
+    let target_node: NodeId = request
+        .target_node
+        .parse()
+        .map_err(|_| ApiError::bad_request("malformed node id"))?;
+    let allocations = request
+        .allocations
+        .iter()
+        .map(|text| {
+            text.parse()
+                .map_err(|_| ApiError::bad_request("malformed allocation id"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let transfer = state
+        .transfers
+        .start(
+            &app_actor,
+            id,
+            app_servers::transfer::TransferRequest {
+                target_node,
+                allocations,
+                backups: request.backups,
+            },
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok((StatusCode::ACCEPTED, Json(transfer.into())))
+}
+
+/// `GET /servers/{id}/transfer`: the active or latest transfer.
+///
+/// # Errors
+///
+/// Returns `404` for an invisible server or when no transfer exists.
+#[utoipa::path(get, path = "/api/v1/servers/{id}/transfer", operation_id = "getServerTransfer", params(("id" = String, description = "The server id")), responses((status = 200, body = TransferView), (status = 404, description = "not found")))]
+pub async fn get_transfer(
+    actor: http_core::Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<TransferView>, ApiError> {
+    let id = parse_server(&id)?;
+    let is_admin = actor.is_admin();
+    let (_, _) =
+        actor_for_server(&state, actor.user_id, actor.permissions, is_admin, id, &[]).await?;
+    if let Some(transfer) = state
+        .transfer_repo
+        .active_for_server(id)
+        .await
+        .map_err(ApiError::from)?
+    {
+        return Ok(Json(transfer.into()));
+    }
+    let latest = state
+        .transfer_repo
+        .list()
+        .await
+        .map_err(ApiError::from)?
+        .into_iter()
+        .filter(|transfer| transfer.server_id() == id)
+        .max_by_key(domain_servers::Transfer::created_at);
+    latest
+        .map(|transfer| Json(transfer.into()))
+        .ok_or_else(|| ApiError::from(DomainError::not_found("transfer")))
+}
+
+/// `DELETE /servers/{id}/transfer`: cancel an active transfer.
+///
+/// # Errors
+///
+/// Returns `406` when no transfer is active.
+#[utoipa::path(delete, path = "/api/v1/servers/{id}/transfer", operation_id = "cancelServerTransfer", params(("id" = String, description = "The server id")), responses((status = 200, body = TransferView), (status = 406, description = "no active transfer")))]
+pub async fn cancel_transfer(
+    actor: http_core::Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<TransferView>, ApiError> {
+    actor.require(domain_access::Permission::ServerUpdate)?;
+    let id = parse_server(&id)?;
+    let is_admin = actor.is_admin();
+    let (_, app_actor) =
+        actor_for_server(&state, actor.user_id, actor.permissions, is_admin, id, &[]).await?;
+    let transfer = state
+        .transfers
+        .cancel(&app_actor, id)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(transfer.into()))
+}
+
+/// `POST /servers/{id}/transfer/report`: handle a node transfer report.
+///
+/// # Errors
+///
+/// Returns `409` for a success report from the old node.
+#[utoipa::path(post, path = "/api/v1/servers/{id}/transfer/report", operation_id = "reportServerTransfer", request_body = TransferReport, params(("id" = String, description = "The server id")), responses((status = 200, body = TransferView), (status = 409, description = "conflict")))]
+pub async fn report_transfer(
+    actor: http_core::Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(report): Json<TransferReport>,
+) -> Result<Json<TransferView>, ApiError> {
+    actor.require(domain_access::Permission::ServerUpdate)?;
+    let id = parse_server(&id)?;
+    let from_new = match report.from.as_str() {
+        "new" => true,
+        "old" => false,
+        _ => return Err(ApiError::bad_request("from must be old or new")),
+    };
+    let failure = if report.success {
+        None
+    } else {
+        Some(report.error.unwrap_or_else(|| "transfer failed".to_owned()))
+    };
+    let transfer = state
+        .transfers
+        .report(id, from_new, failure)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(transfer.into()))
+}
 /// Build the server router.
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -2407,6 +2615,16 @@ pub fn router() -> Router<AppState> {
             route_get(power_history).post(power),
         )
         .route("/api/v1/servers/{id}/transfers", post(transfer))
+        .route(
+            "/api/v1/servers/{id}/transfer",
+            route_get(get_transfer)
+                .post(start_transfer)
+                .delete(cancel_transfer),
+        )
+        .route(
+            "/api/v1/servers/{id}/transfer/report",
+            axum::routing::post(report_transfer),
+        )
         .route("/api/v1/servers/{id}/stats/stream", route_get(stats_stream))
         .route("/api/v1/servers/{id}/addresses", route_get(addresses))
         .route("/api/v1/servers/{id}/resources", route_get(resources))
@@ -2456,6 +2674,10 @@ pub fn router() -> Router<AppState> {
 
 /// The `OpenAPI` paths this crate owns.
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the OpenAPI document lists every route this crate owns"
+)]
 pub fn document() -> utoipa::openapi::OpenApi {
     #[derive(utoipa::OpenApi)]
     #[openapi(
@@ -2485,6 +2707,10 @@ pub fn document() -> utoipa::openapi::OpenApi {
             power,
             power_history,
             transfer,
+            start_transfer,
+            get_transfer,
+            cancel_transfer,
+            report_transfer,
             lifecycle::rebuild,
             lifecycle::clone,
             lifecycle::rescue,
@@ -2513,6 +2739,9 @@ pub fn document() -> utoipa::openapi::OpenApi {
             ServerView,
             CommandRequest,
             CommandView,
+            TransferStartRequest,
+            TransferReport,
+            TransferView,
             ServerAddressView,
             InstallLogsView,
             InstallStateRequest,

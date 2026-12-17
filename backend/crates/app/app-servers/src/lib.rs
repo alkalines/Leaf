@@ -7,4 +7,5 @@ pub mod provisioning;
 pub mod service;
 
 pub use provisioning::ProvisioningService;
+pub mod transfer;
 pub use service::{Actor, NewServer, ServerService};

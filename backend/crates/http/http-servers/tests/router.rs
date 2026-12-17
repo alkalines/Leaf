@@ -2292,3 +2292,141 @@ async fn automatic_placement_selects_a_node_and_binds_a_free_allocation() {
     .await;
     assert_eq!(no_capacity.status(), StatusCode::CONFLICT);
 }
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the transfer scenario covers reservation, power blocking, node reports, and cancellation"
+)]
+#[tokio::test]
+async fn single_transfer_reserves_allocations_reports_and_blocks_power() {
+    use domain_servers::Allocation;
+    use leaf_kernel::id::AllocationId;
+
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let target_id = NodeId::new();
+    let target = domain_nodes::Node::new(
+        target_id,
+        "node-b".to_owned(),
+        "10.0.0.6".to_owned(),
+        7171,
+        "rack-b".to_owned(),
+        domain_nodes::NodeStatus::Online,
+    )
+    .expect("node");
+    fixture.harness.nodes.create(&target).await.expect("stored");
+    let allocation = Allocation::new(
+        AllocationId::new(),
+        target_id,
+        "10.0.0.6".parse().expect("ip"),
+        25565,
+    );
+    fixture
+        .harness
+        .servers
+        .create_allocation(&allocation)
+        .await
+        .expect("stored");
+
+    let started = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/transfer", fixture.server))
+            .header("cookie", &fixture.admin)
+            .header("content-type", "application/json")
+            .body(Body::from(format!(
+                r#"{{"target_node":"{target_id}","allocations":["{}"]}}"#,
+                allocation.id()
+            )))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(started.status(), StatusCode::ACCEPTED);
+    let bytes = axum::body::to_bytes(started.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let transfer: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(transfer["status"], "in_progress");
+    let bound = fixture
+        .harness
+        .servers
+        .find_allocation(allocation.id())
+        .await
+        .expect("reads")
+        .expect("exists");
+    assert_eq!(bound.server_id(), Some(fixture.server));
+
+    let power = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/power-actions", fixture.server))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"action":"start"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(power.status(), StatusCode::CONFLICT);
+
+    let old_success = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!(
+                "/api/v1/servers/{}/transfer/report",
+                fixture.server
+            ))
+            .header("cookie", &fixture.admin)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"from":"old","success":true}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(old_success.status(), StatusCode::CONFLICT);
+
+    let new_success = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!(
+                "/api/v1/servers/{}/transfer/report",
+                fixture.server
+            ))
+            .header("cookie", &fixture.admin)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"from":"new","success":true}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(new_success.status(), StatusCode::OK);
+    let moved = fixture
+        .harness
+        .servers
+        .find_by_id(fixture.server)
+        .await
+        .expect("reads")
+        .expect("exists");
+    assert_eq!(moved.node_id(), target_id);
+    let primary = fixture
+        .harness
+        .servers
+        .find_allocation(allocation.id())
+        .await
+        .expect("reads")
+        .expect("exists");
+    assert!(primary.is_primary());
+
+    let cancel = send(
+        &app,
+        Request::builder()
+            .method("DELETE")
+            .uri(format!("/api/v1/servers/{}/transfer", fixture.server))
+            .header("cookie", &fixture.admin)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(cancel.status(), StatusCode::NOT_ACCEPTABLE);
+}

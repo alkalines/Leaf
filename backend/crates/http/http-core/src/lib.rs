@@ -98,6 +98,10 @@ pub struct AppState {
     pub transfer_signer: Arc<leaf_kernel::transfer::TransferSigner>,
     /// Whether owners may edit server descriptions.
     pub editable_descriptions: bool,
+    /// Server node transfer use cases.
+    pub transfers: Arc<app_servers::transfer::TransferService>,
+    /// Transfer records for feeds and callbacks.
+    pub transfer_repo: Arc<dyn domain_servers::TransferRepository>,
     /// Role and permission use cases.
     pub access: Arc<app_access::AccessService>,
     /// Organization use cases.
@@ -363,9 +367,13 @@ impl From<DomainError> for ApiError {
                     (*field).to_owned(),
                     vec![reason.clone()],
                 )]));
-
                 return problem;
             }
+            DomainError::NotAcceptable(_) => (
+                StatusCode::NOT_ACCEPTABLE,
+                "not-acceptable",
+                "Not acceptable",
+            ),
             DomainError::NotFound { .. } => (StatusCode::NOT_FOUND, "not-found", "Not found"),
             DomainError::Conflict(_) => (StatusCode::CONFLICT, "conflict", "Conflict"),
             DomainError::Forbidden => (StatusCode::FORBIDDEN, "forbidden", "Not allowed"),

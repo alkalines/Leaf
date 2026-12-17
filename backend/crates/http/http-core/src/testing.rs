@@ -335,6 +335,16 @@ impl Harness {
             Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
             Arc::clone(&clock),
         ));
+        let transfer_repo: Arc<dyn domain_servers::TransferRepository> =
+            Arc::new(domain_servers::fakes::InMemoryTransferRepository::default());
+        let transfer_service = Arc::new(app_servers::transfer::TransferService::new(
+            servers.clone(),
+            nodes.clone(),
+            transfer_repo.clone(),
+            gateway.clone(),
+            activity_service.clone(),
+            Arc::clone(&clock),
+        ));
         let server_service = Arc::new(ServerService::new(
             servers.clone(),
             nodes.clone(),
@@ -543,6 +553,8 @@ impl Harness {
                 cipher: Arc::new(FakeCipher),
                 features: ClientFeatures::default(),
                 editable_descriptions: true,
+                transfers: transfer_service,
+                transfer_repo,
                 rate_limiter,
                 transfer_signer: Arc::new(leaf_kernel::transfer::TransferSigner::new(
                     b"test-transfer-secret".to_vec(),

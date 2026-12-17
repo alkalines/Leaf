@@ -16,6 +16,7 @@ pub mod server;
 pub mod shutdown;
 pub mod spec;
 pub mod status;
+pub mod transfer;
 
 #[cfg(feature = "fakes")]
 pub mod fakes;
@@ -39,3 +40,4 @@ pub use server::{Server, validate_rebuild_password};
 pub use shutdown::SelfShutdown;
 pub use spec::ServerSpec;
 pub use status::ServerStatus;
+pub use transfer::{Transfer, TransferRepository, TransferStatus};

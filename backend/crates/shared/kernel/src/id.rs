@@ -108,6 +108,10 @@ identifier! {
     IdentityProviderId,
     /// Identifier of a registered passkey.
     PasskeyId,
+    /// Identifier of a server node transfer.
+    TransferId,
+    /// Identifier of a batch transfer.
+    TransferBatchId,
 }
 
 #[cfg(test)]

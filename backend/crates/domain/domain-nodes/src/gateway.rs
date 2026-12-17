@@ -704,6 +704,31 @@ pub trait NodeGatewayParity: Send + Sync {
         Ok(String::new())
     }
 
+    /// Ask a node to transfer an instance to another node.
+    ///
+    /// # Errors
+    ///
+    /// Propagates node or agent failures.
+    async fn transfer_instance(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _target_node: NodeId,
+        _allocations: &[String],
+        _credential: &str,
+    ) -> Result<(), DomainError> {
+        Ok(())
+    }
+
+    /// Ask a node to cancel an in-progress transfer.
+    ///
+    /// # Errors
+    ///
+    /// Propagates node or agent failures.
+    async fn cancel_transfer(&self, _node: NodeId, _provider_id: &str) -> Result<(), DomainError> {
+        Ok(())
+    }
+
     /// Open a VNC session.
     ///
     /// # Errors

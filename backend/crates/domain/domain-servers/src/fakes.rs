@@ -4,7 +4,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{AllocationId, NodeId, OrganizationId, ServerId, UserId};
+use leaf_kernel::id::{AllocationId, NodeId, OrganizationId, ServerId, TransferId, UserId};
 use uuid::Uuid;
 
 use crate::allocation::Allocation;
@@ -14,6 +14,7 @@ use crate::owner::ServerOwner;
 use crate::power::{PowerAction, PowerActionRecord, PowerActionStatus};
 use crate::repository::ServerRepository;
 use crate::server::Server;
+use crate::transfer::{Transfer, TransferRepository};
 
 /// The records the fake keeps, so one lock guards one consistent snapshot.
 #[derive(Debug, Default)]
@@ -315,5 +316,63 @@ impl ConsoleSessionRepository for InMemoryConsoleSessionRepository {
             .filter(|session| session.server_id() == server_id)
             .cloned()
             .collect())
+    }
+}
+
+/// A [`TransferRepository`] that keeps transfers in memory.
+#[derive(Debug, Default)]
+pub struct InMemoryTransferRepository {
+    transfers: Mutex<Vec<Transfer>>,
+}
+
+#[async_trait]
+impl TransferRepository for InMemoryTransferRepository {
+    async fn create(&self, transfer: &Transfer) -> Result<(), DomainError> {
+        self.transfers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(transfer.clone());
+        Ok(())
+    }
+
+    async fn update(&self, transfer: &Transfer) -> Result<(), DomainError> {
+        let mut transfers = self
+            .transfers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let existing = transfers
+            .iter_mut()
+            .find(|item| item.id() == transfer.id())
+            .ok_or_else(|| DomainError::not_found("transfer"))?;
+        *existing = transfer.clone();
+        Ok(())
+    }
+
+    async fn find_by_id(&self, id: TransferId) -> Result<Option<Transfer>, DomainError> {
+        Ok(self
+            .transfers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|item| item.id() == id)
+            .cloned())
+    }
+
+    async fn active_for_server(&self, server: ServerId) -> Result<Option<Transfer>, DomainError> {
+        Ok(self
+            .transfers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|item| item.server_id() == server && item.is_active())
+            .cloned())
+    }
+
+    async fn list(&self) -> Result<Vec<Transfer>, DomainError> {
+        Ok(self
+            .transfers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone())
     }
 }

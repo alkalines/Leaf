@@ -443,6 +443,28 @@ impl NodeGatewayParity for FakeNodeGateway {
         Ok(format!("install output for {provider_id}"))
     }
 
+    async fn transfer_instance(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        target_node: NodeId,
+        allocations: &[String],
+        _credential: &str,
+    ) -> Result<(), DomainError> {
+        let _ = node;
+        self.record(format!(
+            "transfer_instance {provider_id} {target_node} {}",
+            allocations.join(",")
+        ));
+        Ok(())
+    }
+
+    async fn cancel_transfer(&self, node: NodeId, provider_id: &str) -> Result<(), DomainError> {
+        let _ = node;
+        self.record(format!("cancel_transfer {provider_id}"));
+        Ok(())
+    }
+
     async fn apply_speed_caps(
         &self,
         node: NodeId,

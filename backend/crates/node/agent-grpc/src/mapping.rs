@@ -105,7 +105,9 @@ pub fn status_from_error(error: &DomainError) -> tonic::Status {
     match error {
         DomainError::Validation { .. } => tonic::Status::invalid_argument(error.to_string()),
         DomainError::NotFound { .. } => tonic::Status::not_found(error.to_string()),
-        DomainError::Conflict(_) => tonic::Status::failed_precondition(error.to_string()),
+        DomainError::Conflict(_) | DomainError::NotAcceptable(_) => {
+            tonic::Status::failed_precondition(error.to_string())
+        }
         DomainError::Forbidden => tonic::Status::permission_denied(error.to_string()),
         DomainError::Unavailable(_) => tonic::Status::unavailable(error.to_string()),
         DomainError::Unsupported(_) => tonic::Status::unimplemented(error.to_string()),

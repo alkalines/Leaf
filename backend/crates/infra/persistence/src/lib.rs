@@ -24,6 +24,7 @@ pub mod session;
 pub mod session_issuer;
 pub mod settings;
 pub mod timestamp;
+pub mod transfer;
 pub mod user;
 pub mod webhook;
 
@@ -51,5 +52,6 @@ pub use server::PgServerRepository;
 pub use session::PgSessionRepository;
 pub use session_issuer::DeviceSessionIssuer;
 pub use settings::PgSettingsRepository;
+pub use transfer::PgTransferRepository;
 pub use user::PgUserRepository;
 pub use webhook::PgWebhookRepository;

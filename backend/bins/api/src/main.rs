@@ -643,6 +643,16 @@ async fn build_state(
         Arc::new(persistence::PgActivityRepository::new(connection.clone())),
         Arc::clone(&clock),
     ));
+    let transfer_repo: Arc<dyn domain_servers::TransferRepository> =
+        Arc::new(persistence::PgTransferRepository::new(connection.clone()));
+    let transfer_service = Arc::new(app_servers::transfer::TransferService::new(
+        servers.clone(),
+        nodes.clone(),
+        transfer_repo.clone(),
+        gateway.clone(),
+        activity_service.clone(),
+        Arc::clone(&clock),
+    ));
     let server_service = Arc::new(ServerService::new(
         servers.clone(),
         nodes.clone(),
@@ -866,6 +876,8 @@ async fn build_state(
         editable_descriptions: config.editable_descriptions,
         activity: activity_service,
         webhooks: webhook_service,
+        transfers: transfer_service,
+        transfer_repo,
         clustering,
         platform,
         dns,
