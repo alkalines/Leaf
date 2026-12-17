@@ -7,7 +7,7 @@ Moving a server between nodes, individually or in batches, preserving its files 
 ## ADDED Requirements
 
 ### Requirement: Single server transfer
-An administrator SHALL start a transfer of a server to a target node, choosing target allocations. The transfer SHALL require the server to be installed, not suspended, not restoring a backup, and without an active transfer, and SHALL require the target node to have capacity for the server's resources including overallocation. New allocations SHALL be reserved only when free on the target node; a partial reservation SHALL release them and fail.
+An administrator SHALL start a transfer of a server to a target node, choosing target allocations and optionally which backups to move. The transfer SHALL require the server to be installed, not suspended, not restoring a backup, and without an active transfer, and SHALL require the target node to have capacity for the server's resources including overallocation. New allocations SHALL be reserved only when free on the target node; a partial reservation SHALL release them and fail.
 
 #### Scenario: Transfer starts
 - **WHEN** an administrator transfers an installed server to a node with capacity
@@ -26,11 +26,19 @@ An administrator SHALL start a transfer of a server to a target node, choosing t
 - **THEN** the request fails and any already-claimed allocations are released
 
 ### Requirement: Transfer callbacks and completion
-The old node SHALL be told to transfer the server to the new node with a short-lived credential scoped to that transfer. On success reported by the new node, the panel SHALL move the server to the new node, set the new primary allocation, release old allocations, move listed backups, delete unlisted ones, and mark the transfer successful. On failure reported by either node, the panel SHALL mark the transfer failed and release the reserved allocations.
+The old node SHALL be told to transfer the server to the new node with a short-lived credential scoped to that transfer. On success from the new node, the panel moves the server to the new node and primary allocation, releases old allocations, moves listed backups to the new node, deletes unlisted backups held by the old node, leaves backups on other nodes untouched, and marks the transfer successful. On failure from either node it marks the transfer failed and releases reserved allocations.
 
 #### Scenario: Success from new node
 - **WHEN** the new node reports transfer success
 - **THEN** the server points to the new node and allocation, old allocations are free, and the transfer is successful
+
+#### Scenario: Listed backups move
+- **WHEN** a transfer lists two backups and the new node reports success
+- **THEN** the listed backups point to the new node and unlisted local backups are removed
+
+#### Scenario: Backup on another node untouched
+- **WHEN** a backup is stored on a node other than the old node
+- **THEN** the transfer leaves it unchanged
 
 #### Scenario: Failure releases reservations
 - **WHEN** either node reports failure
@@ -60,7 +68,7 @@ An administrator SHALL cancel an in-progress transfer. Cancellation SHALL mark t
 - **THEN** the response is 409
 
 ### Requirement: Batch transfer
-An administrator SHALL transfer multiple servers from one node to another as a batch, choosing which running servers to stop first and which backups to move. A batch SHALL require different source and target nodes, no other running batch on either node, aggregate target capacity, and free target addresses and ports. Each item SHALL progress through queued, stopping, transferring, successful, failed, or cancelled, and running servers SHALL restart after the batch settles.
+An administrator SHALL transfer multiple servers from one node to another as a batch, choosing running servers to stop first and backups to move. A batch requires different source and target nodes, no other running batch on either node, aggregate target capacity, and free target addresses and ports. Each item progresses through queued, stopping, transferring, successful, failed, or cancelled, running servers restart after the batch, and the next item starts when the current reports.
 
 #### Scenario: Batch moves servers
 - **WHEN** an administrator starts a batch for two servers and both transfers succeed
@@ -83,7 +91,7 @@ An administrator SHALL transfer multiple servers from one node to another as a b
 - **THEN** servers that were running before are started again
 
 ### Requirement: Batch timeout
-A batch item waiting on a server transfer SHALL time out after the configured batch timeout and be marked failed.
+A batch item waiting on a server transfer SHALL time out after the configured batch timeout and be marked failed, after which the batch continues with the remaining items. A timeout of zero SHALL wait without limit.
 
 #### Scenario: Batch item times out
 - **WHEN** an item's transfer does not finish within the configured timeout
