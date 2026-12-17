@@ -4,9 +4,9 @@
 
 Roles, Root Admin, the permission vocabulary, account security, and personal and organization API keys were delivered by the archived `overhaul-web-interface` change and live in the merged specs. This change builds subusers on that permission model.
 
-- [ ] 1.4 Implement the `subusers` domain, repository, and service with the closed server permission set, actor clamping, self-edit refusal, owner exclusion, duplicate rejection, and SFTP revocation hook, and verify the contract tests and HTTP router tests
+- [x] 1.4 Implement the `subusers` domain, repository, and service with the closed server permission set, actor clamping, self-edit refusal, owner exclusion, duplicate rejection, and SFTP revocation hook, and verify the contract tests and HTTP router tests
 - [ ] 1.5 Add the server access helper that checks owner, admin, or subuser permission and use it in every server-scoped handler and WebSocket upgrade, and verify subuser allow and deny scenarios over HTTP
-- [ ] 1.6 Add the server permission catalog endpoint and the client allocation and database feature flags, and verify the catalog and disabled-feature scenarios
+- [x] 1.6 Add the server permission catalog endpoint and the client allocation and database feature flags, and verify the catalog and disabled-feature scenarios
 
 ## 2. Programmable API
 
