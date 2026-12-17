@@ -23,8 +23,13 @@ workspace-hack = { version = "0.1", path = "../workspace-hack" }
 [dev-dependencies]
 app-servers.workspace = true
 domain-nodes = { workspace = true, features = ["fakes"] }
+domain-platform = { workspace = true, features = ["fakes"] }
+domain-storage = { workspace = true, features = ["fakes"] }
+domain-networking = { workspace = true, features = ["fakes"] }
+domain-backups = { workspace = true, features = ["fakes"] }
+domain-operations = { workspace = true, features = ["fakes"] }
 domain-servers = { workspace = true, features = ["fakes"] }
-leaf-kernel.workspace = true
+leaf-kernel = { workspace = true, features = ["fakes"] }
 reqwest.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

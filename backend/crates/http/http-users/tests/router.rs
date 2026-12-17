@@ -416,3 +416,68 @@ async fn a_plain_user_cannot_change_another_account() {
 
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn an_account_with_an_admin_role_reports_itself_as_administrator() {
+    use std::collections::BTreeSet;
+
+    use domain_access::{AdminPermission, Role, RoleId, RoleRepository as _};
+
+    let harness = Harness::new(NodeId::new());
+    let app = app(&harness);
+    harness
+        .state
+        .auth
+        .register("root@example.com", "pw")
+        .await
+        .expect("registers");
+    let delegated = harness
+        .state
+        .auth
+        .register("delegated@example.com", "pw")
+        .await
+        .expect("registers");
+    assert!(!delegated.is_admin(), "not the root account");
+
+    let role = Role::new(
+        RoleId::new(),
+        "node-viewer",
+        [AdminPermission::ViewNode]
+            .into_iter()
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::new(),
+    )
+    .expect("a valid role");
+    harness.roles.create(&role).await.expect("stored");
+    harness
+        .roles
+        .assign_roles(delegated.id(), &[role.id()])
+        .await
+        .expect("assigned");
+
+    let cookie = login(&app, "delegated@example.com", "pw").await;
+    let me = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/users/me")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(me.status(), StatusCode::OK);
+    let me = json(me).await;
+    assert_eq!(me["is_admin"], true, "{me}");
+
+    let current = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/sessions/current")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(current.status(), StatusCode::OK);
+    assert_eq!(json(current).await["is_admin"], true);
+}

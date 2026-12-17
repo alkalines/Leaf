@@ -16,10 +16,14 @@ utoipa.workspace = true
 thiserror.workspace = true
 domain-nodes.workspace = true
 domain-servers.workspace = true
+domain-media.workspace = true
+domain-platform.workspace = true
 futures.workspace = true
 tokio.workspace = true
+uuid.workspace = true
+jiff.workspace = true
 tracing.workspace = true
-workspace-hack = { version = "0.1", path = "../../workspace-hack" }
+tokio-tungstenite.workspace = true
 
 [dev-dependencies]
 http-core = { workspace = true, features = ["testing"] }
@@ -27,6 +31,7 @@ http-sessions.workspace = true
 http-users.workspace = true
 domain-nodes = { workspace = true, features = ["fakes"] }
 domain-servers = { workspace = true, features = ["fakes"] }
+domain-media = { workspace = true, features = ["fakes"] }
 tower.workspace = true
 tower-sessions.workspace = true
 tokio-tungstenite.workspace = true

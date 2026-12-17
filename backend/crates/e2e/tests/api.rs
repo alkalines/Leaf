@@ -1,7 +1,7 @@
 //! The API flow end to end, against a stack `just e2e` brought up from scratch.
 //!
 //! Every step is the one a user performs, through real HTTP and real
-//! WebSockets: register, log in, read the session, register a node, wait for it
+//! `WebSockets`: register, log in, read the session, register a node, wait for it
 //! to come online, create a server, wait for the worker to provision it, read
 //! the stats stream, type into the console, stop and start it, then delete it.
 //!
@@ -54,13 +54,13 @@ impl Panel {
         }
     }
 
-    fn url(&self, path: &str) -> String {
+    fn url(path: &str) -> String {
         format!("{}{path}", base_url())
     }
 
     /// A request with the session attached, when there is one.
     fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
-        let request = self.http.request(method, self.url(path));
+        let request = self.http.request(method, Self::url(path));
 
         match &self.cookie {
             Some(cookie) => request.header("cookie", cookie),
@@ -80,6 +80,14 @@ impl Panel {
 
     async fn post_json(&self, path: &str, body: Value) -> reqwest::Response {
         self.request(reqwest::Method::POST, path)
+            .json(&body)
+            .send()
+            .await
+            .expect("the request reaches the API")
+    }
+
+    async fn put_json(&self, path: &str, body: Value) -> reqwest::Response {
+        self.request(reqwest::Method::PUT, path)
             .json(&body)
             .send()
             .await
@@ -152,6 +160,10 @@ where
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the flow exercises the full user journey in one stack lifecycle"
+)]
 async fn the_whole_api_flow_works_against_a_fresh_stack() {
     let mut panel = Panel::new();
 
@@ -361,6 +373,15 @@ async fn the_whole_api_flow_works_against_a_fresh_stack() {
         .collect();
     assert_eq!(actions, ["stop", "start"], "{history}");
 
+    // The Virtualizor-parity surface, on the same running server and node.
+    parity_media_flow(&panel).await;
+    parity_storage_flow(&panel, &node_id).await;
+    parity_firewall_flow(&panel, &server_id).await;
+    parity_backups_flow(&panel, &server_id).await;
+    parity_operations_flow(&panel, &server_id, &node_id).await;
+    parity_network_flow(&panel, &server_id).await;
+    parity_lifecycle_flow(&panel, &server_id).await;
+
     // Deletion: accepted, then the record is gone.
     let deleted = panel.delete(&format!("/api/v1/servers/{server_id}")).await;
     assert_eq!(deleted.status(), StatusCode::ACCEPTED);
@@ -388,6 +409,783 @@ async fn the_whole_api_flow_works_against_a_fresh_stack() {
         StatusCode::NO_CONTENT,
         "the node is removable once its servers are gone"
     );
+}
+
+/// Wait until a server reaches `expected`, returning its latest document.
+async fn wait_for_status(panel: &Panel, server_id: &str, expected: &str) -> Value {
+    wait_for(&format!("the server to be {expected}"), || {
+        let path = format!("/api/v1/servers/{server_id}");
+        let expected = expected.to_owned();
+
+        async move {
+            let response = panel
+                .request(reqwest::Method::GET, &path)
+                .send()
+                .await
+                .ok()?;
+            let server: Value = response.json().await.ok()?;
+
+            (server["status"] == expected).then_some(server)
+        }
+    })
+    .await
+}
+
+async fn expect_status(response: reqwest::Response, expected: StatusCode, what: &str) -> Value {
+    let status = response.status();
+    let text = response.text().await.unwrap_or_default();
+    assert_eq!(status, expected, "{what}: {text}");
+    serde_json::from_str(&text).unwrap_or(Value::Null)
+}
+
+async fn parity_media_flow(panel: &Panel) {
+    let template = expect_status(
+        panel
+            .post_json(
+                "/api/v1/templates",
+                json!({
+                    "name": "e2e-alpine.qcow2",
+                    "distribution": "Alpine",
+                    "version": "3.22",
+                    "architecture": "x86_64",
+                    "format": "qcow2",
+                    "source": "https://example.test/alpine.qcow2",
+                    "source_kind": "url"
+                }),
+            )
+            .await,
+        StatusCode::CREATED,
+        "template created",
+    )
+    .await;
+    let template_id = template["id"].as_str().expect("a template id");
+    let listed = panel.get_json("/api/v1/templates").await;
+    assert_eq!(listed["data"].as_array().expect("a page").len(), 1);
+    expect_status(
+        panel
+            .delete(&format!("/api/v1/templates/{template_id}"))
+            .await,
+        StatusCode::NO_CONTENT,
+        "template deleted",
+    )
+    .await;
+
+    let iso = expect_status(
+        panel
+            .post_json(
+                "/api/v1/isos",
+                json!({
+                    "name": "e2e-rescue.iso",
+                    "distribution": "Debian",
+                    "architecture": "x86_64",
+                    "source": "https://example.test/rescue.iso",
+                    "source_kind": "url"
+                }),
+            )
+            .await,
+        StatusCode::CREATED,
+        "iso registered",
+    )
+    .await;
+    let iso_id = iso["id"].as_str().expect("an iso id");
+    expect_status(
+        panel.delete(&format!("/api/v1/isos/{iso_id}")).await,
+        StatusCode::NO_CONTENT,
+        "iso deleted",
+    )
+    .await;
+
+    let group = expect_status(
+        panel
+            .post_json("/api/v1/media-groups", json!({ "name": "e2e-staff" }))
+            .await,
+        StatusCode::CREATED,
+        "media group created",
+    )
+    .await;
+    let group_id = group["id"].as_str().expect("a group id");
+    expect_status(
+        panel
+            .delete(&format!("/api/v1/media-groups/{group_id}"))
+            .await,
+        StatusCode::NO_CONTENT,
+        "media group deleted",
+    )
+    .await;
+
+    let distribution = expect_status(
+        panel
+            .post_json(
+                "/api/v1/distributions",
+                json!({
+                    "name": "Alpine",
+                    "version": "3.22",
+                    "family": "linux",
+                    "architecture": "x86_64"
+                }),
+            )
+            .await,
+        StatusCode::CREATED,
+        "distribution created",
+    )
+    .await;
+    let distribution_id = distribution["id"].as_str().expect("a distribution id");
+    expect_status(
+        panel
+            .delete(&format!("/api/v1/distributions/{distribution_id}"))
+            .await,
+        StatusCode::NO_CONTENT,
+        "distribution deleted",
+    )
+    .await;
+}
+
+async fn parity_storage_flow(panel: &Panel, node_id: &str) {
+    let pool = expect_status(
+        panel
+            .post_json(
+                "/api/v1/storage/pools",
+                json!({ "name": "e2e-pool", "kind": "file", "path": "/var/lib/leaf" }),
+            )
+            .await,
+        StatusCode::CREATED,
+        "pool created",
+    )
+    .await;
+    let pool_id = pool["id"].as_str().expect("a pool id");
+
+    let volume = expect_status(
+        panel
+            .post_json(
+                "/api/v1/volumes",
+                json!({
+                    "name": "e2e-data",
+                    "size_gb": 5,
+                    "pool_id": pool_id,
+                    "format": "raw"
+                }),
+            )
+            .await,
+        StatusCode::CREATED,
+        "volume created",
+    )
+    .await;
+    let volume_id = volume["id"].as_str().expect("a volume id");
+
+    let resized = expect_status(
+        panel
+            .post_json(
+                &format!("/api/v1/volumes/{volume_id}/resize"),
+                json!({ "size_gb": 10 }),
+            )
+            .await,
+        StatusCode::OK,
+        "volume resized",
+    )
+    .await;
+    assert_eq!(resized["size_gb"], 10);
+
+    expect_status(
+        panel.delete(&format!("/api/v1/volumes/{volume_id}")).await,
+        StatusCode::NO_CONTENT,
+        "volume deleted",
+    )
+    .await;
+    expect_status(
+        panel
+            .delete(&format!("/api/v1/storage/pools/{pool_id}"))
+            .await,
+        StatusCode::NO_CONTENT,
+        "pool deleted",
+    )
+    .await;
+
+    expect_status(
+        panel
+            .post_json(
+                "/api/v1/storage/servers",
+                json!({ "name": "e2e-nas", "kind": "ssh", "address": "10.0.0.20" }),
+            )
+            .await,
+        StatusCode::CREATED,
+        "storage server registered",
+    )
+    .await;
+
+    // The mock node reports one pool, so the capacity refresh succeeds and the
+    // health refresh returns the node's empty SMART and RAID lists.
+    let capacity = panel
+        .request(
+            reqwest::Method::POST,
+            &format!("/api/v1/storage/nodes/{node_id}/capacity"),
+        )
+        .send()
+        .await
+        .expect("the request reaches the API");
+    assert_eq!(
+        capacity.status(),
+        StatusCode::NO_CONTENT,
+        "capacity refreshed"
+    );
+}
+
+async fn parity_firewall_flow(panel: &Panel, server_id: &str) {
+    let rule = json!({
+        "action": "allow",
+        "protocol": "tcp",
+        "source": "0.0.0.0/0",
+        "destination": "0.0.0.0/0",
+        "ports": "443"
+    });
+    let plan = expect_status(
+        panel
+            .post_json(
+                "/api/v1/firewall/plans",
+                json!({ "name": "e2e-web", "scope": "admin", "rules": [rule] }),
+            )
+            .await,
+        StatusCode::CREATED,
+        "firewall plan created",
+    )
+    .await;
+    let plan_id = plan["id"].as_str().expect("a plan id");
+
+    let applied = expect_status(
+        panel
+            .post_json(
+                &format!("/api/v1/firewall/plans/{plan_id}/apply"),
+                json!({ "server_id": server_id }),
+            )
+            .await,
+        StatusCode::OK,
+        "firewall plan applied",
+    )
+    .await;
+    assert_eq!(applied["plan_id"], plan_id);
+
+    let current = panel
+        .get_json(&format!("/api/v1/servers/{server_id}/firewall"))
+        .await;
+    assert_eq!(current["plan_id"], plan_id);
+
+    let blocked = panel
+        .delete(&format!("/api/v1/firewall/plans/{plan_id}"))
+        .await;
+    assert_eq!(blocked.status(), StatusCode::CONFLICT, "plan in use");
+
+    expect_status(
+        panel
+            .delete(&format!("/api/v1/servers/{server_id}/firewall"))
+            .await,
+        StatusCode::NO_CONTENT,
+        "server firewall cleared",
+    )
+    .await;
+    expect_status(
+        panel
+            .delete(&format!("/api/v1/firewall/plans/{plan_id}"))
+            .await,
+        StatusCode::NO_CONTENT,
+        "firewall plan deleted",
+    )
+    .await;
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the backup scenario covers destinations, plans, backup, restore, and panel backups"
+)]
+async fn parity_backups_flow(panel: &Panel, server_id: &str) {
+    let destination = expect_status(
+        panel
+            .post_json(
+                "/api/v1/backups/servers",
+                json!({
+                    "name": "e2e-local",
+                    "kind": "local",
+                    "directory": "/tmp",
+                    "nodes": []
+                }),
+            )
+            .await,
+        StatusCode::CREATED,
+        "backup destination registered",
+    )
+    .await;
+    let destination_id = destination["id"].as_str().expect("a destination id");
+
+    let reachable = expect_status(
+        panel
+            .post_json(
+                &format!("/api/v1/backups/servers/{destination_id}/test"),
+                json!({}),
+            )
+            .await,
+        StatusCode::OK,
+        "destination tested",
+    )
+    .await;
+    assert_eq!(reachable["reachable"], true);
+
+    let plan = expect_status(
+        panel
+            .post_json(
+                "/api/v1/backups/plans",
+                json!({
+                    "name": "e2e-nightly",
+                    "backup_type": "full",
+                    "frequency_cron": "0 2 * * *",
+                    "run_time": "02:00",
+                    "rotation": 7,
+                    "compression": true,
+                    "target": destination_id
+                }),
+            )
+            .await,
+        StatusCode::CREATED,
+        "backup plan created",
+    )
+    .await;
+    let plan_id = plan["id"].as_str().expect("a plan id");
+
+    let backup = expect_status(
+        panel
+            .post_json(
+                "/api/v1/backups",
+                json!({
+                    "server_id": server_id,
+                    "destination_id": destination_id,
+                    "backup_type": "full"
+                }),
+            )
+            .await,
+        StatusCode::CREATED,
+        "manual backup created",
+    )
+    .await;
+    let backup_id = backup["id"].as_str().expect("a backup id");
+
+    let completed = expect_status(
+        panel
+            .post_json(
+                &format!("/api/v1/backups/{backup_id}/complete"),
+                json!({ "archive_path": "/backups/e2e.tar.zst", "size_bytes": 4096 }),
+            )
+            .await,
+        StatusCode::OK,
+        "backup completed",
+    )
+    .await;
+    assert_eq!(completed["status"], "successful");
+
+    let restored = expect_status(
+        panel
+            .post_json(&format!("/api/v1/backups/{backup_id}/restore"), json!({}))
+            .await,
+        StatusCode::OK,
+        "backup restored",
+    )
+    .await;
+    assert_eq!(restored["status"], "successful");
+    wait_for_status(panel, server_id, "running").await;
+    wait_for("the backup to be marked restored", || async {
+        let history = panel
+            .get_json(&format!("/api/v1/servers/{server_id}/backups"))
+            .await;
+        history
+            .as_array()
+            .and_then(|items| items.first())
+            .and_then(|backup| backup["status"].as_str())
+            .filter(|status| *status == "restored")
+            .map(|status| status.to_owned())
+    })
+    .await;
+
+    let history = panel
+        .get_json(&format!("/api/v1/servers/{server_id}/backups"))
+        .await;
+    assert_eq!(history.as_array().expect("a list").len(), 1);
+
+    let panel_backup = expect_status(
+        panel
+            .post_json(
+                "/api/v1/backups/panel",
+                json!({ "location": "/backups/panel.sql", "size_bytes": 2048 }),
+            )
+            .await,
+        StatusCode::CREATED,
+        "panel backup recorded",
+    )
+    .await;
+    assert_eq!(panel_backup["size_bytes"], 2048);
+
+    expect_status(
+        panel
+            .delete(&format!("/api/v1/backups/plans/{plan_id}"))
+            .await,
+        StatusCode::NO_CONTENT,
+        "backup plan deleted",
+    )
+    .await;
+    expect_status(
+        panel
+            .delete(&format!("/api/v1/backups/servers/{destination_id}"))
+            .await,
+        StatusCode::NO_CONTENT,
+        "backup destination deleted",
+    )
+    .await;
+}
+
+async fn parity_operations_flow(panel: &Panel, server_id: &str, node_id: &str) {
+    let task = expect_status(
+        panel
+            .post_json(
+                "/api/v1/tasks",
+                json!({ "task_type": "backup", "subject_kind": "server", "subject_id": server_id }),
+            )
+            .await,
+        StatusCode::CREATED,
+        "task queued",
+    )
+    .await;
+    let task_id = task["id"].as_str().expect("a task id");
+    expect_status(
+        panel
+            .post_json(&format!("/api/v1/tasks/{task_id}/start"), json!({}))
+            .await,
+        StatusCode::OK,
+        "task started",
+    )
+    .await;
+    let done = expect_status(
+        panel
+            .post_json(
+                &format!("/api/v1/tasks/{task_id}/succeed"),
+                json!({ "result": { "ok": true } }),
+            )
+            .await,
+        StatusCode::OK,
+        "task succeeded",
+    )
+    .await;
+    assert_eq!(done["status"], "succeeded");
+
+    let tasks = panel.get_json("/api/v1/tasks").await;
+    assert!(
+        !tasks["data"].as_array().expect("a page").is_empty(),
+        "{tasks}"
+    );
+
+    let sample = expect_status(
+        panel
+            .post_json(
+                &format!("/api/v1/nodes/{node_id}/samples"),
+                json!({ "metric": "load", "value": 0.5 }),
+            )
+            .await,
+        StatusCode::CREATED,
+        "node sample recorded",
+    )
+    .await;
+    assert_eq!(sample["metric"], "load");
+
+    let server_sample = expect_status(
+        panel
+            .post_json(
+                &format!("/api/v1/servers/{server_id}/samples"),
+                json!({ "metric": "cpu", "value": 95.0, "sustained_minutes": 10,
+                        "cpu_policy": { "enabled": true, "threshold_percent": 90, "window_minutes": 5 } }),
+            )
+            .await,
+        StatusCode::CREATED,
+        "server sample recorded",
+    )
+    .await;
+    assert_eq!(server_sample["metric"], "cpu");
+
+    let alerts = panel.get_json("/api/v1/alerts").await;
+    let alerts = alerts.as_array().expect("a list");
+    assert_eq!(alerts.len(), 1);
+    let alert_id = alerts[0]["id"].as_str().expect("an alert id");
+    expect_status(
+        panel
+            .post_json(&format!("/api/v1/alerts/{alert_id}/acknowledge"), json!({}))
+            .await,
+        StatusCode::OK,
+        "alert acknowledged",
+    )
+    .await;
+
+    let logs = panel.get_json("/api/v1/logs").await;
+    assert!(logs["data"].is_array(), "{logs}");
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the network scenario covers IP pools, VPCs, NAT, and security groups"
+)]
+async fn parity_network_flow(panel: &Panel, server_id: &str) {
+    let pool = expect_status(
+        panel
+            .post_json(
+                "/api/v1/ip-pools",
+                json!({
+                    "name": "e2e-public",
+                    "cidr": "203.0.113.0/28",
+                    "gateway": "203.0.113.1"
+                }),
+            )
+            .await,
+        StatusCode::CREATED,
+        "ip pool created",
+    )
+    .await;
+    let pool_id = pool["id"].as_str().expect("a pool id");
+    expect_status(
+        panel
+            .post_json(
+                &format!("/api/v1/ip-pools/{pool_id}/addresses"),
+                json!({ "address": "203.0.113.10" }),
+            )
+            .await,
+        StatusCode::OK,
+        "address added",
+    )
+    .await;
+    let allocated = expect_status(
+        panel
+            .post_json(
+                &format!("/api/v1/ip-pools/{pool_id}/allocate"),
+                json!({ "server_id": server_id }),
+            )
+            .await,
+        StatusCode::OK,
+        "address allocated",
+    )
+    .await;
+    assert_eq!(allocated["state"], "assigned");
+
+    let vpc = expect_status(
+        panel
+            .post_json(
+                "/api/v1/vpcs",
+                json!({
+                    "name": "e2e-backend",
+                    "server_group_id": "01a28000-0000-7000-8000-000000000001"
+                }),
+            )
+            .await,
+        StatusCode::CREATED,
+        "vpc created",
+    )
+    .await;
+    let vpc_id = vpc["id"].as_str().expect("a vpc id");
+    let subnet = expect_status(
+        panel
+            .post_json(
+                &format!("/api/v1/vpcs/{vpc_id}/subnets"),
+                json!({ "cidr": "10.10.0.0/24", "gateway": "10.10.0.1" }),
+            )
+            .await,
+        StatusCode::OK,
+        "vpc subnet added",
+    )
+    .await;
+    let subnet_id = subnet["subnets"][0]["id"].as_str().expect("a subnet id");
+    expect_status(
+        panel
+            .post_json(
+                &format!("/api/v1/vpcs/{vpc_id}/nat"),
+                json!({ "subnet_id": subnet_id }),
+            )
+            .await,
+        StatusCode::CREATED,
+        "nat gateway created",
+    )
+    .await;
+
+    let group = expect_status(
+        panel
+            .post_json("/api/v1/security-groups", json!({ "name": "e2e-web" }))
+            .await,
+        StatusCode::CREATED,
+        "security group created",
+    )
+    .await;
+    let group_id = group["id"].as_str().expect("a group id");
+    let with_rule = expect_status(
+        panel
+            .post_json(
+                &format!("/api/v1/security-groups/{group_id}/rules"),
+                json!({
+                    "direction": "ingress",
+                    "protocol": "tcp",
+                    "cidr": "0.0.0.0/0",
+                    "port_min": 80,
+                    "port_max": 443,
+                    "allow": true
+                }),
+            )
+            .await,
+        StatusCode::OK,
+        "security rule added",
+    )
+    .await;
+    assert_eq!(with_rule["rules"].as_array().expect("rules").len(), 1);
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the lifecycle scenario covers hostname, password, notes, config, lock, resize, rebuild, rescue, and disk move"
+)]
+async fn parity_lifecycle_flow(panel: &Panel, server_id: &str) {
+    let path = format!("/api/v1/servers/{server_id}");
+
+    let hostname = expect_status(
+        panel
+            .put_json(
+                &format!("{path}/hostname"),
+                json!({ "hostname": "e2e-web.example.com" }),
+            )
+            .await,
+        StatusCode::OK,
+        "hostname set",
+    )
+    .await;
+    assert_eq!(hostname["hostname"], "e2e-web.example.com");
+
+    expect_status(
+        panel
+            .put_json(
+                &format!("{path}/root-password"),
+                json!({ "root_password": "new-root-password" }),
+            )
+            .await,
+        StatusCode::OK,
+        "root password set",
+    )
+    .await;
+
+    let notes = expect_status(
+        panel
+            .put_json(
+                &format!("{path}/notes"),
+                json!({ "notes": "e2e", "tags": ["web"] }),
+            )
+            .await,
+        StatusCode::OK,
+        "notes set",
+    )
+    .await;
+    assert_eq!(notes["notes"], "e2e");
+
+    expect_status(
+        panel
+            .put_json(
+                &format!("{path}/configuration"),
+                json!({ "boot_order": ["disk", "cdrom"], "cpu_mode": "host-passthrough" }),
+            )
+            .await,
+        StatusCode::OK,
+        "configuration set",
+    )
+    .await;
+
+    let locked = expect_status(
+        panel
+            .put_json(&format!("{path}/lock"), json!({ "locked": true }))
+            .await,
+        StatusCode::OK,
+        "server locked",
+    )
+    .await;
+    assert_eq!(locked["locked"], true);
+
+    let refused = panel
+        .put_json(
+            &format!("{path}/hostname"),
+            json!({ "hostname": "blocked.example.com" }),
+        )
+        .await;
+    assert_eq!(
+        refused.status(),
+        StatusCode::CONFLICT,
+        "locked server refuses hostname"
+    );
+
+    expect_status(
+        panel
+            .put_json(&format!("{path}/lock"), json!({ "locked": false }))
+            .await,
+        StatusCode::OK,
+        "server unlocked",
+    )
+    .await;
+
+    let resized = expect_status(
+        panel
+            .post_json(
+                &format!("{path}/resize"),
+                json!({ "cores": 4, "memory_mb": 2048, "disk_gb": 20 }),
+            )
+            .await,
+        StatusCode::ACCEPTED,
+        "resize accepted",
+    )
+    .await;
+    assert_eq!(resized["status"], "resizing");
+    let running = wait_for_status(panel, server_id, "running").await;
+    assert_eq!(running["cores"], 4);
+
+    let rebuilt = expect_status(
+        panel
+            .post_json(
+                &format!("{path}/rebuild"),
+                json!({ "template": "alpine-3.22", "root_password": "long-enough-password" }),
+            )
+            .await,
+        StatusCode::ACCEPTED,
+        "rebuild accepted",
+    )
+    .await;
+    assert_eq!(rebuilt["status"], "rebuilding");
+    wait_for_status(panel, server_id, "running").await;
+
+    let rescued = expect_status(
+        panel
+            .post_json(
+                &format!("{path}/rescue"),
+                json!({ "password": "rescue-pw" }),
+            )
+            .await,
+        StatusCode::ACCEPTED,
+        "rescue enabled",
+    )
+    .await;
+    assert_eq!(rescued["rescue_enabled"], true);
+    expect_status(
+        panel
+            .request(reqwest::Method::DELETE, &format!("{path}/rescue"))
+            .send()
+            .await
+            .expect("the request reaches the API"),
+        StatusCode::OK,
+        "rescue disabled",
+    )
+    .await;
+
+    expect_status(
+        panel
+            .post_json(
+                &format!("{path}/migrate-disk"),
+                json!({ "from_pool": "local", "to_pool": "local2" }),
+            )
+            .await,
+        StatusCode::ACCEPTED,
+        "disk move accepted",
+    )
+    .await;
 }
 
 /// Open a WebSocket with the session cookie the panel issued.
