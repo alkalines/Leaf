@@ -168,6 +168,7 @@ pub struct ServerService {
     /// reservation write serialize against overlapping migrations.
     migration_gates:
         std::sync::Mutex<std::collections::BTreeMap<NodeId, Arc<tokio::sync::Mutex<()>>>>,
+    placement_lock: tokio::sync::Mutex<()>,
 }
 
 impl ServerService {
@@ -207,6 +208,7 @@ impl ServerService {
             passthrough,
             activity,
             migration_gates: std::sync::Mutex::default(),
+            placement_lock: tokio::sync::Mutex::default(),
         }
     }
 
@@ -397,6 +399,7 @@ impl ServerService {
             .find_by_id(new.node_id)
             .await?
             .ok_or_else(|| DomainError::not_found("node"))?;
+        let _placement = self.placement_lock.lock().await;
         if !actor.may_access_node(node.id()) {
             return Err(DomainError::not_found("node"));
         }
@@ -406,6 +409,20 @@ impl ServerService {
                 "the node is {}",
                 node.status()
             )));
+        }
+        let allocated = self.servers.list_by_node(node.id()).await?;
+        let allocated_cpu: u32 = allocated.iter().map(|s| s.spec().cores()).sum();
+        let allocated_memory: u64 = allocated.iter().map(|s| s.spec().memory_mb()).sum();
+        let allocated_disk: u64 = allocated.iter().map(|s| s.spec().disk_gb()).sum();
+        if !node.viable_for(
+            new.spec.cores(),
+            new.spec.memory_mb(),
+            new.spec.disk_gb(),
+            allocated_cpu,
+            allocated_memory,
+            allocated_disk,
+        ) {
+            return Err(DomainError::conflict("no capacity left on the node"));
         }
 
         let mut server = Server::new(
@@ -434,6 +451,19 @@ impl ServerService {
             let _ = self.addresses.release(server.id(), actor.user_id).await;
             return Err(error);
         }
+        if let Some(allocation) = self
+            .servers
+            .list_allocations(node.id())
+            .await?
+            .into_iter()
+            .filter(domain_servers::Allocation::is_free)
+            .min_by_key(domain_servers::Allocation::port)
+        {
+            let _ = self
+                .servers
+                .bind_allocation(allocation.id(), server.id())
+                .await;
+        }
         self.jobs
             .enqueue(Job::Provision {
                 server: server.clone(),
@@ -452,6 +482,41 @@ impl ServerService {
         .await?;
 
         Ok(server)
+    }
+
+    /// Pick the first viable node for a resource request.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when no node has capacity.
+    pub async fn select_node(
+        &self,
+        cpu_cores: u32,
+        memory_mb: u64,
+        disk_gb: u64,
+    ) -> Result<NodeId, DomainError> {
+        let _placement = self.placement_lock.lock().await;
+        let nodes = self.nodes.list().await?;
+        for node in nodes {
+            if node.status() != NodeStatus::Online {
+                continue;
+            }
+            let allocated = self.servers.list_by_node(node.id()).await?;
+            let allocated_cpu: u32 = allocated.iter().map(|s| s.spec().cores()).sum();
+            let allocated_memory: u64 = allocated.iter().map(|s| s.spec().memory_mb()).sum();
+            let allocated_disk: u64 = allocated.iter().map(|s| s.spec().disk_gb()).sum();
+            if node.viable_for(
+                cpu_cores,
+                memory_mb,
+                disk_gb,
+                allocated_cpu,
+                allocated_memory,
+                allocated_disk,
+            ) {
+                return Ok(node.id());
+            }
+        }
+        Err(DomainError::conflict("no node has capacity for the server"))
     }
 
     /// Request a power action, recording it and enqueueing the work.

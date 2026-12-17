@@ -2218,3 +2218,77 @@ async fn console_commands_run_record_history_and_refuse_offline_servers() {
     .await;
     assert_eq!(offline.status(), StatusCode::BAD_GATEWAY);
 }
+
+#[tokio::test]
+async fn automatic_placement_selects_a_node_and_binds_a_free_allocation() {
+    use domain_servers::Allocation;
+    use leaf_kernel::id::AllocationId;
+
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let allocation = Allocation::new(
+        AllocationId::new(),
+        fixture.node,
+        "10.0.0.5".parse().expect("ip"),
+        25565,
+    );
+    fixture
+        .harness
+        .servers
+        .create_allocation(&allocation)
+        .await
+        .expect("stored");
+
+    let created = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/servers")
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"name":"auto","kind":"container","cores":1,"memory_mb":512,"disk_gb":5,"image":"images:alpine/3.22"}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::ACCEPTED);
+    let bytes = axum::body::to_bytes(created.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let server: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    let id: leaf_kernel::id::ServerId = server["id"].as_str().expect("id").parse().expect("uuid");
+    let bound = fixture
+        .harness
+        .servers
+        .find_allocation(allocation.id())
+        .await
+        .expect("reads")
+        .expect("exists");
+    assert_eq!(bound.server_id(), Some(id));
+
+    let mut node = fixture
+        .harness
+        .nodes
+        .find_by_id(fixture.node)
+        .await
+        .expect("reads")
+        .expect("exists");
+    node.set_capacity_details(1, 512, 5, 0, 0, 0)
+        .expect("capacity");
+    fixture.harness.nodes.update(&node).await.expect("updated");
+    let no_capacity = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/servers")
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"name":"too-big","kind":"container","cores":4,"memory_mb":4096,"disk_gb":50,"image":"images:alpine/3.22"}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(no_capacity.status(), StatusCode::CONFLICT);
+}

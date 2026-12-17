@@ -32,7 +32,7 @@ use utoipa::ToSchema;
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct CreateServer {
     /// The node to place it on.
-    pub node_id: String,
+    pub node_id: Option<String>,
     /// The operator-facing name.
     pub name: String,
     /// `vm`, `container` or `game`.
@@ -528,10 +528,16 @@ pub async fn create(
     State(state): State<AppState>,
     Json(request): Json<CreateServer>,
 ) -> Result<(StatusCode, Json<ServerView>), ApiError> {
-    let node_id: NodeId = request
-        .node_id
-        .parse()
-        .map_err(|_| ApiError::bad_request("malformed node id"))?;
+    let node_id: NodeId = match request.node_id.as_deref() {
+        Some(text) => text
+            .parse()
+            .map_err(|_| ApiError::bad_request("malformed node id"))?,
+        None => state
+            .servers
+            .select_node(request.cores, request.memory_mb, request.disk_gb)
+            .await
+            .map_err(ApiError::from)?,
+    };
     let kind = parse_kind(&request.kind)?;
     let actor = actor(&state, user).await?;
 
