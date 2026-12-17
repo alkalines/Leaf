@@ -48,6 +48,8 @@ pub struct Server {
     #[serde(default)]
     iso_id: Option<Uuid>,
     #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
     notes: String,
     #[serde(default)]
     tags: BTreeSet<String>,
@@ -120,6 +122,7 @@ impl Server {
             status: ServerStatus::Provisioning,
             error_reason: None,
             provider_id: None,
+            description: None,
             extras: BTreeMap::new(),
             hostname: None,
             template_id: None,
@@ -285,6 +288,26 @@ impl Server {
     #[must_use]
     pub fn speed_caps(&self) -> SpeedCaps {
         self.speed_caps
+    }
+
+    /// The operator-facing description, when set.
+    #[must_use]
+    pub fn description(&self) -> Option<&str> {
+        self.description.as_deref()
+    }
+
+    /// Replace the description.
+    pub fn set_description(&mut self, description: Option<String>) {
+        self.description = description;
+    }
+
+    /// Replace the Docker image.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the image is blank.
+    pub fn set_image(&mut self, image: impl Into<String>) -> Result<(), DomainError> {
+        self.spec.set_image(image)
     }
 
     /// The resource limits applied to the instance.

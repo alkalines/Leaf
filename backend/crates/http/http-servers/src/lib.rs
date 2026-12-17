@@ -91,6 +91,10 @@ pub struct CreateServer {
 pub struct UpdateServer {
     /// A new name.
     pub name: Option<String>,
+    /// A new description.
+    pub description: Option<String>,
+    /// A new Docker image.
+    pub image: Option<String>,
 }
 
 /// What an administrator changes about a server's limits.
@@ -155,6 +159,8 @@ pub struct ServerView {
     pub status: String,
     /// Why it failed, when it did.
     pub error_reason: Option<String>,
+    /// The operator-facing description, when set.
+    pub description: Option<String>,
     /// Virtual CPU cores.
     pub cores: u32,
     /// Memory, in megabytes.
@@ -792,30 +798,82 @@ pub async fn update(
     Json(changes): Json<UpdateServer>,
 ) -> Result<Json<ServerView>, ApiError> {
     let id = parse_server(&id)?;
-    let required: &[ServerPermission] = if changes.name.is_some() {
-        &[ServerPermission::SettingsRename]
-    } else {
-        &[]
-    };
-    let (server, actor) = actor_for_server(
+    let mut required = Vec::new();
+    if changes.name.is_some() {
+        required.push(ServerPermission::SettingsRename);
+    }
+    if changes.description.is_some() {
+        required.push(ServerPermission::SettingsDescription);
+    }
+    if changes.image.is_some() {
+        required.push(ServerPermission::StartupDockerImage);
+    }
+    let (mut server, actor) = actor_for_server(
         &state,
         user.id,
         user.permissions,
         user.is_admin,
         id,
-        required,
+        &required,
     )
     .await?;
 
-    let server = if let Some(name) = changes.name {
+    if let Some(name) = changes.name {
+        server = state
+            .servers
+            .rename(actor.clone(), id, name)
+            .await
+            .map_err(ApiError::from)?;
+    }
+    if let Some(description) = changes.description {
+        if !state.editable_descriptions {
+            return Err(ApiError::forbidden());
+        }
+        let previous = server.description().map(str::to_owned);
+        server.set_description(Some(description.clone()));
         state
             .servers
-            .rename(actor, id, name)
+            .servers()
+            .update(&server)
             .await
-            .map_err(ApiError::from)?
-    } else {
-        server
-    };
+            .map_err(ApiError::from)?;
+        state
+            .activity
+            .record(
+                app_operations::ActivityDraft::new(
+                    "server:description.update",
+                    vec![app_operations::ActivitySubject::server(server.id())],
+                )
+                .with_actor(actor.user_id)
+                .with_properties(serde_json::json!({
+                    "old": previous,
+                    "new": description,
+                })),
+            )
+            .await
+            .map_err(ApiError::from)?;
+    }
+    if let Some(image) = changes.image {
+        server.set_image(image).map_err(ApiError::from)?;
+        state
+            .servers
+            .servers()
+            .update(&server)
+            .await
+            .map_err(ApiError::from)?;
+        state
+            .activity
+            .record(
+                app_operations::ActivityDraft::new(
+                    "server:image.update",
+                    vec![app_operations::ActivitySubject::server(server.id())],
+                )
+                .with_actor(actor.user_id)
+                .with_properties(serde_json::json!({ "image": server.spec().image() })),
+            )
+            .await
+            .map_err(ApiError::from)?;
+    }
 
     Ok(Json(view(&server)))
 }
@@ -1226,6 +1284,7 @@ pub(crate) fn view(server: &Server) -> ServerView {
         owner_type,
         organization_id,
         node_id: server.node_id().to_string(),
+        description: server.description().map(str::to_owned),
         name: server.name().to_string(),
         kind: server.kind().as_str().to_owned(),
         status: server.status().as_str().to_owned(),
@@ -1340,6 +1399,38 @@ fn parse_action(text: &str) -> Result<PowerAction, ApiError> {
     }
 }
 
+/// `GET /servers/{id}/resources`: the current resource utilization.
+///
+/// # Errors
+///
+/// Returns `404` for an invisible server and `503` when the node cannot be
+/// reached.
+#[utoipa::path(get, path = "/api/v1/servers/{id}/resources", operation_id = "getServerResources", params(("id" = String, description = "The server id")), responses((status = 200, body = StatsMessage), (status = 401, description = "no session"), (status = 404, description = "not found"), (status = 503, description = "node unreachable")))]
+pub async fn resources(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<StatsMessage>, ApiError> {
+    let id = parse_server(&id)?;
+    let (server, _) =
+        actor_for_server(&state, user.id, user.permissions, user.is_admin, id, &[]).await?;
+    let provider_id = server
+        .provider_id()
+        .ok_or_else(|| ApiError::from(DomainError::conflict("the server has no instance yet")))?;
+    let reading = state
+        .servers
+        .gateway()
+        .instance_stats(server.node_id(), provider_id)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(StatsMessage {
+        cpu_centi: reading.cpu_centi,
+        memory_used_mb: reading.memory_used_mb,
+        memory_limit_mb: reading.memory_limit_mb,
+        disk_used_gb: reading.disk_used_gb,
+    }))
+}
+
 /// `PATCH /servers/{id}/limits`: update resource and feature limits.
 ///
 /// # Errors
@@ -1425,6 +1516,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/servers/{id}/transfers", post(transfer))
         .route("/api/v1/servers/{id}/stats/stream", route_get(stats_stream))
         .route("/api/v1/servers/{id}/addresses", route_get(addresses))
+        .route("/api/v1/servers/{id}/resources", route_get(resources))
         .route("/api/v1/servers/{id}/console", route_get(console))
         .route("/api/v1/admin/servers", route_get(admin_list))
         .route(
@@ -1448,6 +1540,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             addresses,
             update,
             update_limits,
+            resources,
             remove,
             power,
             power_history,

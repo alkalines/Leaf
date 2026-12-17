@@ -542,6 +542,7 @@ impl Harness {
                 dns,
                 cipher: Arc::new(FakeCipher),
                 features: ClientFeatures::default(),
+                editable_descriptions: true,
                 rate_limiter,
                 transfer_signer: Arc::new(leaf_kernel::transfer::TransferSigner::new(
                     b"test-transfer-secret".to_vec(),

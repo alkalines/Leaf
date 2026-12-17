@@ -863,6 +863,7 @@ async fn build_state(
         firewall,
         backups,
         operations,
+        editable_descriptions: config.editable_descriptions,
         activity: activity_service,
         webhooks: webhook_service,
         clustering,

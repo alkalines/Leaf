@@ -96,6 +96,8 @@ pub struct AppState {
     pub rate_limiter: Arc<app_access::RateLimiter>,
     /// Signs and verifies direct file transfer grants.
     pub transfer_signer: Arc<leaf_kernel::transfer::TransferSigner>,
+    /// Whether owners may edit server descriptions.
+    pub editable_descriptions: bool,
     /// Role and permission use cases.
     pub access: Arc<app_access::AccessService>,
     /// Organization use cases.

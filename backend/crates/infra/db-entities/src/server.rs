@@ -22,6 +22,7 @@ pub struct Model {
     pub disk_gb: i64,
     pub image: String,
     pub status: String,
+    pub description: Option<String>,
     pub error_reason: Option<String>,
     pub provider_id: Option<String>,
     #[sea_orm(column_type = "JsonBinary")]

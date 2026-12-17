@@ -50,6 +50,7 @@ impl ServerRepository for PgServerRepository {
             hostname: Set(server.hostname().map(str::to_owned)),
             template_id: Set(server.template_id()),
             iso_id: Set(server.iso_id()),
+            description: Set(server.description().map(str::to_owned)),
             notes: Set(server.notes().to_owned()),
             tags: Set(tags_to_json(server)),
             locked: Set(server.is_locked()),
@@ -114,6 +115,7 @@ impl ServerRepository for PgServerRepository {
             .ok_or_else(|| DomainError::not_found("server"))?;
 
         let mut active: server::ActiveModel = existing.into();
+        active.description = Set(server.description().map(str::to_owned));
         let (owner_type, owner_id) = owner_columns(server.owner());
         active.owner_type = Set(owner_type);
         active.owner_id = Set(owner_id);
@@ -123,6 +125,7 @@ impl ServerRepository for PgServerRepository {
         active.image = Set(server.spec().image().to_owned());
         active.name = Set(server.name().to_owned());
         active.node_id = Set(server.node_id().as_uuid());
+        active.description = Set(server.description().map(str::to_owned));
         active.status = Set(server.status().as_str().to_owned());
         active.error_reason = Set(server.error_reason().map(str::to_owned));
         active.provider_id = Set(server.provider_id().map(str::to_owned));
@@ -437,6 +440,7 @@ fn to_domain(row: server::Model) -> Result<Server, DomainError> {
     server.set_tags(from_string_json(&row.tags)).ok();
     server.set_template_id(row.template_id);
     server.set_iso_id(row.iso_id);
+    server.set_description(row.description);
     if let Some(hostname) = row.hostname {
         server.set_hostname(hostname)?;
     }

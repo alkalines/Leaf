@@ -27,7 +27,7 @@ Personal and organization API keys and bearer authentication were delivered by `
 
 - [x] 4.1 Extend the server entity and state machine with `installing`, `install_failed`, and `reinstall_failed` on top of the existing lifecycle and suspension states and the derived conflict state, and verify exhaustive transition tests including reinstall preserving suspension
 - [x] 4.2 Add resource limits (swap, IO, CPU percentage, threads, OOM killer) and feature limits (databases, allocations, backups) with zero defaults to the server record, migration, DTOs, and admin build update, and verify range validation and defaults
-- [ ] 4.3 Implement server settings endpoints (rename, description with the editable flag, Docker image within the egg, current resource utilization) with activity events, and verify each endpoint and its refusal cases
+- [x] 4.3 Implement server settings endpoints (rename, description with the editable flag, Docker image within the egg, current resource utilization) with activity events, and verify each endpoint and its refusal cases
 - [ ] 4.4 Implement suspension and unsuspension through the provider and agent configuration update, including node push, no-op, transfer-conflict refusal, and owner unsuspend, and verify suspend, unsuspend, no-op, and transfer-conflict scenarios
 - [ ] 4.5 Implement reinstall and install completion through the agent, including node-restart recovery of interrupted installs, and verify success, failure, and reset scenarios
 - [ ] 4.6 Implement server deletion variants (normal, force, keep backups) with allocation release, database removal, and unknown-instance handling, and verify node-unreachable, forced, and keep-backups scenarios

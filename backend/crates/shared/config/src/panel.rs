@@ -40,6 +40,8 @@ pub struct ApiConfig {
     pub signed_url_secret: String,
     /// How long a signed file transfer URL stays valid, in seconds.
     pub signed_url_ttl_seconds: i64,
+    /// Whether owners may edit server descriptions.
+    pub editable_descriptions: bool,
     /// Outbound mail settings.
     pub mail: MailConfig,
 }
@@ -80,6 +82,7 @@ impl Default for ApiConfig {
             handoff_secret: "leaf-dev-handoff-secret".to_owned(),
             signed_url_secret: "leaf-dev-signed-url-secret".to_owned(),
             signed_url_ttl_seconds: 900,
+            editable_descriptions: true,
             mail: MailConfig::default(),
         }
     }

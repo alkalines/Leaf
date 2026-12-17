@@ -1659,3 +1659,80 @@ async fn server_limits_default_to_zero_quotas_and_validate_updates() {
     .await;
     assert_eq!(invalid.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }
+
+#[tokio::test]
+async fn description_changes_respect_the_editable_flag_and_record_activity() {
+    let mut fixture = fixture().await;
+    let enabled = app(&fixture.harness);
+
+    let changed = send(
+        &enabled,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!("/api/v1/servers/{}", fixture.server))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"description":"primary web"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(changed.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(changed.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let server: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(server["description"], "primary web");
+
+    let records = fixture
+        .harness
+        .state
+        .activity
+        .list(&domain_operations::ActivityFilter {
+            subject: Some(domain_operations::ActivitySubject::server(fixture.server)),
+            ..domain_operations::ActivityFilter::default()
+        })
+        .await
+        .expect("lists activity");
+    assert!(
+        records
+            .iter()
+            .any(|record| record.event() == "server:description.update")
+    );
+
+    fixture.harness.state.editable_descriptions = false;
+    let disabled = app(&fixture.harness);
+    let refused = send(
+        &disabled,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!("/api/v1/servers/{}", fixture.server))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"description":"not allowed"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn resources_return_the_latest_reading() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let response = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/servers/{}/resources", fixture.server))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let stats: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert!(stats["memory_limit_mb"].is_number());
+}
