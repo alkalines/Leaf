@@ -22,6 +22,10 @@ pub struct Model {
     pub memory_total_mb: i64,
     /// Total disk, in gigabytes; zero means unknown.
     pub disk_total_gb: i64,
+    pub cpu_cores: i32,
+    pub cpu_overallocate_percent: i32,
+    pub memory_overallocate_percent: i32,
+    pub disk_overallocate_percent: i32,
 }
 
 /// A node hosts servers; the panel reads them through `servers.node_id`, so no

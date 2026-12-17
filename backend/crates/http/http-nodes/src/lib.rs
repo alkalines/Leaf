@@ -53,6 +53,14 @@ pub struct NodeView {
     pub memory_total_mb: u64,
     /// Total disk, in gigabytes; zero means unknown.
     pub disk_total_gb: u64,
+    /// Total CPU cores; zero means unknown.
+    pub cpu_cores: u32,
+    /// CPU overallocation percentage; `-1` means unlimited.
+    pub cpu_overallocate_percent: i32,
+    /// Memory overallocation percentage; `-1` means unlimited.
+    pub memory_overallocate_percent: i32,
+    /// Disk overallocation percentage; `-1` means unlimited.
+    pub disk_overallocate_percent: i32,
 }
 
 /// What an administrator changes about a node.
@@ -74,6 +82,14 @@ pub struct UpdateNode {
     pub memory_total_mb: Option<u64>,
     /// Total disk, in gigabytes.
     pub disk_total_gb: Option<u64>,
+    /// Total CPU cores.
+    pub cpu_cores: Option<u32>,
+    /// CPU overallocation percentage.
+    pub cpu_overallocate_percent: Option<i32>,
+    /// Memory overallocation percentage.
+    pub memory_overallocate_percent: Option<i32>,
+    /// Disk overallocation percentage.
+    pub disk_overallocate_percent: Option<i32>,
 }
 
 /// A port allocation on a node.
@@ -236,6 +252,10 @@ pub async fn update(
                 kinds: changes.kinds,
                 memory_total_mb: changes.memory_total_mb,
                 disk_total_gb: changes.disk_total_gb,
+                cpu_cores: changes.cpu_cores,
+                cpu_overallocate_percent: changes.cpu_overallocate_percent,
+                memory_overallocate_percent: changes.memory_overallocate_percent,
+                disk_overallocate_percent: changes.disk_overallocate_percent,
             },
         )
         .await
@@ -569,6 +589,10 @@ fn view(node: &domain_nodes::Node) -> NodeView {
         kinds: node.kinds().to_vec(),
         memory_total_mb: node.memory_total_mb(),
         disk_total_gb: node.disk_total_gb(),
+        cpu_cores: node.cpu_cores(),
+        cpu_overallocate_percent: node.cpu_overallocate_percent(),
+        memory_overallocate_percent: node.memory_overallocate_percent(),
+        disk_overallocate_percent: node.disk_overallocate_percent(),
     }
 }
 
@@ -585,6 +609,42 @@ fn allocation_view(allocation: &Allocation) -> AllocationView {
 fn parse_node(text: &str) -> Result<NodeId, ApiError> {
     text.parse()
         .map_err(|_| ApiError::bad_request("malformed node id"))
+}
+
+/// The resource request of `GET /nodes/deployable`.
+#[derive(Debug, Clone, Default, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DeployableQuery {
+    /// Requested CPU cores.
+    pub cpu_cores: Option<u32>,
+    /// Requested memory in megabytes.
+    pub memory_mb: Option<u64>,
+    /// Requested disk in gigabytes.
+    pub disk_gb: Option<u64>,
+}
+
+/// `GET /nodes/deployable`: nodes that can host the requested resources.
+///
+/// # Errors
+///
+/// Returns `403` without node list permission.
+#[utoipa::path(get, path = "/api/v1/nodes/deployable", operation_id = "listDeployableNodes", params(DeployableQuery), responses((status = 200, body = Vec<NodeView>), (status = 403, description = "refused")))]
+pub async fn deployable(
+    actor: Actor,
+    State(state): State<AppState>,
+    Query(query): Query<DeployableQuery>,
+) -> Result<Json<Vec<NodeView>>, ApiError> {
+    actor.require(Permission::NodeList)?;
+    let nodes = state
+        .nodes
+        .viable_nodes(
+            query.cpu_cores.unwrap_or(0),
+            query.memory_mb.unwrap_or(0),
+            query.disk_gb.unwrap_or(0),
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(nodes.iter().map(view).collect()))
 }
 
 fn parse_allocation(text: &str) -> Result<AllocationId, ApiError> {
@@ -612,6 +672,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/nodes", route_get(list).post(register))
         // Registered before the `{id}` route so the literal path wins.
         .route("/api/v1/nodes/placement", route_get(placement))
+        .route("/api/v1/nodes/deployable", route_get(deployable))
         .route(
             "/api/v1/nodes/{id}",
             route_get(get).patch(update).delete(remove),
@@ -639,6 +700,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             update,
             remove,
             placement,
+            deployable,
             list_allocations,
             create_allocation,
             get_allocation,
@@ -650,7 +712,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             UpdateNode,
             AllocationView,
             CreateAllocation,
-            PlacementView
+            PlacementView,
         ))
     )]
     struct Document;

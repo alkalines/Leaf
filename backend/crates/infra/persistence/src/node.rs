@@ -39,6 +39,10 @@ impl NodeRepository for PgNodeRepository {
             kinds: Set(Some(serde_json::json!(node.kinds()))),
             memory_total_mb: Set(to_db_capacity(node.memory_total_mb())),
             disk_total_gb: Set(to_db_capacity(node.disk_total_gb())),
+            cpu_cores: Set(i32::try_from(node.cpu_cores()).unwrap_or(i32::MAX)),
+            cpu_overallocate_percent: Set(node.cpu_overallocate_percent()),
+            memory_overallocate_percent: Set(node.memory_overallocate_percent()),
+            disk_overallocate_percent: Set(node.disk_overallocate_percent()),
         }
         .insert(&self.connection)
         .await
@@ -84,6 +88,10 @@ impl NodeRepository for PgNodeRepository {
         active.kinds = Set(Some(serde_json::json!(node.kinds())));
         active.memory_total_mb = Set(to_db_capacity(node.memory_total_mb()));
         active.disk_total_gb = Set(to_db_capacity(node.disk_total_gb()));
+        active.cpu_cores = Set(i32::try_from(node.cpu_cores()).unwrap_or(i32::MAX));
+        active.cpu_overallocate_percent = Set(node.cpu_overallocate_percent());
+        active.memory_overallocate_percent = Set(node.memory_overallocate_percent());
+        active.disk_overallocate_percent = Set(node.disk_overallocate_percent());
 
         active
             .update(&self.connection)
@@ -136,10 +144,14 @@ fn to_domain(row: node::Model) -> Result<Node, DomainError> {
     {
         node.set_kinds(kinds);
     }
-    node.set_capacity(
+    node.set_capacity_details(
+        u32::try_from(row.cpu_cores).unwrap_or(0),
         row.memory_total_mb.max(0).cast_unsigned(),
         row.disk_total_gb.max(0).cast_unsigned(),
-    );
+        row.cpu_overallocate_percent,
+        row.memory_overallocate_percent,
+        row.disk_overallocate_percent,
+    )?;
     Ok(node)
 }
 

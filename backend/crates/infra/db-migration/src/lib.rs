@@ -14,6 +14,7 @@ pub mod m20261220_000003_server_limits;
 pub mod m20261220_000004_server_description;
 pub mod m20261220_000005_allocation_attributes;
 pub mod m20261220_000006_server_metadata;
+pub mod m20261220_000007_node_capacity;
 
 /// Every migration, in the order they apply.
 pub struct Migrator;
@@ -35,6 +36,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261220_000004_server_description::Migration),
             Box::new(m20261220_000005_allocation_attributes::Migration),
             Box::new(m20261220_000006_server_metadata::Migration),
+            Box::new(m20261220_000007_node_capacity::Migration),
         ]
     }
 }

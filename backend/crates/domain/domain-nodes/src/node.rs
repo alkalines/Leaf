@@ -32,6 +32,18 @@ pub struct Node {
     /// Total disk, in gigabytes; zero means unknown.
     #[serde(default)]
     disk_total_gb: u64,
+    /// Total CPU cores; zero means unknown.
+    #[serde(default)]
+    cpu_cores: u32,
+    /// CPU overallocation percentage; `-1` means unlimited.
+    #[serde(default)]
+    cpu_overallocate_percent: i32,
+    /// Memory overallocation percentage; `-1` means unlimited.
+    #[serde(default)]
+    memory_overallocate_percent: i32,
+    /// Disk overallocation percentage; `-1` means unlimited.
+    #[serde(default)]
+    disk_overallocate_percent: i32,
 }
 
 impl Node {
@@ -76,6 +88,10 @@ impl Node {
             kinds: default_kinds(),
             memory_total_mb: 0,
             disk_total_gb: 0,
+            cpu_cores: 0,
+            cpu_overallocate_percent: 0,
+            memory_overallocate_percent: 0,
+            disk_overallocate_percent: 0,
         })
     }
 
@@ -112,6 +128,86 @@ impl Node {
     pub fn set_capacity(&mut self, memory_total_mb: u64, disk_total_gb: u64) {
         self.memory_total_mb = memory_total_mb;
         self.disk_total_gb = disk_total_gb;
+    }
+
+    /// Total CPU cores; zero means unknown.
+    #[must_use]
+    pub fn cpu_cores(&self) -> u32 {
+        self.cpu_cores
+    }
+    /// CPU overallocation percentage.
+    #[must_use]
+    pub fn cpu_overallocate_percent(&self) -> i32 {
+        self.cpu_overallocate_percent
+    }
+    /// Memory overallocation percentage.
+    #[must_use]
+    pub fn memory_overallocate_percent(&self) -> i32 {
+        self.memory_overallocate_percent
+    }
+    /// Disk overallocation percentage.
+    #[must_use]
+    pub fn disk_overallocate_percent(&self) -> i32 {
+        self.disk_overallocate_percent
+    }
+    /// Set capacity and overallocation percentages.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when an overallocation is below `-1`.
+    pub fn set_capacity_details(
+        &mut self,
+        cpu_cores: u32,
+        memory_total_mb: u64,
+        disk_total_gb: u64,
+        cpu_overallocate_percent: i32,
+        memory_overallocate_percent: i32,
+        disk_overallocate_percent: i32,
+    ) -> Result<(), DomainError> {
+        if cpu_overallocate_percent < -1
+            || memory_overallocate_percent < -1
+            || disk_overallocate_percent < -1
+        {
+            return Err(DomainError::validation(
+                "overallocate_percent",
+                "must be -1 or greater",
+            ));
+        }
+        self.cpu_cores = cpu_cores;
+        self.memory_total_mb = memory_total_mb;
+        self.disk_total_gb = disk_total_gb;
+        self.cpu_overallocate_percent = cpu_overallocate_percent;
+        self.memory_overallocate_percent = memory_overallocate_percent;
+        self.disk_overallocate_percent = disk_overallocate_percent;
+        Ok(())
+    }
+    /// Whether a new server fits on this node given the allocated resources.
+    #[must_use]
+    pub fn viable_for(
+        &self,
+        cpu_cores: u32,
+        memory_mb: u64,
+        disk_gb: u64,
+        allocated_cpu: u32,
+        allocated_memory_mb: u64,
+        allocated_disk_gb: u64,
+    ) -> bool {
+        if self.status == NodeStatus::Maintenance {
+            return false;
+        }
+        fits(
+            u64::from(self.cpu_cores),
+            self.cpu_overallocate_percent,
+            u64::from(allocated_cpu) + u64::from(cpu_cores),
+        ) && fits(
+            self.memory_total_mb,
+            self.memory_overallocate_percent,
+            allocated_memory_mb + memory_mb,
+        ) && fits(
+            self.disk_total_gb,
+            self.disk_overallocate_percent,
+            allocated_disk_gb + disk_gb,
+        )
     }
 
     /// The node identifier.
@@ -237,6 +333,15 @@ impl Node {
     pub fn set_last_seen(&mut self, last_seen: Option<Timestamp>) {
         self.last_seen = last_seen;
     }
+}
+
+fn fits(capacity: u64, overallocate_percent: i32, requested: u64) -> bool {
+    if overallocate_percent == -1 || capacity == 0 {
+        return true;
+    }
+    let percent = u64::try_from(100_i64 + i64::from(overallocate_percent.max(0))).unwrap_or(100);
+    let allowed = capacity.saturating_mul(percent) / 100;
+    requested <= allowed
 }
 
 /// The instance kinds a node serves when none is configured.

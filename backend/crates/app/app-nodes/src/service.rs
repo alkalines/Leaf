@@ -41,6 +41,14 @@ pub struct NodeChanges {
     pub memory_total_mb: Option<u64>,
     /// Total disk, in gigabytes; zero means unknown.
     pub disk_total_gb: Option<u64>,
+    /// Total CPU cores.
+    pub cpu_cores: Option<u32>,
+    /// CPU overallocation percentage; `-1` means unlimited.
+    pub cpu_overallocate_percent: Option<i32>,
+    /// Memory overallocation percentage; `-1` means unlimited.
+    pub memory_overallocate_percent: Option<i32>,
+    /// Disk overallocation percentage; `-1` means unlimited.
+    pub disk_overallocate_percent: Option<i32>,
 }
 
 /// How long a node may stay silent before it reads offline.
@@ -160,16 +168,67 @@ impl NodeService {
         if let Some(kinds) = changes.kinds {
             node.set_kinds(kinds);
         }
-        if changes.memory_total_mb.is_some() || changes.disk_total_gb.is_some() {
-            node.set_capacity(
+        if changes.memory_total_mb.is_some()
+            || changes.disk_total_gb.is_some()
+            || changes.cpu_cores.is_some()
+            || changes.cpu_overallocate_percent.is_some()
+            || changes.memory_overallocate_percent.is_some()
+            || changes.disk_overallocate_percent.is_some()
+        {
+            node.set_capacity_details(
+                changes.cpu_cores.unwrap_or(node.cpu_cores()),
                 changes.memory_total_mb.unwrap_or(node.memory_total_mb()),
                 changes.disk_total_gb.unwrap_or(node.disk_total_gb()),
-            );
+                changes
+                    .cpu_overallocate_percent
+                    .unwrap_or(node.cpu_overallocate_percent()),
+                changes
+                    .memory_overallocate_percent
+                    .unwrap_or(node.memory_overallocate_percent()),
+                changes
+                    .disk_overallocate_percent
+                    .unwrap_or(node.disk_overallocate_percent()),
+            )?;
         }
 
         self.nodes.update(&node).await?;
 
         Ok(node)
+    }
+
+    /// Nodes that can host a server with the requested resources.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn viable_nodes(
+        &self,
+        cpu_cores: u32,
+        memory_mb: u64,
+        disk_gb: u64,
+    ) -> Result<Vec<Node>, DomainError> {
+        let mut viable = Vec::new();
+        for node in self.list().await? {
+            if node.status() == NodeStatus::Maintenance {
+                continue;
+            }
+            let servers = self.servers.list_by_node(node.id()).await?;
+            let allocated_cpu: u32 = servers.iter().map(|server| server.spec().cores()).sum();
+            let allocated_memory: u64 =
+                servers.iter().map(|server| server.spec().memory_mb()).sum();
+            let allocated_disk: u64 = servers.iter().map(|server| server.spec().disk_gb()).sum();
+            if node.viable_for(
+                cpu_cores,
+                memory_mb,
+                disk_gb,
+                allocated_cpu,
+                allocated_memory,
+                allocated_disk,
+            ) {
+                viable.push(node);
+            }
+        }
+        Ok(viable)
     }
 
     /// Remove a node, which a node still hosting servers refuses.

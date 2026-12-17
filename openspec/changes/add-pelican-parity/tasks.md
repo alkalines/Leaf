@@ -37,7 +37,7 @@ Personal and organization API keys and bearer authentication were delivered by `
 
 ## 5. Deployment, transfers, and allocations
 
-- [ ] 5.1 Add node capacity and overallocation fields, the allocated-resource calculation, and the viable-node query, and verify capacity, unlimited overallocation, tag filter, and maintenance exclusion
+- [x] 5.1 Add node capacity and overallocation fields, the allocated-resource calculation, and the viable-node query, and verify capacity, unlimited overallocation, tag filter, and maintenance exclusion
 - [ ] 5.2 Implement automatic node and allocation placement in server creation with transactional locking against concurrent oversubscription, and verify auto-node, auto-allocation, no-capacity, and concurrent-create scenarios
 - [ ] 5.3 Add bulk allocation creation (port ranges, CIDR blocks, bounds, duplicates skipped) and allocation alias, notes, lock, and show-port fields, and verify range, out-of-range, too-large, duplicate, and bound-deletion scenarios
 - [ ] 5.4 Implement single-server transfer (capacity check, allocation reservation with rollback, backup selection, old-node request, success and failure reports, cancellation, power blocking) and verify every transfer scenario

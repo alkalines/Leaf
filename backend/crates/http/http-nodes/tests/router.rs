@@ -614,3 +614,124 @@ async fn updating_a_node_records_changed_fields_in_activity() {
         .expect("lists activity");
     assert_eq!(records.len(), 1);
 }
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario covers capacity rejection, unlimited overallocation, and maintenance exclusion"
+)]
+#[tokio::test]
+async fn deployable_nodes_respect_capacity_overallocation_and_maintenance() {
+    let harness = Harness::new(NodeId::new());
+    let admin = harness
+        .state
+        .auth
+        .register("admin@example.com", "pw")
+        .await
+        .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
+    let app = app(&harness);
+    let cookie = login(&app, "admin@example.com", "pw").await;
+    let created = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/nodes")
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"name":"node-a","hostname":"10.0.0.5","port":7171,"location":"rack-a"}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    let bytes = axum::body::to_bytes(created.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let node: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    let node_id = node["id"].as_str().expect("id").to_owned();
+
+    let patched = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!("/api/v1/nodes/{node_id}"))
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"memory_total_mb":1024,"disk_total_gb":10,"cpu_cores":4,"memory_overallocate_percent":0,"cpu_overallocate_percent":0,"disk_overallocate_percent":0}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(patched.status(), StatusCode::OK);
+
+    let too_big = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/nodes/deployable?memory_mb=2048")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(too_big.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(too_big.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let nodes: Vec<serde_json::Value> = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(nodes.len(), 0);
+
+    let unlimited = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!("/api/v1/nodes/{node_id}"))
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"memory_overallocate_percent":-1}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(unlimited.status(), StatusCode::OK);
+    let fits = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/nodes/deployable?memory_mb=8192")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    let bytes = axum::body::to_bytes(fits.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let nodes: Vec<serde_json::Value> = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(nodes.len(), 1);
+
+    let maintenance = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!("/api/v1/nodes/{node_id}"))
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"status":"maintenance"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(maintenance.status(), StatusCode::OK);
+    let excluded = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/nodes/deployable?memory_mb=512")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    let bytes = axum::body::to_bytes(excluded.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let nodes: Vec<serde_json::Value> = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(nodes.len(), 0);
+}
