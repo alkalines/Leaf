@@ -837,6 +837,42 @@ impl Server {
         Ok(())
     }
 
+    /// Begin a reinstall, entering the `installing` state.
+    ///
+    /// Applies the same preconditions as [`Server::begin_rebuild`] and counts
+    /// the reinstall, but uses the install lifecycle states.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when the reinstall is refused.
+    pub fn begin_reinstall(&mut self, is_admin: bool) -> Result<(), DomainError> {
+        if self.locked {
+            return Err(DomainError::conflict("the server is locked"));
+        }
+        if self.rescue_enabled {
+            return Err(DomainError::conflict(
+                "the server is in rescue mode and cannot be reinstalled",
+            ));
+        }
+        match self.status {
+            ServerStatus::Running | ServerStatus::Stopped | ServerStatus::Error => {}
+            current => return Err(Self::rejected(current, ServerStatus::Installing)),
+        }
+        if !is_admin && self.reinstall_limit > 0 && self.reinstall_count >= self.reinstall_limit {
+            return Err(DomainError::conflict("the reinstall limit is reached"));
+        }
+        let previous = if self.status == ServerStatus::Stopped {
+            ServerStatus::Stopped
+        } else {
+            ServerStatus::Running
+        };
+        self.reinstall_count = self.reinstall_count.saturating_add(1);
+        self.previous_status = Some(previous);
+        self.status = ServerStatus::Installing;
+        self.error_reason = None;
+        Ok(())
+    }
+
     /// Begin cloning the server into a new one.
     ///
     /// # Errors

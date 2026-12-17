@@ -1048,7 +1048,7 @@ async fn rebuild_resize_clone_and_rescue_enqueue_or_refuse_by_capability() {
     )
     .await;
     assert_eq!(rebuild.status(), StatusCode::ACCEPTED);
-    assert_eq!(lifecycle_json(rebuild).await["status"], "rebuilding");
+    assert_eq!(lifecycle_json(rebuild).await["status"], "installing");
     assert!(
         lifecycle
             .harness

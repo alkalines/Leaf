@@ -277,11 +277,11 @@ impl ProvisioningService {
         let Some(mut stored) = self.servers.find_by_id(id).await? else {
             return Ok(());
         };
-        if stored.status() != ServerStatus::Rebuilding {
+        if stored.status() != ServerStatus::Installing {
             return Ok(());
         }
         let Some(provider_id) = stored.provider_id().map(ToOwned::to_owned) else {
-            stored.mark_failed("the server has no instance on its node");
+            let _ = stored.fail_install("the server has no instance on its node");
             self.servers.update(&stored).await?;
             return Ok(());
         };
@@ -298,13 +298,67 @@ impl ProvisioningService {
             .await
         {
             Ok(()) => {
-                if let Err(error) = stored.complete_operation() {
-                    stored.mark_failed(error.to_string());
+                if let Err(error) = stored.finish_install() {
+                    let _ = stored.fail_install(error.to_string());
                 }
             }
-            Err(error) => stored.mark_failed(error.to_string()),
+            Err(error) => {
+                let _ = stored.fail_install(error.to_string());
+            }
         }
         self.servers.update(&stored).await
+    }
+
+    /// Report the outcome of an install or reinstall to the panel.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn report_install_outcome(
+        &self,
+        id: ServerId,
+        failure: Option<String>,
+    ) -> Result<Option<Server>, DomainError> {
+        let Some(mut stored) = self.servers.find_by_id(id).await? else {
+            return Ok(None);
+        };
+        if stored.status() != ServerStatus::Installing {
+            return Ok(Some(stored));
+        }
+        match failure {
+            Some(reason) => {
+                let _ = stored.fail_install(reason);
+            }
+            None => {
+                let _ = stored.finish_install();
+            }
+        }
+        self.servers.update(&stored).await?;
+        Ok(Some(stored))
+    }
+
+    /// Fail installs interrupted by a node or worker restart.
+    ///
+    /// Returns the number of servers moved to a failed install state.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn recover_interrupted_installs(&self) -> Result<usize, DomainError> {
+        let mut recovered = 0;
+        for mut server in self.servers.list().await? {
+            if server.status() != ServerStatus::Installing {
+                continue;
+            }
+            if server
+                .fail_install("the node restarted during the install")
+                .is_ok()
+            {
+                self.servers.update(&server).await?;
+                recovered += 1;
+            }
+        }
+        Ok(recovered)
     }
 
     /// Apply a resize, leaving the server in its prior state or errored.

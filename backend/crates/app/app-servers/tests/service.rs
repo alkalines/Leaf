@@ -1168,7 +1168,7 @@ async fn rebuilding_a_stopped_server_returns_it_stopped() {
         )
         .await
         .expect("accepted");
-    assert_eq!(rebuilding.status(), ServerStatus::Rebuilding);
+    assert_eq!(rebuilding.status(), ServerStatus::Installing);
 
     let job = fixture.jobs.enqueued().remove(0);
     fixture.provisioning.run(job).await.expect("the job runs");
@@ -1179,6 +1179,54 @@ async fn rebuilding_a_stopped_server_returns_it_stopped() {
         .expect("lookup succeeds")
         .expect("the server is present");
     assert_eq!(done.status(), ServerStatus::Stopped);
+}
+
+#[tokio::test]
+async fn install_outcomes_and_restart_recovery_move_install_states() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+
+    let mut running = provisioned(actor.user_id, node);
+    running.begin_reinstall(true).expect("installing");
+    fixture.servers.create(&running).await.expect("stored");
+
+    let done = fixture
+        .provisioning
+        .report_install_outcome(running.id(), None)
+        .await
+        .expect("reported")
+        .expect("present");
+    assert_eq!(done.status(), ServerStatus::Running);
+
+    let mut failing = provisioned(actor.user_id, node);
+    failing.begin_reinstall(true).expect("installing");
+    fixture.servers.create(&failing).await.expect("stored");
+    let failed = fixture
+        .provisioning
+        .report_install_outcome(failing.id(), Some("script failed".to_owned()))
+        .await
+        .expect("reported")
+        .expect("present");
+    assert_eq!(failed.status(), ServerStatus::ReinstallFailed);
+    assert_eq!(failed.error_reason(), Some("script failed"));
+
+    let mut interrupted = provisioned(actor.user_id, node);
+    interrupted.begin_reinstall(true).expect("installing");
+    fixture.servers.create(&interrupted).await.expect("stored");
+    let recovered = fixture
+        .provisioning
+        .recover_interrupted_installs()
+        .await
+        .expect("recovered");
+    assert_eq!(recovered, 1);
+    let stored = fixture
+        .servers
+        .find_by_id(interrupted.id())
+        .await
+        .expect("reads")
+        .expect("present");
+    assert_eq!(stored.status(), ServerStatus::ReinstallFailed);
 }
 
 #[tokio::test]

@@ -49,7 +49,7 @@ impl ServerService {
         if let Some(hostname) = hostname.clone() {
             server.set_hostname(hostname)?;
         }
-        server.begin_rebuild(is_admin)?;
+        server.begin_reinstall(is_admin)?;
         self.servers.update(&server).await?;
         self.jobs
             .enqueue(Job::Rebuild {

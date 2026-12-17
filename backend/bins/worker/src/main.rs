@@ -56,6 +56,10 @@ async fn main() -> anyhow::Result<()> {
         )),
         Arc::new(SystemClock),
     ));
+    provisioning
+        .recover_interrupted_installs()
+        .await
+        .context("recovering interrupted installs")?;
 
     let pool = sea_orm::sqlx::postgres::PgPoolOptions::new()
         .max_connections(4)
