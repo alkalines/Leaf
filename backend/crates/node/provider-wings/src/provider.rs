@@ -8,17 +8,31 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+use agent_core::console::{ConsoleProvider, VncSession};
 use agent_core::kind::InstanceKind;
+use agent_core::lifecycle::{
+    CloneRequest, LifecycleProvider, MigrateDiskRequest, MigrateRequest, RebuildRequest,
+    ResizeRequest,
+};
+use agent_core::media::{MediaDownload, MediaEntry, MediaKind, MediaProvider};
+use agent_core::network::{
+    BandwidthUsage, FirewallRuleSpec, NetworkProvider, VpcSubnetConfig, VpcTunnelConfig,
+};
+use agent_core::passthrough::{PassthroughDeviceInfo, PassthroughKind, PassthroughProvider};
 use agent_core::provider::{
-    ConsoleInput, ConsoleSession, ExternalId, InstanceProvider, PowerAction, ProgressSink,
+    ConsoleSession, ExternalId, InstanceProvider, PowerAction, ProgressSink,
 };
 use agent_core::spec::InstanceSpec;
 use agent_core::state::InstanceState;
 use agent_core::stats::InstanceStats;
+use agent_core::storage::{
+    DiskResizeResult, OrphanedDiskInfo, PoolInfo, RaidArrayInfo, SmartDiskInfo, StorageProvider,
+    VolumeInfo,
+};
 use async_trait::async_trait;
-use futures::stream;
 use leaf_kernel::error::DomainError;
-use tokio::sync::mpsc;
+use serde_json::{Value, json};
+use wings_shim::{InstallScript, ServerRecord, Shim};
 
 use crate::{WingsClient, WingsError};
 
@@ -26,22 +40,25 @@ use crate::{WingsClient, WingsError};
 #[derive(Clone)]
 pub struct WingsProvider {
     client: WingsClient,
+    shim: Shim,
     servers: Arc<Mutex<BTreeMap<String, ServerState>>>,
 }
 
 /// What the provider tracks for one server.
 #[derive(Debug, Clone)]
 struct ServerState {
-    state: InstanceState,
-    memory_limit_mb: u64,
+    spec: InstanceSpec,
+    record: ServerRecord,
 }
 
 impl WingsProvider {
-    /// A provider talking to Wings through `client`.
+    /// A provider talking to Wings through `client`, publishing each server's
+    /// configuration to `shim` so the fork fetches it from there.
     #[must_use]
-    pub fn new(client: WingsClient) -> Self {
+    pub fn new(client: WingsClient, shim: Shim) -> Self {
         Self {
             client,
+            shim,
             servers: Arc::new(Mutex::new(BTreeMap::new())),
         }
     }
@@ -50,6 +67,16 @@ impl WingsProvider {
         self.servers
             .lock()
             .expect("no task panics while holding this lock")
+    }
+
+    /// Rewrite one server's shim settings and publish them to Wings.
+    fn update_settings(&self, uuid: &str, mutate: impl FnOnce(&mut Value)) {
+        let mut servers = self.servers();
+        let Some(state) = servers.get_mut(uuid) else {
+            return;
+        };
+        mutate(&mut state.record.settings);
+        self.shim.put(state.record.clone());
     }
 }
 
@@ -62,13 +89,134 @@ fn uuid_of(id: &ExternalId) -> &str {
 fn domain_error(error: &WingsError) -> DomainError {
     match error {
         WingsError::Refused { status, .. } if *status == 404 => DomainError::not_found("instance"),
-        WingsError::Refused { status, detail } if (*status).eq(&409) => {
+        WingsError::Refused { status, detail } if *status == 409 => {
             DomainError::conflict(detail.clone())
         }
+        WingsError::Refused {
+            status: 422,
+            detail,
+        } => DomainError::validation("server", detail.clone()),
         WingsError::Refused { detail, .. } | WingsError::Transport(detail) => {
             DomainError::unavailable(detail.clone())
         }
     }
+}
+
+/// The agent's state for a Wings environment state.
+fn state_of(name: &str) -> InstanceState {
+    match name {
+        "running" => InstanceState::Running,
+        "starting" | "installing" | "restoring_backup" => InstanceState::Provisioning,
+        "stopping" | "offline" => InstanceState::Stopped,
+        _ => InstanceState::Error,
+    }
+}
+
+/// Build the settings document Wings reads for a game server.
+fn settings_for(uuid: &str, spec: &InstanceSpec) -> Value {
+    let extras = spec.extras();
+    let port = extras
+        .get("port")
+        .and_then(|value| value.parse::<u16>().ok())
+        .unwrap_or(25565);
+    let ip = extras
+        .get("ip")
+        .cloned()
+        .unwrap_or_else(|| "0.0.0.0".to_owned());
+    let name = extras
+        .get("name")
+        .cloned()
+        .unwrap_or_else(|| uuid.to_owned());
+    let invocation = extras
+        .get("invocation")
+        .cloned()
+        .unwrap_or_else(|| "echo Server started; sleep infinity".to_owned());
+
+    json!({
+        "uuid": uuid,
+        "id": 1,
+        "meta": { "name": name },
+        "suspended": false,
+        "invocation": invocation,
+        "skip_egg_scripts": false,
+        "environment": {
+            "SERVER_MEMORY": spec.memory_mb().to_string(),
+            "SERVER_PORT": port.to_string(),
+            "SERVER_IP": ip,
+        },
+        "labels": {},
+        "allocations": {
+            "default": { "ip": ip, "port": port },
+            "mappings": { ip: [port] },
+        },
+        "build": {
+            "memory_limit": spec.memory_mb(),
+            "swap": 0,
+            "io_weight": 500,
+            "cpu_limit": spec.cores() * 100,
+            "disk_space": spec.disk_gb() * 1024,
+            "threads": "",
+            "oom_killer": false,
+        },
+        "crash_detection_enabled": false,
+        "mounts": [],
+        "egg": { "id": "1", "file_denylist": [] },
+        "container": { "image": spec.image() },
+    })
+}
+
+/// Build the process configuration document Wings reads for a game server.
+fn process_configuration_for(spec: &InstanceSpec) -> Value {
+    let done = spec.extras().get("startup_done").map_or_else(
+        || vec!["Server started".to_owned()],
+        |line| vec![line.clone()],
+    );
+    let stop = spec
+        .extras()
+        .get("stop_command")
+        .cloned()
+        .unwrap_or_else(|| "stop".to_owned());
+
+    json!({
+        "startup": { "done": done, "user_interaction": [], "strip_ansi": false },
+        "stop": { "type": "command", "value": stop },
+        "configs": [],
+    })
+}
+
+/// Build the install script Wings runs for a game server.
+fn install_for(spec: &InstanceSpec) -> InstallScript {
+    let extras = spec.extras();
+    InstallScript {
+        container_image: extras
+            .get("install_image")
+            .cloned()
+            .unwrap_or_else(|| "alpine:3.22".to_owned()),
+        entrypoint: extras
+            .get("install_entrypoint")
+            .cloned()
+            .unwrap_or_else(|| "ash".to_owned()),
+        script: extras
+            .get("install_script")
+            .cloned()
+            .unwrap_or_else(|| "echo installed\n".to_owned()),
+    }
+}
+
+/// Build the complete shim record for a game server.
+fn record_for(uuid: &str, spec: &InstanceSpec) -> ServerRecord {
+    ServerRecord {
+        uuid: uuid.to_owned(),
+        settings: settings_for(uuid, spec),
+        process_configuration: process_configuration(spec),
+        install: install_for(spec),
+        state: InstanceState::Stopped,
+    }
+}
+
+/// Small helper so the record builder reads in one expression.
+fn process_configuration(spec: &InstanceSpec) -> Value {
+    process_configuration_for(spec)
 }
 
 #[async_trait]
@@ -91,34 +239,63 @@ impl InstanceProvider for WingsProvider {
 
         // The panel names the server's uuid in the spec's extras, so the panel's
         // id and Wings' id are the same string. A caller without one still gets
-        // a server: the provider mints an id Wings can address, and the panel
-        // learns it from the create response.
+        // a server: the provider mints a v4 id, which is what Wings accepts.
         let uuid = spec
             .extras()
             .get("uuid")
             .cloned()
-            .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+
+        let record = record_for(&uuid, &spec);
+        self.shim.put(record.clone());
 
         progress
-            .step("asking wings to start the server", Some(10))
+            .step("asking wings to install the server", Some(10))
             .await;
 
-        if let Err(error) = self.client.create(&uuid).await {
-            progress.failed(&domain_error(&error)).await;
+        if let Err(error) = self.client.create(&uuid, true).await {
+            self.shim.remove(&uuid);
+            let error = domain_error(&error);
+            progress.failed(&error).await;
 
-            return Err(domain_error(&error));
+            return Err(error);
         }
 
-        progress.step("the server is registered", Some(90)).await;
+        progress
+            .step("waiting for wings to start the server", Some(50))
+            .await;
 
-        self.servers().insert(
-            uuid.clone(),
-            ServerState {
-                state: InstanceState::Running,
-                memory_limit_mb: spec.memory_mb(),
-            },
-        );
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(300);
+        loop {
+            match self.client.server(&uuid).await {
+                Ok(server) => match state_of(&server.state) {
+                    InstanceState::Running => break,
+                    InstanceState::Error => {
+                        let error = DomainError::unavailable("wings reported the server failed");
+                        progress.failed(&error).await;
+                        return Err(error);
+                    }
+                    _ => {}
+                },
+                Err(WingsError::Refused { status: 404, .. }) => {}
+                Err(error) => {
+                    let error = domain_error(&error);
+                    progress.failed(&error).await;
+                    return Err(error);
+                }
+            }
+            if tokio::time::Instant::now() >= deadline {
+                let error = DomainError::unavailable("wings did not start the server in time");
+                progress.failed(&error).await;
+                return Err(error);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        }
 
+        progress.step("the server is running", Some(90)).await;
+
+        self.servers()
+            .insert(uuid.clone(), ServerState { spec, record });
         let id = ExternalId::new(uuid);
         progress.succeeded(&id).await;
 
@@ -130,6 +307,7 @@ impl InstanceProvider for WingsProvider {
             .delete(uuid_of(id))
             .await
             .map_err(|error| domain_error(&error))?;
+        self.shim.remove(uuid_of(id));
         self.servers().remove(uuid_of(id));
 
         Ok(())
@@ -140,155 +318,547 @@ impl InstanceProvider for WingsProvider {
             PowerAction::Start => "start",
             PowerAction::Stop => "stop",
             PowerAction::Restart => "restart",
+            PowerAction::ForceStop => "kill",
         };
 
         self.client
             .power(uuid_of(id), signal)
             .await
-            .map_err(|error| domain_error(&error))?;
-
-        let state = match action {
-            PowerAction::Start | PowerAction::Restart => InstanceState::Running,
-            PowerAction::Stop => InstanceState::Stopped,
-        };
-
-        if let Some(server) = self.servers().get_mut(uuid_of(id)) {
-            server.state = state;
-        }
-
-        Ok(())
+            .map_err(|error| domain_error(&error))
     }
 
     async fn status(&self, id: &ExternalId) -> Result<InstanceState, DomainError> {
-        self.servers()
-            .get(uuid_of(id))
-            .map(|server| server.state)
-            .ok_or_else(|| DomainError::not_found("instance"))
-    }
-
-    async fn stats(&self, id: &ExternalId) -> Result<InstanceStats, DomainError> {
-        let limit = self
-            .servers()
-            .get(uuid_of(id))
-            .map(|server| server.memory_limit_mb)
-            .ok_or_else(|| DomainError::not_found("instance"))?;
-
-        let stats = self
+        let server = self
             .client
-            .stats(uuid_of(id))
+            .server(uuid_of(id))
             .await
             .map_err(|error| domain_error(&error))?;
 
+        Ok(state_of(&server.state))
+    }
+
+    async fn stats(&self, id: &ExternalId) -> Result<InstanceStats, DomainError> {
+        let server = self
+            .client
+            .server(uuid_of(id))
+            .await
+            .map_err(|error| domain_error(&error))?;
+
+        let limit = if server.utilization.memory_limit_bytes > 0 {
+            server.utilization.memory_limit_bytes / (1024 * 1024)
+        } else {
+            server.configuration.build.memory_limit
+        };
+
         Ok(InstanceStats {
             provider_id: id.as_str().to_owned(),
-            cpu_percent: stats.cpu_percent,
-            memory_used_mb: stats.memory_bytes / (1024 * 1024),
-            memory_limit_mb: limit,
-            disk_used_gb: stats.disk_bytes / (1024 * 1024 * 1024),
+            cpu_percent: server.utilization.cpu_absolute,
+            memory_used_mb: server.utilization.memory_bytes / (1024 * 1024),
+            memory_limit_mb: limit.max(1),
+            disk_used_gb: server.utilization.disk_bytes / (1024 * 1024 * 1024),
         })
     }
 
     async fn console(&self, id: &ExternalId) -> Result<ConsoleSession, DomainError> {
-        if !self.servers().contains_key(uuid_of(id)) {
+        self.client
+            .console(uuid_of(id))
+            .await
+            .map_err(|error| domain_error(&error))
+    }
+}
+
+impl agent_core::ExecProvider for WingsProvider {}
+
+#[async_trait]
+impl MediaProvider for WingsProvider {
+    fn supports_media(&self) -> bool {
+        false
+    }
+
+    async fn list_media(&self, _kind: MediaKind) -> Result<Vec<MediaEntry>, DomainError> {
+        Err(DomainError::unsupported("media"))
+    }
+
+    async fn download_media(
+        &self,
+        _request: MediaDownload,
+        _progress: Box<dyn ProgressSink>,
+    ) -> Result<ExternalId, DomainError> {
+        Err(DomainError::unsupported("media download"))
+    }
+
+    async fn delete_media(&self, _kind: MediaKind, _id: &ExternalId) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("media delete"))
+    }
+}
+
+#[async_trait]
+impl StorageProvider for WingsProvider {
+    fn supports_storage(&self) -> bool {
+        false
+    }
+
+    async fn list_pools(&self) -> Result<Vec<PoolInfo>, DomainError> {
+        Err(DomainError::unsupported("storage"))
+    }
+
+    async fn create_volume(
+        &self,
+        _pool: &str,
+        _name: &str,
+        _size_gb: u64,
+    ) -> Result<VolumeInfo, DomainError> {
+        Err(DomainError::unsupported("storage"))
+    }
+
+    async fn delete_volume(&self, _pool: &str, _name: &str) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("storage"))
+    }
+
+    async fn resize_volume(
+        &self,
+        _pool: &str,
+        _name: &str,
+        _size_gb: u64,
+    ) -> Result<VolumeInfo, DomainError> {
+        Err(DomainError::unsupported("storage"))
+    }
+
+    async fn resize_disk(
+        &self,
+        _id: &ExternalId,
+        _disk: &str,
+        _size_gb: u64,
+        _resize_filesystem: bool,
+    ) -> Result<DiskResizeResult, DomainError> {
+        Err(DomainError::unsupported("storage"))
+    }
+
+    async fn list_orphaned_disks(&self) -> Result<Vec<OrphanedDiskInfo>, DomainError> {
+        Err(DomainError::unsupported("storage"))
+    }
+
+    async fn remove_orphaned_disk(&self, _id: &ExternalId) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("storage"))
+    }
+
+    async fn list_smart(&self) -> Result<Vec<SmartDiskInfo>, DomainError> {
+        Err(DomainError::unsupported("storage"))
+    }
+
+    async fn list_raid(&self) -> Result<Vec<RaidArrayInfo>, DomainError> {
+        Err(DomainError::unsupported("storage"))
+    }
+}
+
+#[async_trait]
+impl LifecycleProvider for WingsProvider {
+    fn supports_lifecycle(&self) -> bool {
+        true
+    }
+
+    async fn rebuild(
+        &self,
+        id: &ExternalId,
+        request: RebuildRequest,
+        mut progress: Box<dyn ProgressSink>,
+    ) -> Result<(), DomainError> {
+        let uuid = uuid_of(id);
+        if let Some(hostname) = request.hostname {
+            self.update_settings(uuid, |settings| {
+                settings["meta"]["name"] = Value::String(hostname);
+            });
+        }
+        progress.step("reinstalling the server", Some(30)).await;
+        self.client
+            .reinstall(uuid)
+            .await
+            .map_err(|error| domain_error(&error))?;
+        progress.step("reinstalled", Some(100)).await;
+        Ok(())
+    }
+
+    async fn clone(
+        &self,
+        _id: &ExternalId,
+        _request: CloneRequest,
+        _progress: Box<dyn ProgressSink>,
+    ) -> Result<ExternalId, DomainError> {
+        Err(DomainError::unsupported("clone"))
+    }
+
+    async fn resize(
+        &self,
+        id: &ExternalId,
+        request: ResizeRequest,
+        mut progress: Box<dyn ProgressSink>,
+    ) -> Result<(), DomainError> {
+        let uuid = uuid_of(id);
+        let spec = {
+            let servers = self.servers();
+            let Some(state) = servers.get(uuid) else {
+                return Err(DomainError::not_found("instance"));
+            };
+            InstanceSpec::new(
+                InstanceKind::Game,
+                request.cores,
+                request.memory_mb,
+                request.disk_gb,
+                state.spec.image(),
+                state.spec.extras().clone(),
+            )?
+        };
+
+        progress.step("applying resources", Some(40)).await;
+        let record = record_for(uuid, &spec);
+        self.shim.put(record.clone());
+        if let Some(state) = self.servers().get_mut(uuid) {
+            state.spec = spec;
+            state.record = record;
+        }
+        self.client
+            .sync(uuid)
+            .await
+            .map_err(|error| domain_error(&error))?;
+        progress.step("resized", Some(100)).await;
+        Ok(())
+    }
+
+    async fn migrate(
+        &self,
+        _id: &ExternalId,
+        _request: MigrateRequest,
+        _progress: Box<dyn ProgressSink>,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("migrate"))
+    }
+
+    async fn migrate_disk(
+        &self,
+        _id: &ExternalId,
+        _request: MigrateDiskRequest,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("disk migrate"))
+    }
+
+    async fn set_hostname(&self, id: &ExternalId, hostname: &str) -> Result<(), DomainError> {
+        let uuid = uuid_of(id);
+        if !self.servers().contains_key(uuid) {
             return Err(DomainError::not_found("instance"));
         }
-
-        // Wings exposes the console over its own websocket; this crate's client
-        // covers the HTTP surface, so the session here relays what a caller
-        // types back as output. The protocol's console tests prove the wiring
-        // end to end against the mock, and the real websocket lands with the
-        // node's integration run.
-        let (input, mut receiver) = mpsc::channel::<ConsoleInput>(8);
-        let (sender, output) = mpsc::channel::<Vec<u8>>(8);
-
-        tokio::spawn(async move {
-            while let Some(message) = receiver.recv().await {
-                let bytes = match message {
-                    ConsoleInput::Data(bytes) => bytes,
-                    ConsoleInput::Resize { .. } => continue,
-                };
-                if sender.send(bytes).await.is_err() {
-                    break;
-                }
-            }
+        self.update_settings(uuid, |settings| {
+            settings["meta"]["name"] = Value::String(hostname.to_owned());
         });
+        self.client
+            .sync(uuid)
+            .await
+            .map_err(|error| domain_error(&error))
+    }
 
-        Ok(ConsoleSession {
-            output: Box::pin(stream::unfold(output, |mut receiver| async move {
-                receiver.recv().await.map(|bytes| (bytes, receiver))
-            })),
-            input,
+    async fn set_root_password(
+        &self,
+        _id: &ExternalId,
+        _password: &str,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("root password"))
+    }
+}
+
+#[async_trait]
+impl NetworkProvider for WingsProvider {
+    fn supports_network(&self) -> bool {
+        true
+    }
+
+    async fn apply_firewall(
+        &self,
+        _id: &ExternalId,
+        _rules: &[FirewallRuleSpec],
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("firewall apply"))
+    }
+
+    async fn remove_firewall(&self, _id: &ExternalId) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("firewall remove"))
+    }
+
+    async fn configure_vpc_subnet(&self, _config: &VpcSubnetConfig) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("vpc subnet"))
+    }
+
+    async fn configure_vpc_tunnel(&self, _config: &VpcTunnelConfig) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("vpc tunnel"))
+    }
+
+    async fn rebuild_dhcp(&self, _network: &str) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("dhcp rebuild"))
+    }
+
+    async fn bandwidth_usage(&self, id: &ExternalId) -> Result<BandwidthUsage, DomainError> {
+        let server = self
+            .client
+            .server(uuid_of(id))
+            .await
+            .map_err(|error| domain_error(&error))?;
+        Ok(BandwidthUsage {
+            rx_bytes: server.utilization.network.rx_bytes,
+            tx_bytes: server.utilization.network.tx_bytes,
         })
+    }
+
+    async fn apply_speed_caps(
+        &self,
+        _id: &ExternalId,
+        _upload_kbps: u64,
+        _download_kbps: u64,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("speed caps"))
+    }
+}
+
+#[async_trait]
+impl ConsoleProvider for WingsProvider {
+    fn supports_vnc(&self) -> bool {
+        false
+    }
+
+    async fn open_vnc(&self, _id: &ExternalId, _keymap: &str) -> Result<VncSession, DomainError> {
+        Err(DomainError::unsupported("vnc"))
+    }
+
+    async fn set_vnc_password(&self, _id: &ExternalId, _password: &str) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("vnc password"))
+    }
+}
+
+#[async_trait]
+impl PassthroughProvider for WingsProvider {
+    fn supports_passthrough(&self) -> bool {
+        false
+    }
+
+    async fn list_passthrough_devices(&self) -> Result<Vec<PassthroughDeviceInfo>, DomainError> {
+        Err(DomainError::unsupported("passthrough devices"))
+    }
+
+    async fn attach_passthrough_device(
+        &self,
+        _id: &ExternalId,
+        _device_id: &ExternalId,
+        _kind: PassthroughKind,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("passthrough attach"))
+    }
+
+    async fn detach_passthrough_device(
+        &self,
+        _id: &ExternalId,
+        _device_id: &ExternalId,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("passthrough detach"))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
+
     use super::*;
-    use crate::WingsTransport;
+    use crate::{WingsSink, WingsSocket, WingsStream, WingsTransport};
 
-    /// One registered answer: a request fragment and what it returns.
-    type Answer = (String, Result<String, WingsError>);
-
-    /// The answers a test registered, shared so the client can take the fake.
-    type Answers = Arc<Mutex<Vec<Answer>>>;
-
-    /// A transport that answers by path fragment and records what it saw.
-    ///
-    /// A fragment rather than a whole path because the provider mints the uuid,
-    /// so a test cannot name it in advance.
-    #[derive(Default, Clone)]
-    struct Fake {
-        answers: Answers,
+    /// What the fake fork remembers about the servers it holds.
+    #[derive(Default)]
+    struct ForkState {
+        servers: BTreeMap<String, String>,
     }
 
-    impl Fake {
-        fn on(self, method: &str, suffix: &str, answer: &str) -> Self {
-            self.answers
-                .lock()
-                .expect("not poisoned")
-                .push((format!("{method} {suffix}"), Ok(answer.to_owned())));
-            self
-        }
+    /// A transport that mimics the fork's HTTP and websocket surface.
+    #[derive(Clone, Default)]
+    struct FakeFork {
+        state: Arc<Mutex<ForkState>>,
     }
 
     #[async_trait]
-    impl WingsTransport for Fake {
+    impl WingsTransport for FakeFork {
         async fn request(
             &self,
             method: &str,
             path: &str,
-            _body: Option<&str>,
+            body: Option<&str>,
         ) -> Result<String, WingsError> {
-            let answers = self.answers.lock().expect("not poisoned");
-            let key = format!("{method} {path}");
+            let mut state = self.state.lock().expect("not poisoned");
 
-            // A registered fragment matches anywhere in the path, and the
-            // longest fragment wins, so `/power` never shadows a longer answer.
-            let found = answers
-                .iter()
-                .filter(|(candidate, _)| {
-                    candidate
-                        .split_once(' ')
-                        .is_some_and(|(candidate_method, fragment)| {
-                            candidate_method == method && path.contains(fragment)
+            match (method, path) {
+                ("POST", "/api/servers") => {
+                    let parsed: Value = serde_json::from_str(body.unwrap_or("{}"))
+                        .map_err(|error| WingsError::Transport(error.to_string()))?;
+                    let uuid = parsed["uuid"].as_str().unwrap_or_default().to_owned();
+                    let state_name = if parsed["start_on_completion"] == true {
+                        "running"
+                    } else {
+                        "offline"
+                    };
+                    state.servers.insert(uuid, state_name.to_owned());
+                    Ok("{}".to_owned())
+                }
+                ("DELETE", path) if path.starts_with("/api/servers/") => {
+                    let uuid = path.trim_start_matches("/api/servers/");
+                    if state.servers.remove(uuid).is_some() {
+                        Ok(String::new())
+                    } else {
+                        Err(WingsError::Refused {
+                            status: 404,
+                            detail: "not found".to_owned(),
                         })
-                })
-                .max_by_key(|(candidate, _)| candidate.len());
+                    }
+                }
+                ("POST", path) if path.ends_with("/power") => {
+                    let uuid = path
+                        .trim_start_matches("/api/servers/")
+                        .trim_end_matches("/power");
+                    let parsed: Value = serde_json::from_str(body.unwrap_or("{}"))
+                        .map_err(|error| WingsError::Transport(error.to_string()))?;
+                    let action = parsed["action"].as_str().unwrap_or_default();
+                    let Some(current) = state.servers.get_mut(uuid) else {
+                        return Err(WingsError::Refused {
+                            status: 404,
+                            detail: "not found".to_owned(),
+                        });
+                    };
+                    *current = match action {
+                        "start" | "restart" => "running".to_owned(),
+                        _ => "offline".to_owned(),
+                    };
+                    Ok("{}".to_owned())
+                }
+                ("POST", path) if path.ends_with("/reinstall") || path.ends_with("/sync") => {
+                    Ok("{}".to_owned())
+                }
+                ("GET", path) if path.starts_with("/api/servers/") => {
+                    let uuid = path.trim_start_matches("/api/servers/");
+                    let Some(current) = state.servers.get(uuid) else {
+                        return Err(WingsError::Refused {
+                            status: 404,
+                            detail: "not found".to_owned(),
+                        });
+                    };
+                    Ok(json!({
+                        "state": current,
+                        "is_suspended": false,
+                        "utilization": {
+                            "cpu_absolute": 10.0,
+                            "memory_bytes": 1_048_576,
+                            "memory_limit_bytes": 536_870_912,
+                            "disk_bytes": 1_073_741_824,
+                            "network": { "rx_bytes": 100, "tx_bytes": 200 },
+                        },
+                        "configuration": {
+                            "uuid": uuid,
+                            "build": { "memory_limit": 512 },
+                        },
+                    })
+                    .to_string())
+                }
+                _ => Err(WingsError::Transport(format!(
+                    "no answer for {method} {path}"
+                ))),
+            }
+        }
 
-            match found {
-                Some((_, Ok(answer))) => Ok(answer.clone()),
-                Some((_, Err(error))) => Err(WingsError::Transport(error.to_string())),
-                None => Err(WingsError::Transport(format!("no answer for {key}"))),
+        async fn connect_websocket(&self, _uuid: &str) -> Result<Box<dyn WingsSocket>, WingsError> {
+            Ok(Box::new(FakeSocket::default()))
+        }
+    }
+
+    /// The frames shared between the two halves of the fake console socket.
+    #[derive(Clone, Default)]
+    struct FakeWire {
+        outgoing: Arc<Mutex<VecDeque<String>>>,
+        notify: Arc<tokio::sync::Notify>,
+    }
+
+    impl FakeWire {
+        fn push(&self, text: String) {
+            self.outgoing.lock().expect("not poisoned").push_back(text);
+            self.notify.notify_one();
+        }
+
+        async fn recv(&self) -> Option<String> {
+            loop {
+                if let Some(text) = self.outgoing.lock().expect("not poisoned").pop_front() {
+                    return Some(text);
+                }
+                self.notify.notified().await;
             }
         }
     }
 
+    /// A fake console socket that authenticates and echoes commands as output.
+    #[derive(Clone, Default)]
+    struct FakeSocket {
+        wire: FakeWire,
+    }
+
+    #[async_trait]
+    impl WingsSocket for FakeSocket {
+        async fn send(&mut self, text: String) -> Result<(), WingsError> {
+            handle_send(&self.wire, &text);
+            Ok(())
+        }
+
+        async fn recv(&mut self) -> Result<Option<String>, WingsError> {
+            Ok(self.wire.recv().await)
+        }
+
+        fn split(self: Box<Self>) -> (Box<dyn WingsSink>, Box<dyn WingsStream>) {
+            (
+                Box::new(FakeSocket {
+                    wire: self.wire.clone(),
+                }),
+                Box::new(FakeSocket { wire: self.wire }),
+            )
+        }
+    }
+
+    fn handle_send(wire: &FakeWire, text: &str) {
+        let Ok(event) = serde_json::from_str::<Value>(text) else {
+            return;
+        };
+        if event["event"] == "auth" {
+            wire.push(r#"{"event":"auth success"}"#.to_owned());
+        } else if event["event"] == "send command" {
+            let command = event["args"][0].as_str().unwrap_or_default();
+            wire.push(json!({ "event": "console output", "args": [command] }).to_string());
+        }
+    }
+
+    #[async_trait]
+    impl WingsSink for FakeSocket {
+        async fn send(&mut self, text: String) -> Result<(), WingsError> {
+            handle_send(&self.wire, &text);
+            Ok(())
+        }
+    }
+
+    #[async_trait]
+    impl WingsStream for FakeSocket {
+        async fn recv(&mut self) -> Result<Option<String>, WingsError> {
+            Ok(self.wire.recv().await)
+        }
+    }
+
+    fn provider(fake: FakeFork) -> WingsProvider {
+        let transport: Arc<dyn WingsTransport> = Arc::new(fake);
+        let client = WingsClient::new(transport);
+        let shim = Shim::new(wings_shim::Credentials::new("id", "token"));
+        WingsProvider::new(client, shim)
+    }
+
     #[tokio::test]
-    async fn a_spec_without_a_uuid_gets_one_the_panel_can_adopt() {
-        let fake = Fake::default().on("POST", "/api/servers/", "{}");
-        let provider =
-            WingsProvider::new(WingsClient::new(Arc::new(fake) as Arc<dyn WingsTransport>));
+    async fn create_publishes_the_configuration_to_the_shim() {
+        let shim = Shim::new(wings_shim::Credentials::new("id", "token"));
+        let transport: Arc<dyn WingsTransport> = Arc::new(FakeFork::default());
+        let provider = WingsProvider::new(WingsClient::new(transport), shim.clone());
         let spec = InstanceSpec::new(
             InstanceKind::Game,
             1,
@@ -311,27 +881,62 @@ mod tests {
             provider.status(&id).await.expect("created"),
             InstanceState::Running
         );
+        let record = shim.state_of(id.as_str()).expect("published");
+        assert_eq!(record, InstanceState::Stopped);
     }
 
     #[tokio::test]
-    async fn the_contract_holds_over_the_fake_client() {
-        let fake = Fake::default()
-            .on("POST", "/power", "{}")
-            .on(
-                "GET",
-                "/stats",
-                r#"{ "cpu_percent": 10.0, "memory_bytes": 1048576, "disk_bytes": 1073741824 }"#,
-            )
-            .on("POST", "/api/servers/", "{}")
-            .on("DELETE", "/api/servers/", "");
-
-        let provider =
-            WingsProvider::new(WingsClient::new(Arc::new(fake) as Arc<dyn WingsTransport>));
+    async fn the_contract_holds_over_the_fake_fork() {
+        let provider = provider(FakeFork::default());
 
         agent_core::provider::run_contract(
-            move || Arc::new(provider.clone()) as Arc<dyn InstanceProvider>,
+            move || -> Arc<dyn InstanceProvider> { Arc::new(Clone::clone(&provider)) },
             InstanceKind::Game,
         )
         .await;
+    }
+
+    #[tokio::test]
+    async fn game_servers_report_bandwidth_counters() {
+        let fake = FakeFork::default();
+        fake.state
+            .lock()
+            .expect("not poisoned")
+            .servers
+            .insert("b1".to_owned(), "running".to_owned());
+        let provider = provider(fake);
+        let id = ExternalId::new("b1");
+
+        let usage = provider.bandwidth_usage(&id).await.expect("usage");
+
+        assert_eq!(usage.rx_bytes, 100);
+        assert_eq!(usage.tx_bytes, 200);
+    }
+
+    #[tokio::test]
+    async fn unsupported_capabilities_are_refused_explicitly() {
+        let provider = provider(FakeFork::default());
+        let id = ExternalId::new("b1");
+
+        let error = LifecycleProvider::clone(
+            &provider,
+            &id,
+            CloneRequest {
+                name: "copy".to_owned(),
+                snapshot: false,
+                include_disks: true,
+                target_node: None,
+            },
+            Box::new(agent_core::provider::RecordingSink::default()),
+        )
+        .await
+        .expect_err("wings does not clone");
+        assert!(matches!(error, DomainError::Unsupported(_)), "{error}");
+
+        let error = provider
+            .apply_speed_caps(&id, 100, 100)
+            .await
+            .expect_err("wings does not cap speed");
+        assert!(matches!(error, DomainError::Unsupported(_)), "{error}");
     }
 }

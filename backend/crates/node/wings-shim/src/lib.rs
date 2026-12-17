@@ -192,6 +192,11 @@ impl Shim {
                 "/api/remote/servers/{uuid}/container/status",
                 post(post_status),
             )
+            .route(
+                "/api/remote/backups/{backup}",
+                get(get_backup).post(post_backup),
+            )
+            .route("/api/remote/backups/{backup}/restore", post(post_restore))
             .route("/api/remote/activity", post(post_activity))
             .route("/api/remote/sftp/auth", post(post_sftp_auth))
             .fallback(not_implemented)
@@ -507,6 +512,55 @@ async fn post_sftp_auth(
     let _ = request.username;
 
     Err(Failure::Unauthorized)
+}
+
+/// The backup parts Wings fetches before an upload or restore.
+#[derive(Debug, Deserialize)]
+struct BackupQuery {
+    #[serde(default)]
+    size: u64,
+}
+
+async fn get_backup(
+    State(shim): State<Shim>,
+    headers: HeaderMap,
+    Path(backup): Path<String>,
+    Query(query): Query<BackupQuery>,
+) -> Result<Json<Value>, Failure> {
+    authorize(&shim, &headers)?;
+    shim.record(
+        &format!("backup {backup}"),
+        &format!("parts for {} bytes", query.size),
+    );
+
+    Ok(Json(json!({
+        "parts": [{
+            "url": format!("http://127.0.0.1:8081/api/remote/backups/{backup}"),
+            "part_number": 1,
+        }],
+    })))
+}
+
+async fn post_backup(
+    State(shim): State<Shim>,
+    headers: HeaderMap,
+    Path(backup): Path<String>,
+) -> Result<StatusCode, Failure> {
+    authorize(&shim, &headers)?;
+    shim.record(&format!("backup {backup}"), "completed");
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn post_restore(
+    State(shim): State<Shim>,
+    headers: HeaderMap,
+    Path(backup): Path<String>,
+) -> Result<StatusCode, Failure> {
+    authorize(&shim, &headers)?;
+    shim.record(&format!("restore {backup}"), "completed");
+
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn not_implemented(uri: axum::http::Uri) -> Failure {

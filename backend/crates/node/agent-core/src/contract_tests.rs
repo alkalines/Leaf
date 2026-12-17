@@ -6,15 +6,95 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use crate::console::run_console_contract;
+use crate::lifecycle::run_lifecycle_contract;
+use crate::media::run_media_contract;
 use crate::mock::MockProvider;
+use crate::network::run_network_contract;
+use crate::passthrough::run_passthrough_contract;
 use crate::provider::{
     ExternalId, InstanceProvider, ProgressSink, RecordingSink, run_contract, spec,
 };
+use crate::storage::run_storage_contract;
 use crate::testing::FakeProvider;
 use crate::{InstanceKind, InstanceSpec, InstanceState, PowerAction, ProviderRegistry};
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use tokio::sync::Mutex;
+
+#[tokio::test]
+async fn mock_provider_honours_every_capability_contract() {
+    run_media_contract(|| {
+        let provider: Arc<dyn crate::MediaProvider> = Arc::new(MockProvider::every_kind());
+        provider
+    })
+    .await;
+    run_storage_contract(|| {
+        let provider: Arc<dyn crate::StorageProvider> = Arc::new(MockProvider::every_kind());
+        provider
+    })
+    .await;
+    run_lifecycle_contract(|| {
+        let provider: Arc<dyn crate::LifecycleProvider> = Arc::new(MockProvider::every_kind());
+        provider
+    })
+    .await;
+    run_network_contract(|| {
+        let provider: Arc<dyn crate::NetworkProvider> = Arc::new(MockProvider::every_kind());
+        provider
+    })
+    .await;
+    run_console_contract(|| {
+        let provider: Arc<dyn crate::ConsoleProvider> = Arc::new(MockProvider::every_kind());
+        provider
+    })
+    .await;
+    run_passthrough_contract(|| {
+        let provider: Arc<dyn crate::PassthroughProvider> = Arc::new(MockProvider::every_kind());
+        provider
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_unsupported_provider_answers_unsupported() {
+    run_media_contract(|| {
+        let provider: Arc<dyn crate::MediaProvider> =
+            Arc::new(FakeProvider::serving(&[InstanceKind::Vm]));
+        provider
+    })
+    .await;
+    run_storage_contract(|| {
+        let provider: Arc<dyn crate::StorageProvider> =
+            Arc::new(FakeProvider::serving(&[InstanceKind::Vm]));
+        provider
+    })
+    .await;
+    run_lifecycle_contract(|| {
+        let provider: Arc<dyn crate::LifecycleProvider> =
+            Arc::new(FakeProvider::serving(&[InstanceKind::Vm]));
+        provider
+    })
+    .await;
+    run_network_contract(|| {
+        let provider: Arc<dyn crate::NetworkProvider> =
+            Arc::new(FakeProvider::serving(&[InstanceKind::Vm]));
+        provider
+    })
+    .await;
+    run_console_contract(|| {
+        let provider: Arc<dyn crate::ConsoleProvider> =
+            Arc::new(FakeProvider::serving(&[InstanceKind::Vm]));
+        provider
+    })
+    .await;
+    run_passthrough_contract(|| {
+        let provider: Arc<dyn crate::PassthroughProvider> =
+            Arc::new(FakeProvider::serving(&[InstanceKind::Vm]));
+        provider
+    })
+    .await;
+}
 
 #[tokio::test]
 async fn fake_provider_honours_the_contract() {

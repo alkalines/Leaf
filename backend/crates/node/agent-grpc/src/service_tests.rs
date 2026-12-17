@@ -18,7 +18,9 @@ use crate::mapping::{kind_to_proto, state_to_proto};
 
 fn service_with(provider: MockProvider) -> NodeAgentService {
     let mut registry = ProviderRegistry::new();
-    registry.register(Arc::new(provider)).expect("a free kind");
+    registry
+        .register_with_capabilities(Arc::new(provider))
+        .expect("a free kind");
 
     NodeAgentService::new(
         Arc::new(registry),
@@ -420,6 +422,158 @@ async fn the_create_stream_is_also_reachable_through_start_create() {
     }
 
     assert!(saw_success);
+}
+
+#[tokio::test]
+async fn node_info_reports_the_capabilities_the_mock_serves() {
+    let info = service()
+        .get_node_info(tonic::Request::new(v1::NodeInfoRequest {}))
+        .await
+        .expect("the service answers")
+        .into_inner();
+
+    assert!(info.capabilities.iter().any(|cap| cap == "media"));
+    assert!(info.capabilities.iter().any(|cap| cap == "storage"));
+}
+
+#[tokio::test]
+async fn list_media_reports_templates_and_isos() {
+    let service = service();
+    let templates = service
+        .list_media(tonic::Request::new(v1::ListMediaRequest {
+            kind: v1::MediaKind::Template as i32,
+        }))
+        .await
+        .expect("templates are listed")
+        .into_inner();
+    assert_ne!(templates.entries.len(), 0);
+
+    let isos = service
+        .list_media(tonic::Request::new(v1::ListMediaRequest {
+            kind: v1::MediaKind::Iso as i32,
+        }))
+        .await
+        .expect("isos are listed")
+        .into_inner();
+    assert_ne!(isos.entries.len(), 0);
+}
+
+#[tokio::test]
+async fn list_pools_reports_capacity() {
+    let pools = service()
+        .list_pools(tonic::Request::new(v1::ListPoolsRequest {}))
+        .await
+        .expect("pools are listed")
+        .into_inner();
+
+    assert_ne!(pools.pools.len(), 0);
+    let pool = &pools.pools[0];
+    assert!(pool.total_bytes.is_some());
+    assert!(pool.used_bytes.is_some());
+}
+
+#[tokio::test]
+async fn rebuild_streams_progress_for_a_created_instance() {
+    let service = service();
+    let id = created_id(&service, InstanceKind::Vm).await;
+    let mut stream = service
+        .rebuild(tonic::Request::new(v1::RebuildRequest {
+            provider_id: id,
+            template: "alpine".to_owned(),
+            root_password: "secret".to_owned(),
+            hostname: String::new(),
+        }))
+        .await
+        .expect("rebuild starts")
+        .into_inner();
+
+    let mut saw_success = false;
+    while let Some(message) = stream.next().await {
+        if matches!(
+            message.expect("progress").event,
+            Some(v1::provision_progress::Event::Success(_))
+        ) {
+            saw_success = true;
+        }
+    }
+    assert!(saw_success);
+}
+
+#[tokio::test]
+async fn forced_stop_is_a_distinct_power_action() {
+    let service = service();
+    let id = created_id(&service, InstanceKind::Vm).await;
+    service
+        .power_instance(tonic::Request::new(v1::PowerInstanceRequest {
+            provider_id: id.clone(),
+            action: v1::PowerAction::ForceStop as i32,
+        }))
+        .await
+        .expect("forced stop succeeds");
+
+    let state = service
+        .get_instance_state(tonic::Request::new(v1::GetInstanceStateRequest {
+            provider_id: id,
+        }))
+        .await
+        .expect("state reads")
+        .into_inner();
+    assert_eq!(
+        state.state,
+        state_to_proto(agent_core::InstanceState::Stopped) as i32
+    );
+}
+
+#[tokio::test]
+async fn an_unsupported_operation_is_unimplemented() {
+    let mut registry = ProviderRegistry::new();
+    registry
+        .register(Arc::new(MockProvider::every_kind()))
+        .expect("a free kind");
+    let service = NodeAgentService::new(
+        Arc::new(registry),
+        NodeIdentity {
+            node_id: "node-1".to_owned(),
+            software_versions: BTreeMap::new(),
+        },
+        Arc::new(|| agent_core::NodeStats {
+            cpu_percent: 0.0,
+            memory_used_mb: 0,
+            memory_total_mb: 0,
+            disk_used_gb: 0,
+            disk_total_gb: 0,
+        }),
+    );
+    let id = created_id(&service, InstanceKind::Vm).await;
+
+    let status = service
+        .attach_iso(tonic::Request::new(v1::AttachIsoRequest {
+            provider_id: id,
+            iso_id: "missing-iso".to_owned(),
+            slot: "primary".to_owned(),
+            boot: false,
+        }))
+        .await
+        .expect_err("a plain provider does not serve iso attachment");
+
+    assert_eq!(status.code(), tonic::Code::Unimplemented);
+}
+
+#[tokio::test]
+async fn open_vnc_returns_a_session_with_keymap() {
+    let service = service();
+    let id = created_id(&service, InstanceKind::Vm).await;
+    let session = service
+        .open_vnc(tonic::Request::new(v1::OpenVncRequest {
+            provider_id: id,
+            keymap: "de-de".to_owned(),
+        }))
+        .await
+        .expect("vnc opens")
+        .into_inner();
+
+    assert_eq!(session.keymap, "de-de");
+    assert!(session.port > 0);
 }
 
 /// The spec the tests create with, for a caller that wants the same defaults.

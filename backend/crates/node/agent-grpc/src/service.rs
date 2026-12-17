@@ -87,7 +87,6 @@ impl NodeAgentService {
             node_stats,
         }
     }
-
     /// Emit readings faster, for tests and for a node under development.
     #[must_use]
     pub fn with_timing(mut self, timing: StreamTiming) -> Self {
@@ -95,6 +94,11 @@ impl NodeAgentService {
         self
     }
 
+    /// The provider registry behind this service.
+    #[must_use]
+    pub fn registry_ref(&self) -> &ProviderRegistry {
+        &self.registry
+    }
     fn provider_for_kind(
         &self,
         kind: InstanceKind,
@@ -313,6 +317,12 @@ impl NodeAgent for NodeAgentService {
                 .clone()
                 .into_iter()
                 .collect(),
+            capabilities: self
+                .registry
+                .capabilities()
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
         }))
     }
 
@@ -475,5 +485,287 @@ impl NodeAgent for NodeAgentService {
         let stream = self.open_console(provider_id, inputs).await?;
 
         Ok(tonic::Response::new(Box::pin(stream)))
+    }
+
+    type DownloadMediaStream = crate::parity::ProgressStream;
+    type CreateTemplateStream = crate::parity::ProgressStream;
+    type RebuildStream = crate::parity::ProgressStream;
+    type CloneStream = crate::parity::ProgressStream;
+    type ResizeStream = crate::parity::ProgressStream;
+    type MigrateStream = crate::parity::ProgressStream;
+
+    async fn list_media(
+        &self,
+        request: tonic::Request<v1::ListMediaRequest>,
+    ) -> Result<tonic::Response<v1::ListMediaResponse>, tonic::Status> {
+        self.parity_list_media(request.into_inner()).await
+    }
+
+    async fn download_media(
+        &self,
+        request: tonic::Request<v1::DownloadMediaRequest>,
+    ) -> Result<tonic::Response<Self::DownloadMediaStream>, tonic::Status> {
+        self.parity_download_media(request.into_inner())
+    }
+
+    async fn delete_media(
+        &self,
+        request: tonic::Request<v1::DeleteMediaRequest>,
+    ) -> Result<tonic::Response<v1::DeleteMediaResponse>, tonic::Status> {
+        self.parity_delete_media(request.into_inner()).await
+    }
+
+    async fn create_template(
+        &self,
+        request: tonic::Request<v1::CreateTemplateRequest>,
+    ) -> Result<tonic::Response<Self::CreateTemplateStream>, tonic::Status> {
+        self.parity_create_template(request.into_inner()).await
+    }
+
+    async fn attach_iso(
+        &self,
+        request: tonic::Request<v1::AttachIsoRequest>,
+    ) -> Result<tonic::Response<v1::AttachIsoResponse>, tonic::Status> {
+        self.parity_attach_iso(request.into_inner()).await
+    }
+
+    async fn detach_iso(
+        &self,
+        request: tonic::Request<v1::DetachIsoRequest>,
+    ) -> Result<tonic::Response<v1::DetachIsoResponse>, tonic::Status> {
+        self.parity_detach_iso(request.into_inner()).await
+    }
+
+    async fn list_pools(
+        &self,
+        _request: tonic::Request<v1::ListPoolsRequest>,
+    ) -> Result<tonic::Response<v1::ListPoolsResponse>, tonic::Status> {
+        self.parity_list_pools().await
+    }
+
+    async fn create_volume(
+        &self,
+        request: tonic::Request<v1::CreateVolumeRequest>,
+    ) -> Result<tonic::Response<v1::VolumeResponse>, tonic::Status> {
+        self.parity_create_volume(request.into_inner()).await
+    }
+
+    async fn delete_volume(
+        &self,
+        request: tonic::Request<v1::DeleteVolumeRequest>,
+    ) -> Result<tonic::Response<v1::DeleteVolumeResponse>, tonic::Status> {
+        self.parity_delete_volume(request.into_inner()).await
+    }
+
+    async fn resize_volume(
+        &self,
+        request: tonic::Request<v1::ResizeVolumeRequest>,
+    ) -> Result<tonic::Response<v1::VolumeResponse>, tonic::Status> {
+        self.parity_resize_volume(request.into_inner()).await
+    }
+
+    async fn resize_disk(
+        &self,
+        request: tonic::Request<v1::ResizeDiskRequest>,
+    ) -> Result<tonic::Response<v1::ResizeDiskResponse>, tonic::Status> {
+        self.parity_resize_disk(request.into_inner()).await
+    }
+
+    async fn list_orphaned_disks(
+        &self,
+        _request: tonic::Request<v1::ListOrphanedDisksRequest>,
+    ) -> Result<tonic::Response<v1::ListOrphanedDisksResponse>, tonic::Status> {
+        self.parity_list_orphaned_disks().await
+    }
+
+    async fn remove_orphaned_disk(
+        &self,
+        request: tonic::Request<v1::RemoveOrphanedDiskRequest>,
+    ) -> Result<tonic::Response<v1::RemoveOrphanedDiskResponse>, tonic::Status> {
+        self.parity_remove_orphaned_disk(request.into_inner()).await
+    }
+
+    async fn list_smart(
+        &self,
+        _request: tonic::Request<v1::ListSmartRequest>,
+    ) -> Result<tonic::Response<v1::ListSmartResponse>, tonic::Status> {
+        self.parity_list_smart().await
+    }
+
+    async fn list_raid(
+        &self,
+        _request: tonic::Request<v1::ListRaidRequest>,
+    ) -> Result<tonic::Response<v1::ListRaidResponse>, tonic::Status> {
+        self.parity_list_raid().await
+    }
+
+    async fn rebuild(
+        &self,
+        request: tonic::Request<v1::RebuildRequest>,
+    ) -> Result<tonic::Response<Self::RebuildStream>, tonic::Status> {
+        self.parity_rebuild(request.into_inner()).await
+    }
+
+    async fn clone(
+        &self,
+        request: tonic::Request<v1::CloneRequest>,
+    ) -> Result<tonic::Response<Self::CloneStream>, tonic::Status> {
+        self.parity_clone(request.into_inner()).await
+    }
+
+    async fn rescue(
+        &self,
+        request: tonic::Request<v1::RescueRequest>,
+    ) -> Result<tonic::Response<v1::RescueResponse>, tonic::Status> {
+        self.parity_rescue(request.into_inner()).await
+    }
+
+    async fn disable_rescue(
+        &self,
+        request: tonic::Request<v1::DisableRescueRequest>,
+    ) -> Result<tonic::Response<v1::DisableRescueResponse>, tonic::Status> {
+        self.parity_disable_rescue(request.into_inner()).await
+    }
+
+    async fn resize(
+        &self,
+        request: tonic::Request<v1::ResizeRequest>,
+    ) -> Result<tonic::Response<Self::ResizeStream>, tonic::Status> {
+        self.parity_resize(request.into_inner()).await
+    }
+
+    async fn migrate(
+        &self,
+        request: tonic::Request<v1::MigrateRequest>,
+    ) -> Result<tonic::Response<Self::MigrateStream>, tonic::Status> {
+        self.parity_migrate(request.into_inner()).await
+    }
+
+    async fn migrate_disk(
+        &self,
+        request: tonic::Request<v1::MigrateDiskRequest>,
+    ) -> Result<tonic::Response<v1::MigrateDiskResponse>, tonic::Status> {
+        self.parity_migrate_disk(request.into_inner()).await
+    }
+
+    async fn set_hostname(
+        &self,
+        request: tonic::Request<v1::SetHostnameRequest>,
+    ) -> Result<tonic::Response<v1::SetHostnameResponse>, tonic::Status> {
+        self.parity_set_hostname(request.into_inner()).await
+    }
+
+    async fn set_root_password(
+        &self,
+        request: tonic::Request<v1::SetRootPasswordRequest>,
+    ) -> Result<tonic::Response<v1::SetRootPasswordResponse>, tonic::Status> {
+        self.parity_set_root_password(request.into_inner()).await
+    }
+
+    async fn restore_backup(
+        &self,
+        request: tonic::Request<v1::RestoreBackupRequest>,
+    ) -> Result<tonic::Response<v1::RestoreBackupResponse>, tonic::Status> {
+        self.parity_restore_backup(request.into_inner()).await
+    }
+
+    async fn apply_firewall(
+        &self,
+        request: tonic::Request<v1::ApplyFirewallRequest>,
+    ) -> Result<tonic::Response<v1::ApplyFirewallResponse>, tonic::Status> {
+        self.parity_apply_firewall(request.into_inner()).await
+    }
+
+    async fn remove_firewall(
+        &self,
+        request: tonic::Request<v1::RemoveFirewallRequest>,
+    ) -> Result<tonic::Response<v1::RemoveFirewallResponse>, tonic::Status> {
+        self.parity_remove_firewall(request.into_inner()).await
+    }
+
+    async fn configure_vpc_subnet(
+        &self,
+        request: tonic::Request<v1::ConfigureVpcSubnetRequest>,
+    ) -> Result<tonic::Response<v1::ConfigureVpcSubnetResponse>, tonic::Status> {
+        self.parity_configure_vpc_subnet(request.into_inner()).await
+    }
+
+    async fn configure_vpc_tunnel(
+        &self,
+        request: tonic::Request<v1::ConfigureVpcTunnelRequest>,
+    ) -> Result<tonic::Response<v1::ConfigureVpcTunnelResponse>, tonic::Status> {
+        self.parity_configure_vpc_tunnel(request.into_inner()).await
+    }
+
+    async fn rebuild_dhcp(
+        &self,
+        request: tonic::Request<v1::RebuildDhcpRequest>,
+    ) -> Result<tonic::Response<v1::RebuildDhcpResponse>, tonic::Status> {
+        self.parity_rebuild_dhcp(request.into_inner()).await
+    }
+
+    async fn get_bandwidth_usage(
+        &self,
+        request: tonic::Request<v1::GetBandwidthUsageRequest>,
+    ) -> Result<tonic::Response<v1::GetBandwidthUsageResponse>, tonic::Status> {
+        self.parity_get_bandwidth_usage(request.into_inner()).await
+    }
+
+    async fn apply_speed_caps(
+        &self,
+        request: tonic::Request<v1::ApplySpeedCapsRequest>,
+    ) -> Result<tonic::Response<v1::ApplySpeedCapsResponse>, tonic::Status> {
+        self.parity_apply_speed_caps(request.into_inner()).await
+    }
+
+    async fn open_vnc(
+        &self,
+        request: tonic::Request<v1::OpenVncRequest>,
+    ) -> Result<tonic::Response<v1::VncSessionResponse>, tonic::Status> {
+        self.parity_open_vnc(request.into_inner()).await
+    }
+
+    async fn set_vnc_password(
+        &self,
+        request: tonic::Request<v1::SetVncPasswordRequest>,
+    ) -> Result<tonic::Response<v1::SetVncPasswordResponse>, tonic::Status> {
+        self.parity_set_vnc_password(request.into_inner()).await
+    }
+
+    async fn list_vnc_keymaps(
+        &self,
+        _request: tonic::Request<v1::ListVncKeymapsRequest>,
+    ) -> Result<tonic::Response<v1::ListVncKeymapsResponse>, tonic::Status> {
+        self.parity_list_vnc_keymaps()
+    }
+
+    async fn list_passthrough_devices(
+        &self,
+        _request: tonic::Request<v1::ListPassthroughDevicesRequest>,
+    ) -> Result<tonic::Response<v1::ListPassthroughDevicesResponse>, tonic::Status> {
+        self.parity_list_passthrough_devices().await
+    }
+
+    async fn attach_passthrough_device(
+        &self,
+        request: tonic::Request<v1::AttachPassthroughDeviceRequest>,
+    ) -> Result<tonic::Response<v1::AttachPassthroughDeviceResponse>, tonic::Status> {
+        self.parity_attach_passthrough_device(request.into_inner())
+            .await
+    }
+
+    async fn detach_passthrough_device(
+        &self,
+        request: tonic::Request<v1::DetachPassthroughDeviceRequest>,
+    ) -> Result<tonic::Response<v1::DetachPassthroughDeviceResponse>, tonic::Status> {
+        self.parity_detach_passthrough_device(request.into_inner())
+            .await
+    }
+
+    async fn exec_instance(
+        &self,
+        request: tonic::Request<v1::ExecInstanceRequest>,
+    ) -> Result<tonic::Response<v1::ExecInstanceResponse>, tonic::Status> {
+        self.parity_exec_instance(request.into_inner()).await
     }
 }

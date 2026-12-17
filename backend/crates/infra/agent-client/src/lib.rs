@@ -17,6 +17,7 @@ use leaf_kernel::id::NodeId;
 use leaf_proto::agent::v1;
 use leaf_proto::agent::v1::node_agent_client::NodeAgentClient;
 use tokio::sync::Mutex;
+mod parity;
 use tonic::transport::{Certificate, Channel, ClientTlsConfig, Identity};
 
 /// Where the panel's client certificate and the CA live.
@@ -170,7 +171,7 @@ impl AgentPool {
     /// A failure on the wire is the only signal the pool gets that the agent
     /// restarted, so it drops the cached channel and tries once more before
     /// reporting the node unavailable.
-    async fn call<T, F, Fut>(&self, node: NodeId, call: F) -> Result<T, DomainError>
+    pub(crate) async fn call<T, F, Fut>(&self, node: NodeId, call: F) -> Result<T, DomainError>
     where
         F: Fn(NodeAgentClient<Channel>) -> Fut,
         Fut: std::future::Future<Output = Result<T, tonic::Status>>,
@@ -199,7 +200,7 @@ fn retryable(status: &tonic::Status) -> bool {
     )
 }
 
-fn unavailable(node: NodeId, status: &tonic::Status) -> DomainError {
+pub(crate) fn unavailable(node: NodeId, status: &tonic::Status) -> DomainError {
     DomainError::unavailable(format!("node {node}: {}", status.message()))
 }
 
@@ -495,8 +496,9 @@ fn kind_from_name(name: &str) -> Result<v1::InstanceKind, DomainError> {
 fn power_to_proto(action: PowerAction) -> v1::PowerAction {
     match action {
         PowerAction::Start => v1::PowerAction::Start,
-        PowerAction::Stop | PowerAction::Kill => v1::PowerAction::Stop,
+        PowerAction::Stop => v1::PowerAction::Stop,
         PowerAction::Restart => v1::PowerAction::Restart,
+        PowerAction::Kill => v1::PowerAction::ForceStop,
     }
 }
 fn kind_name(kind: v1::InstanceKind) -> String {

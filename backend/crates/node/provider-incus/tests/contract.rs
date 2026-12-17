@@ -106,6 +106,31 @@ impl IncusTransport for FakeIncus {
             id: "op-delete".to_owned(),
         })
     }
+
+    async fn request(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value, IncusError> {
+        if method == "PUT" && path.ends_with("/state") {
+            let name = path
+                .trim_start_matches("/instances/")
+                .trim_end_matches("/state");
+            let action = body
+                .as_ref()
+                .and_then(|body| body.get("action"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("start");
+            self.set_state(name, action).await?;
+            return Ok(serde_json::json!({}));
+        }
+
+        Err(IncusError::Refused {
+            status: 501,
+            detail: "the fake does not serve this operation".to_owned(),
+        })
+    }
 }
 
 #[tokio::test]

@@ -28,18 +28,65 @@ const PREFIX: &str = "leaf-";
 #[derive(Clone)]
 pub struct IncusProvider {
     api: Arc<IncusApi>,
+    vnc_host: String,
 }
 
 impl IncusProvider {
-    /// A provider talking to Incus through `api`.
+    /// A provider talking to Incus through `api`. The VNC websocket host is
+    /// loopback until [`Self::with_vnc_host`] names the node's address.
     #[must_use]
     pub fn new(api: Arc<IncusApi>) -> Self {
-        Self { api }
+        Self {
+            api,
+            vnc_host: "127.0.0.1".to_owned(),
+        }
+    }
+
+    /// Advertise `host` as the VNC websocket host the panel connects to.
+    #[must_use]
+    pub fn with_vnc_host(mut self, host: String) -> Self {
+        self.vnc_host = host;
+        self
+    }
+
+    /// The VNC websocket host the panel connects to.
+    pub(crate) fn vnc_host(&self) -> &str {
+        &self.vnc_host
+    }
+
+    /// Start a stopped instance so exec-based guest changes can run.
+    pub(crate) async fn ensure_running(&self, instance: &str) -> Result<(), DomainError> {
+        let current = self
+            .api()
+            .request("GET", &format!("/instances/{instance}"), None)
+            .await
+            .map_err(|error| domain_error(&error))?;
+        if current
+            .pointer("/metadata/status")
+            .and_then(serde_json::Value::as_str)
+            == Some("Running")
+        {
+            return Ok(());
+        }
+        self.api()
+            .request(
+                "PUT",
+                &format!("/instances/{instance}/state"),
+                Some(serde_json::json!({ "action": "start" })),
+            )
+            .await
+            .map_err(|error| domain_error(&error))
+            .map(|_| ())
     }
 
     /// The instance name for a server's id.
-    fn name_of(id: &ExternalId) -> String {
+    pub(crate) fn name_of(id: &ExternalId) -> String {
         format!("{PREFIX}{}", id.as_str())
+    }
+
+    /// The API behind this provider.
+    pub(crate) fn api(&self) -> &IncusApi {
+        &self.api
     }
 }
 
@@ -137,8 +184,10 @@ impl InstanceProvider for IncusProvider {
         // a deletion means it: stop first, then remove.
         match self.api.get(&name).await {
             Ok(instance) if instance.status == IncusStatus::Running => {
+                // A graceful stop waits for the guest to answer ACPI, which a
+                // VM without a guest agent never does; a delete means delete.
                 self.api
-                    .stop(&name)
+                    .force_stop(&name)
                     .await
                     .map_err(|error| domain_error(&error))?;
             }
@@ -159,6 +208,15 @@ impl InstanceProvider for IncusProvider {
             PowerAction::Start => self.api.start(&name).await,
             PowerAction::Stop => self.api.stop(&name).await,
             PowerAction::Restart => self.api.restart(&name).await,
+            PowerAction::ForceStop => self
+                .api
+                .request(
+                    "PUT",
+                    &format!("/instances/{name}/state"),
+                    Some(serde_json::json!({ "action": "stop", "force": true })),
+                )
+                .await
+                .map(|_| ()),
         }
         .map_err(|error| domain_error(&error))
     }
