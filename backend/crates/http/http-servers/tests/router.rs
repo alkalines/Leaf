@@ -1552,3 +1552,41 @@ async fn a_subuser_with_console_permission_opens_the_console() {
 
     assert_eq!(frame, Message::Binary(b"echo me".to_vec().into()));
 }
+
+#[tokio::test]
+async fn renaming_a_server_records_activity() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let response = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!("/api/v1/servers/{}", fixture.server))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"name":"renamed"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let records = fixture
+        .harness
+        .state
+        .activity
+        .list(&domain_operations::ActivityFilter {
+            subject: Some(domain_operations::ActivitySubject::server(fixture.server)),
+            ..domain_operations::ActivityFilter::default()
+        })
+        .await
+        .expect("lists activity");
+    let record = records
+        .iter()
+        .find(|record| record.event() == "server:rename")
+        .expect("a rename record");
+
+    assert_eq!(record.actor(), Some(fixture.owner_id));
+    assert_eq!(record.properties()["old"], "mine");
+    assert_eq!(record.properties()["new"], "renamed");
+}

@@ -639,6 +639,10 @@ async fn build_state(
         audit_logs.clone(),
         Arc::new(PgVpsPlanRepository::new(connection.clone())),
     ));
+    let activity_service = Arc::new(app_operations::ActivityService::new(
+        Arc::new(persistence::PgActivityRepository::new(connection.clone())),
+        Arc::clone(&clock),
+    ));
     let server_service = Arc::new(ServerService::new(
         servers.clone(),
         nodes.clone(),
@@ -652,6 +656,7 @@ async fn build_state(
         Arc::new(PgVpcRepository::new(connection.clone())),
         audit_logs.clone(),
         Arc::new(PgPassthroughDeviceRepository::new(connection.clone())),
+        activity_service.clone(),
     ));
     let sftp_credentials = Arc::new(PgSftpCredentialRepository::new(connection.clone()));
     let sftp_sessions = Arc::new(sftp::SftpSessions::new(sftp_credentials.clone()));
@@ -835,10 +840,6 @@ async fn build_state(
         .await
         .context("seeding the Root Admin role")?;
 
-    let activity_service = Arc::new(app_operations::ActivityService::new(
-        Arc::new(persistence::PgActivityRepository::new(connection.clone())),
-        Arc::clone(&clock),
-    ));
     Ok(http_core::AppState {
         auth,
         session_service,

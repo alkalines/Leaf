@@ -575,6 +575,7 @@ dependencies = [
 name = "app-servers"
 version = "0.1.0"
 dependencies = [
+ "app-operations",
  "async-trait",
  "domain-access",
  "domain-backups",
@@ -2502,6 +2503,7 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 name = "e2e"
 version = "0.1.0"
 dependencies = [
+ "app-operations",
  "app-servers",
  "domain-backups",
  "domain-networking",
@@ -3591,6 +3593,7 @@ dependencies = [
  "domain-access",
  "domain-media",
  "domain-nodes",
+ "domain-operations",
  "domain-organizations",
  "domain-platform",
  "domain-servers",

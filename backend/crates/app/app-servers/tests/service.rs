@@ -116,6 +116,10 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         vpcs.clone(),
         logs.clone(),
         passthrough.clone(),
+        Arc::new(app_operations::ActivityService::new(
+            Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
+            Arc::new(leaf_kernel::clock::SystemClock),
+        )),
     );
     let backups = Arc::new(domain_backups::fakes::InMemoryBackupRepository::default());
     let provisioning = ProvisioningService::new(

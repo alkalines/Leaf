@@ -22,6 +22,7 @@ workspace-hack = { version = "0.1", path = "../workspace-hack" }
 
 [dev-dependencies]
 app-servers.workspace = true
+app-operations.workspace = true
 domain-nodes = { workspace = true, features = ["fakes"] }
 domain-platform = { workspace = true, features = ["fakes"] }
 domain-storage = { workspace = true, features = ["fakes"] }

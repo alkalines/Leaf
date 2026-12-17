@@ -331,6 +331,10 @@ impl Harness {
             Arc::clone(&clock),
         ));
         let audit_logs = Arc::new(InMemoryAuditLogRepository::default());
+        let activity_service = Arc::new(app_operations::ActivityService::new(
+            Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
+            Arc::clone(&clock),
+        ));
         let server_service = Arc::new(ServerService::new(
             servers.clone(),
             nodes.clone(),
@@ -344,6 +348,7 @@ impl Harness {
             Arc::new(InMemoryVpcRepository::default()),
             audit_logs.clone(),
             Arc::new(InMemoryPassthroughDeviceRepository::default()),
+            activity_service.clone(),
         ));
         let rate_limiter = Arc::new(app_access::RateLimiter::new(
             app_access::RateLimitPolicies::default(),
@@ -509,10 +514,6 @@ impl Harness {
             Arc::new(app_api_keys::Sha256SecretHasher),
         ));
 
-        let activity_service = Arc::new(app_operations::ActivityService::new(
-            Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
-            Arc::clone(&clock),
-        ));
         Self {
             state: AppState {
                 auth,

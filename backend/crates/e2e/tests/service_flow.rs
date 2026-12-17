@@ -62,6 +62,10 @@ async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
         Arc::new(domain_networking::fakes::InMemoryVpcRepository::default()),
         logs.clone(),
         Arc::new(domain_platform::ports::InMemoryPassthroughDeviceRepository::default()),
+        Arc::new(app_operations::ActivityService::new(
+            Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
+            Arc::new(leaf_kernel::clock::SystemClock),
+        )),
     );
     let provisioning = ProvisioningService::new(
         servers.clone(),
@@ -164,6 +168,10 @@ async fn a_deletion_requested_through_the_service_removes_the_instance_and_the_r
         Arc::new(domain_networking::fakes::InMemoryVpcRepository::default()),
         logs.clone(),
         Arc::new(domain_platform::ports::InMemoryPassthroughDeviceRepository::default()),
+        Arc::new(app_operations::ActivityService::new(
+            Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
+            Arc::new(leaf_kernel::clock::SystemClock),
+        )),
     );
     let provisioning = ProvisioningService::new(
         servers.clone(),

@@ -718,7 +718,7 @@ pub async fn update(
     } else {
         &[]
     };
-    let (mut server, _) = actor_for_server(
+    let (server, actor) = actor_for_server(
         &state,
         user.id,
         user.permissions,
@@ -728,15 +728,15 @@ pub async fn update(
     )
     .await?;
 
-    if let Some(name) = changes.name {
-        server.rename(name).map_err(ApiError::from)?;
+    let server = if let Some(name) = changes.name {
         state
             .servers
-            .servers()
-            .update(&server)
+            .rename(actor, id, name)
             .await
-            .map_err(ApiError::from)?;
-    }
+            .map_err(ApiError::from)?
+    } else {
+        server
+    };
 
     Ok(Json(view(&server)))
 }

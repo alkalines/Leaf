@@ -159,6 +159,7 @@ pub struct ServerService {
     pub(crate) vpcs: Arc<dyn domain_networking::VpcRepository>,
     pub(crate) logs: Arc<dyn domain_operations::AuditLogRepository>,
     pub(crate) passthrough: Arc<dyn domain_platform::PassthroughDeviceRepository>,
+    pub(crate) activity: Arc<dyn app_operations::ActivitySink>,
     /// One admission gate per destination node, so capacity checks and the
     /// reservation write serialize against overlapping migrations.
     migration_gates:
@@ -185,6 +186,7 @@ impl ServerService {
         vpcs: Arc<dyn domain_networking::VpcRepository>,
         logs: Arc<dyn domain_operations::AuditLogRepository>,
         passthrough: Arc<dyn domain_platform::PassthroughDeviceRepository>,
+        activity: Arc<dyn app_operations::ActivitySink>,
     ) -> Self {
         Self {
             servers,
@@ -199,6 +201,7 @@ impl ServerService {
             vpcs,
             logs,
             passthrough,
+            activity,
             migration_gates: std::sync::Mutex::default(),
         }
     }
@@ -233,6 +236,54 @@ impl ServerService {
             jiff::Timestamp::now(),
         )?;
         self.logs.append(&entry).await
+    }
+
+    /// Record one activity event for a server action.
+    pub(crate) async fn record_activity(
+        &self,
+        actor: UserId,
+        event: &str,
+        server: ServerId,
+        properties: serde_json::Value,
+    ) -> Result<(), DomainError> {
+        self.activity
+            .record(
+                app_operations::ActivityDraft::new(
+                    event,
+                    vec![domain_operations::ActivitySubject::server(server)],
+                )
+                .with_actor(actor)
+                .with_properties(properties),
+            )
+            .await
+    }
+
+    /// Rename a server, recording the old and new names.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an invisible server,
+    /// [`DomainError::Forbidden`] without the rename permission, and
+    /// [`DomainError::Validation`] for a blank name.
+    pub async fn rename(
+        &self,
+        actor: Actor,
+        id: ServerId,
+        name: String,
+    ) -> Result<Server, DomainError> {
+        let mut server = self.get(actor.clone(), id).await?;
+        actor.require_server_permission(domain_access::ServerPermission::SettingsRename)?;
+        let old = server.name().to_owned();
+        server.rename(name)?;
+        self.servers.update(&server).await?;
+        self.record_activity(
+            actor.user_id,
+            "server:rename",
+            id,
+            serde_json::json!({ "old": old, "new": server.name() }),
+        )
+        .await?;
+        Ok(server)
     }
 
     /// The server repository behind this service.
@@ -382,6 +433,17 @@ impl ServerService {
                 server: server.clone(),
             })
             .await?;
+        self.record_activity(
+            actor.user_id,
+            "server:create",
+            server.id(),
+            serde_json::json!({
+                "name": server.name(),
+                "kind": server.kind().as_str(),
+                "node": server.node_id().to_string(),
+            }),
+        )
+        .await?;
 
         Ok(server)
     }
@@ -427,6 +489,13 @@ impl ServerService {
                 action,
             })
             .await?;
+        self.record_activity(
+            actor.user_id,
+            &format!("server:power.{}", action.as_str()),
+            id,
+            serde_json::json!({ "action": action.as_str() }),
+        )
+        .await?;
 
         Ok(record)
     }
@@ -456,7 +525,9 @@ impl ServerService {
                 self.vpcs.update(&vpc).await?;
             }
         }
-        self.jobs.enqueue(Job::Delete { server_id: id }).await
+        self.jobs.enqueue(Job::Delete { server_id: id }).await?;
+        self.record_activity(actor.user_id, "server:delete", id, serde_json::json!({}))
+            .await
     }
 
     /// The addresses a server holds, which the caller may see.
@@ -508,6 +579,13 @@ impl ServerService {
 
         server.transfer_owner(new_owner);
         self.servers.update(&server).await?;
+        self.record_activity(
+            actor.user_id,
+            "server:transfer",
+            id,
+            serde_json::json!({ "owner": new_owner.id_text() }),
+        )
+        .await?;
         Ok(server)
     }
 
