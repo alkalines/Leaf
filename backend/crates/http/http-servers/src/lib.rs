@@ -1204,7 +1204,20 @@ async fn bridge_console(socket: WebSocket, state: AppState, server: Server) {
     while let Some(message) = stream.next().await {
         let frame = match message {
             Ok(Message::Binary(bytes)) => ConsoleFrame::Input(bytes.to_vec()),
-            Ok(Message::Text(text)) => ConsoleFrame::Input(text.as_bytes().to_vec()),
+            Ok(Message::Text(text)) => {
+                if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text)
+                    && value["type"] == "resize"
+                    && let (Some(columns), Some(rows)) =
+                        (value["columns"].as_u64(), value["rows"].as_u64())
+                {
+                    ConsoleFrame::Resize {
+                        columns: u32::try_from(columns).unwrap_or(u32::MAX),
+                        rows: u32::try_from(rows).unwrap_or(u32::MAX),
+                    }
+                } else {
+                    ConsoleFrame::Input(text.as_bytes().to_vec())
+                }
+            }
             Ok(Message::Close(_)) | Err(_) => break,
             Ok(Message::Ping(_) | Message::Pong(_)) => continue,
         };
@@ -2237,6 +2250,136 @@ pub async fn lookup(
         .map(|server| Json(view(&server)))
         .ok_or_else(|| ApiError::from(DomainError::not_found("server")))
 }
+
+/// What a caller submits to the server console.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct CommandRequest {
+    /// The command line.
+    pub command: String,
+}
+
+/// The console output produced by a command.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct CommandView {
+    /// The captured output.
+    pub output: String,
+}
+
+/// `POST /servers/{id}/commands`: submit one console command.
+///
+/// # Errors
+///
+/// Returns `403` without console permission, `404` for an invisible server,
+/// and `502` when the server is not running or the node fails.
+#[utoipa::path(post, path = "/api/v1/servers/{id}/commands", operation_id = "sendServerCommand", request_body = CommandRequest, params(("id" = String, description = "The server id")), responses((status = 200, body = CommandView), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 502, description = "bad gateway")))]
+pub async fn send_command(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<CommandRequest>,
+) -> Result<Json<CommandView>, ApiError> {
+    if request.command.trim().is_empty() {
+        return Err(ApiError::from(DomainError::validation("command", "blank")));
+    }
+    let id = parse_server(&id)?;
+    let (server, actor) = actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        id,
+        &[ServerPermission::ControlConsole],
+    )
+    .await?;
+    if server.status() != domain_servers::ServerStatus::Running {
+        return Err(ApiError::bad_gateway("the server is not running"));
+    }
+    let provider_id = server
+        .provider_id()
+        .map(str::to_owned)
+        .ok_or_else(|| ApiError::bad_gateway("the server has no instance yet"))?;
+    let (input_tx, input_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (output_tx, mut output_rx) = tokio::sync::mpsc::unbounded_channel();
+    let servers = Arc::clone(&state.servers);
+    let node = server.node_id();
+    let pump = tokio::spawn(async move {
+        servers
+            .gateway()
+            .open_console(node, &provider_id, input_rx, output_tx)
+            .await
+    });
+    let _ = input_tx.send(domain_nodes::gateway::ConsoleFrame::Input(
+        format!("{}\n", request.command).into_bytes(),
+    ));
+    let mut output = String::new();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(150);
+    while let Ok(Some(frame)) = tokio::time::timeout_at(deadline, output_rx.recv()).await {
+        if let domain_nodes::gateway::ConsoleFrame::Output(bytes) = frame {
+            output.push_str(&String::from_utf8_lossy(&bytes));
+        }
+    }
+    drop(input_tx);
+    let _ = tokio::time::timeout(std::time::Duration::from_millis(200), pump).await;
+    state
+        .activity
+        .record(
+            app_operations::ActivityDraft::new(
+                "server:command",
+                vec![app_operations::ActivitySubject::server(server.id())],
+            )
+            .with_actor(actor.user_id)
+            .with_properties(serde_json::json!({ "command": request.command })),
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(CommandView { output }))
+}
+
+/// `GET /servers/{id}/commands/history`: recent submitted commands.
+///
+/// # Errors
+///
+/// Returns `403` without console permission and `404` for an invisible server.
+#[utoipa::path(get, path = "/api/v1/servers/{id}/commands/history", operation_id = "listServerCommandHistory", params(("id" = String, description = "The server id")), responses((status = 200, body = Vec<String>), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+pub async fn command_history(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<String>>, ApiError> {
+    let id = parse_server(&id)?;
+    let (server, _) = actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        id,
+        &[ServerPermission::ControlConsole],
+    )
+    .await?;
+    let records = state
+        .activity
+        .list(&domain_operations::ActivityFilter {
+            subject: Some(domain_operations::ActivitySubject::server(server.id())),
+            event: Some("server:command".to_owned()),
+            ..domain_operations::ActivityFilter::default()
+        })
+        .await
+        .map_err(ApiError::from)?;
+    let mut commands: Vec<String> = records
+        .iter()
+        .filter_map(|record| {
+            record
+                .properties()
+                .get("command")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+        })
+        .collect();
+    if commands.len() > 50 {
+        commands = commands.split_off(commands.len() - 50);
+    }
+    Ok(Json(commands))
+}
 /// Build the server router.
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -2262,6 +2405,14 @@ pub fn router() -> Router<AppState> {
             axum::routing::patch(update_allocation).delete(release_allocation),
         )
         .route("/api/v1/servers/{id}/console", route_get(console))
+        .route(
+            "/api/v1/servers/{id}/commands",
+            axum::routing::post(send_command),
+        )
+        .route(
+            "/api/v1/servers/{id}/commands/history",
+            route_get(command_history),
+        )
         .route("/api/v1/servers/lookup", route_get(lookup))
         .route("/api/v1/servers/{id}/install-logs", route_get(install_logs))
         .route(
@@ -2309,6 +2460,8 @@ pub fn document() -> utoipa::openapi::OpenApi {
             release_allocation,
             remove,
             lookup,
+            send_command,
+            command_history,
             install_logs,
             set_install_state,
             upload_icon,
@@ -2344,6 +2497,8 @@ pub fn document() -> utoipa::openapi::OpenApi {
         ),
         components(schemas(
             ServerView,
+            CommandRequest,
+            CommandView,
             ServerAddressView,
             InstallLogsView,
             InstallStateRequest,

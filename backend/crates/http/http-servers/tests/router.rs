@@ -2154,3 +2154,67 @@ async fn server_metadata_endpoints_cover_icons_scripts_labels_logs_and_lookup() 
     .await;
     assert_eq!(blocked.status(), StatusCode::CONFLICT);
 }
+
+#[tokio::test]
+async fn console_commands_run_record_history_and_refuse_offline_servers() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let response = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/commands", fixture.server))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"command":"status"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let body: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert!(body["output"].as_str().is_some());
+
+    let history = send(
+        &app,
+        Request::builder()
+            .uri(format!(
+                "/api/v1/servers/{}/commands/history",
+                fixture.server
+            ))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(history.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(history.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let commands: Vec<String> = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(commands, vec!["status".to_owned()]);
+
+    let mut stopped = provisioned(ServerOwner::User(fixture.owner_id), fixture.node, "stopped");
+    stopped.mark_stopped().expect("stopped");
+    fixture
+        .harness
+        .servers
+        .create(&stopped)
+        .await
+        .expect("stored");
+    let offline = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/commands", stopped.id()))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"command":"status"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(offline.status(), StatusCode::BAD_GATEWAY);
+}
