@@ -23,9 +23,10 @@ use axum::extract::{FromRequestParts, Query, State};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
-use domain_access::{Permission, PermissionSet};
+use domain_access::{Permission, PermissionSet, ServerAccess};
+use domain_servers::{Server, ServerOwner};
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::UserId;
+use leaf_kernel::id::{ServerId, UserId};
 use serde::{Deserialize, Serialize};
 use tower_sessions::Session;
 use utoipa::{IntoParams, ToSchema};
@@ -102,6 +103,73 @@ pub struct AppState {
     pub api_keys: Option<Arc<app_api_keys::ApiKeyService>>,
     /// The clock, for session expiry checks.
     pub clock: Arc<dyn leaf_kernel::clock::Clock>,
+}
+
+impl AppState {
+    /// Load a server and resolve the caller's access to it.
+    ///
+    /// The access helper combines administrative permissions, node scope,
+    /// ownership or organization membership, and any subuser grant.
+    ///
+    /// # Errors
+    ///
+    /// Returns `404` when the server does not exist or is invisible to the
+    /// caller, and propagates storage failures.
+    pub async fn server_access(
+        &self,
+        user_id: UserId,
+        permissions: &PermissionSet,
+        server_id: ServerId,
+    ) -> Result<(Server, ServerAccess), ApiError> {
+        let server = self
+            .servers
+            .servers()
+            .find_by_id(server_id)
+            .await
+            .map_err(ApiError::from)?
+            .ok_or_else(|| ApiError::from(DomainError::not_found("server")))?;
+        let allowed_nodes = self
+            .access
+            .allowed_node_ids(user_id)
+            .await
+            .map_err(ApiError::from)?;
+        let subuser_permissions = self
+            .subusers
+            .subuser_permissions(server.id(), user_id)
+            .await
+            .map_err(ApiError::from)?;
+        let owner_id = match server.owner() {
+            ServerOwner::User(owner) => Some(owner),
+            ServerOwner::Organization(organization) => {
+                let memberships = self
+                    .organizations
+                    .memberships_of_user(user_id)
+                    .await
+                    .map_err(ApiError::from)?;
+                if memberships
+                    .iter()
+                    .any(|membership| membership.organization_id() == organization)
+                {
+                    Some(user_id)
+                } else {
+                    None
+                }
+            }
+        };
+        let access = ServerAccess::new(
+            user_id,
+            permissions.clone(),
+            allowed_nodes,
+            owner_id,
+            server.node_id(),
+            subuser_permissions,
+        );
+        if !access.is_visible() {
+            return Err(ApiError::from(DomainError::not_found("server")));
+        }
+
+        Ok((server, access))
+    }
 }
 
 /// What a valid API key resolves to.
@@ -402,6 +470,21 @@ impl CurrentUser {
             Err(ApiError::forbidden())
         }
     }
+
+    /// Load a server and resolve this caller's access to it.
+    ///
+    /// # Errors
+    ///
+    /// Returns `404` when the server does not exist or is invisible.
+    pub async fn server_access(
+        &self,
+        state: &AppState,
+        server_id: ServerId,
+    ) -> Result<(Server, ServerAccess), ApiError> {
+        state
+            .server_access(self.id, &self.permissions, server_id)
+            .await
+    }
 }
 
 /// The identity a handler acts as, resolved from a session cookie or a bearer
@@ -446,6 +529,21 @@ impl Actor {
     #[must_use]
     pub fn is_admin(&self) -> bool {
         self.permissions.is_admin()
+    }
+
+    /// Load a server and resolve this actor's access to it.
+    ///
+    /// # Errors
+    ///
+    /// Returns `404` when the server does not exist or is invisible.
+    pub async fn server_access(
+        &self,
+        state: &AppState,
+        server_id: ServerId,
+    ) -> Result<(Server, ServerAccess), ApiError> {
+        state
+            .server_access(self.user_id, &self.permissions, server_id)
+            .await
     }
 }
 

@@ -151,6 +151,7 @@ fn owner() -> Actor {
         is_admin: false,
         organizations: Vec::new(),
         allowed_nodes: None,
+        server_access: None,
     }
 }
 
@@ -160,6 +161,7 @@ fn member_of(user_id: UserId, organization: OrganizationId, role: MemberRole) ->
         is_admin: false,
         organizations: vec![(organization, role)],
         allowed_nodes: None,
+        server_access: None,
     }
 }
 
@@ -223,6 +225,7 @@ async fn an_administrator_sees_anybodys_server() {
         is_admin: true,
         organizations: Vec::new(),
         allowed_nodes: None,
+        server_access: None,
     };
 
     fixture
@@ -252,6 +255,7 @@ async fn listing_shows_only_what_the_actor_may_see() {
         is_admin: true,
         organizations: Vec::new(),
         allowed_nodes: None,
+        server_access: None,
     };
     assert_eq!(fixture.service.list(admin).await.expect("lists").len(), 2);
 }
@@ -747,6 +751,7 @@ fn admin() -> Actor {
         is_admin: true,
         organizations: Vec::new(),
         allowed_nodes: None,
+        server_access: None,
     }
 }
 
@@ -1659,6 +1664,7 @@ async fn an_administrator_lists_and_filters_every_server() {
         is_admin: true,
         organizations: Vec::new(),
         allowed_nodes: None,
+        server_access: None,
     };
 
     let all = fixture
@@ -1693,6 +1699,7 @@ async fn a_node_restricted_user_sees_only_servers_on_their_nodes() {
         is_admin: false,
         organizations: Vec::new(),
         allowed_nodes: Some(std::collections::BTreeSet::from([node])),
+        server_access: None,
     };
 
     let mine = provisioned_owner(ServerOwner::User(user), node);

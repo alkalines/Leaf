@@ -15,6 +15,7 @@ domain-networking.workspace = true
 domain-operations.workspace = true
 domain-backups.workspace = true
 leaf-kernel.workspace = true
+domain-access.workspace = true
 serde_json.workspace = true
 serde.workspace = true
 thiserror.workspace = true

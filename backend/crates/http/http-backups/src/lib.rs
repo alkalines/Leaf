@@ -630,10 +630,9 @@ pub async fn server_history(
     let server: ServerId = id
         .parse()
         .map_err(|_| ApiError::bad_request("malformed server id"))?;
-    let _ = state
-        .servers
-        .get(server_actor(&state, user.id, user.is_admin).await?, server)
-        .await
+    let (_, access) = user.server_access(&state, server).await?;
+    access
+        .require(domain_access::ServerPermission::BackupRead)
         .map_err(ApiError::from)?;
     let backups = state
         .backups
@@ -715,6 +714,7 @@ async fn server_actor(
             .allowed_node_ids(user_id)
             .await
             .map_err(ApiError::from)?,
+        server_access: None,
     })
 }
 

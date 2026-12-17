@@ -15,7 +15,7 @@ use utoipa::ToSchema;
 
 use app_servers::service::Actor as ServiceActor;
 
-use crate::{ServerView, actor, parse_server, view};
+use crate::{ServerView, parse_server, view};
 
 /// The server's VNC keymap as the API renders it.
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -91,11 +91,9 @@ pub async fn get_keymap(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<KeymapView>, ApiError> {
-    let server = state
-        .servers
-        .get(actor(&state, user).await?, parse_server(&id)?)
-        .await
-        .map_err(ApiError::from)?;
+    let id = parse_server(&id)?;
+    let (server, _) =
+        crate::actor_for_server(&state, user.id, user.permissions, user.is_admin, id, &[]).await?;
 
     Ok(Json(KeymapView {
         keymap: server.vnc_keymap().to_owned(),
@@ -121,13 +119,13 @@ pub async fn set_keymap(
     Path(id): Path<String>,
     Json(request): Json<KeymapRequest>,
 ) -> Result<Json<KeymapView>, ApiError> {
+    let id = parse_server(&id)?;
+    let (_, actor) =
+        crate::actor_for_server(&state, user.id, user.permissions, user.is_admin, id, &[]).await?;
+    actor.require_full_access().map_err(ApiError::from)?;
     let server = state
         .servers
-        .set_vnc_keymap(
-            actor(&state, user).await?,
-            parse_server(&id)?,
-            request.keymap,
-        )
+        .set_vnc_keymap(actor, id, request.keymap)
         .await
         .map_err(ApiError::from)?;
 
@@ -155,13 +153,13 @@ pub async fn set_password(
     Path(id): Path<String>,
     Json(request): Json<VncPasswordRequest>,
 ) -> Result<Json<ServerView>, ApiError> {
+    let id = parse_server(&id)?;
+    let (_, actor) =
+        crate::actor_for_server(&state, user.id, user.permissions, user.is_admin, id, &[]).await?;
+    actor.require_full_access().map_err(ApiError::from)?;
     let server = state
         .servers
-        .set_vnc_password(
-            actor(&state, user).await?,
-            parse_server(&id)?,
-            request.password,
-        )
+        .set_vnc_password(actor, id, request.password)
         .await
         .map_err(ApiError::from)?;
 
@@ -186,9 +184,19 @@ pub async fn open_session(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<VncSessionView>, ApiError> {
+    let id = parse_server(&id)?;
+    let (_, actor) = crate::actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        id,
+        &[domain_access::ServerPermission::ControlConsole],
+    )
+    .await?;
     let session = state
         .servers
-        .open_vnc_session(actor(&state, user).await?, parse_server(&id)?)
+        .open_vnc_session(actor, id)
         .await
         .map_err(ApiError::from)?;
 
@@ -218,9 +226,12 @@ pub async fn list_sessions(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<ConsoleSessionView>>, ApiError> {
+    let id = parse_server(&id)?;
+    let (_, actor) =
+        crate::actor_for_server(&state, user.id, user.permissions, user.is_admin, id, &[]).await?;
     let sessions = state
         .servers
-        .console_sessions(actor(&state, user).await?, parse_server(&id)?)
+        .console_sessions(actor, id)
         .await
         .map_err(ApiError::from)?;
     let now = jiff::Timestamp::now();
@@ -259,12 +270,19 @@ pub async fn vnc_proxy(
     Path(id): Path<String>,
     upgrade: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
 ) -> Result<Response, ApiError> {
-    let actor = actor(&state, user).await?;
-    let server = state
-        .servers
-        .get(actor.clone(), parse_server(&id)?)
-        .await
-        .map_err(ApiError::from)?;
+    let id = parse_server(&id)?;
+    let (server, actor) = crate::actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        id,
+        &[
+            domain_access::ServerPermission::WebsocketConnect,
+            domain_access::ServerPermission::ControlConsole,
+        ],
+    )
+    .await?;
     if server.kind() != ServerKind::Vm {
         return Err(DomainError::validation(
             "kind",

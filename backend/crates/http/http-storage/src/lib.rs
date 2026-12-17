@@ -558,11 +558,7 @@ pub async fn server_volumes(
     Path(id): Path<String>,
 ) -> Result<Json<Vec<VolumeView>>, ApiError> {
     let server = parse_server(&id)?;
-    let _ = state
-        .servers
-        .get(server_actor(&state, &user).await?, server)
-        .await
-        .map_err(ApiError::from)?;
+    let _ = user.server_access(&state, server).await?;
     let volumes = state
         .storage
         .server_volumes(server)
@@ -747,30 +743,6 @@ pub async fn refresh_health(
         .await
         .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-async fn server_actor(
-    state: &AppState,
-    user: &CurrentUser,
-) -> Result<app_servers::Actor, ApiError> {
-    let organizations = state
-        .organizations
-        .memberships_of_user(user.id)
-        .await
-        .map_err(ApiError::from)?
-        .into_iter()
-        .map(|membership| (membership.organization_id(), membership.role()))
-        .collect();
-    Ok(app_servers::Actor {
-        user_id: user.id,
-        is_admin: user.is_admin,
-        organizations,
-        allowed_nodes: state
-            .access
-            .allowed_node_ids(user.id)
-            .await
-            .map_err(ApiError::from)?,
-    })
 }
 
 fn parse_node(id: &str) -> Result<NodeId, ApiError> {

@@ -1,8 +1,6 @@
 //! `ServerService`: who may act on a server, and creating one.
 
-use std::collections::BTreeSet;
-use std::sync::Arc;
-
+use domain_access::{ServerAccess, ServerPermission};
 use domain_nodes::{NodeGateway, NodeRepository, NodeStatus};
 use domain_servers::job::{Job, JobQueue};
 use domain_servers::{
@@ -11,6 +9,8 @@ use domain_servers::{
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, OrganizationId, ServerId, UserId};
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
 /// The identity acting on a server.
 ///
@@ -27,9 +27,19 @@ pub struct Actor {
     /// Nodes the user's node-restricted roles allow, or `None` when
     /// unrestricted.
     pub allowed_nodes: Option<BTreeSet<NodeId>>,
+    /// The resolved server access when the request targets one server.
+    pub server_access: Option<ServerAccess>,
 }
 
 impl Actor {
+    /// Attach the resolved access for the server this request targets, so
+    /// service checks accept a subuser holding the required permission.
+    #[must_use]
+    pub fn with_server_access(mut self, access: ServerAccess) -> Self {
+        self.server_access = Some(access);
+        self
+    }
+
     /// Whether the actor may act on a server owned by `owner`.
     #[must_use]
     pub fn may_act_on(&self, owner: ServerOwner) -> bool {
@@ -38,6 +48,39 @@ impl Actor {
                 ServerOwner::User(id) => self.user_id == id,
                 ServerOwner::Organization(id) => self.is_organization_member(id),
             }
+    }
+
+    /// Require a server permission when an access grant is attached.
+    ///
+    /// Background callers build the actor without a grant and keep their
+    /// existing ownership checks.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Forbidden`] when the attached access lacks the
+    /// permission.
+    pub fn require_server_permission(
+        &self,
+        permission: ServerPermission,
+    ) -> Result<(), DomainError> {
+        match &self.server_access {
+            Some(access) => access.require(permission),
+            None => Ok(()),
+        }
+    }
+
+    /// Require full ownership or administration when an access grant is
+    /// attached.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Forbidden`] when the attached access is not the
+    /// owner's or an administrator's.
+    pub fn require_full_access(&self) -> Result<(), DomainError> {
+        match &self.server_access {
+            Some(access) if !access.holds_all_permissions() => Err(DomainError::Forbidden),
+            _ => Ok(()),
+        }
     }
 
     /// Whether the actor may manage an organization's resources: a member for
@@ -226,7 +269,11 @@ impl ServerService {
             .await?
             .ok_or_else(|| DomainError::not_found("server"))?;
 
-        if !actor.may_act_on(server.owner()) || !actor.may_access_node(server.node_id()) {
+        let may_see = match &actor.server_access {
+            Some(access) => access.is_visible(),
+            None => actor.may_act_on(server.owner()),
+        };
+        if !may_see || !actor.may_access_node(server.node_id()) {
             return Err(DomainError::not_found("server"));
         }
 
@@ -353,6 +400,12 @@ impl ServerService {
         action: PowerAction,
     ) -> Result<PowerActionRecord, DomainError> {
         let server = self.get(actor.clone(), id).await?;
+        let required = match action {
+            PowerAction::Start => ServerPermission::ControlStart,
+            PowerAction::Stop | PowerAction::Kill => ServerPermission::ControlStop,
+            PowerAction::Restart => ServerPermission::ControlRestart,
+        };
+        actor.require_server_permission(required)?;
 
         // The state machine decides, not this service: asking the domain keeps
         // the rule in one place, and the record is only written once it agrees.
@@ -386,6 +439,7 @@ impl ServerService {
     /// [`DomainError::Conflict`] when it is already being deleted.
     pub async fn delete(&self, actor: Actor, id: ServerId) -> Result<(), DomainError> {
         let mut server = self.get(actor.clone(), id).await?;
+        actor.require_full_access()?;
 
         server.mark_deleting()?;
         self.servers.update(&server).await?;
@@ -415,7 +469,8 @@ impl ServerService {
         actor: Actor,
         id: ServerId,
     ) -> Result<Vec<domain_servers::ServerAddress>, DomainError> {
-        self.get(actor, id).await?;
+        self.get(actor.clone(), id).await?;
+        actor.require_server_permission(ServerPermission::AllocationRead)?;
         self.addresses.list(id).await
     }
 
@@ -434,6 +489,7 @@ impl ServerService {
         new_owner: ServerOwner,
     ) -> Result<Server, DomainError> {
         let mut server = self.get(actor.clone(), id).await?;
+        actor.require_full_access()?;
         let allowed_target = match new_owner {
             ServerOwner::User(target) => actor.is_admin || target == actor.user_id,
             ServerOwner::Organization(organization) => actor.may_manage_organization(organization),

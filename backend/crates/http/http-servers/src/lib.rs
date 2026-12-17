@@ -15,6 +15,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get as route_get, post};
 use axum::{Json, Router};
+use domain_access::ServerPermission;
 use domain_nodes::gateway::ConsoleFrame;
 use domain_organizations::MemberRole;
 use domain_servers::{
@@ -258,9 +259,19 @@ pub async fn addresses(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<ServerAddressView>>, ApiError> {
+    let id = parse_server(&id)?;
+    let (_, actor) = actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        id,
+        &[ServerPermission::AllocationRead],
+    )
+    .await?;
     let addresses = state
         .servers
-        .addresses(actor(&state, user).await?, parse_server(&id)?)
+        .addresses(actor, id)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(
@@ -672,11 +683,9 @@ pub async fn get(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<ServerView>, ApiError> {
-    let server = state
-        .servers
-        .get(actor(&state, user).await?, parse_server(&id)?)
-        .await
-        .map_err(ApiError::from)?;
+    let id = parse_server(&id)?;
+    let (server, _) =
+        actor_for_server(&state, user.id, user.permissions, user.is_admin, id, &[]).await?;
 
     Ok(Json(view(&server)))
 }
@@ -704,11 +713,20 @@ pub async fn update(
     Json(changes): Json<UpdateServer>,
 ) -> Result<Json<ServerView>, ApiError> {
     let id = parse_server(&id)?;
-    let mut server = state
-        .servers
-        .get(actor(&state, user).await?, id)
-        .await
-        .map_err(ApiError::from)?;
+    let required: &[ServerPermission] = if changes.name.is_some() {
+        &[ServerPermission::SettingsRename]
+    } else {
+        &[]
+    };
+    let (mut server, _) = actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        id,
+        required,
+    )
+    .await?;
 
     if let Some(name) = changes.name {
         server.rename(name).map_err(ApiError::from)?;
@@ -744,7 +762,9 @@ pub async fn remove(
     Path(id): Path<String>,
 ) -> Result<(StatusCode, Json<ServerView>), ApiError> {
     let id = parse_server(&id)?;
-    let actor = actor(&state, user).await?;
+    let (_, actor) =
+        actor_for_server(&state, user.id, user.permissions, user.is_admin, id, &[]).await?;
+    actor.require_full_access().map_err(ApiError::from)?;
     state
         .servers
         .delete(actor.clone(), id)
@@ -779,9 +799,24 @@ pub async fn power(
     Json(request): Json<PowerRequest>,
 ) -> Result<(StatusCode, Json<PowerActionView>), ApiError> {
     let action = parse_action(&request.action)?;
+    let required = match action {
+        PowerAction::Start => ServerPermission::ControlStart,
+        PowerAction::Stop | PowerAction::Kill => ServerPermission::ControlStop,
+        PowerAction::Restart => ServerPermission::ControlRestart,
+    };
+    let id = parse_server(&id)?;
+    let (_, actor) = actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        id,
+        &[required],
+    )
+    .await?;
     let record = state
         .servers
-        .power(actor(&state, user).await?, parse_server(&id)?, action)
+        .power(actor, id, action)
         .await
         .map_err(ApiError::from)?;
 
@@ -807,9 +842,12 @@ pub async fn power_history(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<PowerActionView>>, ApiError> {
+    let id = parse_server(&id)?;
+    let (_, actor) =
+        actor_for_server(&state, user.id, user.permissions, user.is_admin, id, &[]).await?;
     let records = state
         .servers
-        .power_history(actor(&state, user).await?, parse_server(&id)?)
+        .power_history(actor, id)
         .await
         .map_err(ApiError::from)?;
 
@@ -828,11 +866,16 @@ pub async fn stats_stream(
     Path(id): Path<String>,
     upgrade: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
 ) -> Result<Response, ApiError> {
-    let server = state
-        .servers
-        .get(actor(&state, user).await?, parse_server(&id)?)
-        .await
-        .map_err(ApiError::from)?;
+    let id = parse_server(&id)?;
+    let (server, _) = actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        id,
+        &[ServerPermission::WebsocketConnect],
+    )
+    .await?;
     let upgrade = upgrade.map_err(|_| ApiError::bad_request("expected a websocket upgrade"))?;
 
     Ok(upgrade.on_upgrade(move |socket| stream_stats(socket, state, server)))
@@ -894,11 +937,19 @@ pub async fn console(
     Path(id): Path<String>,
     upgrade: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
 ) -> Result<Response, ApiError> {
-    let server = state
-        .servers
-        .get(actor(&state, user).await?, parse_server(&id)?)
-        .await
-        .map_err(ApiError::from)?;
+    let id = parse_server(&id)?;
+    let (server, _) = actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        id,
+        &[
+            ServerPermission::WebsocketConnect,
+            ServerPermission::ControlConsole,
+        ],
+    )
+    .await?;
     let upgrade = upgrade.map_err(|_| ApiError::bad_request("expected a websocket upgrade"))?;
 
     Ok(upgrade.on_upgrade(move |socket| bridge_console(socket, state, server)))
@@ -976,9 +1027,13 @@ pub async fn transfer(
     Json(request): Json<TransferServer>,
 ) -> Result<Json<ServerView>, ApiError> {
     let new_owner = parse_owner(&request.owner_type, &request.owner_id)?;
+    let id = parse_server(&id)?;
+    let (_, actor) =
+        actor_for_server(&state, user.id, user.permissions, user.is_admin, id, &[]).await?;
+    actor.require_full_access().map_err(ApiError::from)?;
     let server = state
         .servers
-        .transfer(actor(&state, user).await?, parse_server(&id)?, new_owner)
+        .transfer(actor, id, new_owner)
         .await
         .map_err(ApiError::from)?;
 
@@ -1019,7 +1074,30 @@ pub(crate) async fn actor_for(
             .allowed_node_ids(user_id)
             .await
             .map_err(ApiError::from)?,
+        server_access: None,
     })
+}
+
+/// Resolve a server and the service actor for one server-scoped request.
+///
+/// The access helper decides visibility and the required server permission,
+/// and the attached grant lets the service accept a permitted subuser.
+pub(crate) async fn actor_for_server(
+    state: &AppState,
+    user_id: UserId,
+    permissions: domain_access::PermissionSet,
+    is_admin: bool,
+    server_id: ServerId,
+    required: &[domain_access::ServerPermission],
+) -> Result<(Server, Actor), ApiError> {
+    let (server, access) = state
+        .server_access(user_id, &permissions, server_id)
+        .await?;
+    access.require_all(required).map_err(ApiError::from)?;
+    let actor = actor_for(state, user_id, is_admin)
+        .await?
+        .with_server_access(access);
+    Ok((server, actor))
 }
 
 fn parse_owner(owner_type: &str, owner_id: &str) -> Result<ServerOwner, ApiError> {

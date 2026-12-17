@@ -6,6 +6,7 @@
 //! service resolves the actor, records the intent, enqueues durable work, and
 //! calls the node gateway for operations that must happen synchronously.
 
+use domain_access::ServerPermission;
 use domain_nodes::gateway::{CloneSpec, MigrateDiskSpec};
 use domain_servers::job::Job;
 use domain_servers::{
@@ -41,7 +42,8 @@ impl ServerService {
         }
         domain_servers::validate_rebuild_password(&root_password)?;
         let is_admin = actor.is_admin;
-        let mut server = self.get(actor, id).await?;
+        let mut server = self.get(actor.clone(), id).await?;
+        actor.require_server_permission(ServerPermission::SettingsReinstall)?;
         self.plan_feature(&server, |features| features.rebuild)
             .await?;
         if let Some(hostname) = hostname.clone() {
@@ -101,7 +103,8 @@ impl ServerService {
             ),
             None => None,
         };
-        let mut server = self.get(actor, id).await?;
+        let mut server = self.get(actor.clone(), id).await?;
+        actor.require_full_access()?;
         let placement = target_node.unwrap_or(server.node_id());
         if self
             .servers
@@ -212,7 +215,8 @@ impl ServerService {
     /// Returns [`DomainError::NotFound`] for a server the actor may not see and
     /// [`DomainError::Conflict`] when rescue is not enabled.
     pub async fn disable_rescue(&self, actor: Actor, id: ServerId) -> Result<Server, DomainError> {
-        let mut server = self.get(actor, id).await?;
+        let mut server = self.get(actor.clone(), id).await?;
+        actor.require_full_access()?;
         server.disable_rescue()?;
         let node_id = server.node_id();
         let provider_id = server
@@ -262,7 +266,8 @@ impl ServerService {
         id: ServerId,
         hostname: String,
     ) -> Result<Server, DomainError> {
-        let mut server = self.get(actor, id).await?;
+        let mut server = self.get(actor.clone(), id).await?;
+        actor.require_full_access()?;
         if server.is_locked() {
             return Err(DomainError::conflict("the server is locked"));
         }
@@ -291,7 +296,8 @@ impl ServerService {
         id: ServerId,
         password: String,
     ) -> Result<Server, DomainError> {
-        let server = self.get(actor, id).await?;
+        let server = self.get(actor.clone(), id).await?;
+        actor.require_full_access()?;
         let mut probe = server.clone();
         probe.change_root_password(&password)?;
         let node_id = server.node_id();
@@ -317,7 +323,8 @@ impl ServerService {
         notes: Option<String>,
         tags: Option<Vec<String>>,
     ) -> Result<Server, DomainError> {
-        let mut server = self.get(actor, id).await?;
+        let mut server = self.get(actor.clone(), id).await?;
+        actor.require_full_access()?;
         if let Some(notes) = notes {
             server.set_notes(notes);
         }
@@ -343,7 +350,8 @@ impl ServerService {
         if !actor.is_admin {
             return Err(DomainError::Forbidden);
         }
-        let mut server = self.get(actor, id).await?;
+        let mut server = self.get(actor.clone(), id).await?;
+        actor.require_full_access()?;
         server.set_advanced(advanced);
         self.servers.update(&server).await?;
         Ok(server)
@@ -361,7 +369,8 @@ impl ServerService {
         id: ServerId,
         at: Option<domain_servers::SelfShutdown>,
     ) -> Result<Server, DomainError> {
-        let mut server = self.get(actor, id).await?;
+        let mut server = self.get(actor.clone(), id).await?;
+        actor.require_full_access()?;
         if at.is_some() {
             self.plan_feature(&server, |features| features.self_shutdown)
                 .await?;
@@ -388,7 +397,8 @@ impl ServerService {
         id: ServerId,
         spec: ServerSpec,
     ) -> Result<Server, DomainError> {
-        let mut server = self.get(actor, id).await?;
+        let mut server = self.get(actor.clone(), id).await?;
+        actor.require_full_access()?;
         let mut probe = server.clone();
         probe.begin_resize()?;
         probe.complete_resize(spec.clone())?;
@@ -417,7 +427,8 @@ impl ServerService {
         plan_id: uuid::Uuid,
         spec: ServerSpec,
     ) -> Result<Server, DomainError> {
-        let mut server = self.get(actor, id).await?;
+        let mut server = self.get(actor.clone(), id).await?;
+        actor.require_full_access()?;
         server.upgrade_plan(plan_id, spec)?;
         self.servers.update(&server).await?;
         Ok(server)
@@ -616,7 +627,8 @@ impl ServerService {
         if !actor.is_admin {
             return Err(DomainError::Forbidden);
         }
-        let mut server = self.get(actor, id).await?;
+        let mut server = self.get(actor.clone(), id).await?;
+        actor.require_full_access()?;
         server.suspend()?;
         if let (Some(provider_id), node_id) =
             (server.provider_id().map(str::to_owned), server.node_id())
@@ -639,7 +651,8 @@ impl ServerService {
     ///
     /// Returns [`DomainError::NotFound`] for an invisible server.
     pub async fn unsuspend(&self, actor: Actor, id: ServerId) -> Result<Server, DomainError> {
-        let mut server = self.get(actor, id).await?;
+        let mut server = self.get(actor.clone(), id).await?;
+        actor.require_full_access()?;
         server.unsuspend();
         self.servers.update(&server).await?;
         Ok(server)
@@ -656,7 +669,8 @@ impl ServerService {
         actor: Actor,
         id: ServerId,
     ) -> Result<Server, DomainError> {
-        let server = self.get(actor, id).await?;
+        let server = self.get(actor.clone(), id).await?;
+        actor.require_full_access()?;
         if server.status() != ServerStatus::Stopped {
             return Err(DomainError::conflict(
                 "a template can only be created from a stopped server",
@@ -680,7 +694,8 @@ impl ServerService {
         slot: CdRomSlot,
         boot: bool,
     ) -> Result<Server, DomainError> {
-        let mut server = self.get(actor, id).await?;
+        let mut server = self.get(actor.clone(), id).await?;
+        actor.require_full_access()?;
         self.plan_feature(&server, |features| features.iso).await?;
         let provider_id = server.provider_id().map(str::to_owned);
         let mut advanced = server.advanced().clone();
@@ -725,7 +740,8 @@ impl ServerService {
         id: ServerId,
         slot: CdRomSlot,
     ) -> Result<Server, DomainError> {
-        let mut server = self.get(actor, id).await?;
+        let mut server = self.get(actor.clone(), id).await?;
+        actor.require_full_access()?;
         let provider_id = server.provider_id().map(str::to_owned);
         if let Some(provider_id) = provider_id {
             let gateway = self.gateway();

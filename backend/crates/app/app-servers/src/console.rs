@@ -1,6 +1,7 @@
 //! Console operations on an existing server: VNC keymap, VNC password, opening
 //! a VNC session, and the session history.
 
+use domain_access::ServerPermission;
 use domain_nodes::VncSessionInfo;
 use domain_servers::{ConsoleSession, Server, ServerKind, ServerStatus};
 use leaf_kernel::error::DomainError;
@@ -22,7 +23,8 @@ impl ServerService {
         id: ServerId,
         keymap: String,
     ) -> Result<Server, DomainError> {
-        let mut server = self.get(actor, id).await?;
+        let mut server = self.get(actor.clone(), id).await?;
+        actor.require_full_access()?;
         let supported = self.gateway().vnc_keymaps(server.node_id()).await?;
         if !supported.iter().any(|candidate| candidate == &keymap) {
             return Err(DomainError::validation(
@@ -54,7 +56,8 @@ impl ServerService {
         if password.trim().is_empty() {
             return Err(DomainError::validation("password", "blank"));
         }
-        let mut server = self.get(actor, id).await?;
+        let mut server = self.get(actor.clone(), id).await?;
+        actor.require_full_access()?;
         if let Some(provider_id) = server.provider_id().map(str::to_owned) {
             self.gateway()
                 .set_vnc_password(server.node_id(), &provider_id, &password)
@@ -80,7 +83,8 @@ impl ServerService {
         actor: Actor,
         id: ServerId,
     ) -> Result<VncSessionInfo, DomainError> {
-        let server = self.get(actor, id).await?;
+        let server = self.get(actor.clone(), id).await?;
+        actor.require_server_permission(ServerPermission::ControlConsole)?;
         let session = self.attach_vnc_for(&server).await?;
         let record = ConsoleSession::new(
             uuid::Uuid::now_v7(),
@@ -107,7 +111,8 @@ impl ServerService {
         actor: Actor,
         id: ServerId,
     ) -> Result<VncSessionInfo, DomainError> {
-        let server = self.get(actor, id).await?;
+        let server = self.get(actor.clone(), id).await?;
+        actor.require_server_permission(ServerPermission::ControlConsole)?;
         self.attach_vnc_for(&server).await
     }
 

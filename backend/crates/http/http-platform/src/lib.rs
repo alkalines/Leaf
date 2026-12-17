@@ -2129,13 +2129,14 @@ pub async fn set_ha(
     responses((status = 200, body = HaView), (status = 401, description = "no session"), (status = 404, description = "not found"))
 )]
 pub async fn get_ha(
-    _user: CurrentUser,
+    user: CurrentUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<HaView>, ApiError> {
     let server: ServerId = id
         .parse()
         .map_err(|_| ApiError::bad_request("malformed server id"))?;
+    let _ = user.server_access(&state, server).await?;
     let record = state
         .platform
         .ha_for(server)

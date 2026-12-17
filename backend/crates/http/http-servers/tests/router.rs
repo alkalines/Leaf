@@ -8,6 +8,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
+use domain_access::{ServerPermissionSet, Subuser, SubuserId, SubuserRepository};
 use domain_media::IsoRepository;
 use domain_nodes::NodeRepository;
 use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec};
@@ -1410,4 +1411,144 @@ async fn an_administrator_filters_servers_by_owner_and_organization() {
     )
     .await;
     assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+}
+
+async fn subuser_cookie(fixture: &Fixture, email: &str, permissions: &[&str]) -> String {
+    let user = fixture
+        .harness
+        .state
+        .auth
+        .register(email, "pw")
+        .await
+        .expect("registers");
+    let subuser = Subuser::new(
+        SubuserId::new(),
+        fixture.server,
+        user.id(),
+        ServerPermissionSet::from_names(permissions.iter().copied()),
+    );
+    fixture
+        .harness
+        .subusers
+        .create(&subuser)
+        .await
+        .expect("stored");
+    let app = app(&fixture.harness);
+    login(&app, email, "pw").await
+}
+
+#[tokio::test]
+async fn a_subuser_without_control_start_is_refused_a_power_action() {
+    let fixture = fixture().await;
+    let cookie = subuser_cookie(&fixture, "sub@example.com", &["file.read"]).await;
+    let app = app(&fixture.harness);
+
+    let response = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/power-actions", fixture.server))
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"action":"start"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_subuser_with_control_restart_restarts_the_server() {
+    let fixture = fixture().await;
+    let cookie = subuser_cookie(&fixture, "restarter@example.com", &["control.restart"]).await;
+    let app = app(&fixture.harness);
+
+    let response = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/power-actions", fixture.server))
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"action":"restart"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+}
+
+#[tokio::test]
+async fn a_subuser_with_websocket_connect_receives_stats_frames() {
+    let fixture = fixture().await;
+    let cookie = subuser_cookie(&fixture, "watcher@example.com", &[]).await;
+    let address = serve(&fixture.harness).await;
+
+    let mut socket = connect(
+        address,
+        &format!("/api/v1/servers/{}/stats/stream", fixture.server),
+        &cookie,
+    )
+    .await;
+
+    let frame = tokio::time::timeout(Duration::from_secs(5), socket.next())
+        .await
+        .expect("a frame arrives")
+        .expect("the stream stays open")
+        .expect("a websocket frame");
+
+    assert!(
+        matches!(frame, Message::Text(_)),
+        "expected text, got {frame:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_subuser_without_console_permission_cannot_open_the_console() {
+    let fixture = fixture().await;
+    let cookie = subuser_cookie(&fixture, "no-console@example.com", &["file.read"]).await;
+    let app = app(&fixture.harness);
+
+    let response = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/servers/{}/console", fixture.server))
+            .header("cookie", &cookie)
+            .header("connection", "upgrade")
+            .header("upgrade", "websocket")
+            .header("sec-websocket-version", "13")
+            .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_subuser_with_console_permission_opens_the_console() {
+    let fixture = fixture().await;
+    let cookie = subuser_cookie(&fixture, "console@example.com", &["control.console"]).await;
+    let address = serve(&fixture.harness).await;
+
+    let mut socket = connect(
+        address,
+        &format!("/api/v1/servers/{}/console", fixture.server),
+        &cookie,
+    )
+    .await;
+    socket
+        .send(Message::Text("echo me".into()))
+        .await
+        .expect("the frame is sent");
+
+    let frame = tokio::time::timeout(Duration::from_secs(5), socket.next())
+        .await
+        .expect("an echo arrives")
+        .expect("the stream stays open")
+        .expect("a websocket frame");
+
+    assert_eq!(frame, Message::Binary(b"echo me".to_vec().into()));
 }

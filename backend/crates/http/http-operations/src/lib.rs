@@ -766,11 +766,7 @@ pub async fn list_server_samples(
     Query(query): Query<RangeQuery>,
 ) -> Result<Json<Vec<SampleView>>, ApiError> {
     let server = parse_server(&id)?;
-    let _ = state
-        .servers
-        .get(server_actor(&state, &user).await?, server)
-        .await
-        .map_err(ApiError::from)?;
+    let _ = user.server_access(&state, server).await?;
     let (metric, from, to) = resolve_range(&query)?;
     let samples = state
         .operations
@@ -832,30 +828,6 @@ pub async fn acknowledge_alert(
         .await
         .map_err(ApiError::from)?;
     Ok(Json(alert_view(&alert)))
-}
-
-async fn server_actor(
-    state: &AppState,
-    user: &CurrentUser,
-) -> Result<app_servers::Actor, ApiError> {
-    let organizations = state
-        .organizations
-        .memberships_of_user(user.id)
-        .await
-        .map_err(ApiError::from)?
-        .into_iter()
-        .map(|membership| (membership.organization_id(), membership.role()))
-        .collect();
-    Ok(app_servers::Actor {
-        user_id: user.id,
-        is_admin: user.is_admin,
-        organizations,
-        allowed_nodes: state
-            .access
-            .allowed_node_ids(user.id)
-            .await
-            .map_err(ApiError::from)?,
-    })
 }
 
 fn parse_node(id: &str) -> Result<NodeId, ApiError> {

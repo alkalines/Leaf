@@ -173,6 +173,20 @@ impl ServerAccess {
         }
     }
 
+    /// Require ownership or administration on the server.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Forbidden`] when the actor is a subuser or a
+    /// limited administrator.
+    pub fn require_full_access(&self) -> Result<(), DomainError> {
+        if self.holds_all_permissions() {
+            Ok(())
+        } else {
+            Err(DomainError::Forbidden)
+        }
+    }
+
     /// Require the right to manage a server's subusers.
     ///
     /// An actor holding the administrative `admin_permission` may manage

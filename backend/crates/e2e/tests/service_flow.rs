@@ -79,6 +79,7 @@ async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
         is_admin: false,
         organizations: Vec::new(),
         allowed_nodes: None,
+        server_access: None,
     };
 
     let created = service
@@ -180,6 +181,7 @@ async fn a_deletion_requested_through_the_service_removes_the_instance_and_the_r
         is_admin: false,
         organizations: Vec::new(),
         allowed_nodes: None,
+        server_access: None,
     };
 
     let created = service

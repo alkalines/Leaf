@@ -581,11 +581,7 @@ pub async fn server_ip_log(
     Path(id): Path<String>,
 ) -> Result<Json<Vec<IpLogView>>, ApiError> {
     let server = parse_server(&id)?;
-    let _ = state
-        .servers
-        .get(server_actor(&state, &user).await?, server)
-        .await
-        .map_err(ApiError::from)?;
+    let _ = user.server_access(&state, server).await?;
     let entries = state
         .networking
         .server_ip_log(server)
@@ -1122,11 +1118,7 @@ pub async fn list_bandwidth(
     Path(id): Path<String>,
 ) -> Result<Json<Vec<BandwidthView>>, ApiError> {
     let server = parse_server(&id)?;
-    let _ = state
-        .servers
-        .get(server_actor(&state, &user).await?, server)
-        .await
-        .map_err(ApiError::from)?;
+    let _ = user.server_access(&state, server).await?;
     let records = state
         .networking
         .bandwidth_records(server)
@@ -1153,11 +1145,8 @@ pub async fn unsuspend_bandwidth(
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let server = parse_server(&id)?;
-    let _ = state
-        .servers
-        .get(server_actor(&state, &user).await?, server)
-        .await
-        .map_err(ApiError::from)?;
+    let (_, access) = user.server_access(&state, server).await?;
+    access.require_full_access().map_err(ApiError::from)?;
     state
         .networking
         .unsuspend_bandwidth(server)
@@ -1288,11 +1277,7 @@ pub async fn bandwidth_history(
     Query(range): Query<BandwidthRange>,
 ) -> Result<Json<Vec<BandwidthSampleView>>, ApiError> {
     let server = parse_server(&id)?;
-    let _ = state
-        .servers
-        .get(server_actor(&state, &user).await?, server)
-        .await
-        .map_err(ApiError::from)?;
+    let _ = user.server_access(&state, server).await?;
     let now = jiff::Timestamp::now();
     let to = match range.to.as_deref() {
         Some(text) => text
@@ -1329,30 +1314,6 @@ pub struct BandwidthRange {
     pub from: Option<String>,
     /// End instant, RFC 3339.
     pub to: Option<String>,
-}
-
-async fn server_actor(
-    state: &AppState,
-    user: &CurrentUser,
-) -> Result<app_servers::Actor, ApiError> {
-    let organizations = state
-        .organizations
-        .memberships_of_user(user.id)
-        .await
-        .map_err(ApiError::from)?
-        .into_iter()
-        .map(|membership| (membership.organization_id(), membership.role()))
-        .collect();
-    Ok(app_servers::Actor {
-        user_id: user.id,
-        is_admin: user.is_admin,
-        organizations,
-        allowed_nodes: state
-            .access
-            .allowed_node_ids(user.id)
-            .await
-            .map_err(ApiError::from)?,
-    })
 }
 
 fn parse_server(id: &str) -> Result<ServerId, ApiError> {
