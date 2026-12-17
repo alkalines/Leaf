@@ -4,7 +4,10 @@ import {
   Link,
   Outlet,
 } from "@tanstack/react-router"
+import type { ReactNode } from "react"
 import { Toaster } from "@/components/ui/sonner"
+import { BrandingProvider, useBranding } from "@/lib/branding"
+import { PanelThemeProvider } from "@/lib/theme"
 
 /// What every route receives: the query client, so the guard reads the session
 /// before the layout renders and the screens share one cache.
@@ -13,14 +16,26 @@ export type RouterContext = {
 }
 
 export const Route = createRootRouteWithContext<RouterContext>()({
-  component: () => (
-    <>
-      <Outlet />
-      <Toaster />
-    </>
-  ),
+  component: RootLayout,
   notFoundComponent: NotFound,
 })
+
+function RootLayout() {
+  return (
+    <BrandingProvider>
+      <ThemedShell>
+        <Outlet />
+        <Toaster />
+      </ThemedShell>
+    </BrandingProvider>
+  )
+}
+
+function ThemedShell({ children }: { children: ReactNode }) {
+  const { branding } = useBranding()
+
+  return <PanelThemeProvider branding={branding}>{children}</PanelThemeProvider>
+}
 
 function NotFound() {
   return (

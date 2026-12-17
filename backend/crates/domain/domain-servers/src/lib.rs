@@ -3,6 +3,7 @@
 pub mod allocation;
 pub mod job;
 pub mod kind;
+pub mod owner;
 pub mod power;
 pub mod repository;
 pub mod server;
@@ -15,6 +16,7 @@ pub mod fakes;
 pub use allocation::Allocation;
 pub use job::JobQueue;
 pub use kind::ServerKind;
+pub use owner::ServerOwner;
 pub use power::{PowerAction, PowerActionRecord, PowerActionStatus};
 pub use repository::ServerRepository;
 pub use server::Server;

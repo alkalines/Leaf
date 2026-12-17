@@ -71,6 +71,7 @@ log "starting the API"
 API_BIND="${E2E_API_BIND:-127.0.0.1:8080}" \
     API_DATABASE_URL="$database_url" \
     API_PKI_DIR="$pki_dir" \
+    API_SESSION_COOKIE_SECURE=false \
     API_STATS_INTERVAL_MS=200 \
     SESSION_SECRET="e2e-session-secret" \
     cargo run -q -p leaf-api >"$tmp/api.log" 2>&1 &

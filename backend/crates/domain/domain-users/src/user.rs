@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::email::Email;
 use crate::password::PasswordHash;
+use crate::profile::ProfilePreferences;
+use crate::username::Username;
 
 /// An account that logs into the panel.
 ///
@@ -17,6 +19,9 @@ use crate::password::PasswordHash;
 /// they can read codes from it, and [`User::confirm_totp`] is what makes it
 /// count.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+// A user genuinely carries independent security flags (admin, verified, 2FA
+// methods); an enum would only rename the same fields.
+#[allow(clippy::struct_excessive_bools)]
 pub struct User {
     id: UserId,
     email: Email,
@@ -24,10 +29,22 @@ pub struct User {
     is_admin: bool,
     totp_secret: Option<String>,
     pending_totp_secret: Option<String>,
+    username: Option<Username>,
+    profile: ProfilePreferences,
+    email_verified: bool,
+    external_id: Option<String>,
+    externally_managed: bool,
+    recovery_codes: Vec<String>,
+    email_mfa_enabled: bool,
 }
 
 impl User {
     /// Build a user from values that already passed their own validation.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if the empty default preferences were rejected, which would
+    /// be a bug in `ProfilePreferences::new`.
     #[must_use]
     pub fn new(id: UserId, email: Email, password_hash: PasswordHash, is_admin: bool) -> Self {
         Self {
@@ -37,6 +54,14 @@ impl User {
             is_admin,
             totp_secret: None,
             pending_totp_secret: None,
+            username: None,
+            profile: ProfilePreferences::new(None, None, None, None)
+                .expect("empty preferences are valid"),
+            email_verified: false,
+            external_id: None,
+            externally_managed: false,
+            recovery_codes: Vec::new(),
+            email_mfa_enabled: false,
         }
     }
 
@@ -77,13 +102,35 @@ impl User {
     }
 
     /// Replace the stored hash, which happens after a password change.
-    pub fn change_password(&mut self, hash: PasswordHash) {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Forbidden`] while the account is externally
+    /// managed.
+    pub fn change_password(&mut self, hash: PasswordHash) -> Result<(), DomainError> {
+        if self.externally_managed {
+            return Err(DomainError::Forbidden);
+        }
+
         self.password_hash = hash;
+        Ok(())
     }
 
-    /// Change the address the account logs in with.
-    pub fn change_email(&mut self, email: Email) {
+    /// Change the address the account logs in with, which clears email
+    /// verification.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Forbidden`] while the account is externally
+    /// managed.
+    pub fn change_email(&mut self, email: Email) -> Result<(), DomainError> {
+        if self.externally_managed {
+            return Err(DomainError::Forbidden);
+        }
+
         self.email = email;
+        self.email_verified = false;
+        Ok(())
     }
 
     /// Grant or revoke the administrative role.
@@ -128,10 +175,129 @@ impl User {
         Ok(())
     }
 
-    /// Turn 2FA off and forget both secrets.
+    /// Turn 2FA off and forget both secrets, the recovery codes and the email
+    /// second factor.
     pub fn deactivate_totp(&mut self) {
         self.totp_secret = None;
         self.pending_totp_secret = None;
+        self.recovery_codes.clear();
+        self.email_mfa_enabled = false;
+    }
+
+    /// The username, when one is set.
+    #[must_use]
+    pub fn username(&self) -> Option<&Username> {
+        self.username.as_ref()
+    }
+
+    /// Set or change the username.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Forbidden`] while the account is externally
+    /// managed.
+    pub fn set_username(&mut self, username: Username) -> Result<(), DomainError> {
+        if self.externally_managed {
+            return Err(DomainError::Forbidden);
+        }
+
+        self.username = Some(username);
+        Ok(())
+    }
+
+    /// The profile preferences.
+    #[must_use]
+    pub fn profile(&self) -> &ProfilePreferences {
+        &self.profile
+    }
+
+    /// Replace the profile preferences.
+    pub fn set_profile(&mut self, profile: ProfilePreferences) {
+        self.profile = profile;
+    }
+
+    /// Whether the email address has been verified.
+    #[must_use]
+    pub fn email_verified(&self) -> bool {
+        self.email_verified
+    }
+
+    /// Mark the email address verified.
+    pub fn verify_email(&mut self) {
+        self.email_verified = true;
+    }
+
+    /// The external identifier, when the account comes from an outside
+    /// directory.
+    #[must_use]
+    pub fn external_id(&self) -> Option<&str> {
+        self.external_id.as_deref()
+    }
+
+    /// Whether an external system manages this account's credentials.
+    #[must_use]
+    pub fn externally_managed(&self) -> bool {
+        self.externally_managed
+    }
+
+    /// Restore the external identity read from storage.
+    pub fn set_external_identity(&mut self, external_id: Option<String>, externally_managed: bool) {
+        self.external_id = external_id;
+        self.externally_managed = externally_managed;
+    }
+
+    /// Replace the recovery codes, which happens when 2FA is activated or the
+    /// user regenerates them.
+    pub fn set_recovery_codes(&mut self, codes: Vec<String>) {
+        self.recovery_codes = codes;
+    }
+
+    /// The stored recovery codes, hashed.
+    #[must_use]
+    pub fn recovery_codes(&self) -> &[String] {
+        &self.recovery_codes
+    }
+
+    /// Consume one recovery code, removing it so it cannot be used twice.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Forbidden`] when the code does not match a
+    /// remaining one.
+    pub fn consume_recovery_code(&mut self, code: &str) -> Result<(), DomainError> {
+        let Some(position) = self.recovery_codes.iter().position(|stored| stored == code) else {
+            return Err(DomainError::Forbidden);
+        };
+
+        self.recovery_codes.remove(position);
+        Ok(())
+    }
+
+    /// Whether the emailed-code second factor is enabled.
+    #[must_use]
+    pub fn email_mfa_enabled(&self) -> bool {
+        self.email_mfa_enabled
+    }
+
+    /// Enable or disable the emailed-code second factor.
+    pub fn set_email_mfa(&mut self, enabled: bool) {
+        self.email_mfa_enabled = enabled;
+    }
+
+    /// Restore the state read from storage.
+    pub fn restore(
+        &mut self,
+        username: Option<Username>,
+        profile: ProfilePreferences,
+        email_verified: bool,
+        recovery_codes: Vec<String>,
+        email_mfa_enabled: bool,
+    ) {
+        self.username = username;
+        self.profile = profile;
+        self.email_verified = email_verified;
+        self.recovery_codes = recovery_codes;
+        self.email_mfa_enabled = email_mfa_enabled;
     }
 }
 
@@ -175,7 +341,7 @@ mod tests {
         let mut user = sample();
         let replacement = PasswordHash::from_encoded("$argon2id$new").expect("valid");
 
-        user.change_password(replacement);
+        user.change_password(replacement).expect("changes");
 
         assert_eq!(user.password_hash().as_str(), "$argon2id$new");
     }

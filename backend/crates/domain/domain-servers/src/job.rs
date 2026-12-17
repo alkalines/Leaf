@@ -66,7 +66,7 @@ fn server() -> Server {
 
     Server::new(
         ServerId::new(),
-        UserId::new(),
+        crate::owner::ServerOwner::User(UserId::new()),
         NodeId::new(),
         "job-target".to_owned(),
         ServerKind::Container,

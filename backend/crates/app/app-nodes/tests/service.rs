@@ -72,7 +72,7 @@ fn server_on(node: NodeId) -> Server {
 
     Server::new(
         ServerId::new(),
-        UserId::new(),
+        domain_servers::ServerOwner::User(UserId::new()),
         node,
         "on-the-node".to_owned(),
         ServerKind::Container,

@@ -11,27 +11,41 @@ use std::time::Duration;
 
 use agent_client::{AgentPool, NodeAddress, NodeLookup, PkiMaterial};
 use anyhow::{Context, bail};
-use app_auth::AuthService;
+use app_access::AccessService;
+use app_api_keys::ApiKeyService;
+use app_auth::{AuthPorts, AuthService, RegisterInput};
 use app_nodes::NodeService;
+use app_organizations::OrganizationService;
 use app_servers::ServerService;
+use app_settings::SettingsService;
+use app_sso::{SsoPorts, SsoService};
 use axum::Router;
 use axum::http::{HeaderValue, Method, header};
 use crypto::{Argon2Hasher, TotpCode};
+use domain_users::{ProfilePreferences, User};
 use jobs::ApalisJobQueue;
 use leaf_config::ApiConfig;
 use leaf_kernel::clock::Clock;
 use leaf_kernel::clock::SystemClock;
-use leaf_kernel::id::NodeId;
-use persistence::{PgNodeRepository, PgServerRepository, PgUserRepository};
+use leaf_kernel::id::{NodeId, RoleId, UserId};
+use persistence::{
+    DeviceSessionIssuer, PgActiveOrganizationStore, PgApiKeyRepository, PgChallengeStore,
+    PgEmailChangeLog, PgEmailChangeRepository, PgIdentityProviderRepository,
+    PgLinkedIdentityRepository, PgNodeRepository, PgOrganizationRepository, PgPasskeyRepository,
+    PgRoleRepository, PgServerRepository, PgSessionRepository, PgSettingsRepository,
+    PgTokenRepository, PgUserRepository,
+};
 use pki::CertificateAuthority;
-use sea_orm::Database;
+use sea_orm::{Database, DatabaseConnection};
 use tower_governor::GovernorLayer;
 use tower_governor::governor::GovernorConfigBuilder;
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::CorsLayer;
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
-use tower_sessions::{MemoryStore, SessionManagerLayer};
+use tower_sessions::SessionManagerLayer;
+use tower_sessions::SessionStore;
+use tower_sessions_sqlx_store::PostgresStore;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -40,7 +54,10 @@ async fn main() -> anyhow::Result<()> {
     match std::env::args().nth(1).as_deref() {
         Some("openapi") => print_openapi(),
         Some("pki") => pki_command(),
-        Some(other) => bail!("unknown command `{other}`; expected `openapi`, `pki` or nothing"),
+        Some("user") => user_command().await,
+        Some(other) => {
+            bail!("unknown command `{other}`; expected `openapi`, `pki`, `user` or nothing")
+        }
         None => serve().await,
     }
 }
@@ -69,6 +86,11 @@ pub fn document() -> utoipa::openapi::OpenApi {
     document.merge(http_users::document());
     document.merge(http_nodes::document());
     document.merge(http_servers::document());
+    document.merge(http_access::document());
+    document.merge(http_settings::document());
+    document.merge(http_organizations::document());
+    document.merge(http_api_keys::document());
+    document.merge(http_sso::document());
 
     document
 }
@@ -104,35 +126,344 @@ fn pki_command() -> anyhow::Result<()> {
     }
 }
 
+/// What an operator asked the `user` subcommand to do.
+#[derive(Debug, PartialEq, Eq)]
+enum UserCommand {
+    Create {
+        email: String,
+        password: String,
+        username: Option<String>,
+        display_name: Option<String>,
+        admin: bool,
+    },
+    Edit {
+        identifier: String,
+        email: Option<String>,
+        username: Option<String>,
+        display_name: Option<String>,
+        password: Option<String>,
+        admin: Option<bool>,
+    },
+    Delete {
+        identifier: String,
+    },
+    Admin {
+        identifier: String,
+    },
+}
+
+/// Parse `leaf-api user <create|edit|delete|admin> ...`.
+fn parse_user_command(args: &[String]) -> anyhow::Result<UserCommand> {
+    match args.first().map(String::as_str) {
+        Some("create") => parse_create_user(&args[1..]),
+        Some("edit") => parse_edit_user(&args[1..]),
+        Some("delete") => {
+            parse_identifier_command(args, |identifier| UserCommand::Delete { identifier })
+        }
+        Some("admin") => {
+            parse_identifier_command(args, |identifier| UserCommand::Admin { identifier })
+        }
+        _ => bail!(
+            "expected `user create <email> <password> [--username <name>] [--display-name <name>] [--admin]`, \
+             `user edit <identifier> [--email <email>] [--username <name>] [--display-name <name>] \
+             [--password <password>] [--admin|--no-admin]`, `user delete <identifier>`, or \
+             `user admin <identifier>`"
+        ),
+    }
+}
+
+fn parse_create_user(args: &[String]) -> anyhow::Result<UserCommand> {
+    let (email, password) = match args {
+        [email, password, ..] => (email.clone(), password.clone()),
+        _ => bail!("`user create` needs an email and a password"),
+    };
+    let mut username = None;
+    let mut display_name = None;
+    let mut admin = false;
+    let mut index = 2;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--username" => username = Some(flag_value(args, &mut index, "--username")?),
+            "--display-name" => {
+                display_name = Some(flag_value(args, &mut index, "--display-name")?);
+            }
+            "--admin" => admin = true,
+            other => bail!("unknown option `{other}` for `user create`"),
+        }
+        index += 1;
+    }
+
+    Ok(UserCommand::Create {
+        email,
+        password,
+        username,
+        display_name,
+        admin,
+    })
+}
+
+fn parse_edit_user(args: &[String]) -> anyhow::Result<UserCommand> {
+    let Some(identifier) = args.first().cloned() else {
+        bail!("`user edit` needs an email, username, or id");
+    };
+    let mut email = None;
+    let mut username = None;
+    let mut display_name = None;
+    let mut password = None;
+    let mut admin = None;
+    let mut index = 1;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--email" => email = Some(flag_value(args, &mut index, "--email")?),
+            "--username" => username = Some(flag_value(args, &mut index, "--username")?),
+            "--display-name" => {
+                display_name = Some(flag_value(args, &mut index, "--display-name")?);
+            }
+            "--password" => password = Some(flag_value(args, &mut index, "--password")?),
+            "--admin" => {
+                if admin.is_some() {
+                    bail!("`--admin` and `--no-admin` cannot be combined");
+                }
+                admin = Some(true);
+            }
+            "--no-admin" => {
+                if admin.is_some() {
+                    bail!("`--admin` and `--no-admin` cannot be combined");
+                }
+                admin = Some(false);
+            }
+            other => bail!("unknown option `{other}` for `user edit`"),
+        }
+        index += 1;
+    }
+
+    if email.is_none()
+        && username.is_none()
+        && display_name.is_none()
+        && password.is_none()
+        && admin.is_none()
+    {
+        bail!("`user edit` needs at least one change");
+    }
+
+    Ok(UserCommand::Edit {
+        identifier,
+        email,
+        username,
+        display_name,
+        password,
+        admin,
+    })
+}
+
+fn parse_identifier_command(
+    args: &[String],
+    build: impl FnOnce(String) -> UserCommand,
+) -> anyhow::Result<UserCommand> {
+    match args {
+        [_, identifier] => Ok(build(identifier.clone())),
+        _ => bail!("expected exactly one email, username, or id"),
+    }
+}
+
+fn flag_value(args: &[String], index: &mut usize, flag: &str) -> anyhow::Result<String> {
+    *index += 1;
+    args.get(*index)
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("`{flag}` needs a value"))
+}
+
+/// `leaf-api user ...`: create, edit, delete, and grant Root Admin.
+async fn user_command() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    let command = parse_user_command(&args)?;
+    let config = ApiConfig::load().context("loading the API config")?;
+    let connection = Database::connect(&config.database_url)
+        .await
+        .context("connecting to the database")?;
+    let repositories = Repositories::new(&connection);
+    let auth = build_auth_service(&config, &connection, repositories.users.clone())?;
+    let access = AccessService::new(repositories.roles.clone(), repositories.users.clone());
+
+    match command {
+        UserCommand::Create {
+            email,
+            password,
+            username,
+            display_name,
+            admin,
+        } => {
+            let user = auth
+                .register_account(RegisterInput {
+                    email,
+                    username,
+                    password,
+                    display_name,
+                    captcha_response: None,
+                })
+                .await
+                .context("creating the user")?;
+            if admin || user.is_admin() {
+                grant_root_admin(&access, user.id()).await?;
+            }
+            println!("created {} ({})", user.email().as_str(), user.id());
+        }
+        UserCommand::Edit {
+            identifier,
+            email,
+            username,
+            display_name,
+            password,
+            admin,
+        } => {
+            let target = resolve_user(&auth, &identifier).await?;
+            if let Some(email) = email {
+                auth.change_email_as_admin(target.id(), &email)
+                    .await
+                    .context("changing the email")?;
+            }
+            if let Some(username) = username {
+                auth.change_username_as_admin(target.id(), &username)
+                    .await
+                    .context("changing the username")?;
+            }
+            if let Some(display_name) = display_name {
+                let current = auth
+                    .find_user(target.id())
+                    .await
+                    .context("loading the user")?;
+                let profile = current.profile();
+                let preferences = ProfilePreferences::with_extras(
+                    Some(display_name),
+                    profile.language().map(ToOwned::to_owned),
+                    profile.timezone().map(ToOwned::to_owned),
+                    profile.appearance(),
+                    profile.avatar().map(ToOwned::to_owned),
+                    profile.customization().cloned(),
+                )
+                .context("validating the display name")?;
+                auth.update_profile(target.id(), preferences)
+                    .await
+                    .context("updating the display name")?;
+            }
+            if let Some(password) = password {
+                auth.set_password_as_admin(target.id(), &password)
+                    .await
+                    .context("setting the password")?;
+            }
+            if let Some(admin) = admin {
+                set_root_admin(&access, target.id(), admin).await?;
+            }
+            let updated = auth
+                .find_user(target.id())
+                .await
+                .context("loading the updated user")?;
+            println!("updated {} ({})", updated.email().as_str(), updated.id());
+        }
+        UserCommand::Delete { identifier } => {
+            let target = resolve_user(&auth, &identifier).await?;
+            let owned = domain_servers::ServerRepository::list_by_owner(
+                repositories.servers.as_ref(),
+                target.id(),
+            )
+            .await
+            .context("checking the user's servers")?;
+            if !owned.is_empty() {
+                bail!(
+                    "{} still owns {} server(s)",
+                    target.email().as_str(),
+                    owned.len()
+                );
+            }
+            access
+                .ensure_root_admin(RoleId::new())
+                .await
+                .context("seeding the Root Admin role")?;
+            if access
+                .is_root_admin(target.id())
+                .await
+                .context("reading the user's roles")?
+                && access
+                    .root_admin_count()
+                    .await
+                    .context("counting Root Admins")?
+                    <= 1
+            {
+                bail!("the last Root Admin cannot be deleted");
+            }
+            auth.delete_user(target.id())
+                .await
+                .context("deleting the user")?;
+            println!("deleted {} ({})", target.email().as_str(), target.id());
+        }
+        UserCommand::Admin { identifier } => {
+            let target = resolve_user(&auth, &identifier).await?;
+            grant_root_admin(&access, target.id()).await?;
+            println!(
+                "granted Root Admin to {} ({})",
+                target.email().as_str(),
+                target.id()
+            );
+        }
+    }
+
+    Ok(())
+}
+
+async fn resolve_user(auth: &AuthService, identifier: &str) -> anyhow::Result<User> {
+    if let Ok(id) = identifier.parse::<UserId>() {
+        return auth.find_user(id).await.context("looking up the user");
+    }
+
+    auth.find_by_identifier(identifier)
+        .await
+        .context("looking up the user")?
+        .ok_or_else(|| anyhow::anyhow!("no user matches `{identifier}`"))
+}
+
+async fn grant_root_admin(access: &AccessService, user_id: UserId) -> anyhow::Result<()> {
+    let root = access
+        .ensure_root_admin(RoleId::new())
+        .await
+        .context("seeding the Root Admin role")?;
+    access
+        .assign_root_admin(user_id, root.id())
+        .await
+        .context("granting Root Admin")
+}
+
+async fn set_root_admin(
+    access: &AccessService,
+    user_id: UserId,
+    admin: bool,
+) -> anyhow::Result<()> {
+    if admin {
+        return grant_root_admin(access, user_id).await;
+    }
+
+    let root = access
+        .ensure_root_admin(RoleId::new())
+        .await
+        .context("seeding the Root Admin role")?;
+    access
+        .unassign_role(user_id, root.id())
+        .await
+        .context("revoking Root Admin")
+}
+
 async fn serve() -> anyhow::Result<()> {
     let config = ApiConfig::load().context("loading the API config")?;
     let connection = Database::connect(&config.database_url)
         .await
         .context("connecting to the database")?;
 
-    let users = Arc::new(PgUserRepository::new(connection.clone()));
-    let nodes = Arc::new(PgNodeRepository::new(connection.clone()));
-    let servers = Arc::new(PgServerRepository::new(connection.clone()));
-
+    let repositories = Repositories::new(&connection);
     let material = PkiMaterial::load(std::path::Path::new(&config.pki_dir))
         .context("loading the panel's certificate material")?;
-    let lookup = node_lookup(Arc::clone(&nodes));
+    let lookup = node_lookup(Arc::clone(&repositories.nodes));
     let gateway = Arc::new(AgentPool::new(material, lookup));
 
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-    let auth = Arc::new(AuthService::new(
-        users,
-        Arc::new(Argon2Hasher),
-        Arc::new(TotpCode::default()),
-        Arc::clone(&clock),
-    ));
-    let node_service = Arc::new(NodeService::new(
-        nodes.clone(),
-        servers.clone(),
-        gateway.clone(),
-        Arc::clone(&clock),
-    ));
-
     let pool = sea_orm::sqlx::postgres::PgPoolOptions::new()
         .max_connections(2)
         .connect(&config.database_url)
@@ -140,16 +471,14 @@ async fn serve() -> anyhow::Result<()> {
         .context("opening the job pool")?;
     let queue = Arc::new(ApalisJobQueue::new(pool).await?);
 
-    let server_service = Arc::new(ServerService::new(servers, nodes, queue, gateway));
+    let state = build_state(&config, &connection, repositories, gateway, queue, clock).await?;
 
-    let state = http_core::AppState {
-        auth,
-        nodes: node_service,
-        servers: server_service,
-        stats_interval: Duration::from_millis(config.stats_interval_ms),
-    };
-
-    let router = app(state, &config);
+    let store = PostgresStore::new(pool_for_sessions(&config.database_url).await?);
+    store
+        .migrate()
+        .await
+        .context("installing the session store schema")?;
+    let router = app(state, &config, store);
     let address: SocketAddr = config.bind.parse().context("parsing the bind address")?;
 
     tracing::info!(bind = %config.bind, "leaf-api serving");
@@ -170,8 +499,196 @@ async fn serve() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The Postgres-backed repositories the services share.
+struct Repositories {
+    users: Arc<PgUserRepository>,
+    nodes: Arc<PgNodeRepository>,
+    servers: Arc<PgServerRepository>,
+    roles: Arc<PgRoleRepository>,
+    sessions: Arc<PgSessionRepository>,
+    organizations: Arc<PgOrganizationRepository>,
+    api_keys: Arc<PgApiKeyRepository>,
+    settings: Arc<PgSettingsRepository>,
+}
+
+impl Repositories {
+    fn new(connection: &DatabaseConnection) -> Self {
+        Self {
+            users: Arc::new(PgUserRepository::new(connection.clone())),
+            nodes: Arc::new(PgNodeRepository::new(connection.clone())),
+            servers: Arc::new(PgServerRepository::new(connection.clone())),
+            roles: Arc::new(PgRoleRepository::new(connection.clone())),
+            sessions: Arc::new(PgSessionRepository::new(connection.clone())),
+            organizations: Arc::new(PgOrganizationRepository::new(connection.clone())),
+            api_keys: Arc::new(PgApiKeyRepository::new(connection.clone())),
+            settings: Arc::new(PgSettingsRepository::new(connection.clone())),
+        }
+    }
+}
+
+/// Assemble every service over the repositories and the running config.
+async fn build_state(
+    config: &ApiConfig,
+    connection: &DatabaseConnection,
+    repositories: Repositories,
+    gateway: Arc<AgentPool>,
+    queue: Arc<ApalisJobQueue>,
+    clock: Arc<dyn Clock>,
+) -> anyhow::Result<http_core::AppState> {
+    let Repositories {
+        users,
+        nodes,
+        servers,
+        roles,
+        sessions,
+        organizations,
+        api_keys,
+        settings,
+    } = repositories;
+
+    let auth = build_auth_service(config, connection, users.clone())?;
+    let session_policy = leaf_kernel::policy::SessionPolicy {
+        inactivity_seconds: config.session_inactivity_seconds,
+        remember_me_seconds: config.session_remember_me_seconds,
+    };
+    let session_service = Arc::new(app_auth::SessionService::new(
+        sessions.clone(),
+        Arc::clone(&clock),
+        session_policy,
+    ));
+    let access = Arc::new(AccessService::new(roles.clone(), users.clone()));
+    let node_service = Arc::new(NodeService::new(
+        nodes.clone(),
+        servers.clone(),
+        gateway.clone(),
+        Arc::clone(&clock),
+    ));
+    let server_service = Arc::new(ServerService::new(
+        servers.clone(),
+        nodes.clone(),
+        queue,
+        gateway,
+    ));
+    let organization_service = Arc::new(OrganizationService::new(
+        organizations.clone(),
+        users.clone(),
+        Arc::clone(&clock),
+        Arc::new(PgOrganizationResources {
+            servers: servers.clone(),
+        }),
+        Arc::new(PgActiveOrganizationStore::new(connection.clone())),
+    ));
+    let settings_service = Arc::new(SettingsService::new(settings));
+    let api_key_service = Arc::new(ApiKeyService::new(
+        api_keys,
+        users.clone(),
+        roles,
+        organizations.clone(),
+        Arc::clone(&clock),
+        Arc::new(app_api_keys::Sha256SecretHasher),
+    ));
+    let sso = build_sso(
+        config,
+        connection,
+        users.clone(),
+        organizations.clone(),
+        sessions,
+        Arc::clone(&clock),
+    )?;
+
+    // The installation's two-factor requirement and the Root Admin seed.
+    let two_factor_requirement: leaf_kernel::policy::TwoFactorRequirement = config
+        .two_factor_requirement
+        .parse()
+        .context("two_factor_requirement")?;
+    let _ = access
+        .ensure_root_admin(leaf_kernel::id::RoleId::new())
+        .await
+        .context("seeding the Root Admin role")?;
+
+    Ok(http_core::AppState {
+        auth,
+        session_service,
+        nodes: node_service,
+        servers: server_service,
+        access,
+        organizations: organization_service,
+        settings: settings_service,
+        sso,
+        stats_interval: Duration::from_millis(config.stats_interval_ms),
+        two_factor_requirement,
+        api_keys: Some(api_key_service),
+        clock,
+    })
+}
+
+/// Assemble the SSO service over its Postgres-backed adapters.
+fn build_sso(
+    config: &ApiConfig,
+    connection: &DatabaseConnection,
+    users: Arc<PgUserRepository>,
+    organizations: Arc<PgOrganizationRepository>,
+    sessions: Arc<PgSessionRepository>,
+    clock: Arc<dyn Clock>,
+) -> anyhow::Result<Arc<SsoService>> {
+    let webauthn = app_sso::WebauthnRsEngine::new("localhost", "http://localhost:5173")
+        .context("building the WebAuthn engine")?;
+    Ok(Arc::new(SsoService::new(SsoPorts {
+        users,
+        organizations,
+        providers: Arc::new(PgIdentityProviderRepository::new(connection.clone())),
+        identities: Arc::new(PgLinkedIdentityRepository::new(connection.clone())),
+        passkeys: Arc::new(PgPasskeyRepository::new(connection.clone())),
+        email_changes: Arc::new(PgEmailChangeRepository::new(connection.clone())),
+        oidc: Arc::new(app_sso::OpenidConnectClient::new().context("building the OIDC client")?),
+        oauth: Arc::new(app_sso::Oauth2SocialClient::new().context("building the OAuth client")?),
+        sessions: Arc::new(DeviceSessionIssuer::new(sessions, Arc::clone(&clock))),
+        handoff: Arc::new(app_sso::HmacHandoffSigner::new(
+            Arc::new(app_sso::StaticSecretKey::new(
+                config.handoff_secret.clone().into_bytes(),
+            )),
+            Arc::clone(&clock),
+        )),
+        clock,
+        web: Arc::new(webauthn),
+        challenges: Arc::new(PgChallengeStore::new(connection.clone())),
+    })))
+}
+
+/// Assemble the auth service over the Postgres-backed adapters.
+fn build_auth_service(
+    config: &ApiConfig,
+    connection: &DatabaseConnection,
+    users: Arc<PgUserRepository>,
+) -> anyhow::Result<Arc<AuthService>> {
+    let mailer =
+        leaf_mailer::SmtpMailer::from_config(config.mail.clone()).context("building the mailer")?;
+
+    Ok(Arc::new(AuthService::new(AuthPorts {
+        users,
+        tokens: Arc::new(PgTokenRepository::new(connection.clone())),
+        sessions: Arc::new(PgSessionRepository::new(connection.clone())),
+        email_changes: Arc::new(PgEmailChangeLog::new(connection.clone())),
+        hasher: Arc::new(Argon2Hasher),
+        totp: Arc::new(TotpCode::default()),
+        secrets: Arc::new(crypto::SecureSecrets),
+        mailer: Arc::new(mailer),
+        captcha: Arc::new(app_auth::NoCaptcha),
+        clock: Arc::new(SystemClock),
+    })))
+}
+
+/// Open the sqlx pool the session store reads through.
+async fn pool_for_sessions(database_url: &str) -> anyhow::Result<sea_orm::sqlx::postgres::PgPool> {
+    sea_orm::sqlx::postgres::PgPoolOptions::new()
+        .max_connections(2)
+        .connect(database_url)
+        .await
+        .context("opening the session store pool")
+}
+
 /// The panel's router: resource crates, sessions, and the layers around them.
-fn app(state: http_core::AppState, config: &ApiConfig) -> Router {
+fn app(state: http_core::AppState, config: &ApiConfig, store: PostgresStore) -> Router {
     let origins: Vec<HeaderValue> = config
         .cors_origins
         .iter()
@@ -204,7 +721,12 @@ fn app(state: http_core::AppState, config: &ApiConfig) -> Router {
         .merge(http_users::router())
         .merge(http_nodes::router())
         .merge(http_servers::router())
-        .layer(SessionManagerLayer::new(MemoryStore::default()));
+        .merge(http_access::router())
+        .merge(http_settings::router())
+        .merge(http_organizations::router())
+        .merge(http_api_keys::router())
+        .merge(http_sso::router())
+        .layer(session_layer(store, config.session_cookie_secure));
 
     Router::new()
         .merge(http_core::health_router())
@@ -230,6 +752,11 @@ fn app(state: http_core::AppState, config: &ApiConfig) -> Router {
             Duration::from_secs(30),
         ))
         .with_state(state)
+}
+
+/// Build the session layer with the panel's cookie policy.
+fn session_layer<Store: SessionStore>(store: Store, secure: bool) -> SessionManagerLayer<Store> {
+    SessionManagerLayer::new(store).with_secure(secure)
 }
 
 fn openapi_router() -> Router<http_core::AppState> {
@@ -258,4 +785,163 @@ fn node_lookup(nodes: Arc<PgNodeRepository>) -> Arc<dyn Fn(NodeId) -> NodeLookup
             }))
         })
     })
+}
+
+/// Whether an organization still owns servers, for deletion refusal.
+struct PgOrganizationResources {
+    servers: Arc<PgServerRepository>,
+}
+
+#[async_trait::async_trait]
+impl app_organizations::OrganizationResources for PgOrganizationResources {
+    async fn owns_servers(
+        &self,
+        organization_id: leaf_kernel::id::OrganizationId,
+    ) -> Result<bool, leaf_kernel::error::DomainError> {
+        let owned = domain_servers::ServerRepository::list_by_organization(
+            self.servers.as_ref(),
+            organization_id,
+        )
+        .await?;
+        Ok(!owned.is_empty())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use axum::routing::get;
+    use tower::ServiceExt;
+    use tower_sessions::{MemoryStore, Session};
+
+    async fn set_value(session: Session) {
+        session.insert("key", "value").await.expect("inserts");
+    }
+
+    async fn cookie_header(secure: bool) -> String {
+        let router = Router::new()
+            .route("/", get(set_value))
+            .layer(session_layer(MemoryStore::default(), secure));
+        let response = router
+            .oneshot(
+                Request::builder()
+                    .uri("/")
+                    .body(Body::empty())
+                    .expect("a valid request"),
+            )
+            .await
+            .expect("the router answers");
+
+        response
+            .headers()
+            .get("set-cookie")
+            .expect("a session cookie")
+            .to_str()
+            .expect("an ascii cookie")
+            .to_owned()
+    }
+
+    #[tokio::test]
+    async fn the_session_cookie_honours_the_configured_secure_flag() {
+        let insecure = cookie_header(false).await;
+        assert!(insecure.contains("SameSite=Strict"), "{insecure}");
+        assert!(!insecure.contains("Secure"), "{insecure}");
+
+        let secure = cookie_header(true).await;
+        assert!(secure.contains("Secure"), "{secure}");
+    }
+
+    #[test]
+    fn parses_a_user_create_with_optional_fields() {
+        let command = parse_user_command(&[
+            "create".to_owned(),
+            "alice@example.com".to_owned(),
+            "secret".to_owned(),
+            "--username".to_owned(),
+            "alice".to_owned(),
+            "--display-name".to_owned(),
+            "Alice Smith".to_owned(),
+            "--admin".to_owned(),
+        ])
+        .expect("parses");
+
+        assert_eq!(
+            command,
+            UserCommand::Create {
+                email: "alice@example.com".to_owned(),
+                password: "secret".to_owned(),
+                username: Some("alice".to_owned()),
+                display_name: Some("Alice Smith".to_owned()),
+                admin: true,
+            }
+        );
+    }
+
+    #[test]
+    fn parses_a_user_edit_with_changes() {
+        let command = parse_user_command(&[
+            "edit".to_owned(),
+            "alice".to_owned(),
+            "--email".to_owned(),
+            "alice@example.com".to_owned(),
+            "--password".to_owned(),
+            "new secret".to_owned(),
+            "--no-admin".to_owned(),
+        ])
+        .expect("parses");
+
+        assert_eq!(
+            command,
+            UserCommand::Edit {
+                identifier: "alice".to_owned(),
+                email: Some("alice@example.com".to_owned()),
+                username: None,
+                display_name: None,
+                password: Some("new secret".to_owned()),
+                admin: Some(false),
+            }
+        );
+    }
+
+    #[test]
+    fn parses_user_delete_and_admin() {
+        assert_eq!(
+            parse_user_command(&["delete".to_owned(), "alice".to_owned()]).expect("parses"),
+            UserCommand::Delete {
+                identifier: "alice".to_owned()
+            }
+        );
+        assert_eq!(
+            parse_user_command(&["admin".to_owned(), "alice".to_owned()]).expect("parses"),
+            UserCommand::Admin {
+                identifier: "alice".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn refuses_malformed_user_commands() {
+        assert!(parse_user_command(&["create".to_owned()]).is_err());
+        assert!(parse_user_command(&["edit".to_owned(), "alice".to_owned()]).is_err());
+        assert!(
+            parse_user_command(&[
+                "edit".to_owned(),
+                "alice".to_owned(),
+                "--admin".to_owned(),
+                "--no-admin".to_owned(),
+            ])
+            .is_err()
+        );
+        assert!(
+            parse_user_command(&[
+                "create".to_owned(),
+                "alice@example.com".to_owned(),
+                "secret".to_owned(),
+                "--unknown".to_owned(),
+            ])
+            .is_err()
+        );
+    }
 }

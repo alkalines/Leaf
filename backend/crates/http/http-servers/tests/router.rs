@@ -9,10 +9,10 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
 use domain_nodes::NodeRepository;
-use domain_servers::{Server, ServerKind, ServerRepository, ServerSpec};
+use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec};
 use futures::{SinkExt, StreamExt};
 use http_core::testing::Harness;
-use leaf_kernel::id::{NodeId, ServerId, UserId};
+use leaf_kernel::id::{NodeId, OrganizationId, ServerId, UserId};
 use tokio_tungstenite::tungstenite::Message;
 use tower::ServiceExt;
 use tower_sessions::SessionManagerLayer;
@@ -35,7 +35,7 @@ async fn send(app: &Router, request: Request<Body>) -> Response {
 }
 
 async fn login(app: &Router, email: &str, password: &str) -> String {
-    let body = format!(r#"{{"email":"{email}","password":"{password}"}}"#);
+    let body = format!(r#"{{"identifier":"{email}","password":"{password}"}}"#);
     let response = send(
         app,
         Request::builder()
@@ -72,7 +72,7 @@ fn spec() -> ServerSpec {
 }
 
 /// A running server with a provider id, as provisioning leaves it.
-fn provisioned(owner: UserId, node: NodeId, name: &str) -> Server {
+fn provisioned(owner: ServerOwner, node: NodeId, name: &str) -> Server {
     let mut server = Server::new(
         ServerId::new(),
         owner,
@@ -92,7 +92,9 @@ fn provisioned(owner: UserId, node: NodeId, name: &str) -> Server {
 struct Fixture {
     harness: Harness,
     node: NodeId,
+    admin: String,
     owner: String,
+    owner_id: UserId,
     stranger: String,
     server: ServerId,
 }
@@ -104,12 +106,13 @@ async fn fixture() -> Fixture {
     let harness = Harness::new(node_id);
     let app = app(&harness);
 
-    harness
+    let admin = harness
         .state
         .auth
         .register("admin@example.com", "pw")
         .await
         .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
     let owner = harness
         .state
         .auth
@@ -134,12 +137,14 @@ async fn fixture() -> Fixture {
     .expect("a valid node");
     harness.nodes.create(&node).await.expect("stored");
 
-    let server = provisioned(owner.id(), node.id(), "mine");
+    let server = provisioned(ServerOwner::User(owner.id()), node.id(), "mine");
     harness.servers.create(&server).await.expect("stored");
 
     Fixture {
         node: node.id(),
+        admin: login(&app, "admin@example.com", "pw").await,
         owner: login(&app, "owner@example.com", "pw").await,
+        owner_id: owner.id(),
         stranger: login(&app, "stranger@example.com", "pw").await,
         server: server.id(),
         harness,
@@ -397,4 +402,195 @@ async fn a_stranger_cannot_open_the_console() {
     .await;
 
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+async fn organization(harness: &Harness, owner: UserId, slug: &str) -> OrganizationId {
+    harness
+        .state
+        .organizations
+        .create(owner, slug, slug, None)
+        .await
+        .expect("the organization is created")
+        .id()
+}
+
+#[tokio::test]
+async fn an_organization_member_lists_the_org_server_alongside_personal_ones() {
+    let fixture = fixture().await;
+    let org = organization(&fixture.harness, fixture.owner_id, "acme").await;
+    let shared = provisioned(ServerOwner::Organization(org), fixture.node, "shared");
+    fixture
+        .harness
+        .servers
+        .create(&shared)
+        .await
+        .expect("stored");
+    let app = app(&fixture.harness);
+
+    let response = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/servers")
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let page: serde_json::Value = serde_json::from_slice(&body).expect("a page document");
+    let items = page["data"].as_array().expect("a list");
+
+    assert_eq!(items.len(), 2, "{page}");
+    let names: Vec<&str> = items
+        .iter()
+        .filter_map(|item| item["name"].as_str())
+        .collect();
+    assert!(names.contains(&"mine"));
+    assert!(names.contains(&"shared"));
+}
+
+#[tokio::test]
+async fn an_outsider_gets_404_for_an_organization_server() {
+    let fixture = fixture().await;
+    let org = organization(&fixture.harness, fixture.owner_id, "acme").await;
+    let shared = provisioned(ServerOwner::Organization(org), fixture.node, "shared");
+    fixture
+        .harness
+        .servers
+        .create(&shared)
+        .await
+        .expect("stored");
+    let app = app(&fixture.harness);
+
+    let response = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/servers/{}", shared.id()))
+            .header("cookie", &fixture.stranger)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn the_owner_transfers_a_server_to_an_organization_over_http() {
+    let fixture = fixture().await;
+    let org = organization(&fixture.harness, fixture.owner_id, "acme").await;
+    let app = app(&fixture.harness);
+
+    let response = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/transfers", fixture.server))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(format!(
+                r#"{{"owner_type":"organization","owner_id":"{org}"}}"#
+            )))
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let view: serde_json::Value = serde_json::from_slice(&body).expect("a server document");
+    assert_eq!(view["owner_type"], "organization", "{view}");
+    assert_eq!(view["organization_id"], org.to_string(), "{view}");
+
+    let stored = fixture
+        .harness
+        .servers
+        .find_by_id(fixture.server)
+        .await
+        .expect("lookup works")
+        .expect("the server is present");
+    assert_eq!(stored.owner(), ServerOwner::Organization(org));
+}
+
+#[tokio::test]
+async fn an_administrator_filters_servers_by_owner_and_organization() {
+    let fixture = fixture().await;
+    let org = organization(&fixture.harness, fixture.owner_id, "acme").await;
+    let shared = provisioned(ServerOwner::Organization(org), fixture.node, "shared");
+    fixture
+        .harness
+        .servers
+        .create(&shared)
+        .await
+        .expect("stored");
+    let app = app(&fixture.harness);
+
+    let all = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/admin/servers")
+            .header("cookie", &fixture.admin)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(all.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(all.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let page: serde_json::Value = serde_json::from_slice(&body).expect("a page document");
+    assert_eq!(page["data"].as_array().expect("a list").len(), 2, "{page}");
+
+    let by_org = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/admin/servers?organization_id={org}"))
+            .header("cookie", &fixture.admin)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    let body = axum::body::to_bytes(by_org.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let page: serde_json::Value = serde_json::from_slice(&body).expect("a page document");
+    let items = page["data"].as_array().expect("a list");
+    assert_eq!(items.len(), 1, "{page}");
+    assert_eq!(items[0]["name"], "shared");
+
+    let by_owner = send(
+        &app,
+        Request::builder()
+            .uri(format!(
+                "/api/v1/admin/servers?owner_id={}",
+                fixture.owner_id
+            ))
+            .header("cookie", &fixture.admin)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    let body = axum::body::to_bytes(by_owner.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let page: serde_json::Value = serde_json::from_slice(&body).expect("a page document");
+    let items = page["data"].as_array().expect("a list");
+    assert_eq!(items.len(), 1, "{page}");
+    assert_eq!(items[0]["name"], "mine");
+
+    let refused = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/admin/servers")
+            .header("cookie", &fixture.stranger)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
 }

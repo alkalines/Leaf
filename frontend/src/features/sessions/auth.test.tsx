@@ -4,34 +4,97 @@ import { beforeEach, describe, expect, it } from "vitest"
 import { installPanel, json, problem } from "@/test/panel"
 import { renderApp } from "@/test/render"
 
-/// The login and registration screens, driven through the real router.
+/// The panel-native authentication screens, driven through the real router.
 ///
-/// The guard, the hooks and the client are the ones the browser runs; only the
-/// network answers are declared here.
+/// The guard, the hooks and the generated client are the ones the browser runs;
+/// only the network answers are declared here.
 let panel: ReturnType<typeof installPanel>
 
 const account = {
-  id: "6a1c1f1e-0000-4000-8000-000000000001",
+  user_id: "6a1c1f1e-0000-4000-8000-000000000001",
   email: "owner@example.com",
+  display_name: "Owner",
   is_admin: true,
   two_factor_active: false,
+  permissions: [],
+}
+
+const branding = {
+  site_name: "Leaf",
+  primary_color: "#0f172a",
+  accent_color: "#2563eb",
+  default_theme: "system",
+  light_enabled: true,
+  dark_enabled: true,
+  attribution: {
+    text: "Powered by Alkalines Leaf",
+    url: "https://example.com",
+    visible: true,
+  },
 }
 
 beforeEach(() => {
   panel = installPanel()
+
+  // next-themes reads the color-scheme media query on mount; jsdom has no
+  // implementation, and the theme is irrelevant to these flows.
+  window.matchMedia ??= ((query: string) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  })) as typeof window.matchMedia
+
+  // The auth shell may read public branding and sign-in providers; both are
+  // optional on the screen and empty answers keep the test focused.
+  panel.on("GET /api/v1/branding", () => json(branding))
+  panel.on("GET /api/v1/sso/sign-in-providers", () => json([]))
+})
+
+describe("auth layout", () => {
+  it("renders the sign-in card at the standard width", async () => {
+    panel.on("GET /api/v1/users/me", () => problem(401, "no session"))
+
+    renderApp("/auth/sign-in")
+
+    const card = (await screen.findByLabelText("Email or username")).closest(
+      '[data-slot="card"]',
+    )
+
+    expect(card).toHaveClass("w-full", "max-w-sm")
+  })
+
+  it("renders the sign-up card at the standard width", async () => {
+    panel.on("GET /api/v1/users/me", () => problem(401, "no session"))
+
+    renderApp("/auth/sign-up")
+
+    const card = (await screen.findByLabelText("Email")).closest(
+      '[data-slot="card"]',
+    )
+
+    expect(card).toHaveClass("w-full", "max-w-sm")
+  })
 })
 
 describe("login", () => {
   it("lands on the dashboard with the right credentials", async () => {
     panel.on("GET /api/v1/users/me", () => problem(401, "no session"))
-    panel.on("POST /api/v1/sessions", () => json({ ...account }))
+    panel.on("POST /api/v1/sessions", () => json(account))
     panel.on("GET /api/v1/servers", () =>
       json({ data: [], meta: { page: 1, per_page: 20, total: 0 } }),
     )
 
-    renderApp("/login")
+    renderApp("/auth/sign-in")
 
-    await userEvent.type(await screen.findByLabelText("Email"), account.email)
+    await userEvent.type(
+      await screen.findByLabelText("Email or username"),
+      account.email,
+    )
     await userEvent.type(screen.getByLabelText("Password"), "correct horse")
     // After the login succeeds the guard reads the session, which is now the
     // account the panel just returned.
@@ -44,15 +107,46 @@ describe("login", () => {
     ).toBeInTheDocument()
   })
 
+  it("accepts a username as the identifier", async () => {
+    panel.on("GET /api/v1/users/me", () => problem(401, "no session"))
+    panel.on("POST /api/v1/sessions", () => json(account))
+    panel.on("GET /api/v1/servers", () =>
+      json({ data: [], meta: { page: 1, per_page: 20, total: 0 } }),
+    )
+
+    renderApp("/auth/sign-in")
+
+    await userEvent.type(
+      await screen.findByLabelText("Email or username"),
+      "owner",
+    )
+    await userEvent.type(screen.getByLabelText("Password"), "correct horse")
+    panel.on("GET /api/v1/users/me", () => json(account))
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }))
+
+    expect(
+      await screen.findByRole("heading", { name: "Dashboard" }),
+    ).toBeInTheDocument()
+    const loginCall = panel.calls.find(
+      (call) => call.method === "POST" && call.url.endsWith("/api/v1/sessions"),
+    )
+    expect(loginCall).toBeDefined()
+    const body = await loginCall?.json()
+    expect(body.identifier).toBe("owner")
+  })
+
   it("shows a generic failure and stays put with a wrong password", async () => {
     panel.on("GET /api/v1/users/me", () => problem(401, "no session"))
     panel.on("POST /api/v1/sessions", () =>
       problem(401, "wrong email or password"),
     )
 
-    renderApp("/login")
+    renderApp("/auth/sign-in")
 
-    await userEvent.type(await screen.findByLabelText("Email"), account.email)
+    await userEvent.type(
+      await screen.findByLabelText("Email or username"),
+      account.email,
+    )
     await userEvent.type(screen.getByLabelText("Password"), "wrong")
     await userEvent.click(screen.getByRole("button", { name: "Sign in" }))
 
@@ -63,18 +157,56 @@ describe("login", () => {
     expect(alert).toHaveTextContent("wrong email or password")
     expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument()
   })
+
+  it("completes a two-factor challenge after the password step", async () => {
+    panel.on("GET /api/v1/users/me", () => problem(401, "no session"))
+    panel.on("POST /api/v1/sessions", () =>
+      json({ methods: ["totp"], token: "challenge-token" }, 202),
+    )
+    panel.on("POST /api/v1/sessions/verifications", () => json(account))
+    panel.on("GET /api/v1/servers", () =>
+      json({ data: [], meta: { page: 1, per_page: 20, total: 0 } }),
+    )
+
+    renderApp("/auth/sign-in")
+
+    await userEvent.type(
+      await screen.findByLabelText("Email or username"),
+      account.email,
+    )
+    await userEvent.type(screen.getByLabelText("Password"), "correct horse")
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }))
+
+    await userEvent.type(
+      await screen.findByLabelText("Authentication code"),
+      "123456",
+    )
+    panel.on("GET /api/v1/users/me", () => json(account))
+    await userEvent.click(screen.getByRole("button", { name: "Verify" }))
+
+    expect(
+      await screen.findByRole("heading", { name: "Dashboard" }),
+    ).toBeInTheDocument()
+    expect(
+      panel.calls.some(
+        (call) =>
+          call.method === "POST" &&
+          call.url.endsWith("/api/v1/sessions/verifications"),
+      ),
+    ).toBe(true)
+  })
 })
 
 describe("registration", () => {
   it("creates the account and signs it in", async () => {
     panel.on("GET /api/v1/users/me", () => problem(401, "no session"))
     panel.on("POST /api/v1/users", () => json(account, 201))
-    panel.on("POST /api/v1/sessions", () => json({ ...account }))
+    panel.on("POST /api/v1/sessions", () => json(account))
     panel.on("GET /api/v1/servers", () =>
       json({ data: [], meta: { page: 1, per_page: 20, total: 0 } }),
     )
 
-    renderApp("/register")
+    renderApp("/auth/sign-up")
 
     await userEvent.type(await screen.findByLabelText("Email"), account.email)
     await userEvent.type(screen.getByLabelText("Password"), "correct horse")
@@ -94,7 +226,7 @@ describe("registration", () => {
 })
 
 describe("the authenticated area", () => {
-  it("sends a visitor with no session to the login screen", async () => {
+  it("sends a visitor with no session to the sign-in screen", async () => {
     panel.on("GET /api/v1/users/me", () => problem(401, "no session"))
 
     renderApp("/servers")

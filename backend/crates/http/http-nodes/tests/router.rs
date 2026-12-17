@@ -4,6 +4,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
+use domain_access::RoleRepository as _;
 use domain_servers::ServerRepository;
 use http_core::testing::Harness;
 use leaf_kernel::id::NodeId;
@@ -31,7 +32,7 @@ async fn send(app: &Router, request: Request<Body>) -> Response {
 
 /// Log in and return the `Set-Cookie` value, minus its attributes.
 async fn login(app: &Router, email: &str, password: &str) -> String {
-    let body = format!(r#"{{"email":"{email}","password":"{password}"}}"#);
+    let body = format!(r#"{{"identifier":"{email}","password":"{password}"}}"#);
     let response = send(
         app,
         Request::builder()
@@ -88,12 +89,13 @@ async fn a_request_without_a_session_gets_401() {
 async fn a_non_admin_on_an_admin_route_gets_403() {
     let harness = Harness::new(NodeId::new());
     // The first account is the administrator, so the second one is a plain user.
-    harness
+    let admin = harness
         .state
         .auth
         .register("admin@example.com", "pw")
         .await
         .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
     harness
         .state
         .auth
@@ -120,12 +122,13 @@ async fn a_non_admin_on_an_admin_route_gets_403() {
 #[tokio::test]
 async fn an_administrator_reaches_the_admin_route() {
     let harness = Harness::new(NodeId::new());
-    harness
+    let admin = harness
         .state
         .auth
         .register("admin@example.com", "pw")
         .await
         .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
 
     let app = app(&harness);
     let cookie = login(&app, "admin@example.com", "pw").await;
@@ -146,12 +149,13 @@ async fn an_administrator_reaches_the_admin_route() {
 #[tokio::test]
 async fn a_node_that_hosts_a_server_cannot_be_deleted() {
     let harness = Harness::new(NodeId::new());
-    harness
+    let admin = harness
         .state
         .auth
         .register("admin@example.com", "pw")
         .await
         .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
 
     let app = app(&harness);
     let cookie = login(&app, "admin@example.com", "pw").await;
@@ -188,7 +192,7 @@ async fn a_node_that_hosts_a_server_cannot_be_deleted() {
         .id();
     let server = domain_servers::Server::new(
         leaf_kernel::id::ServerId::new(),
-        owner,
+        domain_servers::ServerOwner::User(owner),
         node_id.parse().expect("a node id"),
         "mine".to_owned(),
         domain_servers::ServerKind::Container,
@@ -231,12 +235,13 @@ async fn a_node_that_hosts_a_server_cannot_be_deleted() {
 #[tokio::test]
 async fn the_allocation_routes_are_under_the_api_prefix() {
     let harness = Harness::new(NodeId::new());
-    harness
+    let admin = harness
         .state
         .auth
         .register("admin@example.com", "pw")
         .await
         .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
 
     let app = app(&harness);
     let cookie = login(&app, "admin@example.com", "pw").await;
@@ -296,12 +301,13 @@ async fn the_allocation_routes_are_under_the_api_prefix() {
 #[tokio::test]
 async fn a_regular_user_can_read_the_placement_list() {
     let harness = Harness::new(NodeId::new());
-    harness
+    let admin = harness
         .state
         .auth
         .register("admin@example.com", "pw")
         .await
         .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
 
     let app = app(&harness);
     let admin = login(&app, "admin@example.com", "pw").await;
@@ -355,12 +361,13 @@ async fn a_regular_user_can_read_the_placement_list() {
 #[tokio::test]
 async fn the_administrative_node_list_stays_admin_only() {
     let harness = Harness::new(NodeId::new());
-    harness
+    let admin = harness
         .state
         .auth
         .register("admin@example.com", "pw")
         .await
         .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
 
     let app = app(&harness);
     let admin = login(&app, "admin@example.com", "pw").await;
@@ -390,12 +397,13 @@ async fn the_administrative_node_list_stays_admin_only() {
 #[tokio::test]
 async fn logging_in_and_reading_the_current_session_round_trips() {
     let harness = Harness::new(NodeId::new());
-    harness
+    let owner = harness
         .state
         .auth
         .register("owner@example.com", "pw")
         .await
         .expect("registers");
+    harness.grant_root_admin(owner.id()).await;
 
     let app = app(&harness);
     let cookie = login(&app, "owner@example.com", "pw").await;
@@ -418,4 +426,108 @@ async fn logging_in_and_reading_the_current_session_round_trips() {
 
     assert!(text.contains("owner@example.com"), "{text}");
     assert!(text.contains("\"is_admin\":true"), "{text}");
+}
+
+#[tokio::test]
+async fn a_node_restricted_user_lists_only_their_node_and_gets_404_elsewhere() {
+    let harness = Harness::new(NodeId::new());
+    let admin = harness
+        .state
+        .auth
+        .register("admin@example.com", "pw")
+        .await
+        .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
+    let restricted = harness
+        .state
+        .auth
+        .register("restricted@example.com", "pw")
+        .await
+        .expect("registers");
+    let app = app(&harness);
+    let admin_cookie = login(&app, "admin@example.com", "pw").await;
+    let restricted_cookie = login(&app, "restricted@example.com", "pw").await;
+
+    let mut ids = Vec::new();
+    for name in ["node-a", "node-b"] {
+        let created = send(
+            &app,
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/nodes")
+                .header("cookie", &admin_cookie)
+                .header("content-type", "application/json")
+                .body(Body::from(format!(
+                    r#"{{"name":"{name}","hostname":"10.0.0.5","port":7171,"location":"rack-a"}}"#
+                )))
+                .expect("a valid request"),
+        )
+        .await;
+        assert_eq!(created.status(), StatusCode::CREATED);
+        let body = axum::body::to_bytes(created.into_body(), 64 * 1024)
+            .await
+            .expect("a readable body");
+        let node: serde_json::Value = serde_json::from_slice(&body).expect("a node document");
+        ids.push(node["id"].as_str().expect("an id").to_owned());
+    }
+    let mine: NodeId = ids[0].parse().expect("a node id");
+    let other: NodeId = ids[1].parse().expect("a node id");
+
+    // A restricted role granting node list and view on one node.
+    let role = domain_access::Role::new(
+        leaf_kernel::id::RoleId::new(),
+        "node-operators".to_owned(),
+        std::collections::BTreeSet::from([
+            domain_access::Permission::NodeList,
+            domain_access::Permission::NodeView,
+        ]),
+        Some(std::collections::BTreeSet::from([mine])),
+    )
+    .expect("a valid role");
+    harness.roles.create(&role).await.expect("stored");
+    harness
+        .roles
+        .assign(restricted.id(), role.id())
+        .await
+        .expect("assigned");
+
+    let listed = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/nodes")
+            .header("cookie", &restricted_cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(listed.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let page: serde_json::Value = serde_json::from_slice(&body).expect("a page");
+    let items = page["data"].as_array().expect("a list");
+    assert_eq!(items.len(), 1, "{page}");
+    assert_eq!(items[0]["id"], ids[0]);
+
+    let allowed = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/nodes/{mine}"))
+            .header("cookie", &restricted_cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(allowed.status(), StatusCode::OK);
+
+    let refused = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/nodes/{other}"))
+            .header("cookie", &restricted_cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::NOT_FOUND);
 }

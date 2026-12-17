@@ -1,0 +1,30 @@
+[package]
+name = "app-api-keys"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+leaf-kernel.workspace = true
+domain-access.workspace = true
+domain-api-keys.workspace = true
+domain-organizations.workspace = true
+domain-users.workspace = true
+thiserror.workspace = true
+jiff.workspace = true
+rand.workspace = true
+base64.workspace = true
+sha2.workspace = true
+workspace-hack = { version = "0.1", path = "../../workspace-hack" }
+
+[dev-dependencies]
+domain-api-keys = { path = "../../domain/domain-api-keys", features = ["fakes"] }
+domain-access = { path = "../../domain/domain-access", features = ["fakes"] }
+domain-organizations = { path = "../../domain/domain-organizations", features = ["fakes"] }
+domain-users = { path = "../../domain/domain-users", features = ["fakes"] }
+leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
+tokio.workspace = true
+
+[lints]
+workspace = true
