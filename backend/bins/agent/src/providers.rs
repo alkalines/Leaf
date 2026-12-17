@@ -8,7 +8,10 @@ use std::sync::Arc;
 
 use agent_core::ProviderRegistry;
 use anyhow::Context;
+use futures::{SinkExt, StreamExt};
 use leaf_config::AgentConfig;
+use provider_wings::{WingsError, WingsSink, WingsSocket, WingsStream, WingsTransport};
+use tokio_tungstenite::tungstenite::Message;
 
 /// The credentials Wings uses to reach the shim, from the dev node config.
 ///
@@ -32,9 +35,15 @@ pub fn registry(config: &AgentConfig) -> anyhow::Result<ProviderRegistry> {
         let transport = provider_incus::UnixSocketTransport::connect()
             .context("connecting to the incus socket")?;
         let api = Arc::new(provider_incus::IncusApi::new(Arc::new(transport)));
+        // The address the panel dials for a VM's VNC websocket. Loopback only
+        // works when the panel and node share a host, so a deployment names
+        // the node's reachable address here.
+        let vnc_host = std::env::var("INCUS_VNC_HOST").unwrap_or_else(|_| "127.0.0.1".to_owned());
 
         registry
-            .register(Arc::new(provider_incus::IncusProvider::new(api)))
+            .register_with_capabilities(Arc::new(
+                provider_incus::IncusProvider::new(api).with_vnc_host(vnc_host),
+            ))
             .context("registering the incus provider")?;
     }
 
@@ -42,9 +51,11 @@ pub fn registry(config: &AgentConfig) -> anyhow::Result<ProviderRegistry> {
     // (`remote: http://<host>:<port>` in `/etc/pelican/config.yml`). It runs in
     // this process: the agent is the panel's stand-in on the node.
     let shim = wings_shim::Shim::new(credentials(config));
+    let transport: Arc<dyn WingsTransport> = Arc::new(HttpTransport::new(config));
     registry
-        .register(Arc::new(provider_wings::WingsProvider::new(
-            provider_wings::WingsClient::new(Arc::new(HttpTransport::new(config))),
+        .register_with_capabilities(Arc::new(provider_wings::WingsProvider::new(
+            provider_wings::WingsClient::new(transport),
+            shim.clone(),
         )))
         .context("registering the wings provider")?;
 
@@ -70,7 +81,8 @@ pub fn registry(config: &AgentConfig) -> anyhow::Result<ProviderRegistry> {
     Ok(registry)
 }
 
-/// The transport the Wings provider uses: HTTP to the fork on this host.
+/// The transport the Wings provider uses: HTTP and WebSocket to the fork on
+/// this host.
 struct HttpTransport {
     base: String,
     client: reqwest::Client,
@@ -87,19 +99,27 @@ impl HttpTransport {
             token: config.wings_token.clone(),
         }
     }
+
+    fn websocket_url(&self, uuid: &str) -> String {
+        let base = self
+            .base
+            .replace("http://", "ws://")
+            .replace("https://", "wss://");
+        format!("{base}/api/servers/{uuid}/ws")
+    }
 }
 
 #[async_trait::async_trait]
-impl provider_wings::WingsTransport for HttpTransport {
+impl WingsTransport for HttpTransport {
     async fn request(
         &self,
         method: &str,
         path: &str,
         body: Option<&str>,
-    ) -> Result<String, provider_wings::WingsError> {
+    ) -> Result<String, WingsError> {
         let method = method
             .parse::<reqwest::Method>()
-            .map_err(|error| provider_wings::WingsError::Transport(error.to_string()))?;
+            .map_err(|error| WingsError::Transport(error.to_string()))?;
         let mut request = self
             .client
             .request(method, format!("{}{path}", self.base))
@@ -117,20 +137,109 @@ impl provider_wings::WingsTransport for HttpTransport {
         let response = request
             .send()
             .await
-            .map_err(|error| provider_wings::WingsError::Transport(error.to_string()))?;
+            .map_err(|error| WingsError::Transport(error.to_string()))?;
         let status = response.status();
         let text = response
             .text()
             .await
-            .map_err(|error| provider_wings::WingsError::Transport(error.to_string()))?;
+            .map_err(|error| WingsError::Transport(error.to_string()))?;
 
         if status.is_success() {
             Ok(text)
         } else {
-            Err(provider_wings::WingsError::Refused {
+            Err(WingsError::Refused {
                 status: status.as_u16(),
                 detail: text,
             })
+        }
+    }
+
+    fn token(&self) -> String {
+        self.token.clone()
+    }
+
+    async fn connect_websocket(&self, uuid: &str) -> Result<Box<dyn WingsSocket>, WingsError> {
+        let uri = self
+            .websocket_url(uuid)
+            .parse::<tokio_tungstenite::tungstenite::http::Uri>()
+            .map_err(|error| WingsError::Transport(error.to_string()))?;
+        let request = tokio_tungstenite::tungstenite::ClientRequestBuilder::new(uri)
+            .with_header("Origin", self.base.clone());
+        let (stream, _response) = tokio_tungstenite::connect_async(request)
+            .await
+            .map_err(|error| WingsError::Transport(error.to_string()))?;
+        Ok(Box::new(WsSocket { stream }))
+    }
+}
+
+type WsStream =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// A live console websocket to the fork.
+struct WsSocket {
+    stream: WsStream,
+}
+
+#[async_trait::async_trait]
+impl WingsSocket for WsSocket {
+    async fn send(&mut self, text: String) -> Result<(), WingsError> {
+        self.stream
+            .send(Message::text(text))
+            .await
+            .map_err(|error| WingsError::Transport(error.to_string()))
+    }
+
+    async fn recv(&mut self) -> Result<Option<String>, WingsError> {
+        loop {
+            match self.stream.next().await {
+                Some(Ok(Message::Text(text))) => return Ok(Some(text.to_string())),
+                Some(Ok(Message::Binary(bytes))) => {
+                    return Ok(Some(String::from_utf8_lossy(&bytes).into_owned()));
+                }
+                Some(Ok(Message::Close(_))) | None => return Ok(None),
+                Some(Ok(_)) => {}
+                Some(Err(error)) => return Err(WingsError::Transport(error.to_string())),
+            }
+        }
+    }
+
+    fn split(self: Box<Self>) -> (Box<dyn WingsSink>, Box<dyn WingsStream>) {
+        let (sink, stream) = self.stream.split();
+        (Box::new(WsSink { sink }), Box::new(WsRead { stream }))
+    }
+}
+
+struct WsSink {
+    sink: futures::stream::SplitSink<WsStream, Message>,
+}
+
+#[async_trait::async_trait]
+impl WingsSink for WsSink {
+    async fn send(&mut self, text: String) -> Result<(), WingsError> {
+        self.sink
+            .send(Message::text(text))
+            .await
+            .map_err(|error| WingsError::Transport(error.to_string()))
+    }
+}
+
+struct WsRead {
+    stream: futures::stream::SplitStream<WsStream>,
+}
+
+#[async_trait::async_trait]
+impl WingsStream for WsRead {
+    async fn recv(&mut self) -> Result<Option<String>, WingsError> {
+        loop {
+            match self.stream.next().await {
+                Some(Ok(Message::Text(text))) => return Ok(Some(text.to_string())),
+                Some(Ok(Message::Binary(bytes))) => {
+                    return Ok(Some(String::from_utf8_lossy(&bytes).into_owned()));
+                }
+                Some(Ok(Message::Close(_))) | None => return Ok(None),
+                Some(Ok(_)) => {}
+                Some(Err(error)) => return Err(WingsError::Transport(error.to_string())),
+            }
         }
     }
 }

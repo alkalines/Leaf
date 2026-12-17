@@ -88,8 +88,10 @@ impl InstanceProvider for FakeProvider {
 
         match (action, *state) {
             (PowerAction::Start | PowerAction::Restart, _) => *state = InstanceState::Running,
-            (PowerAction::Stop, InstanceState::Running) => *state = InstanceState::Stopped,
-            (PowerAction::Stop, other) => {
+            (PowerAction::Stop | PowerAction::ForceStop, InstanceState::Running) => {
+                *state = InstanceState::Stopped;
+            }
+            (PowerAction::Stop | PowerAction::ForceStop, other) => {
                 return Err(DomainError::conflict(format!(
                     "a {other} instance cannot stop"
                 )));
@@ -147,6 +149,13 @@ impl InstanceProvider for FakeProvider {
         })
     }
 }
+
+impl crate::media::MediaProvider for FakeProvider {}
+impl crate::storage::StorageProvider for FakeProvider {}
+impl crate::lifecycle::LifecycleProvider for FakeProvider {}
+impl crate::network::NetworkProvider for FakeProvider {}
+impl crate::console::ConsoleProvider for FakeProvider {}
+impl crate::passthrough::PassthroughProvider for FakeProvider {}
 
 /// A provider built from one shared handle, for tests that need to inspect it
 /// after the registry took ownership.

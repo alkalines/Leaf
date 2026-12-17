@@ -1,0 +1,634 @@
+//! The capability contracts over Incus, with a fake transport.
+//!
+//! The fake stands in for the daemon: it answers the REST calls the capability
+//! providers make and records every request, so the contract suites prove the
+//! provider's mapping without a live socket.
+
+use std::sync::{Arc, Mutex};
+
+use agent_core::console::{ConsoleProvider, run_console_contract};
+use agent_core::lifecycle::{
+    LifecycleProvider, MigrateDiskRequest, MigrateRequest, run_lifecycle_contract,
+};
+use agent_core::media::run_media_contract;
+use agent_core::network::run_network_contract;
+use agent_core::passthrough::run_passthrough_contract;
+use agent_core::provider::{ExternalId, RecordingSink};
+use agent_core::storage::run_storage_contract;
+use async_trait::async_trait;
+use leaf_kernel::error::DomainError;
+use provider_incus::{
+    IncusApi, IncusCreateRequest, IncusError, IncusInstance, IncusOperation, IncusProvider,
+    IncusStatus, IncusTransport,
+};
+/// One request the fake recorded: method, path, and optional JSON body.
+type Recorded = (String, String, Option<serde_json::Value>);
+
+/// A daemon that answers the capability endpoints from canned JSON.
+#[derive(Clone)]
+struct FakeIncus {
+    requests: Arc<Mutex<Vec<Recorded>>>,
+    instance: Arc<Mutex<serde_json::Value>>,
+}
+
+impl Default for FakeIncus {
+    fn default() -> Self {
+        Self {
+            requests: Arc::default(),
+            instance: Arc::new(Mutex::new(serde_json::json!({
+                "metadata": { "status": "Running", "config": {} },
+            }))),
+        }
+    }
+}
+
+impl FakeIncus {
+    fn record(&self, method: &str, path: &str, body: Option<serde_json::Value>) {
+        self.requests.lock().expect("not poisoned").push((
+            method.to_owned(),
+            path.to_owned(),
+            body,
+        ));
+    }
+
+    fn with_instance(self, metadata: serde_json::Value) -> Self {
+        *self.instance.lock().expect("not poisoned") = metadata;
+        self
+    }
+
+    fn recorded(&self) -> Vec<Recorded> {
+        self.requests.lock().expect("not poisoned").clone()
+    }
+}
+
+#[async_trait]
+impl IncusTransport for FakeIncus {
+    async fn create(&self, request: &IncusCreateRequest) -> Result<IncusOperation, IncusError> {
+        self.record("CREATE", &request.name, None);
+        Ok(IncusOperation {
+            id: "op-create".to_owned(),
+        })
+    }
+
+    async fn wait(&self, _operation: &str) -> Result<(), IncusError> {
+        Ok(())
+    }
+
+    async fn get(&self, name: &str) -> Result<IncusInstance, IncusError> {
+        Ok(IncusInstance {
+            name: name.to_owned(),
+            status: IncusStatus::Running,
+        })
+    }
+
+    async fn set_state(&self, _name: &str, _action: &str) -> Result<IncusOperation, IncusError> {
+        Ok(IncusOperation {
+            id: "op-state".to_owned(),
+        })
+    }
+
+    async fn delete(&self, _name: &str) -> Result<IncusOperation, IncusError> {
+        Ok(IncusOperation {
+            id: "op-delete".to_owned(),
+        })
+    }
+
+    async fn request(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value, IncusError> {
+        self.record(method, path, body);
+        match (method, path) {
+            ("GET", "/images?recursion=1") => Ok(serde_json::json!({
+                "metadata": [{ "fingerprint": "abc", "aliases": [{ "name": "alpine" }], "size": 1024 }],
+            })),
+            ("POST", "/images") => Ok(serde_json::json!({
+                "metadata": { "fingerprint": "abc" },
+            })),
+            ("POST", "/storage-pools/leaf/volumes/custom") => Ok(serde_json::json!({
+                "metadata": { "name": "contract.iso" },
+            })),
+            ("GET", "/storage-pools?recursion=1") => Ok(serde_json::json!({
+                "metadata": [{ "name": "leaf", "driver": "dir", "total": 100, "used": 10 }],
+            })),
+            ("GET", "/storage-pools/leaf/volumes/custom?recursion=1") => Ok(serde_json::json!({
+                "metadata": [],
+            })),
+            ("POST", "/storage-pools/contract/volumes/custom") => Ok(serde_json::json!({
+                "metadata": { "name": "contract-vol" },
+            })),
+            ("PUT", "/storage-pools/contract/volumes/custom/contract-vol") => {
+                Ok(serde_json::json!({
+                    "metadata": {},
+                }))
+            }
+            ("GET", path) if path.starts_with("/instances/") => {
+                Ok(self.instance.lock().expect("not poisoned").clone())
+            }
+            ("POST", path) if path.ends_with("/exec") => Ok(serde_json::json!({
+                "operation": "/1.0/operations/op-exec",
+                "metadata": { "class": "task" },
+            })),
+            ("GET", "/operations/op-exec") => Ok(serde_json::json!({
+                "metadata": {
+                    "id": "op-exec",
+                    "metadata": {
+                        "return": 7,
+                        "output": {
+                            "1": "/1.0/instances/leaf-c1/logs/exec-output/exec_1.stdout",
+                            "2": "/1.0/instances/leaf-c1/logs/exec-output/exec_1.stderr",
+                        },
+                    },
+                },
+            })),
+            ("PATCH", path) if path.starts_with("/instances/") => {
+                Ok(serde_json::json!({ "metadata": {} }))
+            }
+            ("POST", path) if path.starts_with("/instances/") => {
+                Ok(serde_json::json!({ "metadata": {} }))
+            }
+            ("PUT", path) if path.starts_with("/instances/") => {
+                Ok(serde_json::json!({ "metadata": {} }))
+            }
+            ("DELETE", _) => Ok(serde_json::json!({ "metadata": {} })),
+            _ => Err(IncusError::Refused {
+                status: 501,
+                detail: "the fake does not serve this operation".to_owned(),
+            }),
+        }
+    }
+
+    async fn request_text(&self, method: &str, path: &str) -> Result<String, IncusError> {
+        self.record(method, path, None);
+        if path.ends_with("exec_1.stdout") {
+            Ok("hello\n".to_owned())
+        } else if path.ends_with("exec_1.stderr") {
+            Ok("warning\n".to_owned())
+        } else {
+            Err(IncusError::Refused {
+                status: 404,
+                detail: "no such log".to_owned(),
+            })
+        }
+    }
+}
+
+fn provider() -> IncusProvider {
+    provider_with(FakeIncus::default())
+}
+
+fn provider_with(fake: FakeIncus) -> IncusProvider {
+    let transport: Arc<dyn IncusTransport> = Arc::new(fake);
+    IncusProvider::new(Arc::new(IncusApi::new(transport)))
+}
+
+#[tokio::test]
+async fn the_media_contract_holds_over_the_fake_transport() {
+    run_media_contract(|| {
+        let provider: Arc<dyn agent_core::MediaProvider> = Arc::new(provider());
+        provider
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn exec_runs_the_command_and_reads_the_recorded_output() {
+    use agent_core::exec::ExecProvider;
+    use agent_core::provider::ExternalId;
+
+    let fake = FakeIncus::default();
+    let provider = provider_with(fake.clone());
+    let output = provider
+        .exec(
+            &ExternalId::new("c1"),
+            &["sh".to_owned(), "-c".to_owned(), "echo hello".to_owned()],
+        )
+        .await
+        .expect("the command ran");
+
+    assert_eq!(output.exit_code, 7);
+    assert_eq!(output.stdout, "hello\n");
+    assert_eq!(output.stderr, "warning\n");
+    let recorded = fake.recorded();
+    let (_, _, body) = recorded
+        .iter()
+        .find(|(method, path, _)| method == "POST" && path == "/instances/leaf-c1/exec")
+        .expect("the exec is posted to the prefixed instance name");
+    let body = body.as_ref().expect("a body");
+    assert_eq!(body["command"][0], "sh");
+    assert_eq!(body["record-output"], true);
+    assert_eq!(body["wait-for-websocket"], false);
+    assert!(
+        recorded.iter().any(|(method, path, _)| {
+            method == "GET" && path == "/instances/leaf-c1/logs/exec-output/exec_1.stdout"
+        }),
+        "the recorded stdout log is read: {recorded:?}"
+    );
+}
+
+#[tokio::test]
+async fn template_download_creates_the_alias_with_the_image() {
+    use agent_core::media::{MediaDownload, MediaKind, MediaProvider};
+    use agent_core::provider::{ExternalId, RecordingSink};
+
+    let fake = FakeIncus::default();
+    let provider = provider_with(fake.clone());
+    provider
+        .download_media(
+            MediaDownload {
+                kind: MediaKind::Template,
+                id: ExternalId::new("ubuntu-24.qcow2"),
+                name: "ubuntu-24.qcow2".to_owned(),
+                source: "https://example.invalid/ubuntu.qcow2".to_owned(),
+            },
+            Box::new(RecordingSink::default()),
+        )
+        .await
+        .expect("template downloaded");
+
+    let recorded = fake.recorded();
+    let (_, _, body) = recorded
+        .iter()
+        .find(|(method, path, _)| method == "POST" && path == "/images")
+        .expect("the image is created");
+    let body = body.as_ref().expect("a body");
+    assert_eq!(body["aliases"][0]["name"], "ubuntu-24.qcow2");
+    assert_eq!(
+        body["source"]["url"],
+        "https://example.invalid/ubuntu.qcow2"
+    );
+}
+
+#[tokio::test]
+async fn the_storage_contract_holds_over_the_fake_transport() {
+    run_storage_contract(|| {
+        let provider: Arc<dyn agent_core::StorageProvider> = Arc::new(provider());
+        provider
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_lifecycle_network_console_and_passthrough_contracts_hold() {
+    run_lifecycle_contract(|| {
+        let provider: Arc<dyn agent_core::LifecycleProvider> = Arc::new(provider());
+        provider
+    })
+    .await;
+    run_network_contract(|| {
+        let provider: Arc<dyn agent_core::NetworkProvider> = Arc::new(provider());
+        provider
+    })
+    .await;
+    run_console_contract(|| {
+        let provider: Arc<dyn agent_core::ConsoleProvider> = Arc::new(provider());
+        provider
+    })
+    .await;
+    run_passthrough_contract(|| {
+        let provider: Arc<dyn agent_core::PassthroughProvider> = Arc::new(provider());
+        provider
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn migration_targets_the_destination_member_in_the_query() {
+    let fake = FakeIncus::default();
+    let provider = provider_with(fake.clone());
+
+    let progress: Box<dyn agent_core::provider::ProgressSink> = Box::new(RecordingSink::default());
+    provider
+        .migrate(
+            &ExternalId::new("abc"),
+            MigrateRequest {
+                target_node: "node-b".to_owned(),
+                live: true,
+                disk_only: false,
+                pool: None,
+                format: None,
+            },
+            progress,
+        )
+        .await
+        .expect("migrate accepted");
+
+    let recorded = fake.recorded();
+    let (method, path, body) = recorded.last().expect("a request");
+    assert_eq!(method, "POST");
+    assert_eq!(path, "/instances/leaf-abc?target=node-b");
+    assert_eq!(
+        body,
+        &Some(serde_json::json!({
+            "name": "leaf-abc",
+            "migration": true,
+            "live": true,
+        }))
+    );
+}
+
+#[tokio::test]
+async fn a_disk_move_posts_the_destination_pool_to_the_instance() {
+    let fake = FakeIncus::default();
+    let provider = provider_with(fake.clone());
+
+    provider
+        .migrate_disk(
+            &ExternalId::new("abc"),
+            MigrateDiskRequest {
+                from_pool: "leaf".to_owned(),
+                to_pool: "leaf2".to_owned(),
+                format: None,
+            },
+        )
+        .await
+        .expect("disk move accepted");
+
+    let recorded = fake.recorded();
+    let (method, path, body) = recorded.last().expect("a request");
+    assert_eq!(method, "POST");
+    assert_eq!(path, "/instances/leaf-abc");
+    assert_eq!(
+        body,
+        &Some(serde_json::json!({ "migration": true, "pool": "leaf2" }))
+    );
+}
+
+#[tokio::test]
+async fn open_vnc_on_a_stopped_vm_patches_raw_qemu_and_returns_the_websocket() {
+    let fake = FakeIncus::default().with_instance(serde_json::json!({
+        "metadata": { "status": "Stopped", "config": {} },
+    }));
+    let provider = provider_with(fake.clone());
+
+    let session = provider
+        .open_vnc(&ExternalId::new("vm"), "de-de")
+        .await
+        .expect("a session");
+
+    assert_eq!(session.host, "127.0.0.1");
+    assert_eq!(session.websocket_path.as_deref(), Some("/"));
+    assert_eq!(session.keymap, "de-de");
+    assert_eq!(session.password.len(), 8);
+    let ports = provider_incus::vnc_ports("leaf-vm");
+    assert_eq!(session.port, ports.websocket);
+
+    let recorded = fake.recorded();
+    let (method, path, body) = recorded.last().expect("a request");
+    assert_eq!(method, "PATCH");
+    assert_eq!(path, "/instances/leaf-vm");
+    let raw = body
+        .as_ref()
+        .and_then(|body| body.pointer("/config/raw.qemu"))
+        .and_then(serde_json::Value::as_str)
+        .expect("raw.qemu is patched");
+    assert!(raw.contains("-k de "), "{raw}");
+    assert!(
+        raw.contains(&format!("websocket=0.0.0.0:{}", ports.websocket)),
+        "{raw}"
+    );
+}
+
+#[tokio::test]
+async fn open_vnc_on_a_running_vm_with_stale_raw_qemu_is_a_conflict() {
+    let fake = FakeIncus::default().with_instance(serde_json::json!({
+        "metadata": {
+            "status": "Running",
+            "config": { "raw.qemu": "-k en-us" },
+        },
+    }));
+    let provider = provider_with(fake);
+
+    let error = provider
+        .open_vnc(&ExternalId::new("vm"), "de-de")
+        .await
+        .expect_err("needs a restart");
+    assert!(matches!(error, DomainError::Conflict(_)), "{error}");
+}
+
+#[tokio::test]
+async fn set_vnc_password_patches_the_instance_config() {
+    let fake = FakeIncus::default().with_instance(serde_json::json!({
+        "metadata": { "status": "Stopped", "config": {} },
+    }));
+    let provider = provider_with(fake.clone());
+
+    provider
+        .set_vnc_password(&ExternalId::new("vm"), "secret12")
+        .await
+        .expect("password stored");
+
+    let recorded = fake.recorded();
+    let (method, path, body) = recorded
+        .iter()
+        .find(|(method, _, _)| method == "PATCH")
+        .expect("a PATCH request");
+    assert_eq!(method, "PATCH");
+    assert_eq!(path, "/instances/leaf-vm");
+    assert_eq!(
+        body,
+        &Some(serde_json::json!({
+            "config": { "user.leaf.vnc_password": "secret12" },
+        }))
+    );
+}
+
+#[tokio::test]
+async fn speed_caps_patch_the_incus_network_limits() {
+    use agent_core::network::NetworkProvider as _;
+
+    let fake = FakeIncus::default();
+    let provider = provider_with(fake.clone());
+
+    provider
+        .apply_speed_caps(&ExternalId::new("vm"), 100_000, 0)
+        .await
+        .expect("caps applied");
+
+    let recorded = fake.recorded();
+    let (method, path, body) = recorded.last().expect("a request");
+    assert_eq!(method, "PATCH");
+    assert_eq!(path, "/instances/leaf-vm");
+    assert_eq!(
+        body,
+        &Some(serde_json::json!({
+            "config": {
+                "limits.network.egress.rate": "100000kbit",
+                "limits.network.ingress.rate": null,
+            },
+        }))
+    );
+}
+
+#[tokio::test]
+async fn rescue_and_firewall_are_explicitly_unsupported_on_incus() {
+    use agent_core::network::NetworkProvider as _;
+
+    let fake = FakeIncus::default();
+    let provider = provider_with(fake.clone());
+
+    let rescue = provider
+        .rescue(&ExternalId::new("vm"), "secret")
+        .await
+        .expect_err("incus has no rescue image");
+    assert!(matches!(rescue, DomainError::Unsupported(_)), "{rescue}");
+
+    let firewall = provider
+        .apply_firewall(&ExternalId::new("vm"), &[])
+        .await
+        .expect_err("incus does not serve instance firewalls");
+    assert!(
+        matches!(firewall, DomainError::Unsupported(_)),
+        "{firewall}"
+    );
+    assert!(
+        fake.recorded().is_empty(),
+        "no silent config write: {:?}",
+        fake.recorded()
+    );
+}
+
+#[tokio::test]
+async fn hostname_change_execs_in_a_container_and_refuses_a_vm() {
+    let container = FakeIncus::default().with_instance(serde_json::json!({
+        "metadata": { "status": "Running", "type": "container", "config": {} },
+    }));
+    let provider = provider_with(container.clone());
+    provider
+        .set_hostname(&ExternalId::new("c"), "web-1")
+        .await
+        .expect("container hostname set");
+    let recorded = container.recorded();
+    let (method, path, body) = recorded.last().expect("a request");
+    assert_eq!(method, "POST");
+    assert_eq!(path, "/instances/leaf-c/exec");
+    let command = body
+        .as_ref()
+        .and_then(|body| body.get("command"))
+        .and_then(serde_json::Value::as_array)
+        .expect("an exec command");
+    assert_eq!(command[0], "sh");
+    assert_eq!(command.last(), Some(&serde_json::json!("web-1")));
+
+    let vm = FakeIncus::default().with_instance(serde_json::json!({
+        "metadata": { "status": "Running", "type": "virtual-machine", "config": {} },
+    }));
+    let provider = provider_with(vm);
+    let error = provider
+        .set_hostname(&ExternalId::new("v"), "web-2")
+        .await
+        .expect_err("a VM hostname needs a guest agent");
+    assert!(matches!(error, DomainError::Unsupported(_)), "{error}");
+}
+
+#[tokio::test]
+async fn open_vnc_advertises_the_configured_host() {
+    let fake = FakeIncus::default().with_instance(serde_json::json!({
+        "metadata": { "status": "Stopped", "config": {} },
+    }));
+    let provider = provider_with(fake).with_vnc_host("10.0.0.7".to_owned());
+
+    let session = provider
+        .open_vnc(&ExternalId::new("vm"), "en-us")
+        .await
+        .expect("a session");
+    assert_eq!(session.host, "10.0.0.7");
+}
+
+#[tokio::test]
+async fn a_vm_rebuild_with_a_hostname_refuses_before_reinstalling() {
+    use agent_core::lifecycle::RebuildRequest;
+
+    let fake = FakeIncus::default().with_instance(serde_json::json!({
+        "metadata": { "status": "Running", "type": "virtual-machine", "config": {} },
+    }));
+    let provider = provider_with(fake.clone());
+
+    let error = provider
+        .rebuild(
+            &ExternalId::new("vm"),
+            RebuildRequest {
+                template: "ubuntu/24.04".to_owned(),
+                root_password: "Long-enough1".to_owned(),
+                hostname: Some("web-1".to_owned()),
+            },
+            Box::new(RecordingSink::default()),
+        )
+        .await
+        .expect_err("a VM hostname cannot be set from the host");
+    assert!(matches!(error, DomainError::Unsupported(_)), "{error}");
+    let recorded = fake.recorded();
+    assert!(
+        recorded
+            .iter()
+            .all(|(method, path, _)| !(method == "POST" && path.ends_with("/rebuild"))),
+        "the guest is not reinstalled: {recorded:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_stopped_container_rebuild_starts_it_before_exec() {
+    use agent_core::lifecycle::RebuildRequest;
+
+    let fake = FakeIncus::default().with_instance(serde_json::json!({
+        "metadata": { "status": "Stopped", "type": "container", "config": {} },
+    }));
+    let provider = provider_with(fake.clone());
+
+    provider
+        .rebuild(
+            &ExternalId::new("c"),
+            RebuildRequest {
+                template: "alpine/3.22".to_owned(),
+                root_password: "Long-enough1".to_owned(),
+                hostname: Some("web-1".to_owned()),
+            },
+            Box::new(RecordingSink::default()),
+        )
+        .await
+        .expect("the container rebuild completes");
+
+    let recorded = fake.recorded();
+    let start = recorded
+        .iter()
+        .position(|(method, path, _)| method == "PUT" && path == "/instances/leaf-c/state")
+        .expect("the container is started");
+    let exec = recorded
+        .iter()
+        .position(|(method, path, _)| method == "POST" && path.ends_with("/exec"))
+        .expect("the guest is exec'd");
+    assert!(start < exec, "the start precedes exec: {recorded:?}");
+}
+
+#[tokio::test]
+async fn a_stopped_vm_rebuild_is_refused_before_reinstalling() {
+    use agent_core::lifecycle::RebuildRequest;
+
+    let fake = FakeIncus::default().with_instance(serde_json::json!({
+        "metadata": { "status": "Stopped", "type": "virtual-machine", "config": {} },
+    }));
+    let provider = provider_with(fake.clone());
+
+    let error = provider
+        .rebuild(
+            &ExternalId::new("vm"),
+            RebuildRequest {
+                template: "ubuntu/24.04".to_owned(),
+                root_password: "Long-enough1".to_owned(),
+                hostname: None,
+            },
+            Box::new(RecordingSink::default()),
+        )
+        .await
+        .expect_err("a stopped VM cannot take an exec password change");
+    assert!(matches!(error, DomainError::Unsupported(_)), "{error}");
+    assert!(
+        fake.recorded()
+            .iter()
+            .all(|(method, path, _)| !(method == "POST" && path.ends_with("/rebuild"))),
+        "{:?}",
+        fake.recorded()
+    );
+}

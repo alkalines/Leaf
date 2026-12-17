@@ -163,7 +163,8 @@ Both take a body the shim records and answer with an empty `204`.
 
 ## What the shim deliberately does not implement
 
-Backup upload parts answer `404`: no part of this project uploads backups yet,
-and a `404` makes Wings log the reason instead of hanging on a missing stream.
-The same goes for any endpoint the fork calls that is not listed above; the shim
-answers `404` and names the path in its log, so the gap is visible in a run.
+The backup upload and restore endpoints from task 2.6 are recorded by the shim:
+`GET /backups/{backup}?size={bytes}` answers one part, and `POST /backups/{backup}`
+and `POST /backups/{backup}/restore` record the request and answer `204`. Any
+endpoint the fork calls that is not listed above answers `404` and names the
+path in its log, so the gap is visible in a run.

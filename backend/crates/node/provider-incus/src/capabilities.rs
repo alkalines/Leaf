@@ -1,0 +1,973 @@
+//! Capability traits on [`IncusProvider`]: media, storage, lifecycle, network,
+//! console and passthrough over the Incus REST API.
+//!
+//! Every call maps to the daemon's own REST surface through [`IncusApi::request`],
+//! so a fake transport can assert the exact requests a provider sends. An
+//! operation Incus does not expose answers [`DomainError::Unsupported`].
+
+use agent_core::console::{ConsoleProvider, VncSession};
+use agent_core::exec::{ExecOutput, ExecProvider};
+use agent_core::lifecycle::{
+    CloneRequest, LifecycleProvider, MigrateDiskRequest, MigrateRequest, RebuildRequest,
+    ResizeRequest,
+};
+use agent_core::media::{MediaDownload, MediaEntry, MediaKind, MediaProvider};
+use agent_core::network::{
+    BandwidthUsage, FirewallRuleSpec, NetworkProvider, VpcSubnetConfig, VpcTunnelConfig,
+};
+use agent_core::passthrough::PassthroughProvider;
+use agent_core::provider::{ExternalId, ProgressSink};
+use agent_core::storage::{
+    DiskResizeResult, OrphanedDiskInfo, PoolInfo, RaidArrayInfo, SmartDiskInfo, StorageProvider,
+    VolumeInfo,
+};
+use async_trait::async_trait;
+use leaf_kernel::error::DomainError;
+use serde_json::{Value, json};
+
+use crate::api::IncusError;
+use crate::provider::IncusProvider;
+
+/// Turn an Incus failure into the domain's vocabulary, with unsupported for 501.
+fn domain_error(error: &IncusError) -> DomainError {
+    match error {
+        IncusError::Refused { status: 501, .. } => DomainError::unsupported(error.to_string()),
+        IncusError::Refused { status, .. } if *status == 404 => DomainError::not_found("resource"),
+        IncusError::Refused { status, detail } if *status == 409 => {
+            DomainError::conflict(detail.clone())
+        }
+        IncusError::Refused { detail, .. } | IncusError::Transport(detail) => {
+            DomainError::unavailable(detail.clone())
+        }
+    }
+}
+
+/// The metadata array of a recursive list response.
+fn metadata_array(response: &Value) -> Vec<Value> {
+    response
+        .get("metadata")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Read one string field from a JSON object.
+fn string_field(value: &Value, field: &str) -> String {
+    value
+        .get(field)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// The CD-ROM device name for a slot.
+fn cdrom_device(slot: &str) -> &'static str {
+    if slot == "secondary" {
+        "cdrom2"
+    } else {
+        "cdrom"
+    }
+}
+
+/// Parse an Incus size string like `10GiB` into gigabytes.
+fn parse_gib(text: &str) -> Option<u64> {
+    text.strip_suffix("GiB")
+        .and_then(|value| value.parse().ok())
+}
+
+/// The display name of an Incus media entry: an image's first alias, else its
+/// description or legacy name; a custom volume's own name.
+fn media_name(entry: &Value, kind: MediaKind) -> String {
+    if kind == MediaKind::Iso {
+        return string_field(entry, "name");
+    }
+    entry
+        .get("aliases")
+        .and_then(Value::as_array)
+        .and_then(|aliases| aliases.first())
+        .and_then(|alias| alias.get("name"))
+        .and_then(Value::as_str)
+        .or_else(|| {
+            entry
+                .get("properties")
+                .and_then(|properties| properties.get("description"))
+                .and_then(Value::as_str)
+        })
+        .map_or_else(|| string_field(entry, "name"), str::to_owned)
+}
+
+#[async_trait]
+impl MediaProvider for IncusProvider {
+    fn supports_media(&self) -> bool {
+        true
+    }
+
+    async fn list_media(&self, kind: MediaKind) -> Result<Vec<MediaEntry>, DomainError> {
+        let (path, media_kind) = match kind {
+            MediaKind::Template => ("/images?recursion=1", MediaKind::Template),
+            MediaKind::Iso => (
+                "/storage-pools/leaf/volumes/custom?recursion=1",
+                MediaKind::Iso,
+            ),
+        };
+        let response = self
+            .api()
+            .request("GET", path, None)
+            .await
+            .map_err(|error| domain_error(&error))?;
+
+        Ok(metadata_array(&response)
+            .into_iter()
+            .map(|entry| MediaEntry {
+                id: ExternalId::new(
+                    entry
+                        .get("fingerprint")
+                        .or_else(|| entry.get("name"))
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
+                ),
+                name: media_name(&entry, media_kind),
+                kind: media_kind,
+                available: true,
+                size_bytes: entry.get("size").and_then(Value::as_u64).unwrap_or(0),
+            })
+            .collect())
+    }
+
+    async fn download_media(
+        &self,
+        request: MediaDownload,
+        mut progress: Box<dyn ProgressSink>,
+    ) -> Result<ExternalId, DomainError> {
+        progress.step("requesting the image", Some(10)).await;
+        let (path, body) = match request.kind {
+            MediaKind::Template => (
+                "/images",
+                json!({
+                    "source": { "type": "url", "url": request.source },
+                    // The alias is created with the image, so the template name
+                    // resolves as the instance image even though the download is
+                    // an async operation whose final body carries no fingerprint.
+                    "aliases": [{ "name": request.name }],
+                }),
+            ),
+            MediaKind::Iso => (
+                "/storage-pools/leaf/volumes/custom",
+                json!({
+                    "name": request.name,
+                    "source": { "type": "url", "url": request.source },
+                }),
+            ),
+        };
+        let response = self
+            .api()
+            .request("POST", path, Some(body))
+            .await
+            .map_err(|error| domain_error(&error))?;
+        let id = response
+            .get("metadata")
+            .and_then(|metadata| metadata.get("fingerprint").or_else(|| metadata.get("name")))
+            .and_then(Value::as_str)
+            .map_or_else(|| request.id.as_str().to_owned(), str::to_owned);
+        progress.step("downloaded", Some(100)).await;
+        Ok(ExternalId::new(id))
+    }
+
+    async fn delete_media(&self, kind: MediaKind, id: &ExternalId) -> Result<(), DomainError> {
+        let path = match kind {
+            MediaKind::Template => format!("/images/{}", id.as_str()),
+            MediaKind::Iso => format!("/storage-pools/leaf/volumes/custom/{}", id.as_str()),
+        };
+        self.api()
+            .request("DELETE", &path, None)
+            .await
+            .map_err(|error| domain_error(&error))
+            .map(|_| ())
+    }
+
+    async fn create_template(
+        &self,
+        id: &ExternalId,
+        name: &str,
+        description: &str,
+        mut progress: Box<dyn ProgressSink>,
+    ) -> Result<ExternalId, DomainError> {
+        progress.step("snapshotting the instance", Some(30)).await;
+        let snapshot = "leaf-template";
+        let instance = IncusProvider::name_of(id);
+        self.api()
+            .request(
+                "POST",
+                &format!("/instances/{instance}/snapshots"),
+                Some(json!({ "name": snapshot })),
+            )
+            .await
+            .map_err(|error| domain_error(&error))?;
+        progress.step("publishing the image", Some(70)).await;
+        let response = self
+            .api()
+            .request(
+                "POST",
+                "/images",
+                Some(json!({
+                    "aliases": [{ "name": name }],
+                    "properties": { "description": description },
+                    "source": {
+                        "type": "snapshot",
+                        "name": format!("{instance}/{snapshot}"),
+                    },
+                })),
+            )
+            .await
+            .map_err(|error| domain_error(&error))?;
+        let fingerprint = response
+            .get("metadata")
+            .and_then(|metadata| metadata.get("fingerprint"))
+            .and_then(Value::as_str)
+            .unwrap_or(name);
+        progress.step("published", Some(100)).await;
+        Ok(ExternalId::new(fingerprint))
+    }
+
+    async fn attach_iso(
+        &self,
+        id: &ExternalId,
+        iso_id: &ExternalId,
+        slot: &str,
+        boot: bool,
+    ) -> Result<(), DomainError> {
+        let device = cdrom_device(slot);
+        let body = json!({
+            "devices": {
+                (device): {
+                    "type": "disk",
+                    "source": iso_id.as_str(),
+                    "path": "",
+                    "pool": "leaf",
+                    "boot.priority": i32::from(boot),
+                },
+            },
+        });
+        self.api()
+            .request(
+                "PATCH",
+                &format!("/instances/{}", IncusProvider::name_of(id)),
+                Some(body),
+            )
+            .await
+            .map_err(|error| domain_error(&error))
+            .map(|_| ())
+    }
+
+    async fn detach_iso(&self, id: &ExternalId, slot: &str) -> Result<(), DomainError> {
+        let device = cdrom_device(slot);
+        let body = json!({ "devices": { (device): Value::Null } });
+        self.api()
+            .request(
+                "PATCH",
+                &format!("/instances/{}", IncusProvider::name_of(id)),
+                Some(body),
+            )
+            .await
+            .map_err(|error| domain_error(&error))
+            .map(|_| ())
+    }
+}
+
+#[async_trait]
+impl StorageProvider for IncusProvider {
+    fn supports_storage(&self) -> bool {
+        true
+    }
+
+    async fn list_pools(&self) -> Result<Vec<PoolInfo>, DomainError> {
+        let response = self
+            .api()
+            .request("GET", "/storage-pools?recursion=1", None)
+            .await
+            .map_err(|error| domain_error(&error))?;
+        Ok(metadata_array(&response)
+            .into_iter()
+            .map(|pool| {
+                let used = pool.get("used").and_then(Value::as_u64);
+                PoolInfo {
+                    name: string_field(&pool, "name"),
+                    kind: string_field(&pool, "driver"),
+                    total_bytes: pool.get("total").and_then(Value::as_u64),
+                    used_bytes: used,
+                }
+            })
+            .collect())
+    }
+
+    async fn create_volume(
+        &self,
+        pool: &str,
+        name: &str,
+        size_gb: u64,
+    ) -> Result<VolumeInfo, DomainError> {
+        self.api()
+            .request(
+                "POST",
+                &format!("/storage-pools/{pool}/volumes/custom"),
+                Some(json!({
+                    "name": name,
+                    "type": "custom",
+                    "config": { "size": format!("{size_gb}GiB") },
+                })),
+            )
+            .await
+            .map_err(|error| domain_error(&error))?;
+        Ok(VolumeInfo {
+            name: name.to_owned(),
+            pool: pool.to_owned(),
+            size_gb,
+            attached_to: None,
+        })
+    }
+
+    async fn delete_volume(&self, pool: &str, name: &str) -> Result<(), DomainError> {
+        self.api()
+            .request(
+                "DELETE",
+                &format!("/storage-pools/{pool}/volumes/custom/{name}"),
+                None,
+            )
+            .await
+            .map_err(|error| domain_error(&error))
+            .map(|_| ())
+    }
+
+    async fn resize_volume(
+        &self,
+        pool: &str,
+        name: &str,
+        size_gb: u64,
+    ) -> Result<VolumeInfo, DomainError> {
+        self.api()
+            .request(
+                "PUT",
+                &format!("/storage-pools/{pool}/volumes/custom/{name}"),
+                Some(json!({ "config": { "size": format!("{size_gb}GiB") } })),
+            )
+            .await
+            .map_err(|error| domain_error(&error))?;
+        Ok(VolumeInfo {
+            name: name.to_owned(),
+            pool: pool.to_owned(),
+            size_gb,
+            attached_to: None,
+        })
+    }
+
+    async fn resize_disk(
+        &self,
+        id: &ExternalId,
+        disk: &str,
+        size_gb: u64,
+        resize_filesystem: bool,
+    ) -> Result<DiskResizeResult, DomainError> {
+        let instance = IncusProvider::name_of(id);
+        self.api()
+            .request(
+                "PATCH",
+                &format!("/instances/{instance}"),
+                Some(json!({
+                    "devices": { (disk): { "size": format!("{size_gb}GiB") } },
+                })),
+            )
+            .await
+            .map_err(|error| domain_error(&error))?;
+
+        let mut filesystem_error = None;
+        if resize_filesystem
+            && let Err(error) = self
+                .api()
+                .request(
+                    "POST",
+                    &format!("/instances/{instance}/exec"),
+                    Some(json!({
+                        "command": ["resize2fs", "/dev/root"],
+                        "wait-for-completion": true,
+                    })),
+                )
+                .await
+        {
+            filesystem_error = Some(error.to_string());
+        }
+
+        Ok(DiskResizeResult {
+            volume_size_gb: size_gb,
+            filesystem_error,
+        })
+    }
+
+    async fn list_orphaned_disks(&self) -> Result<Vec<OrphanedDiskInfo>, DomainError> {
+        let response = self
+            .api()
+            .request(
+                "GET",
+                "/storage-pools/leaf/volumes/custom?recursion=1",
+                None,
+            )
+            .await
+            .map_err(|error| domain_error(&error))?;
+        Ok(metadata_array(&response)
+            .into_iter()
+            .map(|volume| OrphanedDiskInfo {
+                id: ExternalId::new(string_field(&volume, "name")),
+                pool: "leaf".to_owned(),
+                size_gb: volume
+                    .get("config")
+                    .and_then(|config| config.get("size"))
+                    .and_then(Value::as_str)
+                    .and_then(parse_gib)
+                    .unwrap_or(0),
+            })
+            .collect())
+    }
+
+    async fn remove_orphaned_disk(&self, id: &ExternalId) -> Result<(), DomainError> {
+        self.api()
+            .request(
+                "DELETE",
+                &format!("/storage-pools/leaf/volumes/custom/{}", id.as_str()),
+                None,
+            )
+            .await
+            .map_err(|error| domain_error(&error))
+            .map(|_| ())
+    }
+
+    async fn list_smart(&self) -> Result<Vec<SmartDiskInfo>, DomainError> {
+        Err(DomainError::unsupported("smart health"))
+    }
+
+    async fn list_raid(&self) -> Result<Vec<RaidArrayInfo>, DomainError> {
+        Err(DomainError::unsupported("raid health"))
+    }
+}
+
+#[async_trait]
+impl LifecycleProvider for IncusProvider {
+    fn supports_lifecycle(&self) -> bool {
+        true
+    }
+
+    async fn rebuild(
+        &self,
+        id: &ExternalId,
+        request: RebuildRequest,
+        mut progress: Box<dyn ProgressSink>,
+    ) -> Result<(), DomainError> {
+        let instance = IncusProvider::name_of(id);
+        let current = self
+            .api()
+            .request("GET", &format!("/instances/{instance}"), None)
+            .await
+            .map_err(|error| domain_error(&error))?;
+        let is_vm =
+            current.pointer("/metadata/type").and_then(Value::as_str) == Some("virtual-machine");
+        let status = current
+            .pointer("/metadata/status")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        // The root password and hostname are applied inside the guest, which
+        // Incus only allows through exec on a running instance. A stopped VM
+        // cannot run exec without a guest agent, so refuse before touching it.
+        if is_vm && request.hostname.is_some() {
+            return Err(DomainError::unsupported(
+                "hostname change on a virtual machine",
+            ));
+        }
+        if is_vm && status != "Running" {
+            return Err(DomainError::unsupported(
+                "root password change on a stopped virtual machine",
+            ));
+        }
+        progress.step("reinstalling the image", Some(30)).await;
+        self.api()
+            .request(
+                "POST",
+                &format!("/instances/{instance}/rebuild"),
+                Some(json!({
+                    "source": { "type": "image", "alias": request.template },
+                })),
+            )
+            .await
+            .map_err(|error| domain_error(&error))?;
+        if !is_vm {
+            self.ensure_running(&instance).await?;
+        }
+        if let Some(hostname) = request.hostname {
+            self.set_hostname(id, &hostname).await?;
+        }
+        self.set_root_password(id, &request.root_password).await?;
+        progress.step("reinstalled", Some(100)).await;
+        Ok(())
+    }
+
+    async fn clone(
+        &self,
+        id: &ExternalId,
+        request: CloneRequest,
+        mut progress: Box<dyn ProgressSink>,
+    ) -> Result<ExternalId, DomainError> {
+        progress.step("copying the instance", Some(30)).await;
+        let source = json!({
+            "type": "copy",
+            "source": IncusProvider::name_of(id),
+            "refresh": false,
+            "live": request.include_disks && request.snapshot,
+        });
+        let path = match request.target_node.as_deref() {
+            Some(target) if !target.trim().is_empty() => {
+                let encoded: String =
+                    url::form_urlencoded::byte_serialize(target.as_bytes()).collect();
+                format!("/instances?target={encoded}")
+            }
+            _ => "/instances".to_owned(),
+        };
+        self.api()
+            .request(
+                "POST",
+                &path,
+                Some(json!({ "name": request.name, "source": source })),
+            )
+            .await
+            .map_err(|error| domain_error(&error))?;
+        progress.step("cloned", Some(100)).await;
+        Ok(ExternalId::new(request.name))
+    }
+
+    async fn rescue(&self, _id: &ExternalId, _password: &str) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("rescue mode"))
+    }
+
+    async fn disable_rescue(&self, _id: &ExternalId) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("rescue mode"))
+    }
+
+    async fn resize(
+        &self,
+        id: &ExternalId,
+        request: ResizeRequest,
+        mut progress: Box<dyn ProgressSink>,
+    ) -> Result<(), DomainError> {
+        progress.step("applying resources", Some(40)).await;
+        let body = json!({
+            "config": {
+                "limits.cpu": request.cores.to_string(),
+                "limits.memory": format!("{}MiB", request.memory_mb),
+            },
+            "devices": {
+                "root": {
+                    "type": "disk",
+                    "path": "/",
+                    "pool": "leaf",
+                    "size": format!("{}GiB", request.disk_gb),
+                },
+            },
+        });
+        self.api()
+            .request(
+                "PATCH",
+                &format!("/instances/{}", IncusProvider::name_of(id)),
+                Some(body),
+            )
+            .await
+            .map_err(|error| domain_error(&error))?;
+        progress.step("resized", Some(100)).await;
+        Ok(())
+    }
+
+    async fn migrate(
+        &self,
+        id: &ExternalId,
+        request: MigrateRequest,
+        mut progress: Box<dyn ProgressSink>,
+    ) -> Result<(), DomainError> {
+        progress.step("migrating the instance", Some(40)).await;
+        let name = IncusProvider::name_of(id);
+        // Incus moves an instance between cluster members with a migration
+        // POST to the instance itself; the target member is a query parameter.
+        let target: String =
+            url::form_urlencoded::byte_serialize(request.target_node.as_bytes()).collect();
+        let body = json!({
+            "name": name,
+            "migration": true,
+            "live": request.live,
+        });
+        self.api()
+            .request(
+                "POST",
+                &format!("/instances/{name}?target={target}"),
+                Some(body),
+            )
+            .await
+            .map_err(|error| domain_error(&error))?;
+        progress.step("migrated", Some(100)).await;
+        Ok(())
+    }
+
+    async fn migrate_disk(
+        &self,
+        id: &ExternalId,
+        request: MigrateDiskRequest,
+    ) -> Result<(), DomainError> {
+        let name = IncusProvider::name_of(id);
+        // A same-node pool move is a stateless migration of the instance to
+        // the destination pool; Incus rejects it while the instance runs.
+        let body = json!({
+            "migration": true,
+            "pool": request.to_pool,
+        });
+        self.api()
+            .request("POST", &format!("/instances/{name}"), Some(body))
+            .await
+            .map_err(|error| domain_error(&error))
+            .map(|_| ())
+    }
+
+    async fn set_hostname(&self, id: &ExternalId, hostname: &str) -> Result<(), DomainError> {
+        let name = IncusProvider::name_of(id);
+        let instance = self
+            .api()
+            .request("GET", &format!("/instances/{name}"), None)
+            .await
+            .map_err(|error| domain_error(&error))?;
+        if instance.pointer("/metadata/type").and_then(Value::as_str) == Some("virtual-machine") {
+            return Err(DomainError::unsupported(
+                "hostname change on a virtual machine",
+            ));
+        }
+        let script = "hostname \"$1\" && printf '%s\\n' \"$1\" > /etc/hostname";
+        let body = json!({
+            "command": ["sh", "-c", script, "sh", hostname],
+            "wait-for-completion": true,
+        });
+        self.api()
+            .request("POST", &format!("/instances/{name}/exec"), Some(body))
+            .await
+            .map_err(|error| domain_error(&error))
+            .map(|_| ())
+    }
+
+    async fn set_root_password(&self, id: &ExternalId, password: &str) -> Result<(), DomainError> {
+        let body = json!({
+            "command": ["chpasswd"],
+            "environment": { "INPUT": format!("root:{password}") },
+            "wait-for-completion": true,
+        });
+        self.api()
+            .request(
+                "POST",
+                &format!("/instances/{}/exec", IncusProvider::name_of(id)),
+                Some(body),
+            )
+            .await
+            .map_err(|error| domain_error(&error))
+            .map(|_| ())
+    }
+}
+
+#[async_trait]
+impl NetworkProvider for IncusProvider {
+    fn supports_network(&self) -> bool {
+        true
+    }
+
+    async fn apply_firewall(
+        &self,
+        _id: &ExternalId,
+        _rules: &[FirewallRuleSpec],
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("instance firewall"))
+    }
+
+    async fn remove_firewall(&self, _id: &ExternalId) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("instance firewall"))
+    }
+
+    async fn configure_vpc_subnet(&self, config: &VpcSubnetConfig) -> Result<(), DomainError> {
+        let body = json!({
+            "config": {
+                "ipv4.address": config.gateway,
+                "ipv4.nat": "true",
+            },
+        });
+        self.api()
+            .request(
+                "PUT",
+                &format!("/networks/{}", config.subnet_id),
+                Some(body),
+            )
+            .await
+            .map_err(|error| domain_error(&error))
+            .map(|_| ())
+    }
+
+    async fn configure_vpc_tunnel(&self, _config: &VpcTunnelConfig) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("vpc tunnel"))
+    }
+
+    async fn rebuild_dhcp(&self, network: &str) -> Result<(), DomainError> {
+        let body = json!({ "config": { "dns.mode": "managed" } });
+        self.api()
+            .request("PUT", &format!("/networks/{network}"), Some(body))
+            .await
+            .map_err(|error| domain_error(&error))
+            .map(|_| ())
+    }
+
+    async fn bandwidth_usage(&self, id: &ExternalId) -> Result<BandwidthUsage, DomainError> {
+        let response = self
+            .api()
+            .request(
+                "GET",
+                &format!("/instances/{}/state", IncusProvider::name_of(id)),
+                None,
+            )
+            .await
+            .map_err(|error| domain_error(&error))?;
+        let mut usage = BandwidthUsage::default();
+        if let Some(interfaces) = response
+            .get("metadata")
+            .and_then(|metadata| metadata.get("network"))
+            .and_then(Value::as_object)
+        {
+            for interface in interfaces.values() {
+                let counters = interface.get("counters");
+                usage.rx_bytes += counters
+                    .and_then(|value| value.get("bytes_received"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                usage.tx_bytes += counters
+                    .and_then(|value| value.get("bytes_sent"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+            }
+        }
+        Ok(usage)
+    }
+
+    async fn apply_speed_caps(
+        &self,
+        id: &ExternalId,
+        upload_kbps: u64,
+        download_kbps: u64,
+    ) -> Result<(), DomainError> {
+        // Zero means unlimited, which Incus expresses by clearing the limit.
+        let rate = |kbps: u64| {
+            if kbps == 0 {
+                Value::Null
+            } else {
+                Value::String(format!("{kbps}kbit"))
+            }
+        };
+        let body = json!({
+            "config": {
+                "limits.network.egress.rate": rate(upload_kbps),
+                "limits.network.ingress.rate": rate(download_kbps),
+            },
+        });
+        self.api()
+            .request(
+                "PATCH",
+                &format!("/instances/{}", IncusProvider::name_of(id)),
+                Some(body),
+            )
+            .await
+            .map_err(|error| domain_error(&error))
+            .map(|_| ())
+    }
+}
+
+#[async_trait]
+impl ConsoleProvider for IncusProvider {
+    fn supports_vnc(&self) -> bool {
+        true
+    }
+
+    async fn open_vnc(&self, id: &ExternalId, keymap: &str) -> Result<VncSession, DomainError> {
+        let name = IncusProvider::name_of(id);
+        let ports = crate::vnc::ports(&name);
+        let desired = crate::vnc::raw_qemu(keymap, ports);
+        let instance = self
+            .api()
+            .request("GET", &format!("/instances/{name}"), None)
+            .await
+            .map_err(|error| domain_error(&error))?;
+        let metadata = instance.get("metadata").cloned().unwrap_or(Value::Null);
+        let current_raw = metadata
+            .pointer("/config/raw.qemu")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let stored_password = metadata
+            .pointer("/config/user.leaf.vnc_password")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let running = metadata.get("status").and_then(Value::as_str) == Some("Running");
+        let password = stored_password.unwrap_or_else(crate::vnc::fresh_password);
+
+        // The keymap and websocket binding are QEMU command-line flags: they
+        // can only change while the VM is stopped.
+        if current_raw != desired {
+            if running {
+                return Err(DomainError::conflict(
+                    "the virtual machine must be restarted to apply the VNC keymap",
+                ));
+            }
+            self.api()
+                .request(
+                    "PATCH",
+                    &format!("/instances/{name}"),
+                    Some(json!({ "config": { "raw.qemu": desired } })),
+                )
+                .await
+                .map_err(|error| domain_error(&error))?;
+        }
+
+        if running {
+            crate::vnc::set_password(ports.qmp, &password)
+                .await
+                .map_err(|error| DomainError::unavailable(error.to_string()))?;
+        }
+
+        Ok(VncSession {
+            provider_id: id.clone(),
+            host: self.vnc_host().to_owned(),
+            port: ports.websocket,
+            password,
+            keymap: keymap.to_owned(),
+            websocket_path: Some("/".to_owned()),
+        })
+    }
+
+    async fn set_vnc_password(&self, id: &ExternalId, password: &str) -> Result<(), DomainError> {
+        let name = IncusProvider::name_of(id);
+        self.api()
+            .request(
+                "PATCH",
+                &format!("/instances/{name}"),
+                Some(json!({ "config": { "user.leaf.vnc_password": password } })),
+            )
+            .await
+            .map_err(|error| domain_error(&error))?;
+
+        // Apply to a running VM immediately; a stopped VM takes the stored
+        // password when its session opens.
+        if let Ok(instance) = self
+            .api()
+            .request("GET", &format!("/instances/{name}"), None)
+            .await
+            && instance.pointer("/metadata/status").and_then(Value::as_str) == Some("Running")
+        {
+            let ports = crate::vnc::ports(&name);
+            crate::vnc::set_password(ports.qmp, password)
+                .await
+                .map_err(|error| DomainError::unavailable(error.to_string()))?;
+        }
+
+        Ok(())
+    }
+
+    fn vnc_keymaps(&self) -> Vec<String> {
+        vec!["en-us".to_owned(), "de-de".to_owned(), "pt-br".to_owned()]
+    }
+}
+
+#[async_trait]
+impl PassthroughProvider for IncusProvider {
+    fn supports_passthrough(&self) -> bool {
+        false
+    }
+}
+
+#[async_trait]
+impl ExecProvider for IncusProvider {
+    fn supports_exec(&self) -> bool {
+        true
+    }
+
+    async fn exec(&self, id: &ExternalId, command: &[String]) -> Result<ExecOutput, DomainError> {
+        if command.is_empty() {
+            return Err(DomainError::validation("command", "blank"));
+        }
+        let name = IncusProvider::name_of(id);
+        let instance = self
+            .api()
+            .get(&name)
+            .await
+            .map_err(|error| domain_error(&error))?;
+        if instance.status != crate::api::IncusStatus::Running {
+            return Err(DomainError::conflict("the instance is not running"));
+        }
+        let response = self
+            .api()
+            .request(
+                "POST",
+                &format!("/instances/{name}/exec"),
+                Some(json!({
+                    "command": command,
+                    "wait-for-websocket": false,
+                    "record-output": true,
+                    "interactive": false,
+                })),
+            )
+            .await
+            .map_err(|error| domain_error(&error))?;
+        // The exec answer is an async operation; its final state carries the
+        // exit code and the URLs of the recorded stdout and stderr logs.
+        let operation = match response
+            .get("operation")
+            .and_then(Value::as_str)
+            .and_then(|url| url.rsplit('/').next())
+        {
+            Some(operation_id) => self
+                .api()
+                .request("GET", &format!("/operations/{operation_id}"), None)
+                .await
+                .map_err(|error| domain_error(&error))?,
+            None => response,
+        };
+        let metadata = operation.get("metadata").cloned().unwrap_or(Value::Null);
+        let exec_metadata = metadata.get("metadata").cloned().unwrap_or(metadata);
+        let exit_code = exec_metadata
+            .get("return")
+            .and_then(Value::as_i64)
+            .map_or(-1, |code| i32::try_from(code).unwrap_or(i32::MAX));
+        let output = exec_metadata.get("output");
+        let stdout = exec_output(self, &name, output.and_then(|output| output.get("1"))).await?;
+        let stderr = exec_output(self, &name, output.and_then(|output| output.get("2"))).await?;
+        Ok(ExecOutput {
+            exit_code,
+            stdout,
+            stderr,
+        })
+    }
+}
+
+/// Read one recorded exec output log by the URL the operation metadata names.
+async fn exec_output(
+    provider: &IncusProvider,
+    instance: &str,
+    url: Option<&Value>,
+) -> Result<String, DomainError> {
+    let Some(url) = url.and_then(Value::as_str).filter(|url| !url.is_empty()) else {
+        return Ok(String::new());
+    };
+    let path = if let Some(stripped) = url.strip_prefix("/1.0") {
+        stripped.to_owned()
+    } else if url.starts_with('/') {
+        url.to_owned()
+    } else {
+        format!("/instances/{instance}/logs/exec-output/{url}")
+    };
+    provider
+        .api()
+        .text("GET", &path)
+        .await
+        .map_err(|error| domain_error(&error))
+}

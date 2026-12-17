@@ -1,20 +1,97 @@
-//! The provider registry: which provider serves which instance kind.
+//! The provider registry: which provider serves which instance kind and which
+//! capability operations each provider supports.
 //!
 //! Dispatch lives here and nowhere else. Adding a provider is registering it;
-//! the service layer asks the registry and never branches on kind.
+//! the service layer asks the registry and never branches on kind or provider.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use leaf_kernel::error::DomainError;
 
+use crate::console::ConsoleProvider;
+use crate::exec::ExecProvider;
 use crate::kind::InstanceKind;
-use crate::provider::InstanceProvider;
+use crate::lifecycle::LifecycleProvider;
+use crate::media::MediaProvider;
+use crate::network::NetworkProvider;
+use crate::passthrough::PassthroughProvider;
+use crate::provider::{ExternalId, InstanceProvider};
+use crate::storage::StorageProvider;
+
+/// One registered provider with its capability traits.
+struct Entry {
+    instance: Arc<dyn InstanceProvider>,
+    media: Option<Arc<dyn MediaProvider>>,
+    storage: Option<Arc<dyn StorageProvider>>,
+    lifecycle: Option<Arc<dyn LifecycleProvider>>,
+    network: Option<Arc<dyn NetworkProvider>>,
+    console: Option<Arc<dyn ConsoleProvider>>,
+    passthrough: Option<Arc<dyn PassthroughProvider>>,
+    exec: Option<Arc<dyn ExecProvider>>,
+}
+
+impl Entry {
+    fn capabilities(&self) -> Vec<&'static str> {
+        let mut capabilities = Vec::new();
+        if self
+            .media
+            .as_ref()
+            .is_some_and(|provider| provider.supports_media())
+        {
+            capabilities.push("media");
+        }
+        if self
+            .storage
+            .as_ref()
+            .is_some_and(|provider| provider.supports_storage())
+        {
+            capabilities.push("storage");
+        }
+        if self
+            .lifecycle
+            .as_ref()
+            .is_some_and(|provider| provider.supports_lifecycle())
+        {
+            capabilities.push("lifecycle");
+        }
+        if self
+            .network
+            .as_ref()
+            .is_some_and(|provider| provider.supports_network())
+        {
+            capabilities.push("network");
+        }
+        if self
+            .console
+            .as_ref()
+            .is_some_and(|provider| provider.supports_vnc())
+        {
+            capabilities.push("vnc");
+        }
+        if self
+            .passthrough
+            .as_ref()
+            .is_some_and(|provider| provider.supports_passthrough())
+        {
+            capabilities.push("passthrough");
+        }
+        if self
+            .exec
+            .as_ref()
+            .is_some_and(|provider| provider.supports_exec())
+        {
+            capabilities.push("exec");
+        }
+        capabilities
+    }
+}
 
 /// The providers an agent has, indexed by the kinds they serve.
 #[derive(Default)]
 pub struct ProviderRegistry {
-    providers: BTreeMap<InstanceKind, Arc<dyn InstanceProvider>>,
+    providers: BTreeMap<InstanceKind, Arc<Entry>>,
+    entries: Vec<Arc<Entry>>,
 }
 
 impl ProviderRegistry {
@@ -34,7 +111,59 @@ impl ProviderRegistry {
     where
         P: InstanceProvider + 'static,
     {
-        let kinds = provider.kinds().to_vec();
+        let instance: Arc<dyn InstanceProvider> = provider;
+        self.insert(Entry {
+            instance,
+            media: None,
+            storage: None,
+            lifecycle: None,
+            network: None,
+            console: None,
+            passthrough: None,
+            exec: None,
+        })
+    }
+
+    /// Register a provider that serves the capability traits as well.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when a kind already has a provider.
+    pub fn register_with_capabilities<P>(&mut self, provider: Arc<P>) -> Result<(), DomainError>
+    where
+        P: InstanceProvider
+            + MediaProvider
+            + StorageProvider
+            + LifecycleProvider
+            + NetworkProvider
+            + ConsoleProvider
+            + PassthroughProvider
+            + ExecProvider
+            + 'static,
+    {
+        let instance: Arc<dyn InstanceProvider> = provider.clone();
+        let media: Arc<dyn MediaProvider> = provider.clone();
+        let storage: Arc<dyn StorageProvider> = provider.clone();
+        let lifecycle: Arc<dyn LifecycleProvider> = provider.clone();
+        let network: Arc<dyn NetworkProvider> = provider.clone();
+        let console: Arc<dyn ConsoleProvider> = provider.clone();
+        let passthrough: Arc<dyn PassthroughProvider> = provider.clone();
+        let exec: Arc<dyn ExecProvider> = provider;
+
+        self.insert(Entry {
+            instance,
+            media: Some(media),
+            storage: Some(storage),
+            lifecycle: Some(lifecycle),
+            network: Some(network),
+            console: Some(console),
+            passthrough: Some(passthrough),
+            exec: Some(exec),
+        })
+    }
+
+    fn insert(&mut self, entry: Entry) -> Result<(), DomainError> {
+        let kinds = entry.instance.kinds().to_vec();
 
         for kind in &kinds {
             if self.providers.contains_key(kind) {
@@ -44,10 +173,11 @@ impl ProviderRegistry {
             }
         }
 
-        let provider: Arc<dyn InstanceProvider> = provider;
+        let entry = Arc::new(entry);
         for kind in kinds {
-            self.providers.insert(kind, Arc::clone(&provider));
+            self.providers.insert(kind, Arc::clone(&entry));
         }
+        self.entries.push(entry);
 
         Ok(())
     }
@@ -61,7 +191,7 @@ impl ProviderRegistry {
     pub fn for_kind(&self, kind: InstanceKind) -> Result<Arc<dyn InstanceProvider>, DomainError> {
         self.providers
             .get(&kind)
-            .cloned()
+            .map(|entry| Arc::clone(&entry.instance))
             .ok_or_else(|| DomainError::validation("kind", format!("no provider serves {kind}")))
     }
 
@@ -71,8 +201,32 @@ impl ProviderRegistry {
         self.providers.keys().copied().collect()
     }
 
-    /// The provider that owns an instance, found by asking each registered
-    /// provider in turn.
+    /// The capabilities the registered providers serve.
+    #[must_use]
+    pub fn capabilities(&self) -> Vec<&'static str> {
+        let mut capabilities = Vec::new();
+        for entry in &self.entries {
+            for capability in entry.capabilities() {
+                if !capabilities.contains(&capability) {
+                    capabilities.push(capability);
+                }
+            }
+        }
+        capabilities
+    }
+
+    /// The entry that owns an instance, found by asking each provider in turn.
+    async fn entry_for_instance(&self, id: &ExternalId) -> Result<Arc<Entry>, DomainError> {
+        for entry in &self.entries {
+            if entry.instance.status(id).await.is_ok() {
+                return Ok(Arc::clone(entry));
+            }
+        }
+
+        Err(DomainError::not_found("instance"))
+    }
+
+    /// The provider that owns an instance.
     ///
     /// The protocol identifies instances by the provider's own id, not by kind,
     /// so a call that only carries that id resolves its provider here. With at
@@ -83,18 +237,195 @@ impl ProviderRegistry {
     /// Returns [`DomainError::NotFound`] when no provider knows the id.
     pub async fn for_instance(
         &self,
-        id: &crate::provider::ExternalId,
+        id: &ExternalId,
     ) -> Result<Arc<dyn InstanceProvider>, DomainError> {
-        let mut providers: Vec<&Arc<dyn InstanceProvider>> = self.providers.values().collect();
-        providers.dedup_by(|left, right| Arc::ptr_eq(left, right));
+        self.entry_for_instance(id)
+            .await
+            .map(|entry| Arc::clone(&entry.instance))
+    }
 
-        for provider in providers {
-            if provider.status(id).await.is_ok() {
-                return Ok(Arc::clone(provider));
+    /// The media provider that owns an instance.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] when no provider knows the id, and
+    /// [`DomainError::Unsupported`] when it does not serve media.
+    pub async fn media_for_instance(
+        &self,
+        id: &ExternalId,
+    ) -> Result<Arc<dyn MediaProvider>, DomainError> {
+        let entry = self.entry_for_instance(id).await?;
+        entry
+            .media
+            .clone()
+            .filter(|provider| provider.supports_media())
+            .ok_or_else(|| DomainError::unsupported("media"))
+    }
+
+    /// The storage provider that owns an instance.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] when no provider knows the id, and
+    /// [`DomainError::Unsupported`] when it does not serve storage.
+    pub async fn storage_for_instance(
+        &self,
+        id: &ExternalId,
+    ) -> Result<Arc<dyn StorageProvider>, DomainError> {
+        let entry = self.entry_for_instance(id).await?;
+        entry
+            .storage
+            .clone()
+            .filter(|provider| provider.supports_storage())
+            .ok_or_else(|| DomainError::unsupported("storage"))
+    }
+
+    /// The lifecycle provider that owns an instance.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] when no provider knows the id, and
+    /// [`DomainError::Unsupported`] when it does not serve lifecycle operations.
+    pub async fn lifecycle_for_instance(
+        &self,
+        id: &ExternalId,
+    ) -> Result<Arc<dyn LifecycleProvider>, DomainError> {
+        let entry = self.entry_for_instance(id).await?;
+        entry
+            .lifecycle
+            .clone()
+            .filter(|provider| provider.supports_lifecycle())
+            .ok_or_else(|| DomainError::unsupported("lifecycle"))
+    }
+
+    /// The network provider that owns an instance.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] when no provider knows the id, and
+    /// [`DomainError::Unsupported`] when it does not serve network operations.
+    pub async fn network_for_instance(
+        &self,
+        id: &ExternalId,
+    ) -> Result<Arc<dyn NetworkProvider>, DomainError> {
+        let entry = self.entry_for_instance(id).await?;
+        entry
+            .network
+            .clone()
+            .filter(|provider| provider.supports_network())
+            .ok_or_else(|| DomainError::unsupported("network"))
+    }
+
+    /// The console provider that owns an instance.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] when no provider knows the id, and
+    /// [`DomainError::Unsupported`] when it does not serve VNC.
+    pub async fn console_for_instance(
+        &self,
+        id: &ExternalId,
+    ) -> Result<Arc<dyn ConsoleProvider>, DomainError> {
+        let entry = self.entry_for_instance(id).await?;
+        entry
+            .console
+            .clone()
+            .filter(|provider| provider.supports_vnc())
+            .ok_or_else(|| DomainError::unsupported("vnc"))
+    }
+
+    /// The passthrough provider that owns an instance.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] when no provider knows the id, and
+    /// [`DomainError::Unsupported`] when it does not serve passthrough.
+    pub async fn passthrough_for_instance(
+        &self,
+        id: &ExternalId,
+    ) -> Result<Arc<dyn PassthroughProvider>, DomainError> {
+        let entry = self.entry_for_instance(id).await?;
+        entry
+            .passthrough
+            .clone()
+            .filter(|provider| provider.supports_passthrough())
+            .ok_or_else(|| DomainError::unsupported("passthrough"))
+    }
+
+    /// The exec provider that owns an instance.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] when no provider knows the id, and
+    /// [`DomainError::Unsupported`] when it does not serve execution.
+    pub async fn exec_for_instance(
+        &self,
+        id: &ExternalId,
+    ) -> Result<Arc<dyn ExecProvider>, DomainError> {
+        let entry = self.entry_for_instance(id).await?;
+        entry
+            .exec
+            .clone()
+            .filter(|provider| provider.supports_exec())
+            .ok_or_else(|| DomainError::unsupported("exec"))
+    }
+
+    /// Every provider that serves media.
+    #[must_use]
+    pub fn media_providers(&self) -> Vec<Arc<dyn MediaProvider>> {
+        self.entries
+            .iter()
+            .filter_map(|entry| entry.media.clone())
+            .filter(|provider| provider.supports_media())
+            .collect()
+    }
+
+    /// Every provider that serves storage.
+    #[must_use]
+    pub fn storage_providers(&self) -> Vec<Arc<dyn StorageProvider>> {
+        self.entries
+            .iter()
+            .filter_map(|entry| entry.storage.clone())
+            .filter(|provider| provider.supports_storage())
+            .collect()
+    }
+
+    /// Every provider that serves network operations.
+    #[must_use]
+    pub fn network_providers(&self) -> Vec<Arc<dyn NetworkProvider>> {
+        self.entries
+            .iter()
+            .filter_map(|entry| entry.network.clone())
+            .filter(|provider| provider.supports_network())
+            .collect()
+    }
+
+    /// Every provider that serves passthrough devices.
+    #[must_use]
+    pub fn passthrough_providers(&self) -> Vec<Arc<dyn PassthroughProvider>> {
+        self.entries
+            .iter()
+            .filter_map(|entry| entry.passthrough.clone())
+            .filter(|provider| provider.supports_passthrough())
+            .collect()
+    }
+
+    /// The VNC keymaps the registered console providers support.
+    #[must_use]
+    pub fn vnc_keymaps(&self) -> Vec<String> {
+        let mut keymaps: Vec<String> = Vec::new();
+        for entry in &self.entries {
+            if let Some(provider) = entry.console.as_ref()
+                && provider.supports_vnc()
+            {
+                for keymap in provider.vnc_keymaps() {
+                    if !keymaps.contains(&keymap) {
+                        keymaps.push(keymap);
+                    }
+                }
             }
         }
-
-        Err(DomainError::not_found("instance"))
+        keymaps
     }
 }
 
@@ -159,5 +490,34 @@ mod tests {
             .expect_err("the kind is taken");
 
         assert!(matches!(error, DomainError::Conflict(_)), "{error}");
+    }
+
+    #[test]
+    fn a_capability_provider_reports_its_capabilities() {
+        use crate::mock::MockProvider;
+
+        let mut registry = ProviderRegistry::new();
+        registry
+            .register_with_capabilities(Arc::new(MockProvider::every_kind()))
+            .expect("free kinds");
+
+        let capabilities = registry.capabilities();
+        assert!(capabilities.contains(&"media"), "{capabilities:?}");
+        assert!(capabilities.contains(&"storage"), "{capabilities:?}");
+        assert!(capabilities.contains(&"lifecycle"), "{capabilities:?}");
+        assert!(capabilities.contains(&"network"), "{capabilities:?}");
+        assert!(capabilities.contains(&"vnc"), "{capabilities:?}");
+        assert!(capabilities.contains(&"passthrough"), "{capabilities:?}");
+        assert!(capabilities.contains(&"exec"), "{capabilities:?}");
+    }
+
+    #[test]
+    fn a_plain_provider_reports_no_capabilities() {
+        let mut registry = ProviderRegistry::new();
+        registry
+            .register(Arc::new(FakeProvider::serving(&[InstanceKind::Vm])))
+            .expect("a free kind");
+
+        assert_eq!(registry.capabilities().len(), 0);
     }
 }

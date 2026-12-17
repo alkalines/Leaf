@@ -230,10 +230,50 @@ async fn a_request_without_the_token_pair_is_refused_as_a_client_error() {
 }
 
 #[tokio::test]
+async fn backup_upload_and_restore_are_recorded() {
+    let shim = shim_with_server();
+    let app = app(shim.clone());
+
+    let parts = send(
+        &app,
+        "GET",
+        "/api/remote/backups/some-backup?size=1024",
+        None,
+    )
+    .await;
+    assert_eq!(parts.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(parts.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let problem: serde_json::Value = serde_json::from_slice(&body).expect("a body");
+    assert_eq!(problem["parts"][0]["part_number"], 1);
+
+    let uploaded = send(&app, "POST", "/api/remote/backups/some-backup", Some("{}")).await;
+    assert_eq!(uploaded.status(), StatusCode::NO_CONTENT);
+
+    let restored = send(
+        &app,
+        "POST",
+        "/api/remote/backups/some-backup/restore",
+        Some("{}"),
+    )
+    .await;
+    assert_eq!(restored.status(), StatusCode::NO_CONTENT);
+
+    let reports = shim.reports();
+    assert!(reports.iter().any(|(what, _)| what == "backup some-backup"));
+    assert!(
+        reports
+            .iter()
+            .any(|(what, _)| what == "restore some-backup")
+    );
+}
+
+#[tokio::test]
 async fn an_endpoint_outside_the_contract_answers_404_naming_the_path() {
     let app = app(Shim::new(credentials()));
 
-    let response = send(&app, "GET", "/api/remote/backups/some-backup?size=1", None).await;
+    let response = send(&app, "GET", "/api/remote/unknown/path", None).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
     let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
@@ -243,6 +283,6 @@ async fn an_endpoint_outside_the_contract_answers_404_naming_the_path() {
     assert_eq!(problem["errors"][0]["code"], "NotImplemented");
     assert_eq!(
         problem["errors"][0]["detail"],
-        "wings-shim does not implement /api/remote/backups/some-backup"
+        "wings-shim does not implement /api/remote/unknown/path"
     );
 }
