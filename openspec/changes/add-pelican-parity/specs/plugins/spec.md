@@ -2,12 +2,12 @@
 
 ## Purpose
 
-Installable extensions that add screens, permissions, webhook types, languages, themes, and background behavior without modifying the panel source.
+Installable extensions that add screens, permissions, webhook types, languages, and background behavior without modifying the panel source.
 
 ## ADDED Requirements
 
 ### Requirement: Extension discovery
-The panel SHALL discover extensions from a managed extensions directory, each described by a manifest carrying an identifier, name, author, version, category (extension, theme, or language), compatibility metadata, and optional update source. An identifier SHALL be a lowercase slug matching its directory and SHALL NOT use reserved identifiers. A malformed manifest SHALL produce a failed extension entry rather than crashing the panel.
+The panel SHALL discover extensions from a managed extensions directory, each described by a manifest carrying identifier, name, author, version, description, category (extension or language), panel and API version compatibility, declared panels, optional update source, and load order. An identifier is a lowercase slug matching its directory and never reserved. A malformed manifest produces a failed entry rather than crashing the panel.
 
 #### Scenario: Valid extension discovered
 - **WHEN** a valid extension directory exists
@@ -20,6 +20,10 @@ The panel SHALL discover extensions from a managed extensions directory, each de
 #### Scenario: Identifier mismatch rejected
 - **WHEN** an extension's manifest identifier differs from its directory name
 - **THEN** the import is rejected
+
+#### Scenario: Extension list shows categories
+- **WHEN** an administrator filters the extension list by category
+- **THEN** only extensions or language packs of that category appear
 
 ### Requirement: Sandboxed execution
 An extension SHALL run in an isolated runtime that cannot read or write panel secrets, the database, the filesystem outside its own directory, or the host network beyond declared capabilities. An extension that fails or crashes SHALL be disabled with its error recorded and SHALL NOT stop the panel.
@@ -37,7 +41,7 @@ An extension SHALL run in an isolated runtime that cannot read or write panel se
 - **THEN** access is denied
 
 ### Requirement: Extension lifecycle
-An administrator with extension permissions SHALL import an extension from an uploaded archive or a URL, install, enable, disable, update, and uninstall it, and reorder load order. Imports SHALL validate the archive against path traversal, size limits, zip bombs, checksum when supplied, and identifier rules, and SHALL replace an existing installation atomically. Enabling SHALL verify compatibility with the panel version and extension API version.
+An administrator with extension permission SHALL import an extension from an uploaded archive or URL, install, enable, disable, update, uninstall it, and reorder load order. Imports validate the archive against path traversal, size, zip bombs, checksum when supplied, and identifier rules, and replace an existing installation atomically. Enabling verifies panel version and extension API compatibility. An installed extension exposes its readme and available update.
 
 #### Scenario: Import from archive
 - **WHEN** an administrator imports a valid extension archive
@@ -55,16 +59,28 @@ An administrator with extension permissions SHALL import an extension from an up
 - **WHEN** an administrator uninstalls an extension
 - **THEN** its files are removed and its permissions and webhook types are unregistered
 
+#### Scenario: Extension update available
+- **WHEN** an extension's update source advertises a newer version
+- **THEN** the extension reports an update available and can be updated
+
 ### Requirement: Extension points
-Enabled extensions SHALL be able to register administrative screens, permissions for roles and subusers, access token resource names, webhook types, language packs, themes, render-hook content, and background tasks, each scoped to the extension's declared capabilities.
+Enabled extensions SHALL be able to register administrative screens, permissions for roles and subusers, webhook types, task types, language packs, render-hook content, and background tasks, each scoped to the extension's declared capabilities. Render hooks SHALL cover named positions in the layout and server screens: footer start and end, server tabs, header actions, header widgets, page components, console widgets, and form steps.
 
 #### Scenario: Extension adds permission
 - **WHEN** an enabled extension registers a permission
-- **THEN** the permission appears in role and token permission lists
+- **THEN** the permission appears in role and subuser permission lists
 
 #### Scenario: Extension registers webhook type
 - **WHEN** an enabled extension registers a webhook type
 - **THEN** administrators can select it when configuring webhooks
+
+#### Scenario: Extension adds render hook content
+- **WHEN** an enabled extension contributes content to a render hook
+- **THEN** the content appears at that hook position
+
+#### Scenario: Extension registers task type
+- **WHEN** an enabled extension registers a task type
+- **THEN** the action appears when adding schedule tasks
 
 ### Requirement: Extension hub
 The panel SHALL browse a configured extension hub, search by category and tag, and install or update extensions from it with checksum verification and configured credentials. Hub failures SHALL leave the installed extensions unchanged.
