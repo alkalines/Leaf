@@ -2,7 +2,7 @@
 
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{AllocationId, NodeId, ServerId, TransferId};
+use leaf_kernel::id::{AllocationId, NodeId, ServerId, TransferBatchId, TransferId};
 use serde::{Deserialize, Serialize};
 
 /// The state of one server transfer.
@@ -165,4 +165,176 @@ pub trait TransferRepository: Send + Sync {
     async fn active_for_server(&self, server: ServerId) -> Result<Option<Transfer>, DomainError>;
     /// List every transfer.
     async fn list(&self) -> Result<Vec<Transfer>, DomainError>;
+}
+/// The status of one batch item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BatchItemStatus {
+    /// Waiting for its turn.
+    Queued,
+    /// Stopping a running server before the transfer.
+    Stopping,
+    /// Transferring to the target node.
+    Transferring,
+    /// Moved successfully.
+    Successful,
+    /// Failed with a reason.
+    Failed,
+    /// Cancelled before completion.
+    Cancelled,
+}
+
+impl BatchItemStatus {
+    /// The wire form.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Stopping => "stopping",
+            Self::Transferring => "transferring",
+            Self::Successful => "successful",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+}
+
+/// The status of a batch transfer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BatchStatus {
+    /// Still moving items.
+    InProgress,
+    /// Every item finished.
+    Completed,
+    /// Cancelled by an administrator.
+    Cancelled,
+}
+
+impl BatchStatus {
+    /// The wire form.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::InProgress => "in_progress",
+            Self::Completed => "completed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+}
+
+/// One server in a batch transfer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BatchItem {
+    /// The server being moved.
+    pub server_id: ServerId,
+    /// The item status.
+    pub status: BatchItemStatus,
+    /// Whether the server was running before the batch.
+    pub was_running: bool,
+    /// The failure reason, when failed.
+    pub error: Option<String>,
+}
+
+/// A batch transfer of several servers between two nodes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TransferBatch {
+    id: TransferBatchId,
+    source_node: NodeId,
+    target_node: NodeId,
+    items: Vec<BatchItem>,
+    status: BatchStatus,
+    created_at: jiff::Timestamp,
+    finished_at: Option<jiff::Timestamp>,
+}
+
+impl TransferBatch {
+    /// Build an in-progress batch.
+    #[must_use]
+    pub fn new(
+        id: TransferBatchId,
+        source_node: NodeId,
+        target_node: NodeId,
+        items: Vec<BatchItem>,
+        created_at: jiff::Timestamp,
+    ) -> Self {
+        Self {
+            id,
+            source_node,
+            target_node,
+            items,
+            status: BatchStatus::InProgress,
+            created_at,
+            finished_at: None,
+        }
+    }
+    /// The batch id.
+    #[must_use]
+    pub fn id(&self) -> TransferBatchId {
+        self.id
+    }
+    /// The source node.
+    #[must_use]
+    pub fn source_node(&self) -> NodeId {
+        self.source_node
+    }
+    /// The target node.
+    #[must_use]
+    pub fn target_node(&self) -> NodeId {
+        self.target_node
+    }
+    /// The batch items.
+    #[must_use]
+    pub fn items(&self) -> &[BatchItem] {
+        &self.items
+    }
+    /// Mutable access to the items.
+    pub fn items_mut(&mut self) -> &mut [BatchItem] {
+        &mut self.items
+    }
+    /// The batch status.
+    #[must_use]
+    pub fn status(&self) -> BatchStatus {
+        self.status
+    }
+    /// When the batch started.
+    #[must_use]
+    pub fn created_at(&self) -> jiff::Timestamp {
+        self.created_at
+    }
+    /// When the batch finished.
+    #[must_use]
+    pub fn finished_at(&self) -> Option<jiff::Timestamp> {
+        self.finished_at
+    }
+    /// Whether the batch is still running.
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        self.status == BatchStatus::InProgress
+    }
+    /// Mark the batch completed when no item is still active.
+    pub fn settle(&mut self, at: jiff::Timestamp) {
+        if self.items.iter().all(|item| {
+            !matches!(
+                item.status,
+                BatchItemStatus::Queued | BatchItemStatus::Stopping | BatchItemStatus::Transferring
+            )
+        }) {
+            self.status = BatchStatus::Completed;
+            self.finished_at = Some(at);
+        }
+    }
+    /// Cancel the batch and its unfinished items.
+    pub fn cancel(&mut self, at: jiff::Timestamp) {
+        for item in &mut self.items {
+            if matches!(
+                item.status,
+                BatchItemStatus::Queued | BatchItemStatus::Stopping | BatchItemStatus::Transferring
+            ) {
+                item.status = BatchItemStatus::Cancelled;
+            }
+        }
+        self.status = BatchStatus::Cancelled;
+        self.finished_at = Some(at);
+    }
 }

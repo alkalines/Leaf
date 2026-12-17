@@ -40,4 +40,7 @@ pub use server::{Server, validate_rebuild_password};
 pub use shutdown::SelfShutdown;
 pub use spec::ServerSpec;
 pub use status::ServerStatus;
-pub use transfer::{Transfer, TransferRepository, TransferStatus};
+pub use transfer::{
+    BatchItem, BatchItemStatus, BatchStatus, Transfer, TransferBatch, TransferRepository,
+    TransferStatus,
+};
