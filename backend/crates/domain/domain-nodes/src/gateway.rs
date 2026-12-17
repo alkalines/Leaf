@@ -695,6 +695,15 @@ pub trait NodeGatewayParity: Send + Sync {
         Ok(())
     }
 
+    /// Read the latest install output for an instance.
+    ///
+    /// # Errors
+    ///
+    /// Propagates node or agent failures.
+    async fn install_logs(&self, _node: NodeId, _provider_id: &str) -> Result<String, DomainError> {
+        Ok(String::new())
+    }
+
     /// Open a VNC session.
     ///
     /// # Errors

@@ -437,6 +437,12 @@ impl NodeGatewayParity for FakeNodeGateway {
         Ok(())
     }
 
+    async fn install_logs(&self, node: NodeId, provider_id: &str) -> Result<String, DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!("install_logs {provider_id}"));
+        Ok(format!("install output for {provider_id}"))
+    }
+
     async fn apply_speed_caps(
         &self,
         node: NodeId,

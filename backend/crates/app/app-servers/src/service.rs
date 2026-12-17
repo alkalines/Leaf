@@ -474,6 +474,9 @@ impl ServerService {
             PowerAction::Restart => ServerPermission::ControlRestart,
         };
         actor.require_server_permission(required)?;
+        if server.is_conflict() {
+            return Err(DomainError::conflict("the server is in a conflict state"));
+        }
 
         // The state machine decides, not this service: asking the domain keeps
         // the rule in one place, and the record is only written once it agrees.

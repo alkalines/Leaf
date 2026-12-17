@@ -1,6 +1,7 @@
 //! `PgServerRepository`: the `servers`, `allocations` and `power_actions`
 //! tables behind the `ServerRepository` port.
 
+use crate::timestamp::{from_db, to_db};
 use async_trait::async_trait;
 use db_entities::{allocation, power_action, server};
 use domain_servers::{
@@ -51,6 +52,13 @@ impl ServerRepository for PgServerRepository {
             template_id: Set(server.template_id()),
             iso_id: Set(server.iso_id()),
             description: Set(server.description().map(str::to_owned)),
+            short_id: Set(server.short_id().to_owned()),
+            external_id: Set(server.external_id().map(str::to_owned)),
+            icon: Set(server.icon().map(str::to_owned)),
+            skip_install_scripts: Set(server.skip_install_scripts()),
+            installed: Set(server.is_installed()),
+            install_time: Set(server.install_time().map(to_db)),
+            docker_labels: Set(to_json(server.docker_labels())),
             notes: Set(server.notes().to_owned()),
             tags: Set(tags_to_json(server)),
             locked: Set(server.is_locked()),
@@ -126,6 +134,13 @@ impl ServerRepository for PgServerRepository {
         active.name = Set(server.name().to_owned());
         active.node_id = Set(server.node_id().as_uuid());
         active.description = Set(server.description().map(str::to_owned));
+        active.short_id = Set(server.short_id().to_owned());
+        active.external_id = Set(server.external_id().map(str::to_owned));
+        active.icon = Set(server.icon().map(str::to_owned));
+        active.skip_install_scripts = Set(server.skip_install_scripts());
+        active.installed = Set(server.is_installed());
+        active.install_time = Set(server.install_time().map(to_db));
+        active.docker_labels = Set(to_json(server.docker_labels()));
         active.status = Set(server.status().as_str().to_owned());
         active.error_reason = Set(server.error_reason().map(str::to_owned));
         active.provider_id = Set(server.provider_id().map(str::to_owned));
@@ -448,6 +463,10 @@ async fn current_row(
 }
 
 /// Map a server row onto the domain entity.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the row-to-entity mapping restores every server column in one place"
+)]
 fn to_domain(row: server::Model) -> Result<Server, DomainError> {
     let cores = u32::try_from(row.cores)
         .map_err(|_| DomainError::validation("cores", "negative in storage"))?;
@@ -480,6 +499,16 @@ fn to_domain(row: server::Model) -> Result<Server, DomainError> {
     server.set_template_id(row.template_id);
     server.set_iso_id(row.iso_id);
     server.set_description(row.description);
+    server.set_short_id(row.short_id);
+    server.set_external_id(row.external_id);
+    server.set_icon(row.icon);
+    server.set_skip_install_scripts(row.skip_install_scripts);
+    if let Some(at) = row.install_time {
+        server.set_installed(row.installed, from_db(at));
+    } else if !row.installed {
+        server.set_installed(false, jiff::Timestamp::UNIX_EPOCH);
+    }
+    server.set_docker_labels(serde_json::from_value(row.docker_labels).unwrap_or_default());
     if let Some(hostname) = row.hostname {
         server.set_hostname(hostname)?;
     }

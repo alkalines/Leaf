@@ -30,6 +30,10 @@ use crate::status::ServerStatus;
 /// server to `error` with the reason, except a restore failure, which returns
 /// the server to its prior state and records the reason there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is an independent server attribute stored as its own column"
+)]
 pub struct Server {
     id: ServerId,
     owner: ServerOwner,
@@ -49,6 +53,20 @@ pub struct Server {
     iso_id: Option<Uuid>,
     #[serde(default)]
     description: Option<String>,
+    #[serde(default)]
+    short_id: String,
+    #[serde(default)]
+    external_id: Option<String>,
+    #[serde(default)]
+    icon: Option<String>,
+    #[serde(default)]
+    skip_install_scripts: bool,
+    #[serde(default = "default_true")]
+    installed: bool,
+    #[serde(default)]
+    install_time: Option<jiff::Timestamp>,
+    #[serde(default)]
+    docker_labels: BTreeMap<String, String>,
     #[serde(default)]
     notes: String,
     #[serde(default)]
@@ -123,6 +141,13 @@ impl Server {
             error_reason: None,
             provider_id: None,
             description: None,
+            short_id: short_id_for(id),
+            external_id: None,
+            icon: None,
+            skip_install_scripts: false,
+            installed: true,
+            install_time: None,
+            docker_labels: BTreeMap::new(),
             extras: BTreeMap::new(),
             hostname: None,
             template_id: None,
@@ -299,6 +324,67 @@ impl Server {
     /// Replace the description.
     pub fn set_description(&mut self, description: Option<String>) {
         self.description = description;
+    }
+
+    /// The eight-character short identifier.
+    #[must_use]
+    pub fn short_id(&self) -> &str {
+        &self.short_id
+    }
+    /// The external identifier, when set.
+    #[must_use]
+    pub fn external_id(&self) -> Option<&str> {
+        self.external_id.as_deref()
+    }
+    /// The server icon, when set.
+    #[must_use]
+    pub fn icon(&self) -> Option<&str> {
+        self.icon.as_deref()
+    }
+    /// Whether the egg install script is skipped.
+    #[must_use]
+    pub fn skip_install_scripts(&self) -> bool {
+        self.skip_install_scripts
+    }
+    /// Whether the server is marked installed.
+    #[must_use]
+    pub fn is_installed(&self) -> bool {
+        self.installed
+    }
+    /// When the server was marked installed.
+    #[must_use]
+    pub fn install_time(&self) -> Option<jiff::Timestamp> {
+        self.install_time
+    }
+    /// The Docker labels attached to the instance.
+    #[must_use]
+    pub fn docker_labels(&self) -> &BTreeMap<String, String> {
+        &self.docker_labels
+    }
+    /// Set the short identifier.
+    pub fn set_short_id(&mut self, short_id: String) {
+        self.short_id = short_id;
+    }
+    /// Set the external identifier.
+    pub fn set_external_id(&mut self, external_id: Option<String>) {
+        self.external_id = external_id;
+    }
+    /// Set or clear the icon.
+    pub fn set_icon(&mut self, icon: Option<String>) {
+        self.icon = icon;
+    }
+    /// Set whether install scripts are skipped.
+    pub fn set_skip_install_scripts(&mut self, skip: bool) {
+        self.skip_install_scripts = skip;
+    }
+    /// Mark the server installed or uninstalled at `at`.
+    pub fn set_installed(&mut self, installed: bool, at: jiff::Timestamp) {
+        self.installed = installed;
+        self.install_time = installed.then_some(at);
+    }
+    /// Replace the Docker labels.
+    pub fn set_docker_labels(&mut self, labels: BTreeMap<String, String>) {
+        self.docker_labels = labels;
     }
 
     /// Replace the Docker image.
@@ -592,6 +678,7 @@ impl Server {
     #[must_use]
     pub fn is_conflict(&self) -> bool {
         self.suspended
+            || !self.installed
             || matches!(
                 self.status,
                 ServerStatus::Installing
@@ -1261,6 +1348,13 @@ impl Server {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn short_id_for(id: ServerId) -> String {
+    id.as_uuid().simple().to_string().chars().take(8).collect()
+}
 /// Validate a hostname: dot-separated labels of 1 to 63 letters, digits,
 /// underscores, or hyphens, not starting or ending with a hyphen, 253
 /// characters at most. The lifecycle spec permits underscores in hostnames.

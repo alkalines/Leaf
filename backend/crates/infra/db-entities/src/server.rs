@@ -24,6 +24,14 @@ pub struct Model {
     pub status: String,
     pub description: Option<String>,
     pub error_reason: Option<String>,
+    pub short_id: String,
+    pub external_id: Option<String>,
+    pub icon: Option<String>,
+    pub skip_install_scripts: bool,
+    pub installed: bool,
+    pub install_time: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_type = "JsonBinary")]
+    pub docker_labels: Json,
     pub provider_id: Option<String>,
     #[sea_orm(column_type = "JsonBinary")]
     pub extras: Json,

@@ -61,6 +61,9 @@ pub struct CreateServer {
     /// Whether the server also requests an IPv6 address.
     #[serde(default)]
     pub ipv6: bool,
+    /// The external identifier, when set.
+    #[serde(default)]
+    pub external_id: Option<String>,
     #[serde(default)]
     pub swap_mb: Option<i64>,
     /// Relative IO weight, 1 to 1000.
@@ -161,6 +164,20 @@ pub struct ServerView {
     pub error_reason: Option<String>,
     /// The operator-facing description, when set.
     pub description: Option<String>,
+    /// The eight-character short identifier.
+    pub short_id: String,
+    /// The external identifier, when set.
+    pub external_id: Option<String>,
+    /// The server icon, when set.
+    pub icon: Option<String>,
+    /// Whether install scripts are skipped.
+    pub skip_install_scripts: bool,
+    /// Whether the server is marked installed.
+    pub installed: bool,
+    /// When the server was marked installed.
+    pub install_time: Option<String>,
+    /// Docker labels attached to the instance.
+    pub docker_labels: std::collections::BTreeMap<String, String>,
     /// Virtual CPU cores.
     pub cores: u32,
     /// Memory, in megabytes.
@@ -594,7 +611,7 @@ pub async fn create(
         request.backup_limit.unwrap_or(0),
     );
 
-    let server = state
+    let mut server = state
         .servers
         .create(
             actor,
@@ -615,6 +632,15 @@ pub async fn create(
         )
         .await
         .map_err(ApiError::from)?;
+    if let Some(external_id) = request.external_id {
+        server.set_external_id(Some(external_id));
+        state
+            .servers
+            .servers()
+            .update(&server)
+            .await
+            .map_err(ApiError::from)?;
+    }
 
     Ok((StatusCode::ACCEPTED, Json(view(&server))))
 }
@@ -1322,6 +1348,13 @@ pub(crate) fn view(server: &Server) -> ServerView {
         organization_id,
         node_id: server.node_id().to_string(),
         description: server.description().map(str::to_owned),
+        short_id: server.short_id().to_owned(),
+        external_id: server.external_id().map(str::to_owned),
+        icon: server.icon().map(str::to_owned),
+        skip_install_scripts: server.skip_install_scripts(),
+        installed: server.is_installed(),
+        install_time: server.install_time().map(|at| at.to_string()),
+        docker_labels: server.docker_labels().clone(),
         name: server.name().to_string(),
         kind: server.kind().as_str().to_owned(),
         status: server.status().as_str().to_owned(),
@@ -1879,6 +1912,331 @@ pub async fn release_allocation(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// The install output of one server.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct InstallLogsView {
+    /// The latest install output.
+    pub logs: String,
+}
+
+/// What an administrator posts to mark a server installed or uninstalled.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct InstallStateRequest {
+    /// Whether the server is installed.
+    pub installed: bool,
+}
+
+/// What a caller posts to upload a server icon.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct IconRequest {
+    /// The icon data.
+    pub icon: String,
+}
+
+/// What an administrator posts to toggle install scripts.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct SkipScriptsRequest {
+    /// Whether install scripts are skipped.
+    pub skip: bool,
+}
+
+/// What an administrator posts to replace Docker labels.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct LabelsRequest {
+    /// The labels.
+    pub labels: std::collections::BTreeMap<String, String>,
+}
+
+/// The lookup filters of `GET /servers/lookup`.
+#[derive(Debug, Clone, Default, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct LookupQuery {
+    /// Match the short identifier.
+    pub short_id: Option<String>,
+    /// Match the external identifier.
+    pub external_id: Option<String>,
+}
+
+/// `GET /servers/{id}/install-logs`: the node's install output.
+///
+/// # Errors
+///
+/// Returns `403` without server update and `404` for an unknown server.
+#[utoipa::path(get, path = "/api/v1/servers/{id}/install-logs", operation_id = "getServerInstallLogs", params(("id" = String, description = "The server id")), responses((status = 200, body = InstallLogsView), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+pub async fn install_logs(
+    actor: http_core::Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<InstallLogsView>, ApiError> {
+    actor.require(domain_access::Permission::ServerUpdate)?;
+    let id = parse_server(&id)?;
+    let server = state
+        .servers
+        .servers()
+        .find_by_id(id)
+        .await
+        .map_err(ApiError::from)?
+        .ok_or_else(|| ApiError::from(DomainError::not_found("server")))?;
+    let provider_id = server
+        .provider_id()
+        .ok_or_else(|| ApiError::from(DomainError::conflict("the server has no instance yet")))?;
+    let logs = state
+        .servers
+        .gateway()
+        .install_logs(server.node_id(), provider_id)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(InstallLogsView { logs }))
+}
+
+/// `POST /servers/{id}/install-state`: mark a server installed or uninstalled.
+///
+/// # Errors
+///
+/// Returns `403` without server update and `404` for an unknown server.
+#[utoipa::path(post, path = "/api/v1/servers/{id}/install-state", operation_id = "setServerInstallState", request_body = InstallStateRequest, params(("id" = String, description = "The server id")), responses((status = 200, body = ServerView), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+pub async fn set_install_state(
+    actor: http_core::Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<InstallStateRequest>,
+) -> Result<Json<ServerView>, ApiError> {
+    actor.require(domain_access::Permission::ServerUpdate)?;
+    let id = parse_server(&id)?;
+    let mut server = state
+        .servers
+        .servers()
+        .find_by_id(id)
+        .await
+        .map_err(ApiError::from)?
+        .ok_or_else(|| ApiError::from(DomainError::not_found("server")))?;
+    server.set_installed(request.installed, state.clock.now());
+    state
+        .servers
+        .servers()
+        .update(&server)
+        .await
+        .map_err(ApiError::from)?;
+    state
+        .activity
+        .record(
+            app_operations::ActivityDraft::new(
+                "admin:server.install_state",
+                vec![app_operations::ActivitySubject::server(server.id())],
+            )
+            .with_actor(actor.user_id)
+            .with_properties(serde_json::json!({ "installed": request.installed })),
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(view(&server)))
+}
+
+/// `POST /servers/{id}/icon`: set the server icon.
+///
+/// # Errors
+///
+/// Returns `403` without icon permission and `404` for an invisible server.
+#[utoipa::path(post, path = "/api/v1/servers/{id}/icon", operation_id = "uploadServerIcon", request_body = IconRequest, params(("id" = String, description = "The server id")), responses((status = 200, body = ServerView), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+pub async fn upload_icon(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<IconRequest>,
+) -> Result<Json<ServerView>, ApiError> {
+    if request.icon.trim().is_empty() {
+        return Err(ApiError::from(DomainError::validation("icon", "blank")));
+    }
+    let id = parse_server(&id)?;
+    let (mut server, actor) = actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        id,
+        &[ServerPermission::SettingsChangeIcon],
+    )
+    .await?;
+    server.set_icon(Some(request.icon));
+    state
+        .servers
+        .servers()
+        .update(&server)
+        .await
+        .map_err(ApiError::from)?;
+    state
+        .activity
+        .record(
+            app_operations::ActivityDraft::new(
+                "server:icon.update",
+                vec![app_operations::ActivitySubject::server(server.id())],
+            )
+            .with_actor(actor.user_id),
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(view(&server)))
+}
+
+/// `DELETE /servers/{id}/icon`: remove the server icon.
+///
+/// # Errors
+///
+/// Returns `403` without icon permission and `404` for an invisible server.
+#[utoipa::path(delete, path = "/api/v1/servers/{id}/icon", operation_id = "removeServerIcon", params(("id" = String, description = "The server id")), responses((status = 200, body = ServerView), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+pub async fn remove_icon(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<ServerView>, ApiError> {
+    let id = parse_server(&id)?;
+    let (mut server, actor) = actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        id,
+        &[ServerPermission::SettingsChangeIcon],
+    )
+    .await?;
+    server.set_icon(None);
+    state
+        .servers
+        .servers()
+        .update(&server)
+        .await
+        .map_err(ApiError::from)?;
+    state
+        .activity
+        .record(
+            app_operations::ActivityDraft::new(
+                "server:icon.delete",
+                vec![app_operations::ActivitySubject::server(server.id())],
+            )
+            .with_actor(actor.user_id),
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(view(&server)))
+}
+
+/// `PATCH /servers/{id}/skip-install-scripts`: toggle install scripts.
+///
+/// # Errors
+///
+/// Returns `403` without server update and `404` for an unknown server.
+#[utoipa::path(patch, path = "/api/v1/servers/{id}/skip-install-scripts", operation_id = "setServerSkipInstallScripts", request_body = SkipScriptsRequest, params(("id" = String, description = "The server id")), responses((status = 200, body = ServerView), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+pub async fn set_skip_install_scripts(
+    actor: http_core::Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<SkipScriptsRequest>,
+) -> Result<Json<ServerView>, ApiError> {
+    actor.require(domain_access::Permission::ServerUpdate)?;
+    let id = parse_server(&id)?;
+    let mut server = state
+        .servers
+        .servers()
+        .find_by_id(id)
+        .await
+        .map_err(ApiError::from)?
+        .ok_or_else(|| ApiError::from(DomainError::not_found("server")))?;
+    server.set_skip_install_scripts(request.skip);
+    state
+        .servers
+        .servers()
+        .update(&server)
+        .await
+        .map_err(ApiError::from)?;
+    state
+        .activity
+        .record(
+            app_operations::ActivityDraft::new(
+                "admin:server.skip_scripts",
+                vec![app_operations::ActivitySubject::server(server.id())],
+            )
+            .with_actor(actor.user_id)
+            .with_properties(serde_json::json!({ "skip": request.skip })),
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(view(&server)))
+}
+
+/// `PATCH /servers/{id}/labels`: replace Docker labels.
+///
+/// # Errors
+///
+/// Returns `403` without server update and `404` for an unknown server.
+#[utoipa::path(patch, path = "/api/v1/servers/{id}/labels", operation_id = "setServerLabels", request_body = LabelsRequest, params(("id" = String, description = "The server id")), responses((status = 200, body = ServerView), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+pub async fn set_labels(
+    actor: http_core::Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<LabelsRequest>,
+) -> Result<Json<ServerView>, ApiError> {
+    actor.require(domain_access::Permission::ServerUpdate)?;
+    let id = parse_server(&id)?;
+    let mut server = state
+        .servers
+        .servers()
+        .find_by_id(id)
+        .await
+        .map_err(ApiError::from)?
+        .ok_or_else(|| ApiError::from(DomainError::not_found("server")))?;
+    server.set_docker_labels(request.labels);
+    state
+        .servers
+        .servers()
+        .update(&server)
+        .await
+        .map_err(ApiError::from)?;
+    state
+        .activity
+        .record(
+            app_operations::ActivityDraft::new(
+                "admin:server.labels",
+                vec![app_operations::ActivitySubject::server(server.id())],
+            )
+            .with_actor(actor.user_id),
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(view(&server)))
+}
+
+/// `GET /servers/lookup`: find a server by short or external identifier.
+///
+/// # Errors
+///
+/// Returns `403` without server list and `404` when no server matches.
+#[utoipa::path(get, path = "/api/v1/servers/lookup", operation_id = "lookupServer", params(LookupQuery), responses((status = 200, body = ServerView), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+pub async fn lookup(
+    actor: http_core::Actor,
+    State(state): State<AppState>,
+    Query(query): Query<LookupQuery>,
+) -> Result<Json<ServerView>, ApiError> {
+    actor.require(domain_access::Permission::ServerList)?;
+    let servers = state
+        .servers
+        .servers()
+        .list()
+        .await
+        .map_err(ApiError::from)?;
+    let found = servers.into_iter().find(|server| {
+        query
+            .short_id
+            .as_deref()
+            .is_some_and(|short| server.short_id() == short)
+            || query
+                .external_id
+                .as_deref()
+                .is_some_and(|external| server.external_id() == Some(external))
+    });
+    found
+        .map(|server| Json(view(&server)))
+        .ok_or_else(|| ApiError::from(DomainError::not_found("server")))
+}
 /// Build the server router.
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -1904,6 +2262,24 @@ pub fn router() -> Router<AppState> {
             axum::routing::patch(update_allocation).delete(release_allocation),
         )
         .route("/api/v1/servers/{id}/console", route_get(console))
+        .route("/api/v1/servers/lookup", route_get(lookup))
+        .route("/api/v1/servers/{id}/install-logs", route_get(install_logs))
+        .route(
+            "/api/v1/servers/{id}/install-state",
+            axum::routing::post(set_install_state),
+        )
+        .route(
+            "/api/v1/servers/{id}/icon",
+            axum::routing::post(upload_icon).delete(remove_icon),
+        )
+        .route(
+            "/api/v1/servers/{id}/skip-install-scripts",
+            axum::routing::patch(set_skip_install_scripts),
+        )
+        .route(
+            "/api/v1/servers/{id}/labels",
+            axum::routing::patch(set_labels),
+        )
         .route("/api/v1/admin/servers", route_get(admin_list))
         .route(
             "/api/v1/servers/{id}/limits",
@@ -1932,6 +2308,13 @@ pub fn document() -> utoipa::openapi::OpenApi {
             update_allocation,
             release_allocation,
             remove,
+            lookup,
+            install_logs,
+            set_install_state,
+            upload_icon,
+            remove_icon,
+            set_skip_install_scripts,
+            set_labels,
             power,
             power_history,
             transfer,
@@ -1962,6 +2345,11 @@ pub fn document() -> utoipa::openapi::OpenApi {
         components(schemas(
             ServerView,
             ServerAddressView,
+            InstallLogsView,
+            InstallStateRequest,
+            IconRequest,
+            SkipScriptsRequest,
+            LabelsRequest,
             AllocationView,
             UpdateAllocation,
             SelfShutdownView,

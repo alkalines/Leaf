@@ -2015,3 +2015,142 @@ async fn owner_allocations_add_update_release_and_keep_one() {
     .await;
     assert_eq!(last.status(), StatusCode::CONFLICT);
 }
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the metadata scenario covers lookup, icon, scripts, labels, logs, and install state"
+)]
+#[tokio::test]
+async fn server_metadata_endpoints_cover_icons_scripts_labels_logs_and_lookup() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let get = |path: String, cookie: String| {
+        let app = app.clone();
+        async move {
+            send(
+                &app,
+                Request::builder()
+                    .uri(path)
+                    .header("cookie", cookie)
+                    .body(Body::empty())
+                    .expect("a valid request"),
+            )
+            .await
+        }
+    };
+
+    let response = get(
+        format!("/api/v1/servers/{}", fixture.server),
+        fixture.owner.clone(),
+    )
+    .await;
+    let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let server: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    let short_id = server["short_id"].as_str().expect("short id").to_owned();
+    assert_eq!(short_id.len(), 8);
+    assert_eq!(server["installed"], true);
+
+    let looked_up = get(
+        format!("/api/v1/servers/lookup?short_id={short_id}"),
+        fixture.admin.clone(),
+    )
+    .await;
+    assert_eq!(looked_up.status(), StatusCode::OK);
+
+    let icon = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/icon", fixture.server))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"icon":"data:image/png;base64,AA=="}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(icon.status(), StatusCode::OK);
+    let removed = send(
+        &app,
+        Request::builder()
+            .method("DELETE")
+            .uri(format!("/api/v1/servers/{}/icon", fixture.server))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(removed.status(), StatusCode::OK);
+
+    let skip = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!(
+                "/api/v1/servers/{}/skip-install-scripts",
+                fixture.server
+            ))
+            .header("cookie", &fixture.admin)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"skip":true}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(skip.status(), StatusCode::OK);
+
+    let labels = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!("/api/v1/servers/{}/labels", fixture.server))
+            .header("cookie", &fixture.admin)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"labels":{"tier":"game"}}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(labels.status(), StatusCode::OK);
+
+    let logs = get(
+        format!("/api/v1/servers/{}/install-logs", fixture.server),
+        fixture.admin.clone(),
+    )
+    .await;
+    assert_eq!(logs.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(logs.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let logs: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert!(
+        logs["logs"]
+            .as_str()
+            .expect("logs")
+            .contains("install output")
+    );
+
+    let uninstalled = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/install-state", fixture.server))
+            .header("cookie", &fixture.admin)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"installed":false}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(uninstalled.status(), StatusCode::OK);
+    let blocked = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/power-actions", fixture.server))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"action":"start"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(blocked.status(), StatusCode::CONFLICT);
+}
