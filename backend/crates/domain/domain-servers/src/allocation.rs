@@ -18,6 +18,7 @@ pub struct Allocation {
     ip: IpAddr,
     port: u16,
     server_id: Option<ServerId>,
+    alias: Option<String>,
     notes: String,
     primary: bool,
     locked: bool,
@@ -34,6 +35,7 @@ impl Allocation {
             ip,
             port,
             server_id: None,
+            alias: None,
             notes: String::new(),
             primary: false,
             locked: false,
@@ -81,6 +83,17 @@ impl Allocation {
     #[must_use]
     pub fn notes(&self) -> &str {
         &self.notes
+    }
+
+    /// The optional operator alias.
+    #[must_use]
+    pub fn alias(&self) -> Option<&str> {
+        self.alias.as_deref()
+    }
+
+    /// Set or clear the alias.
+    pub fn set_alias(&mut self, alias: Option<String>) {
+        self.alias = alias;
     }
 
     /// Whether this is the server's primary allocation.
@@ -155,6 +168,7 @@ impl Allocation {
     /// Release the allocation so another server can claim it.
     pub fn release(&mut self) {
         self.server_id = None;
+        self.alias = None;
         self.notes.clear();
         self.primary = false;
         self.locked = false;

@@ -12,6 +12,7 @@ pub struct Model {
     pub ip: String,
     pub port: i32,
     pub server_id: Option<Uuid>,
+    pub alias: Option<String>,
     pub notes: String,
     pub primary: bool,
     pub locked: bool,

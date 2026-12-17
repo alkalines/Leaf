@@ -735,3 +735,143 @@ async fn deployable_nodes_respect_capacity_overallocation_and_maintenance() {
     let nodes: Vec<serde_json::Value> = serde_json::from_slice(&bytes).expect("json");
     assert_eq!(nodes.len(), 0);
 }
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario covers ranges, duplicates, invalid input, and bound deletion"
+)]
+#[tokio::test]
+async fn bulk_allocations_create_ranges_skip_duplicates_and_refuse_bound_deletes() {
+    let harness = Harness::new(NodeId::new());
+    let admin = harness
+        .state
+        .auth
+        .register("admin@example.com", "pw")
+        .await
+        .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
+    let app = app(&harness);
+    let cookie = login(&app, "admin@example.com", "pw").await;
+    let created = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/nodes")
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"name":"node-a","hostname":"10.0.0.5","port":7171,"location":"rack-a"}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    let bytes = axum::body::to_bytes(created.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let node: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    let node_id = node["id"].as_str().expect("id").to_owned();
+    let node_uuid: NodeId = node_id.parse().expect("uuid");
+
+    let bulk = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/nodes/{node_id}/allocations/bulk"))
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"address":"203.0.113.10:27015-27017","alias":"game"}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(bulk.status(), StatusCode::CREATED);
+    let bytes = axum::body::to_bytes(bulk.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let allocations: Vec<serde_json::Value> = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(allocations.len(), 3);
+    assert_eq!(allocations[0]["alias"], "game");
+    let first_id: leaf_kernel::id::AllocationId = allocations[0]["id"]
+        .as_str()
+        .expect("id")
+        .parse()
+        .expect("uuid");
+
+    let duplicate = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/nodes/{node_id}/allocations/bulk"))
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"address":"203.0.113.10:27016-27018"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(duplicate.status(), StatusCode::CREATED);
+    let bytes = axum::body::to_bytes(duplicate.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let created: Vec<serde_json::Value> = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(created.len(), 1);
+
+    for invalid in [
+        r#"{"address":"203.0.113.10:80"}"#,
+        r#"{"address":"203.0.113.10:1024-2024"}"#,
+        r#"{"address":"203.0.113.0/24"}"#,
+    ] {
+        let response = send(
+            &app,
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/v1/nodes/{node_id}/allocations/bulk"))
+                .header("cookie", &cookie)
+                .header("content-type", "application/json")
+                .body(Body::from(invalid))
+                .expect("a valid request"),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    let owner = harness
+        .state
+        .auth
+        .register("owner@example.com", "pw")
+        .await
+        .expect("registers")
+        .id();
+    let server = domain_servers::Server::new(
+        leaf_kernel::id::ServerId::new(),
+        domain_servers::ServerOwner::User(owner),
+        node_uuid,
+        "bound".to_owned(),
+        domain_servers::ServerKind::Container,
+        domain_servers::ServerSpec::builder()
+            .cores(1)
+            .memory_mb(512)
+            .disk_gb(5)
+            .image("alpine")
+            .build()
+            .expect("spec"),
+    )
+    .expect("server");
+    harness.servers.create(&server).await.expect("stored");
+    harness
+        .servers
+        .bind_allocation(first_id, server.id())
+        .await
+        .expect("bound");
+    let refused = send(
+        &app,
+        Request::builder()
+            .method("DELETE")
+            .uri(format!("/api/v1/allocations/{first_id}"))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+}

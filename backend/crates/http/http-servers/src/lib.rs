@@ -1601,6 +1601,8 @@ pub struct AllocationView {
     pub port: u16,
     /// The server holding it, when bound.
     pub server_id: Option<String>,
+    /// The optional operator alias.
+    pub alias: Option<String>,
     /// Operator notes.
     pub notes: String,
     /// Whether it is the server's primary allocation.
@@ -1618,6 +1620,7 @@ impl From<domain_servers::Allocation> for AllocationView {
             ip: allocation.ip().to_string(),
             port: allocation.port(),
             server_id: allocation.server_id().map(|id| id.to_string()),
+            alias: allocation.alias().map(str::to_owned),
             notes: allocation.notes().to_owned(),
             primary: allocation.is_primary(),
             locked: allocation.is_locked(),
@@ -1635,6 +1638,8 @@ pub struct UpdateAllocation {
     pub primary: Option<bool>,
     /// Whether the port is shown publicly.
     pub show_port: Option<bool>,
+    /// New alias.
+    pub alias: Option<String>,
 }
 
 /// `GET /servers/{id}/allocations`: the server's allocations.
@@ -1796,6 +1801,9 @@ pub async fn update_allocation(
     }
     if let Some(notes) = request.notes {
         allocation.set_notes(notes);
+    }
+    if let Some(alias) = request.alias {
+        allocation.set_alias(Some(alias));
     }
     if let Some(show) = request.show_port {
         allocation.set_show_port(show);

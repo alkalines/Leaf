@@ -255,6 +255,7 @@ impl ServerRepository for PgServerRepository {
             ip: Set(allocation.ip().to_string()),
             port: Set(i32::from(allocation.port())),
             server_id: Set(allocation.server_id().map(|id| id.as_uuid())),
+            alias: Set(allocation.alias().map(str::to_owned)),
             notes: Set(allocation.notes().to_owned()),
             primary: Set(allocation.is_primary()),
             locked: Set(allocation.is_locked()),
@@ -310,6 +311,7 @@ impl ServerRepository for PgServerRepository {
             .ok_or_else(|| DomainError::not_found("allocation"))?;
         let mut active: allocation::ActiveModel = existing.into();
         active.server_id = Set(None);
+        active.alias = Set(None);
         active.notes = Set(String::new());
         active.primary = Set(false);
         active.locked = Set(false);
@@ -329,6 +331,7 @@ impl ServerRepository for PgServerRepository {
             .ok_or_else(|| DomainError::not_found("allocation"))?;
         let mut active: allocation::ActiveModel = existing.into();
         active.server_id = Set(allocation.server_id().map(|id| id.as_uuid()));
+        active.alias = Set(allocation.alias().map(str::to_owned));
         active.notes = Set(allocation.notes().to_owned());
         active.primary = Set(allocation.is_primary());
         active.locked = Set(allocation.is_locked());
@@ -652,6 +655,7 @@ fn to_allocation(row: allocation::Model) -> Result<Allocation, DomainError> {
         port,
     );
     allocation.restore_attributes(row.notes, row.primary, row.locked, row.show_port);
+    allocation.set_alias(row.alias);
 
     if let Some(server_id) = row.server_id {
         let _ = allocation.bind(ServerId::from_uuid(server_id));

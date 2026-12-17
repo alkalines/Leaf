@@ -105,6 +105,8 @@ pub struct AllocationView {
     pub port: u16,
     /// The server holding it, or `null` while it is free.
     pub server_id: Option<String>,
+    /// The optional operator alias.
+    pub alias: Option<String>,
 }
 
 /// What an administrator posts to add an allocation.
@@ -114,6 +116,8 @@ pub struct CreateAllocation {
     pub ip: String,
     /// The port number.
     pub port: u16,
+    /// The optional operator alias.
+    pub alias: Option<String>,
 }
 
 /// `GET /nodes`: every node.
@@ -437,7 +441,10 @@ pub async fn create_allocation(
         .parse()
         .map_err(|_| ApiError::bad_request("malformed ip address"))?;
 
-    let allocation = Allocation::new(AllocationId::new(), node, ip, request.port);
+    let mut allocation = Allocation::new(AllocationId::new(), node, ip, request.port);
+    if let Some(alias) = request.alias {
+        allocation.set_alias(Some(alias));
+    }
     state
         .servers
         .servers()
@@ -446,6 +453,152 @@ pub async fn create_allocation(
         .map_err(ApiError::from)?;
 
     Ok((StatusCode::CREATED, Json(allocation_view(&allocation))))
+}
+
+/// What an administrator posts to add allocations in bulk.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct BulkAllocationRequest {
+    /// An `ip:port`, `ip:start-end`, or IPv4 CIDR block.
+    pub address: String,
+    /// The port for a plain IP or CIDR block.
+    pub port: Option<u16>,
+    /// The optional alias for every created allocation.
+    pub alias: Option<String>,
+    /// The optional notes for every created allocation.
+    pub notes: Option<String>,
+    /// Whether the ports are shown publicly.
+    pub show_port: Option<bool>,
+}
+
+/// `POST /nodes/{id}/allocations/bulk`: add allocations from a range or block.
+///
+/// # Errors
+///
+/// Returns `403` without allocation create and `422` for an invalid range or
+/// block.
+#[utoipa::path(post, path = "/api/v1/nodes/{id}/allocations/bulk", operation_id = "createBulkAllocations", request_body = BulkAllocationRequest, params(("id" = String, description = "The node id")), responses((status = 201, body = Vec<AllocationView>), (status = 403, description = "refused"), (status = 422, description = "validation")))]
+pub async fn create_bulk_allocations(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<BulkAllocationRequest>,
+) -> Result<(StatusCode, Json<Vec<AllocationView>>), ApiError> {
+    actor.require(Permission::AllocationCreate)?;
+    let node = parse_node(&id)?;
+    require_visible(&state, &actor, node).await?;
+    state.nodes.get(node).await.map_err(ApiError::from)?;
+    let pairs = parse_bulk_address(&request.address, request.port)?;
+    let existing: std::collections::HashSet<(String, u16)> = state
+        .servers
+        .servers()
+        .list_allocations(node)
+        .await
+        .map_err(ApiError::from)?
+        .into_iter()
+        .map(|allocation| (allocation.ip().to_string(), allocation.port()))
+        .collect();
+    let mut created = Vec::new();
+    for (ip, port) in pairs {
+        if existing.contains(&(ip.to_string(), port)) {
+            continue;
+        }
+        let mut allocation = Allocation::new(AllocationId::new(), node, ip, port);
+        allocation.set_alias(request.alias.clone());
+        if let Some(notes) = &request.notes {
+            allocation.set_notes(notes.clone());
+        }
+        if let Some(show) = request.show_port {
+            allocation.set_show_port(show);
+        }
+        state
+            .servers
+            .servers()
+            .create_allocation(&allocation)
+            .await
+            .map_err(ApiError::from)?;
+        created.push(allocation_view(&allocation));
+    }
+    Ok((StatusCode::CREATED, Json(created)))
+}
+
+fn parse_bulk_address(address: &str, port: Option<u16>) -> Result<Vec<(IpAddr, u16)>, ApiError> {
+    if let Some((ip_part, prefix_part)) = address.split_once('/') {
+        let base: std::net::Ipv4Addr = ip_part
+            .parse()
+            .map_err(|_| ApiError::bad_request("malformed ip address"))?;
+        let prefix: u8 = prefix_part
+            .parse()
+            .map_err(|_| ApiError::bad_request("malformed prefix"))?;
+        if !(25..=32).contains(&prefix) {
+            return Err(ApiError::from(leaf_kernel::error::DomainError::validation(
+                "prefix",
+                "must be 25 to 32",
+            )));
+        }
+        let port = validate_allocation_port(port.unwrap_or(25565))?;
+        let count = 1_u32 << (32 - prefix);
+        let start = u32::from(base);
+        let mut pairs = Vec::with_capacity(count as usize);
+        for offset in 0..count {
+            let ip = std::net::Ipv4Addr::from(start + offset);
+            pairs.push((IpAddr::V4(ip), port));
+        }
+        return Ok(pairs);
+    }
+    let (ip_part, ports_part) = match address.split_once(':') {
+        Some((ip, ports)) => (ip, Some(ports)),
+        None => (address, None),
+    };
+    let ip: IpAddr = ip_part
+        .parse()
+        .map_err(|_| ApiError::bad_request("malformed ip address"))?;
+    let ports: Vec<u16> = match ports_part {
+        Some(spec) if spec.contains('-') => {
+            let (start, end) = spec
+                .split_once('-')
+                .ok_or_else(|| ApiError::bad_request("malformed port range"))?;
+            let start: u16 = start
+                .parse()
+                .map_err(|_| ApiError::bad_request("malformed port"))?;
+            let end: u16 = end
+                .parse()
+                .map_err(|_| ApiError::bad_request("malformed port"))?;
+            if end < start {
+                return Err(ApiError::from(leaf_kernel::error::DomainError::validation(
+                    "port",
+                    "range ends before it starts",
+                )));
+            }
+            if u32::from(end) - u32::from(start) + 1 > 1000 {
+                return Err(ApiError::from(leaf_kernel::error::DomainError::validation(
+                    "port",
+                    "range exceeds 1000 ports",
+                )));
+            }
+            (start..=end).collect()
+        }
+        Some(spec) => vec![
+            spec.parse()
+                .map_err(|_| ApiError::bad_request("malformed port"))?,
+        ],
+        None => vec![port.ok_or_else(|| ApiError::bad_request("missing port"))?],
+    };
+    let mut pairs = Vec::with_capacity(ports.len());
+    for port in ports {
+        pairs.push((ip, validate_allocation_port(port)?));
+    }
+    Ok(pairs)
+}
+
+fn validate_allocation_port(port: u16) -> Result<u16, ApiError> {
+    if (1024..=65535).contains(&port) {
+        Ok(port)
+    } else {
+        Err(ApiError::from(leaf_kernel::error::DomainError::validation(
+            "port",
+            "must be between 1024 and 65535",
+        )))
+    }
 }
 
 /// `GET /allocations/{id}`: one allocation.
@@ -508,6 +661,11 @@ pub async fn remove_allocation(
         .map_err(ApiError::from)?
         .ok_or_else(|| leaf_kernel::error::DomainError::not_found("allocation"))?;
     require_visible(&state, &actor, allocation.node_id()).await?;
+    if allocation.server_id().is_some() {
+        return Err(ApiError::from(leaf_kernel::error::DomainError::conflict(
+            "a bound allocation cannot be deleted",
+        )));
+    }
 
     state
         .servers
@@ -603,6 +761,7 @@ fn allocation_view(allocation: &Allocation) -> AllocationView {
         ip: allocation.ip().to_string(),
         port: allocation.port(),
         server_id: allocation.server_id().map(|id| id.to_string()),
+        alias: allocation.alias().map(str::to_owned),
     }
 }
 
@@ -682,6 +841,10 @@ pub fn router() -> Router<AppState> {
             route_get(list_allocations).post(create_allocation),
         )
         .route(
+            "/api/v1/nodes/{id}/allocations/bulk",
+            axum::routing::post(create_bulk_allocations),
+        )
+        .route(
             "/api/v1/allocations/{id}",
             route_get(get_allocation).delete(remove_allocation),
         )
@@ -703,6 +866,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             deployable,
             list_allocations,
             create_allocation,
+            create_bulk_allocations,
             get_allocation,
             remove_allocation
         ),
@@ -712,6 +876,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             UpdateNode,
             AllocationView,
             CreateAllocation,
+            BulkAllocationRequest,
             PlacementView,
         ))
     )]
