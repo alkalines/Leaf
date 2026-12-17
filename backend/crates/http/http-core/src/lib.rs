@@ -6,8 +6,8 @@
 
 use std::sync::Arc;
 
-use app_access::{ClientFeatures, SubuserService};
-pub use app_access::{RateLimitAction, RateLimitSubject};
+use app_access::SubuserService;
+pub use app_access::{ClientFeatures, RateLimitAction, RateLimitSubject};
 use app_auth::AuthService;
 use app_backups::BackupService;
 use app_clustering::ClusteringService;

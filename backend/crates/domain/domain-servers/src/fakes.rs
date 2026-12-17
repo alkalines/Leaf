@@ -161,13 +161,33 @@ impl ServerRepository for InMemoryServerRepository {
 
     async fn release_allocation(&self, id: AllocationId) -> Result<(), DomainError> {
         let mut state = self.lock();
+        let allocation = state
+            .allocations
+            .iter_mut()
+            .find(|allocation| allocation.id() == id)
+            .ok_or_else(|| DomainError::not_found("allocation"))?;
+        allocation.release();
+        Ok(())
+    }
+
+    async fn update_allocation(&self, allocation: &Allocation) -> Result<(), DomainError> {
+        let mut state = self.lock();
+        let existing = state
+            .allocations
+            .iter_mut()
+            .find(|item| item.id() == allocation.id())
+            .ok_or_else(|| DomainError::not_found("allocation"))?;
+        *existing = allocation.clone();
+        Ok(())
+    }
+
+    async fn delete_allocation(&self, id: AllocationId) -> Result<(), DomainError> {
+        let mut state = self.lock();
         let before = state.allocations.len();
         state.allocations.retain(|allocation| allocation.id() != id);
-
         if state.allocations.len() == before {
             return Err(DomainError::not_found("allocation"));
         }
-
         Ok(())
     }
 

@@ -1830,13 +1830,14 @@ async fn suspend_pushes_state_is_a_no_op_twice_and_refuses_during_transfer() {
 async fn force_delete_removes_the_record_when_the_node_is_unreachable() {
     let fixture = fixture().await;
     let app = app(&fixture.harness);
-    let mut server = provisioned(
-        ServerOwner::User(fixture.owner_id),
-        NodeId::new(),
-        "orphan",
-    );
+    let mut server = provisioned(ServerOwner::User(fixture.owner_id), NodeId::new(), "orphan");
     server.set_provider_id(Some("missing-instance".to_owned()));
-    fixture.harness.servers.create(&server).await.expect("stored");
+    fixture
+        .harness
+        .servers
+        .create(&server)
+        .await
+        .expect("stored");
 
     let response = send(
         &app,
@@ -1854,11 +1855,163 @@ async fn force_delete_removes_the_record_when_the_node_is_unreachable() {
         .expect("body");
     let body: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
     assert!(body["node_error"].is_string());
-    assert!(fixture
+    assert!(
+        fixture
+            .harness
+            .servers
+            .find_by_id(server.id())
+            .await
+            .expect("reads")
+            .is_none()
+    );
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the allocation scenario covers add, limit, edit, release, promotion, and last-allocation refusal"
+)]
+async fn owner_allocations_add_update_release_and_keep_one() {
+    use domain_servers::{Allocation, FeatureLimits};
+    use leaf_kernel::id::AllocationId as Id;
+
+    let mut fixture = fixture().await;
+    fixture.harness.state.features = http_core::ClientFeatures::new(true, true);
+    let mut server = fixture
         .harness
         .servers
-        .find_by_id(server.id())
+        .find_by_id(fixture.server)
         .await
         .expect("reads")
-        .is_none());
+        .expect("exists");
+    server.set_feature_limits(FeatureLimits::new(0, 2, 0));
+    fixture
+        .harness
+        .servers
+        .update(&server)
+        .await
+        .expect("updated");
+    for port in [25565, 25566, 25567] {
+        let allocation = Allocation::new(
+            Id::new(),
+            fixture.node,
+            "10.0.0.5".parse().expect("ip"),
+            port,
+        );
+        fixture
+            .harness
+            .servers
+            .create_allocation(&allocation)
+            .await
+            .expect("stored");
+    }
+    let app = app(&fixture.harness);
+
+    let first = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/allocations", fixture.server))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(first.status(), StatusCode::CREATED);
+    let bytes = axum::body::to_bytes(first.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let first: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(first["primary"], true);
+    let first_id = first["id"].as_str().expect("id").to_owned();
+
+    let second = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/allocations", fixture.server))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(second.status(), StatusCode::CREATED);
+    let bytes = axum::body::to_bytes(second.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let second: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    let second_id = second["id"].as_str().expect("id").to_owned();
+    assert_eq!(second["primary"], false);
+
+    let third = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/allocations", fixture.server))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(third.status(), StatusCode::CONFLICT);
+
+    let noted = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!(
+                "/api/v1/servers/{}/allocations/{first_id}",
+                fixture.server
+            ))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"notes":"primary port","show_port":false}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(noted.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(noted.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let noted: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(noted["notes"], "primary port");
+    assert_eq!(noted["show_port"], false);
+
+    let released = send(
+        &app,
+        Request::builder()
+            .method("DELETE")
+            .uri(format!(
+                "/api/v1/servers/{}/allocations/{first_id}",
+                fixture.server
+            ))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(released.status(), StatusCode::NO_CONTENT);
+    let remaining = fixture
+        .harness
+        .servers
+        .find_allocation(second_id.parse().expect("id"))
+        .await
+        .expect("reads")
+        .expect("exists");
+    assert!(remaining.is_primary());
+
+    let last = send(
+        &app,
+        Request::builder()
+            .method("DELETE")
+            .uri(format!(
+                "/api/v1/servers/{}/allocations/{second_id}",
+                fixture.server
+            ))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(last.status(), StatusCode::CONFLICT);
 }

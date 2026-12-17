@@ -18,6 +18,10 @@ pub struct Allocation {
     ip: IpAddr,
     port: u16,
     server_id: Option<ServerId>,
+    notes: String,
+    primary: bool,
+    locked: bool,
+    show_port: bool,
 }
 
 impl Allocation {
@@ -30,6 +34,10 @@ impl Allocation {
             ip,
             port,
             server_id: None,
+            notes: String::new(),
+            primary: false,
+            locked: false,
+            show_port: true,
         }
     }
 
@@ -69,6 +77,63 @@ impl Allocation {
         self.server_id.is_none()
     }
 
+    /// The operator notes attached to the allocation.
+    #[must_use]
+    pub fn notes(&self) -> &str {
+        &self.notes
+    }
+
+    /// Whether this is the server's primary allocation.
+    #[must_use]
+    pub fn is_primary(&self) -> bool {
+        self.primary
+    }
+
+    /// Whether an administrator locked the allocation.
+    #[must_use]
+    pub fn is_locked(&self) -> bool {
+        self.locked
+    }
+
+    /// Whether the port is shown publicly.
+    #[must_use]
+    pub fn show_port(&self) -> bool {
+        self.show_port
+    }
+
+    /// Set the notes.
+    pub fn set_notes(&mut self, notes: String) {
+        self.notes = notes;
+    }
+
+    /// Mark or clear the primary flag.
+    pub fn set_primary(&mut self, primary: bool) {
+        self.primary = primary;
+    }
+
+    /// Lock or unlock the allocation.
+    pub fn set_locked(&mut self, locked: bool) {
+        self.locked = locked;
+    }
+
+    /// Show or hide the port.
+    pub fn set_show_port(&mut self, show: bool) {
+        self.show_port = show;
+    }
+
+    /// Restore stored attributes, used by adapters when loading rows.
+    pub fn restore_attributes(
+        &mut self,
+        notes: String,
+        primary: bool,
+        locked: bool,
+        show_port: bool,
+    ) {
+        self.notes = notes;
+        self.primary = primary;
+        self.locked = locked;
+        self.show_port = show_port;
+    }
     /// Bind the allocation to a server.
     ///
     /// # Errors
@@ -90,6 +155,10 @@ impl Allocation {
     /// Release the allocation so another server can claim it.
     pub fn release(&mut self) {
         self.server_id = None;
+        self.notes.clear();
+        self.primary = false;
+        self.locked = false;
+        self.show_port = true;
     }
 }
 

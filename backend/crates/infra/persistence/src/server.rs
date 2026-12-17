@@ -240,11 +240,14 @@ impl ServerRepository for PgServerRepository {
             ip: Set(allocation.ip().to_string()),
             port: Set(i32::from(allocation.port())),
             server_id: Set(allocation.server_id().map(|id| id.as_uuid())),
+            notes: Set(allocation.notes().to_owned()),
+            primary: Set(allocation.is_primary()),
+            locked: Set(allocation.is_locked()),
+            show_port: Set(allocation.show_port()),
         }
         .insert(&self.connection)
         .await
         .map_err(crate::error::from_db_err)?;
-
         Ok(())
     }
 
@@ -285,15 +288,51 @@ impl ServerRepository for PgServerRepository {
     }
 
     async fn release_allocation(&self, id: AllocationId) -> Result<(), DomainError> {
+        let existing = allocation::Entity::find_by_id(id.as_uuid())
+            .one(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?
+            .ok_or_else(|| DomainError::not_found("allocation"))?;
+        let mut active: allocation::ActiveModel = existing.into();
+        active.server_id = Set(None);
+        active.notes = Set(String::new());
+        active.primary = Set(false);
+        active.locked = Set(false);
+        active.show_port = Set(true);
+        active
+            .update(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+        Ok(())
+    }
+
+    async fn update_allocation(&self, allocation: &Allocation) -> Result<(), DomainError> {
+        let existing = allocation::Entity::find_by_id(allocation.id().as_uuid())
+            .one(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?
+            .ok_or_else(|| DomainError::not_found("allocation"))?;
+        let mut active: allocation::ActiveModel = existing.into();
+        active.server_id = Set(allocation.server_id().map(|id| id.as_uuid()));
+        active.notes = Set(allocation.notes().to_owned());
+        active.primary = Set(allocation.is_primary());
+        active.locked = Set(allocation.is_locked());
+        active.show_port = Set(allocation.show_port());
+        active
+            .update(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+        Ok(())
+    }
+
+    async fn delete_allocation(&self, id: AllocationId) -> Result<(), DomainError> {
         let affected = allocation::Entity::delete_by_id(id.as_uuid())
             .exec(&self.connection)
             .await
             .map_err(crate::error::from_db_err)?;
-
         if affected.rows_affected == 0 {
             return Err(DomainError::not_found("allocation"));
         }
-
         Ok(())
     }
 
@@ -569,10 +608,6 @@ fn from_self_shutdown(
 ///
 /// `row` is consumed because the caller owns the fetched row and its fields move
 /// into the domain value.
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "the caller owns the row and the domain value moves its fields"
-)]
 fn to_allocation(row: allocation::Model) -> Result<Allocation, DomainError> {
     let port = u16::try_from(row.port)
         .map_err(|_| DomainError::validation("port", "outside 1..=65535"))?;
@@ -587,6 +622,7 @@ fn to_allocation(row: allocation::Model) -> Result<Allocation, DomainError> {
         ip,
         port,
     );
+    allocation.restore_attributes(row.notes, row.primary, row.locked, row.show_port);
 
     if let Some(server_id) = row.server_id {
         let _ = allocation.bind(ServerId::from_uuid(server_id));

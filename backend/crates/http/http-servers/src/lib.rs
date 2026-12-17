@@ -1538,6 +1538,347 @@ pub async fn update_limits(
     Ok(Json(view(&server)))
 }
 
+/// One allocation as the API renders it.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct AllocationView {
+    /// The allocation id.
+    pub id: String,
+    /// The bound address.
+    pub ip: String,
+    /// The bound port.
+    pub port: u16,
+    /// The server holding it, when bound.
+    pub server_id: Option<String>,
+    /// Operator notes.
+    pub notes: String,
+    /// Whether it is the server's primary allocation.
+    pub primary: bool,
+    /// Whether an administrator locked it.
+    pub locked: bool,
+    /// Whether the port is shown publicly.
+    pub show_port: bool,
+}
+
+impl From<domain_servers::Allocation> for AllocationView {
+    fn from(allocation: domain_servers::Allocation) -> Self {
+        Self {
+            id: allocation.id().to_string(),
+            ip: allocation.ip().to_string(),
+            port: allocation.port(),
+            server_id: allocation.server_id().map(|id| id.to_string()),
+            notes: allocation.notes().to_owned(),
+            primary: allocation.is_primary(),
+            locked: allocation.is_locked(),
+            show_port: allocation.show_port(),
+        }
+    }
+}
+
+/// What a caller changes about an allocation.
+#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
+pub struct UpdateAllocation {
+    /// New operator notes.
+    pub notes: Option<String>,
+    /// Whether this becomes the primary allocation.
+    pub primary: Option<bool>,
+    /// Whether the port is shown publicly.
+    pub show_port: Option<bool>,
+}
+
+/// `GET /servers/{id}/allocations`: the server's allocations.
+///
+/// # Errors
+///
+/// Returns `404` for an invisible server and `403` without allocation read.
+#[utoipa::path(get, path = "/api/v1/servers/{id}/allocations", operation_id = "listServerAllocations", params(("id" = String, description = "The server id")), responses((status = 200, body = Vec<AllocationView>), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+pub async fn list_allocations(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<AllocationView>>, ApiError> {
+    let id = parse_server(&id)?;
+    let (server, _) = actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        id,
+        &[ServerPermission::AllocationRead],
+    )
+    .await?;
+    let allocations = state
+        .servers
+        .servers()
+        .list_allocations(server.node_id())
+        .await
+        .map_err(ApiError::from)?
+        .into_iter()
+        .filter(|allocation| allocation.server_id() == Some(server.id()))
+        .map(AllocationView::from)
+        .collect();
+    Ok(Json(allocations))
+}
+
+/// `POST /servers/{id}/allocations`: claim a free allocation.
+///
+/// # Errors
+///
+/// Returns `403` when client allocations are disabled, `409` at the limit or
+/// when no free allocation exists, and `404` for an invisible server.
+#[utoipa::path(post, path = "/api/v1/servers/{id}/allocations", operation_id = "addServerAllocation", params(("id" = String, description = "The server id")), responses((status = 201, body = AllocationView), (status = 403, description = "refused"), (status = 409, description = "conflict")))]
+pub async fn add_allocation(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<(StatusCode, Json<AllocationView>), ApiError> {
+    state
+        .features
+        .require_allocations()
+        .map_err(ApiError::from)?;
+    let id = parse_server(&id)?;
+    let (server, actor) = actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        id,
+        &[ServerPermission::AllocationCreate],
+    )
+    .await?;
+    let all = state
+        .servers
+        .servers()
+        .list_allocations(server.node_id())
+        .await
+        .map_err(ApiError::from)?;
+    let held = all
+        .iter()
+        .filter(|allocation| allocation.server_id() == Some(server.id()))
+        .count();
+    let limit = server.feature_limits().allocations();
+    if limit == 0 || held >= limit as usize {
+        return Err(ApiError::from(DomainError::conflict(
+            "the allocation limit is reached",
+        )));
+    }
+    let free = all
+        .into_iter()
+        .filter(domain_servers::Allocation::is_free)
+        .min_by_key(domain_servers::Allocation::port)
+        .ok_or_else(|| ApiError::from(DomainError::conflict("no free allocation on the node")))?;
+    state
+        .servers
+        .servers()
+        .bind_allocation(free.id(), server.id())
+        .await
+        .map_err(ApiError::from)?;
+    let mut bound = state
+        .servers
+        .servers()
+        .find_allocation(free.id())
+        .await
+        .map_err(ApiError::from)?
+        .ok_or_else(|| ApiError::from(DomainError::not_found("allocation")))?;
+    if held == 0 {
+        bound.set_primary(true);
+        state
+            .servers
+            .servers()
+            .update_allocation(&bound)
+            .await
+            .map_err(ApiError::from)?;
+    }
+    state
+        .activity
+        .record(
+            app_operations::ActivityDraft::new(
+                "server:allocation.create",
+                vec![app_operations::ActivitySubject::server(server.id())],
+            )
+            .with_actor(actor.user_id)
+            .with_properties(serde_json::json!({ "allocation": bound.id().to_string() })),
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok((StatusCode::CREATED, Json(AllocationView::from(bound))))
+}
+
+/// `PATCH /servers/{id}/allocations/{allocation}`: edit notes, primary, or
+/// port visibility.
+///
+/// # Errors
+///
+/// Returns `403` without allocation update, `404` for a foreign allocation,
+/// and `409` when a locked allocation is changed without node update.
+#[utoipa::path(patch, path = "/api/v1/servers/{id}/allocations/{allocation}", operation_id = "updateServerAllocation", request_body = UpdateAllocation, params(("id" = String, description = "The server id"), ("allocation" = String, description = "The allocation id")), responses((status = 200, body = AllocationView), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+pub async fn update_allocation(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path((id, allocation_id)): Path<(String, String)>,
+    Json(request): Json<UpdateAllocation>,
+) -> Result<Json<AllocationView>, ApiError> {
+    let id = parse_server(&id)?;
+    let allocation_id: leaf_kernel::id::AllocationId = allocation_id
+        .parse()
+        .map_err(|_| ApiError::bad_request("malformed allocation id"))?;
+    let may_manage = user.allows(domain_access::Permission::NodeUpdate);
+    let (server, actor) = actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        id,
+        &[ServerPermission::AllocationUpdate],
+    )
+    .await?;
+    let mut allocation = state
+        .servers
+        .servers()
+        .find_allocation(allocation_id)
+        .await
+        .map_err(ApiError::from)?
+        .filter(|allocation| allocation.server_id() == Some(server.id()))
+        .ok_or_else(|| ApiError::from(DomainError::not_found("allocation")))?;
+    if allocation.is_locked() && !may_manage {
+        return Err(ApiError::forbidden());
+    }
+    if let Some(notes) = request.notes {
+        allocation.set_notes(notes);
+    }
+    if let Some(show) = request.show_port {
+        allocation.set_show_port(show);
+    }
+    if request.primary == Some(true) {
+        for mut other in state
+            .servers
+            .servers()
+            .list_allocations(server.node_id())
+            .await
+            .map_err(ApiError::from)?
+            .into_iter()
+            .filter(|other| other.server_id() == Some(server.id()) && other.id() != allocation.id())
+        {
+            if other.is_primary() {
+                other.set_primary(false);
+                state
+                    .servers
+                    .servers()
+                    .update_allocation(&other)
+                    .await
+                    .map_err(ApiError::from)?;
+            }
+        }
+        allocation.set_primary(true);
+    } else if request.primary == Some(false) {
+        allocation.set_primary(false);
+    }
+    state
+        .servers
+        .servers()
+        .update_allocation(&allocation)
+        .await
+        .map_err(ApiError::from)?;
+    state
+        .activity
+        .record(
+            app_operations::ActivityDraft::new(
+                "server:allocation.update",
+                vec![app_operations::ActivitySubject::server(server.id())],
+            )
+            .with_actor(actor.user_id)
+            .with_properties(serde_json::json!({ "allocation": allocation.id().to_string() })),
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(AllocationView::from(allocation)))
+}
+
+/// `DELETE /servers/{id}/allocations/{allocation}`: release an allocation.
+///
+/// # Errors
+///
+/// Returns `409` for the last allocation, `403` for a locked allocation
+/// without node update, and `404` for a foreign allocation.
+#[utoipa::path(delete, path = "/api/v1/servers/{id}/allocations/{allocation}", operation_id = "releaseServerAllocation", params(("id" = String, description = "The server id"), ("allocation" = String, description = "The allocation id")), responses((status = 204, description = "released"), (status = 403, description = "refused"), (status = 409, description = "conflict")))]
+pub async fn release_allocation(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path((id, allocation_id)): Path<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    let id = parse_server(&id)?;
+    let allocation_id: leaf_kernel::id::AllocationId = allocation_id
+        .parse()
+        .map_err(|_| ApiError::bad_request("malformed allocation id"))?;
+    let may_manage = user.allows(domain_access::Permission::NodeUpdate);
+    let (server, actor) = actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        id,
+        &[ServerPermission::AllocationDelete],
+    )
+    .await?;
+    let all: Vec<domain_servers::Allocation> = state
+        .servers
+        .servers()
+        .list_allocations(server.node_id())
+        .await
+        .map_err(ApiError::from)?
+        .into_iter()
+        .filter(|allocation| allocation.server_id() == Some(server.id()))
+        .collect();
+    let target = all
+        .iter()
+        .find(|allocation| allocation.id() == allocation_id)
+        .cloned()
+        .ok_or_else(|| ApiError::from(DomainError::not_found("allocation")))?;
+    if all.len() <= 1 {
+        return Err(ApiError::from(DomainError::conflict(
+            "a server must keep at least one allocation",
+        )));
+    }
+    if target.is_locked() && !may_manage {
+        return Err(ApiError::forbidden());
+    }
+    let was_primary = target.is_primary();
+    state
+        .servers
+        .servers()
+        .release_allocation(allocation_id)
+        .await
+        .map_err(ApiError::from)?;
+    if was_primary {
+        let mut remaining: Vec<domain_servers::Allocation> = all
+            .into_iter()
+            .filter(|allocation| allocation.id() != allocation_id)
+            .collect();
+        remaining.sort_by_key(domain_servers::Allocation::id);
+        if let Some(mut promoted) = remaining.into_iter().next() {
+            promoted.set_primary(true);
+            state
+                .servers
+                .servers()
+                .update_allocation(&promoted)
+                .await
+                .map_err(ApiError::from)?;
+        }
+    }
+    state
+        .activity
+        .record(
+            app_operations::ActivityDraft::new(
+                "server:allocation.delete",
+                vec![app_operations::ActivitySubject::server(server.id())],
+            )
+            .with_actor(actor.user_id)
+            .with_properties(serde_json::json!({ "allocation": allocation_id.to_string() })),
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Build the server router.
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -1554,6 +1895,14 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/servers/{id}/stats/stream", route_get(stats_stream))
         .route("/api/v1/servers/{id}/addresses", route_get(addresses))
         .route("/api/v1/servers/{id}/resources", route_get(resources))
+        .route(
+            "/api/v1/servers/{id}/allocations",
+            route_get(list_allocations).post(add_allocation),
+        )
+        .route(
+            "/api/v1/servers/{id}/allocations/{allocation}",
+            axum::routing::patch(update_allocation).delete(release_allocation),
+        )
         .route("/api/v1/servers/{id}/console", route_get(console))
         .route("/api/v1/admin/servers", route_get(admin_list))
         .route(
@@ -1578,6 +1927,10 @@ pub fn document() -> utoipa::openapi::OpenApi {
             update,
             update_limits,
             resources,
+            list_allocations,
+            add_allocation,
+            update_allocation,
+            release_allocation,
             remove,
             power,
             power_history,
@@ -1609,6 +1962,8 @@ pub fn document() -> utoipa::openapi::OpenApi {
         components(schemas(
             ServerView,
             ServerAddressView,
+            AllocationView,
+            UpdateAllocation,
             SelfShutdownView,
             AdvancedView,
             CreateServer,

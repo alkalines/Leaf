@@ -31,7 +31,7 @@ Personal and organization API keys and bearer authentication were delivered by `
 - [x] 4.4 Implement suspension and unsuspension through the provider and agent configuration update, including node push, no-op, transfer-conflict refusal, and owner unsuspend, and verify suspend, unsuspend, no-op, and transfer-conflict scenarios
 - [x] 4.5 Implement reinstall and install completion through the agent, including node-restart recovery of interrupted installs, and verify success, failure, and reset scenarios
 - [x] 4.6 Implement server deletion variants (normal, force, keep backups) with allocation release, database removal, and unknown-instance handling, and verify node-unreachable, forced, and keep-backups scenarios
-- [ ] 4.7 Implement owner allocation management (list, add within limit, notes, primary, release with keep-one and attribute reset) and verify the allocation scenarios over HTTP
+- [x] 4.7 Implement owner allocation management (list, add within limit, notes, primary, release with keep-one and attribute reset) and verify the allocation scenarios over HTTP
 - [ ] 4.8 Implement toggle install state, install logs, server icon upload and removal, skip-install-scripts, docker labels, and short server identifier, and verify the toggle, install-log, icon, skip-script, and short-id scenarios
 - [ ] 4.9 Implement console command submission through the server command endpoint and console history and sizing, and verify the command, offline, history, and failure scenarios
 

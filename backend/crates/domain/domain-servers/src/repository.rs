@@ -63,6 +63,16 @@ pub trait ServerRepository: Send + Sync {
     /// Returns [`DomainError::NotFound`] when the allocation does not exist.
     async fn release_allocation(&self, id: AllocationId) -> Result<(), DomainError>;
 
+    /// Replace an allocation's attributes and binding.
+    async fn update_allocation(&self, allocation: &Allocation) -> Result<(), DomainError>;
+
+    /// Delete an allocation from its node.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] when the allocation does not exist.
+    async fn delete_allocation(&self, id: AllocationId) -> Result<(), DomainError>;
+
     /// Every allocation on a node, bound or free.
     async fn list_allocations(&self, node: NodeId) -> Result<Vec<Allocation>, DomainError>;
 

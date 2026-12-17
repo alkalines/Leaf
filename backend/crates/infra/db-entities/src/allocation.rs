@@ -12,6 +12,10 @@ pub struct Model {
     pub ip: String,
     pub port: i32,
     pub server_id: Option<Uuid>,
+    pub notes: String,
+    pub primary: bool,
+    pub locked: bool,
+    pub show_port: bool,
 }
 
 /// The repository filters by `node_id`, so no relation is declared.
