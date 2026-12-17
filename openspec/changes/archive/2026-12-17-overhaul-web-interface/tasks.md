@@ -90,10 +90,10 @@
 
 ## 11. Operator user management
 
-- [ ] 11.1 Add the `leaf-api user create|edit|delete|admin` command wired to the auth and access services, with parsing and service tests covering create, edit, password reset revoking sessions, delete protections, and Root Admin grant
-- [ ] 11.2 Expose the operator user command through `just user` against the dev database and verify the recipe invokes the command
+- [x] 11.1 Add the `leaf-api user create|edit|delete|admin` command wired to the auth and access services, with parsing and service tests covering create, edit, password reset revoking sessions, delete protections, and Root Admin grant
+- [x] 11.2 Expose the operator user command through `just user` against the dev database and verify the recipe invokes the command
 
 ## 12. Verification
 
-- [ ] 12.1 Run `just verify` and verify the full pipeline is green
+- [x] 12.1 Run `just verify` and verify the full pipeline is green
 - [x] 12.2 Run `openspec validate --all --strict` and verify every change and spec is valid

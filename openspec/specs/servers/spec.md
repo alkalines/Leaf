@@ -7,7 +7,7 @@ Server instances — VMs, containers, and game servers — that users create and
 ## Requirements
 
 ### Requirement: Server record
-Every server SHALL have a unique id, an owner, a hosting node, a name, a kind (VM, container, or game), a resource spec of CPU cores, memory and disk, an image, and provider-specific extras. A resource spec with a non-positive value SHALL be rejected.
+Every server SHALL have a unique id, an owner (a user or an organization), a hosting node, a name, a kind (VM, container, or game), a resource spec of CPU cores, memory and disk, an image, and provider-specific extras. A resource spec with a non-positive value SHALL be rejected.
 
 #### Scenario: Valid record accepted
 - **WHEN** a server is created with a positive resource spec
@@ -16,6 +16,10 @@ Every server SHALL have a unique id, an owner, a hosting node, a name, a kind (V
 #### Scenario: Non-positive resource rejected
 - **WHEN** a server is created with zero or negative CPU cores, memory, or disk
 - **THEN** creating the record fails with a validation error
+
+#### Scenario: Organization-owned server
+- **WHEN** a server is created with an organization as its owner
+- **THEN** the record carries that organization as its owner
 
 ### Requirement: Server state machine
 A server SHALL be in exactly one state: `provisioning`, `running`, `stopped`, `error`, or `deleting`. The permitted transitions are `provisioning → running`, `running → stopped`, `stopped → running`, and from any state to `error` or `deleting`. A transition outside this set SHALL be rejected with a conflict error.
@@ -66,7 +70,7 @@ The system SHALL store a record for every requested power action with the reques
 - **THEN** its record shows the failed status and the error text
 
 ### Requirement: Only the owner or an admin may act on a server
-Reading, changing, powering, or deleting a server SHALL be allowed only to its owner or to an administrator. Any other user is refused.
+Reading, changing, powering, or deleting a server SHALL be allowed only to its owner (the owning user, or a member of the owning organization according to their role) or to an administrator. Any other user is refused.
 
 #### Scenario: Owner reads their server
 - **WHEN** the owner asks for their server
@@ -75,6 +79,10 @@ Reading, changing, powering, or deleting a server SHALL be allowed only to its o
 #### Scenario: Stranger refused
 - **WHEN** a user who is neither the owner nor an administrator asks for the server
 - **THEN** the request is refused as if the server did not exist
+
+#### Scenario: Organization member allowed
+- **WHEN** a member of the owning organization asks for the server
+- **THEN** the server is returned
 
 ### Requirement: A server needs a live node
 Creating a server SHALL require choosing a node that is online. A request naming an offline or unknown node SHALL be rejected.
@@ -88,11 +96,15 @@ Creating a server SHALL require choosing a node that is online. A request naming
 - **THEN** the request is rejected with a conflict
 
 ### Requirement: Server endpoints
-`GET /servers` SHALL list the caller's servers (administrators see all and may filter by owner); create, read, update, and delete follow the resource conventions of the API, with creation and deletion returning 202 in the provisioning/deleting state.
+`GET /servers` SHALL list the caller's servers (personal and those of organizations they belong to; administrators see all and may filter by owner or organization); create, read, update, and delete follow the resource conventions of the API, with creation and deletion returning 202 in the provisioning/deleting state.
 
 #### Scenario: Owner sees only their servers
 - **WHEN** two users each own a server and one lists servers
 - **THEN** only that user's server appears
+
+#### Scenario: Admin filters by organization
+- **WHEN** an administrator lists servers filtered by an organization
+- **THEN** only that organization's servers appear
 
 ### Requirement: Power actions over HTTP
 `POST /servers/{id}/power-actions` SHALL enqueue start, stop, restart, or kill and return 202; `GET /servers/{id}/power-actions` SHALL return the history.
