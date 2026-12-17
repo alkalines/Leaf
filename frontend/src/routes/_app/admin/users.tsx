@@ -11,13 +11,13 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { requireAdmin } from "@/features/sessions/guard"
+import { requireAdminResource } from "@/features/sessions/guard"
 import { errorMessage } from "@/features/sessions/hooks"
 import { keys, toApiError } from "@/lib/api"
 
 export const Route = createFileRoute("/_app/admin/users")({
   beforeLoad: async ({ context }) => {
-    await requireAdmin(context.queryClient)
+    await requireAdminResource(context.queryClient, "users")
   },
   component: UsersScreen,
 })

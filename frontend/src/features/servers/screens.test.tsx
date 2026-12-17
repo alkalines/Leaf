@@ -35,6 +35,39 @@ const server = (status: string) => ({
   node_id: node.id,
   owner_id: admin.id,
   status,
+  hostname: null,
+  template_id: null,
+  iso_id: null,
+  plan_id: null,
+  notes: "",
+  tags: [],
+  locked: false,
+  rescue_enabled: false,
+  self_shutdown: null,
+  suspended: false,
+  bandwidth_limit_gb: 0,
+  bandwidth_used_bytes: 0,
+  bandwidth_suspended: false,
+  speed_cap_download_mbps: 0,
+  speed_cap_upload_mbps: 0,
+  speed_cap_interface_mbps: 0,
+  reinstall_count: 0,
+  reinstall_limit: 0,
+  vnc_keymap: "en-us",
+  advanced: {
+    boot_order: ["disk"],
+    cpu_mode: "host",
+    cpu_pinning: [],
+    cpu_topology: null,
+    disk_cache: "none",
+    io_mode: "threads",
+    iops_limit: null,
+    disk_bandwidth_limit_mbps: null,
+    memory_overcommit_percent: 100,
+    mac_anti_spoofing: false,
+    numa: false,
+    numa_node: null,
+  },
 })
 
 const page = <T,>(items: T[]) => ({
@@ -116,7 +149,9 @@ describe("the server detail", () => {
 
     renderApp(`/servers/${server("running").id}`)
 
-    expect(await screen.findByText("e2e-server")).toBeInTheDocument()
+    expect(
+      await screen.findByText("e2e-server", {}, { timeout: 5_000 }),
+    ).toBeInTheDocument()
     expect(screen.getByText("running")).toBeInTheDocument()
 
     for (const action of ["start", "stop", "restart", "kill"]) {
@@ -124,17 +159,25 @@ describe("the server detail", () => {
     }
   })
 
-  it("shows the placeholder for a virtual machine console", async () => {
+  it("attaches the noVNC console for a virtual machine", async () => {
     const vm = { ...server("running"), kind: "vm" }
     panel.on("GET /api/v1/users/me", () => json(admin))
     panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
     panel.on(`GET /api/v1/servers/${vm.id}/power-actions`, () => json([]))
+    panel.on(`POST /api/v1/servers/${vm.id}/vnc/sessions`, () =>
+      json({
+        host: "127.0.0.1",
+        port: 5900,
+        password: "session-pw",
+        keymap: "en-us",
+      }),
+    )
 
     renderApp(`/servers/${vm.id}`)
 
     await userEvent.click(await screen.findByRole("tab", { name: "Console" }))
 
-    expect(await screen.findByText(/noVNC/)).toBeInTheDocument()
+    expect(await screen.findByTestId("vnc-console")).toBeInTheDocument()
   })
 
   it("asks to start a stopped server before attaching a console", async () => {

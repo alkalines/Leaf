@@ -38,6 +38,9 @@ const page = <T,>(items: T[]) => ({
 
 beforeEach(() => {
   panel = installPanel()
+  panel.on("GET /api/v1/acl/me", () =>
+    json({ admin: true, resources: ["nodes", "users"] }),
+  )
 })
 
 describe("the admin node screen", () => {
@@ -71,6 +74,54 @@ describe("the admin node screen", () => {
   })
 })
 
+describe("permission-hidden controls", () => {
+  it("omits admin sections the account has no grant for", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/acl/me", () =>
+      json({ admin: true, resources: ["nodes"] }),
+    )
+    panel.on("GET /api/v1/servers", () => json(page([])))
+
+    renderApp("/")
+
+    expect(
+      await screen.findByRole("link", { name: "Nodes" }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: "DNS" })).not.toBeInTheDocument()
+  })
+
+  it("sends an administrator without the grant away from the screen", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/acl/me", () =>
+      json({ admin: true, resources: ["nodes"] }),
+    )
+    panel.on("GET /api/v1/servers", () => json(page([])))
+
+    renderApp("/admin/dns")
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Dashboard" }),
+      ).toBeInTheDocument()
+    })
+    expect(
+      panel.calls.some((call) => call.url.includes("/api/v1/dns-servers")),
+    ).toBe(false)
+  })
+
+  it("surfaces an API refusal as an error on the screen", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/acl/me", () =>
+      json({ admin: true, resources: ["nodes"] }),
+    )
+    panel.on("GET /api/v1/nodes", () => problem(403, "refused"))
+
+    renderApp("/admin/nodes")
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("refused")
+  })
+})
+
 describe("the admin user screen", () => {
   it("keeps a non-admin out", async () => {
     panel.on("GET /api/v1/users/me", () => json(plain))
@@ -101,9 +152,19 @@ describe("the admin user screen", () => {
   })
 })
 
+const accountRoutes = () => {
+  panel.on("GET /api/v1/users/me/sessions", () => json([]))
+  panel.on("GET /api/v1/api-credentials", () => json([]))
+  panel.on("GET /api/v1/virtai/override", () => json(null))
+  panel.on("GET /api/v1/virtai/effective", () =>
+    problem(404, "no assistant configured"),
+  )
+}
+
 describe("the account screen", () => {
   it("changes the password and reports it", async () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
+    accountRoutes()
     panel.on(
       "PUT /api/v1/users/me/password",
       () => new Response(null, { status: 204 }),
@@ -127,6 +188,7 @@ describe("the account screen", () => {
 
   it("shows the 2FA secret and confirms the activation", async () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
+    accountRoutes()
     panel.on("POST /api/v1/users/me/two-factor", () =>
       json({
         secret: "JBSWY3DPEHPK3PXP",
@@ -163,6 +225,7 @@ describe("the account screen", () => {
 
   it("shows the API error when the current password is wrong", async () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
+    accountRoutes()
     panel.on("PUT /api/v1/users/me/password", () =>
       problem(422, "the current password is wrong"),
     )

@@ -5,9 +5,9 @@ import {
   confirmTwoFactor,
   disableTwoFactor,
   getMe,
-  login,
   logout,
   registerUser,
+  secureLogin,
   updateMe,
 } from "@/client"
 import { ApiError, keys, toApiError } from "@/lib/api"
@@ -57,6 +57,10 @@ export function useRegister() {
 }
 
 /// Log in and refresh the session the layout reads.
+///
+/// Uses the secure endpoint so email second factors, directory login, and
+/// login throttling apply. A result of `email_code_required` means the panel
+/// mailed a code and the form asks for it before the session opens.
 export function useLogin() {
   const queryClient = useQueryClient()
 
@@ -65,20 +69,24 @@ export function useLogin() {
       email: string
       password: string
       totpCode?: string
+      emailCode?: string
     }) => {
-      const { data } = await login({
+      const { data } = await secureLogin({
         body: {
           email: input.email,
           password: input.password,
           totp_code: input.totpCode,
+          email_code: input.emailCode,
         },
         throwOnError: true,
       })
 
       return data
     },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: keys.me })
+    onSuccess: (data) => {
+      if (data.status === "authenticated") {
+        void queryClient.invalidateQueries({ queryKey: keys.me })
+      }
     },
   })
 }

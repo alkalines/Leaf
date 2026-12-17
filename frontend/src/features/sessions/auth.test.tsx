@@ -24,7 +24,12 @@ beforeEach(() => {
 describe("login", () => {
   it("lands on the dashboard with the right credentials", async () => {
     panel.on("GET /api/v1/users/me", () => problem(401, "no session"))
-    panel.on("POST /api/v1/sessions", () => json({ ...account }))
+    panel.on("POST /api/v1/sessions/login", () =>
+      json({
+        status: "authenticated",
+        session: { user_id: account.id, email: account.email, is_admin: true },
+      }),
+    )
     panel.on("GET /api/v1/servers", () =>
       json({ data: [], meta: { page: 1, per_page: 20, total: 0 } }),
     )
@@ -46,7 +51,7 @@ describe("login", () => {
 
   it("shows a generic failure and stays put with a wrong password", async () => {
     panel.on("GET /api/v1/users/me", () => problem(401, "no session"))
-    panel.on("POST /api/v1/sessions", () =>
+    panel.on("POST /api/v1/sessions/login", () =>
       problem(401, "wrong email or password"),
     )
 
@@ -63,13 +68,51 @@ describe("login", () => {
     expect(alert).toHaveTextContent("wrong email or password")
     expect(screen.getByRole("button", { name: "Sign in" })).toBeInTheDocument()
   })
+
+  it("asks for the emailed code when the account has the email second factor", async () => {
+    panel.on("GET /api/v1/users/me", () => problem(401, "no session"))
+    let attempts = 0
+    panel.on("POST /api/v1/sessions/login", () => {
+      attempts += 1
+      if (attempts === 1) {
+        return json({ status: "email_code_required" })
+      }
+      return json({
+        status: "authenticated",
+        session: { user_id: account.id, email: account.email, is_admin: true },
+      })
+    })
+    panel.on("GET /api/v1/servers", () =>
+      json({ data: [], meta: { page: 1, per_page: 20, total: 0 } }),
+    )
+
+    renderApp("/login")
+
+    await userEvent.type(await screen.findByLabelText("Email"), account.email)
+    await userEvent.type(screen.getByLabelText("Password"), "correct horse")
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }))
+
+    const code = await screen.findByLabelText("Email code")
+    panel.on("GET /api/v1/users/me", () => json(account))
+    await userEvent.type(code, "123456")
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }))
+
+    expect(
+      await screen.findByRole("heading", { name: "Dashboard" }),
+    ).toBeInTheDocument()
+  })
 })
 
 describe("registration", () => {
   it("creates the account and signs it in", async () => {
     panel.on("GET /api/v1/users/me", () => problem(401, "no session"))
     panel.on("POST /api/v1/users", () => json(account, 201))
-    panel.on("POST /api/v1/sessions", () => json({ ...account }))
+    panel.on("POST /api/v1/sessions/login", () =>
+      json({
+        status: "authenticated",
+        session: { user_id: account.id, email: account.email, is_admin: true },
+      }),
+    )
     panel.on("GET /api/v1/servers", () =>
       json({ data: [], meta: { page: 1, per_page: 20, total: 0 } }),
     )

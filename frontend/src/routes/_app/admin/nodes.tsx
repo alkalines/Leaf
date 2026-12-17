@@ -14,14 +14,14 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import { requireAdmin } from "@/features/sessions/guard"
+import { requireAdminResource } from "@/features/sessions/guard"
 import { errorMessage } from "@/features/sessions/hooks"
 import { keys, toApiError } from "@/lib/api"
 import { formatAge } from "@/lib/time"
 
 export const Route = createFileRoute("/_app/admin/nodes")({
   beforeLoad: async ({ context }) => {
-    await requireAdmin(context.queryClient)
+    await requireAdminResource(context.queryClient, "nodes")
   },
   component: NodesScreen,
 })
@@ -97,7 +97,8 @@ function NodesScreen() {
     },
   })
 
-  const failure = register.error ?? setStatus.error ?? remove.error
+  const failure =
+    nodes.error ?? register.error ?? setStatus.error ?? remove.error
 
   return (
     <div className="flex flex-col gap-4">
