@@ -1736,3 +1736,92 @@ async fn resources_return_the_latest_reading() {
     let stats: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
     assert!(stats["memory_limit_mb"].is_number());
 }
+
+#[tokio::test]
+async fn suspend_pushes_state_is_a_no_op_twice_and_refuses_during_transfer() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let suspended = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/suspend", fixture.server))
+            .header("cookie", &fixture.admin)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(suspended.status(), StatusCode::OK);
+    let calls = fixture.harness.gateway.calls();
+    assert!(
+        calls
+            .iter()
+            .any(|call| call == "set_suspended fake-container true")
+    );
+
+    let again = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/suspend", fixture.server))
+            .header("cookie", &fixture.admin)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(again.status(), StatusCode::OK);
+    assert_eq!(
+        fixture
+            .harness
+            .gateway
+            .calls()
+            .iter()
+            .filter(|call| call.starts_with("set_suspended"))
+            .count(),
+        1
+    );
+
+    let unsuspended = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/unsuspend", fixture.server))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(unsuspended.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(unsuspended.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let server: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(server["suspended"], false);
+
+    let mut migrating = fixture
+        .harness
+        .servers
+        .find_by_id(fixture.server)
+        .await
+        .expect("reads")
+        .expect("exists");
+    migrating.begin_migrate(NodeId::new()).expect("migrating");
+    fixture
+        .harness
+        .servers
+        .update(&migrating)
+        .await
+        .expect("updated");
+    let refused = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/suspend", fixture.server))
+            .header("cookie", &fixture.admin)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+}

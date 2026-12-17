@@ -426,6 +426,17 @@ impl NodeGatewayParity for FakeNodeGateway {
         Ok(())
     }
 
+    async fn set_suspended(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        suspended: bool,
+    ) -> Result<(), DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!("set_suspended {provider_id} {suspended}"));
+        Ok(())
+    }
+
     async fn apply_speed_caps(
         &self,
         node: NodeId,

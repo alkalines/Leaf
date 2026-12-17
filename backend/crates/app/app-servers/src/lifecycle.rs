@@ -629,6 +629,14 @@ impl ServerService {
         }
         let mut server = self.get(actor.clone(), id).await?;
         actor.require_full_access()?;
+        if server.is_suspended() {
+            return Ok(server);
+        }
+        if server.status() == ServerStatus::Migrating || server.pending_node().is_some() {
+            return Err(DomainError::conflict(
+                "a server in transfer cannot be suspended",
+            ));
+        }
         server.suspend()?;
         if let (Some(provider_id), node_id) =
             (server.provider_id().map(str::to_owned), server.node_id())
@@ -640,8 +648,13 @@ impl ServerService {
                     domain_nodes::gateway::PowerAction::Stop,
                 )
                 .await?;
+            self.gateway()
+                .set_suspended(node_id, &provider_id, true)
+                .await?;
         }
         self.servers.update(&server).await?;
+        self.record_activity(actor.user_id, "server:suspend", id, serde_json::json!({}))
+            .await?;
         Ok(server)
     }
 
@@ -653,8 +666,25 @@ impl ServerService {
     pub async fn unsuspend(&self, actor: Actor, id: ServerId) -> Result<Server, DomainError> {
         let mut server = self.get(actor.clone(), id).await?;
         actor.require_full_access()?;
+        if !server.is_suspended() {
+            return Ok(server);
+        }
+        if server.status() == ServerStatus::Migrating || server.pending_node().is_some() {
+            return Err(DomainError::conflict(
+                "a server in transfer cannot be unsuspended",
+            ));
+        }
         server.unsuspend();
+        if let (Some(provider_id), node_id) =
+            (server.provider_id().map(str::to_owned), server.node_id())
+        {
+            self.gateway()
+                .set_suspended(node_id, &provider_id, false)
+                .await?;
+        }
         self.servers.update(&server).await?;
+        self.record_activity(actor.user_id, "server:unsuspend", id, serde_json::json!({}))
+            .await?;
         Ok(server)
     }
 

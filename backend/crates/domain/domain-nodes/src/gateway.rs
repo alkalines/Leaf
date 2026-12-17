@@ -681,6 +681,20 @@ pub trait NodeGatewayParity: Send + Sync {
         Err(DomainError::unsupported("speed caps"))
     }
 
+    /// Push a suspension state change to the node's instance configuration.
+    ///
+    /// # Errors
+    ///
+    /// Propagates node or agent failures.
+    async fn set_suspended(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _suspended: bool,
+    ) -> Result<(), DomainError> {
+        Ok(())
+    }
+
     /// Open a VNC session.
     ///
     /// # Errors
