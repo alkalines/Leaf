@@ -271,6 +271,7 @@ pub async fn vnc_proxy(
     upgrade: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
 ) -> Result<Response, ApiError> {
     let id = parse_server(&id)?;
+    let user_id = user.id;
     let (server, actor) = crate::actor_for_server(
         &state,
         user.id,
@@ -283,6 +284,12 @@ pub async fn vnc_proxy(
         ],
     )
     .await?;
+    state.check_rate_limit(
+        http_core::RateLimitAction::WebsocketConnect,
+        http_core::RateLimitSubject::Server(id),
+        user_id,
+        true,
+    )?;
     if server.kind() != ServerKind::Vm {
         return Err(DomainError::validation(
             "kind",

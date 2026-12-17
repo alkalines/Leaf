@@ -12,6 +12,8 @@ use domain_servers::{Server, ServerOwner, ServerRepository};
 use domain_users::{Email, User, UserRepository};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{ServerId, UserId};
+
+use crate::ratelimit::{RateLimitAction, RateLimitRequest, RateLimitSubject, RateLimiter};
 use rand::distr::{Alphanumeric, SampleString};
 
 use crate::actor::Actor;
@@ -33,6 +35,7 @@ pub struct SubuserService {
     hasher: Arc<dyn PasswordHasher>,
     revoker: Arc<dyn SftpRevoker>,
     events: Arc<dyn AccessEvents>,
+    rate_limiter: Arc<RateLimiter>,
 }
 
 impl SubuserService {
@@ -45,6 +48,7 @@ impl SubuserService {
         hasher: Arc<dyn PasswordHasher>,
         revoker: Arc<dyn SftpRevoker>,
         events: Arc<dyn AccessEvents>,
+        rate_limiter: Arc<RateLimiter>,
     ) -> Self {
         Self {
             subusers,
@@ -53,6 +57,7 @@ impl SubuserService {
             hasher,
             revoker,
             events,
+            rate_limiter,
         }
     }
 
@@ -208,6 +213,14 @@ impl SubuserService {
         requested: &[String],
     ) -> Result<SubuserEntry, DomainError> {
         let (server, access) = self.management_access(actor, server_id).await?;
+        let authorized = access.admin_allows(Permission::SubuserCreate)
+            || access.allows(ServerPermission::UserCreate);
+        self.rate_limiter.check(RateLimitRequest {
+            action: RateLimitAction::SubuserCreate,
+            subject: RateLimitSubject::Server(server.id()),
+            user_id: actor.user_id(),
+            authorized,
+        })?;
         access
             .require_subuser_management(Permission::SubuserCreate, ServerPermission::UserCreate)?;
 

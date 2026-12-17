@@ -36,6 +36,10 @@ pub struct ApiConfig {
     pub session_cookie_secure: bool,
     /// The secret key used to sign handoff tokens.
     pub handoff_secret: String,
+    /// The secret key used to sign file transfer URLs.
+    pub signed_url_secret: String,
+    /// How long a signed file transfer URL stays valid, in seconds.
+    pub signed_url_ttl_seconds: i64,
     /// Outbound mail settings.
     pub mail: MailConfig,
 }
@@ -74,6 +78,8 @@ impl Default for ApiConfig {
             two_factor_requirement: "none".to_owned(),
             session_cookie_secure: true,
             handoff_secret: "leaf-dev-handoff-secret".to_owned(),
+            signed_url_secret: "leaf-dev-signed-url-secret".to_owned(),
+            signed_url_ttl_seconds: 900,
             mail: MailConfig::default(),
         }
     }

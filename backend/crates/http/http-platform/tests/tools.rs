@@ -8,6 +8,7 @@ use axum::response::Response;
 use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec};
 use http_core::testing::Harness;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
+use leaf_kernel::transfer::{TransferAction, TransferGrant};
 use tower::ServiceExt;
 use tower_sessions::SessionManagerLayer;
 
@@ -833,4 +834,92 @@ async fn terminal_socket_runs_commands_on_the_node() {
 
 fn assert_eq_password(password: &str) {
     assert!(password.len() >= 8, "the generated password is too short");
+}
+
+#[tokio::test]
+async fn signed_file_urls_transfer_without_a_session_and_expire() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let server = fixture.server;
+
+    let minted = call(
+        &app,
+        "POST",
+        &format!("/api/v1/servers/{server}/files/signed-url"),
+        &fixture.user,
+        Some(serde_json::json!({ "path": "/etc/b.txt", "action": "download" })),
+    )
+    .await;
+    assert_eq!(minted.status(), StatusCode::OK);
+    let minted = json(minted).await;
+    let url = minted["url"].as_str().expect("a url").to_owned();
+    assert!(minted["expires_at"].is_string());
+    assert!(url.starts_with("/api/v1/signed/files/"));
+
+    fixture.harness.gateway.set_exec_stdout("aGVsbG8=");
+    let downloaded = send(
+        &app,
+        Request::builder()
+            .uri(&url)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(downloaded.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(downloaded.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    assert_eq!(&body[..], b"hello");
+
+    let upload = call(
+        &app,
+        "POST",
+        &format!("/api/v1/servers/{server}/files/signed-url"),
+        &fixture.user,
+        Some(serde_json::json!({ "path": "/etc/new.txt", "action": "upload" })),
+    )
+    .await;
+    let upload = json(upload).await;
+    let upload_url = upload["url"].as_str().expect("a url").to_owned();
+
+    let wrong_action = send(
+        &app,
+        Request::builder()
+            .uri(&upload_url)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(wrong_action.status(), StatusCode::FORBIDDEN);
+
+    let expired = TransferGrant::new(
+        server,
+        "fake-1".to_owned(),
+        "/etc/b.txt".to_owned(),
+        TransferAction::Download,
+        0,
+    )
+    .expect("a valid grant")
+    .mint(b"test-transfer-secret")
+    .expect("minted");
+    let expired = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/signed/files/{expired}"))
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(expired.status(), StatusCode::FORBIDDEN);
+
+    let uploaded = send(
+        &app,
+        Request::builder()
+            .method("PUT")
+            .uri(&upload_url)
+            .body(Body::from("new content"))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(uploaded.status(), StatusCode::NO_CONTENT);
 }

@@ -867,6 +867,7 @@ pub async fn stats_stream(
     upgrade: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
 ) -> Result<Response, ApiError> {
     let id = parse_server(&id)?;
+    let user_id = user.id;
     let (server, _) = actor_for_server(
         &state,
         user.id,
@@ -876,6 +877,12 @@ pub async fn stats_stream(
         &[ServerPermission::WebsocketConnect],
     )
     .await?;
+    state.check_rate_limit(
+        http_core::RateLimitAction::WebsocketConnect,
+        http_core::RateLimitSubject::Server(id),
+        user_id,
+        true,
+    )?;
     let upgrade = upgrade.map_err(|_| ApiError::bad_request("expected a websocket upgrade"))?;
 
     Ok(upgrade.on_upgrade(move |socket| stream_stats(socket, state, server)))
@@ -938,6 +945,7 @@ pub async fn console(
     upgrade: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
 ) -> Result<Response, ApiError> {
     let id = parse_server(&id)?;
+    let user_id = user.id;
     let (server, _) = actor_for_server(
         &state,
         user.id,
@@ -950,6 +958,12 @@ pub async fn console(
         ],
     )
     .await?;
+    state.check_rate_limit(
+        http_core::RateLimitAction::WebsocketConnect,
+        http_core::RateLimitSubject::Server(id),
+        user_id,
+        true,
+    )?;
     let upgrade = upgrade.map_err(|_| ApiError::bad_request("expected a websocket upgrade"))?;
 
     Ok(upgrade.on_upgrade(move |socket| bridge_console(socket, state, server)))

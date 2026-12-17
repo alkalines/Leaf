@@ -1,11 +1,15 @@
 //! `VirtAI` settings, VPS tools (containers, terminal, files, SFTP), and
 //! installers.
+use app_access::{RateLimitAction, RateLimitSubject};
+use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get as route_get, post as route_post, put as route_put};
 use axum::{Json, Router};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use domain_access::{Permission, ServerPermission};
 use domain_platform::{
     ComposeProject, Container, ContainerStatus, FileEntry, InstalledApplication, Installer,
@@ -15,6 +19,7 @@ use domain_servers::Server;
 use http_core::{Actor, ApiError, AppState, CurrentUser};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::ServerId;
+use leaf_kernel::transfer::{TransferAction, TransferGrant};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -685,6 +690,12 @@ pub async fn terminal_socket(
     access
         .require(ServerPermission::ControlConsole)
         .map_err(ApiError::from)?;
+    state.check_rate_limit(
+        RateLimitAction::WebsocketConnect,
+        RateLimitSubject::Server(server.id()),
+        actor.user_id,
+        true,
+    )?;
     let runtime = query.runtime.unwrap_or_else(|| "shell".to_owned());
     state
         .tools
@@ -1012,6 +1023,169 @@ fn file_view(entry: &FileEntry) -> FileEntryView {
     }
 }
 
+/// What a caller posts to mint a signed transfer URL.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct SignedUrlRequest {
+    /// The file path.
+    pub path: String,
+    /// `download` or `upload`.
+    pub action: String,
+}
+
+/// A signed transfer URL and when it expires.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct SignedUrlView {
+    /// The URL that transfers the file without a session.
+    pub url: String,
+    /// The expiry instant, RFC 3339.
+    pub expires_at: String,
+}
+
+/// `POST /servers/{id}/files/signed-url`: mint a signed transfer URL.
+///
+/// # Errors
+///
+/// Returns `403` without the matching file permission, `404` for an invisible
+/// server, and `422` for a relative path or unknown action.
+#[utoipa::path(post, path = "/api/v1/servers/{id}/files/signed-url", operation_id = "createSignedFileUrl", request_body = SignedUrlRequest, params(("id" = String, description = "The server id")), responses((status = 200, body = SignedUrlView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
+pub async fn create_signed_url(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<SignedUrlRequest>,
+) -> Result<Json<SignedUrlView>, ApiError> {
+    let server = load_server(&state, &actor, &id).await?;
+    let access = server_access(&state, &actor, &server).await?;
+    let action = match request.action.as_str() {
+        "download" => TransferAction::Download,
+        "upload" => TransferAction::Upload,
+        other => {
+            return Err(
+                DomainError::validation("action", format!("unknown action `{other}`")).into(),
+            );
+        }
+    };
+    let permission = match action {
+        TransferAction::Download => ServerPermission::FileRead,
+        TransferAction::Upload => ServerPermission::FileCreate,
+    };
+    access.require(permission).map_err(ApiError::from)?;
+    if !request.path.starts_with('/') {
+        return Err(DomainError::validation("path", "must be absolute").into());
+    }
+    let instance = server
+        .provider_id()
+        .ok_or_else(|| DomainError::conflict("the server has no provider id"))?
+        .to_owned();
+    let (token, expires) = state
+        .transfer_signer
+        .mint(server.id(), instance, request.path, action)
+        .map_err(ApiError::from)?;
+    Ok(Json(SignedUrlView {
+        url: format!("/api/v1/signed/files/{token}"),
+        expires_at: expires.to_string(),
+    }))
+}
+
+/// `GET /signed/files/{token}`: download a file through a signed URL.
+///
+/// The URL carries its own authorization, so no session is required.
+///
+/// # Errors
+///
+/// Returns `403` for an expired, altered, or wrong-action token and `404` for
+/// an unknown server.
+#[utoipa::path(
+    get,
+    path = "/api/v1/signed/files/{token}",
+    operation_id = "downloadSignedFile",
+    params(("token" = String, description = "The signed transfer token")),
+    responses(
+        (status = 200, description = "The file bytes"),
+        (status = 403, description = "refused"),
+        (status = 404, description = "not found")
+    )
+)]
+pub async fn download_signed_file(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+) -> Result<Response, ApiError> {
+    let grant = state
+        .transfer_signer
+        .verify(&token)
+        .map_err(ApiError::from)?;
+    if grant.action() != TransferAction::Download {
+        return Err(ApiError::from(DomainError::Forbidden));
+    }
+    let server = signed_server(&state, &grant).await?;
+    let content = state
+        .tools
+        .download_file(server.id(), grant.path())
+        .await
+        .map_err(ApiError::from)?;
+    let bytes = STANDARD
+        .decode(content)
+        .map_err(|_| ApiError::from(DomainError::unavailable("decoding the file")))?;
+    Ok((
+        [(axum::http::header::CONTENT_TYPE, "application/octet-stream")],
+        bytes,
+    )
+        .into_response())
+}
+
+/// `PUT /signed/files/{token}`: upload a file through a signed URL.
+///
+/// # Errors
+///
+/// Returns `403` for an expired, altered, or wrong-action token and `404` for
+/// an unknown server.
+#[utoipa::path(
+    put,
+    path = "/api/v1/signed/files/{token}",
+    operation_id = "uploadSignedFile",
+    params(("token" = String, description = "The signed transfer token")),
+    request_body(content = Vec<u8>, content_type = "application/octet-stream"),
+    responses(
+        (status = 204, description = "uploaded"),
+        (status = 403, description = "refused"),
+        (status = 404, description = "not found")
+    )
+)]
+pub async fn upload_signed_file(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+    body: Bytes,
+) -> Result<StatusCode, ApiError> {
+    let grant = state
+        .transfer_signer
+        .verify(&token)
+        .map_err(ApiError::from)?;
+    if grant.action() != TransferAction::Upload {
+        return Err(ApiError::from(DomainError::Forbidden));
+    }
+    let server = signed_server(&state, &grant).await?;
+    state
+        .tools
+        .write_file_bytes(server.id(), grant.path(), &body, "644")
+        .await
+        .map_err(ApiError::from)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn signed_server(state: &AppState, grant: &TransferGrant) -> Result<Server, ApiError> {
+    let server = state
+        .servers
+        .servers()
+        .find_by_id(grant.server_id())
+        .await
+        .map_err(ApiError::from)?
+        .ok_or_else(|| ApiError::from(DomainError::not_found("server")))?;
+    if server.provider_id() != Some(grant.instance()) {
+        return Err(ApiError::from(DomainError::Forbidden));
+    }
+    Ok(server)
+}
+
 // --- SFTP -------------------------------------------------------------------
 
 /// Generated SFTP credentials as the API renders them; the password is shown
@@ -1319,6 +1493,14 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v1/servers/{id}/files/download",
             route_get(download_file),
+        )
+        .route(
+            "/api/v1/servers/{id}/files/signed-url",
+            route_post(create_signed_url),
+        )
+        .route(
+            "/api/v1/signed/files/{token}",
+            route_get(download_signed_file).put(upload_signed_file),
         )
         .route(
             "/api/v1/servers/{id}/files/permissions",

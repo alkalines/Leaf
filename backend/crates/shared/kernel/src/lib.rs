@@ -7,6 +7,7 @@ pub mod id;
 pub mod mail;
 pub mod policy;
 pub mod sso;
+pub mod transfer;
 
 #[cfg(feature = "fakes")]
 pub mod fakes;

@@ -655,6 +655,10 @@ async fn build_state(
     ));
     let sftp_credentials = Arc::new(PgSftpCredentialRepository::new(connection.clone()));
     let sftp_sessions = Arc::new(sftp::SftpSessions::new(sftp_credentials.clone()));
+    let rate_limiter = Arc::new(app_access::RateLimiter::new(
+        app_access::RateLimitPolicies::default(),
+        Arc::clone(&clock),
+    ));
     let subuser_service = Arc::new(SubuserService::new(
         Arc::new(PgSubuserRepository::new(connection.clone())),
         users.clone(),
@@ -662,6 +666,7 @@ async fn build_state(
         Arc::new(Argon2Hasher),
         sftp_sessions.clone(),
         Arc::new(TracingAccessEvents),
+        rate_limiter.clone(),
     ));
     let tools = Arc::new(ToolsService::new(
         Arc::new(PgContainerRepository::new(connection.clone())),
@@ -849,6 +854,12 @@ async fn build_state(
         dns,
         cipher,
         features: ClientFeatures::default(),
+        rate_limiter,
+        transfer_signer: Arc::new(leaf_kernel::transfer::TransferSigner::new(
+            config.signed_url_secret.clone().into_bytes(),
+            Arc::clone(&clock),
+            config.signed_url_ttl_seconds,
+        )),
         access,
         organizations: organization_service,
         settings: settings_service,

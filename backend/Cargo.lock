@@ -290,6 +290,7 @@ dependencies = [
  "domain-access",
  "domain-servers",
  "domain-users",
+ "jiff 1.1.1",
  "leaf-kernel",
  "rand 0.10.5",
  "serde",
@@ -4505,11 +4506,13 @@ name = "leaf-kernel"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "hex",
  "hmac 0.13.0",
  "jiff 1.1.1",
  "leaf-kernel",
  "serde",
+ "serde_json",
  "sha2 0.11.3",
  "thiserror 2.0.21",
  "uuid",

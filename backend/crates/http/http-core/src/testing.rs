@@ -345,6 +345,10 @@ impl Harness {
             audit_logs.clone(),
             Arc::new(InMemoryPassthroughDeviceRepository::default()),
         ));
+        let rate_limiter = Arc::new(app_access::RateLimiter::new(
+            app_access::RateLimitPolicies::default(),
+            Arc::clone(&clock),
+        ));
         let subuser_service = Arc::new(SubuserService::new(
             subusers.clone(),
             users.clone(),
@@ -352,6 +356,7 @@ impl Harness {
             Arc::new(PlainHasher),
             revoker.clone(),
             access_events.clone(),
+            rate_limiter.clone(),
         ));
         let templates = Arc::new(InMemoryTemplateRepository::default());
         let isos = Arc::new(InMemoryIsoRepository::default());
@@ -524,6 +529,12 @@ impl Harness {
                 dns,
                 cipher: Arc::new(FakeCipher),
                 features: ClientFeatures::default(),
+                rate_limiter,
+                transfer_signer: Arc::new(leaf_kernel::transfer::TransferSigner::new(
+                    b"test-transfer-secret".to_vec(),
+                    Arc::clone(&clock),
+                    900,
+                )),
                 access,
                 organizations,
                 settings,

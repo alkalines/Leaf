@@ -12,7 +12,7 @@ Roles, Root Admin, the permission vocabulary, account security, and personal and
 
 Personal and organization API keys and bearer authentication were delivered by `overhaul-web-interface`. This section adds per-resource rate limits and signed URLs. Pelican application API keys are out of scope for this change and belong in a separate spec if wanted later.
 
-- [ ] 2.4 Add per-resource rate limits and signed transfer URLs minted by the panel, and verify limit and signed-URL scenarios
+- [x] 2.4 Add per-resource rate limits and signed transfer URLs minted by the panel, and verify limit and signed-URL scenarios
 
 ## 3. Activity log and webhooks
 

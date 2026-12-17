@@ -11,6 +11,7 @@ domain-access.workspace = true
 domain-servers.workspace = true
 domain-users.workspace = true
 leaf-kernel.workspace = true
+jiff.workspace = true
 rand.workspace = true
 serde.workspace = true
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }

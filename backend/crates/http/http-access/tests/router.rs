@@ -846,3 +846,59 @@ async fn disabled_client_databases_map_to_403() {
         StatusCode::FORBIDDEN
     );
 }
+
+#[tokio::test]
+async fn subuser_creation_is_rate_limited_per_server() {
+    let fixture = subuser_fixture().await;
+
+    for index in 0..10 {
+        let body = format!(r#"{{"email":"member{index}@example.com","permissions":[]}}"#);
+        let response = add_subuser(&fixture.app, &fixture.owner, fixture.server, &body).await;
+        assert_eq!(response.status(), StatusCode::CREATED, "subuser {index}");
+    }
+
+    let overflow = add_subuser(
+        &fixture.app,
+        &fixture.owner,
+        fixture.server,
+        r#"{"email":"overflow@example.com","permissions":[]}"#,
+    )
+    .await;
+
+    assert_eq!(overflow.status(), StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn refused_subuser_attempts_are_throttled_on_their_own_key() {
+    let fixture = subuser_fixture().await;
+
+    for _ in 0..10 {
+        let response = add_subuser(
+            &fixture.app,
+            &fixture.stranger,
+            fixture.server,
+            r#"{"email":"nobody@example.com","permissions":[]}"#,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    let throttled = add_subuser(
+        &fixture.app,
+        &fixture.stranger,
+        fixture.server,
+        r#"{"email":"nobody@example.com","permissions":[]}"#,
+    )
+    .await;
+    assert_eq!(throttled.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    // The refused caller did not consume the owner's allowance.
+    let allowed = add_subuser(
+        &fixture.app,
+        &fixture.owner,
+        fixture.server,
+        r#"{"email":"member@example.com","permissions":[]}"#,
+    )
+    .await;
+    assert_eq!(allowed.status(), StatusCode::CREATED);
+}

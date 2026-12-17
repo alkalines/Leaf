@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use app_access::{ClientFeatures, SubuserService};
+pub use app_access::{RateLimitAction, RateLimitSubject};
 use app_auth::AuthService;
 use app_backups::BackupService;
 use app_clustering::ClusteringService;
@@ -87,6 +88,10 @@ pub struct AppState {
     pub cipher: Arc<dyn leaf_kernel::cipher::SecretCipher>,
     /// Client feature flags.
     pub features: ClientFeatures,
+    /// Per-resource rate limits for resource-consuming actions.
+    pub rate_limiter: Arc<app_access::RateLimiter>,
+    /// Signs and verifies direct file transfer grants.
+    pub transfer_signer: Arc<leaf_kernel::transfer::TransferSigner>,
     /// Role and permission use cases.
     pub access: Arc<app_access::AccessService>,
     /// Organization use cases.
@@ -169,6 +174,28 @@ impl AppState {
         }
 
         Ok((server, access))
+    }
+
+    /// Admit a rate-limited request or refuse it with `429`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `429` when the request exceeds its action's allowance.
+    pub fn check_rate_limit(
+        &self,
+        action: app_access::RateLimitAction,
+        subject: app_access::RateLimitSubject,
+        user_id: UserId,
+        authorized: bool,
+    ) -> Result<(), ApiError> {
+        self.rate_limiter
+            .check(app_access::RateLimitRequest {
+                action,
+                subject,
+                user_id,
+                authorized,
+            })
+            .map_err(ApiError::from)
     }
 }
 

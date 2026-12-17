@@ -87,6 +87,9 @@ fn subuser_fixture() -> SubuserFixture {
     let revoker = Arc::new(RecordingSftpRevoker::default());
     let events = Arc::new(InMemoryAccessEvents::default());
 
+    let clock: Arc<dyn leaf_kernel::clock::Clock> = Arc::new(leaf_kernel::clock::FixedClock::new(
+        "2026-12-17T12:00:00Z".parse().expect("instant"),
+    ));
     let service = SubuserService::new(
         subusers.clone(),
         users.clone(),
@@ -94,6 +97,10 @@ fn subuser_fixture() -> SubuserFixture {
         Arc::new(PlainHasher),
         revoker.clone(),
         events.clone(),
+        Arc::new(app_access::RateLimiter::new(
+            app_access::RateLimitPolicies::default(),
+            clock,
+        )),
     );
 
     SubuserFixture {
