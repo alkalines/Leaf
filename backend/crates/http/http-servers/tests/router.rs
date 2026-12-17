@@ -1590,3 +1590,72 @@ async fn renaming_a_server_records_activity() {
     assert_eq!(record.properties()["old"], "mine");
     assert_eq!(record.properties()["new"], "renamed");
 }
+
+#[tokio::test]
+async fn server_limits_default_to_zero_quotas_and_validate_updates() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let body = format!(
+        r#"{{"node_id":"{}","name":"limited","kind":"container","cores":1,"memory_mb":512,"disk_gb":5,"image":"images:alpine/3.22"}}"#,
+        fixture.node
+    );
+    let created = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/servers")
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::ACCEPTED);
+    let bytes = axum::body::to_bytes(created.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let server: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    let id = server["id"].as_str().expect("id").to_owned();
+    assert_eq!(server["swap_mb"], 0);
+    assert_eq!(server["io_weight"], 500);
+    assert_eq!(server["oom_killer"], true);
+    assert_eq!(server["database_limit"], 0);
+    assert_eq!(server["allocation_limit"], 0);
+    assert_eq!(server["backup_limit"], 0);
+
+    let updated = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!("/api/v1/servers/{id}/limits"))
+            .header("cookie", &fixture.admin)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"swap_mb":-1,"cpu_percent":200,"database_limit":3}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(updated.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(updated.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let server: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(server["swap_mb"], -1);
+    assert_eq!(server["cpu_percent"], 200);
+    assert_eq!(server["database_limit"], 3);
+
+    let invalid = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!("/api/v1/servers/{id}/limits"))
+            .header("cookie", &fixture.admin)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"io_weight":2000}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(invalid.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}

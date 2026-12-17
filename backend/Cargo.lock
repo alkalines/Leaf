@@ -3593,6 +3593,7 @@ dependencies = [
 name = "http-servers"
 version = "0.1.0"
 dependencies = [
+ "app-operations",
  "app-servers",
  "axum",
  "domain-access",

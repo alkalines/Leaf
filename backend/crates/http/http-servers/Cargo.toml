@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 http-core.workspace = true
 app-servers.workspace = true
+app-operations.workspace = true
 leaf-kernel.workspace = true
 axum.workspace = true
 serde.workspace = true

@@ -179,6 +179,8 @@ fn new_server(node: NodeId) -> NewServer {
         iso_id: None,
         plan_id: None,
         reinstall_limit: 0,
+        resource_limits: domain_servers::ResourceLimits::default(),
+        feature_limits: domain_servers::FeatureLimits::default(),
         bandwidth_gb: 0,
         ipv6: false,
     }

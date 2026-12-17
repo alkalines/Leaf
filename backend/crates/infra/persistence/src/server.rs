@@ -67,6 +67,20 @@ impl ServerRepository for PgServerRepository {
             plan_id: Set(server.plan_id()),
             reinstall_limit: Set(i32::try_from(server.reinstall_limit()).unwrap_or(i32::MAX)),
             reinstall_count: Set(i32::try_from(server.reinstall_count()).unwrap_or(i32::MAX)),
+            swap_mb: Set(server.resource_limits().swap_mb()),
+            io_weight: Set(i32::from(server.resource_limits().io_weight())),
+            cpu_percent: Set(
+                i32::try_from(server.resource_limits().cpu_percent()).unwrap_or(i32::MAX)
+            ),
+            cpu_threads: Set(server.resource_limits().cpu_threads().map(str::to_owned)),
+            oom_killer: Set(server.resource_limits().oom_killer()),
+            database_limit: Set(
+                i32::try_from(server.feature_limits().databases()).unwrap_or(i32::MAX)
+            ),
+            allocation_limit: Set(
+                i32::try_from(server.feature_limits().allocations()).unwrap_or(i32::MAX)
+            ),
+            backup_limit: Set(i32::try_from(server.feature_limits().backups()).unwrap_or(i32::MAX)),
             advanced: Set(advanced_to_json(server)),
             self_shutdown: Set(self_shutdown_to_json(server)),
             previous_status: Set(server
@@ -131,6 +145,18 @@ impl ServerRepository for PgServerRepository {
         active.plan_id = Set(server.plan_id());
         active.reinstall_limit = Set(i32::try_from(server.reinstall_limit()).unwrap_or(i32::MAX));
         active.reinstall_count = Set(i32::try_from(server.reinstall_count()).unwrap_or(i32::MAX));
+        active.swap_mb = Set(server.resource_limits().swap_mb());
+        active.io_weight = Set(i32::from(server.resource_limits().io_weight()));
+        active.cpu_percent =
+            Set(i32::try_from(server.resource_limits().cpu_percent()).unwrap_or(i32::MAX));
+        active.cpu_threads = Set(server.resource_limits().cpu_threads().map(str::to_owned));
+        active.oom_killer = Set(server.resource_limits().oom_killer());
+        active.database_limit =
+            Set(i32::try_from(server.feature_limits().databases()).unwrap_or(i32::MAX));
+        active.allocation_limit =
+            Set(i32::try_from(server.feature_limits().allocations()).unwrap_or(i32::MAX));
+        active.backup_limit =
+            Set(i32::try_from(server.feature_limits().backups()).unwrap_or(i32::MAX));
         active.advanced = Set(advanced_to_json(server));
         active.self_shutdown = Set(self_shutdown_to_json(server));
         active.previous_status = Set(server
@@ -440,6 +466,28 @@ fn to_domain(row: server::Model) -> Result<Server, DomainError> {
         u32::try_from(row.reinstall_count)
             .map_err(|_| DomainError::validation("reinstall_count", "negative in storage"))?,
     );
+    let io_weight = u16::try_from(row.io_weight)
+        .map_err(|_| DomainError::validation("io_weight", "out of range in storage"))?;
+    let cpu_percent = u32::try_from(row.cpu_percent)
+        .map_err(|_| DomainError::validation("cpu_percent", "out of range in storage"))?;
+    server.set_resource_limits(domain_servers::ResourceLimits::new(
+        row.swap_mb,
+        io_weight,
+        cpu_percent,
+        row.cpu_threads,
+        row.oom_killer,
+    )?);
+    let databases = u32::try_from(row.database_limit)
+        .map_err(|_| DomainError::validation("database_limit", "negative in storage"))?;
+    let allocations = u32::try_from(row.allocation_limit)
+        .map_err(|_| DomainError::validation("allocation_limit", "negative in storage"))?;
+    let backups = u32::try_from(row.backup_limit)
+        .map_err(|_| DomainError::validation("backup_limit", "negative in storage"))?;
+    server.set_feature_limits(domain_servers::FeatureLimits::new(
+        databases,
+        allocations,
+        backups,
+    ));
     server.set_advanced(from_advanced(&row.advanced)?);
     server.restore_self_shutdown(from_self_shutdown(row.self_shutdown.as_ref())?);
     let previous = row

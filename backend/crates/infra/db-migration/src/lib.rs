@@ -10,6 +10,7 @@ pub mod m20261218_000001_security_tables;
 pub mod m20261219_000001_node_capacity;
 pub mod m20261220_000001_activity_logs;
 pub mod m20261220_000002_webhooks;
+pub mod m20261220_000003_server_limits;
 
 /// Every migration, in the order they apply.
 pub struct Migrator;
@@ -27,6 +28,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261219_000001_node_capacity::Migration),
             Box::new(m20261220_000001_activity_logs::Migration),
             Box::new(m20261220_000002_webhooks::Migration),
+            Box::new(m20261220_000003_server_limits::Migration),
         ]
     }
 }

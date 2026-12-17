@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::advanced::AdvancedConfig;
 use crate::bandwidth::{BandwidthLimitGb, BandwidthUsage, SpeedCaps};
 use crate::kind::ServerKind;
+use crate::limits::{FeatureLimits, ResourceLimits};
 use crate::owner::ServerOwner;
 use crate::shutdown::SelfShutdown;
 use crate::spec::ServerSpec;
@@ -73,6 +74,10 @@ pub struct Server {
     #[serde(default)]
     advanced: AdvancedConfig,
     #[serde(default)]
+    resource_limits: ResourceLimits,
+    #[serde(default)]
+    feature_limits: FeatureLimits,
+    #[serde(default)]
     self_shutdown: Option<SelfShutdown>,
     #[serde(default)]
     previous_status: Option<ServerStatus>,
@@ -132,6 +137,8 @@ impl Server {
             reinstall_limit: 0,
             reinstall_count: 0,
             advanced: AdvancedConfig::default(),
+            resource_limits: ResourceLimits::default(),
+            feature_limits: FeatureLimits::default(),
             self_shutdown: None,
             previous_status: None,
             pending_node: None,
@@ -278,6 +285,28 @@ impl Server {
     #[must_use]
     pub fn speed_caps(&self) -> SpeedCaps {
         self.speed_caps
+    }
+
+    /// The resource limits applied to the instance.
+    #[must_use]
+    pub fn resource_limits(&self) -> &ResourceLimits {
+        &self.resource_limits
+    }
+
+    /// The feature quotas the server carries.
+    #[must_use]
+    pub fn feature_limits(&self) -> FeatureLimits {
+        self.feature_limits
+    }
+
+    /// Replace the resource limits.
+    pub fn set_resource_limits(&mut self, limits: ResourceLimits) {
+        self.resource_limits = limits;
+    }
+
+    /// Replace the feature quotas.
+    pub fn set_feature_limits(&mut self, limits: FeatureLimits) {
+        self.feature_limits = limits;
     }
 
     /// The plan the server references, when any.

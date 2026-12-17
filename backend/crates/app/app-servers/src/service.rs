@@ -143,6 +143,10 @@ pub struct NewServer {
     pub bandwidth_gb: u64,
     /// Whether the server also requests an IPv6 address.
     pub ipv6: bool,
+    /// Resource limits applied to the instance.
+    pub resource_limits: domain_servers::ResourceLimits,
+    /// Feature quotas the server carries.
+    pub feature_limits: domain_servers::FeatureLimits,
 }
 
 /// Server use cases: reading, creating, powering, deleting.
@@ -420,6 +424,8 @@ impl ServerService {
             server
                 .set_bandwidth_limit(domain_servers::BandwidthLimitGb::from_gb(new.bandwidth_gb)?);
         }
+        server.set_resource_limits(new.resource_limits);
+        server.set_feature_limits(new.feature_limits);
 
         self.addresses
             .allocate(new.node_id, server.id(), actor.user_id, new.ipv6)

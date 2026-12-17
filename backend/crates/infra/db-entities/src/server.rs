@@ -44,6 +44,14 @@ pub struct Model {
     pub plan_id: Option<Uuid>,
     pub reinstall_limit: i32,
     pub reinstall_count: i32,
+    pub swap_mb: i64,
+    pub io_weight: i32,
+    pub cpu_percent: i32,
+    pub cpu_threads: Option<String>,
+    pub oom_killer: bool,
+    pub database_limit: i32,
+    pub allocation_limit: i32,
+    pub backup_limit: i32,
     #[sea_orm(column_type = "JsonBinary")]
     pub advanced: Json,
     #[sea_orm(column_type = "JsonBinary")]

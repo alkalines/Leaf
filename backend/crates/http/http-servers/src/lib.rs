@@ -61,6 +61,29 @@ pub struct CreateServer {
     /// Whether the server also requests an IPv6 address.
     #[serde(default)]
     pub ipv6: bool,
+    #[serde(default)]
+    pub swap_mb: Option<i64>,
+    /// Relative IO weight, 1 to 1000.
+    #[serde(default)]
+    pub io_weight: Option<u16>,
+    /// CPU percentage limit.
+    #[serde(default)]
+    pub cpu_percent: Option<u32>,
+    /// Pinned CPU threads.
+    #[serde(default)]
+    pub cpu_threads: Option<String>,
+    /// Whether the OOM killer is enabled.
+    #[serde(default)]
+    pub oom_killer: Option<bool>,
+    /// Maximum databases; zero means none.
+    #[serde(default)]
+    pub database_limit: Option<u32>,
+    /// Maximum allocations; zero means none.
+    #[serde(default)]
+    pub allocation_limit: Option<u32>,
+    /// Maximum backups; zero means none.
+    #[serde(default)]
+    pub backup_limit: Option<u32>,
 }
 
 /// What an owner changes about a server.
@@ -68,6 +91,27 @@ pub struct CreateServer {
 pub struct UpdateServer {
     /// A new name.
     pub name: Option<String>,
+}
+
+/// What an administrator changes about a server's limits.
+#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
+pub struct UpdateServerLimits {
+    /// Swap in megabytes; `-1` means unlimited.
+    pub swap_mb: Option<i64>,
+    /// Relative IO weight, 1 to 1000.
+    pub io_weight: Option<u16>,
+    /// CPU percentage limit.
+    pub cpu_percent: Option<u32>,
+    /// Pinned CPU threads.
+    pub cpu_threads: Option<String>,
+    /// Whether the OOM killer is enabled.
+    pub oom_killer: Option<bool>,
+    /// Maximum databases.
+    pub database_limit: Option<u32>,
+    /// Maximum allocations.
+    pub allocation_limit: Option<u32>,
+    /// Maximum backups.
+    pub backup_limit: Option<u32>,
 }
 
 /// What a caller posts to hand a server to a new owner.
@@ -159,6 +203,22 @@ pub struct ServerView {
     pub vnc_keymap: String,
     /// Advanced VM configuration.
     pub advanced: AdvancedView,
+    /// Swap in megabytes; `-1` means unlimited.
+    pub swap_mb: i64,
+    /// Relative IO weight.
+    pub io_weight: u16,
+    /// CPU percentage limit.
+    pub cpu_percent: u32,
+    /// Pinned CPU threads.
+    pub cpu_threads: Option<String>,
+    /// Whether the OOM killer is enabled.
+    pub oom_killer: bool,
+    /// Maximum databases.
+    pub database_limit: u32,
+    /// Maximum allocations.
+    pub allocation_limit: u32,
+    /// Maximum backups.
+    pub backup_limit: u32,
 }
 
 /// The configured self-shutdown time.
@@ -436,6 +496,10 @@ pub struct ListQuery {
     request_body = CreateServer,
     responses((status = 202, body = ServerView), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the create handler resolves templates, plans, limits, and allocation in one flow"
+)]
 pub async fn create(
     user: CurrentUser,
     State(state): State<AppState>,
@@ -510,6 +574,19 @@ pub async fn create(
         ),
         None => None,
     };
+    let resource_limits = domain_servers::ResourceLimits::new(
+        request.swap_mb.unwrap_or(0),
+        request.io_weight.unwrap_or(500),
+        request.cpu_percent.unwrap_or(0),
+        request.cpu_threads,
+        request.oom_killer.unwrap_or(true),
+    )
+    .map_err(ApiError::from)?;
+    let feature_limits = domain_servers::FeatureLimits::new(
+        request.database_limit.unwrap_or(0),
+        request.allocation_limit.unwrap_or(0),
+        request.backup_limit.unwrap_or(0),
+    );
 
     let server = state
         .servers
@@ -526,6 +603,8 @@ pub async fn create(
                 reinstall_limit,
                 bandwidth_gb,
                 ipv6: request.ipv6,
+                resource_limits,
+                feature_limits,
             },
         )
         .await
@@ -1207,6 +1286,14 @@ pub(crate) fn view(server: &Server) -> ServerView {
                 .cdrom(domain_servers::CdRomSlot::Secondary)
                 .map(|id| id.to_string()),
         },
+        swap_mb: server.resource_limits().swap_mb(),
+        io_weight: server.resource_limits().io_weight(),
+        cpu_percent: server.resource_limits().cpu_percent(),
+        cpu_threads: server.resource_limits().cpu_threads().map(str::to_owned),
+        oom_killer: server.resource_limits().oom_killer(),
+        database_limit: server.feature_limits().databases(),
+        allocation_limit: server.feature_limits().allocations(),
+        backup_limit: server.feature_limits().backups(),
     }
 }
 
@@ -1253,6 +1340,76 @@ fn parse_action(text: &str) -> Result<PowerAction, ApiError> {
     }
 }
 
+/// `PATCH /servers/{id}/limits`: update resource and feature limits.
+///
+/// # Errors
+///
+/// Returns `403` without server update, `404` for an unknown server, and
+/// `422` for limits outside their allowed range.
+#[utoipa::path(patch, path = "/api/v1/servers/{id}/limits", operation_id = "updateServerLimits", request_body = UpdateServerLimits, params(("id" = String, description = "The server id")), responses((status = 200, body = ServerView), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
+pub async fn update_limits(
+    actor: http_core::Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<UpdateServerLimits>,
+) -> Result<Json<ServerView>, ApiError> {
+    actor.require(domain_access::Permission::ServerUpdate)?;
+    let id = parse_server(&id)?;
+    let mut server = state
+        .servers
+        .servers()
+        .find_by_id(id)
+        .await
+        .map_err(ApiError::from)?
+        .ok_or_else(|| ApiError::from(DomainError::not_found("server")))?;
+    let current = server.resource_limits().clone();
+    let limits = domain_servers::ResourceLimits::new(
+        request.swap_mb.unwrap_or(current.swap_mb()),
+        request.io_weight.unwrap_or(current.io_weight()),
+        request.cpu_percent.unwrap_or(current.cpu_percent()),
+        request
+            .cpu_threads
+            .or_else(|| current.cpu_threads().map(str::to_owned)),
+        request.oom_killer.unwrap_or(current.oom_killer()),
+    )
+    .map_err(ApiError::from)?;
+    let features = server.feature_limits();
+    let features = domain_servers::FeatureLimits::new(
+        request.database_limit.unwrap_or(features.databases()),
+        request.allocation_limit.unwrap_or(features.allocations()),
+        request.backup_limit.unwrap_or(features.backups()),
+    );
+    server.set_resource_limits(limits);
+    server.set_feature_limits(features);
+    state
+        .servers
+        .servers()
+        .update(&server)
+        .await
+        .map_err(ApiError::from)?;
+    state
+        .activity
+        .record(
+            app_operations::ActivityDraft::new(
+                "admin:server.limits",
+                vec![app_operations::ActivitySubject::server(server.id())],
+            )
+            .with_actor(actor.user_id)
+            .with_properties(serde_json::json!({
+                "swap_mb": server.resource_limits().swap_mb(),
+                "io_weight": server.resource_limits().io_weight(),
+                "cpu_percent": server.resource_limits().cpu_percent(),
+                "oom_killer": server.resource_limits().oom_killer(),
+                "database_limit": server.feature_limits().databases(),
+                "allocation_limit": server.feature_limits().allocations(),
+                "backup_limit": server.feature_limits().backups(),
+            })),
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(view(&server)))
+}
+
 /// Build the server router.
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -1270,6 +1427,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/servers/{id}/addresses", route_get(addresses))
         .route("/api/v1/servers/{id}/console", route_get(console))
         .route("/api/v1/admin/servers", route_get(admin_list))
+        .route(
+            "/api/v1/servers/{id}/limits",
+            axum::routing::patch(update_limits),
+        )
         .merge(lifecycle::router())
         .merge(console::router())
 }
@@ -1286,6 +1447,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             get,
             addresses,
             update,
+            update_limits,
             remove,
             power,
             power_history,
@@ -1321,6 +1483,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             AdvancedView,
             CreateServer,
             UpdateServer,
+            UpdateServerLimits,
             TransferServer,
             PowerRequest,
             PowerActionView,
