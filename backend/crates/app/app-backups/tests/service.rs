@@ -10,7 +10,7 @@ use domain_backups::fakes::{
 use domain_backups::{Backup, BackupId, BackupRepository, BackupServerId, BackupType};
 use domain_servers::fakes::{FakeJobQueue, InMemoryServerRepository};
 use domain_servers::job::Job;
-use domain_servers::{Server, ServerKind, ServerRepository, ServerSpec, ServerStatus};
+use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec, ServerStatus};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
 
@@ -24,7 +24,7 @@ fn server() -> Server {
         .expect("a valid spec");
     let mut server = Server::new(
         ServerId::new(),
-        UserId::new(),
+        ServerOwner::User(UserId::new()),
         NodeId::new(),
         "mine".to_owned(),
         ServerKind::Container,

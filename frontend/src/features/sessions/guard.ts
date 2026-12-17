@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query"
 import { redirect } from "@tanstack/react-router"
-import { getMe, myGrants } from "@/client"
+import { getMe } from "@/client"
 import { keys, toApiError } from "@/lib/api"
 
 /// The account behind the session, or `null` when nobody is logged in.
@@ -11,7 +11,6 @@ import { keys, toApiError } from "@/lib/api"
 export async function readSession(queryClient: QueryClient) {
   return queryClient.query({
     queryKey: keys.me,
-    staleTime: "static",
     queryFn: async () => {
       try {
         const { data } = await getMe({ throwOnError: true })
@@ -29,55 +28,20 @@ export async function readSession(queryClient: QueryClient) {
 }
 
 /// The authenticated layout's guard: no session, no page.
-export async function requireSession(queryClient: QueryClient) {
+///
+/// The requested location travels as `redirectTo`, so the sign-in screen can
+/// send the account back where it was heading once it authenticates.
+export async function requireSession(
+  queryClient: QueryClient,
+  redirectTo?: string,
+) {
   const session = await readSession(queryClient)
 
   if (session === null) {
-    throw redirect({ to: "/login" })
-  }
-
-  return session
-}
-
-/// The admin guard: a signed-in account that is not an administrator goes back
-/// to the dashboard.
-///
-/// The panel refuses an admin request either way, so this only keeps a screen
-/// the account cannot use out of the way; the API's refusal still decides.
-export async function requireAdmin(queryClient: QueryClient) {
-  const session = await requireSession(queryClient)
-
-  if (!session.is_admin) {
-    throw redirect({ to: "/" })
-  }
-
-  return session
-}
-
-/// The admin guard for one ACL resource: an administrator without the
-/// resource grant goes back to the dashboard, matching the menu that omits
-/// the section. The server-side refusal still decides.
-export async function requireAdminResource(
-  queryClient: QueryClient,
-  resource: string,
-) {
-  const session = await requireAdmin(queryClient)
-  const grants = await queryClient.query({
-    queryKey: keys.grants,
-    staleTime: "static",
-    queryFn: async () => {
-      try {
-        const { data } = await myGrants({ throwOnError: true })
-
-        return data ?? { admin: false, resources: [] }
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
-  })
-
-  if (grants.admin !== true || !grants.resources.includes(resource)) {
-    throw redirect({ to: "/" })
+    throw redirect({
+      to: "/auth/sign-in",
+      search: redirectTo === undefined ? {} : { redirectTo },
+    })
   }
 
   return session

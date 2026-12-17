@@ -83,7 +83,7 @@ function Dashboard() {
                 className="flex items-center justify-between rounded-md px-2 py-1.5 text-sm hover:bg-muted"
               >
                 <span>{server.name}</span>
-                <Badge tone={serverStatusTone(server.status)}>
+                <Badge variant={serverStatusTone(server.status)}>
                   {server.status}
                 </Badge>
               </Link>

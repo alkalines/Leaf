@@ -2,8 +2,14 @@
 
 pub mod access;
 pub mod allocation;
+pub mod api_key;
+pub mod auth;
 pub mod node;
+pub mod organization;
 pub mod parity;
 pub mod power_action;
+pub mod role;
 pub mod server;
+pub mod session;
+pub mod settings;
 pub mod user;

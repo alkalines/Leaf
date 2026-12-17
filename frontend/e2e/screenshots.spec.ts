@@ -13,7 +13,7 @@ test("capture the panel", async ({ page }) => {
   const admin = `admin-${Date.now()}@example.com`
 
   // The first account of a clean panel administers it.
-  await page.goto("/register")
+  await page.goto("/auth/sign-up")
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.screenshot({ path: `${shots}/01-register.png` })
 
@@ -45,8 +45,9 @@ test("capture the panel", async ({ page }) => {
 
   await page.getByRole("button", { name: "New server" }).click()
   await page.locator("#name").fill("minecraft-01")
-  await page.getByLabel("Kind").selectOption("game")
-  await expect(page.getByLabel("Kind")).toHaveValue("game")
+  await page.getByLabel("Kind").click()
+  await page.getByRole("option", { name: "Game server" }).click()
+  await expect(page.getByLabel("Kind")).toContainText("Game server")
   await page.getByRole("button", { name: "Create" }).click()
   await expect(page.getByRole("cell", { name: "minecraft-01" })).toBeVisible()
 
@@ -105,14 +106,13 @@ test("capture the panel", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible()
   await page.screenshot({ path: `${shots}/02-dashboard.png` })
 
-  await page.getByRole("link", { name: "Account" }).click()
-  await expect(page.getByRole("heading", { name: "Account" })).toBeVisible()
+  await page.getByRole("link", { name: "Settings" }).click()
+  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible()
   await page.screenshot({ path: `${shots}/08-account.png` })
 
   await page.getByRole("link", { name: "Users" }).click()
   await expect(page.getByRole("heading", { name: "Users" })).toBeVisible()
   await page.screenshot({ path: `${shots}/09-admin-users.png` })
-
   // A phone, which is where a panel is often opened first.
   await page.setViewportSize({ width: 390, height: 844 })
   await page.getByRole("link", { name: "Dashboard" }).click()

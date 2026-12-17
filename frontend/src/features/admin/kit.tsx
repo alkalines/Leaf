@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { cn } from "cn"
 import type * as React from "react"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
@@ -11,6 +12,13 @@ import {
 } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import {
   Table,
   TableBody,
@@ -203,4 +211,62 @@ export function FormRow({
 /// A local text state hook for forms.
 export function useText(initial = "") {
   return useState(initial)
+}
+
+/// A choice control built on the panel's shadcn select.
+///
+/// The screens model an unset choice as the empty string. Radix reserves the
+/// empty string for "no value", so the control maps it to a sentinel item and
+/// translates back on change.
+const EMPTY_CHOICE = "__empty__"
+
+export function SelectInput({
+  id,
+  value,
+  onChange,
+  children,
+  placeholder = "Select",
+  disabled = false,
+  className,
+  ariaLabel,
+}: {
+  id?: string
+  value: string
+  onChange: (value: string) => void
+  children: React.ReactNode
+  placeholder?: string
+  disabled?: boolean
+  className?: string
+  ariaLabel?: string
+}) {
+  return (
+    <Select
+      value={value === "" ? EMPTY_CHOICE : value}
+      onValueChange={(next) => onChange(next === EMPTY_CHOICE ? "" : next)}
+      disabled={disabled}
+    >
+      <SelectTrigger
+        id={id}
+        aria-label={ariaLabel}
+        className={cn("w-full", className)}
+      >
+        <SelectValue placeholder={placeholder} />
+      </SelectTrigger>
+      <SelectContent>{children}</SelectContent>
+    </Select>
+  )
+}
+
+/// One option inside [`SelectInput`], mapping the empty string to the
+/// sentinel value Radix can select.
+export function SelectOption({
+  value,
+  children,
+  ...props
+}: React.ComponentProps<typeof SelectItem>) {
+  return (
+    <SelectItem value={value === "" ? EMPTY_CHOICE : value} {...props}>
+      {children}
+    </SelectItem>
+  )
 }

@@ -1,13 +1,11 @@
-//! Router tests for platform administration: ACLs, API credentials, panel
-//! operations, maintenance mode, and bearer authentication.
-
-use std::collections::BTreeSet;
+//! Router tests for platform administration: API credentials, permission
+//! checks, panel operations, maintenance mode, and update mode.
 
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
-use domain_access::{Role, RoleId, RoleRepository};
+use domain_access::Permission;
 use http_core::testing::Harness;
 use leaf_kernel::id::NodeId;
 use tower::ServiceExt;
@@ -39,8 +37,8 @@ async fn json(response: Response) -> serde_json::Value {
     serde_json::from_slice(&bytes).expect("a JSON body")
 }
 
-async fn login(app: &Router, email: &str, password: &str) -> String {
-    let body = format!(r#"{{"email":"{email}","password":"{password}"}}"#);
+async fn login(app: &Router, identifier: &str, password: &str) -> String {
+    let body = format!(r#"{{"identifier":"{identifier}","password":"{password}"}}"#);
     let response = send(
         app,
         Request::builder()
@@ -96,13 +94,14 @@ struct Fixture {
 async fn fixture() -> Fixture {
     let harness = Harness::new(NodeId::new());
     let app = app(&harness);
-    harness
+    let root = harness
         .state
         .auth
         .register("root@example.com", "pw")
         .await
         .expect("registers");
-    let user = harness
+    harness.grant_root_admin(root.id()).await;
+    harness
         .state
         .auth
         .register("user@example.com", "pw")
@@ -114,24 +113,6 @@ async fn fixture() -> Fixture {
         .register("limited@example.com", "pw")
         .await
         .expect("registers");
-    // A non-root administrator: holds a role permission but is not the root
-    // administrator, so ACLs narrow what they may do.
-    let role = Role::new(
-        RoleId::new(),
-        "viewer".to_owned(),
-        ["list role".parse().expect("known permission")]
-            .into_iter()
-            .collect::<BTreeSet<_>>(),
-        BTreeSet::new(),
-    )
-    .expect("valid role");
-    harness.roles.create(&role).await.expect("stored");
-    harness
-        .roles
-        .assign_roles(limited.id(), &[role.id()])
-        .await
-        .expect("assigned");
-    let _ = user;
     Fixture {
         root: login(&app, "root@example.com", "pw").await,
         user: login(&app, "user@example.com", "pw").await,
@@ -142,67 +123,7 @@ async fn fixture() -> Fixture {
 }
 
 #[tokio::test]
-async fn acls_are_created_listed_edited_and_refuse_duplicates() {
-    let fixture = fixture().await;
-    let app = app(&fixture.harness);
-
-    let created = call(
-        &app,
-        "POST",
-        "/api/v1/acls",
-        ("cookie", &fixture.root),
-        Some(serde_json::json!({
-            "name": "media-admin",
-            "resources": ["servers", "monitoring"]
-        })),
-    )
-    .await;
-    assert_eq!(created.status(), StatusCode::CREATED);
-    let acl = json(created).await;
-    assert_eq!(acl["name"], "media-admin");
-    let acl_id = acl["id"].as_str().expect("acl id");
-
-    let duplicate = call(
-        &app,
-        "POST",
-        "/api/v1/acls",
-        ("cookie", &fixture.root),
-        Some(serde_json::json!({
-            "name": "media-admin",
-            "resources": ["servers"]
-        })),
-    )
-    .await;
-    assert_eq!(duplicate.status(), StatusCode::CONFLICT);
-
-    let edited = call(
-        &app,
-        "PATCH",
-        &format!("/api/v1/acls/{acl_id}"),
-        ("cookie", &fixture.root),
-        Some(serde_json::json!({ "resources": ["storage", "api_credentials"] })),
-    )
-    .await;
-    assert_eq!(edited.status(), StatusCode::OK);
-    let acl = json(edited).await;
-    assert_eq!(
-        acl["resources"],
-        serde_json::json!(["storage", "api_credentials"])
-    );
-
-    let non_root = call(
-        &app,
-        "POST",
-        "/api/v1/acls",
-        ("cookie", &fixture.limited),
-        Some(serde_json::json!({ "name": "other", "resources": [] })),
-    )
-    .await;
-    assert_eq!(non_root.status(), StatusCode::FORBIDDEN);
-}
-
-#[tokio::test]
-async fn an_assigned_acl_narrows_a_non_root_administrator_and_root_bypasses() {
+async fn non_root_administrator_permissions_gate_platform_actions_and_root_bypasses() {
     let fixture = fixture().await;
     let app = app(&fixture.harness);
 
@@ -218,8 +139,8 @@ async fn an_assigned_acl_narrows_a_non_root_administrator_and_root_bypasses() {
         })
     };
 
-    // Without an assigned ACL, a non-root administrator holds no grants.
-    let no_acl = call(
+    // A non-root administrator without the permission is refused.
+    let blocked = call(
         &app,
         "POST",
         "/api/v1/plans/vps",
@@ -227,44 +148,15 @@ async fn an_assigned_acl_narrows_a_non_root_administrator_and_root_bypasses() {
         Some(plan_body("blocked")),
     )
     .await;
-    assert_eq!(no_acl.status(), StatusCode::FORBIDDEN);
+    assert_eq!(blocked.status(), StatusCode::FORBIDDEN);
 
-    let created = json(
-        call(
-            &app,
-            "POST",
-            "/api/v1/acls",
-            ("cookie", &fixture.root),
-            Some(serde_json::json!({
-                "name": "plans-only",
-                "resources": ["plans"]
-            })),
-        )
-        .await,
-    )
-    .await;
-    let acl_id = created["id"].as_str().expect("acl id");
-    let assigned = call(
-        &app,
-        "POST",
-        &format!("/api/v1/acls/{acl_id}/assign"),
-        ("cookie", &fixture.root),
-        Some(serde_json::json!({ "account_id": fixture.limited_id.to_string() })),
-    )
-    .await;
-    assert_eq!(assigned.status(), StatusCode::OK);
+    fixture
+        .harness
+        .grant(fixture.limited_id, Permission::PlanCreate)
+        .await;
 
-    let in_use = call(
-        &app,
-        "DELETE",
-        &format!("/api/v1/acls/{acl_id}"),
-        ("cookie", &fixture.root),
-        None,
-    )
-    .await;
-    assert_eq!(in_use.status(), StatusCode::CONFLICT);
-
-    // The limited admin may manage plans but not settings.
+    // With plan create, the limited administrator may create plans but still
+    // lacks email view.
     let plans = call(
         &app,
         "POST",
@@ -285,7 +177,21 @@ async fn an_assigned_acl_narrows_a_non_root_administrator_and_root_bypasses() {
     .await;
     assert_eq!(settings.status(), StatusCode::FORBIDDEN);
 
-    // The root administrator bypasses the ACL.
+    fixture
+        .harness
+        .grant(fixture.limited_id, Permission::EmailView)
+        .await;
+    let allowed = call(
+        &app,
+        "GET",
+        "/api/v1/email/settings",
+        ("cookie", &fixture.limited),
+        None,
+    )
+    .await;
+    assert_eq!(allowed.status(), StatusCode::NOT_FOUND);
+
+    // The root administrator bypasses permission checks.
     let root_plans = call(
         &app,
         "POST",
@@ -295,96 +201,6 @@ async fn an_assigned_acl_narrows_a_non_root_administrator_and_root_bypasses() {
     )
     .await;
     assert_eq!(root_plans.status(), StatusCode::CREATED);
-}
-
-#[tokio::test]
-async fn grants_endpoint_lists_the_current_account_permissions() {
-    let fixture = fixture().await;
-    let app = app(&fixture.harness);
-    let grants = json(
-        call(
-            &app,
-            "GET",
-            "/api/v1/acl/me",
-            ("cookie", &fixture.root),
-            None,
-        )
-        .await,
-    )
-    .await;
-    assert_eq!(grants["admin"], true);
-    let resources = grants["resources"].as_array().expect("a resource list");
-    assert!(resources.iter().any(|value| value == "settings"));
-    assert!(resources.iter().any(|value| value == "storage"));
-
-    // A regular account has no administrative resources.
-    let plain = json(
-        call(
-            &app,
-            "GET",
-            "/api/v1/acl/me",
-            ("cookie", &fixture.user),
-            None,
-        )
-        .await,
-    )
-    .await;
-    assert_eq!(plain["admin"], false);
-    assert_eq!(plain["resources"], serde_json::json!([]));
-
-    // A non-root administrator without an assigned ACL holds no grants.
-    let bare = json(
-        call(
-            &app,
-            "GET",
-            "/api/v1/acl/me",
-            ("cookie", &fixture.limited),
-            None,
-        )
-        .await,
-    )
-    .await;
-    assert_eq!(bare["admin"], true);
-    assert_eq!(bare["resources"], serde_json::json!([]));
-
-    // An assigned ACL narrows the resources the grants read reports, matching
-    // what the authorize check allows.
-    let created = json(
-        call(
-            &app,
-            "POST",
-            "/api/v1/acls",
-            ("cookie", &fixture.root),
-            Some(serde_json::json!({
-                "name": "storage-only",
-                "resources": ["storage"]
-            })),
-        )
-        .await,
-    )
-    .await;
-    let acl_id = created["id"].as_str().expect("acl id");
-    call(
-        &app,
-        "POST",
-        &format!("/api/v1/acls/{acl_id}/assign"),
-        ("cookie", &fixture.root),
-        Some(serde_json::json!({ "account_id": fixture.limited_id.to_string() })),
-    )
-    .await;
-    let narrowed = json(
-        call(
-            &app,
-            "GET",
-            "/api/v1/acl/me",
-            ("cookie", &fixture.limited),
-            None,
-        )
-        .await,
-    )
-    .await;
-    assert_eq!(narrowed["admin"], true);
-    assert_eq!(narrowed["resources"], serde_json::json!(["storage"]));
 }
 
 #[tokio::test]
@@ -471,89 +287,57 @@ async fn credential_secret_is_shown_once_and_editable_metadata_persists() {
 }
 
 #[tokio::test]
-async fn bearer_credentials_act_as_owner_and_refuse_invalid_or_unlisted_calls() {
+async fn administrator_credentials_require_permission_and_credentials_are_owner_scoped() {
     let fixture = fixture().await;
     let app = app(&fixture.harness);
 
+    let refused = call(
+        &app,
+        "POST",
+        "/api/v1/api-credentials",
+        ("cookie", &fixture.user),
+        Some(serde_json::json!({ "scope": "admin" })),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+
+    fixture
+        .harness
+        .grant(fixture.limited_id, Permission::ApiCredentialCreate)
+        .await;
     let created = json(
         call(
             &app,
             "POST",
             "/api/v1/api-credentials",
-            ("cookie", &fixture.user),
-            Some(serde_json::json!({ "scope": "end_user", "logging": true })),
+            ("cookie", &fixture.limited),
+            Some(serde_json::json!({ "scope": "admin" })),
         )
         .await,
     )
     .await;
-    let key_id = created["credential"]["key_id"]
-        .as_str()
-        .expect("key id")
-        .to_owned();
-    let secret = created["secret"].as_str().expect("secret").to_owned();
-    let bearer = format!("Bearer {key_id}:{secret}");
+    assert_eq!(created["credential"]["scope"], "admin");
+    let id = created["credential"]["id"].as_str().expect("id");
 
-    let response = call(
+    // Another account cannot edit or revoke a credential it does not own.
+    let foreign_edit = call(
         &app,
-        "GET",
-        "/api/v1/api-credentials",
-        ("authorization", &bearer),
+        "PATCH",
+        &format!("/api/v1/api-credentials/{id}"),
+        ("cookie", &fixture.user),
+        Some(serde_json::json!({ "memo": "hijacked" })),
+    )
+    .await;
+    assert_eq!(foreign_edit.status(), StatusCode::NOT_FOUND);
+    let foreign_revoke = call(
+        &app,
+        "DELETE",
+        &format!("/api/v1/api-credentials/{id}"),
+        ("cookie", &fixture.user),
         None,
     )
     .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let listed = json(response).await;
-    assert_eq!(listed.as_array().expect("credentials").len(), 1);
-
-    let invalid = call(
-        &app,
-        "GET",
-        "/api/v1/api-credentials",
-        ("authorization", &format!("Bearer {key_id}:wrong")),
-        None,
-    )
-    .await;
-    assert_eq!(invalid.status(), StatusCode::UNAUTHORIZED);
-
-    // A failed authentication is recorded in the API log.
-    let logs = fixture
-        .harness
-        .state
-        .operations
-        .logs(&domain_operations::AuditLogFilter::default())
-        .await
-        .expect("logs");
-    assert!(
-        logs.iter().any(
-            |entry| entry.kind() == domain_operations::AuditLogKind::Api && !entry.is_success()
-        )
-    );
-
-    let restricted = json(
-        call(
-            &app,
-            "POST",
-            "/api/v1/api-credentials",
-            ("cookie", &fixture.user),
-            Some(serde_json::json!({
-                "scope": "end_user",
-                "allowed_ips": ["203.0.113.10"]
-            })),
-        )
-        .await,
-    )
-    .await;
-    let key_id = restricted["credential"]["key_id"].as_str().expect("key id");
-    let secret = restricted["secret"].as_str().expect("secret");
-    let refused = call(
-        &app,
-        "GET",
-        "/api/v1/api-credentials",
-        ("authorization", &format!("Bearer {key_id}:{secret}")),
-        None,
-    )
-    .await;
-    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    assert_eq!(foreign_revoke.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

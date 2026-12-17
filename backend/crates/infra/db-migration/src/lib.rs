@@ -1,9 +1,10 @@
 //! `SeaORM` migrations for every panel table.
 
 use sea_orm_migration::prelude::*;
-
 pub mod m20261215_000001_panel_tables;
-pub mod m20261216_000001_parity_tables;
+pub mod m20261216_000001_web_interface;
+pub mod m20261216_000002_repair_web_interface;
+pub mod m20261216_000003_parity_tables;
 pub mod m20261217_000001_access_tables;
 pub mod m20261218_000001_security_tables;
 pub mod m20261219_000001_node_capacity;
@@ -16,7 +17,9 @@ impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         vec![
             Box::new(m20261215_000001_panel_tables::Migration),
-            Box::new(m20261216_000001_parity_tables::Migration),
+            Box::new(m20261216_000001_web_interface::Migration),
+            Box::new(m20261216_000002_repair_web_interface::Migration),
+            Box::new(m20261216_000003_parity_tables::Migration),
             Box::new(m20261217_000001_access_tables::Migration),
             Box::new(m20261218_000001_security_tables::Migration),
             Box::new(m20261219_000001_node_capacity::Migration),

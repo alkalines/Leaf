@@ -6,7 +6,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
 use domain_operations::{Alert, AlertId, AlertKind, AlertSeverity, TaskId};
-use domain_servers::{Server, ServerKind, ServerRepository, ServerSpec};
+use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec};
 use http_core::testing::Harness;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
 use tower::ServiceExt;
@@ -35,7 +35,7 @@ async fn json(response: Response) -> serde_json::Value {
 }
 
 async fn login(app: &Router, email: &str, password: &str) -> String {
-    let body = format!(r#"{{"email":"{email}","password":"{password}"}}"#);
+    let body = format!(r#"{{"identifier":"{email}","password":"{password}"}}"#);
     let response = send(
         app,
         Request::builder()
@@ -78,7 +78,7 @@ async fn call(
 fn server(owner: UserId, node: NodeId, name: &str) -> Server {
     Server::new(
         ServerId::new(),
-        owner,
+        ServerOwner::User(owner),
         node,
         name.to_owned(),
         ServerKind::Container,
@@ -112,6 +112,7 @@ async fn fixture() -> Fixture {
         .register("admin@example.com", "pw")
         .await
         .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
     let owner = harness
         .state
         .auth
@@ -709,4 +710,64 @@ async fn an_alert_raised_directly_can_be_listed_since_a_cutoff() {
     )
     .await;
     assert_eq!(malformed.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn log_and_monitoring_permissions_gate_their_own_routes() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let log_reader = fixture
+        .harness
+        .state
+        .auth
+        .register("logs@example.com", "pw")
+        .await
+        .expect("registers");
+    fixture
+        .harness
+        .grant(log_reader.id(), domain_access::Permission::LogList)
+        .await;
+    let log_cookie = login(&app, "logs@example.com", "pw").await;
+
+    let listed = call(&app, "GET", &log_cookie, "/api/v1/logs", None).await;
+    assert_eq!(listed.status(), StatusCode::OK);
+
+    let prune = call(
+        &app,
+        "DELETE",
+        &log_cookie,
+        "/api/v1/logs",
+        Some(serde_json::json!({ "before": "2026-12-15T10:00:00Z" })),
+    )
+    .await;
+    assert_eq!(prune.status(), StatusCode::FORBIDDEN);
+
+    let refused_sample = call(
+        &app,
+        "POST",
+        &log_cookie,
+        &format!("/api/v1/nodes/{}/samples", NodeId::new()),
+        Some(serde_json::json!({ "metric": "cpu", "value": 0.5 })),
+    )
+    .await;
+    assert_eq!(refused_sample.status(), StatusCode::FORBIDDEN);
+
+    let monitoring = fixture
+        .harness
+        .state
+        .auth
+        .register("monitoring@example.com", "pw")
+        .await
+        .expect("registers");
+    fixture
+        .harness
+        .grant(monitoring.id(), domain_access::Permission::MonitoringView)
+        .await;
+    let monitoring_cookie = login(&app, "monitoring@example.com", "pw").await;
+
+    let alerts = call(&app, "GET", &monitoring_cookie, "/api/v1/alerts", None).await;
+    assert_eq!(alerts.status(), StatusCode::OK);
+
+    let refused_logs = call(&app, "GET", &monitoring_cookie, "/api/v1/logs", None).await;
+    assert_eq!(refused_logs.status(), StatusCode::FORBIDDEN);
 }

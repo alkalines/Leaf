@@ -10,13 +10,10 @@ import {
   getPanelHostname,
   getPanelInfo,
   getPanelOperations,
-  getSupportAccess,
-  grantSupportAccess,
   issuePanelCertificate,
   repairPanelDatabase,
   restartPanelServices,
   restorePanelDatabase,
-  revokeSupportAccess,
   saveCloudSetup,
   saveLicense,
   searchPanel,
@@ -24,23 +21,29 @@ import {
   setPanelHostname,
   setUpdateRunning,
 } from "@/client"
+import { requireAdminPermission } from "@/components/admin/guard"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Select, SelectItem } from "@/components/ui/select"
 import {
   DataTable,
   Field,
   FormRow,
   Section,
+  SelectInput,
+  SelectOption,
   useAction,
   useList,
   useText,
 } from "@/features/admin/kit"
-import { requireAdminResource } from "@/features/sessions/guard"
 
 export const Route = createFileRoute("/_app/admin/panel")({
   beforeLoad: async ({ context }) => {
-    await requireAdminResource(context.queryClient, "settings")
+    await requireAdminPermission(context.queryClient, [
+      "panel view",
+      "panel update",
+      "settings view",
+      "settings list",
+    ])
   },
   component: PanelScreen,
 })
@@ -70,11 +73,6 @@ function PanelScreen() {
       return []
     }
   })
-  const support = useList(["panel", "support"], async () => {
-    const { data } = await getSupportAccess({ throwOnError: true })
-
-    return data ? [data] : []
-  })
   const license = useList(["panel", "license"], async () => {
     const { data } = await getLicense({ throwOnError: true })
 
@@ -95,7 +93,6 @@ function PanelScreen() {
     ["panel", "info"],
     ["panel", "operations"],
     ["panel", "certificate"],
-    ["panel", "support"],
     ["panel", "license"],
     ["panel", "cloud"],
   ]
@@ -146,17 +143,6 @@ function PanelScreen() {
       body: { domain: certDomain, lets_encrypt: certLetsEncrypt === "true" },
       throwOnError: true,
     })
-  }, invalidate)
-
-  const [supportHours, setSupportHours] = useText("24")
-  const grantSupport = useAction(async () => {
-    await grantSupportAccess({
-      body: { hours: Number(supportHours) },
-      throwOnError: true,
-    })
-  }, invalidate)
-  const revokeSupport = useAction(async () => {
-    await revokeSupportAccess({ throwOnError: true })
   }, invalidate)
 
   const [backupContent, setBackupContent] = useState("")
@@ -215,7 +201,6 @@ function PanelScreen() {
 
   const host = info.data?.[0]
   const cert = certificate.data?.[0]
-  const supportRecord = support.data?.[0]
   const licenseRecord = license.data?.[0]
   const cloudRecord = cloud.data?.[0]
 
@@ -277,11 +262,11 @@ function PanelScreen() {
         {current ? (
           <p className="text-sm text-muted-foreground">
             Maintenance:{" "}
-            <Badge tone={current.maintenance ? "warning" : "muted"}>
+            <Badge variant={current.maintenance ? "secondary" : "outline"}>
               {current.maintenance ? "on" : "off"}
             </Badge>{" "}
             Update running:{" "}
-            <Badge tone={current.update_running ? "warning" : "muted"}>
+            <Badge variant={current.update_running ? "secondary" : "outline"}>
               {current.update_running ? "yes" : "no"}
             </Badge>
           </p>
@@ -352,51 +337,16 @@ function PanelScreen() {
             required
           />
           <div className="flex flex-col gap-1.5">
-            <Select
+            <SelectInput
               id="cert-lets-encrypt"
               value={certLetsEncrypt}
-              onChange={(event) => setCertLetsEncrypt(event.target.value)}
+              onChange={setCertLetsEncrypt}
             >
-              <SelectItem value="false">Self-signed</SelectItem>
-              <SelectItem value="true">Let's Encrypt</SelectItem>
-            </Select>
+              <SelectOption value="false">Self-signed</SelectOption>
+              <SelectOption value="true">Let's Encrypt</SelectOption>
+            </SelectInput>
           </div>
         </FormRow>
-      </Section>
-
-      <Section
-        title="Support access"
-        error={support.error ?? grantSupport.error ?? revokeSupport.error}
-      >
-        {supportRecord ? (
-          <p className="text-sm text-muted-foreground">
-            {supportRecord.active ? "Active" : "Inactive"}
-            {supportRecord.revoked ? " · revoked" : ""} · expires{" "}
-            {supportRecord.expires_at}
-          </p>
-        ) : null}
-        <FormRow
-          submit="Grant access"
-          pending={grantSupport.isPending}
-          onSubmit={() => grantSupport.mutate(undefined)}
-        >
-          <Field
-            id="support-hours"
-            label="Hours"
-            type="number"
-            value={supportHours}
-            onChange={setSupportHours}
-            required
-          />
-        </FormRow>
-        <Button
-          variant="destructive"
-          size="sm"
-          disabled={revokeSupport.isPending}
-          onClick={() => revokeSupport.mutate(undefined)}
-        >
-          Revoke access
-        </Button>
       </Section>
 
       <Section
@@ -480,14 +430,14 @@ function PanelScreen() {
           onSubmit={() => saveLicenseAction.mutate(undefined)}
         >
           <div className="flex flex-col gap-1.5">
-            <Select
+            <SelectInput
               id="license-valid"
               value={licenseValid}
-              onChange={(event) => setLicenseValid(event.target.value)}
+              onChange={setLicenseValid}
             >
-              <SelectItem value="true">Valid</SelectItem>
-              <SelectItem value="false">Invalid</SelectItem>
-            </Select>
+              <SelectOption value="true">Valid</SelectOption>
+              <SelectOption value="false">Invalid</SelectOption>
+            </SelectInput>
           </div>
           <Field
             id="license-expiry"

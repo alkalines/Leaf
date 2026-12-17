@@ -10,12 +10,18 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+async-trait.workspace = true
 utoipa.workspace = true
 leaf-config.workspace = true
 leaf-telemetry.workspace = true
 leaf-kernel.workspace = true
+leaf-mailer.workspace = true
 app-auth.workspace = true
 app-access.workspace = true
+app-api-keys.workspace = true
+app-organizations.workspace = true
+app-settings.workspace = true
+app-sso.workspace = true
 app-nodes.workspace = true
 app-servers.workspace = true
 app-media.workspace = true
@@ -28,10 +34,14 @@ app-clustering.workspace = true
 app-platform.workspace = true
 app-dns.workspace = true
 domain-access.workspace = true
+domain-api-keys.workspace = true
+domain-organizations.workspace = true
+domain-sessions.workspace = true
+domain-servers.workspace = true
+domain-sso.workspace = true
 domain-users.workspace = true
 domain-platform.workspace = true
 domain-nodes.workspace = true
-async-trait.workspace = true
 db-entities.workspace = true
 persistence.workspace = true
 panel-adapters.workspace = true
@@ -40,9 +50,13 @@ jobs.workspace = true
 pki.workspace = true
 crypto.workspace = true
 http-core.workspace = true
+http-access.workspace = true
+http-settings.workspace = true
+http-organizations.workspace = true
+http-api-keys.workspace = true
+http-sso.workspace = true
 http-sessions.workspace = true
 http-users.workspace = true
-http-access.workspace = true
 http-nodes.workspace = true
 http-servers.workspace = true
 http-media.workspace = true
@@ -58,21 +72,24 @@ sea-orm.workspace = true
 governor.workspace = true
 tower-http.workspace = true
 tower-sessions.workspace = true
+tower-sessions-sqlx-store.workspace = true
 tower_governor.workspace = true
+sqlx.workspace = true
 tokio.workspace = true
 tracing.workspace = true
-workspace-hack = { version = "0.1", path = "../../crates/workspace-hack" }
-lettre = { version = "0.11.26", default-features = false, features = ["builder", "smtp-transport", "tokio1", "rustls-tls"] }
-ldap3 = { version = "0.12.1", default-features = false, features = ["sync", "tls-rustls-ring"] }
-sysinfo = "0.40.5"
-chacha20poly1305 = "0.10.1"
-base64 = "0.22.1"
+lettre.workspace = true
+ldap3.workspace = true
+sysinfo.workspace = true
+chacha20poly1305.workspace = true
+base64.workspace = true
 instant-acme.workspace = true
 russh.workspace = true
 russh-sftp.workspace = true
 rand010 = { package = "rand", version = "0.10" }
+workspace-hack = { version = "0.1", path = "../../crates/workspace-hack" }
 
 [dev-dependencies]
+tower.workspace = true
 domain-servers = { path = "../../crates/domain/domain-servers", features = ["fakes"] }
 domain-nodes = { path = "../../crates/domain/domain-nodes", features = ["fakes"] }
 domain-platform = { path = "../../crates/domain/domain-platform", features = ["fakes"] }

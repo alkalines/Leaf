@@ -6,22 +6,33 @@
 
 use std::sync::Arc;
 
-use app_access::{ClientFeatures, RoleService, SubuserService};
-use app_auth::{AuthService, PasswordHasher, SecurityService, TotpProvider};
+use app_access::{AccessService, ClientFeatures, SubuserService};
+use app_auth::{
+    AuthPorts, AuthService, CaptchaVerifier, EmailChangeLog, InMemoryEmailChangeLog, Mailer,
+    PasswordHasher, SecretGenerator, TotpProvider,
+};
 use app_backups::BackupService;
 use app_clustering::ClusteringService;
-use app_dns::{DnsService, LocalDnsBackend, ReverseCipher};
+use app_dns::{DnsService, LocalDnsBackend};
 use app_firewall::FirewallService;
 use app_media::MediaService;
 use app_networking::NetworkingService;
 use app_nodes::NodeService;
 use app_operations::OperationsService;
+use app_organizations::OrganizationService;
 use app_platform::{PanelPorts, PanelService, PlatformService, ToolsService};
 use app_servers::ServerService;
+use app_settings::SettingsService;
+use app_sso::fakes::{
+    FakeOAuthClient, FakeOidcClient, FakeSessionIssuer, FakeWebauthnEngine, FixedSecretKey,
+    InMemoryChallengeStore,
+};
+use app_sso::{HmacHandoffSigner, SsoPorts, SsoService};
 use app_storage::StorageService;
 use domain_access::fakes::{
     InMemoryAccessEvents, InMemoryRoleRepository, InMemorySubuserRepository, RecordingSftpRevoker,
 };
+use domain_access::{Permission, RoleRepository};
 use domain_backups::fakes::{
     InMemoryBackupPlanRepository, InMemoryBackupRepository, InMemoryBackupServerRepository,
 };
@@ -40,26 +51,26 @@ use domain_operations::fakes::{
     InMemoryAuditLogRepository, InMemoryMonitoringRepository, InMemoryTaskRepository,
 };
 use domain_platform::ports::{
-    InMemoryAclRepository, InMemoryApiCredentialRepository, InMemoryBaremetalRepository,
-    InMemoryEmailTemplateRepository, InMemoryHighAvailabilityRepository, InMemoryHookRepository,
-    InMemoryImportSourceRepository, InMemoryLoadBalancerRepository, InMemoryNodeGroupRepository,
-    InMemoryNoticeRepository, InMemoryPanelSettingsRepository, InMemoryPassthroughDeviceRepository,
-    InMemoryRecipeRepository, InMemoryServerGroupRepository, InMemoryUserPlanRepository,
-    InMemoryVpsPlanRepository,
+    InMemoryApiCredentialRepository, InMemoryBaremetalRepository, InMemoryEmailTemplateRepository,
+    InMemoryHighAvailabilityRepository, InMemoryHookRepository, InMemoryImportSourceRepository,
+    InMemoryLoadBalancerRepository, InMemoryNodeGroupRepository, InMemoryNoticeRepository,
+    InMemoryPanelSettingsRepository, InMemoryPassthroughDeviceRepository, InMemoryRecipeRepository,
+    InMemoryServerGroupRepository, InMemoryUserPlanRepository, InMemoryVpsPlanRepository,
 };
 use domain_servers::fakes::{FakeJobQueue, InMemoryServerRepository};
+use domain_sessions::fakes::InMemorySessionRepository;
 use domain_storage::fakes::{
     InMemoryDiskRepository, InMemoryPoolRepository, InMemoryStorageServerRepository,
     InMemoryVolumeRepository,
 };
 use domain_users::PasswordHash;
-use domain_users::code::InMemoryLoginCodeRepository;
-use domain_users::fakes::InMemoryUserRepository;
-use domain_users::security::{InMemoryDirectoryAuthenticator, InMemorySecuritySettingsRepository};
-use domain_users::session::InMemoryUserSessionRepository;
+use domain_users::fakes::{
+    InMemoryAuthSettingsRepository, InMemoryDirectoryAuthenticator, InMemoryTokenRepository,
+    InMemoryUserRepository,
+};
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::fakes::{FixedClock, RecordingMailer, ReverseCipher as FakeCipher};
+use leaf_kernel::fakes::{FixedClock, ReverseCipher as FakeCipher};
 use tower_sessions::MemoryStore;
 
 use crate::AppState;
@@ -93,17 +104,123 @@ impl TotpProvider for CountingTotp {
     }
 
     fn verify_at(&self, secret: &str, code: &str, unix_seconds: u64) -> bool {
-        self.code_at(secret, unix_seconds)
-            .is_ok_and(|expected| expected == code)
+        code == format!("{secret}:{}", unix_seconds / 30)
     }
 
     fn otpauth_uri(&self, secret: &str, account: &str) -> Result<String, DomainError> {
-        Ok(format!("otpauth://totp/Leaf:{account}?secret={secret}"))
+        Ok(format!("otpauth://totp/leaf:{account}?secret={secret}"))
+    }
+}
+
+/// A secret generator whose outputs are predictable per call.
+pub struct CountingSecrets;
+
+impl SecretGenerator for CountingSecrets {
+    fn secret(&self) -> String {
+        "secret-value".to_owned()
+    }
+
+    fn code(&self) -> String {
+        "123456".to_owned()
+    }
+
+    fn recovery_code(&self) -> String {
+        "RECOVERY".to_owned()
+    }
+
+    fn digest(&self, secret: &str) -> String {
+        format!("digest:{secret}")
+    }
+}
+
+/// A mailer that records what it was asked to send.
+#[derive(Debug, Default)]
+pub struct RecordingMailer {
+    messages: std::sync::Mutex<Vec<(String, String)>>,
+}
+
+impl RecordingMailer {
+    /// The `(to, token)` pairs recorded so far.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if the mail log mutex was poisoned.
+    #[must_use]
+    pub fn messages(&self) -> Vec<(String, String)> {
+        self.messages
+            .lock()
+            .expect("the mail log is not poisoned")
+            .clone()
+    }
+}
+
+impl Mailer for RecordingMailer {
+    fn send_password_reset(&self, to: &str, token: &str) -> Result<(), DomainError> {
+        self.messages
+            .lock()
+            .expect("the mail log is not poisoned")
+            .push((to.to_owned(), token.to_owned()));
+        Ok(())
+    }
+
+    fn send_email_verification(&self, to: &str, token: &str) -> Result<(), DomainError> {
+        self.messages
+            .lock()
+            .expect("the mail log is not poisoned")
+            .push((to.to_owned(), token.to_owned()));
+        Ok(())
+    }
+
+    fn send_two_factor_code(&self, to: &str, code: &str) -> Result<(), DomainError> {
+        self.messages
+            .lock()
+            .expect("the mail log is not poisoned")
+            .push((to.to_owned(), code.to_owned()));
+        Ok(())
     }
 }
 
 /// The instant every test starts at.
 pub const NOW: &str = "2026-12-15T10:00:00Z";
+
+/// The SSO service over fakes for the test harness.
+fn test_sso(
+    users: Arc<InMemoryUserRepository>,
+    organization_repo: Arc<domain_organizations::fakes::InMemoryOrganizationRepository>,
+    clock: Arc<dyn Clock>,
+) -> SsoService {
+    SsoService::new(SsoPorts {
+        users,
+        organizations: organization_repo,
+        providers: Arc::new(domain_sso::fakes::InMemoryIdentityProviderRepository::default()),
+        identities: Arc::new(domain_sso::fakes::InMemoryLinkedIdentityRepository::default()),
+        passkeys: Arc::new(domain_sso::fakes::InMemoryPasskeyRepository::default()),
+        email_changes: Arc::new(domain_sso::fakes::InMemoryEmailChangeRepository::default()),
+        oidc: Arc::new(FakeOidcClient::default()),
+        oauth: Arc::new(FakeOAuthClient::default()),
+        sessions: Arc::new(FakeSessionIssuer::default()),
+        handoff: Arc::new(HmacHandoffSigner::new(
+            Arc::new(FixedSecretKey::new("test-handoff-secret")),
+            Arc::clone(&clock),
+        )),
+        clock,
+        web: Arc::new(FakeWebauthnEngine),
+        challenges: Arc::new(InMemoryChallengeStore::default()),
+    })
+}
+
+/// An `OrganizationResources` that never reports owned servers.
+struct HarnessResources;
+
+#[async_trait::async_trait]
+impl app_organizations::OrganizationResources for HarnessResources {
+    async fn owns_servers(
+        &self,
+        _organization_id: leaf_kernel::id::OrganizationId,
+    ) -> Result<bool, DomainError> {
+        Ok(false)
+    }
+}
 
 /// Services over fakes, plus the pieces a test needs to assert against.
 pub struct Harness {
@@ -111,6 +228,10 @@ pub struct Harness {
     pub state: AppState,
     /// The accounts, so a test can assert what the API stored.
     pub users: Arc<InMemoryUserRepository>,
+    /// The roles.
+    pub roles: Arc<InMemoryRoleRepository>,
+    /// The device sessions.
+    pub sessions: Arc<InMemorySessionRepository>,
     /// The nodes.
     pub nodes: Arc<InMemoryNodeRepository>,
     /// The servers.
@@ -119,35 +240,32 @@ pub struct Harness {
     pub jobs: Arc<FakeJobQueue>,
     /// The node the fake gateway answers for, once a test registers one.
     pub gateway: Arc<FakeNodeGateway>,
-    /// The roles and their assignments.
-    pub roles: Arc<InMemoryRoleRepository>,
+    /// The session store, shared with the middleware.
+    pub store: MemoryStore,
+    /// The clock every service reads.
+    pub clock: Arc<dyn Clock>,
+    /// The fixed clock behind [`Harness::clock`], for tests that advance time.
+    pub fixed_clock: Arc<FixedClock>,
+    /// The ISO library.
+    pub isos: Arc<InMemoryIsoRepository>,
     /// The subuser assignments.
     pub subusers: Arc<InMemorySubuserRepository>,
     /// The SFTP revocations the subuser service asked for.
     pub revoker: Arc<RecordingSftpRevoker>,
     /// The access events the subuser service recorded.
     pub access_events: Arc<InMemoryAccessEvents>,
-    /// The mail the services sent.
-    pub mailer: Arc<RecordingMailer>,
-    /// The one-time codes issued.
-    pub codes: Arc<InMemoryLoginCodeRepository>,
-    /// The device sessions recorded.
-    pub user_sessions: Arc<InMemoryUserSessionRepository>,
-    /// The session store, shared with the middleware.
-    pub store: MemoryStore,
+    /// The directory authenticator behind the auth service.
+    pub directory: Arc<InMemoryDirectoryAuthenticator>,
     /// The update source behind the panel service.
     pub updates: Arc<domain_platform::host_ports::FakeUpdateSource>,
     /// The panel host fake behind the panel service.
     pub host: Arc<domain_platform::host_ports::FakePanelHost>,
-    /// The ISO library.
-    pub isos: Arc<InMemoryIsoRepository>,
     /// The database maintenance fake behind the panel service.
     pub database: Arc<domain_platform::host_ports::FakeDatabaseMaintenance>,
-    pub clock: Arc<dyn Clock>,
-    /// The fixed clock behind `clock`, so a test can advance time.
-    pub fixed_clock: Arc<FixedClock>,
-    /// The directory authenticator behind the security service.
-    pub directory: Arc<InMemoryDirectoryAuthenticator>,
+    /// The kernel mailer's log behind the panel service.
+    pub mailer: Arc<leaf_kernel::fakes::RecordingMailer>,
+    /// The auth mailer's log.
+    pub mail: Arc<RecordingMailer>,
 }
 
 impl Harness {
@@ -167,22 +285,44 @@ impl Harness {
     #[must_use]
     pub fn new(known_node: leaf_kernel::id::NodeId) -> Self {
         let users = Arc::new(InMemoryUserRepository::default());
+        let roles = Arc::new(InMemoryRoleRepository::default());
+        let sessions = Arc::new(InMemorySessionRepository::default());
         let nodes = Arc::new(InMemoryNodeRepository::default());
         let servers = Arc::new(InMemoryServerRepository::default());
         let jobs = Arc::new(FakeJobQueue::default());
         let gateway = Arc::new(FakeNodeGateway::answering_for(known_node));
         let fixed_clock = Arc::new(FixedClock::new(NOW.parse().expect("a valid instant")));
         let clock: Arc<dyn Clock> = fixed_clock.clone();
-        let roles = Arc::new(InMemoryRoleRepository::default());
+        let mail = Arc::new(RecordingMailer::default());
+        let email_changes: Arc<dyn EmailChangeLog> = Arc::new(InMemoryEmailChangeLog::default());
+        let tokens = Arc::new(InMemoryTokenRepository::default());
+        let captcha: Arc<dyn CaptchaVerifier> = Arc::new(app_auth::NoCaptcha);
+        let directory = Arc::new(InMemoryDirectoryAuthenticator::default());
+        let auth_settings = Arc::new(InMemoryAuthSettingsRepository::default());
         let subusers = Arc::new(InMemorySubuserRepository::default());
         let revoker = Arc::new(RecordingSftpRevoker::default());
         let access_events = Arc::new(InMemoryAccessEvents::default());
 
-        let auth = Arc::new(AuthService::new(
-            users.clone(),
-            Arc::new(PlainHasher),
-            Arc::new(CountingTotp),
+        let auth = Arc::new(AuthService::new(AuthPorts {
+            users: users.clone(),
+            tokens,
+            sessions: sessions.clone(),
+            email_changes,
+            hasher: Arc::new(PlainHasher),
+            totp: Arc::new(CountingTotp),
+            secrets: Arc::new(CountingSecrets),
+            mailer: mail.clone(),
+            captcha,
+            directory: directory.clone(),
+            settings: auth_settings,
+            cipher: Arc::new(FakeCipher),
+            clock: Arc::clone(&clock),
+        }));
+        let access = Arc::new(AccessService::new(roles.clone(), users.clone()));
+        let session_service = Arc::new(app_auth::SessionService::new(
+            sessions.clone(),
             Arc::clone(&clock),
+            leaf_kernel::policy::SessionPolicy::default(),
         ));
         let node_service = Arc::new(NodeService::new(
             nodes.clone(),
@@ -197,7 +337,7 @@ impl Harness {
             jobs.clone(),
             gateway.clone(),
             Arc::new(domain_servers::fakes::InMemoryConsoleSessionRepository::default()),
-            Arc::new(ReverseCipher),
+            Arc::new(FakeCipher),
             Arc::new(domain_servers::addresses::FakeAddressAllocator::new()),
             Arc::new(InMemoryVpsPlanRepository::default()),
             Arc::new(InMemoryVolumeRepository::default()),
@@ -205,7 +345,6 @@ impl Harness {
             audit_logs.clone(),
             Arc::new(InMemoryPassthroughDeviceRepository::default()),
         ));
-        let role_service = Arc::new(RoleService::new(roles.clone(), users.clone()));
         let subuser_service = Arc::new(SubuserService::new(
             subusers.clone(),
             users.clone(),
@@ -214,7 +353,6 @@ impl Harness {
             revoker.clone(),
             access_events.clone(),
         ));
-
         let templates = Arc::new(InMemoryTemplateRepository::default());
         let isos = Arc::new(InMemoryIsoRepository::default());
         let media = Arc::new(MediaService::new(
@@ -278,7 +416,6 @@ impl Harness {
         let platform = Arc::new(PlatformService::new(
             Arc::new(InMemoryVpsPlanRepository::default()),
             Arc::new(InMemoryUserPlanRepository::default()),
-            Arc::new(InMemoryAclRepository::default()),
             Arc::new(InMemoryApiCredentialRepository::default()),
             Arc::new(InMemoryNodeGroupRepository::default()),
             Arc::new(InMemoryImportSourceRepository::default()),
@@ -302,24 +439,7 @@ impl Harness {
             ip_pools.clone(),
             servers.clone(),
             Arc::new(LocalDnsBackend::default()),
-            Arc::new(ReverseCipher),
-        ));
-        let codes = Arc::new(InMemoryLoginCodeRepository::default());
-        let user_sessions = Arc::new(InMemoryUserSessionRepository::default());
-        let security_settings = Arc::new(InMemorySecuritySettingsRepository::default());
-        let mailer = Arc::new(RecordingMailer::default());
-        let directory = Arc::new(InMemoryDirectoryAuthenticator::default());
-        let security = Arc::new(SecurityService::new(
-            auth.clone(),
-            users.clone(),
-            codes.clone(),
-            user_sessions.clone(),
-            security_settings,
-            directory.clone(),
-            mailer.clone(),
             Arc::new(FakeCipher),
-            Arc::new(PlainHasher),
-            Arc::clone(&clock),
         ));
         let tools = Arc::new(ToolsService::new(
             Arc::new(domain_platform::tools_ports::InMemoryContainerStore::default()),
@@ -337,6 +457,7 @@ impl Harness {
         let updates = Arc::new(domain_platform::host_ports::FakeUpdateSource::default());
         let database = Arc::new(domain_platform::host_ports::FakeDatabaseMaintenance::default());
         let host = Arc::new(domain_platform::host_ports::FakePanelHost::default());
+        let mailer = Arc::new(leaf_kernel::fakes::RecordingMailer::default());
         let panel = Arc::new(PanelService::new(PanelPorts {
             host: host.clone(),
             updates: updates.clone(),
@@ -356,16 +477,41 @@ impl Harness {
             servers: servers.clone(),
             update_key: "test-update-key".to_owned(),
         }));
+        let organization_repo =
+            Arc::new(domain_organizations::fakes::InMemoryOrganizationRepository::default());
+        let organizations = Arc::new(OrganizationService::new(
+            organization_repo.clone(),
+            users.clone(),
+            Arc::clone(&clock),
+            Arc::new(HarnessResources),
+            Arc::new(app_organizations::InMemoryActiveOrganizationStore::default()),
+        ));
+        let settings = Arc::new(SettingsService::new(Arc::new(
+            domain_settings::fakes::InMemorySettingsRepository::default(),
+        )));
+        let sso = Arc::new(test_sso(
+            users.clone(),
+            organization_repo.clone(),
+            Arc::clone(&clock),
+        ));
+
+        let api_keys = Arc::new(app_api_keys::ApiKeyService::new(
+            Arc::new(domain_api_keys::fakes::InMemoryApiKeyRepository::default()),
+            users.clone(),
+            roles.clone(),
+            organization_repo,
+            Arc::clone(&clock),
+            Arc::new(app_api_keys::Sha256SecretHasher),
+        ));
 
         Self {
             state: AppState {
                 auth,
-                security,
+                session_service,
                 tools,
                 panel,
                 nodes: node_service,
                 servers: server_service,
-                roles: role_service,
                 subusers: subuser_service,
                 media,
                 storage,
@@ -378,28 +524,70 @@ impl Harness {
                 dns,
                 cipher: Arc::new(FakeCipher),
                 features: ClientFeatures::default(),
+                access,
+                organizations,
+                settings,
+                sso,
                 stats_interval: std::time::Duration::from_millis(1),
+                two_factor_requirement: leaf_kernel::policy::TwoFactorRequirement::None,
+                api_keys: Some(api_keys),
+                clock: clock.clone(),
             },
             users,
+            roles,
+            sessions,
             nodes,
             servers,
             jobs,
             gateway,
-            roles,
+            isos,
             subusers,
             revoker,
             access_events,
+            directory,
+            updates,
+            host,
+            database,
             mailer,
-            codes,
-            user_sessions,
+            mail,
             store: MemoryStore::default(),
             clock,
             fixed_clock,
-            directory,
-            updates,
-            database,
-            host,
-            isos,
         }
+    }
+
+    /// Grant a user the Root Admin role, as the first-account seed would.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the fake role store refuses the assignment.
+    pub async fn grant_root_admin(&self, user_id: leaf_kernel::id::UserId) {
+        let role = domain_access::Role::root_admin(leaf_kernel::id::RoleId::new());
+        let _ = self.roles.create(&role).await;
+        self.roles
+            .assign(user_id, role.id())
+            .await
+            .expect("assigns");
+    }
+
+    /// Grant a user a permission through a dedicated role.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the role name is rejected or the fake store refuses the
+    /// assignment.
+    pub async fn grant(&self, user_id: leaf_kernel::id::UserId, permission: Permission) {
+        let role = domain_access::Role::new(
+            leaf_kernel::id::RoleId::new(),
+            format!("grant-{}", permission.as_str()),
+            std::collections::BTreeSet::from([permission]),
+            None,
+        )
+        .expect("valid role");
+        let _ = self.roles.create(&role).await;
+        self.roles
+            .assign(user_id, role.id())
+            .await
+            .expect("assigns");
     }
 }

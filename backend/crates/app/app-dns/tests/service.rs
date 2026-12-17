@@ -13,7 +13,7 @@ use domain_networking::{
 };
 use domain_platform::ports::InMemoryDnsPlanRepository;
 use domain_servers::fakes::InMemoryServerRepository;
-use domain_servers::{Server, ServerKind, ServerRepository, ServerSpec};
+use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec};
 use leaf_kernel::id::{NodeId, UserId};
 
 fn service() -> (
@@ -248,7 +248,7 @@ async fn forwarding_a_domain_refuses_a_duplicate_and_can_be_removed() {
     let owner = UserId::new();
     let mut server = Server::new(
         leaf_kernel::id::ServerId::new(),
-        owner,
+        ServerOwner::User(owner),
         node,
         "web".to_owned(),
         ServerKind::Vm,

@@ -17,11 +17,11 @@ pub use networking::{
     PgVpcRepository,
 };
 pub use other::{
-    PgAclRepository, PgApiCredentialRepository, PgAuditLogRepository, PgBackupPlanRepository,
-    PgBackupRepository, PgBackupServerRepository, PgBaremetalRepository,
-    PgConsoleSessionRepository, PgDatacenterRepository, PgDnsPlanRepository,
-    PgEmailTemplateRepository, PgFirewallPlanRepository, PgHighAvailabilityRepository,
-    PgHookRepository, PgImportSourceRepository, PgLoadBalancerRepository, PgMonitoringRepository,
+    PgApiCredentialRepository, PgAuditLogRepository, PgBackupPlanRepository, PgBackupRepository,
+    PgBackupServerRepository, PgBaremetalRepository, PgConsoleSessionRepository,
+    PgDatacenterRepository, PgDnsPlanRepository, PgEmailTemplateRepository,
+    PgFirewallPlanRepository, PgHighAvailabilityRepository, PgHookRepository,
+    PgImportSourceRepository, PgLoadBalancerRepository, PgMonitoringRepository,
     PgNodeGroupRepository, PgNoticeRepository, PgPanelSettingsRepository,
     PgPassthroughDeviceRepository, PgRecipeRepository, PgServerFirewallRepository,
     PgServerGroupRepository, PgTaskRepository, PgUserPlanRepository, PgVpsPlanRepository,

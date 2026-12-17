@@ -15,23 +15,27 @@ import {
   removeOrphanedDisk,
   resizeVolume,
 } from "@/client"
+import { requireAdminPermission } from "@/components/admin/guard"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Select, SelectItem } from "@/components/ui/select"
 import {
   DataTable,
   Field,
   FormRow,
   Section,
+  SelectInput,
+  SelectOption,
   useAction,
   useList,
   useText,
 } from "@/features/admin/kit"
-import { requireAdminResource } from "@/features/sessions/guard"
 
 export const Route = createFileRoute("/_app/admin/storage")({
   beforeLoad: async ({ context }) => {
-    await requireAdminResource(context.queryClient, "storage")
+    await requireAdminPermission(context.queryClient, [
+      "storage list",
+      "volume list",
+    ])
   },
   component: StorageScreen,
 })
@@ -288,18 +292,18 @@ function StorageScreen() {
             required
           />
           <div className="flex flex-col gap-1.5">
-            <Select
+            <SelectInput
               id="volume-pool"
               value={volumePool}
-              onChange={(event) => setVolumePool(event.target.value)}
+              onChange={setVolumePool}
             >
-              <SelectItem value="">Pick a pool</SelectItem>
+              <SelectOption value="">Pick a pool</SelectOption>
               {(pools.data ?? []).map((pool) => (
-                <SelectItem key={pool.id} value={pool.id}>
+                <SelectOption key={pool.id} value={pool.id}>
                   {pool.name}
-                </SelectItem>
+                </SelectOption>
               ))}
-            </Select>
+            </SelectInput>
           </div>
           <Field
             id="volume-size"

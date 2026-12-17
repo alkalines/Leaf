@@ -48,6 +48,10 @@ pub enum DomainError {
         /// Seconds the caller must wait.
         retry_after_seconds: u64,
     },
+
+    /// The caller exceeded a rate limit.
+    #[error("{0}")]
+    TooManyRequests(String),
 }
 
 impl DomainError {

@@ -77,6 +77,8 @@ async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
     let owner = Actor {
         user_id: UserId::new(),
         is_admin: false,
+        organizations: Vec::new(),
+        allowed_nodes: None,
     };
 
     let created = service
@@ -176,11 +178,13 @@ async fn a_deletion_requested_through_the_service_removes_the_instance_and_the_r
     let owner = Actor {
         user_id: UserId::new(),
         is_admin: false,
+        organizations: Vec::new(),
+        allowed_nodes: None,
     };
 
     let created = service
         .create(
-            owner,
+            owner.clone(),
             NewServer {
                 node_id,
                 name: "mine".to_owned(),

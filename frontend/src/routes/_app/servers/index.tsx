@@ -24,7 +24,13 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Select, SelectItem } from "@/components/ui/select"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import {
   Table,
   TableBody,
@@ -33,6 +39,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { SelectInput, SelectOption } from "@/features/admin/kit"
 import { errorMessage } from "@/features/sessions/hooks"
 import { keys, toApiError } from "@/lib/api"
 
@@ -225,7 +232,7 @@ function ServersScreen() {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-xl font-semibold">Servers</h1>
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild>
@@ -258,103 +265,91 @@ function ServersScreen() {
               </div>
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="kind">Kind</Label>
-                <Select
-                  id="kind"
-                  value={kind}
-                  onChange={(event) => setKind(event.target.value)}
-                >
-                  <SelectItem value="container">Container</SelectItem>
-                  <SelectItem value="vm">Virtual machine</SelectItem>
-                  <SelectItem value="game">Game server</SelectItem>
+                <Select value={kind} onValueChange={setKind}>
+                  <SelectTrigger id="kind" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="container">Container</SelectItem>
+                    <SelectItem value="vm">Virtual machine</SelectItem>
+                    <SelectItem value="game">Game server</SelectItem>
+                  </SelectContent>
                 </Select>
               </div>
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="node">Node</Label>
                 <Select
-                  id="node"
-                  value={nodeId}
-                  onChange={(event) => setNodeId(event.target.value)}
+                  value={nodeId === "" ? undefined : nodeId}
+                  onValueChange={setNodeId}
                 >
-                  <SelectItem value="">Pick a node</SelectItem>
-                  {online.map((node) => (
-                    <SelectItem key={node.id} value={node.id}>
-                      {node.name}
-                    </SelectItem>
-                  ))}
+                  <SelectTrigger id="node" className="w-full">
+                    <SelectValue placeholder="Pick a node" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {online.map((node) => (
+                      <SelectItem key={node.id} value={node.id}>
+                        {node.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
                 </Select>
               </div>
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="template">Template</Label>
-                <Select
+                <SelectInput
                   id="template"
                   value={templateId}
-                  onChange={(event) => setTemplateId(event.target.value)}
+                  onChange={setTemplateId}
                 >
-                  <SelectItem value="">None</SelectItem>
+                  <SelectOption value="">None</SelectOption>
                   {(templates.data ?? [])
                     .filter((template) => template.enabled)
                     .map((template) => (
-                      <SelectItem key={template.id} value={template.id}>
+                      <SelectOption key={template.id} value={template.id}>
                         {template.name}
-                      </SelectItem>
+                      </SelectOption>
                     ))}
-                </Select>
+                </SelectInput>
               </div>
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="iso">ISO</Label>
-                <Select
-                  id="iso"
-                  value={isoId}
-                  onChange={(event) => setIsoId(event.target.value)}
-                >
-                  <SelectItem value="">None</SelectItem>
+                <SelectInput id="iso" value={isoId} onChange={setIsoId}>
+                  <SelectOption value="">None</SelectOption>
                   {(isos.data ?? []).map((iso) => (
-                    <SelectItem key={iso.id} value={iso.id}>
+                    <SelectOption key={iso.id} value={iso.id}>
                       {iso.name}
-                    </SelectItem>
+                    </SelectOption>
                   ))}
-                </Select>
+                </SelectInput>
               </div>
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="plan">Plan</Label>
-                <Select
-                  id="plan"
-                  value={planId}
-                  onChange={(event) => setPlanId(event.target.value)}
-                >
-                  <SelectItem value="">None</SelectItem>
+                <SelectInput id="plan" value={planId} onChange={setPlanId}>
+                  <SelectOption value="">None</SelectOption>
                   {(plans.data ?? []).map((plan) => (
-                    <SelectItem key={plan.id} value={plan.id}>
+                    <SelectOption key={plan.id} value={plan.id}>
                       {plan.name}
-                    </SelectItem>
+                    </SelectOption>
                   ))}
-                </Select>
+                </SelectInput>
               </div>
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="vpc">VPC</Label>
-                <Select
-                  id="vpc"
-                  value={vpcId}
-                  onChange={(event) => setVpcId(event.target.value)}
-                >
-                  <SelectItem value="">None</SelectItem>
+                <SelectInput id="vpc" value={vpcId} onChange={setVpcId}>
+                  <SelectOption value="">None</SelectOption>
                   {(vpcs.data ?? []).map((vpc) => (
-                    <SelectItem key={vpc.id} value={vpc.id}>
+                    <SelectOption key={vpc.id} value={vpc.id}>
                       {vpc.name}
-                    </SelectItem>
+                    </SelectOption>
                   ))}
-                </Select>
+                </SelectInput>
               </div>
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="ipv6">IPv6</Label>
-                <Select
-                  id="ipv6"
-                  value={ipv6}
-                  onChange={(event) => setIpv6(event.target.value)}
-                >
-                  <SelectItem value="no">No</SelectItem>
-                  <SelectItem value="yes">Yes</SelectItem>
-                </Select>
+                <SelectInput id="ipv6" value={ipv6} onChange={setIpv6}>
+                  <SelectOption value="no">No</SelectOption>
+                  <SelectOption value="yes">Yes</SelectOption>
+                </SelectInput>
               </div>
               {planChosen ? null : (
                 <div className="grid grid-cols-3 gap-3">
@@ -422,25 +417,25 @@ function ServersScreen() {
         </div>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="filter-kind">Kind</Label>
-          <Select
+          <SelectInput
             id="filter-kind"
             value={kindFilter}
-            onChange={(event) => setKindFilter(event.target.value)}
+            onChange={setKindFilter}
           >
-            <SelectItem value="">Any kind</SelectItem>
-            <SelectItem value="container">Container</SelectItem>
-            <SelectItem value="vm">Virtual machine</SelectItem>
-            <SelectItem value="game">Game server</SelectItem>
-          </Select>
+            <SelectOption value="">Any kind</SelectOption>
+            <SelectOption value="container">Container</SelectOption>
+            <SelectOption value="vm">Virtual machine</SelectOption>
+            <SelectOption value="game">Game server</SelectOption>
+          </SelectInput>
         </div>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="filter-state">State</Label>
-          <Select
+          <SelectInput
             id="filter-state"
             value={stateFilter}
-            onChange={(event) => setStateFilter(event.target.value)}
+            onChange={setStateFilter}
           >
-            <SelectItem value="">Any state</SelectItem>
+            <SelectOption value="">Any state</SelectOption>
             {[
               "provisioning",
               "running",
@@ -454,11 +449,11 @@ function ServersScreen() {
               "rescuing",
               "restoring_backup",
             ].map((state) => (
-              <SelectItem key={state} value={state}>
+              <SelectOption key={state} value={state}>
                 {state}
-              </SelectItem>
+              </SelectOption>
             ))}
-          </Select>
+          </SelectInput>
         </div>
       </div>
 
@@ -486,7 +481,7 @@ function ServersScreen() {
               <TableCell className="font-medium">{server.name}</TableCell>
               <TableCell>{server.kind}</TableCell>
               <TableCell>
-                <Badge tone={serverStatusTone(server.status)}>
+                <Badge variant={serverStatusTone(server.status)}>
                   {server.status}
                 </Badge>
               </TableCell>

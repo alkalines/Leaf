@@ -5,21 +5,23 @@ export type ClientOptions = {
 };
 
 /**
- * One ACL as the API renders it.
+ * What a caller posts to set their active organization.
  */
-export type AclView = {
+export type ActiveOrganization = {
   /**
-   * The ACL id.
+   * The organization id to activate.
    */
-  id: string;
+  organization_id: string;
+};
+
+/**
+ * The caller's active organization, when one is selected.
+ */
+export type ActiveOrganizationView = {
   /**
-   * The ACL name.
+   * The organization id, when selected.
    */
-  name: string;
-  /**
-   * The granted resources.
-   */
-  resources: Array<string>;
+  organization_id?: string | null;
 };
 
 /**
@@ -317,6 +319,60 @@ export type AllocationView = {
 };
 
 /**
+ * One API key as reads present it: metadata only, never the secret.
+ */
+export type ApiKeyView = {
+  /**
+   * The IP allowlist.
+   */
+  allowed_ips: Array<string>;
+  /**
+   * When the key was created.
+   */
+  created_at: string;
+  /**
+   * Who created the key.
+   */
+  created_by: string;
+  /**
+   * The expiry, when set.
+   */
+  expires_at?: string | null;
+  /**
+   * The key id.
+   */
+  id: string;
+  /**
+   * When the key last authenticated a request, when it has.
+   */
+  last_used_at?: string | null;
+  /**
+   * The operator-facing name.
+   */
+  name: string;
+  /**
+   * Whether the key is owned by an organization.
+   */
+  organization_id?: string | null;
+  /**
+   * The user that owns the key, when personal.
+   */
+  owner_id?: string | null;
+  /**
+   * The visible prefix.
+   */
+  prefix: string;
+  /**
+   * When the key was revoked, when it has been.
+   */
+  revoked_at?: string | null;
+  /**
+   * The permission scope.
+   */
+  scope: Array<string>;
+};
+
+/**
  * What an administrator posts to apply a plan to a server.
  */
 export type ApplyPlan = {
@@ -327,13 +383,13 @@ export type ApplyPlan = {
 };
 
 /**
- * What an administrator posts to assign an ACL.
+ * What a caller posts to assign a role to a user.
  */
-export type AssignAcl = {
+export type AssignRoleRequest = {
   /**
-   * The account id.
+   * The role to assign.
    */
-  account_id: string;
+  role_id: string;
 };
 
 /**
@@ -393,6 +449,24 @@ export type AttachVpcServer = {
 };
 
 /**
+ * The footer attribution, always carrying text and URL even when hidden.
+ */
+export type AttributionView = {
+  /**
+   * The attribution text.
+   */
+  text: string;
+  /**
+   * The repository it links to.
+   */
+  url: string;
+  /**
+   * Whether the footer renders it.
+   */
+  visible: boolean;
+};
+
+/**
  * One audit log entry as the API renders it.
  */
 export type AuditLogView = {
@@ -436,6 +510,20 @@ export type AuditLogView = {
    * Whether the action succeeded.
    */
   success: boolean;
+};
+
+/**
+ * What a caller posts to start an external sign-in.
+ */
+export type AuthorizeRequest = {
+  /**
+   * The provider id.
+   */
+  provider_id: string;
+  /**
+   * The OAuth state value.
+   */
+  state?: string | null;
 };
 
 /**
@@ -611,33 +699,99 @@ export type BaremetalView = {
 };
 
 /**
- * The branding document as the API renders it.
+ * What an administrator patches about the branding settings.
+ */
+export type BrandingUpdate = {
+  /**
+   * The accent color (`#rrggbb`).
+   */
+  accent_color?: string | null;
+  /**
+   * Whether the attribution footer is shown.
+   */
+  attribution_visible?: boolean | null;
+  /**
+   * The avatar provider: `initials`, `gravatar`, or `uploads`.
+   */
+  avatar_provider?: string | null;
+  /**
+   * Whether dark mode is offered.
+   */
+  dark_enabled?: boolean | null;
+  /**
+   * The installation default theme.
+   */
+  default_theme?: string | null;
+  /**
+   * A favicon asset (data URI), or an explicit null to clear it.
+   */
+  favicon?: string | null;
+  /**
+   * A forced theme, or an explicit null to stop forcing one.
+   */
+  forced_theme?: string | null;
+  /**
+   * Whether light mode is offered.
+   */
+  light_enabled?: boolean | null;
+  /**
+   * A logo asset (data URI), or an explicit null to clear it.
+   */
+  logo?: string | null;
+  /**
+   * The primary color (`#rrggbb`).
+   */
+  primary_color?: string | null;
+  /**
+   * The site name.
+   */
+  site_name?: string | null;
+};
+
+/**
+ * The full branding settings as the admin screen renders them.
  */
 export type BrandingView = {
   /**
-   * The default language.
+   * The accent color.
    */
-  default_language: string;
+  accent_color: string;
   /**
-   * The default theme.
+   * Whether the attribution footer is shown.
+   */
+  attribution_visible: boolean;
+  /**
+   * The avatar provider.
+   */
+  avatar_provider: string;
+  /**
+   * Whether dark mode is offered.
+   */
+  dark_enabled: boolean;
+  /**
+   * The installation default theme.
    */
   default_theme: string;
   /**
-   * The favicon URL.
+   * The favicon asset, when set.
    */
-  favicon_url?: string | null;
+  favicon?: string | null;
   /**
-   * The footer copyright text.
+   * The forced theme, when pinned.
    */
-  footer_copyright: string;
+  forced_theme?: string | null;
   /**
-   * The login background URL.
+   * Whether light mode is offered.
    */
-  login_background_url?: string | null;
+  light_enabled: boolean;
   /**
-   * The logo URL.
+   * The logo asset, when set.
    */
-  logo_url?: string | null;
+  logo?: string | null;
+  /**
+   * The primary color.
+   */
+  primary_color: string;
   /**
    * The site name.
    */
@@ -730,6 +884,20 @@ export type BulkTaskView = {
 };
 
 /**
+ * What a caller posts to complete an external sign-in.
+ */
+export type CallbackRequest = {
+  /**
+   * The authorization code from the provider.
+   */
+  code: string;
+  /**
+   * The provider id.
+   */
+  provider_id: string;
+};
+
+/**
  * The caps of a user plan.
  */
 export type CapsView = {
@@ -787,6 +955,20 @@ export type CertificateView = {
    * Whether self-signed.
    */
   self_signed: boolean;
+};
+
+/**
+ * The response of a login that needs a second factor.
+ */
+export type ChallengeView = {
+  /**
+   * The methods the account can use.
+   */
+  methods: Array<string>;
+  /**
+   * The opaque challenge token to present at verification.
+   */
+  token: string;
 };
 
 /**
@@ -970,20 +1152,6 @@ export type CpuPolicyView = {
 };
 
 /**
- * What an administrator posts to create an ACL.
- */
-export type CreateAcl = {
-  /**
-   * The ACL name.
-   */
-  name: string;
-  /**
-   * The granted resources.
-   */
-  resources: Array<string>;
-};
-
-/**
  * What an administrator posts to add an allocation.
  */
 export type CreateAllocation = {
@@ -995,6 +1163,32 @@ export type CreateAllocation = {
    * The port number.
    */
   port: number;
+};
+
+/**
+ * What a caller posts to create an API key.
+ */
+export type CreateApiKey = {
+  /**
+   * The IP allowlist; empty means any address.
+   */
+  allowed_ips?: Array<string>;
+  /**
+   * The expiry, RFC 3339, when one is set.
+   */
+  expires_at?: string | null;
+  /**
+   * The operator-facing name.
+   */
+  name: string;
+  /**
+   * The organization that owns the key, when it is organization-owned.
+   */
+  organization_id?: string | null;
+  /**
+   * The permission names the key may use.
+   */
+  scope?: Array<string>;
 };
 
 /**
@@ -1390,20 +1584,6 @@ export type CreateLoadBalancer = {
 };
 
 /**
- * What an administrator posts to create an MCP key.
- */
-export type CreateMcpKey = {
-  /**
-   * Owner id; defaults to the caller.
-   */
-  owner_id?: string | null;
-  /**
-   * Allowed tools.
-   */
-  tools: Array<string>;
-};
-
-/**
  * What an administrator posts to create a media group.
  */
 export type CreateMediaGroup = {
@@ -1509,24 +1689,6 @@ export type CreateRecord = {
    * The record value.
    */
   value: string;
-};
-
-/**
- * What an administrator posts to create a role.
- */
-export type CreateRole = {
-  /**
-   * The role name.
-   */
-  name: string;
-  /**
-   * Node ids the role is restricted to.
-   */
-  node_ids?: Array<string>;
-  /**
-   * Permission strings to grant.
-   */
-  permissions?: Array<string>;
 };
 
 /**
@@ -1736,6 +1898,20 @@ export type CreateZone = {
 };
 
 /**
+ * What creating a key returns: the metadata plus the one-time secret.
+ */
+export type CreatedApiKey = {
+  /**
+   * The key metadata.
+   */
+  key: ApiKeyView;
+  /**
+   * The one-time secret, shown only here.
+   */
+  secret: string;
+};
+
+/**
  * A newly created credential, with the secret shown once.
  */
 export type CreatedCredentialView = {
@@ -1745,20 +1921,6 @@ export type CreatedCredentialView = {
   credential: CredentialView;
   /**
    * The secret, shown once and never recoverable.
-   */
-  secret: string;
-};
-
-/**
- * A created MCP key, with its secret shown once.
- */
-export type CreatedMcpKeyView = {
-  /**
-   * The key metadata.
-   */
-  key: McpKeyView;
-  /**
-   * The secret, shown once.
    */
   secret: string;
 };
@@ -1875,6 +2037,58 @@ export type DetachVolume = {
 };
 
 /**
+ * One tracked device session as the API renders it.
+ */
+export type DeviceSessionView = {
+  /**
+   * When the session was created, RFC 3339.
+   */
+  created_at: string;
+  /**
+   * Whether this is the session making the request.
+   */
+  current: boolean;
+  /**
+   * The absolute expiry, RFC 3339.
+   */
+  expires_at: string;
+  /**
+   * The session identifier.
+   */
+  id: string;
+  /**
+   * The client address, when known.
+   */
+  ip?: string | null;
+  /**
+   * When the session last authenticated a request, RFC 3339.
+   */
+  last_active_at: string;
+  /**
+   * The operator-facing device name.
+   */
+  name: string;
+  /**
+   * Whether the session was a remember-me login.
+   */
+  remember_me: boolean;
+  /**
+   * The client user agent, when known.
+   */
+  user_agent?: string | null;
+};
+
+/**
+ * What an unauthenticated visitor posts for email-first SSO discovery.
+ */
+export type DiscoverRequest = {
+  /**
+   * The address to discover SSO for.
+   */
+  email: string;
+};
+
+/**
  * One discovered instance.
  */
 export type DiscoveredInstanceView = {
@@ -1902,6 +2116,24 @@ export type DiscoveredInstanceView = {
    * The source node placement.
    */
   node: string;
+};
+
+/**
+ * Where email-first discovery sends a sign-in attempt.
+ */
+export type DiscoveryView = {
+  /**
+   * The authorize URL to redirect to, when SSO applies.
+   */
+  authorize_url?: string | null;
+  /**
+   * The organization id, when SSO applies.
+   */
+  organization_id?: string | null;
+  /**
+   * The provider id, when the organization has SSO.
+   */
+  provider_id?: string | null;
 };
 
 /**
@@ -2113,6 +2345,20 @@ export type EffectiveVirtAiView = {
 };
 
 /**
+ * An email change requiring the current password.
+ */
+export type EmailChange = {
+  /**
+   * The password as it is now.
+   */
+  current_password: string;
+  /**
+   * The new address.
+   */
+  new_email: string;
+};
+
+/**
  * The mail settings as the API renders them; the password is never returned.
  */
 export type EmailSettingsView = {
@@ -2279,9 +2525,9 @@ export type FirewallPlanView = {
 /**
  * What a caller posts to request a password reset.
  */
-export type ForgotPassword = {
+export type ForgotPasswordRequest = {
   /**
-   * The account address.
+   * The address to send the reset link to.
    */
   email: string;
 };
@@ -2339,20 +2585,6 @@ export type GrantSupportAccess = {
 };
 
 /**
- * The resources granted to the current account.
- */
-export type GrantsView = {
-  /**
-   * Whether the account is an administrator.
-   */
-  admin: boolean;
-  /**
-   * The granted resource names.
-   */
-  resources: Array<string>;
-};
-
-/**
  * One HA record as the API renders it.
  */
 export type HaView = {
@@ -2372,6 +2604,36 @@ export type HaView = {
    * The server id.
    */
   server_id: string;
+};
+
+/**
+ * What a caller posts to issue a handoff token.
+ */
+export type HandoffIssue = {
+  /**
+   * The user to issue the token for.
+   */
+  user_id: string;
+};
+
+/**
+ * What a caller posts to redeem a handoff token.
+ */
+export type HandoffRedeem = {
+  /**
+   * The signed token.
+   */
+  token: string;
+};
+
+/**
+ * A signed, expiring handoff token.
+ */
+export type HandoffView = {
+  /**
+   * The token.
+   */
+  token: string;
 };
 
 /**
@@ -2599,6 +2861,28 @@ export type InstallerView = {
 };
 
 /**
+ * One invitation as the API renders it.
+ */
+export type InvitationView = {
+  /**
+   * The invited address.
+   */
+  email: string;
+  /**
+   * When it expires, RFC 3339.
+   */
+  expires_at: string;
+  /**
+   * The invitation id.
+   */
+  id: string;
+  /**
+   * The role offered.
+   */
+  role: string;
+};
+
+/**
  * One IP log entry as the API renders it.
  */
 export type IpLogView = {
@@ -2791,7 +3075,7 @@ export type LdapView = {
    */
   bind_dn: string;
   /**
-   * Whether enabled.
+   * Whether LDAP authentication is enabled.
    */
   enabled: boolean;
   /**
@@ -2799,7 +3083,7 @@ export type LdapView = {
    */
   has_bind_password: boolean;
   /**
-   * Port.
+   * Server port.
    */
   port: number;
   /**
@@ -2838,6 +3122,42 @@ export type LicenseView = {
    * Warning shown when invalid or expired.
    */
   warning?: string | null;
+};
+
+/**
+ * What a caller posts to link an external identity.
+ */
+export type LinkRequest = {
+  /**
+   * The provider-reported email, when known.
+   */
+  email?: string | null;
+  /**
+   * The provider slug.
+   */
+  provider_id: string;
+  /**
+   * The provider subject identifier.
+   */
+  subject: string;
+};
+
+/**
+ * One linked identity as the API renders it.
+ */
+export type LinkedIdentityView = {
+  /**
+   * The provider-reported email, when known.
+   */
+  email?: string | null;
+  /**
+   * The provider slug.
+   */
+  provider_id: string;
+  /**
+   * The provider subject identifier.
+   */
+  subject: string;
 };
 
 /**
@@ -2897,33 +3217,27 @@ export type LockRequest = {
  */
 export type LoginRequest = {
   /**
-   * The registered address.
+   * The captcha response, when the installation enables captcha.
    */
-  email: string;
+  captcha_response?: string | null;
+  /**
+   * The registered email or username.
+   */
+  identifier: string;
   /**
    * The password as typed.
    */
   password: string;
   /**
-   * The authenticator code, when the account has 2FA active.
+   * Whether the session should be remembered across restarts.
    */
-  totp_code?: string | null;
+  remember_me?: boolean;
 };
 
 /**
- * The result of a login that may need an emailed code.
+ * Either an authenticated session or a two-factor challenge.
  */
-export type LoginResultView =
-  | {
-      /**
-       * The session details.
-       */
-      session: SessionView;
-      status: "authenticated";
-    }
-  | {
-      status: "email_code_required";
-    };
+export type LoginResponse = SessionView | ChallengeView;
 
 /**
  * The mail send result.
@@ -2933,74 +3247,6 @@ export type MailSentView = {
    * Messages sent.
    */
   sent: number;
-};
-
-/**
- * What an MCP client posts to call a tool.
- */
-export type McpCall = {
-  /**
-   * The MCP key id.
-   */
-  key_id: string;
-  /**
-   * The tool name.
-   */
-  tool: string;
-};
-
-/**
- * The MCP client configuration.
- */
-export type McpConfigurationView = {
-  /**
-   * The bearer header scheme.
-   */
-  authorization: string;
-  /**
-   * Whether MCP is enabled.
-   */
-  enabled: boolean;
-  /**
-   * The endpoint.
-   */
-  endpoint: string;
-};
-
-/**
- * One MCP key as reads render it.
- */
-export type McpKeyView = {
-  /**
-   * Key id.
-   */
-  key_id: string;
-  /**
-   * Owner id.
-   */
-  owner_id: string;
-  /**
-   * Whether revoked.
-   */
-  revoked: boolean;
-  /**
-   * Allowed tools.
-   */
-  tools: Array<string>;
-};
-
-/**
- * The MCP configuration.
- */
-export type McpSettingsView = {
-  /**
-   * Whether MCP is enabled.
-   */
-  enabled: boolean;
-  /**
-   * Keys, without secrets.
-   */
-  keys: Array<McpKeyView>;
 };
 
 /**
@@ -3019,6 +3265,52 @@ export type MediaGroupView = {
    * The group name.
    */
   name: string;
+};
+
+/**
+ * What a caller posts to add or invite a member.
+ */
+export type MemberRequest = {
+  /**
+   * The invited email address.
+   */
+  email?: string | null;
+  /**
+   * The role to grant.
+   */
+  role: string;
+  /**
+   * The user id to add.
+   */
+  user_id?: string | null;
+};
+
+/**
+ * What a caller patches about a member.
+ */
+export type MemberRoleUpdate = {
+  /**
+   * The new role.
+   */
+  role: string;
+};
+
+/**
+ * One member as the API renders them.
+ */
+export type MemberView = {
+  /**
+   * When the member joined, RFC 3339.
+   */
+  joined_at: string;
+  /**
+   * `owner`, `admin`, or `member`.
+   */
+  role: string;
+  /**
+   * The user id.
+   */
+  user_id: string;
 };
 
 /**
@@ -3077,6 +3369,42 @@ export type NatView = {
    * The subnet it serves.
    */
   subnet_id: string;
+};
+
+/**
+ * What a caller posts to create an organization.
+ */
+export type NewOrganization = {
+  /**
+   * The logo asset, when set.
+   */
+  logo?: string | null;
+  /**
+   * The display name.
+   */
+  name: string;
+  /**
+   * The unique lowercase slug.
+   */
+  slug: string;
+};
+
+/**
+ * What a caller posts to create a role.
+ */
+export type NewRoleRequest = {
+  /**
+   * The role name.
+   */
+  name: string;
+  /**
+   * The nodes to restrict the role to; absent means unrestricted.
+   */
+  node_ids?: Array<string> | null;
+  /**
+   * The permissions to grant, by their canonical names.
+   */
+  permissions?: Array<string>;
 };
 
 /**
@@ -3230,6 +3558,46 @@ export type OpenTerminal = {
 };
 
 /**
+ * What a caller patches about an organization.
+ */
+export type OrganizationUpdate = {
+  /**
+   * A new logo.
+   */
+  logo?: string | null;
+  /**
+   * A new display name.
+   */
+  name?: string | null;
+  /**
+   * A new slug.
+   */
+  slug?: string | null;
+};
+
+/**
+ * One organization as the API renders it.
+ */
+export type OrganizationView = {
+  /**
+   * The organization id.
+   */
+  id: string;
+  /**
+   * The logo asset, when set.
+   */
+  logo?: string | null;
+  /**
+   * The display name.
+   */
+  name: string;
+  /**
+   * The unique slug.
+   */
+  slug: string;
+};
+
+/**
  * One orphaned disk as the API renders it.
  */
 export type OrphanView = {
@@ -3309,6 +3677,73 @@ export type PageOfAllocationView = {
      * The server holding it, or `null` while it is free.
      */
     server_id?: string | null;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfApiKeyView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The IP allowlist.
+     */
+    allowed_ips: Array<string>;
+    /**
+     * When the key was created.
+     */
+    created_at: string;
+    /**
+     * Who created the key.
+     */
+    created_by: string;
+    /**
+     * The expiry, when set.
+     */
+    expires_at?: string | null;
+    /**
+     * The key id.
+     */
+    id: string;
+    /**
+     * When the key last authenticated a request, when it has.
+     */
+    last_used_at?: string | null;
+    /**
+     * The operator-facing name.
+     */
+    name: string;
+    /**
+     * Whether the key is owned by an organization.
+     */
+    organization_id?: string | null;
+    /**
+     * The user that owns the key, when personal.
+     */
+    owner_id?: string | null;
+    /**
+     * The visible prefix.
+     */
+    prefix: string;
+    /**
+     * When the key was revoked, when it has been.
+     */
+    revoked_at?: string | null;
+    /**
+     * The permission scope.
+     */
+    scope: Array<string>;
   }>;
   /**
    * Where this page sits in the whole.
@@ -3525,6 +3960,61 @@ export type PageOfDestinationView = {
      * Allowed node ids.
      */
     nodes: Array<string>;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfDeviceSessionView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * When the session was created, RFC 3339.
+     */
+    created_at: string;
+    /**
+     * Whether this is the session making the request.
+     */
+    current: boolean;
+    /**
+     * The absolute expiry, RFC 3339.
+     */
+    expires_at: string;
+    /**
+     * The session identifier.
+     */
+    id: string;
+    /**
+     * The client address, when known.
+     */
+    ip?: string | null;
+    /**
+     * When the session last authenticated a request, RFC 3339.
+     */
+    last_active_at: string;
+    /**
+     * The operator-facing device name.
+     */
+    name: string;
+    /**
+     * Whether the session was a remember-me login.
+     */
+    remember_me: boolean;
+    /**
+     * The client user agent, when known.
+     */
+    user_agent?: string | null;
   }>;
   /**
    * Where this page sits in the whole.
@@ -3840,6 +4330,41 @@ export type PageOfHistoryView = {
  * resource crate names in `#[utoipa::path]`, which is why the item type is a
  * parameter rather than a field.
  */
+export type PageOfInvitationView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The invited address.
+     */
+    email: string;
+    /**
+     * When it expires, RFC 3339.
+     */
+    expires_at: string;
+    /**
+     * The invitation id.
+     */
+    id: string;
+    /**
+     * The role offered.
+     */
+    role: string;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
 export type PageOfIpLogView = {
   /**
    * The items on this page.
@@ -4106,6 +4631,37 @@ export type PageOfMediaGroupView = {
  * resource crate names in `#[utoipa::path]`, which is why the item type is a
  * parameter rather than a field.
  */
+export type PageOfMemberView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * When the member joined, RFC 3339.
+     */
+    joined_at: string;
+    /**
+     * `owner`, `admin`, or `member`.
+     */
+    role: string;
+    /**
+     * The user id.
+     */
+    user_id: string;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
 export type PageOfNodeView = {
   /**
    * The items on this page.
@@ -4151,6 +4707,41 @@ export type PageOfNodeView = {
      * The derived connection status.
      */
     status: string;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfOrganizationView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The organization id.
+     */
+    id: string;
+    /**
+     * The logo asset, when set.
+     */
+    logo?: string | null;
+    /**
+     * The display name.
+     */
+    name: string;
+    /**
+     * The unique slug.
+     */
+    slug: string;
   }>;
   /**
    * Where this page sits in the whole.
@@ -4259,6 +4850,61 @@ export type PageOfPoolView = {
  * resource crate names in `#[utoipa::path]`, which is why the item type is a
  * parameter rather than a field.
  */
+export type PageOfProviderView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The registered callback URL.
+     */
+    callback_url: string;
+    /**
+     * The client id.
+     */
+    client_id: string;
+    /**
+     * Whether the provider is enabled.
+     */
+    enabled: boolean;
+    /**
+     * The provider id.
+     */
+    id: string;
+    /**
+     * The issuer URL, when set.
+     */
+    issuer?: string | null;
+    /**
+     * `oidc`, `social`, or `organization`.
+     */
+    kind: string;
+    /**
+     * The organization it belongs to, when organization-scoped.
+     */
+    organization_id?: string | null;
+    /**
+     * The stable slug.
+     */
+    provider_id: string;
+    /**
+     * The scopes requested.
+     */
+    scopes: Array<string>;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
 export type PageOfRecipeView = {
   /**
    * The items on this page.
@@ -4304,6 +4950,10 @@ export type PageOfRoleView = {
    */
   data: Array<{
     /**
+     * Whether this is a built-in role.
+     */
+    built_in: boolean;
+    /**
      * The role id.
      */
     id: string;
@@ -4312,17 +4962,13 @@ export type PageOfRoleView = {
      */
     name: string;
     /**
-     * The nodes the role is limited to.
+     * The nodes the role is restricted to, or `null` when unrestricted.
      */
-    node_ids: Array<string>;
+    node_ids?: Array<string> | null;
     /**
-     * The permission strings the role grants.
+     * The permissions the role grants.
      */
     permissions: Array<string>;
-    /**
-     * Whether the role is limited to specific nodes.
-     */
-    restricted_to_nodes: boolean;
   }>;
   /**
    * Where this page sits in the whole.
@@ -4450,9 +5096,17 @@ export type PageOfServerView = {
      */
     notes: string;
     /**
-     * The owning account.
+     * The owning organization, when the server is organization-owned.
+     */
+    organization_id?: string | null;
+    /**
+     * The owning account or organization.
      */
     owner_id: string;
+    /**
+     * `user` or `organization`.
+     */
+    owner_type: string;
     /**
      * The plan the server references, when any.
      */
@@ -4749,9 +5403,37 @@ export type PageOfUserView = {
    */
   data: Array<{
     /**
+     * The appearance mode, when set.
+     */
+    appearance?: string | null;
+    /**
+     * The avatar reference, when set.
+     */
+    avatar?: string | null;
+    /**
+     * The display customization values, when set.
+     */
+    customization?: unknown;
+    /**
+     * The display name, when set.
+     */
+    display_name?: string | null;
+    /**
      * The address the account logs in with.
      */
     email: string;
+    /**
+     * Whether the email address is verified.
+     */
+    email_verified: boolean;
+    /**
+     * The external identifier, when set.
+     */
+    external_id?: string | null;
+    /**
+     * Whether an external system manages the account.
+     */
+    externally_managed: boolean;
     /**
      * The account id.
      */
@@ -4761,9 +5443,29 @@ export type PageOfUserView = {
      */
     is_admin: boolean;
     /**
+     * The preferred language, when set.
+     */
+    language?: string | null;
+    /**
+     * The caller's effective permissions, on self reads.
+     */
+    permissions?: Array<string> | null;
+    /**
+     * The role names assigned to the account.
+     */
+    roles: Array<string>;
+    /**
+     * The IANA timezone, when set.
+     */
+    timezone?: string | null;
+    /**
      * Whether 2FA is active.
      */
     two_factor_active: boolean;
+    /**
+     * The username, when set.
+     */
+    username?: string | null;
   }>;
   /**
    * Where this page sits in the whole.
@@ -4951,6 +5653,76 @@ export type PanelOperationsView = {
 };
 
 /**
+ * What a caller posts to finish passkey registration.
+ */
+export type PasskeyFinishRegistration = {
+  /**
+   * The challenge id from the start call.
+   */
+  challenge_id: string;
+  /**
+   * The operator-facing passkey name.
+   */
+  name: string;
+  /**
+   * The ceremony response JSON from the browser.
+   */
+  response: unknown;
+};
+
+/**
+ * What a caller posts to finish passkey sign-in.
+ */
+export type PasskeySignInFinish = {
+  /**
+   * The challenge id from the start call.
+   */
+  challenge_id: string;
+  /**
+   * The ceremony response JSON from the browser.
+   */
+  response: unknown;
+};
+
+/**
+ * What a caller posts to start passkey sign-in.
+ */
+export type PasskeySignInStart = {
+  /**
+   * The email or username.
+   */
+  identifier: string;
+};
+
+/**
+ * What a caller posts to start passkey registration.
+ */
+export type PasskeyStart = {
+  /**
+   * The operator-facing passkey name.
+   */
+  name: string;
+};
+
+/**
+ * One passkey as the API renders it.
+ */
+export type PasskeyView = {
+  /**
+   * When it was registered.
+   */
+  created_at: string;
+  /**
+   * The passkey id.
+   */
+  id: string;
+  /**
+   * The operator-facing name.
+   */
+  name: string;
+};
+
+/**
  * One passthrough device as the API renders it.
  */
 export type PassthroughView = {
@@ -5025,27 +5797,27 @@ export type PeeringView = {
 };
 
 /**
- * The server permission catalog, grouped by area.
+ * The permission catalog: every permission, grouped by resource.
  */
 export type PermissionCatalogView = {
   /**
-   * Every area and its permissions.
+   * One group per managed resource.
    */
   groups: Array<PermissionGroupView>;
 };
 
 /**
- * One area of the server permission catalog.
+ * One resource's permissions in the catalog.
  */
 export type PermissionGroupView = {
   /**
-   * The area name, such as `control` or `file`.
-   */
-  area: string;
-  /**
-   * The permission strings in this area.
+   * The permission names for the resource.
    */
   permissions: Array<string>;
+  /**
+   * The resource the permissions act on.
+   */
+  resource: string;
 };
 
 /**
@@ -5208,6 +5980,100 @@ export type PowerRequest = {
 };
 
 /**
+ * What an administrator posts to save a provider configuration.
+ */
+export type ProviderRequest = {
+  /**
+   * The redirect URI registered with the provider.
+   */
+  callback_url: string;
+  /**
+   * The client id.
+   */
+  client_id: string;
+  /**
+   * The client secret.
+   */
+  client_secret: string;
+  /**
+   * Whether to turn it on; enabling validates the required fields.
+   */
+  enabled?: boolean;
+  /**
+   * The issuer URL (OIDC kinds).
+   */
+  issuer?: string | null;
+  /**
+   * The protocol: `oidc`, `social`, or `organization`.
+   */
+  kind: string;
+  /**
+   * The organization scope, when this provider belongs to one.
+   */
+  organization_id?: string | null;
+  /**
+   * The stable slug callers address it by.
+   */
+  provider_id: string;
+  /**
+   * The scopes to request.
+   */
+  scopes?: Array<string>;
+};
+
+/**
+ * What an administrator posts to toggle a provider.
+ */
+export type ProviderToggle = {
+  /**
+   * Whether to enable the provider.
+   */
+  enabled: boolean;
+};
+
+/**
+ * One provider configuration as the API renders it.
+ */
+export type ProviderView = {
+  /**
+   * The registered callback URL.
+   */
+  callback_url: string;
+  /**
+   * The client id.
+   */
+  client_id: string;
+  /**
+   * Whether the provider is enabled.
+   */
+  enabled: boolean;
+  /**
+   * The provider id.
+   */
+  id: string;
+  /**
+   * The issuer URL, when set.
+   */
+  issuer?: string | null;
+  /**
+   * `oidc`, `social`, or `organization`.
+   */
+  kind: string;
+  /**
+   * The organization it belongs to, when organization-scoped.
+   */
+  organization_id?: string | null;
+  /**
+   * The stable slug.
+   */
+  provider_id: string;
+  /**
+   * The scopes requested.
+   */
+  scopes: Array<string>;
+};
+
+/**
  * What an administrator posts to prune logs.
  */
 export type PruneLogs = {
@@ -5225,6 +6091,52 @@ export type PruneResult = {
    * The number of entries removed.
    */
   removed: number;
+};
+
+/**
+ * The unauthenticated branding subset rendered before sign-in.
+ */
+export type PublicBrandingView = {
+  /**
+   * The accent color.
+   */
+  accent_color: string;
+  /**
+   * The attribution metadata, present even when hidden.
+   */
+  attribution: AttributionView;
+  /**
+   * Whether dark mode is offered.
+   */
+  dark_enabled: boolean;
+  /**
+   * The installation default theme.
+   */
+  default_theme: string;
+  /**
+   * The favicon asset, when set.
+   */
+  favicon?: string | null;
+  /**
+   * The forced theme, when pinned.
+   */
+  forced_theme?: string | null;
+  /**
+   * Whether light mode is offered.
+   */
+  light_enabled: boolean;
+  /**
+   * The logo asset, when set.
+   */
+  logo?: string | null;
+  /**
+   * The primary color.
+   */
+  primary_color: string;
+  /**
+   * The site name.
+   */
+  site_name: string;
 };
 
 /**
@@ -5373,6 +6285,26 @@ export type RecordServerSample = {
 };
 
 /**
+ * The recovery codes returned once after issuance.
+ */
+export type RecoveryCodesView = {
+  /**
+   * The plaintext recovery codes, shown once.
+   */
+  recovery_codes: Array<string>;
+};
+
+/**
+ * The redirect URL for an external sign-in.
+ */
+export type RedirectView = {
+  /**
+   * The authorize URL to send the browser to.
+   */
+  authorize_url: string;
+};
+
+/**
  * What an administrator posts to register a hook.
  */
 export type RegisterHook = {
@@ -5417,20 +6349,29 @@ export type RegisterNode = {
  */
 export type RegisterRequest = {
   /**
+   * The captcha response, when the installation enables captcha.
+   */
+  captcha_response?: string | null;
+  /**
+   * The display name, when supplied.
+   */
+  display_name?: string | null;
+  /**
    * The address to register.
    */
   email: string;
   /**
    * Whether the new account administers the installation.
-   *
-   * Only an administrator may set this; a self-registration that sends `true`
-   * is rejected rather than silently downgraded.
    */
   is_admin?: boolean | null;
   /**
    * The password to store, hashed.
    */
   password: string;
+  /**
+   * The username, when the caller chose one.
+   */
+  username?: string | null;
 };
 
 /**
@@ -5445,6 +6386,16 @@ export type RenameFile = {
    * The current path.
    */
   path: string;
+};
+
+/**
+ * What a caller changes about a session.
+ */
+export type RenameSession = {
+  /**
+   * The new device name.
+   */
+  name: string;
 };
 
 /**
@@ -5518,19 +6469,15 @@ export type ResetBandwidth = {
 /**
  * What a caller posts to complete a password reset.
  */
-export type ResetPassword = {
-  /**
-   * The emailed code.
-   */
-  code: string;
-  /**
-   * The account address.
-   */
-  email: string;
+export type ResetPasswordRequest = {
   /**
    * The new password.
    */
   new_password: string;
+  /**
+   * The reset token.
+   */
+  token: string;
 };
 
 /**
@@ -5594,19 +6541,32 @@ export type RestoreDatabase = {
 };
 
 /**
- * The roles to assign or remove for a user.
+ * What a caller patches about a role.
  */
-export type RoleAssignment = {
+export type RoleUpdateRequest = {
   /**
-   * Role ids.
+   * A new name.
    */
-  roles: Array<string>;
+  name?: string | null;
+  /**
+   * Replacement node restriction: absent leaves it unchanged, `null`
+   * lifts it, and a list restricts the role to those nodes.
+   */
+  node_ids?: Array<string> | null;
+  /**
+   * Replacement granted permissions.
+   */
+  permissions?: Array<string> | null;
 };
 
 /**
  * One role as the API renders it.
  */
 export type RoleView = {
+  /**
+   * Whether this is a built-in role.
+   */
+  built_in: boolean;
   /**
    * The role id.
    */
@@ -5616,17 +6576,13 @@ export type RoleView = {
    */
   name: string;
   /**
-   * The nodes the role is limited to.
+   * The nodes the role is restricted to, or `null` when unrestricted.
    */
-  node_ids: Array<string>;
+  node_ids?: Array<string> | null;
   /**
-   * The permission strings the role grants.
+   * The permissions the role grants.
    */
   permissions: Array<string>;
-  /**
-   * Whether the role is limited to specific nodes.
-   */
-  restricted_to_nodes: boolean;
 };
 
 /**
@@ -5726,40 +6682,6 @@ export type SampleView = {
 };
 
 /**
- * What an administrator posts to replace the branding document.
- */
-export type SaveBranding = {
-  /**
-   * The default language.
-   */
-  default_language?: string;
-  /**
-   * The default theme.
-   */
-  default_theme?: string;
-  /**
-   * The favicon URL.
-   */
-  favicon_url?: string | null;
-  /**
-   * The footer copyright text.
-   */
-  footer_copyright?: string;
-  /**
-   * The login background URL.
-   */
-  login_background_url?: string | null;
-  /**
-   * The logo URL.
-   */
-  logo_url?: string | null;
-  /**
-   * The site name.
-   */
-  site_name: string;
-};
-
-/**
  * What an administrator posts to save cloud setup.
  */
 export type SaveCloudSetup = {
@@ -5816,15 +6738,15 @@ export type SaveLdap = {
    */
   bind_dn?: string;
   /**
-   * Bind password, when set.
+   * Bind password, when setting or replacing it.
    */
   bind_password?: string | null;
   /**
-   * Whether enabled.
+   * Whether LDAP authentication is enabled.
    */
   enabled?: boolean;
   /**
-   * Port.
+   * Server port.
    */
   port: number;
   /**
@@ -5873,28 +6795,6 @@ export type SaveSetting = {
    * The setting value.
    */
   value: string;
-};
-
-/**
- * What an administrator posts to save social login settings.
- */
-export type SaveSocial = {
-  /**
-   * Callback URL.
-   */
-  callback_url?: string;
-  /**
-   * Client id.
-   */
-  client_id?: string;
-  /**
-   * Client secret.
-   */
-  client_secret?: string;
-  /**
-   * Whether enabled.
-   */
-  enabled?: boolean;
 };
 
 /**
@@ -5983,28 +6883,6 @@ export type SearchHitView = {
    * Display label.
    */
   label: string;
-};
-
-/**
- * What a caller posts to log in with an email second factor.
- */
-export type SecureLoginRequest = {
-  /**
-   * The registered address.
-   */
-  email: string;
-  /**
-   * The emailed second-factor code, when one was sent.
-   */
-  email_code?: string | null;
-  /**
-   * The password as typed.
-   */
-  password: string;
-  /**
-   * The authenticator code, when TOTP is active.
-   */
-  totp_code?: string | null;
 };
 
 /**
@@ -6220,6 +7098,30 @@ export type ServerGroupView = {
 };
 
 /**
+ * The server permission catalog, grouped by area.
+ */
+export type ServerPermissionCatalogView = {
+  /**
+   * Every area and its permissions.
+   */
+  groups: Array<ServerPermissionGroupView>;
+};
+
+/**
+ * One area of the server permission catalog.
+ */
+export type ServerPermissionGroupView = {
+  /**
+   * The area name, such as `control` or `file`.
+   */
+  area: string;
+  /**
+   * The permission strings in this area.
+   */
+  permissions: Array<string>;
+};
+
+/**
  * One server as the API renders it.
  */
 export type ServerView = {
@@ -6292,9 +7194,17 @@ export type ServerView = {
    */
   notes: string;
   /**
-   * The owning account.
+   * The owning organization, when the server is organization-owned.
+   */
+  organization_id?: string | null;
+  /**
+   * The owning account or organization.
    */
   owner_id: string;
+  /**
+   * `user` or `organization`.
+   */
+  owner_type: string;
   /**
    * The plan the server references, when any.
    */
@@ -6365,6 +7275,14 @@ export type ServiceStateView = {
  */
 export type SessionView = {
   /**
+   * The account's avatar reference, when set.
+   */
+  avatar?: string | null;
+  /**
+   * The account's display name, when set.
+   */
+  display_name?: string | null;
+  /**
    * The address the account logs in with.
    */
   email: string;
@@ -6373,9 +7291,21 @@ export type SessionView = {
    */
   is_admin: boolean;
   /**
+   * The caller's effective permissions, as permission names.
+   */
+  permissions: Array<string>;
+  /**
+   * Whether two-factor is active.
+   */
+  two_factor_active: boolean;
+  /**
    * The account id.
    */
   user_id: string;
+  /**
+   * The account's username, when set.
+   */
+  username?: string | null;
 };
 
 /**
@@ -6396,16 +7326,6 @@ export type SetDiscovered = {
    * The discovered instances.
    */
   instances: Array<DiscoveredInstanceView>;
-};
-
-/**
- * What a caller posts to toggle their email second factor.
- */
-export type SetEmailTwoFactor = {
-  /**
-   * Whether emailed codes are required.
-   */
-  enabled: boolean;
 };
 
 /**
@@ -6438,16 +7358,6 @@ export type SetHostname = {
 export type SetMaintenance = {
   /**
    * Whether maintenance mode is on.
-   */
-  enabled: boolean;
-};
-
-/**
- * What an administrator posts to toggle MCP.
- */
-export type SetMcpEnabled = {
-  /**
-   * Whether MCP is enabled.
    */
   enabled: boolean;
 };
@@ -6626,28 +7536,6 @@ export type SmartView = {
 };
 
 /**
- * The social login configuration as reads render it; the secret is omitted.
- */
-export type SocialView = {
-  /**
-   * Callback URL.
-   */
-  callback_url: string;
-  /**
-   * Client id.
-   */
-  client_id: string;
-  /**
-   * Whether enabled.
-   */
-  enabled: boolean;
-  /**
-   * Whether a secret is stored.
-   */
-  has_client_secret: boolean;
-};
-
-/**
  * The speed caps a server carries, as the API renders them.
  */
 export type SpeedCapsView = {
@@ -6663,26 +7551,6 @@ export type SpeedCapsView = {
    * The upload cap in megabits per second; zero means unlimited.
    */
   upload_mbps: number;
-};
-
-/**
- * What a caller posts to exchange an SSO token for a session.
- */
-export type SsoLogin = {
-  /**
-   * The signed token.
-   */
-  token: string;
-};
-
-/**
- * A signed SSO token.
- */
-export type SsoTokenView = {
-  /**
-   * The token.
-   */
-  token: string;
 };
 
 /**
@@ -6920,6 +7788,16 @@ export type TerminalSessionView = {
 };
 
 /**
+ * The resolved theme for the caller.
+ */
+export type ThemeView = {
+  /**
+   * `system`, `light`, or `dark`.
+   */
+  theme: string;
+};
+
+/**
  * The login throttling policy.
  */
 export type ThrottleView = {
@@ -6958,17 +7836,17 @@ export type TotpCode = {
 };
 
 /**
- * What an administrator changes about an ACL.
+ * What a caller posts to hand a server to a new owner.
  */
-export type UpdateAcl = {
+export type TransferServer = {
   /**
-   * A new name.
+   * The id of the new owner.
    */
-  name?: string | null;
+  owner_id: string;
   /**
-   * A replacement resource set.
+   * `user` or `organization`.
    */
-  resources?: Array<string> | null;
+  owner_type: string;
 };
 
 /**
@@ -7038,31 +7916,33 @@ export type UpdateNode = {
 };
 
 /**
- * What an administrator changes about a role.
- */
-export type UpdateRole = {
-  /**
-   * A new name.
-   */
-  name?: string | null;
-  /**
-   * The replacement node restriction.
-   */
-  node_ids?: Array<string> | null;
-  /**
-   * The replacement permission strings.
-   */
-  permissions?: Array<string> | null;
-};
-
-/**
  * What a caller changes about their own account.
  */
 export type UpdateSelf = {
   /**
-   * A new address.
+   * A new appearance mode: `system`, `light`, or `dark`.
    */
-  email?: string | null;
+  appearance?: string | null;
+  /**
+   * A new avatar reference (data URI), or an explicit null to clear it.
+   */
+  avatar?: string | null;
+  /**
+   * Replacement display customization values.
+   */
+  customization?: unknown;
+  /**
+   * A new display name.
+   */
+  display_name?: string | null;
+  /**
+   * A new language tag.
+   */
+  language?: string | null;
+  /**
+   * A new IANA timezone.
+   */
+  timezone?: string | null;
 };
 
 /**
@@ -7112,7 +7992,7 @@ export type UpdateTemplate = {
 };
 
 /**
- * What an administrator changes about an account.
+ * What a caller changes about an account as an administrator.
  */
 export type UpdateUser = {
   /**
@@ -7120,9 +8000,25 @@ export type UpdateUser = {
    */
   email?: string | null;
   /**
+   * The external identifier.
+   */
+  external_id?: string | null;
+  /**
+   * Whether an external system manages the account.
+   */
+  externally_managed?: boolean | null;
+  /**
    * Whether the account administers the installation.
    */
   is_admin?: boolean | null;
+  /**
+   * Role ids to assign.
+   */
+  role_ids?: Array<string> | null;
+  /**
+   * A new username.
+   */
+  username?: string | null;
 };
 
 /**
@@ -7176,47 +8072,41 @@ export type UserPlanView = {
 };
 
 /**
- * One device session as the API renders it.
- */
-export type UserSessionView = {
-  /**
-   * The client address.
-   */
-  address?: string | null;
-  /**
-   * When it opened.
-   */
-  created_at: string;
-  /**
-   * The device description.
-   */
-  device: string;
-  /**
-   * When it expires.
-   */
-  expires_at: string;
-  /**
-   * The session id.
-   */
-  id: string;
-  /**
-   * `user` or `support`.
-   */
-  kind: string;
-  /**
-   * Whether it was revoked.
-   */
-  revoked: boolean;
-};
-
-/**
  * One account as the API renders it.
  */
 export type UserView = {
   /**
+   * The appearance mode, when set.
+   */
+  appearance?: string | null;
+  /**
+   * The avatar reference, when set.
+   */
+  avatar?: string | null;
+  /**
+   * The display customization values, when set.
+   */
+  customization?: unknown;
+  /**
+   * The display name, when set.
+   */
+  display_name?: string | null;
+  /**
    * The address the account logs in with.
    */
   email: string;
+  /**
+   * Whether the email address is verified.
+   */
+  email_verified: boolean;
+  /**
+   * The external identifier, when set.
+   */
+  external_id?: string | null;
+  /**
+   * Whether an external system manages the account.
+   */
+  externally_managed: boolean;
   /**
    * The account id.
    */
@@ -7226,9 +8116,77 @@ export type UserView = {
    */
   is_admin: boolean;
   /**
+   * The preferred language, when set.
+   */
+  language?: string | null;
+  /**
+   * The caller's effective permissions, on self reads.
+   */
+  permissions?: Array<string> | null;
+  /**
+   * The role names assigned to the account.
+   */
+  roles: Array<string>;
+  /**
+   * The IANA timezone, when set.
+   */
+  timezone?: string | null;
+  /**
    * Whether 2FA is active.
    */
   two_factor_active: boolean;
+  /**
+   * The username, when set.
+   */
+  username?: string | null;
+};
+
+/**
+ * The response of a username availability check.
+ */
+export type UsernameAvailability = {
+  /**
+   * Whether the username is free.
+   */
+  available: boolean;
+};
+
+/**
+ * A username change requiring the current password.
+ */
+export type UsernameChange = {
+  /**
+   * The password as it is now.
+   */
+  current_password: string;
+  /**
+   * The new username.
+   */
+  username: string;
+};
+
+/**
+ * What a caller posts to complete a two-factor challenge.
+ */
+export type VerificationRequest = {
+  /**
+   * The authenticator, emailed, or recovery code.
+   */
+  code: string;
+  /**
+   * The challenge token from the login response.
+   */
+  token: string;
+};
+
+/**
+ * What a caller posts to verify an email.
+ */
+export type VerifyEmailRequest = {
+  /**
+   * The verification token.
+   */
+  token: string;
 };
 
 /**
@@ -7453,191 +8411,135 @@ export type VpsPlanView = {
   resources: ResourcesView;
 };
 
-export type MyGrantsData = {
+export type AdminListApiKeysData = {
   body?: never;
   path?: never;
   query?: never;
-  url: "/api/v1/acl/me";
+  url: "/api/v1/admin/api-keys";
 };
 
-export type MyGrantsErrors = {
-  /**
-   * no session
-   */
-  401: unknown;
-};
-
-export type MyGrantsResponses = {
-  200: GrantsView;
-};
-
-export type MyGrantsResponse = MyGrantsResponses[keyof MyGrantsResponses];
-
-export type ListAclsData = {
-  body?: never;
-  path?: never;
-  query?: never;
-  url: "/api/v1/acls";
-};
-
-export type ListAclsErrors = {
-  /**
-   * no session
-   */
-  401: unknown;
+export type AdminListApiKeysErrors = {
   /**
    * refused
    */
   403: unknown;
 };
 
-export type ListAclsResponses = {
-  200: Array<AclView>;
+export type AdminListApiKeysResponses = {
+  200: PageOfApiKeyView;
 };
 
-export type ListAclsResponse = ListAclsResponses[keyof ListAclsResponses];
+export type AdminListApiKeysResponse =
+  AdminListApiKeysResponses[keyof AdminListApiKeysResponses];
 
-export type CreateAclData = {
-  body: CreateAcl;
-  path?: never;
-  query?: never;
-  url: "/api/v1/acls";
-};
-
-export type CreateAclErrors = {
-  /**
-   * no session
-   */
-  401: unknown;
-  /**
-   * refused
-   */
-  403: unknown;
-  /**
-   * conflict
-   */
-  409: unknown;
-  /**
-   * validation
-   */
-  422: unknown;
-};
-
-export type CreateAclResponses = {
-  201: AclView;
-};
-
-export type CreateAclResponse = CreateAclResponses[keyof CreateAclResponses];
-
-export type DeleteAclData = {
+export type AdminRevokeApiKeyData = {
   body?: never;
   path: {
     /**
-     * The ACL id
+     * The resource id
      */
     id: string;
   };
   query?: never;
-  url: "/api/v1/acls/{id}";
+  url: "/api/v1/admin/api-keys/{id}";
 };
 
-export type DeleteAclErrors = {
-  /**
-   * no session
-   */
-  401: unknown;
-  /**
-   * refused
-   */
-  403: unknown;
+export type AdminRevokeApiKeyErrors = {
   /**
    * not found
    */
   404: unknown;
-  /**
-   * conflict
-   */
-  409: unknown;
 };
 
-export type DeleteAclResponses = {
+export type AdminRevokeApiKeyResponses = {
   /**
-   * deleted
+   * revoked
    */
   204: void;
 };
 
-export type DeleteAclResponse = DeleteAclResponses[keyof DeleteAclResponses];
+export type AdminRevokeApiKeyResponse =
+  AdminRevokeApiKeyResponses[keyof AdminRevokeApiKeyResponses];
 
-export type UpdateAclData = {
-  body: UpdateAcl;
-  path: {
-    /**
-     * The ACL id
-     */
-    id: string;
-  };
+export type AdminListOrganizationsData = {
+  body?: never;
+  path?: never;
   query?: never;
-  url: "/api/v1/acls/{id}";
+  url: "/api/v1/admin/organizations";
 };
 
-export type UpdateAclErrors = {
-  /**
-   * no session
-   */
-  401: unknown;
+export type AdminListOrganizationsErrors = {
   /**
    * refused
    */
   403: unknown;
+};
+
+export type AdminListOrganizationsResponses = {
+  200: PageOfOrganizationView;
+};
+
+export type AdminListOrganizationsResponse =
+  AdminListOrganizationsResponses[keyof AdminListOrganizationsResponses];
+
+export type AdminDeleteOrganizationData = {
+  body?: never;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/admin/organizations/{id}";
+};
+
+export type AdminDeleteOrganizationErrors = {
   /**
-   * not found
-   */
-  404: unknown;
-  /**
-   * conflict
+   * owns servers
    */
   409: unknown;
 };
 
-export type UpdateAclResponses = {
-  200: AclView;
-};
-
-export type UpdateAclResponse = UpdateAclResponses[keyof UpdateAclResponses];
-
-export type AssignAclData = {
-  body: AssignAcl;
-  path: {
-    /**
-     * The ACL id
-     */
-    id: string;
-  };
-  query?: never;
-  url: "/api/v1/acls/{id}/assign";
-};
-
-export type AssignAclErrors = {
+export type AdminDeleteOrganizationResponses = {
   /**
-   * no session
+   * removed
    */
-  401: unknown;
+  204: void;
+};
+
+export type AdminDeleteOrganizationResponse =
+  AdminDeleteOrganizationResponses[keyof AdminDeleteOrganizationResponses];
+
+export type AdminListServersData = {
+  body?: never;
+  path?: never;
+  query?: {
+    /**
+     * Only this user's servers
+     */
+    owner_id?: string;
+    /**
+     * Only this organization's servers
+     */
+    organization_id?: string;
+  };
+  url: "/api/v1/admin/servers";
+};
+
+export type AdminListServersErrors = {
   /**
    * refused
    */
   403: unknown;
-  /**
-   * not found
-   */
-  404: unknown;
 };
 
-export type AssignAclResponses = {
-  200: AclView;
+export type AdminListServersResponses = {
+  200: PageOfServerView;
 };
 
-export type AssignAclResponse = AssignAclResponses[keyof AssignAclResponses];
+export type AdminListServersResponse =
+  AdminListServersResponses[keyof AdminListServersResponses];
 
 export type ListAlertsData = {
   body?: never;
@@ -7873,6 +8775,70 @@ export type UpdateApiCredentialResponses = {
 
 export type UpdateApiCredentialResponse =
   UpdateApiCredentialResponses[keyof UpdateApiCredentialResponses];
+
+export type ListApiKeysData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/api-keys";
+};
+
+export type ListApiKeysResponses = {
+  200: PageOfApiKeyView;
+};
+
+export type ListApiKeysResponse =
+  ListApiKeysResponses[keyof ListApiKeysResponses];
+
+export type CreateApiKeyData = {
+  body: CreateApiKey;
+  path?: never;
+  query?: never;
+  url: "/api/v1/api-keys";
+};
+
+export type CreateApiKeyErrors = {
+  /**
+   * scope exceeds permissions
+   */
+  403: unknown;
+};
+
+export type CreateApiKeyResponses = {
+  201: CreatedApiKey;
+};
+
+export type CreateApiKeyResponse =
+  CreateApiKeyResponses[keyof CreateApiKeyResponses];
+
+export type RevokeApiKeyData = {
+  body?: never;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/api-keys/{id}";
+};
+
+export type RevokeApiKeyErrors = {
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type RevokeApiKeyResponses = {
+  /**
+   * revoked
+   */
+  204: void;
+};
+
+export type RevokeApiKeyResponse =
+  RevokeApiKeyResponses[keyof RevokeApiKeyResponses];
 
 export type CreateBackupData = {
   body: CreateBackup;
@@ -8391,55 +9357,19 @@ export type SetBaremetalPowerResponses = {
 export type SetBaremetalPowerResponse =
   SetBaremetalPowerResponses[keyof SetBaremetalPowerResponses];
 
-export type GetBrandingData = {
+export type GetPublicBrandingData = {
   body?: never;
   path?: never;
   query?: never;
   url: "/api/v1/branding";
 };
 
-export type GetBrandingErrors = {
-  /**
-   * no session
-   */
-  401: unknown;
+export type GetPublicBrandingResponses = {
+  200: PublicBrandingView;
 };
 
-export type GetBrandingResponses = {
-  200: BrandingView;
-};
-
-export type GetBrandingResponse =
-  GetBrandingResponses[keyof GetBrandingResponses];
-
-export type SaveBrandingData = {
-  body: SaveBranding;
-  path?: never;
-  query?: never;
-  url: "/api/v1/branding";
-};
-
-export type SaveBrandingErrors = {
-  /**
-   * no session
-   */
-  401: unknown;
-  /**
-   * refused
-   */
-  403: unknown;
-  /**
-   * validation
-   */
-  422: unknown;
-};
-
-export type SaveBrandingResponses = {
-  200: BrandingView;
-};
-
-export type SaveBrandingResponse =
-  SaveBrandingResponses[keyof SaveBrandingResponses];
+export type GetPublicBrandingResponse =
+  GetPublicBrandingResponses[keyof GetPublicBrandingResponses];
 
 export type ListDistributionsData = {
   body?: never;
@@ -9017,6 +9947,30 @@ export type DeleteDomainForwardingResponses = {
 
 export type DeleteDomainForwardingResponse =
   DeleteDomainForwardingResponses[keyof DeleteDomainForwardingResponses];
+
+export type VerifyEmailData = {
+  body: VerifyEmailRequest;
+  path?: never;
+  query?: never;
+  url: "/api/v1/email-verifications";
+};
+
+export type VerifyEmailErrors = {
+  /**
+   * invalid token
+   */
+  409: unknown;
+};
+
+export type VerifyEmailResponses = {
+  /**
+   * verified
+   */
+  204: void;
+};
+
+export type VerifyEmailResponse =
+  VerifyEmailResponses[keyof VerifyEmailResponses];
 
 export type SendMailData = {
   body: SendMail;
@@ -9659,6 +10613,71 @@ export type ListInstallersResponses = {
 export type ListInstallersResponse =
   ListInstallersResponses[keyof ListInstallersResponses];
 
+export type ListMyInvitationsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/invitations";
+};
+
+export type ListMyInvitationsResponses = {
+  200: PageOfInvitationView;
+};
+
+export type ListMyInvitationsResponse =
+  ListMyInvitationsResponses[keyof ListMyInvitationsResponses];
+
+export type RejectInvitationData = {
+  body?: never;
+  path: {
+    /**
+     * The invitation id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/invitations/{id}";
+};
+
+export type RejectInvitationResponses = {
+  /**
+   * rejected
+   */
+  204: void;
+};
+
+export type RejectInvitationResponse =
+  RejectInvitationResponses[keyof RejectInvitationResponses];
+
+export type AcceptInvitationData = {
+  body?: never;
+  path: {
+    /**
+     * The invitation id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/invitations/{id}/acceptance";
+};
+
+export type AcceptInvitationErrors = {
+  /**
+   * expired or closed
+   */
+  409: unknown;
+};
+
+export type AcceptInvitationResponses = {
+  /**
+   * accepted
+   */
+  204: void;
+};
+
+export type AcceptInvitationResponse =
+  AcceptInvitationResponses[keyof AcceptInvitationResponses];
+
 export type ListIpLogsData = {
   body?: never;
   path?: never;
@@ -10234,217 +11253,6 @@ export type ListAuditLogsResponses = {
 
 export type ListAuditLogsResponse =
   ListAuditLogsResponses[keyof ListAuditLogsResponses];
-
-export type CallMcpToolData = {
-  body: McpCall;
-  path?: never;
-  query?: never;
-  url: "/api/v1/mcp/call";
-};
-
-export type CallMcpToolErrors = {
-  /**
-   * no session
-   */
-  401: unknown;
-  /**
-   * refused
-   */
-  403: unknown;
-  /**
-   * disabled
-   */
-  409: unknown;
-  /**
-   * not allowed
-   */
-  422: unknown;
-};
-
-export type CallMcpToolResponses = {
-  /**
-   * allowed
-   */
-  204: void;
-};
-
-export type CallMcpToolResponse =
-  CallMcpToolResponses[keyof CallMcpToolResponses];
-
-export type GetMcpConfigurationData = {
-  body?: never;
-  path?: never;
-  query?: never;
-  url: "/api/v1/mcp/configuration";
-};
-
-export type GetMcpConfigurationErrors = {
-  /**
-   * no session
-   */
-  401: unknown;
-  /**
-   * refused
-   */
-  403: unknown;
-};
-
-export type GetMcpConfigurationResponses = {
-  200: McpConfigurationView;
-};
-
-export type GetMcpConfigurationResponse =
-  GetMcpConfigurationResponses[keyof GetMcpConfigurationResponses];
-
-export type CreateMcpKeyData = {
-  body: CreateMcpKey;
-  path?: never;
-  query?: never;
-  url: "/api/v1/mcp/keys";
-};
-
-export type CreateMcpKeyErrors = {
-  /**
-   * no session
-   */
-  401: unknown;
-  /**
-   * refused
-   */
-  403: unknown;
-  /**
-   * validation
-   */
-  422: unknown;
-};
-
-export type CreateMcpKeyResponses = {
-  201: CreatedMcpKeyView;
-};
-
-export type CreateMcpKeyResponse =
-  CreateMcpKeyResponses[keyof CreateMcpKeyResponses];
-
-export type RevokeMcpKeyData = {
-  body?: never;
-  path: {
-    /**
-     * The key id
-     */
-    id: string;
-  };
-  query?: never;
-  url: "/api/v1/mcp/keys/{id}";
-};
-
-export type RevokeMcpKeyErrors = {
-  /**
-   * no session
-   */
-  401: unknown;
-  /**
-   * refused
-   */
-  403: unknown;
-  /**
-   * not found
-   */
-  404: unknown;
-};
-
-export type RevokeMcpKeyResponses = {
-  /**
-   * revoked
-   */
-  204: void;
-};
-
-export type RevokeMcpKeyResponse =
-  RevokeMcpKeyResponses[keyof RevokeMcpKeyResponses];
-
-export type RotateMcpKeyData = {
-  body?: never;
-  path: {
-    /**
-     * The key id
-     */
-    id: string;
-  };
-  query?: never;
-  url: "/api/v1/mcp/keys/{id}/rotate";
-};
-
-export type RotateMcpKeyErrors = {
-  /**
-   * no session
-   */
-  401: unknown;
-  /**
-   * refused
-   */
-  403: unknown;
-  /**
-   * not found
-   */
-  404: unknown;
-};
-
-export type RotateMcpKeyResponses = {
-  200: CreatedMcpKeyView;
-};
-
-export type RotateMcpKeyResponse =
-  RotateMcpKeyResponses[keyof RotateMcpKeyResponses];
-
-export type GetMcpSettingsData = {
-  body?: never;
-  path?: never;
-  query?: never;
-  url: "/api/v1/mcp/settings";
-};
-
-export type GetMcpSettingsErrors = {
-  /**
-   * no session
-   */
-  401: unknown;
-  /**
-   * refused
-   */
-  403: unknown;
-};
-
-export type GetMcpSettingsResponses = {
-  200: McpSettingsView;
-};
-
-export type GetMcpSettingsResponse =
-  GetMcpSettingsResponses[keyof GetMcpSettingsResponses];
-
-export type SetMcpEnabledData = {
-  body: SetMcpEnabled;
-  path?: never;
-  query?: never;
-  url: "/api/v1/mcp/settings";
-};
-
-export type SetMcpEnabledErrors = {
-  /**
-   * no session
-   */
-  401: unknown;
-  /**
-   * refused
-   */
-  403: unknown;
-};
-
-export type SetMcpEnabledResponses = {
-  200: McpSettingsView;
-};
-
-export type SetMcpEnabledResponse =
-  SetMcpEnabledResponses[keyof SetMcpEnabledResponses];
 
 export type ListMediaGroupsData = {
   body?: never;
@@ -11257,6 +12065,381 @@ export type DismissNoticeResponses = {
 export type DismissNoticeResponse =
   DismissNoticeResponses[keyof DismissNoticeResponses];
 
+export type ListOrganizationsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/organizations";
+};
+
+export type ListOrganizationsResponses = {
+  200: PageOfOrganizationView;
+};
+
+export type ListOrganizationsResponse =
+  ListOrganizationsResponses[keyof ListOrganizationsResponses];
+
+export type CreateOrganizationData = {
+  body: NewOrganization;
+  path?: never;
+  query?: never;
+  url: "/api/v1/organizations";
+};
+
+export type CreateOrganizationErrors = {
+  /**
+   * slug taken
+   */
+  409: unknown;
+};
+
+export type CreateOrganizationResponses = {
+  201: OrganizationView;
+};
+
+export type CreateOrganizationResponse =
+  CreateOrganizationResponses[keyof CreateOrganizationResponses];
+
+export type ClearActiveOrganizationData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/organizations/active";
+};
+
+export type ClearActiveOrganizationResponses = {
+  /**
+   * cleared
+   */
+  204: void;
+};
+
+export type ClearActiveOrganizationResponse =
+  ClearActiveOrganizationResponses[keyof ClearActiveOrganizationResponses];
+
+export type GetActiveOrganizationData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/organizations/active";
+};
+
+export type GetActiveOrganizationResponses = {
+  200: ActiveOrganizationView;
+};
+
+export type GetActiveOrganizationResponse =
+  GetActiveOrganizationResponses[keyof GetActiveOrganizationResponses];
+
+export type SetActiveOrganizationData = {
+  body: ActiveOrganization;
+  path?: never;
+  query?: never;
+  url: "/api/v1/organizations/active";
+};
+
+export type SetActiveOrganizationErrors = {
+  /**
+   * not a member
+   */
+  403: unknown;
+};
+
+export type SetActiveOrganizationResponses = {
+  /**
+   * selected
+   */
+  204: void;
+};
+
+export type SetActiveOrganizationResponse =
+  SetActiveOrganizationResponses[keyof SetActiveOrganizationResponses];
+
+export type DeleteOrganizationData = {
+  body?: never;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/organizations/{id}";
+};
+
+export type DeleteOrganizationErrors = {
+  /**
+   * owns servers
+   */
+  409: unknown;
+};
+
+export type DeleteOrganizationResponses = {
+  /**
+   * removed
+   */
+  204: void;
+};
+
+export type DeleteOrganizationResponse =
+  DeleteOrganizationResponses[keyof DeleteOrganizationResponses];
+
+export type GetOrganizationData = {
+  body?: never;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/organizations/{id}";
+};
+
+export type GetOrganizationErrors = {
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type GetOrganizationResponses = {
+  200: OrganizationView;
+};
+
+export type GetOrganizationResponse =
+  GetOrganizationResponses[keyof GetOrganizationResponses];
+
+export type UpdateOrganizationData = {
+  body: OrganizationUpdate;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/organizations/{id}";
+};
+
+export type UpdateOrganizationErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+};
+
+export type UpdateOrganizationResponses = {
+  200: OrganizationView;
+};
+
+export type UpdateOrganizationResponse =
+  UpdateOrganizationResponses[keyof UpdateOrganizationResponses];
+
+export type ListOrganizationApiKeysData = {
+  body?: never;
+  path: {
+    /**
+     * The organization id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/organizations/{id}/api-keys";
+};
+
+export type ListOrganizationApiKeysResponses = {
+  200: PageOfApiKeyView;
+};
+
+export type ListOrganizationApiKeysResponse =
+  ListOrganizationApiKeysResponses[keyof ListOrganizationApiKeysResponses];
+
+export type CreateOrganizationApiKeyData = {
+  body: CreateApiKey;
+  path: {
+    /**
+     * The organization id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/organizations/{id}/api-keys";
+};
+
+export type CreateOrganizationApiKeyErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+};
+
+export type CreateOrganizationApiKeyResponses = {
+  201: CreatedApiKey;
+};
+
+export type CreateOrganizationApiKeyResponse =
+  CreateOrganizationApiKeyResponses[keyof CreateOrganizationApiKeyResponses];
+
+export type ListOrganizationInvitationsData = {
+  body?: never;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/organizations/{id}/invitations";
+};
+
+export type ListOrganizationInvitationsResponses = {
+  200: PageOfInvitationView;
+};
+
+export type ListOrganizationInvitationsResponse =
+  ListOrganizationInvitationsResponses[keyof ListOrganizationInvitationsResponses];
+
+export type InviteOrganizationMemberData = {
+  body: MemberRequest;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/organizations/{id}/invitations";
+};
+
+export type InviteOrganizationMemberErrors = {
+  /**
+   * conflict
+   */
+  409: unknown;
+};
+
+export type InviteOrganizationMemberResponses = {
+  201: InvitationView;
+};
+
+export type InviteOrganizationMemberResponse =
+  InviteOrganizationMemberResponses[keyof InviteOrganizationMemberResponses];
+
+export type ListOrganizationMembersData = {
+  body?: never;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/organizations/{id}/members";
+};
+
+export type ListOrganizationMembersResponses = {
+  200: PageOfMemberView;
+};
+
+export type ListOrganizationMembersResponse =
+  ListOrganizationMembersResponses[keyof ListOrganizationMembersResponses];
+
+export type AddOrganizationMemberData = {
+  body: MemberRequest;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/organizations/{id}/members";
+};
+
+export type AddOrganizationMemberErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+};
+
+export type AddOrganizationMemberResponses = {
+  /**
+   * added
+   */
+  204: void;
+};
+
+export type AddOrganizationMemberResponse =
+  AddOrganizationMemberResponses[keyof AddOrganizationMemberResponses];
+
+export type RemoveOrganizationMemberData = {
+  body?: never;
+  path: {
+    /**
+     * The organization id
+     */
+    id: string;
+    /**
+     * The member user id
+     */
+    user_id: string;
+  };
+  query?: never;
+  url: "/api/v1/organizations/{id}/members/{user_id}";
+};
+
+export type RemoveOrganizationMemberErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+};
+
+export type RemoveOrganizationMemberResponses = {
+  /**
+   * removed
+   */
+  204: void;
+};
+
+export type RemoveOrganizationMemberResponse =
+  RemoveOrganizationMemberResponses[keyof RemoveOrganizationMemberResponses];
+
+export type UpdateOrganizationMemberData = {
+  body: MemberRoleUpdate;
+  path: {
+    /**
+     * The organization id
+     */
+    id: string;
+    /**
+     * The member user id
+     */
+    user_id: string;
+  };
+  query?: never;
+  url: "/api/v1/organizations/{id}/members/{user_id}";
+};
+
+export type UpdateOrganizationMemberErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+};
+
+export type UpdateOrganizationMemberResponses = {
+  /**
+   * updated
+   */
+  204: void;
+};
+
+export type UpdateOrganizationMemberResponse =
+  UpdateOrganizationMemberResponses[keyof UpdateOrganizationMemberResponses];
+
 export type GetPanelCertificateData = {
   body?: never;
   path?: never;
@@ -11849,6 +13032,126 @@ export type ApplyPanelUpdateResponses = {
 export type ApplyPanelUpdateResponse =
   ApplyPanelUpdateResponses[keyof ApplyPanelUpdateResponses];
 
+export type ListPasskeysData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/passkeys";
+};
+
+export type ListPasskeysResponses = {
+  200: Array<PasskeyView>;
+};
+
+export type ListPasskeysResponse =
+  ListPasskeysResponses[keyof ListPasskeysResponses];
+
+export type StartPasskeySignInData = {
+  body: PasskeySignInStart;
+  path?: never;
+  query?: never;
+  url: "/api/v1/passkeys/authorizations";
+};
+
+export type StartPasskeySignInErrors = {
+  /**
+   * no passkey
+   */
+  404: unknown;
+};
+
+export type StartPasskeySignInResponses = {
+  200: ChallengeView;
+};
+
+export type StartPasskeySignInResponse =
+  StartPasskeySignInResponses[keyof StartPasskeySignInResponses];
+
+export type FinishPasskeySignInData = {
+  body: PasskeySignInFinish;
+  path?: never;
+  query?: never;
+  url: "/api/v1/passkeys/authorizations/verifications";
+};
+
+export type FinishPasskeySignInErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+};
+
+export type FinishPasskeySignInResponses = {
+  /**
+   * signed in
+   */
+  200: unknown;
+};
+
+export type StartPasskeyRegistrationData = {
+  body: PasskeyStart;
+  path?: never;
+  query?: never;
+  url: "/api/v1/passkeys/registrations";
+};
+
+export type StartPasskeyRegistrationResponses = {
+  200: ChallengeView;
+};
+
+export type StartPasskeyRegistrationResponse =
+  StartPasskeyRegistrationResponses[keyof StartPasskeyRegistrationResponses];
+
+export type FinishPasskeyRegistrationData = {
+  body: PasskeyFinishRegistration;
+  path?: never;
+  query?: never;
+  url: "/api/v1/passkeys/registrations";
+};
+
+export type FinishPasskeyRegistrationErrors = {
+  /**
+   * invalid challenge
+   */
+  403: unknown;
+};
+
+export type FinishPasskeyRegistrationResponses = {
+  201: PasskeyView;
+};
+
+export type FinishPasskeyRegistrationResponse =
+  FinishPasskeyRegistrationResponses[keyof FinishPasskeyRegistrationResponses];
+
+export type RemovePasskeyData = {
+  body?: never;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/passkeys/{id}";
+};
+
+export type RemovePasskeyErrors = {
+  /**
+   * last login method
+   */
+  409: unknown;
+};
+
+export type RemovePasskeyResponses = {
+  /**
+   * removed
+   */
+  204: void;
+};
+
+export type RemovePasskeyResponse =
+  RemovePasskeyResponses[keyof RemovePasskeyResponses];
+
 export type ListPassthroughDevicesData = {
   body?: never;
   path?: never;
@@ -11912,26 +13215,30 @@ export type AttachPassthroughDeviceResponses = {
 export type AttachPassthroughDeviceResponse =
   AttachPassthroughDeviceResponses[keyof AttachPassthroughDeviceResponses];
 
-export type ListServerPermissionsData = {
+export type ListPermissionsData = {
   body?: never;
   path?: never;
   query?: never;
   url: "/api/v1/permissions";
 };
 
-export type ListServerPermissionsErrors = {
+export type ListPermissionsErrors = {
   /**
    * no session
    */
   401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
 };
 
-export type ListServerPermissionsResponses = {
+export type ListPermissionsResponses = {
   200: PermissionCatalogView;
 };
 
-export type ListServerPermissionsResponse =
-  ListServerPermissionsResponses[keyof ListServerPermissionsResponses];
+export type ListPermissionsResponse =
+  ListPermissionsResponses[keyof ListPermissionsResponses];
 
 export type ListUserPlansData = {
   body?: never;
@@ -12198,7 +13505,7 @@ export type ListRolesResponses = {
 export type ListRolesResponse = ListRolesResponses[keyof ListRolesResponses];
 
 export type CreateRoleData = {
-  body: CreateRole;
+  body: NewRoleRequest;
   path?: never;
   query?: never;
   url: "/api/v1/roles";
@@ -12214,7 +13521,11 @@ export type CreateRoleErrors = {
    */
   403: unknown;
   /**
-   * validation
+   * name taken
+   */
+  409: unknown;
+  /**
+   * unknown permission
    */
   422: unknown;
 };
@@ -12225,19 +13536,14 @@ export type CreateRoleResponses = {
 
 export type CreateRoleResponse = CreateRoleResponses[keyof CreateRoleResponses];
 
-export type RemoveRoleData = {
+export type DeleteRoleData = {
   body?: never;
-  path: {
-    /**
-     * The resource id
-     */
-    id: string;
-  };
+  path?: never;
   query?: never;
   url: "/api/v1/roles/{id}";
 };
 
-export type RemoveRoleErrors = {
+export type DeleteRoleErrors = {
   /**
    * no session
    */
@@ -12247,28 +13553,27 @@ export type RemoveRoleErrors = {
    */
   403: unknown;
   /**
-   * in use
+   * no such role
+   */
+  404: unknown;
+  /**
+   * still assigned
    */
   409: unknown;
 };
 
-export type RemoveRoleResponses = {
+export type DeleteRoleResponses = {
   /**
-   * removed
+   * deleted
    */
   204: void;
 };
 
-export type RemoveRoleResponse = RemoveRoleResponses[keyof RemoveRoleResponses];
+export type DeleteRoleResponse = DeleteRoleResponses[keyof DeleteRoleResponses];
 
 export type GetRoleData = {
   body?: never;
-  path: {
-    /**
-     * The resource id
-     */
-    id: string;
-  };
+  path?: never;
   query?: never;
   url: "/api/v1/roles/{id}";
 };
@@ -12283,7 +13588,7 @@ export type GetRoleErrors = {
    */
   403: unknown;
   /**
-   * not found
+   * no such role
    */
   404: unknown;
 };
@@ -12295,13 +13600,8 @@ export type GetRoleResponses = {
 export type GetRoleResponse = GetRoleResponses[keyof GetRoleResponses];
 
 export type UpdateRoleData = {
-  body: UpdateRole;
-  path: {
-    /**
-     * The resource id
-     */
-    id: string;
-  };
+  body: RoleUpdateRequest;
+  path?: never;
   query?: never;
   url: "/api/v1/roles/{id}";
 };
@@ -12316,7 +13616,15 @@ export type UpdateRoleErrors = {
    */
   403: unknown;
   /**
-   * validation
+   * no such role
+   */
+  404: unknown;
+  /**
+   * name taken
+   */
+  409: unknown;
+  /**
+   * unknown permission
    */
   422: unknown;
 };
@@ -12524,60 +13832,6 @@ export type SaveLdapSettingsResponses = {
 export type SaveLdapSettingsResponse =
   SaveLdapSettingsResponses[keyof SaveLdapSettingsResponses];
 
-export type GetSocialLoginSettingsData = {
-  body?: never;
-  path?: never;
-  query?: never;
-  url: "/api/v1/security/social";
-};
-
-export type GetSocialLoginSettingsErrors = {
-  /**
-   * no session
-   */
-  401: unknown;
-  /**
-   * refused
-   */
-  403: unknown;
-};
-
-export type GetSocialLoginSettingsResponses = {
-  200: SocialView | null;
-};
-
-export type GetSocialLoginSettingsResponse =
-  GetSocialLoginSettingsResponses[keyof GetSocialLoginSettingsResponses];
-
-export type SaveSocialLoginSettingsData = {
-  body: SaveSocial;
-  path?: never;
-  query?: never;
-  url: "/api/v1/security/social";
-};
-
-export type SaveSocialLoginSettingsErrors = {
-  /**
-   * no session
-   */
-  401: unknown;
-  /**
-   * refused
-   */
-  403: unknown;
-  /**
-   * validation
-   */
-  422: unknown;
-};
-
-export type SaveSocialLoginSettingsResponses = {
-  200: SocialView;
-};
-
-export type SaveSocialLoginSettingsResponse =
-  SaveSocialLoginSettingsResponses[keyof SaveSocialLoginSettingsResponses];
-
 export type GetLoginThrottleData = {
   body?: never;
   path?: never;
@@ -12756,6 +14010,27 @@ export type AddServerToGroupResponses = {
 
 export type AddServerToGroupResponse =
   AddServerToGroupResponses[keyof AddServerToGroupResponses];
+
+export type ListServerPermissionsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/server-permissions";
+};
+
+export type ListServerPermissionsErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+};
+
+export type ListServerPermissionsResponses = {
+  200: ServerPermissionCatalogView;
+};
+
+export type ListServerPermissionsResponse =
+  ListServerPermissionsResponses[keyof ListServerPermissionsResponses];
 
 export type ListServersData = {
   body?: never;
@@ -15092,6 +16367,36 @@ export type OpenTerminalResponses = {
 export type OpenTerminalResponse =
   OpenTerminalResponses[keyof OpenTerminalResponses];
 
+export type TransferServerData = {
+  body: TransferServer;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/transfers";
+};
+
+export type TransferServerErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * refused
+   */
+  404: unknown;
+};
+
+export type TransferServerResponses = {
+  200: ServerView;
+};
+
+export type TransferServerResponse =
+  TransferServerResponses[keyof TransferServerResponses];
+
 export type UnsuspendServerData = {
   body?: never;
   path: {
@@ -15288,6 +16593,27 @@ export type ListServerVolumesResponses = {
 export type ListServerVolumesResponse =
   ListServerVolumesResponses[keyof ListServerVolumesResponses];
 
+export type ListSessionsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/sessions";
+};
+
+export type ListSessionsErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+};
+
+export type ListSessionsResponses = {
+  200: PageOfDeviceSessionView;
+};
+
+export type ListSessionsResponse =
+  ListSessionsResponses[keyof ListSessionsResponses];
+
 export type LoginData = {
   body: LoginRequest;
   path?: never;
@@ -15297,20 +16623,21 @@ export type LoginData = {
 
 export type LoginErrors = {
   /**
-   * wrong credentials, or a missing or invalid code
+   * wrong credentials
    */
   401: unknown;
   /**
-   * malformed address
+   * invalid captcha
    */
   422: unknown;
 };
 
 export type LoginResponses = {
   200: SessionView;
+  202: ChallengeView;
 };
 
-export type LoginResponse = LoginResponses[keyof LoginResponses];
+export type LoginResponse2 = LoginResponses[keyof LoginResponses];
 
 export type LogoutData = {
   body?: never;
@@ -15349,102 +16676,74 @@ export type GetCurrentSessionResponses = {
 export type GetCurrentSessionResponse =
   GetCurrentSessionResponses[keyof GetCurrentSessionResponses];
 
-export type SecureLoginData = {
-  body: SecureLoginRequest;
+export type RevokeOtherSessionsData = {
+  body?: never;
   path?: never;
   query?: never;
-  url: "/api/v1/sessions/login";
+  url: "/api/v1/sessions/others";
 };
 
-export type SecureLoginErrors = {
+export type RevokeOtherSessionsResponses = {
   /**
-   * wrong credentials, or a missing or invalid code
-   */
-  401: unknown;
-  /**
-   * too many attempts
-   */
-  429: unknown;
-};
-
-export type SecureLoginResponses = {
-  200: LoginResultView;
-};
-
-export type SecureLoginResponse =
-  SecureLoginResponses[keyof SecureLoginResponses];
-
-export type ResetPasswordData = {
-  body: ResetPassword;
-  path?: never;
-  query?: never;
-  url: "/api/v1/sessions/password-reset";
-};
-
-export type ResetPasswordErrors = {
-  /**
-   * refused
-   */
-  403: unknown;
-  /**
-   * validation
-   */
-  422: unknown;
-};
-
-export type ResetPasswordResponses = {
-  /**
-   * password reset
+   * revoked
    */
   204: void;
 };
 
-export type ResetPasswordResponse =
-  ResetPasswordResponses[keyof ResetPasswordResponses];
+export type RevokeOtherSessionsResponse =
+  RevokeOtherSessionsResponses[keyof RevokeOtherSessionsResponses];
 
 export type RequestPasswordResetData = {
-  body: ForgotPassword;
+  body: ForgotPasswordRequest;
   path?: never;
   query?: never;
-  url: "/api/v1/sessions/password-reset/request";
-};
-
-export type RequestPasswordResetErrors = {
-  /**
-   * malformed address
-   */
-  422: unknown;
+  url: "/api/v1/sessions/password-resets";
 };
 
 export type RequestPasswordResetResponses = {
   /**
-   * code sent
+   * accepted
+   */
+  202: unknown;
+};
+
+export type CompletePasswordResetData = {
+  body: ResetPasswordRequest;
+  path?: never;
+  query?: never;
+  url: "/api/v1/sessions/password-resets";
+};
+
+export type CompletePasswordResetErrors = {
+  /**
+   * invalid token
+   */
+  409: unknown;
+};
+
+export type CompletePasswordResetResponses = {
+  /**
+   * reset
    */
   204: void;
 };
 
-export type RequestPasswordResetResponse =
-  RequestPasswordResetResponses[keyof RequestPasswordResetResponses];
+export type CompletePasswordResetResponse =
+  CompletePasswordResetResponses[keyof CompletePasswordResetResponses];
 
-export type SsoLoginData = {
-  body: SsoLogin;
+export type GetEffectivePermissionsData = {
+  body?: never;
   path?: never;
   query?: never;
-  url: "/api/v1/sessions/sso";
+  url: "/api/v1/sessions/permissions";
 };
 
-export type SsoLoginErrors = {
-  /**
-   * refused
-   */
-  403: unknown;
+export type GetEffectivePermissionsResponses = {
+  200: Array<string>;
 };
 
-export type SsoLoginResponses = {
-  200: SessionView;
-};
-
-export type SsoLoginResponse = SsoLoginResponses[keyof SsoLoginResponses];
+export type GetEffectivePermissionsResponse =
+  GetEffectivePermissionsResponses[keyof GetEffectivePermissionsResponses];
 
 export type SupportLoginData = {
   body: SupportLogin;
@@ -15454,10 +16753,6 @@ export type SupportLoginData = {
 };
 
 export type SupportLoginErrors = {
-  /**
-   * no session
-   */
-  401: unknown;
   /**
    * refused
    */
@@ -15470,6 +16765,142 @@ export type SupportLoginResponses = {
 
 export type SupportLoginResponse =
   SupportLoginResponses[keyof SupportLoginResponses];
+
+export type VerifyLoginData = {
+  body: VerificationRequest;
+  path?: never;
+  query?: never;
+  url: "/api/v1/sessions/verifications";
+};
+
+export type VerifyLoginErrors = {
+  /**
+   * challenge or code refused
+   */
+  401: unknown;
+};
+
+export type VerifyLoginResponses = {
+  200: SessionView;
+};
+
+export type VerifyLoginResponse =
+  VerifyLoginResponses[keyof VerifyLoginResponses];
+
+export type RevokeSessionData = {
+  body?: never;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/sessions/{id}";
+};
+
+export type RevokeSessionErrors = {
+  /**
+   * refused
+   */
+  404: unknown;
+};
+
+export type RevokeSessionResponses = {
+  /**
+   * revoked
+   */
+  204: void;
+};
+
+export type RevokeSessionResponse =
+  RevokeSessionResponses[keyof RevokeSessionResponses];
+
+export type RenameSessionData = {
+  body: RenameSession;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/sessions/{id}";
+};
+
+export type RenameSessionErrors = {
+  /**
+   * refused
+   */
+  404: unknown;
+};
+
+export type RenameSessionResponses = {
+  200: DeviceSessionView;
+};
+
+export type RenameSessionResponse =
+  RenameSessionResponses[keyof RenameSessionResponses];
+
+export type GetBrandingData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/settings/branding";
+};
+
+export type GetBrandingErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+};
+
+export type GetBrandingResponses = {
+  200: BrandingView;
+};
+
+export type GetBrandingResponse =
+  GetBrandingResponses[keyof GetBrandingResponses];
+
+export type UpdateBrandingData = {
+  body: BrandingUpdate;
+  path?: never;
+  query?: never;
+  url: "/api/v1/settings/branding";
+};
+
+export type UpdateBrandingErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * invalid
+   */
+  422: unknown;
+};
+
+export type UpdateBrandingResponses = {
+  200: BrandingView;
+};
+
+export type UpdateBrandingResponse =
+  UpdateBrandingResponses[keyof UpdateBrandingResponses];
+
+export type GetEffectiveThemeData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/settings/theme";
+};
+
+export type GetEffectiveThemeResponses = {
+  200: ThemeView;
+};
+
+export type GetEffectiveThemeResponse =
+  GetEffectiveThemeResponses[keyof GetEffectiveThemeResponses];
 
 export type GetSettingData = {
   body?: never;
@@ -15561,6 +16992,324 @@ export type AuthenticateSftpResponses = {
 
 export type AuthenticateSftpResponse =
   AuthenticateSftpResponses[keyof AuthenticateSftpResponses];
+
+export type StartSsoSignInData = {
+  body: AuthorizeRequest;
+  path?: never;
+  query?: never;
+  url: "/api/v1/sso/authorizations";
+};
+
+export type StartSsoSignInErrors = {
+  /**
+   * provider unavailable
+   */
+  404: unknown;
+};
+
+export type StartSsoSignInResponses = {
+  200: RedirectView;
+};
+
+export type StartSsoSignInResponse =
+  StartSsoSignInResponses[keyof StartSsoSignInResponses];
+
+export type CompleteSsoSignInData = {
+  body: CallbackRequest;
+  path?: never;
+  query?: never;
+  url: "/api/v1/sso/callbacks";
+};
+
+export type CompleteSsoSignInErrors = {
+  /**
+   * refused
+   */
+  401: unknown;
+};
+
+export type CompleteSsoSignInResponses = {
+  /**
+   * signed in
+   */
+  200: unknown;
+};
+
+export type DiscoverSsoData = {
+  body: DiscoverRequest;
+  path?: never;
+  query?: never;
+  url: "/api/v1/sso/discovery";
+};
+
+export type DiscoverSsoResponses = {
+  200: DiscoveryView;
+};
+
+export type DiscoverSsoResponse =
+  DiscoverSsoResponses[keyof DiscoverSsoResponses];
+
+export type IssueHandoffData = {
+  body: HandoffIssue;
+  path?: never;
+  query?: never;
+  url: "/api/v1/sso/handoffs";
+};
+
+export type IssueHandoffErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+};
+
+export type IssueHandoffResponses = {
+  201: HandoffView;
+};
+
+export type IssueHandoffResponse =
+  IssueHandoffResponses[keyof IssueHandoffResponses];
+
+export type RedeemHandoffData = {
+  body: HandoffRedeem;
+  path?: never;
+  query?: never;
+  url: "/api/v1/sso/handoffs/redemption";
+};
+
+export type RedeemHandoffErrors = {
+  /**
+   * forged or expired
+   */
+  401: unknown;
+};
+
+export type RedeemHandoffResponses = {
+  /**
+   * signed in
+   */
+  200: unknown;
+};
+
+export type ListLinkedIdentitiesData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/sso/identities";
+};
+
+export type ListLinkedIdentitiesResponses = {
+  200: Array<LinkedIdentityView>;
+};
+
+export type ListLinkedIdentitiesResponse =
+  ListLinkedIdentitiesResponses[keyof ListLinkedIdentitiesResponses];
+
+export type LinkIdentityData = {
+  body: LinkRequest;
+  path?: never;
+  query?: never;
+  url: "/api/v1/sso/identities";
+};
+
+export type LinkIdentityErrors = {
+  /**
+   * already linked
+   */
+  409: unknown;
+};
+
+export type LinkIdentityResponses = {
+  201: LinkedIdentityView;
+};
+
+export type LinkIdentityResponse =
+  LinkIdentityResponses[keyof LinkIdentityResponses];
+
+export type UnlinkIdentityData = {
+  body?: never;
+  path: {
+    /**
+     * The provider subject
+     */
+    subject: string;
+  };
+  query?: never;
+  url: "/api/v1/sso/identities/{subject}";
+};
+
+export type UnlinkIdentityErrors = {
+  /**
+   * only login method
+   */
+  409: unknown;
+};
+
+export type UnlinkIdentityResponses = {
+  /**
+   * unlinked
+   */
+  204: void;
+};
+
+export type UnlinkIdentityResponse =
+  UnlinkIdentityResponses[keyof UnlinkIdentityResponses];
+
+export type ListSsoProvidersData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/sso/providers";
+};
+
+export type ListSsoProvidersErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+};
+
+export type ListSsoProvidersResponses = {
+  200: PageOfProviderView;
+};
+
+export type ListSsoProvidersResponse =
+  ListSsoProvidersResponses[keyof ListSsoProvidersResponses];
+
+export type CreateSsoProviderData = {
+  body: ProviderRequest;
+  path?: never;
+  query?: never;
+  url: "/api/v1/sso/providers";
+};
+
+export type CreateSsoProviderErrors = {
+  /**
+   * incomplete configuration
+   */
+  422: unknown;
+};
+
+export type CreateSsoProviderResponses = {
+  201: ProviderView;
+};
+
+export type CreateSsoProviderResponse =
+  CreateSsoProviderResponses[keyof CreateSsoProviderResponses];
+
+export type DeleteSsoProviderData = {
+  body?: never;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/sso/providers/{id}";
+};
+
+export type DeleteSsoProviderResponses = {
+  /**
+   * removed
+   */
+  204: void;
+};
+
+export type DeleteSsoProviderResponse =
+  DeleteSsoProviderResponses[keyof DeleteSsoProviderResponses];
+
+export type GetSsoProviderData = {
+  body?: never;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/sso/providers/{id}";
+};
+
+export type GetSsoProviderErrors = {
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type GetSsoProviderResponses = {
+  200: ProviderView;
+};
+
+export type GetSsoProviderResponse =
+  GetSsoProviderResponses[keyof GetSsoProviderResponses];
+
+export type UpdateSsoProviderData = {
+  body: ProviderRequest;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/sso/providers/{id}";
+};
+
+export type UpdateSsoProviderErrors = {
+  /**
+   * incomplete configuration
+   */
+  422: unknown;
+};
+
+export type UpdateSsoProviderResponses = {
+  200: ProviderView;
+};
+
+export type UpdateSsoProviderResponse =
+  UpdateSsoProviderResponses[keyof UpdateSsoProviderResponses];
+
+export type SetSsoProviderEnabledData = {
+  body: ProviderToggle;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/sso/providers/{id}/enablement";
+};
+
+export type SetSsoProviderEnabledErrors = {
+  /**
+   * incomplete configuration
+   */
+  422: unknown;
+};
+
+export type SetSsoProviderEnabledResponses = {
+  200: ProviderView;
+};
+
+export type SetSsoProviderEnabledResponse =
+  SetSsoProviderEnabledResponses[keyof SetSsoProviderEnabledResponses];
+
+export type ListSignInProvidersData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/sso/sign-in-providers";
+};
+
+export type ListSignInProvidersResponses = {
+  200: Array<ProviderView>;
+};
+
+export type ListSignInProvidersResponse =
+  ListSignInProvidersResponses[keyof ListSignInProvidersResponses];
 
 export type RefreshStorageCapacityData = {
   body?: never;
@@ -16277,6 +18026,25 @@ export type UpdateTemplateResponses = {
 export type UpdateTemplateResponse =
   UpdateTemplateResponses[keyof UpdateTemplateResponses];
 
+export type CheckUsernameData = {
+  body?: never;
+  path: {
+    /**
+     * The candidate username
+     */
+    username: string;
+  };
+  query?: never;
+  url: "/api/v1/usernames/{username}/availability";
+};
+
+export type CheckUsernameResponses = {
+  200: UsernameAvailability;
+};
+
+export type CheckUsernameResponse =
+  CheckUsernameResponses[keyof CheckUsernameResponses];
+
 export type ListUsersData = {
   body?: never;
   path?: never;
@@ -16310,13 +18078,13 @@ export type RegisterUserData = {
 
 export type RegisterUserErrors = {
   /**
-   * no session
-   */
-  401: unknown;
-  /**
-   * refused
+   * conflict
    */
   409: unknown;
+  /**
+   * invalid
+   */
+  422: unknown;
 };
 
 export type RegisterUserResponses = {
@@ -16325,6 +18093,32 @@ export type RegisterUserResponses = {
 
 export type RegisterUserResponse =
   RegisterUserResponses[keyof RegisterUserResponses];
+
+export type GetUserByExternalIdData = {
+  body?: never;
+  path: {
+    /**
+     * The external identifier
+     */
+    external_id: string;
+  };
+  query?: never;
+  url: "/api/v1/users/external/{external_id}";
+};
+
+export type GetUserByExternalIdErrors = {
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type GetUserByExternalIdResponses = {
+  200: UserView;
+};
+
+export type GetUserByExternalIdResponse =
+  GetUserByExternalIdResponses[keyof GetUserByExternalIdResponses];
 
 export type GetMeData = {
   body?: never;
@@ -16335,7 +18129,7 @@ export type GetMeData = {
 
 export type GetMeErrors = {
   /**
-   * refused
+   * no session
    */
   401: unknown;
 };
@@ -16355,11 +18149,7 @@ export type UpdateMeData = {
 
 export type UpdateMeErrors = {
   /**
-   * no session
-   */
-  401: unknown;
-  /**
-   * refused
+   * invalid
    */
   422: unknown;
 };
@@ -16370,29 +18160,40 @@ export type UpdateMeResponses = {
 
 export type UpdateMeResponse = UpdateMeResponses[keyof UpdateMeResponses];
 
-export type SetEmailTwoFactorData = {
-  body: SetEmailTwoFactor;
+export type ChangeEmailData = {
+  body: EmailChange;
   path?: never;
   query?: never;
-  url: "/api/v1/users/me/email-two-factor";
+  url: "/api/v1/users/me/email";
 };
 
-export type SetEmailTwoFactorErrors = {
+export type ChangeEmailErrors = {
   /**
-   * no session
+   * throttled
    */
-  401: unknown;
+  429: unknown;
 };
 
-export type SetEmailTwoFactorResponses = {
+export type ChangeEmailResponses = {
+  200: UserView;
+};
+
+export type ChangeEmailResponse =
+  ChangeEmailResponses[keyof ChangeEmailResponses];
+
+export type RequestEmailVerificationData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/users/me/email-verifications";
+};
+
+export type RequestEmailVerificationResponses = {
   /**
-   * updated
+   * queued
    */
-  204: void;
+  202: unknown;
 };
-
-export type SetEmailTwoFactorResponse =
-  SetEmailTwoFactorResponses[keyof SetEmailTwoFactorResponses];
 
 export type ChangePasswordData = {
   body: PasswordChange;
@@ -16402,10 +18203,6 @@ export type ChangePasswordData = {
 };
 
 export type ChangePasswordErrors = {
-  /**
-   * no session
-   */
-  401: unknown;
   /**
    * refused
    */
@@ -16422,81 +18219,6 @@ export type ChangePasswordResponses = {
 export type ChangePasswordResponse =
   ChangePasswordResponses[keyof ChangePasswordResponses];
 
-export type ListUserSessionsData = {
-  body?: never;
-  path?: never;
-  query?: never;
-  url: "/api/v1/users/me/sessions";
-};
-
-export type ListUserSessionsErrors = {
-  /**
-   * no session
-   */
-  401: unknown;
-};
-
-export type ListUserSessionsResponses = {
-  200: Array<UserSessionView>;
-};
-
-export type ListUserSessionsResponse =
-  ListUserSessionsResponses[keyof ListUserSessionsResponses];
-
-export type RevokeUserSessionData = {
-  body?: never;
-  path: {
-    /**
-     * The session id
-     */
-    id: string;
-  };
-  query?: never;
-  url: "/api/v1/users/me/sessions/{id}";
-};
-
-export type RevokeUserSessionErrors = {
-  /**
-   * no session
-   */
-  401: unknown;
-  /**
-   * not found
-   */
-  404: unknown;
-};
-
-export type RevokeUserSessionResponses = {
-  /**
-   * revoked
-   */
-  204: void;
-};
-
-export type RevokeUserSessionResponse =
-  RevokeUserSessionResponses[keyof RevokeUserSessionResponses];
-
-export type IssueSsoTokenData = {
-  body?: never;
-  path?: never;
-  query?: never;
-  url: "/api/v1/users/me/sso-token";
-};
-
-export type IssueSsoTokenErrors = {
-  /**
-   * no session
-   */
-  401: unknown;
-};
-
-export type IssueSsoTokenResponses = {
-  200: SsoTokenView;
-};
-
-export type IssueSsoTokenResponse =
-  IssueSsoTokenResponses[keyof IssueSsoTokenResponses];
-
 export type DisableTwoFactorData = {
   body: TotpCode;
   path?: never;
@@ -16506,11 +18228,7 @@ export type DisableTwoFactorData = {
 
 export type DisableTwoFactorErrors = {
   /**
-   * no session
-   */
-  401: unknown;
-  /**
-   * refused
+   * invalid code
    */
   422: unknown;
 };
@@ -16534,10 +18252,6 @@ export type BeginTwoFactorData = {
 
 export type BeginTwoFactorErrors = {
   /**
-   * no session
-   */
-  401: unknown;
-  /**
    * refused
    */
   409: unknown;
@@ -16550,6 +18264,61 @@ export type BeginTwoFactorResponses = {
 export type BeginTwoFactorResponse =
   BeginTwoFactorResponses[keyof BeginTwoFactorResponses];
 
+export type DisableEmailTwoFactorData = {
+  body: TotpCode;
+  path?: never;
+  query?: never;
+  url: "/api/v1/users/me/two-factor/email";
+};
+
+export type DisableEmailTwoFactorResponses = {
+  /**
+   * disabled
+   */
+  204: void;
+};
+
+export type DisableEmailTwoFactorResponse =
+  DisableEmailTwoFactorResponses[keyof DisableEmailTwoFactorResponses];
+
+export type EnableEmailTwoFactorData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/users/me/two-factor/email";
+};
+
+export type EnableEmailTwoFactorResponses = {
+  /**
+   * enabled
+   */
+  204: void;
+};
+
+export type EnableEmailTwoFactorResponse =
+  EnableEmailTwoFactorResponses[keyof EnableEmailTwoFactorResponses];
+
+export type RegenerateRecoveryCodesData = {
+  body: TotpCode;
+  path?: never;
+  query?: never;
+  url: "/api/v1/users/me/two-factor/recovery-codes";
+};
+
+export type RegenerateRecoveryCodesErrors = {
+  /**
+   * invalid code
+   */
+  422: unknown;
+};
+
+export type RegenerateRecoveryCodesResponses = {
+  200: RecoveryCodesView;
+};
+
+export type RegenerateRecoveryCodesResponse =
+  RegenerateRecoveryCodesResponses[keyof RegenerateRecoveryCodesResponses];
+
 export type ConfirmTwoFactorData = {
   body: TotpCode;
   path?: never;
@@ -16559,24 +18328,38 @@ export type ConfirmTwoFactorData = {
 
 export type ConfirmTwoFactorErrors = {
   /**
-   * no session
-   */
-  401: unknown;
-  /**
-   * refused
+   * invalid code
    */
   422: unknown;
 };
 
 export type ConfirmTwoFactorResponses = {
-  /**
-   * confirmed
-   */
-  204: void;
+  200: RecoveryCodesView;
 };
 
 export type ConfirmTwoFactorResponse =
   ConfirmTwoFactorResponses[keyof ConfirmTwoFactorResponses];
+
+export type ChangeUsernameData = {
+  body: UsernameChange;
+  path?: never;
+  query?: never;
+  url: "/api/v1/users/me/username";
+};
+
+export type ChangeUsernameErrors = {
+  /**
+   * taken
+   */
+  409: unknown;
+};
+
+export type ChangeUsernameResponses = {
+  200: UserView;
+};
+
+export type ChangeUsernameResponse =
+  ChangeUsernameResponses[keyof ChangeUsernameResponses];
 
 export type RemoveUserData = {
   body?: never;
@@ -16592,13 +18375,13 @@ export type RemoveUserData = {
 
 export type RemoveUserErrors = {
   /**
-   * no session
-   */
-  401: unknown;
-  /**
-   * refused
+   * not found
    */
   404: unknown;
+  /**
+   * owns servers
+   */
+  409: unknown;
 };
 
 export type RemoveUserResponses = {
@@ -16653,13 +18436,13 @@ export type UpdateUserData = {
 
 export type UpdateUserErrors = {
   /**
-   * no session
-   */
-  401: unknown;
-  /**
    * refused
    */
   403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
 };
 
 export type UpdateUserResponses = {
@@ -16668,19 +18451,40 @@ export type UpdateUserResponses = {
 
 export type UpdateUserResponse = UpdateUserResponses[keyof UpdateUserResponses];
 
-export type AdminDisableTwoFactorData = {
+export type SendUserPasswordResetData = {
   body?: never;
   path: {
     /**
-     * The account id
+     * The resource id
      */
     id: string;
   };
   query?: never;
-  url: "/api/v1/users/{id}/disable-two-factor";
+  url: "/api/v1/users/{id}/password-reset-links";
 };
 
-export type AdminDisableTwoFactorErrors = {
+export type SendUserPasswordResetErrors = {
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type SendUserPasswordResetResponses = {
+  /**
+   * queued
+   */
+  202: unknown;
+};
+
+export type AssignRoleData = {
+  body: AssignRoleRequest;
+  path?: never;
+  query?: never;
+  url: "/api/v1/users/{id}/roles";
+};
+
+export type AssignRoleErrors = {
   /**
    * no session
    */
@@ -16690,68 +18494,28 @@ export type AdminDisableTwoFactorErrors = {
    */
   403: unknown;
   /**
-   * not found
+   * no such user or role
    */
   404: unknown;
 };
 
-export type AdminDisableTwoFactorResponses = {
+export type AssignRoleResponses = {
   /**
-   * disabled
+   * assigned
    */
   204: void;
 };
 
-export type AdminDisableTwoFactorResponse =
-  AdminDisableTwoFactorResponses[keyof AdminDisableTwoFactorResponses];
+export type AssignRoleResponse = AssignRoleResponses[keyof AssignRoleResponses];
 
-export type RemoveUserRolesData = {
-  body: RoleAssignment;
-  path: {
-    /**
-     * The resource id
-     */
-    id: string;
-  };
-  query?: never;
-  url: "/api/v1/users/{id}/roles";
-};
-
-export type RemoveUserRolesErrors = {
-  /**
-   * no session
-   */
-  401: unknown;
-  /**
-   * refused
-   */
-  403: unknown;
-  /**
-   * conflict
-   */
-  409: unknown;
-};
-
-export type RemoveUserRolesResponses = {
-  200: Array<RoleView>;
-};
-
-export type RemoveUserRolesResponse =
-  RemoveUserRolesResponses[keyof RemoveUserRolesResponses];
-
-export type ListUserRolesData = {
+export type UnassignRoleData = {
   body?: never;
-  path: {
-    /**
-     * The resource id
-     */
-    id: string;
-  };
+  path?: never;
   query?: never;
-  url: "/api/v1/users/{id}/roles";
+  url: "/api/v1/users/{id}/roles/{role_id}";
 };
 
-export type ListUserRolesErrors = {
+export type UnassignRoleErrors = {
   /**
    * no session
    */
@@ -16761,85 +18525,20 @@ export type ListUserRolesErrors = {
    */
   403: unknown;
   /**
-   * not found
+   * no such user or role
    */
   404: unknown;
 };
 
-export type ListUserRolesResponses = {
-  200: Array<RoleView>;
-};
-
-export type ListUserRolesResponse =
-  ListUserRolesResponses[keyof ListUserRolesResponses];
-
-export type AssignUserRolesData = {
-  body: RoleAssignment;
-  path: {
-    /**
-     * The resource id
-     */
-    id: string;
-  };
-  query?: never;
-  url: "/api/v1/users/{id}/roles";
-};
-
-export type AssignUserRolesErrors = {
+export type UnassignRoleResponses = {
   /**
-   * no session
+   * removed
    */
-  401: unknown;
-  /**
-   * refused
-   */
-  403: unknown;
-  /**
-   * conflict
-   */
-  409: unknown;
+  204: void;
 };
 
-export type AssignUserRolesResponses = {
-  200: Array<RoleView>;
-};
-
-export type AssignUserRolesResponse =
-  AssignUserRolesResponses[keyof AssignUserRolesResponses];
-
-export type ReplaceUserRolesData = {
-  body: RoleAssignment;
-  path: {
-    /**
-     * The resource id
-     */
-    id: string;
-  };
-  query?: never;
-  url: "/api/v1/users/{id}/roles";
-};
-
-export type ReplaceUserRolesErrors = {
-  /**
-   * no session
-   */
-  401: unknown;
-  /**
-   * refused
-   */
-  403: unknown;
-  /**
-   * conflict
-   */
-  409: unknown;
-};
-
-export type ReplaceUserRolesResponses = {
-  200: Array<RoleView>;
-};
-
-export type ReplaceUserRolesResponse =
-  ReplaceUserRolesResponses[keyof ReplaceUserRolesResponses];
+export type UnassignRoleResponse =
+  UnassignRoleResponses[keyof UnassignRoleResponses];
 
 export type GetEffectiveVirtAiData = {
   body?: never;

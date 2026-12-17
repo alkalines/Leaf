@@ -16,15 +16,17 @@ import {
   setServerNotes,
   setServerRootPassword,
   suspendServer,
+  transferServer,
   unsuspendServer,
   upgradeServerPlan,
 } from "@/client"
 import { Button } from "@/components/ui/button"
-import { Select, SelectItem } from "@/components/ui/select"
 import {
   Field,
   FormRow,
   Section,
+  SelectInput,
+  SelectOption,
   useAction,
   useList,
   useText,
@@ -77,6 +79,8 @@ export function LifecycleTab({
   const [shutdownMinute, setShutdownMinute] = useText("0")
   const [notes, setNotes] = useText(server.notes)
   const [tags, setTags] = useText(server.tags.join(", "))
+  const [ownerType, setOwnerType] = useState("user")
+  const [ownerId, setOwnerId] = useText()
 
   const rebuild = useAction(async () => {
     await rebuildServer({
@@ -190,6 +194,13 @@ export function LifecycleTab({
   const unsuspend = useAction(async () => {
     await unsuspendServer({ path: { id: server.id }, throwOnError: true })
   }, invalidate)
+  const transfer = useAction(async () => {
+    await transferServer({
+      path: { id: server.id },
+      body: { owner_type: ownerType, owner_id: ownerId },
+      throwOnError: true,
+    })
+  }, invalidate)
 
   const failure =
     rebuild.error ??
@@ -205,7 +216,8 @@ export function LifecycleTab({
     migrate.error ??
     shutdown.error ??
     suspend.error ??
-    unsuspend.error
+    unsuspend.error ??
+    transfer.error
 
   return (
     <div className="flex flex-col gap-4">
@@ -222,20 +234,20 @@ export function LifecycleTab({
           onSubmit={() => rebuild.mutate(undefined)}
         >
           <div className="flex flex-col gap-1.5">
-            <Select
+            <SelectInput
               id="rebuild-template"
               value={templateName}
-              onChange={(event) => setTemplateName(event.target.value)}
+              onChange={setTemplateName}
             >
-              <SelectItem value="">Pick a template</SelectItem>
+              <SelectOption value="">Pick a template</SelectOption>
               {(templates.data ?? [])
                 .filter((template) => template.enabled)
                 .map((template) => (
-                  <SelectItem key={template.id} value={template.name}>
+                  <SelectOption key={template.id} value={template.name}>
                     {template.name}
-                  </SelectItem>
+                  </SelectOption>
                 ))}
-            </Select>
+            </SelectInput>
           </div>
           <Field
             id="rebuild-password"
@@ -268,18 +280,18 @@ export function LifecycleTab({
             required
           />
           <div className="flex flex-col gap-1.5">
-            <Select
+            <SelectInput
               id="clone-node"
               value={cloneNode}
-              onChange={(event) => setCloneNode(event.target.value)}
+              onChange={setCloneNode}
             >
-              <SelectItem value="">Same node</SelectItem>
+              <SelectOption value="">Same node</SelectOption>
               {(nodes.data ?? []).map((node) => (
-                <SelectItem key={node.id} value={node.id}>
+                <SelectOption key={node.id} value={node.id}>
                   {node.name}
-                </SelectItem>
+                </SelectOption>
               ))}
-            </Select>
+            </SelectInput>
           </div>
         </FormRow>
       </Section>
@@ -396,18 +408,14 @@ export function LifecycleTab({
           onSubmit={() => upgrade.mutate(undefined)}
         >
           <div className="flex flex-col gap-1.5">
-            <Select
-              id="upgrade-plan"
-              value={planId}
-              onChange={(event) => setPlanId(event.target.value)}
-            >
-              <SelectItem value="">Pick a plan</SelectItem>
+            <SelectInput id="upgrade-plan" value={planId} onChange={setPlanId}>
+              <SelectOption value="">Pick a plan</SelectOption>
               {(plans.data ?? []).map((plan) => (
-                <SelectItem key={plan.id} value={plan.id}>
+                <SelectOption key={plan.id} value={plan.id}>
                   {plan.name}
-                </SelectItem>
+                </SelectOption>
               ))}
-            </Select>
+            </SelectInput>
           </div>
         </FormRow>
       </Section>
@@ -421,28 +429,24 @@ export function LifecycleTab({
               onSubmit={() => migrate.mutate(undefined)}
             >
               <div className="flex flex-col gap-1.5">
-                <Select
+                <SelectInput
                   id="migrate-node"
                   value={targetNode}
-                  onChange={(event) => setTargetNode(event.target.value)}
+                  onChange={setTargetNode}
                 >
-                  <SelectItem value="">Pick a node</SelectItem>
+                  <SelectOption value="">Pick a node</SelectOption>
                   {(nodes.data ?? []).map((node) => (
-                    <SelectItem key={node.id} value={node.id}>
+                    <SelectOption key={node.id} value={node.id}>
                       {node.name}
-                    </SelectItem>
+                    </SelectOption>
                   ))}
-                </Select>
+                </SelectInput>
               </div>
               <div className="flex flex-col gap-1.5">
-                <Select
-                  id="migrate-live"
-                  value={live}
-                  onChange={(event) => setLive(event.target.value)}
-                >
-                  <SelectItem value="false">Offline</SelectItem>
-                  <SelectItem value="true">Live</SelectItem>
-                </Select>
+                <SelectInput id="migrate-live" value={live} onChange={setLive}>
+                  <SelectOption value="false">Offline</SelectOption>
+                  <SelectOption value="true">Live</SelectOption>
+                </SelectInput>
               </div>
             </FormRow>
           </Section>
@@ -474,6 +478,36 @@ export function LifecycleTab({
                 </Button>
               )}
             </div>
+          </Section>
+
+          <Section
+            title="Ownership"
+            description={`Current owner: ${server.owner_type} ${server.owner_id}`}
+          >
+            <FormRow
+              submit="Transfer"
+              pending={transfer.isPending}
+              onSubmit={() => transfer.mutate(undefined)}
+            >
+              <div className="flex flex-col gap-1.5">
+                <SelectInput
+                  id="transfer-owner-type"
+                  value={ownerType}
+                  onChange={setOwnerType}
+                  ariaLabel="Owner type"
+                >
+                  <SelectOption value="user">User</SelectOption>
+                  <SelectOption value="organization">Organization</SelectOption>
+                </SelectInput>
+              </div>
+              <Field
+                id="transfer-owner-id"
+                label="New owner id"
+                value={ownerId}
+                onChange={setOwnerId}
+                required
+              />
+            </FormRow>
           </Section>
         </>
       ) : null}

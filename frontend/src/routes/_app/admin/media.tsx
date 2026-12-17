@@ -14,6 +14,7 @@ import {
   listMediaGroups,
   listTemplates,
 } from "@/client"
+import { requireAdminPermission } from "@/components/admin/guard"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -25,11 +26,10 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
-import { requireAdminResource } from "@/features/sessions/guard"
 
 export const Route = createFileRoute("/_app/admin/media")({
   beforeLoad: async ({ context }) => {
-    await requireAdminResource(context.queryClient, "media")
+    await requireAdminPermission(context.queryClient, ["media list"])
   },
   component: MediaScreen,
 })
@@ -215,7 +215,7 @@ function MediaScreen() {
             {
               header: "Status",
               render: (row) => (
-                <Badge tone={row.enabled ? "success" : "muted"}>
+                <Badge variant={row.enabled ? "default" : "outline"}>
                   {row.status}
                 </Badge>
               ),
@@ -284,7 +284,7 @@ function MediaScreen() {
             { header: "Architecture", render: (row) => row.architecture },
             {
               header: "Status",
-              render: (row) => <Badge tone="muted">{row.status}</Badge>,
+              render: (row) => <Badge variant="outline">{row.status}</Badge>,
             },
             {
               header: "",

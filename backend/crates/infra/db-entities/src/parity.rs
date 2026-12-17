@@ -313,13 +313,6 @@ parity_entity!(
 );
 
 parity_entity!(
-    /// `acls`.
-    acl,
-    "acls",
-    {}
-);
-
-parity_entity!(
     /// `api_credentials`.
     api_credential,
     "api_credentials",
@@ -411,13 +404,6 @@ parity_entity!(
 );
 
 parity_entity!(
-    /// `panel_settings`.
-    panel_setting,
-    "panel_settings",
-    {}
-);
-
-parity_entity!(
     /// `dns_servers`.
     dns_server,
     "dns_servers",
@@ -450,20 +436,6 @@ parity_entity!(
         pub server_id: Uuid,
         pub started_at: sea_orm::entity::prelude::DateTimeWithTimeZone,
     }
-);
-
-parity_entity!(
-    /// `login_codes`.
-    login_code,
-    "login_codes",
-    {}
-);
-
-parity_entity!(
-    /// `user_sessions`.
-    user_session,
-    "user_sessions",
-    {}
 );
 
 parity_entity!(

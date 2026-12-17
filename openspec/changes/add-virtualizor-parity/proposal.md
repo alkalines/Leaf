@@ -2,7 +2,7 @@
 
 ## Why
 
-Leaf currently covers accounts, sessions, servers, nodes, provisioning, console, and the HTTP API for VMs, containers, and game servers. Virtualizor covers the day-to-day operations of a VPS provider that Leaf still lacks: a template and ISO library, rebuild, clone, rescue, resize, and migration; volumes and storage pools; IP pools, DNS, VPC, firewall, and bandwidth control; backups and restore; clustering and HA; monitoring and tasks; imports; baremetal; load balancers; passthrough devices; Docker and in-VPS tools; plans; API credentials; admin ACLs; branding; and panel operations. Closing that gap makes Leaf usable by the same audience without leaving the panel for routine VM fleet administration.
+Leaf currently covers accounts, sessions, servers, nodes, provisioning, console, and the HTTP API for VMs, containers, and game servers. Virtualizor covers the day-to-day operations of a VPS provider that Leaf still lacks: a template and ISO library, rebuild, clone, rescue, resize, and migration; volumes and storage pools; IP pools, DNS, VPC, firewall, and bandwidth control; backups and restore; clustering and HA; monitoring and tasks; imports; baremetal; load balancers; passthrough devices; Docker and in-VPS tools; plans; administrator API credentials; and panel operations. Closing that gap makes Leaf usable by the same audience without leaving the panel for routine VM fleet administration.
 
 ## What Changes
 
@@ -12,8 +12,8 @@ Leaf currently covers accounts, sessions, servers, nodes, provisioning, console,
 - **Backups and recovery:** backup servers and backup plans; manual and scheduled backups; full, incremental, differential, and chain rotation; local and remote destinations (SSH, S3, Dropbox, Google Drive, OneDrive); restore; backup history; database backup; backup of the panel database.
 - **Fleet operations:** master and slave clustering; hypervisor groups and regions; server groups; high availability; hypervisor sync and DHCP rebuild; hypervisor terminal and SSH; task queue with history, cancellation, and bulk operations; activity, VPS, user, login, IP, and API logs with rotation; monitoring of server load, utilization, services, and alerts; CPU-threshold auto-suspension; performance graphs; recipes and extension hooks.
 - **Platforms and workloads:** imports from SolusVM, Proxmox, OpenVZ, Xen, XenServer, KVM, and VMware, plus VPS backup import; baremetal datacenters, floors, racks, servers, proxy servers, provisioning, power, ISO attach, console, health, and keypairs; HAProxy load balancers with SSL certificates and member servers; USB and GPU passthrough; VirtAI assistant settings with bring-your-own-key; Docker and Podman manager, web terminal, file manager, SFTP, control-panel installers, and Webuzo applications.
-- **Panel and access:** VPS plans, user plans, DNS plans, backup plans, and firewall plans; administrator ACL with per-action permissions; administrator and end-user API credentials with IP allowlists, API logging, MCP configuration with per-tool permissions, and CLI; user notices, mail to user, email settings, and email templates; whitelabel branding, themes, languages, and dark mode; hostname, updates, license information, server information, maintenance mode, service restart, kernel configuration, SSL certificates, support access, phpMyAdmin, database backup and repair, universal search, and multi-virtualization settings; TOTP and email second factors, LDAP authentication, social login, login throttling, single sign-on, user session management, and password reset.
-- **HTTP and UI:** endpoints and screens for every capability, with permission checks derived from the session and admin ACLs.
+- **Panel and access:** VPS plans, user plans, DNS plans, backup plans, and firewall plans; administrator API credentials; server subusers; user notices, mail to user, email settings, and email templates; languages; hostname, updates, license information, server information, maintenance mode, service restart, kernel configuration, SSL certificates, support access, phpMyAdmin, database backup and repair, universal search, and multi-virtualization settings; LDAP authentication and login throttling. Roles/ACLs, user and organization API keys, branding/themes/dark mode, second factors, social login, single sign-on, user sessions, and password reset moved to `overhaul-web-interface`.
+- **HTTP and UI:** endpoints and screens for every capability, with permission checks derived from the verified session and the shared role permission vocabulary.
 
 ## Capabilities
 
@@ -44,12 +44,10 @@ Leaf currently covers accounts, sessions, servers, nodes, provisioning, console,
 - `workloads`: VirtAI assistant configuration, provider credentials, and per-user bring-your-own-key settings.
 - `vps-tools`: Docker and Podman manager, web terminal, file manager, SFTP, control-panel installers, and Webuzo applications.
 - `plans`: VPS, user, DNS, backup, and firewall plans.
-- `admin-acl`: administrator action permissions with per-action rules.
-- `api-credentials`: administrator and end-user API credential pairs, IP allowlists, API logs, MCP configuration with per-tool permissions, and CLI.
+- `admin-api-credentials`: administrator API credential pairs with key id, secret, IP allowlist, and logging metadata.
 - `notifications`: user notices, mail to user, email settings, and email templates.
-- `branding`: whitelabel branding, themes, languages, and dark mode.
 - `panel-operations`: hostname, updates, license information, server information, maintenance, service restart, kernel configuration, SSL certificates, support access, phpMyAdmin, database backup and repair, universal search, and multi-virtualization settings.
-- `panel-security`: TOTP and email second factors, LDAP authentication, social login, login throttling, single sign-on, user sessions, and password reset.
+- `directory-auth`: LDAP authentication and login throttling.
 
 ### Modified Capabilities
 

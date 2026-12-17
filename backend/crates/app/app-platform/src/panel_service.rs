@@ -1,6 +1,6 @@
 //! `PanelService`: panel identity, updates, certificates, support access,
 //! database tools, universal search, multi-virtualization, license, cloud
-//! setup, mail and template administration, and MCP keys.
+//! setup, and mail and template administration.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -9,22 +9,22 @@ use domain_media::{IsoRepository, TemplateRepository};
 use domain_networking::IpPoolRepository;
 use domain_nodes::NodeRepository;
 use domain_operations::{AuditLogEntry, AuditLogId, AuditLogKind, AuditLogRepository};
+use domain_platform::PanelCertificate;
 use domain_platform::{
     CertificateIssuer, CloudSetup, DatabaseMaintenance, EmailTemplate, EmailTemplateId,
-    EmailTemplateKind, EmailTemplateRepository, HostInfo, LicenseInfo, McpKey, McpSettings,
-    NodeGroupId, NodeVirtualization, PanelHost, PanelSetting, PanelSettingsRepository, SearchHit,
-    SearchQuery, SearchableServer, ServiceState, SupportGrant, UpdateManifest, UpdateSource,
-    VirtualizationKind, visible_servers,
+    EmailTemplateKind, EmailTemplateRepository, HostInfo, LicenseInfo, NodeGroupId,
+    NodeVirtualization, PanelHost, PanelSetting, PanelSettingsRepository, SearchHit, SearchQuery,
+    SearchableServer, ServiceState, SupportGrant, UpdateManifest, UpdateSource, VirtualizationKind,
+    visible_servers,
 };
 use domain_servers::ServerRepository;
-use domain_users::{PanelCertificate, UserRepository};
+use domain_users::UserRepository;
 use leaf_kernel::cipher::SecretCipher;
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, UserId};
 use leaf_kernel::mail::{Mailer, OutgoingMail};
 use serde::{Deserialize, Serialize};
-use sha2::Digest as _;
 
 /// The ports the panel-level use cases need.
 pub struct PanelPorts {
@@ -64,7 +64,7 @@ pub struct PanelPorts {
     pub update_key: String,
 }
 
-/// Panel operations, notifications, and MCP use cases.
+/// Panel operations and notifications use cases.
 pub struct PanelService {
     host: Arc<dyn PanelHost>,
     updates: Arc<dyn UpdateSource>,
@@ -501,10 +501,17 @@ impl PanelService {
             .list()
             .await?
             .into_iter()
-            .map(|server| SearchableServer {
-                id: server.id(),
-                owner: server.owner_id(),
-                name: server.name().to_owned(),
+            .map(|server| {
+                let owner = match server.owner() {
+                    domain_servers::ServerOwner::User(id) => id,
+                    domain_servers::ServerOwner::Organization(_) if actor_is_admin => actor,
+                    domain_servers::ServerOwner::Organization(_) => UserId::new(),
+                };
+                SearchableServer {
+                    id: server.id(),
+                    owner,
+                    name: server.name().to_owned(),
+                }
             })
             .collect();
         hits.extend(visible_servers(&query, &servers));
@@ -851,126 +858,6 @@ impl PanelService {
             "This is a test message from your Leaf panel.".to_owned(),
         )?;
         self.mailer.send(&mail).await
-    }
-
-    // --- MCP -----------------------------------------------------------------
-
-    /// The MCP configuration.
-    ///
-    /// # Errors
-    ///
-    /// Propagates storage failures.
-    pub async fn mcp_settings(&self) -> Result<McpSettings, DomainError> {
-        let Some(setting) = self.settings.find("mcp.settings").await? else {
-            return Ok(McpSettings::default());
-        };
-        serde_json::from_str(setting.value())
-            .map_err(|error| DomainError::validation("mcp", error.to_string()))
-    }
-
-    async fn save_mcp_settings(&self, settings: &McpSettings) -> Result<(), DomainError> {
-        let value = serde_json::to_string(settings)
-            .map_err(|error| DomainError::validation("mcp", error.to_string()))?;
-        self.settings
-            .save(&PanelSetting::new("mcp.settings".to_owned(), value, false)?)
-            .await
-    }
-
-    /// Enable or disable the MCP server globally.
-    ///
-    /// # Errors
-    ///
-    /// Propagates storage failures.
-    pub async fn set_mcp_enabled(
-        &self,
-        actor: UserId,
-        enabled: bool,
-    ) -> Result<McpSettings, DomainError> {
-        let mut settings = self.mcp_settings().await?;
-        settings.set_enabled(enabled);
-        self.save_mcp_settings(&settings).await?;
-        self.audit(
-            actor,
-            if enabled { "enable mcp" } else { "disable mcp" },
-            None,
-            true,
-        )
-        .await?;
-        Ok(settings)
-    }
-
-    /// Generate an MCP key with an explicit tool allowlist.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::Validation`] for an empty tool list.
-    pub async fn create_mcp_key(
-        &self,
-        actor: UserId,
-        owner: UserId,
-        tools: Vec<String>,
-    ) -> Result<(McpKey, String), DomainError> {
-        let key_id = format!("mcp_{}", uuid::Uuid::now_v7().simple());
-        let secret = format!("mcp_secret_{}", uuid::Uuid::now_v7().simple());
-        let hash = hex::encode(sha2::Sha256::digest(secret.as_bytes()));
-        let key = McpKey::new(key_id, hash, owner, tools)?;
-        let mut settings = self.mcp_settings().await?;
-        settings.add_key(key.clone())?;
-        self.save_mcp_settings(&settings).await?;
-        self.audit(actor, "create mcp key", Some(key.key_id().to_owned()), true)
-            .await?;
-        Ok((key, secret))
-    }
-
-    /// Rotate an MCP key's secret.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::NotFound`] for an unknown key.
-    pub async fn rotate_mcp_key(&self, actor: UserId, key_id: &str) -> Result<String, DomainError> {
-        let mut settings = self.mcp_settings().await?;
-        let existing = settings
-            .key(key_id)
-            .cloned()
-            .ok_or_else(|| DomainError::not_found("mcp key"))?;
-        let secret = format!("mcp_secret_{}", uuid::Uuid::now_v7().simple());
-        let hash = hex::encode(sha2::Sha256::digest(secret.as_bytes()));
-        let rotated = McpKey::new(
-            existing.key_id().to_owned(),
-            hash,
-            existing.owner(),
-            existing.tools().iter().cloned(),
-        )?;
-        settings.replace_key(rotated)?;
-        self.save_mcp_settings(&settings).await?;
-        self.audit(actor, "rotate mcp key", Some(key_id.to_owned()), true)
-            .await?;
-        Ok(secret)
-    }
-
-    /// Revoke an MCP key.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::NotFound`] for an unknown key.
-    pub async fn revoke_mcp_key(&self, actor: UserId, key_id: &str) -> Result<(), DomainError> {
-        let mut settings = self.mcp_settings().await?;
-        settings.revoke_key(key_id)?;
-        self.save_mcp_settings(&settings).await?;
-        self.audit(actor, "revoke mcp key", Some(key_id.to_owned()), true)
-            .await?;
-        Ok(())
-    }
-
-    /// Authorize an MCP tool call.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::Conflict`] when MCP is disabled,
-    /// [`DomainError::Forbidden`] for an unknown or revoked key, and
-    /// [`DomainError::Validation`] for an unlisted tool.
-    pub async fn authorize_mcp_tool(&self, key_id: &str, tool: &str) -> Result<(), DomainError> {
-        self.mcp_settings().await?.authorize_tool(key_id, tool)
     }
 
     async fn audit(

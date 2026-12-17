@@ -27,7 +27,7 @@ fn spec() -> ServerSpec {
 fn server() -> Server {
     Server::new(
         ServerId::new(),
-        UserId::new(),
+        ServerOwner::User(UserId::new()),
         NodeId::new(),
         "web-1".to_owned(),
         ServerKind::Container,
@@ -114,7 +114,7 @@ fn new_server_carries_parity_defaults() {
 fn blank_name_is_rejected() {
     let error = Server::new(
         ServerId::new(),
-        UserId::new(),
+        ServerOwner::User(UserId::new()),
         NodeId::new(),
         "  ".to_owned(),
         ServerKind::Container,
@@ -950,4 +950,25 @@ fn restore_rescue_requires_a_password() {
         .restore_rescue(true, Some("secret".to_owned()))
         .expect("valid rescue state");
     assert!(server.rescue_enabled());
+}
+
+#[test]
+fn organization_owned_server_carries_the_organization_and_transfers() {
+    let organization = leaf_kernel::id::OrganizationId::new();
+    let mut server = Server::new(
+        ServerId::new(),
+        ServerOwner::Organization(organization),
+        NodeId::new(),
+        "shared".to_owned(),
+        ServerKind::Container,
+        spec(),
+    )
+    .expect("valid server");
+
+    assert_eq!(server.owner(), ServerOwner::Organization(organization));
+
+    let new_owner = ServerOwner::User(UserId::new());
+    server.transfer_owner(new_owner);
+
+    assert_eq!(server.owner(), new_owner);
 }

@@ -40,13 +40,14 @@ impl ServerService {
             return Err(DomainError::validation("template", "blank"));
         }
         domain_servers::validate_rebuild_password(&root_password)?;
+        let is_admin = actor.is_admin;
         let mut server = self.get(actor, id).await?;
         self.plan_feature(&server, |features| features.rebuild)
             .await?;
         if let Some(hostname) = hostname.clone() {
             server.set_hostname(hostname)?;
         }
-        server.begin_rebuild(actor.is_admin)?;
+        server.begin_rebuild(is_admin)?;
         self.servers.update(&server).await?;
         self.jobs
             .enqueue(Job::Rebuild {
@@ -144,7 +145,7 @@ impl ServerService {
 
         let mut clone = Server::new(
             ServerId::new(),
-            server.owner_id(),
+            server.owner(),
             target_node.unwrap_or(source_node),
             name,
             server.kind(),

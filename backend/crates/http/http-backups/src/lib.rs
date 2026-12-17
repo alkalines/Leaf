@@ -8,14 +8,13 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{delete, get as route_get, post as route_post};
 use axum::{Json, Router};
+use domain_access::Permission;
 use domain_backups::{
     Backup, BackupCredentials, BackupHistoryEntry, BackupId, BackupPlan, BackupPlanId,
     BackupServer, BackupServerId, BackupServerKind, BackupStatus, BackupType, ConnectivityResult,
     PanelDatabaseBackup,
 };
-use http_core::{
-    ApiError, AppState, AuthenticatedActor, CurrentUser, Page, PageQuery, require_admin_for,
-};
+use http_core::{Actor, ApiError, AppState, CurrentUser, Page, PageQuery};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId};
 use serde::{Deserialize, Serialize};
@@ -219,11 +218,11 @@ pub struct RecordPanelBackup {
     responses((status = 200, body = http_core::PageOf<DestinationView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_destinations(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     query: Query<PageQuery>,
 ) -> Result<Json<Page<DestinationView>>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Backups).await?;
+    actor.require(Permission::BackupList)?;
     let destinations = state
         .backups
         .list_destinations()
@@ -247,11 +246,11 @@ pub async fn list_destinations(
     responses((status = 201, body = DestinationView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
 )]
 pub async fn create_destination(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<CreateDestination>,
 ) -> Result<(StatusCode, Json<DestinationView>), ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Backups).await?;
+    actor.require(Permission::BackupCreate)?;
     let kind = BackupServerKind::from_str(&request.kind).map_err(ApiError::from)?;
     let credentials = request
         .credentials
@@ -295,11 +294,11 @@ pub async fn create_destination(
     responses((status = 204, description = "deleted"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn delete_destination(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Backups).await?;
+    actor.require(Permission::BackupDelete)?;
     let id: BackupServerId = id.parse().map_err(ApiError::from)?;
     state
         .backups
@@ -322,11 +321,11 @@ pub async fn delete_destination(
     responses((status = 200, body = ConnectivityView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn test_destination(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<ConnectivityView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Backups).await?;
+    actor.require(Permission::BackupView)?;
     let id: BackupServerId = id.parse().map_err(ApiError::from)?;
     let result = state
         .backups
@@ -357,11 +356,11 @@ pub async fn test_destination(
     responses((status = 200, body = http_core::PageOf<BackupPlanView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_plans(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     query: Query<PageQuery>,
 ) -> Result<Json<Page<BackupPlanView>>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Backups).await?;
+    actor.require(Permission::BackupList)?;
     let plans = state.backups.list_plans().await.map_err(ApiError::from)?;
     Ok(Json(
         query.0.paginate(plans.iter().map(plan_view).collect()),
@@ -382,11 +381,11 @@ pub async fn list_plans(
     responses((status = 201, body = BackupPlanView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation"))
 )]
 pub async fn create_plan(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<CreateBackupPlan>,
 ) -> Result<(StatusCode, Json<BackupPlanView>), ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Backups).await?;
+    actor.require(Permission::BackupCreate)?;
     let backup_type = parse_type(&request.backup_type)?;
     let target: BackupServerId = request.target.parse().map_err(ApiError::from)?;
     let plan = state
@@ -420,11 +419,11 @@ pub async fn create_plan(
     responses((status = 204, description = "deleted"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn delete_plan(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Backups).await?;
+    actor.require(Permission::BackupDelete)?;
     let id: BackupPlanId = id.parse().map_err(ApiError::from)?;
     state
         .backups
@@ -448,7 +447,7 @@ pub async fn delete_plan(
     responses((status = 201, body = BackupView), (status = 401, description = "no session"), (status = 404, description = "not found"), (status = 409, description = "conflict"))
 )]
 pub async fn create_backup(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<CreateBackup>,
 ) -> Result<(StatusCode, Json<BackupView>), ApiError> {
@@ -459,10 +458,7 @@ pub async fn create_backup(
     let _ = state
         .servers
         .get(
-            app_servers::Actor {
-                user_id: actor.user_id(),
-                is_admin: actor.is_admin(),
-            },
+            server_actor(&state, actor.user_id, actor.is_admin()).await?,
             server,
         )
         .await
@@ -481,7 +477,7 @@ pub async fn create_backup(
             destination,
             plan,
             backup_type,
-            Some(actor.user_id()),
+            Some(actor.user_id),
             jiff::Timestamp::now(),
         )
         .await
@@ -503,12 +499,12 @@ pub async fn create_backup(
     responses((status = 200, body = BackupView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn complete_backup(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<CompleteBackup>,
 ) -> Result<Json<BackupView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Backups).await?;
+    actor.require(Permission::BackupUpdate)?;
     let id: BackupId = id.parse().map_err(ApiError::from)?;
     let backup = state
         .backups
@@ -532,12 +528,12 @@ pub async fn complete_backup(
     responses((status = 200, body = BackupView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn fail_backup(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<FailBackup>,
 ) -> Result<Json<BackupView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Backups).await?;
+    actor.require(Permission::BackupUpdate)?;
     let id: BackupId = id.parse().map_err(ApiError::from)?;
     let backup = state
         .backups
@@ -560,7 +556,7 @@ pub async fn fail_backup(
     responses((status = 200, body = BackupView), (status = 401, description = "no session"), (status = 404, description = "not found"), (status = 409, description = "conflict"))
 )]
 pub async fn restore_backup(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<BackupView>, ApiError> {
@@ -575,16 +571,13 @@ pub async fn restore_backup(
     let server = state
         .servers
         .get(
-            app_servers::Actor {
-                user_id: actor.user_id(),
-                is_admin: actor.is_admin(),
-            },
+            server_actor(&state, actor.user_id, actor.is_admin()).await?,
             record.server_id(),
         )
         .await
         .map_err(ApiError::from)?;
-    if server.owner_id() != actor.user_id() {
-        require_admin_for(&state, &actor, domain_platform::AclResource::Backups).await?;
+    if server.owner() != domain_servers::ServerOwner::User(actor.user_id) {
+        actor.require(Permission::BackupUpdate)?;
     }
     let backup = state.backups.restore(id).await.map_err(ApiError::from)?;
     Ok(Json(backup_view(&backup)))
@@ -602,11 +595,11 @@ pub async fn restore_backup(
     responses((status = 200, body = http_core::PageOf<HistoryView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn master_history(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     query: Query<PageQuery>,
 ) -> Result<Json<Page<HistoryView>>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Backups).await?;
+    actor.require(Permission::BackupList)?;
     let entries = state
         .backups
         .master_history()
@@ -639,13 +632,7 @@ pub async fn server_history(
         .map_err(|_| ApiError::bad_request("malformed server id"))?;
     let _ = state
         .servers
-        .get(
-            app_servers::Actor {
-                user_id: user.id,
-                is_admin: user.is_admin,
-            },
-            server,
-        )
+        .get(server_actor(&state, user.id, user.is_admin).await?, server)
         .await
         .map_err(ApiError::from)?;
     let backups = state
@@ -668,10 +655,10 @@ pub async fn server_history(
     responses((status = 200, body = Vec<PanelBackupView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn panel_backups(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
 ) -> Result<Json<Vec<PanelBackupView>>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Backups).await?;
+    actor.require(Permission::BackupList)?;
     let backups = state
         .backups
         .panel_backups()
@@ -693,17 +680,42 @@ pub async fn panel_backups(
     responses((status = 201, body = PanelBackupView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
 )]
 pub async fn record_panel_backup(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<RecordPanelBackup>,
 ) -> Result<(StatusCode, Json<PanelBackupView>), ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Backups).await?;
+    actor.require(Permission::BackupCreate)?;
     let record = state
         .backups
         .record_panel_backup(request.location, request.size_bytes, jiff::Timestamp::now())
         .await
         .map_err(ApiError::from)?;
     Ok((StatusCode::CREATED, Json(panel_view(&record))))
+}
+
+async fn server_actor(
+    state: &AppState,
+    user_id: leaf_kernel::id::UserId,
+    is_admin: bool,
+) -> Result<app_servers::Actor, ApiError> {
+    let organizations = state
+        .organizations
+        .memberships_of_user(user_id)
+        .await
+        .map_err(ApiError::from)?
+        .into_iter()
+        .map(|membership| (membership.organization_id(), membership.role()))
+        .collect();
+    Ok(app_servers::Actor {
+        user_id,
+        is_admin,
+        organizations,
+        allowed_nodes: state
+            .access
+            .allowed_node_ids(user_id)
+            .await
+            .map_err(ApiError::from)?,
+    })
 }
 
 fn parse_type(text: &str) -> Result<BackupType, ApiError> {

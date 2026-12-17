@@ -13,16 +13,17 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::Response;
-use axum::routing::get as route_get;
+use axum::routing::{get as route_get, post};
 use axum::{Json, Router};
 use domain_nodes::gateway::ConsoleFrame;
+use domain_organizations::MemberRole;
 use domain_servers::{
-    PowerAction, PowerActionRecord, PowerActionStatus, Server, ServerKind, ServerSpec,
+    PowerAction, PowerActionRecord, PowerActionStatus, Server, ServerKind, ServerOwner, ServerSpec,
 };
 use futures::{SinkExt, StreamExt};
 use http_core::{ApiError, AppState, CurrentUser, Page, PageQuery};
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{NodeId, ServerId, UserId};
+use leaf_kernel::id::{NodeId, OrganizationId, ServerId, UserId};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -68,6 +69,15 @@ pub struct UpdateServer {
     pub name: Option<String>,
 }
 
+/// What a caller posts to hand a server to a new owner.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct TransferServer {
+    /// `user` or `organization`.
+    pub owner_type: String,
+    /// The id of the new owner.
+    pub owner_id: String,
+}
+
 /// What a user posts to request power.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct PowerRequest {
@@ -84,8 +94,12 @@ pub struct PowerRequest {
 pub struct ServerView {
     /// The server id.
     pub id: String,
-    /// The owning account.
+    /// The owning account or organization.
     pub owner_id: String,
+    /// `user` or `organization`.
+    pub owner_type: String,
+    /// The owning organization, when the server is organization-owned.
+    pub organization_id: Option<String>,
     /// The node hosting it.
     pub node_id: String,
     /// The operator-facing name.
@@ -246,7 +260,7 @@ pub async fn addresses(
 ) -> Result<Json<Vec<ServerAddressView>>, ApiError> {
     let addresses = state
         .servers
-        .addresses(actor(user), parse_server(&id)?)
+        .addresses(actor(&state, user).await?, parse_server(&id)?)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(
@@ -284,7 +298,7 @@ pub async fn list(
     State(state): State<AppState>,
     query: Query<ListQuery>,
 ) -> Result<Json<Page<ServerView>>, ApiError> {
-    let actor = actor(user);
+    let actor = actor(&state, user).await?;
     let servers = state.servers.list(actor).await.map_err(ApiError::from)?;
 
     let owner: Option<UserId> = match query.owner_id.as_deref() {
@@ -307,7 +321,7 @@ pub async fn list(
     };
     let matching: Vec<Server> = servers
         .into_iter()
-        .filter(|server| owner.is_none_or(|owner| server.owner_id() == owner))
+        .filter(|server| owner.is_none_or(|owner| server.owner() == ServerOwner::User(owner)))
         .filter(|server| kind.is_none_or(|kind| server.kind() == kind))
         .filter(|server| status.is_none_or(|status| server.status() == status))
         .filter(|server| {
@@ -321,6 +335,65 @@ pub async fn list(
     Ok(Json(
         query.page.paginate(matching.iter().map(view).collect()),
     ))
+}
+
+/// `GET /api/v1/admin/servers`: every server, for administration.
+///
+/// # Errors
+///
+/// Returns `403` without `server list` and propagates storage failures.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/servers",
+    operation_id = "adminListServers",
+    params(
+        ("owner_id" = Option<String>, Query, description = "Only this user's servers"),
+        ("organization_id" = Option<String>, Query, description = "Only this organization's servers")
+    ),
+    responses((status = 200, body = http_core::PageOf<ServerView>), (status = 403, description = "refused"))
+)]
+pub async fn admin_list(
+    request_actor: http_core::Actor,
+    State(state): State<AppState>,
+    query: Query<AdminListQuery>,
+) -> Result<Json<Page<ServerView>>, ApiError> {
+    request_actor.require(domain_access::Permission::ServerList)?;
+    let owner = match query.owner_id.as_deref() {
+        Some(text) => Some(
+            text.parse::<UserId>()
+                .map_err(|_| ApiError::bad_request("malformed owner id"))?,
+        ),
+        None => None,
+    };
+    let organization = match query.organization_id.as_deref() {
+        Some(text) => Some(
+            text.parse::<OrganizationId>()
+                .map_err(|_| ApiError::bad_request("malformed organization id"))?,
+        ),
+        None => None,
+    };
+    let actor = actor_for(&state, request_actor.user_id, request_actor.is_admin()).await?;
+    let servers = state
+        .servers
+        .list_admin(actor, owner, organization)
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(Json(
+        query.page.paginate(servers.iter().map(view).collect()),
+    ))
+}
+
+/// The list filters of `GET /admin/servers`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct AdminListQuery {
+    /// Only this user's servers.
+    pub owner_id: Option<String>,
+    /// Only this organization's servers.
+    pub organization_id: Option<String>,
+    /// The page to read.
+    #[serde(flatten)]
+    pub page: PageQuery,
 }
 
 /// The list filters of `GET /servers`.
@@ -362,19 +435,19 @@ pub async fn create(
         .parse()
         .map_err(|_| ApiError::bad_request("malformed node id"))?;
     let kind = parse_kind(&request.kind)?;
-    let actor = actor(user);
+    let actor = actor(&state, user).await?;
 
     let template = match request.template_id.as_deref() {
-        Some(text) => Some(validate_template(&state, actor, node_id, text).await?),
+        Some(text) => Some(validate_template(&state, actor.clone(), node_id, text).await?),
         None => None,
     };
     if let Some(text) = request.iso_id.as_deref() {
-        validate_iso(&state, actor, node_id, text).await?;
+        validate_iso(&state, actor.clone(), node_id, text).await?;
     }
 
     let (spec, plan_id, reinstall_limit, bandwidth_gb) =
         if let Some(text) = request.plan_id.as_deref() {
-            let plan = resolve_plan(&state, actor, text).await?;
+            let plan = resolve_plan(&state, actor.clone(), text).await?;
             let resources = plan.resources();
             let image = match &template {
                 Some(template) => template.name().to_owned(),
@@ -414,7 +487,7 @@ pub async fn create(
             (spec, None, 0, 0)
         };
 
-    enforce_user_caps(&state, actor, &spec).await?;
+    enforce_user_caps(&state, actor.clone(), &spec).await?;
     enforce_node_kind(&state, node_id, kind).await?;
 
     let template_id = template.as_ref().map(|template| template.id().as_uuid());
@@ -601,7 +674,7 @@ pub async fn get(
 ) -> Result<Json<ServerView>, ApiError> {
     let server = state
         .servers
-        .get(actor(user), parse_server(&id)?)
+        .get(actor(&state, user).await?, parse_server(&id)?)
         .await
         .map_err(ApiError::from)?;
 
@@ -633,7 +706,7 @@ pub async fn update(
     let id = parse_server(&id)?;
     let mut server = state
         .servers
-        .get(actor(user), id)
+        .get(actor(&state, user).await?, id)
         .await
         .map_err(ApiError::from)?;
 
@@ -671,17 +744,14 @@ pub async fn remove(
     Path(id): Path<String>,
 ) -> Result<(StatusCode, Json<ServerView>), ApiError> {
     let id = parse_server(&id)?;
+    let actor = actor(&state, user).await?;
     state
         .servers
-        .delete(actor(user), id)
+        .delete(actor.clone(), id)
         .await
         .map_err(ApiError::from)?;
 
-    let server = state
-        .servers
-        .get(actor(user), id)
-        .await
-        .map_err(ApiError::from)?;
+    let server = state.servers.get(actor, id).await.map_err(ApiError::from)?;
 
     Ok((StatusCode::ACCEPTED, Json(view(&server))))
 }
@@ -711,7 +781,7 @@ pub async fn power(
     let action = parse_action(&request.action)?;
     let record = state
         .servers
-        .power(actor(user), parse_server(&id)?, action)
+        .power(actor(&state, user).await?, parse_server(&id)?, action)
         .await
         .map_err(ApiError::from)?;
 
@@ -739,7 +809,7 @@ pub async fn power_history(
 ) -> Result<Json<Vec<PowerActionView>>, ApiError> {
     let records = state
         .servers
-        .power_history(actor(user), parse_server(&id)?)
+        .power_history(actor(&state, user).await?, parse_server(&id)?)
         .await
         .map_err(ApiError::from)?;
 
@@ -760,7 +830,7 @@ pub async fn stats_stream(
 ) -> Result<Response, ApiError> {
     let server = state
         .servers
-        .get(actor(user), parse_server(&id)?)
+        .get(actor(&state, user).await?, parse_server(&id)?)
         .await
         .map_err(ApiError::from)?;
     let upgrade = upgrade.map_err(|_| ApiError::bad_request("expected a websocket upgrade"))?;
@@ -826,7 +896,7 @@ pub async fn console(
 ) -> Result<Response, ApiError> {
     let server = state
         .servers
-        .get(actor(user), parse_server(&id)?)
+        .get(actor(&state, user).await?, parse_server(&id)?)
         .await
         .map_err(ApiError::from)?;
     let upgrade = upgrade.map_err(|_| ApiError::bad_request("expected a websocket upgrade"))?;
@@ -884,10 +954,89 @@ async fn bridge_console(socket: WebSocket, state: AppState, server: Server) {
     writer.abort();
 }
 
-pub(crate) fn actor(user: CurrentUser) -> Actor {
-    Actor {
-        user_id: user.id,
-        is_admin: user.is_admin,
+/// `POST /servers/{id}/transfers`: hand a server to a new owner.
+///
+/// # Errors
+///
+/// Returns `404` for a server the caller may not see, `403` when the caller
+/// may not transfer it or hand it to the target, `409` while it is being
+/// deleted, and `422` for an unknown owner type.
+#[utoipa::path(
+    post,
+    path = "/api/v1/servers/{id}/transfers",
+    operation_id = "transferServer",
+    request_body = TransferServer,
+    params(("id" = String, description = "The resource id")),
+    responses((status = 200, body = ServerView), (status = 403, description = "refused"), (status = 404, description = "refused"))
+)]
+pub async fn transfer(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<TransferServer>,
+) -> Result<Json<ServerView>, ApiError> {
+    let new_owner = parse_owner(&request.owner_type, &request.owner_id)?;
+    let server = state
+        .servers
+        .transfer(actor(&state, user).await?, parse_server(&id)?, new_owner)
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(Json(view(&server)))
+}
+
+/// The acting user's organization memberships, with their roles.
+async fn memberships(
+    state: &AppState,
+    user_id: UserId,
+) -> Result<Vec<(OrganizationId, MemberRole)>, ApiError> {
+    let memberships = state
+        .organizations
+        .memberships_of_user(user_id)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(memberships
+        .into_iter()
+        .map(|membership| (membership.organization_id(), membership.role()))
+        .collect())
+}
+
+pub(crate) async fn actor(state: &AppState, user: CurrentUser) -> Result<Actor, ApiError> {
+    actor_for(state, user.id, user.is_admin).await
+}
+
+pub(crate) async fn actor_for(
+    state: &AppState,
+    user_id: UserId,
+    is_admin: bool,
+) -> Result<Actor, ApiError> {
+    Ok(Actor {
+        user_id,
+        is_admin,
+        organizations: memberships(state, user_id).await?,
+        allowed_nodes: state
+            .access
+            .allowed_node_ids(user_id)
+            .await
+            .map_err(ApiError::from)?,
+    })
+}
+
+fn parse_owner(owner_type: &str, owner_id: &str) -> Result<ServerOwner, ApiError> {
+    match owner_type {
+        "user" => owner_id
+            .parse()
+            .map(ServerOwner::User)
+            .map_err(|_| ApiError::bad_request("malformed owner id")),
+        "organization" => owner_id
+            .parse()
+            .map(ServerOwner::Organization)
+            .map_err(|_| ApiError::bad_request("malformed organization id")),
+        other => Err(DomainError::validation(
+            "owner_type",
+            format!("unknown owner type `{other}`"),
+        )
+        .into()),
     }
 }
 
@@ -895,10 +1044,16 @@ pub(crate) fn view(server: &Server) -> ServerView {
     let spec = server.spec();
     let caps = server.speed_caps();
     let advanced = server.advanced();
+    let (owner_type, organization_id) = match server.owner() {
+        ServerOwner::User(_) => ("user".to_owned(), None),
+        ServerOwner::Organization(id) => ("organization".to_owned(), Some(id.to_string())),
+    };
 
     ServerView {
         id: server.id().to_string(),
-        owner_id: server.owner_id().to_string(),
+        owner_id: server.owner().id_text(),
+        owner_type,
+        organization_id,
         node_id: server.node_id().to_string(),
         name: server.name().to_string(),
         kind: server.kind().as_str().to_owned(),
@@ -1018,9 +1173,11 @@ pub fn router() -> Router<AppState> {
             "/api/v1/servers/{id}/power-actions",
             route_get(power_history).post(power),
         )
+        .route("/api/v1/servers/{id}/transfers", post(transfer))
         .route("/api/v1/servers/{id}/stats/stream", route_get(stats_stream))
         .route("/api/v1/servers/{id}/addresses", route_get(addresses))
         .route("/api/v1/servers/{id}/console", route_get(console))
+        .route("/api/v1/admin/servers", route_get(admin_list))
         .merge(lifecycle::router())
         .merge(console::router())
 }
@@ -1032,6 +1189,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     #[openapi(
         paths(
             list,
+            admin_list,
             create,
             get,
             addresses,
@@ -1039,6 +1197,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             remove,
             power,
             power_history,
+            transfer,
             lifecycle::rebuild,
             lifecycle::clone,
             lifecycle::rescue,
@@ -1070,6 +1229,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             AdvancedView,
             CreateServer,
             UpdateServer,
+            TransferServer,
             PowerRequest,
             PowerActionView,
             StatsMessage,

@@ -11,6 +11,7 @@ import {
   recordPanelBackup,
   testBackupDestination,
 } from "@/client"
+import { requireAdminPermission } from "@/components/admin/guard"
 import { Button } from "@/components/ui/button"
 import {
   DataTable,
@@ -21,11 +22,10 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
-import { requireAdminResource } from "@/features/sessions/guard"
 
 export const Route = createFileRoute("/_app/admin/backups")({
   beforeLoad: async ({ context }) => {
-    await requireAdminResource(context.queryClient, "backups")
+    await requireAdminPermission(context.queryClient, ["backup list"])
   },
   component: BackupsScreen,
 })

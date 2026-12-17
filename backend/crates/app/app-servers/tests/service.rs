@@ -5,13 +5,15 @@ use std::sync::Arc;
 use app_servers::{Actor, NewServer, ProvisioningService, ServerService};
 use domain_nodes::fakes::{FakeNodeGateway, InMemoryNodeRepository};
 use domain_nodes::{Node, NodeRepository, NodeStatus};
+use domain_organizations::MemberRole;
 use domain_servers::fakes::{FakeJobQueue, InMemoryServerRepository};
 use domain_servers::job::Job;
 use domain_servers::{
-    PowerAction, PowerActionStatus, Server, ServerKind, ServerRepository, ServerSpec, ServerStatus,
+    PowerAction, PowerActionStatus, Server, ServerKind, ServerOwner, ServerRepository, ServerSpec,
+    ServerStatus,
 };
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{NodeId, ServerId, UserId};
+use leaf_kernel::id::{NodeId, OrganizationId, ServerId, UserId};
 
 fn spec() -> ServerSpec {
     ServerSpec::builder()
@@ -42,9 +44,25 @@ fn online_node(status: NodeStatus) -> Node {
 fn provisioned(owner: UserId, node: NodeId) -> Server {
     let mut server = Server::new(
         ServerId::new(),
-        owner,
+        ServerOwner::User(owner),
         node,
         "mine".to_owned(),
+        ServerKind::Container,
+        spec(),
+    )
+    .expect("a valid server");
+    server.set_provider_id(Some("fake-container".to_owned()));
+    server.mark_running().expect("a provisioning server runs");
+
+    server
+}
+
+fn provisioned_owner(owner: ServerOwner, node: NodeId) -> Server {
+    let mut server = Server::new(
+        ServerId::new(),
+        owner,
+        node,
+        "shared".to_owned(),
         ServerKind::Container,
         spec(),
     )
@@ -131,6 +149,17 @@ fn owner() -> Actor {
     Actor {
         user_id: UserId::new(),
         is_admin: false,
+        organizations: Vec::new(),
+        allowed_nodes: None,
+    }
+}
+
+fn member_of(user_id: UserId, organization: OrganizationId, role: MemberRole) -> Actor {
+    Actor {
+        user_id,
+        is_admin: false,
+        organizations: vec![(organization, role)],
+        allowed_nodes: None,
     }
 }
 
@@ -192,6 +221,8 @@ async fn an_administrator_sees_anybodys_server() {
     let admin = Actor {
         user_id: UserId::new(),
         is_admin: true,
+        organizations: Vec::new(),
+        allowed_nodes: None,
     };
 
     fixture
@@ -219,6 +250,8 @@ async fn listing_shows_only_what_the_actor_may_see() {
     let admin = Actor {
         user_id: UserId::new(),
         is_admin: true,
+        organizations: Vec::new(),
+        allowed_nodes: None,
     };
     assert_eq!(fixture.service.list(admin).await.expect("lists").len(), 2);
 }
@@ -231,12 +264,12 @@ async fn creating_on_an_online_node_enqueues_provisioning() {
 
     let created = fixture
         .service
-        .create(actor, new_server(node))
+        .create(actor.clone(), new_server(node))
         .await
         .expect("the node is online");
 
     assert_eq!(created.status(), ServerStatus::Provisioning);
-    assert_eq!(created.owner_id(), actor.user_id);
+    assert_eq!(created.owner(), ServerOwner::User(actor.user_id));
 
     let jobs = fixture.jobs.enqueued();
     assert_eq!(jobs.len(), 1);
@@ -492,7 +525,7 @@ async fn stopping_and_starting_a_server_follows_the_node() {
 
     fixture
         .service
-        .power(actor, server.id(), PowerAction::Stop)
+        .power(actor.clone(), server.id(), PowerAction::Stop)
         .await
         .expect("a running server stops");
     fixture
@@ -514,7 +547,7 @@ async fn stopping_and_starting_a_server_follows_the_node() {
 
     fixture
         .service
-        .power(actor, server.id(), PowerAction::Start)
+        .power(actor.clone(), server.id(), PowerAction::Start)
         .await
         .expect("a stopped server starts");
     fixture
@@ -557,7 +590,7 @@ async fn stopping_a_stopped_server_is_a_conflict() {
     fixture.servers.create(&server).await.expect("stored");
     fixture
         .service
-        .power(actor, server.id(), PowerAction::Stop)
+        .power(actor.clone(), server.id(), PowerAction::Stop)
         .await
         .expect("stops");
     fixture
@@ -670,7 +703,7 @@ async fn a_stranger_cannot_delete_or_power_a_server() {
     assert!(matches!(
         fixture
             .service
-            .delete(stranger, server.id())
+            .delete(stranger.clone(), server.id())
             .await
             .expect_err("refused"),
         DomainError::NotFound { .. }
@@ -695,7 +728,7 @@ async fn deleting_twice_is_a_conflict() {
 
     fixture
         .service
-        .delete(actor, server.id())
+        .delete(actor.clone(), server.id())
         .await
         .expect("the first deletion is accepted");
 
@@ -712,6 +745,8 @@ fn admin() -> Actor {
     Actor {
         user_id: UserId::new(),
         is_admin: true,
+        organizations: Vec::new(),
+        allowed_nodes: None,
     }
 }
 
@@ -925,7 +960,7 @@ async fn migration_preconditions_refuse_kind_passthrough_capacity_and_live_game(
     // Live migration is refused for game servers (422).
     let mut game = Server::new(
         ServerId::new(),
-        actor.user_id,
+        ServerOwner::User(actor.user_id),
         source,
         "game".to_owned(),
         ServerKind::Game,
@@ -1201,7 +1236,7 @@ async fn a_plan_without_the_rebuild_feature_refuses_rebuild_and_rescue() {
     let rebuild = fixture
         .service
         .rebuild(
-            actor,
+            actor.clone(),
             server.id(),
             "alpine".to_owned(),
             "Long-enough1".to_owned(),
@@ -1524,4 +1559,148 @@ async fn a_rebuild_records_a_reinstall_entry() {
             .any(|entry| entry.action() == "reinstall server"),
         "{logs:?}"
     );
+}
+
+#[tokio::test]
+async fn organization_members_see_org_servers_alongside_personal_ones() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let organization = OrganizationId::new();
+    let user = UserId::new();
+    let actor = member_of(user, organization, MemberRole::Member);
+
+    let personal = provisioned(user, node);
+    let shared = provisioned_owner(ServerOwner::Organization(organization), node);
+    fixture.servers.create(&personal).await.expect("stored");
+    fixture.servers.create(&shared).await.expect("stored");
+
+    let listed = fixture.service.list(actor).await.expect("lists");
+
+    assert_eq!(listed.len(), 2);
+    assert!(listed.contains(&personal));
+    assert!(listed.contains(&shared));
+}
+
+#[tokio::test]
+async fn an_organization_outsider_gets_not_found() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let organization = OrganizationId::new();
+    let shared = provisioned_owner(ServerOwner::Organization(organization), node);
+    fixture.servers.create(&shared).await.expect("stored");
+
+    let outsider = owner();
+    let error = fixture
+        .service
+        .get(outsider, shared.id())
+        .await
+        .expect_err("a non-member may not see an organization server");
+
+    assert!(matches!(error, DomainError::NotFound { .. }), "{error}");
+}
+
+#[tokio::test]
+async fn the_owner_transfers_a_server_to_an_organization() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let organization = OrganizationId::new();
+    let user = UserId::new();
+    let actor = member_of(user, organization, MemberRole::Owner);
+    let server = provisioned(user, node);
+    fixture.servers.create(&server).await.expect("stored");
+
+    let transferred = fixture
+        .service
+        .transfer(actor, server.id(), ServerOwner::Organization(organization))
+        .await
+        .expect("the owner hands the server to the organization");
+
+    assert_eq!(transferred.owner(), ServerOwner::Organization(organization));
+    let stored = fixture
+        .servers
+        .find_by_id(server.id())
+        .await
+        .expect("lookup works")
+        .expect("the server is present");
+    assert_eq!(stored.owner(), ServerOwner::Organization(organization));
+}
+
+#[tokio::test]
+async fn a_plain_member_cannot_transfer_a_server_into_the_organization() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let organization = OrganizationId::new();
+    let user = UserId::new();
+    let actor = member_of(user, organization, MemberRole::Member);
+    let server = provisioned(user, node);
+    fixture.servers.create(&server).await.expect("stored");
+
+    let error = fixture
+        .service
+        .transfer(actor, server.id(), ServerOwner::Organization(organization))
+        .await
+        .expect_err("a member may not transfer ownership");
+
+    assert!(matches!(error, DomainError::Forbidden), "{error}");
+}
+
+#[tokio::test]
+async fn an_administrator_lists_and_filters_every_server() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let organization = OrganizationId::new();
+    let owner_id = UserId::new();
+    let personal = provisioned(owner_id, node);
+    let shared = provisioned_owner(ServerOwner::Organization(organization), node);
+    fixture.servers.create(&personal).await.expect("stored");
+    fixture.servers.create(&shared).await.expect("stored");
+    let admin = Actor {
+        user_id: UserId::new(),
+        is_admin: true,
+        organizations: Vec::new(),
+        allowed_nodes: None,
+    };
+
+    let all = fixture
+        .service
+        .list_admin(admin.clone(), None, None)
+        .await
+        .expect("lists");
+    assert_eq!(all.len(), 2);
+
+    let by_owner = fixture
+        .service
+        .list_admin(admin.clone(), Some(owner_id), None)
+        .await
+        .expect("lists");
+    assert_eq!(by_owner, vec![personal]);
+
+    let by_org = fixture
+        .service
+        .list_admin(admin, None, Some(organization))
+        .await
+        .expect("lists");
+    assert_eq!(by_org, vec![shared]);
+}
+
+#[tokio::test]
+async fn a_node_restricted_user_sees_only_servers_on_their_nodes() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let user = UserId::new();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let actor = Actor {
+        user_id: user,
+        is_admin: false,
+        organizations: Vec::new(),
+        allowed_nodes: Some(std::collections::BTreeSet::from([node])),
+    };
+
+    let mine = provisioned_owner(ServerOwner::User(user), node);
+    fixture.servers.create(&mine).await.expect("stored");
+    let other = provisioned_owner(ServerOwner::User(user), NodeId::new());
+    fixture.servers.create(&other).await.expect("stored");
+
+    let visible = fixture.service.list(actor).await.expect("lists");
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].id(), mine.id());
 }

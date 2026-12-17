@@ -5,10 +5,18 @@ members = [
     "crates/shared/config",
     "crates/shared/telemetry",
     "crates/proto",
-    "crates/domain/domain-users",
-    "crates/domain/domain-nodes",
-    "crates/domain/domain-servers",
+    "crates/domain/domain-access",
+    "crates/domain/domain-sessions",
+    "crates/domain/domain-api-keys",
+    "crates/domain/domain-organizations",
+    "crates/domain/domain-settings",
+    "crates/domain/domain-sso",
+    "crates/app/app-sso",
     "crates/app/app-auth",
+    "crates/app/app-access",
+    "crates/app/app-organizations",
+    "crates/app/app-api-keys",
+    "crates/app/app-settings",
     "crates/app/app-nodes",
     "crates/app/app-servers",
     "crates/infra/db-entities",
@@ -16,10 +24,16 @@ members = [
     "crates/infra/persistence",
     "crates/infra/agent-client",
     "crates/infra/pki",
+    "crates/infra/mailer",
     "crates/infra/crypto",
     "crates/infra/jobs",
     "crates/infra/panel-adapters",
     "crates/http/http-core",
+    "crates/http/http-access",
+    "crates/http/http-settings",
+    "crates/http/http-organizations",
+    "crates/http/http-api-keys",
+    "crates/http/http-sso",
     "crates/http/http-sessions",
     "crates/http/http-users",
     "crates/http/http-nodes",
@@ -34,13 +48,10 @@ members = [
     "bins/api",
     "bins/worker",
     "bins/agent",
-    "crates/domain/domain-access",
     "crates/domain/domain-content",
     "crates/domain/domain-ops",
-    "crates/app/app-access",
     "crates/app/app-content",
     "crates/app/app-ops",
-    "crates/http/http-access",
     "crates/http/http-content",
     "crates/http/http-ops",
     "crates/domain/domain-media",
@@ -101,10 +112,8 @@ domain-servers = { path = "crates/domain/domain-servers" }
 domain-access = { path = "crates/domain/domain-access" }
 domain-content = { path = "crates/domain/domain-content" }
 domain-ops = { path = "crates/domain/domain-ops" }
-app-access = { path = "crates/app/app-access" }
 app-content = { path = "crates/app/app-content" }
 app-ops = { path = "crates/app/app-ops" }
-http-access = { path = "crates/http/http-access" }
 http-content = { path = "crates/http/http-content" }
 http-ops = { path = "crates/http/http-ops" }
 domain-media = { path = "crates/domain/domain-media" }
@@ -130,18 +139,34 @@ http-firewall = { path = "crates/http/http-firewall" }
 http-backups = { path = "crates/http/http-backups" }
 http-operations = { path = "crates/http/http-operations" }
 http-platform = { path = "crates/http/http-platform" }
+domain-sessions = { path = "crates/domain/domain-sessions" }
+domain-organizations = { path = "crates/domain/domain-organizations" }
+domain-api-keys = { path = "crates/domain/domain-api-keys" }
+domain-settings = { path = "crates/domain/domain-settings" }
+domain-sso = { path = "crates/domain/domain-sso" }
+app-sso = { path = "crates/app/app-sso" }
 app-auth = { path = "crates/app/app-auth" }
+app-access = { path = "crates/app/app-access" }
+app-organizations = { path = "crates/app/app-organizations" }
+app-api-keys = { path = "crates/app/app-api-keys" }
 app-nodes = { path = "crates/app/app-nodes" }
 app-servers = { path = "crates/app/app-servers" }
+app-settings = { path = "crates/app/app-settings" }
 db-entities = { path = "crates/infra/db-entities" }
 db-migration = { path = "crates/infra/db-migration" }
 persistence = { path = "crates/infra/persistence" }
 agent-client = { path = "crates/infra/agent-client" }
 pki = { path = "crates/infra/pki" }
+leaf-mailer = { path = "crates/infra/mailer" }
 crypto = { path = "crates/infra/crypto" }
 jobs = { path = "crates/infra/jobs" }
 panel-adapters = { path = "crates/infra/panel-adapters" }
 http-core = { path = "crates/http/http-core" }
+http-access = { path = "crates/http/http-access" }
+http-settings = { path = "crates/http/http-settings" }
+http-organizations = { path = "crates/http/http-organizations" }
+http-api-keys = { path = "crates/http/http-api-keys" }
+http-sso = { path = "crates/http/http-sso" }
 http-sessions = { path = "crates/http/http-sessions" }
 http-users = { path = "crates/http/http-users" }
 http-nodes = { path = "crates/http/http-nodes" }
@@ -206,10 +231,13 @@ url = "2.5.9"
 hmac = "0.13.0"
 sha2 = "0.11.3"
 hex = "0.4.3"
-base64 = "0.22.1"
-rand = "0.8.8"
+base64 = "0.23.1"
+rand = "0.10.5"
 chacha20poly1305 = "0.10.1"
 lettre = { version = "0.11.26", default-features = false, features = ["builder", "smtp-transport", "sendmail-transport", "tokio1-rustls-tls"] }
+openidconnect = { version = "4.1.0", default-features = false, features = ["reqwest", "rustls-tls"] }
+tower-sessions-sqlx-store = { version = "0.16.0", features = ["postgres"] }
+webauthn-rs = "0.6.3"
 ldap3 = { version = "0.12.1", default-features = false, features = ["sync", "tls-rustls-ring"] }
 sysinfo = "0.40.5"
 instant-acme = "0.8.6"

@@ -21,23 +21,27 @@ import {
   requestVpcPeering,
   setPoolPtr,
 } from "@/client"
+import { requireAdminPermission } from "@/components/admin/guard"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Select, SelectItem } from "@/components/ui/select"
 import {
   DataTable,
   Field,
   FormRow,
   Section,
+  SelectInput,
+  SelectOption,
   useAction,
   useList,
   useText,
 } from "@/features/admin/kit"
-import { requireAdminResource } from "@/features/sessions/guard"
 
 export const Route = createFileRoute("/_app/admin/network")({
   beforeLoad: async ({ context }) => {
-    await requireAdminResource(context.queryClient, "ip_pools")
+    await requireAdminPermission(context.queryClient, [
+      "network list",
+      "ip-pool list",
+    ])
   },
   component: NetworkScreen,
 })
@@ -340,7 +344,7 @@ function NetworkScreen() {
               {
                 header: "State",
                 render: (row) => (
-                  <Badge tone={row.state === "free" ? "muted" : "success"}>
+                  <Badge variant={row.state === "free" ? "outline" : "default"}>
                     {row.state}
                   </Badge>
                 ),
@@ -453,18 +457,18 @@ function NetworkScreen() {
           onSubmit={() => addVpcSubnetAction.mutate(undefined)}
         >
           <div className="flex flex-col gap-1.5">
-            <Select
+            <SelectInput
               id="vpc-subnet-vpc"
               value={subnetVpc}
-              onChange={(event) => setSubnetVpc(event.target.value)}
+              onChange={setSubnetVpc}
             >
-              <SelectItem value="">Pick a VPC</SelectItem>
+              <SelectOption value="">Pick a VPC</SelectOption>
               {(vpcs.data ?? []).map((vpc) => (
-                <SelectItem key={vpc.id} value={vpc.id}>
+                <SelectOption key={vpc.id} value={vpc.id}>
                   {vpc.name}
-                </SelectItem>
+                </SelectOption>
               ))}
-            </Select>
+            </SelectInput>
           </div>
           <Field
             id="vpc-subnet-cidr"
@@ -488,18 +492,18 @@ function NetworkScreen() {
           onSubmit={() => attachServerAction.mutate(undefined)}
         >
           <div className="flex flex-col gap-1.5">
-            <Select
+            <SelectInput
               id="attach-vpc"
               value={attachVpcId}
-              onChange={(event) => setAttachVpcId(event.target.value)}
+              onChange={setAttachVpcId}
             >
-              <SelectItem value="">Pick a VPC</SelectItem>
+              <SelectOption value="">Pick a VPC</SelectOption>
               {(vpcs.data ?? []).map((vpc) => (
-                <SelectItem key={vpc.id} value={vpc.id}>
+                <SelectOption key={vpc.id} value={vpc.id}>
                   {vpc.name}
-                </SelectItem>
+                </SelectOption>
               ))}
-            </Select>
+            </SelectInput>
           </div>
           <Field
             id="attach-vpc-server"
@@ -516,18 +520,14 @@ function NetworkScreen() {
           onSubmit={() => createNatAction.mutate(undefined)}
         >
           <div className="flex flex-col gap-1.5">
-            <Select
-              id="nat-vpc"
-              value={natVpcId}
-              onChange={(event) => setNatVpcId(event.target.value)}
-            >
-              <SelectItem value="">Pick a VPC</SelectItem>
+            <SelectInput id="nat-vpc" value={natVpcId} onChange={setNatVpcId}>
+              <SelectOption value="">Pick a VPC</SelectOption>
               {(vpcs.data ?? []).map((vpc) => (
-                <SelectItem key={vpc.id} value={vpc.id}>
+                <SelectOption key={vpc.id} value={vpc.id}>
                   {vpc.name}
-                </SelectItem>
+                </SelectOption>
               ))}
-            </Select>
+            </SelectInput>
           </div>
           <Field
             id="nat-subnet"
@@ -623,18 +623,18 @@ function NetworkScreen() {
           onSubmit={() => addRule.mutate(undefined)}
         >
           <div className="flex flex-col gap-1.5">
-            <Select
+            <SelectInput
               id="rule-group"
               value={ruleGroup}
-              onChange={(event) => setRuleGroup(event.target.value)}
+              onChange={setRuleGroup}
             >
-              <SelectItem value="">Pick a group</SelectItem>
+              <SelectOption value="">Pick a group</SelectOption>
               {(groups.data ?? []).map((group) => (
-                <SelectItem key={group.id} value={group.id}>
+                <SelectOption key={group.id} value={group.id}>
                   {group.name}
-                </SelectItem>
+                </SelectOption>
               ))}
-            </Select>
+            </SelectInput>
           </div>
           <Field
             id="rule-cidr"

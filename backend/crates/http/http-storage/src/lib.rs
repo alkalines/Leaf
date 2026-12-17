@@ -7,13 +7,12 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{delete, get as route_get, post as route_post};
 use axum::{Json, Router};
+use domain_access::Permission;
 use domain_storage::{
     OrphanedDisk, OrphanedDiskId, PoolId, PoolKind, RaidArray, ServerDisk, SmartReport,
     StoragePool, StorageServer, StorageServerKind, Volume, VolumeId,
 };
-use http_core::{
-    ApiError, AppState, AuthenticatedActor, CurrentUser, Page, PageQuery, require_admin_for,
-};
+use http_core::{Actor, ApiError, AppState, CurrentUser, Page, PageQuery};
 use leaf_kernel::id::{NodeId, ServerId};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -210,11 +209,11 @@ pub struct NodeHealthView {
     responses((status = 200, body = http_core::PageOf<PoolView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_pools(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     query: Query<PageQuery>,
 ) -> Result<Json<Page<PoolView>>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Storage).await?;
+    actor.require(Permission::StorageList)?;
     let pools = state.storage.list_pools().await.map_err(ApiError::from)?;
     Ok(Json(
         query.0.paginate(pools.iter().map(pool_view).collect()),
@@ -234,11 +233,11 @@ pub async fn list_pools(
     responses((status = 201, body = PoolView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
 )]
 pub async fn create_pool(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<CreatePool>,
 ) -> Result<(StatusCode, Json<PoolView>), ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Storage).await?;
+    actor.require(Permission::StorageCreate)?;
     let kind = PoolKind::from_str(&request.kind).map_err(ApiError::from)?;
     let pool = state
         .storage
@@ -266,11 +265,11 @@ pub async fn create_pool(
     responses((status = 204, description = "deleted"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"))
 )]
 pub async fn delete_pool(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Storage).await?;
+    actor.require(Permission::StorageDelete)?;
     let id: PoolId = id.parse().map_err(ApiError::from)?;
     state
         .storage
@@ -293,11 +292,11 @@ pub async fn delete_pool(
     responses((status = 204, description = "refreshed"), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn refresh_capacity(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Storage).await?;
+    actor.require(Permission::StorageUpdate)?;
     let node = parse_node(&id)?;
     state
         .storage
@@ -319,11 +318,11 @@ pub async fn refresh_capacity(
     responses((status = 200, body = http_core::PageOf<StorageServerView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_storage_servers(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     query: Query<PageQuery>,
 ) -> Result<Json<Page<StorageServerView>>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Storage).await?;
+    actor.require(Permission::StorageList)?;
     let servers = state
         .storage
         .list_storage_servers()
@@ -347,11 +346,11 @@ pub async fn list_storage_servers(
     responses((status = 201, body = StorageServerView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
 )]
 pub async fn create_storage_server(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<CreateStorageServer>,
 ) -> Result<(StatusCode, Json<StorageServerView>), ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Storage).await?;
+    actor.require(Permission::StorageCreate)?;
     let kind = match request.kind.as_str() {
         "ssh" => StorageServerKind::Ssh,
         "network" => StorageServerKind::Network,
@@ -561,13 +560,7 @@ pub async fn server_volumes(
     let server = parse_server(&id)?;
     let _ = state
         .servers
-        .get(
-            app_servers::Actor {
-                user_id: user.id,
-                is_admin: user.is_admin,
-            },
-            server,
-        )
+        .get(server_actor(&state, &user).await?, server)
         .await
         .map_err(ApiError::from)?;
     let volumes = state
@@ -591,11 +584,11 @@ pub async fn server_volumes(
     responses((status = 200, body = Vec<ServerDiskView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn server_disks(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<ServerDiskView>>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Storage).await?;
+    actor.require(Permission::StorageView)?;
     let disks = state
         .storage
         .server_disks(parse_server(&id)?)
@@ -616,11 +609,11 @@ pub async fn server_disks(
     responses((status = 200, body = http_core::PageOf<OrphanView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_orphans(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     query: Query<PageQuery>,
 ) -> Result<Json<Page<OrphanView>>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Storage).await?;
+    actor.require(Permission::StorageList)?;
     let orphans = state.storage.list_orphans().await.map_err(ApiError::from)?;
     Ok(Json(
         query.0.paginate(orphans.iter().map(orphan_view).collect()),
@@ -641,12 +634,12 @@ pub async fn list_orphans(
     responses((status = 204, description = "removed"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "confirmation required"))
 )]
 pub async fn remove_orphan(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     query: Query<ConfirmQuery>,
 ) -> Result<StatusCode, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Storage).await?;
+    actor.require(Permission::StorageDelete)?;
     let id: OrphanedDiskId = id.parse().map_err(ApiError::from)?;
     state
         .storage
@@ -676,11 +669,11 @@ pub struct ConfirmQuery {
     responses((status = 204, description = "refreshed"), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn refresh_orphans(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Storage).await?;
+    actor.require(Permission::StorageUpdate)?;
     state
         .storage
         .refresh_orphans(parse_node(&id)?)
@@ -702,11 +695,11 @@ pub async fn refresh_orphans(
     responses((status = 200, body = NodeHealthView), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn node_health(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<NodeHealthView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Storage).await?;
+    actor.require(Permission::StorageView)?;
     let node = parse_node(&id)?;
     let smart = state
         .storage
@@ -737,11 +730,11 @@ pub async fn node_health(
     responses((status = 204, description = "refreshed"), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn refresh_health(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Storage).await?;
+    actor.require(Permission::StorageUpdate)?;
     let node = parse_node(&id)?;
     state
         .storage
@@ -754,6 +747,30 @@ pub async fn refresh_health(
         .await
         .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn server_actor(
+    state: &AppState,
+    user: &CurrentUser,
+) -> Result<app_servers::Actor, ApiError> {
+    let organizations = state
+        .organizations
+        .memberships_of_user(user.id)
+        .await
+        .map_err(ApiError::from)?
+        .into_iter()
+        .map(|membership| (membership.organization_id(), membership.role()))
+        .collect();
+    Ok(app_servers::Actor {
+        user_id: user.id,
+        is_admin: user.is_admin,
+        organizations,
+        allowed_nodes: state
+            .access
+            .allowed_node_ids(user.id)
+            .await
+            .map_err(ApiError::from)?,
+    })
 }
 
 fn parse_node(id: &str) -> Result<NodeId, ApiError> {

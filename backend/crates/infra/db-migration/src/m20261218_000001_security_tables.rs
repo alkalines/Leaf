@@ -1,36 +1,19 @@
-//! Panel security and tools tables: login codes, user sessions,
-//! `VirtAI` settings and overrides, containers, files, SFTP credentials, and installed
-//! applications.
+//! `VirtAI` and server-tools tables: settings, overrides, containers, files,
+//! SFTP credentials, and installed applications.
 //!
-//! The `users` table gains the email second factor flag with a default so
-//! existing rows remain valid.
+//! Authentication and device sessions live in the web-interface schema; this
+//! migration only adds the parity-specific server tooling tables.
 
 use sea_orm_migration::prelude::*;
 
-/// Adds the email second factor column and the security tables.
+/// Creates the `VirtAI` and server-tools tables.
 #[derive(DeriveMigrationName)]
 pub struct Migration;
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        manager
-            .alter_table(
-                Table::alter()
-                    .table(Users::Table)
-                    .add_column(
-                        ColumnDef::new(Alias::new("email_two_factor"))
-                            .boolean()
-                            .not_null()
-                            .default(false),
-                    )
-                    .to_owned(),
-            )
-            .await?;
-
         for table in [
-            "login_codes",
-            "user_sessions",
             "virtai_settings",
             "virtai_overrides",
             "server_containers",
@@ -52,21 +35,12 @@ impl MigrationTrait for Migration {
             "server_containers",
             "virtai_overrides",
             "virtai_settings",
-            "user_sessions",
-            "login_codes",
         ] {
             manager
                 .drop_table(Table::drop().table(Alias::new(table)).to_owned())
                 .await?;
         }
-        manager
-            .alter_table(
-                Table::alter()
-                    .table(Users::Table)
-                    .drop_column(Alias::new("email_two_factor"))
-                    .to_owned(),
-            )
-            .await?;
+
         Ok(())
     }
 }
@@ -90,9 +64,4 @@ async fn aggregate_table(manager: &SchemaManager<'_>, name: &str) -> Result<(), 
                 .to_owned(),
         )
         .await
-}
-
-#[derive(DeriveIden)]
-enum Users {
-    Table,
 }

@@ -5,14 +5,13 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get as route_get, post as route_post};
 use axum::{Json, Router};
+use domain_access::Permission;
 use domain_operations::{
     Alert, AlertId, AlertSeverity, AuditLogEntry, AuditLogFilter, AuditLogKind, BulkAction,
     BulkOperationReport, CpuAutoSuspendPolicy, MonitoringSample, Task, TaskFilter, TaskId,
     TaskStatus, TaskSubject, TaskType,
 };
-use http_core::{
-    ApiError, AppState, AuthenticatedActor, CurrentUser, Page, PageQuery, require_admin_for,
-};
+use http_core::{Actor, ApiError, AppState, CurrentUser, Page, PageQuery};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId};
 use serde::{Deserialize, Serialize};
@@ -294,7 +293,7 @@ pub struct AlertQuery {
     responses((status = 200, body = http_core::PageOf<TaskView>), (status = 401, description = "no session"))
 )]
 pub async fn list_tasks(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     query: Query<TaskQuery>,
 ) -> Result<Json<Page<TaskView>>, ApiError> {
@@ -316,7 +315,7 @@ pub async fn list_tasks(
         actor: if actor.is_admin() {
             None
         } else {
-            Some(actor.user_id())
+            Some(actor.user_id)
         },
     };
     let tasks = state
@@ -342,7 +341,7 @@ pub async fn list_tasks(
     responses((status = 201, body = TaskView), (status = 401, description = "no session"), (status = 422, description = "validation"))
 )]
 pub async fn queue_task(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<QueueTask>,
 ) -> Result<(StatusCode, Json<TaskView>), ApiError> {
@@ -356,7 +355,7 @@ pub async fn queue_task(
         .queue_task(
             task_type,
             subject,
-            Some(actor.user_id()),
+            Some(actor.user_id),
             jiff::Timestamp::now(),
         )
         .await
@@ -399,7 +398,7 @@ pub async fn get_task(
     responses((status = 200, body = TaskView), (status = 401, description = "no session"), (status = 404, description = "not found"), (status = 409, description = "conflict"))
 )]
 pub async fn start_task(
-    AuthenticatedActor { .. }: AuthenticatedActor,
+    _actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<TaskView>, ApiError> {
@@ -426,7 +425,7 @@ pub async fn start_task(
     responses((status = 200, body = TaskView), (status = 401, description = "no session"), (status = 404, description = "not found"), (status = 409, description = "conflict"))
 )]
 pub async fn report_progress(
-    AuthenticatedActor { .. }: AuthenticatedActor,
+    _actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<ReportProgress>,
@@ -454,7 +453,7 @@ pub async fn report_progress(
     responses((status = 200, body = TaskView), (status = 401, description = "no session"), (status = 404, description = "not found"), (status = 409, description = "conflict"))
 )]
 pub async fn succeed_task(
-    AuthenticatedActor { .. }: AuthenticatedActor,
+    _actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<SucceedTask>,
@@ -482,7 +481,7 @@ pub async fn succeed_task(
     responses((status = 200, body = TaskView), (status = 401, description = "no session"), (status = 404, description = "not found"), (status = 409, description = "conflict"))
 )]
 pub async fn fail_task(
-    AuthenticatedActor { .. }: AuthenticatedActor,
+    _actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<FailTask>,
@@ -509,7 +508,7 @@ pub async fn fail_task(
     responses((status = 200, body = TaskView), (status = 401, description = "no session"), (status = 404, description = "not found"), (status = 409, description = "conflict"))
 )]
 pub async fn cancel_task(
-    AuthenticatedActor { .. }: AuthenticatedActor,
+    _actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<TaskView>, ApiError> {
@@ -535,11 +534,11 @@ pub async fn cancel_task(
     responses((status = 200, body = BulkOperationView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
 )]
 pub async fn bulk_action(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<BulkActionRequest>,
 ) -> Result<Json<BulkOperationView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Monitoring).await?;
+    actor.require(Permission::MonitoringView)?;
     let action = parse_bulk_action(&request.action)?;
     let servers = request
         .servers
@@ -551,7 +550,7 @@ pub async fn bulk_action(
         .collect::<Result<Vec<_>, _>>()?;
     let report = state
         .operations
-        .bulk_action(action, &servers, actor.user_id(), jiff::Timestamp::now())
+        .bulk_action(action, &servers, actor.user_id, jiff::Timestamp::now())
         .await
         .map_err(ApiError::from)?;
     Ok(Json(bulk_view(&report)))
@@ -569,11 +568,11 @@ pub async fn bulk_action(
     responses((status = 200, body = http_core::PageOf<AuditLogView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_logs(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     query: Query<LogQuery>,
 ) -> Result<Json<Page<AuditLogView>>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Monitoring).await?;
+    actor.require(Permission::LogList)?;
     let kind = query
         .kind
         .as_deref()
@@ -630,11 +629,11 @@ pub async fn list_logs(
     responses((status = 200, body = PruneResult), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
 )]
 pub async fn prune_logs(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<PruneLogs>,
 ) -> Result<Json<PruneResult>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Monitoring).await?;
+    actor.require(Permission::LogDelete)?;
     let cutoff = parse_time(&request.before)?;
     let removed = state
         .operations
@@ -658,12 +657,12 @@ pub async fn prune_logs(
     responses((status = 201, body = SampleView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
 )]
 pub async fn record_node_sample(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<RecordSample>,
 ) -> Result<(StatusCode, Json<SampleView>), ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Monitoring).await?;
+    actor.require(Permission::MonitoringView)?;
     let node = parse_node(&id)?;
     let sample = state
         .operations
@@ -688,12 +687,12 @@ pub async fn record_node_sample(
     responses((status = 201, body = SampleView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
 )]
 pub async fn record_server_sample(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<RecordServerSample>,
 ) -> Result<(StatusCode, Json<SampleView>), ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Monitoring).await?;
+    actor.require(Permission::MonitoringView)?;
     let server = parse_server(&id)?;
     let policy = match request.cpu_policy {
         Some(policy) => CpuAutoSuspendPolicy::new(
@@ -732,12 +731,12 @@ pub async fn record_server_sample(
     responses((status = 200, body = Vec<SampleView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_node_samples(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Query(query): Query<RangeQuery>,
 ) -> Result<Json<Vec<SampleView>>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Monitoring).await?;
+    actor.require(Permission::MonitoringView)?;
     let node = parse_node(&id)?;
     let (metric, from, to) = resolve_range(&query)?;
     let samples = state
@@ -769,13 +768,7 @@ pub async fn list_server_samples(
     let server = parse_server(&id)?;
     let _ = state
         .servers
-        .get(
-            app_servers::Actor {
-                user_id: user.id,
-                is_admin: user.is_admin,
-            },
-            server,
-        )
+        .get(server_actor(&state, &user).await?, server)
         .await
         .map_err(ApiError::from)?;
     let (metric, from, to) = resolve_range(&query)?;
@@ -799,11 +792,11 @@ pub async fn list_server_samples(
     responses((status = 200, body = Vec<AlertView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_alerts(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Query(query): Query<AlertQuery>,
 ) -> Result<Json<Vec<AlertView>>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Monitoring).await?;
+    actor.require(Permission::MonitoringView)?;
     let since = query.since.as_deref().map(parse_time).transpose()?;
     let alerts = state
         .operations
@@ -827,18 +820,42 @@ pub async fn list_alerts(
     responses((status = 200, body = AlertView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"))
 )]
 pub async fn acknowledge_alert(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<AlertView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Monitoring).await?;
+    actor.require(Permission::MonitoringView)?;
     let id: AlertId = id.parse().map_err(ApiError::from)?;
     let alert = state
         .operations
-        .acknowledge_alert(id, actor.user_id(), jiff::Timestamp::now())
+        .acknowledge_alert(id, actor.user_id, jiff::Timestamp::now())
         .await
         .map_err(ApiError::from)?;
     Ok(Json(alert_view(&alert)))
+}
+
+async fn server_actor(
+    state: &AppState,
+    user: &CurrentUser,
+) -> Result<app_servers::Actor, ApiError> {
+    let organizations = state
+        .organizations
+        .memberships_of_user(user.id)
+        .await
+        .map_err(ApiError::from)?
+        .into_iter()
+        .map(|membership| (membership.organization_id(), membership.role()))
+        .collect();
+    Ok(app_servers::Actor {
+        user_id: user.id,
+        is_admin: user.is_admin,
+        organizations,
+        allowed_nodes: state
+            .access
+            .allowed_node_ids(user.id)
+            .await
+            .map_err(ApiError::from)?,
+    })
 }
 
 fn parse_node(id: &str) -> Result<NodeId, ApiError> {

@@ -7,6 +7,7 @@ import {
   listTasks,
   pruneAuditLogs,
 } from "@/client"
+import { requireAdminPermission } from "@/components/admin/guard"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -18,11 +19,13 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
-import { requireAdminResource } from "@/features/sessions/guard"
 
 export const Route = createFileRoute("/_app/admin/operations")({
   beforeLoad: async ({ context }) => {
-    await requireAdminResource(context.queryClient, "monitoring")
+    await requireAdminPermission(context.queryClient, [
+      "monitoring view",
+      "log list",
+    ])
   },
   component: OperationsScreen,
 })
@@ -77,7 +80,9 @@ function OperationsScreen() {
             {
               header: "Status",
               render: (row) => (
-                <Badge tone={row.status === "failed" ? "error" : "default"}>
+                <Badge
+                  variant={row.status === "failed" ? "destructive" : "default"}
+                >
                   {row.status}
                 </Badge>
               ),
@@ -110,7 +115,11 @@ function OperationsScreen() {
             {
               header: "Severity",
               render: (row) => (
-                <Badge tone={row.severity === "critical" ? "error" : "warning"}>
+                <Badge
+                  variant={
+                    row.severity === "critical" ? "destructive" : "secondary"
+                  }
+                >
                   {row.severity}
                 </Badge>
               ),

@@ -30,7 +30,7 @@ async fn clear(connection: &DatabaseConnection) {
         "domain_forwardings",
         "dns_zones",
         "dns_servers",
-        "panel_settings",
+        "settings",
         "hooks",
         "recipes",
         "email_templates",
@@ -44,7 +44,6 @@ async fn clear(connection: &DatabaseConnection) {
         "server_groups",
         "node_groups",
         "api_credentials",
-        "acls",
         "dns_plans",
         "user_plans",
         "vps_plans",
@@ -272,7 +271,7 @@ async fn pg_firewall_backup_operation_repositories_honour_the_contract() {
 #[tokio::test]
 async fn pg_platform_repositories_honour_the_contract() {
     use persistence::{
-        PgAclRepository, PgApiCredentialRepository, PgBaremetalRepository, PgDatacenterRepository,
+        PgApiCredentialRepository, PgBaremetalRepository, PgDatacenterRepository,
         PgDnsPlanRepository, PgEmailTemplateRepository, PgHighAvailabilityRepository,
         PgHookRepository, PgImportSourceRepository, PgLoadBalancerRepository,
         PgNodeGroupRepository, PgNoticeRepository, PgPanelSettingsRepository,
@@ -301,12 +300,6 @@ async fn pg_platform_repositories_honour_the_contract() {
         let connection = connection.clone();
         Arc::new(PgDnsPlanRepository::new(connection))
             as Arc<dyn domain_platform::DnsPlanRepository>
-    })
-    .await;
-    clear(&connection).await;
-    domain_platform::ports::run_acl_contract(|| {
-        let connection = connection.clone();
-        Arc::new(PgAclRepository::new(connection)) as Arc<dyn domain_platform::AclRepository>
     })
     .await;
     clear(&connection).await;

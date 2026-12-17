@@ -18,23 +18,24 @@ import {
   setDnsPtr,
   testDnsServer,
 } from "@/client"
+import { requireAdminPermission } from "@/components/admin/guard"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Select, SelectItem } from "@/components/ui/select"
 import {
   DataTable,
   Field,
   FormRow,
   Section,
+  SelectInput,
+  SelectOption,
   useAction,
   useList,
   useText,
 } from "@/features/admin/kit"
-import { requireAdminResource } from "@/features/sessions/guard"
 
 export const Route = createFileRoute("/_app/admin/dns")({
   beforeLoad: async ({ context }) => {
-    await requireAdminResource(context.queryClient, "dns")
+    await requireAdminPermission(context.queryClient, ["dns list"])
   },
   component: DnsScreen,
 })
@@ -374,18 +375,14 @@ function DnsScreen() {
             required
           />
           <div className="flex flex-col gap-1.5">
-            <Select
-              id="zone-plan"
-              value={zonePlan}
-              onChange={(event) => setZonePlan(event.target.value)}
-            >
-              <SelectItem value="">No plan</SelectItem>
+            <SelectInput id="zone-plan" value={zonePlan} onChange={setZonePlan}>
+              <SelectOption value="">No plan</SelectOption>
               {(plans.data ?? []).map((plan) => (
-                <SelectItem key={plan.id} value={plan.id}>
+                <SelectOption key={plan.id} value={plan.id}>
                   {plan.name}
-                </SelectItem>
+                </SelectOption>
               ))}
-            </Select>
+            </SelectInput>
           </div>
         </FormRow>
         <DataTable
@@ -447,18 +444,18 @@ function DnsScreen() {
           onSubmit={() => addRecordAction.mutate(undefined)}
         >
           <div className="flex flex-col gap-1.5">
-            <Select
+            <SelectInput
               id="record-zone"
               value={recordZone}
-              onChange={(event) => setRecordZone(event.target.value)}
+              onChange={setRecordZone}
             >
-              <SelectItem value="">Pick a zone</SelectItem>
+              <SelectOption value="">Pick a zone</SelectOption>
               {(zones.data ?? []).map((zone) => (
-                <SelectItem key={zone.id} value={zone.id}>
+                <SelectOption key={zone.id} value={zone.id}>
                   {zone.domain}
-                </SelectItem>
+                </SelectOption>
               ))}
-            </Select>
+            </SelectInput>
           </div>
           <Field
             id="record-name"
@@ -601,7 +598,7 @@ function DnsScreen() {
             { header: "Target", render: (row) => row.target_url },
             {
               header: "Protocol",
-              render: (row) => <Badge tone="muted">{row.protocol}</Badge>,
+              render: (row) => <Badge variant="outline">{row.protocol}</Badge>,
             },
             {
               header: "",

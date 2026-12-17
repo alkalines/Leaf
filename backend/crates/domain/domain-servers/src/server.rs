@@ -3,18 +3,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{NodeId, ServerId, UserId};
+use leaf_kernel::id::{NodeId, ServerId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::advanced::AdvancedConfig;
 use crate::bandwidth::{BandwidthLimitGb, BandwidthUsage, SpeedCaps};
 use crate::kind::ServerKind;
+use crate::owner::ServerOwner;
 use crate::shutdown::SelfShutdown;
 use crate::spec::ServerSpec;
 use crate::status::ServerStatus;
 
-/// A VM, container, or game server owned by a user and hosted on a node.
+/// A VM, container, or game server owned by a user or an organization and
+/// hosted on a node.
 ///
 /// The state moves only through the methods below, which enforce the
 /// transition table and return [`DomainError::Conflict`] when a caller asks
@@ -29,7 +31,7 @@ use crate::status::ServerStatus;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Server {
     id: ServerId,
-    owner_id: UserId,
+    owner: ServerOwner,
     node_id: NodeId,
     name: String,
     kind: ServerKind,
@@ -93,7 +95,7 @@ impl Server {
     /// Returns [`DomainError::Validation`] when the name is blank.
     pub fn new(
         id: ServerId,
-        owner_id: UserId,
+        owner: ServerOwner,
         node_id: NodeId,
         name: String,
         kind: ServerKind,
@@ -105,7 +107,7 @@ impl Server {
 
         Ok(Self {
             id,
-            owner_id,
+            owner,
             node_id,
             name,
             kind,
@@ -144,10 +146,15 @@ impl Server {
         self.id
     }
 
-    /// The user who owns the server.
+    /// The user or organization that owns the server.
     #[must_use]
-    pub fn owner_id(&self) -> UserId {
-        self.owner_id
+    pub fn owner(&self) -> ServerOwner {
+        self.owner
+    }
+
+    /// Hand the server to a new owner.
+    pub fn transfer_owner(&mut self, owner: ServerOwner) {
+        self.owner = owner;
     }
 
     /// The node that hosts the instance.

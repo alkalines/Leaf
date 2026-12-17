@@ -1,7 +1,6 @@
-//! Platform administration: plans, ACLs, API credentials, notices, email,
-//! branding, recipes, hooks, panel settings, imports, baremetal, load
-//! balancers, passthrough devices, node and server groups, and high
-//! availability.
+//! Platform administration: plans, API credentials, notices, email, recipes,
+//! hooks, panel settings, imports, baremetal, load balancers, passthrough
+//! devices, node and server groups, and high availability.
 use std::collections::BTreeMap;
 
 pub mod panel;
@@ -11,20 +10,17 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{delete, get as route_get, post as route_post, put as route_put};
 use axum::{Json, Router};
+use domain_access::Permission;
 use domain_platform::{
-    AclId, AclResource, AdminAcl, ApiCredential, ApiCredentialId, BaremetalId, BaremetalServer,
-    Branding, CloudSetup, CredentialScope, DeviceKind, DiscoveredInstance, EmailSettings,
-    EmailTemplate, EmailTemplateKind, HighAvailability, HookPoint, HookRegistration,
-    ImportPlatform, ImportSource, ImportSourceId, LoadBalancer, LoadBalancerAlgorithm,
-    LoadBalancerId, LoadBalancerMode, LoadBalancerStats, ManagementController, NodeGroup,
-    NodeGroupId, Notice, NoticeAudience, NoticeId, PanelSetting, PassthroughDevice,
-    PassthroughDeviceId, PlanFeatures, PlanResources, Recipe, RecipeId, ServerGroup, ServerGroupId,
-    UserPlan, UserPlanCaps, VpsPlan, VpsPlanId,
+    ApiCredential, ApiCredentialId, BaremetalId, BaremetalServer, CloudSetup, CredentialScope,
+    DeviceKind, DiscoveredInstance, EmailSettings, EmailTemplate, EmailTemplateKind,
+    HighAvailability, HookPoint, HookRegistration, ImportPlatform, ImportSource, ImportSourceId,
+    LoadBalancer, LoadBalancerAlgorithm, LoadBalancerId, LoadBalancerMode, LoadBalancerStats,
+    ManagementController, NodeGroup, NodeGroupId, Notice, NoticeAudience, NoticeId, PanelSetting,
+    PassthroughDevice, PassthroughDeviceId, PlanFeatures, PlanResources, Recipe, RecipeId,
+    ServerGroup, ServerGroupId, UserPlan, UserPlanCaps, VpsPlan, VpsPlanId,
 };
-use http_core::{
-    ApiError, AppState, AuthenticatedActor, CurrentUser, Page, PageQuery, require_admin_for,
-    require_root,
-};
+use http_core::{Actor, ApiError, AppState, CurrentUser, Page, PageQuery};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
 use serde::{Deserialize, Serialize};
@@ -152,44 +148,6 @@ pub struct CreateUserPlan {
     pub caps: CapsView,
 }
 
-// --- ACLs -------------------------------------------------------------------
-
-/// One ACL as the API renders it.
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct AclView {
-    /// The ACL id.
-    pub id: String,
-    /// The ACL name.
-    pub name: String,
-    /// The granted resources.
-    pub resources: Vec<String>,
-}
-
-/// What an administrator posts to create an ACL.
-#[derive(Debug, Clone, Deserialize, ToSchema)]
-pub struct CreateAcl {
-    /// The ACL name.
-    pub name: String,
-    /// The granted resources.
-    pub resources: Vec<String>,
-}
-
-/// What an administrator posts to assign an ACL.
-#[derive(Debug, Clone, Deserialize, ToSchema)]
-pub struct AssignAcl {
-    /// The account id.
-    pub account_id: String,
-}
-
-/// The resources granted to the current account.
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct GrantsView {
-    /// The granted resource names.
-    pub resources: Vec<String>,
-    /// Whether the account is an administrator.
-    pub admin: bool,
-}
-
 // --- API credentials --------------------------------------------------------
 
 /// One API credential as the API renders it; the secret is never returned.
@@ -258,7 +216,7 @@ pub struct CreatedCredentialView {
     pub secret: String,
 }
 
-// --- Notices, email, branding, recipes, hooks, settings ---------------------
+// --- Notices, email, recipes, hooks, settings -------------------------------
 
 /// One notice as the API renders it.
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -351,55 +309,6 @@ pub struct SaveEmailSettings {
     pub from_address: String,
     /// An encrypted password, when set.
     pub password_ciphertext: Option<String>,
-}
-
-/// The branding document as the API renders it.
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct BrandingView {
-    /// The site name.
-    pub site_name: String,
-    /// The logo URL.
-    pub logo_url: Option<String>,
-    /// The login background URL.
-    pub login_background_url: Option<String>,
-    /// The favicon URL.
-    pub favicon_url: Option<String>,
-    /// The footer copyright text.
-    pub footer_copyright: String,
-    /// The default theme.
-    pub default_theme: String,
-    /// The default language.
-    pub default_language: String,
-}
-
-/// What an administrator posts to replace the branding document.
-#[derive(Debug, Clone, Deserialize, ToSchema)]
-pub struct SaveBranding {
-    /// The site name.
-    pub site_name: String,
-    /// The logo URL.
-    pub logo_url: Option<String>,
-    /// The login background URL.
-    pub login_background_url: Option<String>,
-    /// The favicon URL.
-    pub favicon_url: Option<String>,
-    /// The footer copyright text.
-    #[serde(default)]
-    pub footer_copyright: String,
-    /// The default theme.
-    #[serde(default = "default_theme")]
-    pub default_theme: String,
-    /// The default language.
-    #[serde(default = "default_language")]
-    pub default_language: String,
-}
-
-fn default_theme() -> String {
-    "default".to_owned()
-}
-
-fn default_language() -> String {
-    "en".to_owned()
 }
 
 /// One recipe as the API renders it.
@@ -772,11 +681,11 @@ pub async fn list_vps_plans(
     responses((status = 201, body = VpsPlanView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 409, description = "conflict"), (status = 422, description = "validation"))
 )]
 pub async fn create_vps_plan(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<CreateVpsPlan>,
 ) -> Result<(StatusCode, Json<VpsPlanView>), ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Plans).await?;
+    actor.require(Permission::PlanCreate)?;
     let resources = PlanResources::new(
         request.resources.cores,
         request.resources.memory_mb,
@@ -813,11 +722,11 @@ pub async fn create_vps_plan(
     responses((status = 204, description = "deleted"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"))
 )]
 pub async fn delete_vps_plan(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Plans).await?;
+    actor.require(Permission::PlanDelete)?;
     let id: VpsPlanId = id.parse().map_err(ApiError::from)?;
     state
         .platform
@@ -839,11 +748,11 @@ pub async fn delete_vps_plan(
     responses((status = 200, body = http_core::PageOf<UserPlanView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_user_plans(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     query: Query<PageQuery>,
 ) -> Result<Json<Page<UserPlanView>>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Plans).await?;
+    actor.require(Permission::PlanList)?;
     let plans = state
         .platform
         .list_user_plans()
@@ -867,11 +776,11 @@ pub async fn list_user_plans(
     responses((status = 201, body = UserPlanView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
 )]
 pub async fn create_user_plan(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<CreateUserPlan>,
 ) -> Result<(StatusCode, Json<UserPlanView>), ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Plans).await?;
+    actor.require(Permission::PlanCreate)?;
     let caps = UserPlanCaps {
         max_servers: request.caps.max_servers,
         max_memory_mb: request.caps.max_memory_mb,
@@ -889,165 +798,6 @@ pub async fn create_user_plan(
     Ok((StatusCode::CREATED, Json(user_plan_view(&plan))))
 }
 
-// --- Handlers: ACLs ---------------------------------------------------------
-
-/// `GET /acls`: every ACL.
-///
-/// # Errors
-///
-/// Returns `403` for a non-administrator.
-#[utoipa::path(
-    get,
-    path = "/api/v1/acls",
-    operation_id = "listAcls",
-    responses((status = 200, body = Vec<AclView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
-)]
-pub async fn list_acls(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
-    State(state): State<AppState>,
-) -> Result<Json<Vec<AclView>>, ApiError> {
-    require_root(&actor)?;
-    let acls = state.platform.list_acls().await.map_err(ApiError::from)?;
-    Ok(Json(acls.iter().map(acl_view).collect()))
-}
-
-/// `POST /acls`: create an ACL.
-///
-/// # Errors
-///
-/// Returns `403` for a non-administrator, `409` for a duplicate name, and
-/// `422` for invalid fields.
-#[utoipa::path(
-    post,
-    path = "/api/v1/acls",
-    operation_id = "createAcl",
-    request_body = CreateAcl,
-    responses((status = 201, body = AclView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 409, description = "conflict"), (status = 422, description = "validation"))
-)]
-pub async fn create_acl(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
-    State(state): State<AppState>,
-    Json(request): Json<CreateAcl>,
-) -> Result<(StatusCode, Json<AclView>), ApiError> {
-    require_root(&actor)?;
-    let resources = request
-        .resources
-        .iter()
-        .map(|text| text.parse::<AclResource>())
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(ApiError::from)?;
-    let acl = state
-        .platform
-        .create_acl(request.name, resources)
-        .await
-        .map_err(ApiError::from)?;
-    Ok((StatusCode::CREATED, Json(acl_view(&acl))))
-}
-
-/// `POST /acls/{id}/assign`: assign an ACL to an account.
-///
-/// # Errors
-///
-/// Returns `403` for a non-administrator, `404` for an unknown ACL, and `422`
-/// for a malformed account id.
-#[utoipa::path(
-    post,
-    path = "/api/v1/acls/{id}/assign",
-    operation_id = "assignAcl",
-    request_body = AssignAcl,
-    params(("id" = String, description = "The ACL id")),
-    responses((status = 200, body = AclView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
-)]
-pub async fn assign_acl(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(request): Json<AssignAcl>,
-) -> Result<Json<AclView>, ApiError> {
-    require_root(&actor)?;
-    let id: AclId = id.parse().map_err(ApiError::from)?;
-    let account: UserId = request
-        .account_id
-        .parse()
-        .map_err(|_| ApiError::bad_request("malformed account id"))?;
-    let acl = state
-        .platform
-        .assign_acl(id, account)
-        .await
-        .map_err(ApiError::from)?;
-    Ok(Json(acl_view(&acl)))
-}
-
-/// `DELETE /acls/{id}`: delete an unassigned ACL.
-///
-/// # Errors
-///
-/// Returns `403` for a non-administrator, `404` for an unknown ACL, and `409`
-/// when assigned.
-#[utoipa::path(
-    delete,
-    path = "/api/v1/acls/{id}",
-    operation_id = "deleteAcl",
-    params(("id" = String, description = "The ACL id")),
-    responses((status = 204, description = "deleted"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"))
-)]
-pub async fn delete_acl(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Result<StatusCode, ApiError> {
-    require_root(&actor)?;
-    let id: AclId = id.parse().map_err(ApiError::from)?;
-    state
-        .platform
-        .delete_acl(id)
-        .await
-        .map_err(ApiError::from)?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-/// `GET /acl/me`: the resources granted to the current account.
-///
-/// # Errors
-///
-/// Propagates storage failures.
-#[utoipa::path(
-    get,
-    path = "/api/v1/acl/me",
-    operation_id = "myGrants",
-    responses((status = 200, body = GrantsView), (status = 401, description = "no session"))
-)]
-pub async fn my_grants(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
-    State(state): State<AppState>,
-) -> Result<Json<GrantsView>, ApiError> {
-    if !actor.is_admin() {
-        return Ok(Json(GrantsView {
-            resources: Vec::new(),
-            admin: false,
-        }));
-    }
-    let resources: Vec<String> = if actor.is_root_admin() {
-        domain_platform::AclResource::all()
-            .into_iter()
-            .map(|resource| resource.to_string())
-            .collect()
-    } else {
-        state
-            .platform
-            .granted_resources(actor.user_id())
-            .await
-            .map_err(ApiError::from)?
-            .iter()
-            .map(ToString::to_string)
-            .collect()
-    };
-    Ok(Json(GrantsView {
-        resources,
-        admin: true,
-    }))
-}
-
 // --- Handlers: API credentials ----------------------------------------------
 
 /// `GET /api-credentials`: the caller's API credentials.
@@ -1062,12 +812,12 @@ pub async fn my_grants(
     responses((status = 200, body = Vec<CredentialView>), (status = 401, description = "no session"))
 )]
 pub async fn list_credentials(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
 ) -> Result<Json<Vec<CredentialView>>, ApiError> {
     let credentials = state
         .platform
-        .list_credentials(actor.user_id())
+        .list_credentials(actor.user_id)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(credentials.iter().map(credential_view).collect()))
@@ -1086,13 +836,13 @@ pub async fn list_credentials(
     responses((status = 201, body = CreatedCredentialView), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn create_credential(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<CreateCredential>,
 ) -> Result<(StatusCode, Json<CreatedCredentialView>), ApiError> {
     let scope = match request.scope.as_str() {
         "admin" => {
-            require_root(&actor)?;
+            actor.require(Permission::ApiCredentialCreate)?;
             CredentialScope::Admin
         }
         "end_user" => CredentialScope::EndUser,
@@ -1112,7 +862,7 @@ pub async fn create_credential(
     let secret_hash = hex::encode(hash);
     let credential = state
         .platform
-        .create_credential(key_id, actor.user_id(), scope, secret_hash)
+        .create_credential(key_id, actor.user_id, scope, secret_hash)
         .await
         .map_err(ApiError::from)?;
     let credential = state
@@ -1149,7 +899,7 @@ pub async fn create_credential(
     responses((status = 200, body = CredentialView), (status = 401, description = "no session"), (status = 404, description = "not found"), (status = 422, description = "validation"))
 )]
 pub async fn update_credential(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<UpdateCredential>,
@@ -1157,10 +907,12 @@ pub async fn update_credential(
     let id: ApiCredentialId = id.parse().map_err(ApiError::from)?;
     let owned = state
         .platform
-        .list_credentials(actor.user_id())
+        .list_credentials(actor.user_id)
         .await
         .map_err(ApiError::from)?;
-    if !actor.is_admin() && !owned.iter().any(|credential| credential.id() == id) {
+    let can_manage = owned.iter().any(|credential| credential.id() == id)
+        || actor.allows(Permission::ApiCredentialUpdate);
+    if !can_manage {
         return Err(ApiError::from(DomainError::not_found("api credential")));
     }
     let credential = state
@@ -1184,11 +936,21 @@ pub async fn update_credential(
     responses((status = 200, body = CredentialView), (status = 401, description = "no session"), (status = 404, description = "not found"))
 )]
 pub async fn revoke_credential(
-    _user: CurrentUser,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<CredentialView>, ApiError> {
     let id: ApiCredentialId = id.parse().map_err(ApiError::from)?;
+    let owned = state
+        .platform
+        .list_credentials(actor.user_id)
+        .await
+        .map_err(ApiError::from)?;
+    let can_manage = owned.iter().any(|credential| credential.id() == id)
+        || actor.allows(Permission::ApiCredentialDelete);
+    if !can_manage {
+        return Err(ApiError::from(DomainError::not_found("api credential")));
+    }
     let credential = state
         .platform
         .revoke_credential(id)
@@ -1197,7 +959,7 @@ pub async fn revoke_credential(
     Ok(Json(credential_view(&credential)))
 }
 
-// --- Handlers: notices, email, branding, recipes, hooks, settings -----------
+// --- Handlers: notices, email, recipes, hooks, settings ---------------------
 
 /// `GET /notices`: notices visible to the caller.
 ///
@@ -1211,12 +973,12 @@ pub async fn revoke_credential(
     responses((status = 200, body = Vec<NoticeView>), (status = 401, description = "no session"))
 )]
 pub async fn list_notices(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
 ) -> Result<Json<Vec<NoticeView>>, ApiError> {
     let notices = state
         .platform
-        .notices_for(actor.user_id(), actor.is_admin())
+        .notices_for(actor.user_id, actor.is_admin())
         .await
         .map_err(ApiError::from)?;
     Ok(Json(notices.iter().map(notice_view).collect()))
@@ -1235,11 +997,11 @@ pub async fn list_notices(
     responses((status = 201, body = NoticeView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
 )]
 pub async fn create_notice(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<CreateNotice>,
 ) -> Result<(StatusCode, Json<NoticeView>), ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Settings).await?;
+    actor.require(Permission::NoticeCreate)?;
     let audience = match request.audience.as_str() {
         "all" => NoticeAudience::All,
         "admins" => NoticeAudience::Admins,
@@ -1280,14 +1042,14 @@ pub async fn create_notice(
     responses((status = 200, body = NoticeView), (status = 401, description = "no session"), (status = 404, description = "not found"))
 )]
 pub async fn dismiss_notice(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<NoticeView>, ApiError> {
     let id: NoticeId = id.parse().map_err(ApiError::from)?;
     let notice = state
         .platform
-        .dismiss_notice(id, actor.user_id())
+        .dismiss_notice(id, actor.user_id)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(notice_view(&notice)))
@@ -1306,11 +1068,11 @@ pub async fn dismiss_notice(
     responses((status = 204, description = "deleted"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn delete_notice(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Settings).await?;
+    actor.require(Permission::NoticeDelete)?;
     let id: NoticeId = id.parse().map_err(ApiError::from)?;
     state
         .platform
@@ -1332,10 +1094,10 @@ pub async fn delete_notice(
     responses((status = 200, body = Vec<EmailTemplateView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_email_templates(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
 ) -> Result<Json<Vec<EmailTemplateView>>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Settings).await?;
+    actor.require(Permission::EmailList)?;
     let templates = state
         .platform
         .list_email_templates()
@@ -1357,11 +1119,11 @@ pub async fn list_email_templates(
     responses((status = 201, body = EmailTemplateView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
 )]
 pub async fn create_email_template(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<CreateEmailTemplate>,
 ) -> Result<(StatusCode, Json<EmailTemplateView>), ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Settings).await?;
+    actor.require(Permission::EmailUpdate)?;
     let kind = parse_email_kind(&request.kind)?;
     let template = state
         .platform
@@ -1383,10 +1145,10 @@ pub async fn create_email_template(
     responses((status = 200, body = EmailSettingsView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not configured"))
 )]
 pub async fn get_email_settings(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
 ) -> Result<Json<EmailSettingsView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Settings).await?;
+    actor.require(Permission::EmailView)?;
     let settings = state
         .platform
         .email_settings()
@@ -1410,11 +1172,11 @@ pub async fn get_email_settings(
     responses((status = 200, body = EmailSettingsView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
 )]
 pub async fn save_email_settings(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<SaveEmailSettings>,
 ) -> Result<Json<EmailSettingsView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Settings).await?;
+    actor.require(Permission::EmailUpdate)?;
     let transport = match request.transport.as_str() {
         "smtp" => domain_platform::MailTransport::Smtp,
         "local" => domain_platform::MailTransport::Local,
@@ -1459,65 +1221,6 @@ pub async fn save_email_settings(
     Ok(Json(email_settings_view(&settings)))
 }
 
-/// `GET /branding`: the branding document.
-///
-/// # Errors
-///
-/// Propagates storage failures.
-#[utoipa::path(
-    get,
-    path = "/api/v1/branding",
-    operation_id = "getBranding",
-    responses((status = 200, body = BrandingView), (status = 401, description = "no session"))
-)]
-pub async fn get_branding(
-    _user: CurrentUser,
-    State(state): State<AppState>,
-) -> Result<Json<BrandingView>, ApiError> {
-    let branding = state.platform.branding().await.map_err(ApiError::from)?;
-    Ok(Json(branding_view(&branding)))
-}
-
-/// `PUT /branding`: replace the branding document.
-///
-/// # Errors
-///
-/// Returns `403` for a non-administrator and `422` for a blank field.
-#[utoipa::path(
-    put,
-    path = "/api/v1/branding",
-    operation_id = "saveBranding",
-    request_body = SaveBranding,
-    responses((status = 200, body = BrandingView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
-)]
-pub async fn save_branding(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
-    State(state): State<AppState>,
-    Json(request): Json<SaveBranding>,
-) -> Result<Json<BrandingView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Settings).await?;
-    let mut branding = Branding::default();
-    branding
-        .set_site_name(request.site_name)
-        .map_err(ApiError::from)?;
-    branding.set_logo(request.logo_url);
-    branding.set_login_background(request.login_background_url);
-    branding.set_favicon(request.favicon_url);
-    branding.set_footer_copyright(request.footer_copyright);
-    branding
-        .set_default_theme(request.default_theme)
-        .map_err(ApiError::from)?;
-    branding
-        .set_default_language(request.default_language)
-        .map_err(ApiError::from)?;
-    state
-        .platform
-        .save_branding(&branding)
-        .await
-        .map_err(ApiError::from)?;
-    Ok(Json(branding_view(&branding)))
-}
-
 /// `GET /recipes`: every recipe.
 ///
 /// # Errors
@@ -1530,11 +1233,11 @@ pub async fn save_branding(
     responses((status = 200, body = http_core::PageOf<RecipeView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_recipes(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     query: Query<PageQuery>,
 ) -> Result<Json<Page<RecipeView>>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Settings).await?;
+    actor.require(Permission::RecipeList)?;
     let recipes = state
         .platform
         .list_recipes()
@@ -1558,11 +1261,11 @@ pub async fn list_recipes(
     responses((status = 201, body = RecipeView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
 )]
 pub async fn create_recipe(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<CreateRecipe>,
 ) -> Result<(StatusCode, Json<RecipeView>), ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Settings).await?;
+    actor.require(Permission::RecipeCreate)?;
     let recipe = state
         .platform
         .create_recipe(
@@ -1589,11 +1292,11 @@ pub async fn create_recipe(
     responses((status = 204, description = "deleted"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn delete_recipe(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Settings).await?;
+    actor.require(Permission::RecipeDelete)?;
     let id: RecipeId = id.parse().map_err(ApiError::from)?;
     state
         .platform
@@ -1616,11 +1319,11 @@ pub async fn delete_recipe(
     responses((status = 201, body = HookView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
 )]
 pub async fn register_hook(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<RegisterHook>,
 ) -> Result<(StatusCode, Json<HookView>), ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Settings).await?;
+    actor.require(Permission::RecipeCreate)?;
     let point: HookPoint = request.point.parse().map_err(ApiError::from)?;
     let registration = state
         .platform
@@ -1643,11 +1346,11 @@ pub async fn register_hook(
     responses((status = 200, body = Vec<HookView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_hooks(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Query(query): Query<HookQuery>,
 ) -> Result<Json<Vec<HookView>>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Settings).await?;
+    actor.require(Permission::RecipeList)?;
     let point = query
         .point
         .as_deref()
@@ -1682,11 +1385,11 @@ pub struct HookQuery {
     responses((status = 204, description = "unregistered"), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn unregister_hook(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path((point, extension)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Settings).await?;
+    actor.require(Permission::RecipeDelete)?;
     let point: HookPoint = point.parse().map_err(ApiError::from)?;
     state
         .platform
@@ -1709,11 +1412,11 @@ pub async fn unregister_hook(
     responses((status = 200, body = SettingView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn get_setting(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(key): Path<String>,
 ) -> Result<Json<SettingView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Settings).await?;
+    actor.require(Permission::SettingsView)?;
     let setting = state.platform.setting(&key).await.map_err(ApiError::from)?;
     let setting = setting.ok_or_else(|| ApiError::from(DomainError::not_found("setting")))?;
     Ok(Json(setting_view(&setting)))
@@ -1733,12 +1436,12 @@ pub async fn get_setting(
     responses((status = 200, body = SettingView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
 )]
 pub async fn save_setting(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(key): Path<String>,
     Json(request): Json<SaveSetting>,
 ) -> Result<Json<SettingView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Settings).await?;
+    actor.require(Permission::SettingsUpdate)?;
     let setting = state
         .platform
         .save_setting(key, request.value, request.read_only)
@@ -1761,10 +1464,10 @@ pub async fn save_setting(
     responses((status = 200, body = Vec<ImportSourceView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_import_sources(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
 ) -> Result<Json<Vec<ImportSourceView>>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Servers).await?;
+    actor.require(Permission::ImportList)?;
     let sources = state
         .platform
         .list_import_sources()
@@ -1786,11 +1489,11 @@ pub async fn list_import_sources(
     responses((status = 201, body = ImportSourceView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
 )]
 pub async fn create_import_source(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<CreateImportSource>,
 ) -> Result<(StatusCode, Json<ImportSourceView>), ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Servers).await?;
+    actor.require(Permission::ImportCreate)?;
     let platform = parse_import_platform(&request.platform)?;
     let source = state
         .platform
@@ -1814,12 +1517,12 @@ pub async fn create_import_source(
     responses((status = 200, body = ImportSourceView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn set_discovered(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<SetDiscovered>,
 ) -> Result<Json<ImportSourceView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Servers).await?;
+    actor.require(Permission::ImportUpdate)?;
     let id: ImportSourceId = id.parse().map_err(ApiError::from)?;
     let instances = request
         .instances
@@ -1853,11 +1556,11 @@ pub async fn set_discovered(
     responses((status = 200, body = http_core::PageOf<BaremetalView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_baremetal(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     query: Query<PageQuery>,
 ) -> Result<Json<Page<BaremetalView>>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Servers).await?;
+    actor.require(Permission::BaremetalList)?;
     let servers = state
         .platform
         .list_baremetal()
@@ -1883,11 +1586,11 @@ pub async fn list_baremetal(
     responses((status = 201, body = BaremetalView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
 )]
 pub async fn create_baremetal(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<CreateBaremetal>,
 ) -> Result<(StatusCode, Json<BaremetalView>), ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Servers).await?;
+    actor.require(Permission::BaremetalCreate)?;
     let controller = match request.controller.as_str() {
         "ipmi" => ManagementController::Ipmi,
         "redfish" => ManagementController::Redfish,
@@ -1927,12 +1630,12 @@ pub async fn create_baremetal(
     responses((status = 200, body = BaremetalView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn set_baremetal_power(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<BaremetalPower>,
 ) -> Result<Json<BaremetalView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Servers).await?;
+    actor.require(Permission::BaremetalUpdate)?;
     let id: BaremetalId = id.parse().map_err(ApiError::from)?;
     let server = state
         .platform
@@ -1954,11 +1657,11 @@ pub async fn set_baremetal_power(
     responses((status = 200, body = http_core::PageOf<LoadBalancerView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_load_balancers(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     query: Query<PageQuery>,
 ) -> Result<Json<Page<LoadBalancerView>>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Servers).await?;
+    actor.require(Permission::LoadBalancerList)?;
     let balancers = state
         .platform
         .list_load_balancers()
@@ -1982,11 +1685,11 @@ pub async fn list_load_balancers(
     responses((status = 201, body = LoadBalancerView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
 )]
 pub async fn create_load_balancer(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<CreateLoadBalancer>,
 ) -> Result<(StatusCode, Json<LoadBalancerView>), ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Servers).await?;
+    actor.require(Permission::LoadBalancerCreate)?;
     let mode = match request.mode.as_str() {
         "tcp" => LoadBalancerMode::Tcp,
         "http" => LoadBalancerMode::Http,
@@ -2018,12 +1721,12 @@ pub async fn create_load_balancer(
     responses((status = 200, body = LoadBalancerView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation"))
 )]
 pub async fn add_lb_member(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<AddLbMember>,
 ) -> Result<Json<LoadBalancerView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Servers).await?;
+    actor.require(Permission::LoadBalancerUpdate)?;
     let id: LoadBalancerId = id.parse().map_err(ApiError::from)?;
     let server: ServerId = request
         .server_id
@@ -2051,12 +1754,12 @@ pub async fn add_lb_member(
     responses((status = 200, body = LoadBalancerView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn report_lb_stats(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<ReportLbStats>,
 ) -> Result<Json<LoadBalancerView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Servers).await?;
+    actor.require(Permission::LoadBalancerUpdate)?;
     let id: LoadBalancerId = id.parse().map_err(ApiError::from)?;
     let balancer = state
         .platform
@@ -2084,10 +1787,10 @@ pub async fn report_lb_stats(
     responses((status = 200, body = Vec<PassthroughView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_passthrough(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
 ) -> Result<Json<Vec<PassthroughView>>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Nodes).await?;
+    actor.require(Permission::PassthroughList)?;
     let devices = state
         .platform
         .list_passthrough()
@@ -2109,11 +1812,11 @@ pub async fn list_passthrough(
     responses((status = 204, description = "refreshed"), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn refresh_passthrough(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Nodes).await?;
+    actor.require(Permission::PassthroughCreate)?;
     let node: NodeId = id
         .parse()
         .map_err(|_| ApiError::bad_request("malformed node id"))?;
@@ -2140,12 +1843,12 @@ pub async fn refresh_passthrough(
     responses((status = 200, body = PassthroughView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"))
 )]
 pub async fn attach_passthrough(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<AttachPassthrough>,
 ) -> Result<Json<PassthroughView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Nodes).await?;
+    actor.require(Permission::PassthroughUpdate)?;
     let id: PassthroughDeviceId = id.parse().map_err(ApiError::from)?;
     let server: ServerId = request
         .server_id
@@ -2173,10 +1876,10 @@ pub async fn attach_passthrough(
     responses((status = 200, body = Vec<NodeGroupView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_node_groups(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
 ) -> Result<Json<Vec<NodeGroupView>>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Nodes).await?;
+    actor.require(Permission::ClusteringList)?;
     let groups = state
         .clustering
         .list_node_groups()
@@ -2198,11 +1901,11 @@ pub async fn list_node_groups(
     responses((status = 201, body = NodeGroupView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
 )]
 pub async fn create_node_group(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<CreateGroup>,
 ) -> Result<(StatusCode, Json<NodeGroupView>), ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Nodes).await?;
+    actor.require(Permission::ClusteringCreate)?;
     let group = state
         .clustering
         .create_node_group(request.name)
@@ -2225,12 +1928,12 @@ pub async fn create_node_group(
     responses((status = 200, body = NodeGroupView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn add_node_to_group(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<AddGroupMember>,
 ) -> Result<Json<NodeGroupView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Nodes).await?;
+    actor.require(Permission::ClusteringUpdate)?;
     let id: NodeGroupId = id.parse().map_err(ApiError::from)?;
     let node: NodeId = request
         .id
@@ -2257,11 +1960,11 @@ pub async fn add_node_to_group(
     responses((status = 204, description = "deleted"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn delete_node_group(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Nodes).await?;
+    actor.require(Permission::ClusteringDelete)?;
     let id: NodeGroupId = id.parse().map_err(ApiError::from)?;
     state
         .clustering
@@ -2283,10 +1986,10 @@ pub async fn delete_node_group(
     responses((status = 200, body = Vec<ServerGroupView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_server_groups(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
 ) -> Result<Json<Vec<ServerGroupView>>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Servers).await?;
+    actor.require(Permission::ClusteringList)?;
     let groups = state
         .clustering
         .list_server_groups()
@@ -2308,11 +2011,11 @@ pub async fn list_server_groups(
     responses((status = 201, body = ServerGroupView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
 )]
 pub async fn create_server_group(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<CreateGroup>,
 ) -> Result<(StatusCode, Json<ServerGroupView>), ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Servers).await?;
+    actor.require(Permission::ClusteringCreate)?;
     let group = state
         .clustering
         .create_server_group(request.name)
@@ -2335,12 +2038,12 @@ pub async fn create_server_group(
     responses((status = 200, body = ServerGroupView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn add_server_to_group(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<AddGroupMember>,
 ) -> Result<Json<ServerGroupView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Servers).await?;
+    actor.require(Permission::ClusteringUpdate)?;
     let id: ServerGroupId = id.parse().map_err(ApiError::from)?;
     let server: ServerId = request
         .id
@@ -2367,11 +2070,11 @@ pub async fn add_server_to_group(
     responses((status = 204, description = "deleted"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn delete_server_group(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Servers).await?;
+    actor.require(Permission::ClusteringDelete)?;
     let id: ServerGroupId = id.parse().map_err(ApiError::from)?;
     state
         .clustering
@@ -2396,12 +2099,12 @@ pub async fn delete_server_group(
     responses((status = 200, body = HaView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation"))
 )]
 pub async fn set_ha(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<SetHa>,
 ) -> Result<Json<HaView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Servers).await?;
+    actor.require(Permission::ClusteringUpdate)?;
     let server: ServerId = id
         .parse()
         .map_err(|_| ApiError::bad_request("malformed server id"))?;
@@ -2468,15 +2171,6 @@ pub struct SetUpdateRunning {
     pub running: bool,
 }
 
-/// What an administrator changes about an ACL.
-#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
-pub struct UpdateAcl {
-    /// A new name.
-    pub name: Option<String>,
-    /// A replacement resource set.
-    pub resources: Option<Vec<String>>,
-}
-
 /// `GET /panel/operations`: the maintenance and update flags.
 ///
 /// # Errors
@@ -2489,10 +2183,10 @@ pub struct UpdateAcl {
     responses((status = 200, body = PanelOperationsView), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn panel_operations(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
 ) -> Result<Json<PanelOperationsView>, ApiError> {
-    require_root(&actor)?;
+    actor.require(Permission::PanelView)?;
     let operations = state
         .platform
         .panel_operations()
@@ -2517,11 +2211,11 @@ pub async fn panel_operations(
     responses((status = 200, body = PanelOperationsView), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn set_maintenance(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<SetMaintenance>,
 ) -> Result<Json<PanelOperationsView>, ApiError> {
-    require_root(&actor)?;
+    actor.require(Permission::PanelUpdate)?;
     let operations = state
         .platform
         .set_maintenance(request.enabled)
@@ -2546,11 +2240,11 @@ pub async fn set_maintenance(
     responses((status = 200, body = PanelOperationsView), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn set_update_running(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<SetUpdateRunning>,
 ) -> Result<Json<PanelOperationsView>, ApiError> {
-    require_root(&actor)?;
+    actor.require(Permission::PanelUpdate)?;
     let operations = state
         .platform
         .set_update_running(request.running)
@@ -2560,45 +2254,6 @@ pub async fn set_update_running(
         maintenance: operations.maintenance(),
         update_running: operations.update_running(),
     }))
-}
-
-/// `PATCH /acls/{id}`: edit an ACL's name or granted resources.
-///
-/// # Errors
-///
-/// Returns `403` for a non-root administrator, `404` for an unknown ACL, and
-/// `409` for a duplicate name.
-#[utoipa::path(
-    patch,
-    path = "/api/v1/acls/{id}",
-    operation_id = "updateAcl",
-    request_body = UpdateAcl,
-    params(("id" = String, description = "The ACL id")),
-    responses((status = 200, body = AclView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"))
-)]
-pub async fn update_acl(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(request): Json<UpdateAcl>,
-) -> Result<Json<AclView>, ApiError> {
-    require_root(&actor)?;
-    let id: AclId = id.parse().map_err(ApiError::from)?;
-    let resources = request
-        .resources
-        .map(|list| {
-            list.iter()
-                .map(|text| text.parse::<AclResource>())
-                .collect::<Result<Vec<_>, _>>()
-        })
-        .transpose()
-        .map_err(ApiError::from)?;
-    let acl = state
-        .platform
-        .update_acl(id, request.name, resources)
-        .await
-        .map_err(ApiError::from)?;
-    Ok(Json(acl_view(&acl)))
 }
 
 // --- Views and parsers ------------------------------------------------------
@@ -2642,14 +2297,6 @@ fn user_plan_view(plan: &UserPlan) -> UserPlanView {
             max_vpcs: caps.max_vpcs,
             can_use_plans: caps.can_use_plans,
         },
-    }
-}
-
-fn acl_view(acl: &AdminAcl) -> AclView {
-    AclView {
-        id: acl.id().to_string(),
-        name: acl.name().to_owned(),
-        resources: acl.resources().iter().map(ToString::to_string).collect(),
     }
 }
 
@@ -2700,18 +2347,6 @@ fn email_settings_view(settings: &EmailSettings) -> EmailSettingsView {
         username: settings.username().to_owned(),
         has_password: settings.has_password(),
         from_address: settings.from_address().to_owned(),
-    }
-}
-
-fn branding_view(branding: &Branding) -> BrandingView {
-    BrandingView {
-        site_name: branding.site_name().to_owned(),
-        logo_url: branding.logo_url().map(ToOwned::to_owned),
-        login_background_url: branding.login_background_url().map(ToOwned::to_owned),
-        favicon_url: branding.favicon_url().map(ToOwned::to_owned),
-        footer_copyright: branding.footer_copyright().to_owned(),
-        default_theme: branding.default_theme().to_owned(),
-        default_language: branding.default_language().to_owned(),
     }
 }
 
@@ -2901,13 +2536,6 @@ pub fn router() -> Router<AppState> {
             "/api/v1/plans/user",
             route_get(list_user_plans).post(create_user_plan),
         )
-        .route("/api/v1/acls", route_get(list_acls).post(create_acl))
-        .route(
-            "/api/v1/acls/{id}",
-            axum::routing::patch(update_acl).delete(delete_acl),
-        )
-        .route("/api/v1/acls/{id}/assign", route_post(assign_acl))
-        .route("/api/v1/acl/me", route_get(my_grants))
         .route(
             "/api/v1/api-credentials",
             route_get(list_credentials).post(create_credential),
@@ -2929,10 +2557,6 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v1/email/settings",
             route_get(get_email_settings).put(save_email_settings),
-        )
-        .route(
-            "/api/v1/branding",
-            route_get(get_branding).put(save_branding),
         )
         .route(
             "/api/v1/recipes",
@@ -3020,11 +2644,6 @@ pub fn document() -> utoipa::openapi::OpenApi {
             delete_vps_plan,
             list_user_plans,
             create_user_plan,
-            list_acls,
-            create_acl,
-            assign_acl,
-            delete_acl,
-            my_grants,
             list_credentials,
             create_credential,
             update_credential,
@@ -3037,8 +2656,6 @@ pub fn document() -> utoipa::openapi::OpenApi {
             create_email_template,
             get_email_settings,
             save_email_settings,
-            get_branding,
-            save_branding,
             list_recipes,
             create_recipe,
             delete_recipe,
@@ -3070,7 +2687,6 @@ pub fn document() -> utoipa::openapi::OpenApi {
             delete_server_group,
             set_ha,
             get_ha,
-            update_acl,
             panel_operations,
             set_maintenance,
             set_update_running,
@@ -3100,13 +2716,6 @@ pub fn document() -> utoipa::openapi::OpenApi {
             panel::test_mail_transport,
             panel::update_email_template,
             panel::reset_email_template,
-            panel::get_mcp_settings,
-            panel::set_mcp_enabled,
-            panel::create_mcp_key,
-            panel::rotate_mcp_key,
-            panel::revoke_mcp_key,
-            panel::get_mcp_configuration,
-            panel::call_mcp_tool,
             tools::get_virtai_settings,
             tools::save_virtai_settings,
             tools::get_virtai_override,
@@ -3141,10 +2750,6 @@ pub fn document() -> utoipa::openapi::OpenApi {
             CapsView,
             UserPlanView,
             CreateUserPlan,
-            AclView,
-            CreateAcl,
-            AssignAcl,
-            GrantsView,
             CredentialView,
             CreateCredential,
             UpdateCredential,
@@ -3155,8 +2760,6 @@ pub fn document() -> utoipa::openapi::OpenApi {
             CreateEmailTemplate,
             EmailSettingsView,
             SaveEmailSettings,
-            BrandingView,
-            SaveBranding,
             RecipeView,
             CreateRecipe,
             HookView,
@@ -3183,7 +2786,6 @@ pub fn document() -> utoipa::openapi::OpenApi {
             CreateGroup,
             AddGroupMember,
             SetHa,
-            UpdateAcl,
             PanelOperationsView,
             SetMaintenance,
             SetUpdateRunning,
@@ -3209,13 +2811,6 @@ pub fn document() -> utoipa::openapi::OpenApi {
             panel::SendMail,
             panel::MailSentView,
             panel::EditTemplate,
-            panel::McpSettingsView,
-            panel::McpKeyView,
-            panel::CreateMcpKey,
-            panel::CreatedMcpKeyView,
-            panel::SetMcpEnabled,
-            panel::McpConfigurationView,
-            panel::McpCall,
             panel::RestoreDatabase,
             tools::VirtAiSettingsView,
             tools::SaveVirtAi,

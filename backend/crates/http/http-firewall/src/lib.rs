@@ -6,13 +6,12 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get as route_get, post as route_post, put as route_put};
 use axum::{Json, Router};
+use domain_access::Permission;
 use domain_firewall::{
     BulkApplyReport, FirewallPlan, FirewallPlanId, FirewallRule, NodeFirewall, PlanScope,
     PortRange, Protocol, RuleAction, ServerFirewall,
 };
-use http_core::{
-    ApiError, AppState, AuthenticatedActor, CurrentUser, Page, PageQuery, require_admin_for,
-};
+use http_core::{Actor, ApiError, AppState, CurrentUser, Page, PageQuery};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId};
 use serde::{Deserialize, Serialize};
@@ -168,18 +167,18 @@ pub async fn list_plans(
     responses((status = 201, body = FirewallPlanView), (status = 401, description = "no session"), (status = 409, description = "conflict"), (status = 422, description = "validation"))
 )]
 pub async fn create_plan(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<CreateFirewallPlan>,
 ) -> Result<(StatusCode, Json<FirewallPlanView>), ApiError> {
     let scope = parse_scope(&request.scope)?;
     if scope == PlanScope::Admin {
-        require_admin_for(&state, &actor, domain_platform::AclResource::Firewall).await?;
+        actor.require(Permission::FirewallCreate)?;
     }
     let owner = if scope == PlanScope::Admin {
         None
     } else {
-        Some(actor.user_id())
+        Some(actor.user_id)
     };
     let rules = request
         .rules
@@ -214,12 +213,12 @@ pub async fn create_plan(
     responses((status = 200, body = FirewallPlanView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation"))
 )]
 pub async fn set_rules(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<SetRules>,
 ) -> Result<Json<FirewallPlanView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Firewall).await?;
+    actor.require(Permission::FirewallUpdate)?;
     let id: FirewallPlanId = id.parse().map_err(ApiError::from)?;
     let rules = request
         .rules
@@ -248,11 +247,11 @@ pub async fn set_rules(
     responses((status = 204, description = "deleted"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"))
 )]
 pub async fn delete_plan(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Firewall).await?;
+    actor.require(Permission::FirewallDelete)?;
     let id: FirewallPlanId = id.parse().map_err(ApiError::from)?;
     state
         .firewall
@@ -277,7 +276,7 @@ pub async fn delete_plan(
     responses((status = 200, body = ServerFirewallView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn apply_plan(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<ApplyPlan>,
@@ -289,7 +288,7 @@ pub async fn apply_plan(
         .map_err(|_| ApiError::bad_request("malformed server id"))?;
     let firewall = state
         .firewall
-        .apply_plan(id, server, actor.user_id(), actor.is_admin())
+        .apply_plan(id, server, actor.user_id, actor.is_admin())
         .await
         .map_err(ApiError::from)?;
     Ok(Json(server_firewall_view(&firewall)))
@@ -309,12 +308,12 @@ pub async fn apply_plan(
     responses((status = 200, body = BulkApplyView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn bulk_apply(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<BulkApply>,
 ) -> Result<Json<BulkApplyView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Firewall).await?;
+    actor.require(Permission::FirewallUpdate)?;
     let id: FirewallPlanId = id.parse().map_err(ApiError::from)?;
     let servers = request
         .servers
@@ -326,7 +325,7 @@ pub async fn bulk_apply(
         .collect::<Result<Vec<_>, _>>()?;
     let report = state
         .firewall
-        .bulk_apply(id, &servers, actor.user_id(), actor.is_admin())
+        .bulk_apply(id, &servers, actor.user_id, actor.is_admin())
         .await
         .map_err(ApiError::from)?;
     Ok(Json(bulk_view(&report)))
@@ -352,13 +351,7 @@ pub async fn server_firewall(
     let server = parse_server(&id)?;
     let _ = state
         .servers
-        .get(
-            app_servers::Actor {
-                user_id: user.id,
-                is_admin: user.is_admin,
-            },
-            server,
-        )
+        .get(server_actor(&state, &user).await?, server)
         .await
         .map_err(ApiError::from)?;
     let firewall = state
@@ -384,12 +377,12 @@ pub async fn server_firewall(
     responses((status = 200, body = ServerFirewallView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn set_server_rules(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<SetRules>,
 ) -> Result<Json<ServerFirewallView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Firewall).await?;
+    actor.require(Permission::FirewallUpdate)?;
     let server = parse_server(&id)?;
     let rules = request
         .rules
@@ -417,11 +410,11 @@ pub async fn set_server_rules(
     responses((status = 204, description = "cleared"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn remove_server_firewall(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Firewall).await?;
+    actor.require(Permission::FirewallDelete)?;
     state
         .firewall
         .remove_from_server(parse_server(&id)?)
@@ -443,11 +436,11 @@ pub async fn remove_server_firewall(
     responses((status = 200, body = NodeFirewallView), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn node_firewall(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<NodeFirewallView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Firewall).await?;
+    actor.require(Permission::FirewallView)?;
     let node = parse_node(&id)?;
     let firewall = state
         .firewall
@@ -472,12 +465,12 @@ pub async fn node_firewall(
     responses((status = 200, body = NodeFirewallView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 503, description = "unavailable"))
 )]
 pub async fn set_node_enabled(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<SetNodeEnabled>,
 ) -> Result<Json<NodeFirewallView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Firewall).await?;
+    actor.require(Permission::FirewallUpdate)?;
     let node = parse_node(&id)?;
     let firewall = state
         .firewall
@@ -485,6 +478,30 @@ pub async fn set_node_enabled(
         .await
         .map_err(ApiError::from)?;
     Ok(Json(node_firewall_view(&firewall)))
+}
+
+async fn server_actor(
+    state: &AppState,
+    user: &CurrentUser,
+) -> Result<app_servers::Actor, ApiError> {
+    let organizations = state
+        .organizations
+        .memberships_of_user(user.id)
+        .await
+        .map_err(ApiError::from)?
+        .into_iter()
+        .map(|membership| (membership.organization_id(), membership.role()))
+        .collect();
+    Ok(app_servers::Actor {
+        user_id: user.id,
+        is_admin: user.is_admin,
+        organizations,
+        allowed_nodes: state
+            .access
+            .allowed_node_ids(user.id)
+            .await
+            .map_err(ApiError::from)?,
+    })
 }
 
 fn parse_node(id: &str) -> Result<NodeId, ApiError> {

@@ -16,22 +16,30 @@ import {
   refreshPassthroughDevices,
   setImportDiscovered,
 } from "@/client"
+import { requireAdminPermission } from "@/components/admin/guard"
 import { Button } from "@/components/ui/button"
-import { Select, SelectItem } from "@/components/ui/select"
 import {
   DataTable,
   Field,
   FormRow,
   Section,
+  SelectInput,
+  SelectOption,
   useAction,
   useList,
   useText,
 } from "@/features/admin/kit"
-import { requireAdminResource } from "@/features/sessions/guard"
 
 export const Route = createFileRoute("/_app/admin/clustering")({
   beforeLoad: async ({ context }) => {
-    await requireAdminResource(context.queryClient, "nodes")
+    await requireAdminPermission(context.queryClient, [
+      "clustering list",
+      "import list",
+      "baremetal list",
+      "load-balancer list",
+      "passthrough list",
+      "node list",
+    ])
   },
   component: ClusteringScreen,
 })
@@ -170,18 +178,18 @@ function ClusteringScreen() {
           onSubmit={() => addNode.mutate(undefined)}
         >
           <div className="flex flex-col gap-1.5">
-            <Select
+            <SelectInput
               id="node-group-pick"
               value={nodeGroupPick}
-              onChange={(event) => setNodeGroupPick(event.target.value)}
+              onChange={setNodeGroupPick}
             >
-              <SelectItem value="">Pick a group</SelectItem>
+              <SelectOption value="">Pick a group</SelectOption>
               {(nodeGroups.data ?? []).map((group) => (
-                <SelectItem key={group.id} value={group.id}>
+                <SelectOption key={group.id} value={group.id}>
                   {group.name}
-                </SelectItem>
+                </SelectOption>
               ))}
-            </Select>
+            </SelectInput>
           </div>
           <Field
             id="node-group-node"
@@ -242,18 +250,18 @@ function ClusteringScreen() {
           onSubmit={() => addServer.mutate(undefined)}
         >
           <div className="flex flex-col gap-1.5">
-            <Select
+            <SelectInput
               id="server-group-pick"
               value={serverGroupPick}
-              onChange={(event) => setServerGroupPick(event.target.value)}
+              onChange={setServerGroupPick}
             >
-              <SelectItem value="">Pick a group</SelectItem>
+              <SelectOption value="">Pick a group</SelectOption>
               {(serverGroups.data ?? []).map((group) => (
-                <SelectItem key={group.id} value={group.id}>
+                <SelectOption key={group.id} value={group.id}>
                   {group.name}
-                </SelectItem>
+                </SelectOption>
               ))}
-            </Select>
+            </SelectInput>
           </div>
           <Field
             id="server-group-server"
@@ -296,18 +304,18 @@ function ClusteringScreen() {
           onSubmit={() => setDiscovered.mutate(undefined)}
         >
           <div className="flex flex-col gap-1.5">
-            <Select
+            <SelectInput
               id="import-source-pick"
               value={importSourceId}
-              onChange={(event) => setImportSourceId(event.target.value)}
+              onChange={setImportSourceId}
             >
-              <SelectItem value="">Pick a source</SelectItem>
+              <SelectOption value="">Pick a source</SelectOption>
               {(imports.data ?? []).map((source) => (
-                <SelectItem key={source.id} value={source.id}>
+                <SelectOption key={source.id} value={source.id}>
                   {source.platform} {source.address}
-                </SelectItem>
+                </SelectOption>
               ))}
-            </Select>
+            </SelectInput>
           </div>
         </FormRow>
         <DataTable

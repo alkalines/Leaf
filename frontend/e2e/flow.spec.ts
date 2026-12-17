@@ -22,8 +22,8 @@ test("an administrator brings a node online and a user runs a server on it", asy
   const ownerEmail = `owner-${suffix}@example.com`
   const password = "correct horse battery staple"
 
-  await page.goto("/login")
-  await page.getByLabel("Email").fill(admin.email)
+  await page.goto("/auth/sign-in")
+  await page.getByLabel("Email or username").fill(admin.email)
   await page.getByLabel("Password").fill(admin.password)
   await page.getByRole("button", { name: "Sign in" }).click()
   await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible()
@@ -42,10 +42,11 @@ test("an administrator brings a node online and a user runs a server on it", asy
     timeout: 60_000,
   })
 
-  await page.getByRole("button", { name: "Sign out" }).click()
+  await page.getByRole("button", { name: /owner@example\.com/ }).click()
+  await page.getByRole("menuitem", { name: "Sign out" }).click()
 
   // The account that owns the server, registered through the screen.
-  await page.goto("/register")
+  await page.goto("/auth/sign-up")
   await page.getByLabel("Email").fill(ownerEmail)
   await page.getByLabel("Password").fill(password)
   await page.getByRole("button", { name: "Create account" }).click()

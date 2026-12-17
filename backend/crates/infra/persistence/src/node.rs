@@ -5,7 +5,7 @@ use db_entities::node;
 use domain_nodes::{Node, NodeRepository, NodeStatus};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
-use sea_orm::entity::prelude::{DateTimeUtc, DateTimeWithTimeZone};
+use sea_orm::entity::prelude::DateTimeWithTimeZone;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
 };
@@ -144,24 +144,13 @@ fn to_domain(row: node::Model) -> Result<Node, DomainError> {
 }
 
 /// Store a `jiff` instant in the column Postgres uses.
-///
-/// `SeaORM` maps `timestamp with time zone` to chrono's `DateTime<FixedOffset>`,
-/// so the instant crosses into chrono here and nowhere else.
 fn to_db_timestamp(instant: jiff::Timestamp) -> DateTimeWithTimeZone {
-    let seconds = instant.as_second();
-    let nanos = u32::try_from(instant.subsec_nanosecond()).unwrap_or_default();
-
-    DateTimeUtc::from_timestamp(seconds, nanos)
-        .unwrap_or_default()
-        .fixed_offset()
+    crate::timestamp::to_db(instant)
 }
 
 /// Read a column value back into a `jiff` instant.
 fn from_db_timestamp(value: DateTimeWithTimeZone) -> jiff::Timestamp {
-    let nanos =
-        i128::from(value.timestamp()) * 1_000_000_000 + i128::from(value.timestamp_subsec_nanos());
-
-    jiff::Timestamp::from_nanosecond(nanos).unwrap_or_default()
+    crate::timestamp::from_db(value)
 }
 
 fn to_db_capacity(value: u64) -> i64 {

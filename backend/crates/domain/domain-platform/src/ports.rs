@@ -127,9 +127,9 @@ macro_rules! crud_repository {
     };
 }
 
-use crate::access::{AdminAcl, ApiCredential};
+use crate::access::ApiCredential;
 use crate::ids::{
-    AclId, ApiCredentialId, BaremetalId, DatacenterId, DnsPlanId, EmailTemplateId, ImportSourceId,
+    ApiCredentialId, BaremetalId, DatacenterId, DnsPlanId, EmailTemplateId, ImportSourceId,
     LoadBalancerId, NodeGroupId, NoticeId, PassthroughDeviceId, RecipeId, ServerGroupId,
     UserPlanId, VpsPlanId,
 };
@@ -137,7 +137,7 @@ use crate::infrastructure::{
     BaremetalServer, Datacenter, ImportSource, LoadBalancer, NodeGroup, PassthroughDevice,
     ServerGroup,
 };
-use crate::panel::{Branding, EmailSettings, EmailTemplate, Notice, PanelSetting, Recipe};
+use crate::panel::{EmailSettings, EmailTemplate, Notice, PanelSetting, Recipe};
 use crate::plans::{DnsPlan, UserPlan, VpsPlan};
 
 crud_repository!(
@@ -190,26 +190,6 @@ crud_repository!(
     || DnsPlan::new(DnsPlanId::new(), "small".to_owned(), 2, 50).expect("valid plan"),
     |_plan| {},
     run_dns_plan_contract
-);
-
-crud_repository!(
-    /// Storage for administrator ACLs.
-    AclRepository,
-    InMemoryAclRepository,
-    AclId,
-    AdminAcl,
-    || {
-        AdminAcl::new(
-            AclId::new(),
-            "media".to_owned(),
-            [crate::access::AclResource::Media],
-        )
-        .expect("valid acl")
-    },
-    |acl| {
-        acl.set_resources([crate::access::AclResource::Servers]);
-    },
-    run_acl_contract
 );
 
 crud_repository!(
@@ -418,7 +398,7 @@ crud_repository!(
     run_recipe_contract
 );
 
-/// Storage for the panel settings document: branding and mail settings.
+/// Storage for the panel settings document and mail settings.
 #[async_trait]
 pub trait PanelSettingsRepository: Send + Sync {
     /// Store a setting.
@@ -433,12 +413,6 @@ pub trait PanelSettingsRepository: Send + Sync {
     /// Every setting.
     async fn list(&self) -> Result<Vec<PanelSetting>, DomainError>;
 
-    /// Load the branding document, or the defaults when none is stored.
-    async fn load_branding(&self) -> Result<Branding, DomainError>;
-
-    /// Store the branding document.
-    async fn save_branding(&self, branding: &Branding) -> Result<(), DomainError>;
-
     /// Load the mail settings, when configured.
     async fn load_email_settings(&self) -> Result<Option<EmailSettings>, DomainError>;
 
@@ -450,7 +424,6 @@ pub trait PanelSettingsRepository: Send + Sync {
 #[derive(Debug, Default)]
 pub struct InMemoryPanelSettingsRepository {
     settings: Mutex<Vec<PanelSetting>>,
-    branding: Mutex<Option<Branding>>,
     email: Mutex<Option<EmailSettings>>,
 }
 
@@ -487,20 +460,6 @@ impl PanelSettingsRepository for InMemoryPanelSettingsRepository {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone())
-    }
-
-    async fn load_branding(&self) -> Result<Branding, DomainError> {
-        Ok(self
-            .branding
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-            .unwrap_or_default())
-    }
-
-    async fn save_branding(&self, branding: &Branding) -> Result<(), DomainError> {
-        *self.branding.lock().unwrap_or_else(PoisonError::into_inner) = Some(branding.clone());
-        Ok(())
     }
 
     async fn load_email_settings(&self) -> Result<Option<EmailSettings>, DomainError> {
@@ -545,16 +504,6 @@ pub async fn run_panel_settings_contract(build: impl Fn() -> Arc<dyn PanelSettin
         .await
         .expect("delete succeeds");
     assert_eq!(repository.find("site.name").await.expect("lookup"), None);
-
-    let default_branding = repository.load_branding().await.expect("default");
-    assert_eq!(default_branding.site_name(), "Leaf");
-
-    let mut branding = default_branding;
-    branding
-        .set_site_name("Acme Cloud".to_owned())
-        .expect("valid name");
-    repository.save_branding(&branding).await.expect("save");
-    assert_eq!(repository.load_branding().await.expect("load"), branding);
 
     assert!(
         repository
@@ -794,12 +743,6 @@ mod contract_tests {
             Arc::new(InMemoryDnsPlanRepository::default()) as Arc<dyn DnsPlanRepository>
         })
         .await;
-    }
-
-    #[tokio::test]
-    async fn in_memory_acl_repository_honours_the_contract() {
-        run_acl_contract(|| Arc::new(InMemoryAclRepository::default()) as Arc<dyn AclRepository>)
-            .await;
     }
 
     #[tokio::test]

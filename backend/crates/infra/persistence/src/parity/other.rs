@@ -2,7 +2,7 @@
 
 use async_trait::async_trait;
 use db_entities::parity::{
-    acl as row_acl, api_credential as row_api_credential, backup_plan as row_backup_plan,
+    api_credential as row_api_credential, backup_plan as row_backup_plan,
     backup_server as row_backup_server, baremetal_server as row_baremetal_server,
     datacenter as row_datacenter, dns_plan as row_dns_plan, email_template as row_email_template,
     firewall_plan as row_firewall_plan, import_source as row_import_source,
@@ -23,16 +23,15 @@ use domain_operations::{
     MonitoringSample, Task, TaskFilter, TaskId, TaskRepository, TaskStatus, TaskSubject,
 };
 use domain_platform::{
-    AclId, AclRepository, AdminAcl, ApiCredential, ApiCredentialId, ApiCredentialRepository,
-    BaremetalId, BaremetalRepository, BaremetalServer, Datacenter, DatacenterId,
-    DatacenterRepository, DnsPlan, DnsPlanId, DnsPlanRepository, EmailTemplate, EmailTemplateId,
-    EmailTemplateRepository, HighAvailability, HighAvailabilityRepository, HookRegistration,
-    HookRepository, ImportSource, ImportSourceId, ImportSourceRepository, LoadBalancer,
-    LoadBalancerId, LoadBalancerRepository, NodeGroup, NodeGroupId, NodeGroupRepository, Notice,
-    NoticeId, NoticeRepository, PassthroughDevice, PassthroughDeviceId,
-    PassthroughDeviceRepository, Recipe, RecipeId, RecipeRepository, ServerGroup, ServerGroupId,
-    ServerGroupRepository, UserPlan, UserPlanId, UserPlanRepository, VpsPlan, VpsPlanId,
-    VpsPlanRepository,
+    ApiCredential, ApiCredentialId, ApiCredentialRepository, BaremetalId, BaremetalRepository,
+    BaremetalServer, Datacenter, DatacenterId, DatacenterRepository, DnsPlan, DnsPlanId,
+    DnsPlanRepository, EmailTemplate, EmailTemplateId, EmailTemplateRepository, HighAvailability,
+    HighAvailabilityRepository, HookRegistration, HookRepository, ImportSource, ImportSourceId,
+    ImportSourceRepository, LoadBalancer, LoadBalancerId, LoadBalancerRepository, NodeGroup,
+    NodeGroupId, NodeGroupRepository, Notice, NoticeId, NoticeRepository, PassthroughDevice,
+    PassthroughDeviceId, PassthroughDeviceRepository, Recipe, RecipeId, RecipeRepository,
+    ServerGroup, ServerGroupId, ServerGroupRepository, UserPlan, UserPlanId, UserPlanRepository,
+    VpsPlan, VpsPlanId, VpsPlanRepository,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId};
@@ -159,16 +158,6 @@ pg_crud_repository!(
     row_dns_plan,
     DnsPlanId,
     "dns plan"
-);
-
-pg_crud_repository!(
-    /// `acls` behind `AclRepository`.
-    PgAclRepository,
-    AclRepository,
-    AdminAcl,
-    row_acl,
-    AclId,
-    "acl"
 );
 
 pg_crud_repository!(
@@ -886,168 +875,123 @@ impl HookRepository for PgHookRepository {
     }
 }
 
-/// `panel_settings` behind `PanelSettingsRepository`.
+/// Panel settings in the shared `settings` table behind `PanelSettingsRepository`.
 #[derive(Debug, Clone)]
 pub struct PgPanelSettingsRepository {
     connection: DatabaseConnection,
 }
 
 impl PgPanelSettingsRepository {
+    /// The settings row key the mail settings document lives under.
+    const EMAIL_SETTINGS_KEY: &'static str = "email.settings";
+    /// The settings row key owned by the branding settings repository.
+    const BRANDING_KEY: &'static str = "branding";
+
     /// Wrap an open connection.
     #[must_use]
     pub fn new(connection: DatabaseConnection) -> Self {
         Self { connection }
     }
 
-    async fn find_by_key(
-        &self,
-        key: &str,
-    ) -> Result<Option<db_entities::parity::panel_setting::Model>, DomainError> {
-        let rows = db_entities::parity::panel_setting::Entity::find()
-            .all(&self.connection)
+    async fn load_json(&self, key: &str) -> Result<Option<serde_json::Value>, DomainError> {
+        let row = db_entities::settings::Entity::find_by_id(key.to_owned())
+            .one(&self.connection)
             .await
             .map_err(crate::error::from_db_err)?;
-        for row in rows {
-            if row.payload.get("key").and_then(serde_json::Value::as_str) == Some(key) {
-                return Ok(Some(row));
+        Ok(row.map(|row| row.value))
+    }
+
+    async fn save_json(&self, key: &str, value: serde_json::Value) -> Result<(), DomainError> {
+        let existing = db_entities::settings::Entity::find_by_id(key.to_owned())
+            .one(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+        if existing.is_some() {
+            let active = db_entities::settings::ActiveModel {
+                key: sea_orm::Unchanged(key.to_owned()),
+                value: Set(value),
+            };
+            active
+                .update(&self.connection)
+                .await
+                .map_err(crate::error::from_db_err)?;
+        } else {
+            db_entities::settings::ActiveModel {
+                key: Set(key.to_owned()),
+                value: Set(value),
             }
+            .insert(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
         }
-        Ok(None)
+        Ok(())
+    }
+
+    async fn delete_row(&self, key: &str) -> Result<(), DomainError> {
+        db_entities::settings::Entity::delete_by_id(key.to_owned())
+            .exec(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+        Ok(())
     }
 }
 
 #[async_trait]
 impl domain_platform::PanelSettingsRepository for PgPanelSettingsRepository {
     async fn save(&self, setting: &domain_platform::PanelSetting) -> Result<(), DomainError> {
-        match self.find_by_key(setting.key()).await? {
-            Some(row) => {
-                let mut active: db_entities::parity::panel_setting::ActiveModel = row.into();
-                active.payload = Set(encode(setting)?);
-                active
-                    .update(&self.connection)
-                    .await
-                    .map_err(crate::error::from_db_err)?;
-            }
-            None => {
-                db_entities::parity::panel_setting::ActiveModel {
-                    id: Set(uuid::Uuid::now_v7()),
-                    payload: Set(encode(setting)?),
-                }
-                .insert(&self.connection)
-                .await
-                .map_err(crate::error::from_db_err)?;
-            }
-        }
-        Ok(())
+        let value = serde_json::to_value(setting)
+            .map_err(|error| DomainError::validation("setting", error.to_string()))?;
+        self.save_json(setting.key(), value).await
     }
 
     async fn find(&self, key: &str) -> Result<Option<domain_platform::PanelSetting>, DomainError> {
-        self.find_by_key(key)
-            .await?
-            .map(|row| decode(&row.payload))
-            .transpose()
+        let Some(value) = self.load_json(key).await? else {
+            return Ok(None);
+        };
+        serde_json::from_value(value)
+            .map(Some)
+            .map_err(|error| DomainError::validation("setting", error.to_string()))
     }
 
     async fn delete(&self, key: &str) -> Result<(), DomainError> {
-        if let Some(row) = self.find_by_key(key).await? {
-            db_entities::parity::panel_setting::Entity::delete_by_id(row.id)
-                .exec(&self.connection)
-                .await
-                .map_err(crate::error::from_db_err)?;
-        }
-        Ok(())
+        self.delete_row(key).await
     }
 
     async fn list(&self) -> Result<Vec<domain_platform::PanelSetting>, DomainError> {
-        let rows = db_entities::parity::panel_setting::Entity::find()
+        let rows = db_entities::settings::Entity::find()
             .all(&self.connection)
             .await
             .map_err(crate::error::from_db_err)?;
-        rows.into_iter().map(|row| decode(&row.payload)).collect()
-    }
-
-    async fn load_branding(&self) -> Result<domain_platform::Branding, DomainError> {
-        let row = self.find_by_key("branding").await?;
-        match row {
-            Some(row) => serde_json::from_value(
-                row.payload
-                    .get("branding")
-                    .cloned()
-                    .unwrap_or(serde_json::Value::Null),
-            )
-            .map_err(|error| DomainError::validation("branding", error.to_string())),
-            None => Ok(domain_platform::Branding::default()),
-        }
-    }
-
-    async fn save_branding(&self, branding: &domain_platform::Branding) -> Result<(), DomainError> {
-        let row = self.find_by_key("branding").await?;
-        let payload = serde_json::json!({ "key": "branding", "branding": branding });
-        match row {
-            Some(row) => {
-                let mut active: db_entities::parity::panel_setting::ActiveModel = row.into();
-                active.payload = Set(payload);
-                active
-                    .update(&self.connection)
-                    .await
-                    .map_err(crate::error::from_db_err)?;
+        let mut settings = Vec::new();
+        for row in rows {
+            if row.key == Self::BRANDING_KEY {
+                continue;
             }
-            None => {
-                db_entities::parity::panel_setting::ActiveModel {
-                    id: Set(uuid::Uuid::now_v7()),
-                    payload: Set(payload),
-                }
-                .insert(&self.connection)
-                .await
-                .map_err(crate::error::from_db_err)?;
-            }
+            let setting = serde_json::from_value(row.value)
+                .map_err(|error| DomainError::validation("setting", error.to_string()))?;
+            settings.push(setting);
         }
-        Ok(())
+        Ok(settings)
     }
 
     async fn load_email_settings(
         &self,
     ) -> Result<Option<domain_platform::EmailSettings>, DomainError> {
-        let row = self.find_by_key("email").await?;
-        match row {
-            Some(row) => serde_json::from_value(
-                row.payload
-                    .get("email")
-                    .cloned()
-                    .unwrap_or(serde_json::Value::Null),
-            )
+        let Some(value) = self.load_json(Self::EMAIL_SETTINGS_KEY).await? else {
+            return Ok(None);
+        };
+        serde_json::from_value(value)
             .map(Some)
-            .map_err(|error| DomainError::validation("email", error.to_string())),
-            None => Ok(None),
-        }
+            .map_err(|error| DomainError::validation("email", error.to_string()))
     }
 
     async fn save_email_settings(
         &self,
         settings: &domain_platform::EmailSettings,
     ) -> Result<(), DomainError> {
-        let row = self.find_by_key("email").await?;
-        let payload = serde_json::json!({ "key": "email", "email": settings });
-        match row {
-            Some(row) => {
-                let mut active: db_entities::parity::panel_setting::ActiveModel = row.into();
-                active.payload = Set(payload);
-                active
-                    .update(&self.connection)
-                    .await
-                    .map_err(crate::error::from_db_err)?;
-            }
-            None => {
-                db_entities::parity::panel_setting::ActiveModel {
-                    id: Set(uuid::Uuid::now_v7()),
-                    payload: Set(payload),
-                }
-                .insert(&self.connection)
-                .await
-                .map_err(crate::error::from_db_err)?;
-            }
-        }
-        Ok(())
+        let value = serde_json::to_value(settings)
+            .map_err(|error| DomainError::validation("email", error.to_string()))?;
+        self.save_json(Self::EMAIL_SETTINGS_KEY, value).await
     }
 }
 

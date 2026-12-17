@@ -1,70 +1,51 @@
 //! In-memory doubles for the ports this crate owns, behind the `fakes` feature.
 
-use std::collections::{BTreeMap, HashMap};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{ServerId, UserId};
+use leaf_kernel::id::{RoleId, ServerId, UserId};
 
 use crate::hooks::{AccessEvent, AccessEvents, SftpRevoker};
 use crate::repository::{RoleRepository, SubuserRepository};
-use crate::role::{Role, RoleId};
+use crate::role::Role;
 use crate::subuser::{Subuser, SubuserId};
-
-#[derive(Debug, Default)]
-struct RoleStore {
-    roles: Vec<Role>,
-    assignments: BTreeMap<UserId, Vec<RoleId>>,
-}
 
 /// A [`RoleRepository`] that keeps roles and assignments in memory.
 #[derive(Debug, Default)]
 pub struct InMemoryRoleRepository {
-    store: Mutex<RoleStore>,
+    roles: Mutex<Vec<Role>>,
+    assignments: Mutex<Vec<(UserId, RoleId)>>,
 }
 
 impl InMemoryRoleRepository {
-    /// Seed the store with roles, which a test uses to start from a known set.
-    #[must_use]
-    pub fn with_roles(roles: Vec<Role>) -> Self {
-        Self {
-            store: Mutex::new(RoleStore {
-                roles,
-                assignments: BTreeMap::new(),
-            }),
-        }
+    fn lock_roles(&self) -> MutexGuard<'_, Vec<Role>> {
+        self.roles.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn lock(&self) -> MutexGuard<'_, RoleStore> {
-        self.store.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock_assignments(&self) -> MutexGuard<'_, Vec<(UserId, RoleId)>> {
+        self.assignments
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 #[async_trait]
 impl RoleRepository for InMemoryRoleRepository {
     async fn create(&self, role: &Role) -> Result<(), DomainError> {
-        let mut store = self.lock();
+        let mut roles = self.lock_roles();
 
-        if store.roles.iter().any(|stored| stored.id() == role.id()) {
-            return Err(DomainError::conflict("role already exists"));
-        }
-        if store
-            .roles
-            .iter()
-            .any(|stored| stored.name() == role.name())
-        {
-            return Err(DomainError::conflict("role name already taken"));
+        if roles.iter().any(|stored| stored.name() == role.name()) {
+            return Err(DomainError::conflict("role name already exists"));
         }
 
-        store.roles.push(role.clone());
+        roles.push(role.clone());
         Ok(())
     }
 
     async fn find_by_id(&self, id: RoleId) -> Result<Option<Role>, DomainError> {
         Ok(self
-            .lock()
-            .roles
+            .lock_roles()
             .iter()
             .find(|role| role.id() == id)
             .cloned())
@@ -72,86 +53,91 @@ impl RoleRepository for InMemoryRoleRepository {
 
     async fn find_by_name(&self, name: &str) -> Result<Option<Role>, DomainError> {
         Ok(self
-            .lock()
-            .roles
+            .lock_roles()
             .iter()
             .find(|role| role.name() == name)
             .cloned())
     }
 
     async fn update(&self, role: &Role) -> Result<(), DomainError> {
-        let mut store = self.lock();
+        let mut roles = self.lock_roles();
 
-        if store
-            .roles
+        if roles
             .iter()
             .any(|stored| stored.id() != role.id() && stored.name() == role.name())
         {
-            return Err(DomainError::conflict("role name already taken"));
+            return Err(DomainError::conflict("role name already exists"));
         }
 
-        let stored = store
-            .roles
+        let stored = roles
             .iter_mut()
             .find(|stored| stored.id() == role.id())
             .ok_or_else(|| DomainError::not_found("role"))?;
-
         *stored = role.clone();
         Ok(())
     }
 
     async fn delete(&self, id: RoleId) -> Result<(), DomainError> {
-        let mut store = self.lock();
-        store.roles.retain(|role| role.id() != id);
-        for assigned in store.assignments.values_mut() {
-            assigned.retain(|role_id| *role_id != id);
-        }
+        self.lock_roles().retain(|role| role.id() != id);
+        self.lock_assignments()
+            .retain(|(_, role_id)| *role_id != id);
         Ok(())
     }
 
     async fn list(&self) -> Result<Vec<Role>, DomainError> {
-        Ok(self.lock().roles.clone())
+        Ok(self.lock_roles().clone())
     }
 
-    async fn assign_roles(&self, user_id: UserId, role_ids: &[RoleId]) -> Result<(), DomainError> {
-        let mut store = self.lock();
+    async fn assign(&self, user_id: UserId, role_id: RoleId) -> Result<(), DomainError> {
+        let mut assignments = self.lock_assignments();
 
-        for role_id in role_ids {
-            if !store.roles.iter().any(|role| role.id() == *role_id) {
-                return Err(DomainError::not_found("role"));
-            }
+        if !assignments.contains(&(user_id, role_id)) {
+            assignments.push((user_id, role_id));
         }
 
-        let unique: Vec<RoleId> = role_ids
-            .iter()
-            .copied()
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        store.assignments.insert(user_id, unique);
         Ok(())
     }
 
-    async fn roles_for_user(&self, user_id: UserId) -> Result<Vec<Role>, DomainError> {
-        let store = self.lock();
-        let assigned = store.assignments.get(&user_id).cloned().unwrap_or_default();
+    async fn unassign(&self, user_id: UserId, role_id: RoleId) -> Result<bool, DomainError> {
+        let mut assignments = self.lock_assignments();
+        let before = assignments.len();
+        assignments.retain(|pair| *pair != (user_id, role_id));
 
-        Ok(store
-            .roles
+        Ok(assignments.len() != before)
+    }
+
+    async fn roles_of(&self, user_id: UserId) -> Result<Vec<Role>, DomainError> {
+        let assignments = self.lock_assignments().clone();
+        let roles = self.lock_roles();
+
+        Ok(roles
             .iter()
-            .filter(|role| assigned.contains(&role.id()))
+            .filter(|role| {
+                assignments.iter().any(|(assigned_user, role_id)| {
+                    *assigned_user == user_id && *role_id == role.id()
+                })
+            })
             .cloned()
             .collect())
     }
 
     async fn users_with_role(&self, role_id: RoleId) -> Result<Vec<UserId>, DomainError> {
-        let store = self.lock();
-        Ok(store
-            .assignments
+        Ok(self
+            .lock_assignments()
             .iter()
-            .filter(|(_, roles)| roles.contains(&role_id))
-            .map(|(user, _)| *user)
+            .filter(|(_, assigned_role)| *assigned_role == role_id)
+            .map(|(user_id, _)| *user_id)
             .collect())
+    }
+
+    async fn assignment_count(&self, role_id: RoleId) -> Result<u64, DomainError> {
+        Ok(u64::try_from(
+            self.lock_assignments()
+                .iter()
+                .filter(|(_, assigned_role)| *assigned_role == role_id)
+                .count(),
+        )
+        .unwrap_or(u64::MAX))
     }
 }
 
@@ -301,65 +287,5 @@ impl AccessEvents for InMemoryAccessEvents {
             .unwrap_or_else(PoisonError::into_inner)
             .push(event.clone());
         Ok(())
-    }
-}
-
-/// Build a map of user id to role ids, which tests use to inspect assignments.
-#[must_use]
-pub fn assignments_by_user(pairs: &[(UserId, RoleId)]) -> HashMap<UserId, Vec<RoleId>> {
-    let mut map: HashMap<UserId, Vec<RoleId>> = HashMap::new();
-    for (user, role) in pairs {
-        map.entry(*user).or_default().push(*role);
-    }
-    map
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn seeded_role_repository_reports_the_seed() {
-        let seeded = InMemoryRoleRepository::with_roles(vec![Role::root_admin(RoleId::new())]);
-
-        assert_eq!(seeded.list().await.expect("list succeeds").len(), 1);
-    }
-
-    #[tokio::test]
-    async fn updating_a_missing_role_reports_not_found() {
-        let repository = InMemoryRoleRepository::default();
-        let role = Role::new(
-            RoleId::new(),
-            "ghost",
-            std::collections::BTreeSet::new(),
-            std::collections::BTreeSet::new(),
-        )
-        .expect("valid");
-
-        let error = repository
-            .update(&role)
-            .await
-            .expect_err("nothing to update");
-
-        assert!(matches!(error, DomainError::NotFound { .. }), "{error}");
-    }
-
-    #[tokio::test]
-    async fn seeded_subuser_repository_reports_the_seed() {
-        let seeded = InMemorySubuserRepository::with_subusers(vec![Subuser::new(
-            SubuserId::new(),
-            ServerId::new(),
-            UserId::new(),
-            crate::permission::ServerPermissionSet::websocket_only(),
-        )]);
-
-        assert_eq!(
-            seeded
-                .list_by_user(UserId::new())
-                .await
-                .expect("list")
-                .len(),
-            0
-        );
     }
 }

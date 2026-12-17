@@ -1,6 +1,6 @@
 //! Panel operations endpoints: identity, updates, certificates, support
 //! access, database tools, search, multi-virtualization, license, cloud setup,
-//! mail, templates, and MCP.
+//! mail, and templates.
 
 use std::collections::BTreeMap;
 
@@ -8,14 +8,11 @@ use base64::Engine as _;
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::routing::{delete, get as route_get, patch as route_patch, post as route_post};
+use axum::routing::{get as route_get, patch as route_patch, post as route_post};
 use axum::{Json, Router};
-use domain_platform::{
-    AclResource, EmailTemplateId, LicenseInfo, McpKey, McpSettings, NodeGroupId, VirtualizationKind,
-};
-use http_core::{
-    ApiError, AppState, AuthenticatedActor, CurrentUser, require_admin_for, require_root,
-};
+use domain_access::Permission;
+use domain_platform::{EmailTemplateId, LicenseInfo, NodeGroupId, VirtualizationKind};
+use http_core::{Actor, ApiError, AppState};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, UserId};
 use serde::{Deserialize, Serialize};
@@ -258,64 +255,6 @@ pub struct EditTemplate {
     pub body: String,
 }
 
-/// The MCP configuration.
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct McpSettingsView {
-    /// Whether MCP is enabled.
-    pub enabled: bool,
-    /// Keys, without secrets.
-    pub keys: Vec<McpKeyView>,
-}
-
-/// One MCP key as reads render it.
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct McpKeyView {
-    /// Key id.
-    pub key_id: String,
-    /// Owner id.
-    pub owner_id: String,
-    /// Allowed tools.
-    pub tools: Vec<String>,
-    /// Whether revoked.
-    pub revoked: bool,
-}
-
-/// What an administrator posts to create an MCP key.
-#[derive(Debug, Clone, Deserialize, ToSchema)]
-pub struct CreateMcpKey {
-    /// Owner id; defaults to the caller.
-    pub owner_id: Option<String>,
-    /// Allowed tools.
-    pub tools: Vec<String>,
-}
-
-/// A created MCP key, with its secret shown once.
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct CreatedMcpKeyView {
-    /// The key metadata.
-    pub key: McpKeyView,
-    /// The secret, shown once.
-    pub secret: String,
-}
-
-/// What an administrator posts to toggle MCP.
-#[derive(Debug, Clone, Deserialize, ToSchema)]
-pub struct SetMcpEnabled {
-    /// Whether MCP is enabled.
-    pub enabled: bool,
-}
-
-/// The MCP client configuration.
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct McpConfigurationView {
-    /// The endpoint.
-    pub endpoint: String,
-    /// The bearer header scheme.
-    pub authorization: String,
-    /// Whether MCP is enabled.
-    pub enabled: bool,
-}
-
 /// `GET /panel/hostname`.
 ///
 /// # Errors
@@ -323,10 +262,10 @@ pub struct McpConfigurationView {
 /// Propagates storage failures.
 #[utoipa::path(get, path = "/api/v1/panel/hostname", operation_id = "getPanelHostname", responses((status = 200, body = HostnameView), (status = 401, description = "no session")))]
 pub async fn get_hostname(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
 ) -> Result<Json<HostnameView>, ApiError> {
-    require_admin_for(&state, &actor, AclResource::Settings).await?;
+    actor.require(Permission::PanelView)?;
     let hostname = state.panel.panel_hostname().await.map_err(ApiError::from)?;
     Ok(Json(HostnameView { hostname }))
 }
@@ -338,14 +277,14 @@ pub async fn get_hostname(
 /// Returns `403` for a non-administrator and `422` for a blank hostname.
 #[utoipa::path(put, path = "/api/v1/panel/hostname", operation_id = "setPanelHostname", request_body = SetHostname, responses((status = 200, body = HostnameView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation")))]
 pub async fn set_hostname(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<SetHostname>,
 ) -> Result<Json<HostnameView>, ApiError> {
-    require_admin_for(&state, &actor, AclResource::Settings).await?;
+    actor.require(Permission::PanelUpdate)?;
     let hostname = state
         .panel
-        .set_panel_hostname(actor.user_id(), request.hostname)
+        .set_panel_hostname(actor.user_id, request.hostname)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(HostnameView { hostname }))
@@ -358,10 +297,10 @@ pub async fn set_hostname(
 /// Returns `403` for a non-administrator.
 #[utoipa::path(get, path = "/api/v1/panel/info", operation_id = "getPanelInfo", responses((status = 200, body = HostInfoView), (status = 401, description = "no session"), (status = 403, description = "refused")))]
 pub async fn panel_info(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
 ) -> Result<Json<HostInfoView>, ApiError> {
-    require_admin_for(&state, &actor, AclResource::Settings).await?;
+    actor.require(Permission::PanelView)?;
     let info = state.panel.host_info().map_err(ApiError::from)?;
     Ok(Json(HostInfoView {
         os: info.os,
@@ -390,13 +329,13 @@ pub async fn panel_info(
 /// Returns `403` for a non-administrator.
 #[utoipa::path(post, path = "/api/v1/panel/services/restart", operation_id = "restartPanelServices", responses((status = 200, body = Vec<ServiceStateView>), (status = 401, description = "no session"), (status = 403, description = "refused")))]
 pub async fn restart_services(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
 ) -> Result<Json<Vec<ServiceStateView>>, ApiError> {
-    require_admin_for(&state, &actor, AclResource::Settings).await?;
+    actor.require(Permission::PanelUpdate)?;
     let services = state
         .panel
-        .restart_services(actor.user_id())
+        .restart_services(actor.user_id)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(
@@ -417,10 +356,10 @@ pub async fn restart_services(
 /// Returns `403` for a non-administrator.
 #[utoipa::path(get, path = "/api/v1/panel/update-check", operation_id = "checkPanelUpdate", responses((status = 200, body = UpdateView), (status = 401, description = "no session"), (status = 403, description = "refused")))]
 pub async fn check_update(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
 ) -> Result<Json<UpdateView>, ApiError> {
-    require_admin_for(&state, &actor, AclResource::Settings).await?;
+    actor.require(Permission::PanelView)?;
     let manifest = state.panel.check_update().await.map_err(ApiError::from)?;
     Ok(Json(UpdateView {
         available: manifest.is_some(),
@@ -436,13 +375,13 @@ pub async fn check_update(
 /// and `422` when the package signature does not verify.
 #[utoipa::path(post, path = "/api/v1/panel/update/apply", operation_id = "applyPanelUpdate", responses((status = 200, body = UpdateAppliedView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
 pub async fn apply_update(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
 ) -> Result<Json<UpdateAppliedView>, ApiError> {
-    require_admin_for(&state, &actor, AclResource::Settings).await?;
+    actor.require(Permission::PanelUpdate)?;
     let version = state
         .panel
-        .apply_update(actor.user_id())
+        .apply_update(actor.user_id)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(UpdateAppliedView { version }))
@@ -455,10 +394,10 @@ pub async fn apply_update(
 /// Returns `403` for a non-administrator.
 #[utoipa::path(get, path = "/api/v1/panel/certificate", operation_id = "getPanelCertificate", responses((status = 200, body = CertificateView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub async fn get_certificate(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
 ) -> Result<Json<CertificateView>, ApiError> {
-    require_admin_for(&state, &actor, AclResource::Settings).await?;
+    actor.require(Permission::PanelView)?;
     let certificate = state
         .panel
         .panel_certificate()
@@ -475,11 +414,11 @@ pub async fn get_certificate(
 /// Returns `403` for a non-administrator and `422` for invalid fields.
 #[utoipa::path(post, path = "/api/v1/panel/certificate", operation_id = "installPanelCertificate", request_body = InstallCertificate, responses((status = 201, body = CertificateView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation")))]
 pub async fn install_certificate(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<InstallCertificate>,
 ) -> Result<(StatusCode, Json<CertificateView>), ApiError> {
-    require_admin_for(&state, &actor, AclResource::Settings).await?;
+    actor.require(Permission::PanelUpdate)?;
     let expires_at = request
         .expires_at
         .parse::<jiff::Timestamp>()
@@ -487,7 +426,7 @@ pub async fn install_certificate(
     let certificate = state
         .panel
         .install_certificate(
-            actor.user_id(),
+            actor.user_id,
             request.domain,
             request.certificate_pem,
             request.private_key_pem,
@@ -506,14 +445,14 @@ pub async fn install_certificate(
 /// Returns `403` for a non-administrator and propagates issuer failures.
 #[utoipa::path(post, path = "/api/v1/panel/certificate/issue", operation_id = "issuePanelCertificate", request_body = IssueCertificate, responses((status = 201, body = CertificateView), (status = 401, description = "no session"), (status = 403, description = "refused")))]
 pub async fn issue_certificate(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<IssueCertificate>,
 ) -> Result<(StatusCode, Json<CertificateView>), ApiError> {
-    require_admin_for(&state, &actor, AclResource::Settings).await?;
+    actor.require(Permission::PanelUpdate)?;
     let certificate = state
         .panel
-        .issue_certificate(actor.user_id(), request.domain, request.lets_encrypt)
+        .issue_certificate(actor.user_id, request.domain, request.lets_encrypt)
         .await
         .map_err(ApiError::from)?;
     Ok((StatusCode::CREATED, Json(certificate_view(&certificate))))
@@ -526,10 +465,10 @@ pub async fn issue_certificate(
 /// Returns `403` for a non-root administrator.
 #[utoipa::path(get, path = "/api/v1/panel/support-access", operation_id = "getSupportAccess", responses((status = 200, body = SupportAccessView), (status = 401, description = "no session"), (status = 403, description = "refused")))]
 pub async fn get_support_access(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
 ) -> Result<Json<Option<SupportAccessView>>, ApiError> {
-    require_root(&actor)?;
+    actor.require(Permission::PanelView)?;
     let grant = state.panel.support_access().await.map_err(ApiError::from)?;
     Ok(Json(grant.map(|grant| SupportAccessView {
         active: grant.is_active(state.panel.now()),
@@ -546,14 +485,14 @@ pub async fn get_support_access(
 /// Returns `403` for a non-root administrator and `422` for zero hours.
 #[utoipa::path(post, path = "/api/v1/panel/support-access", operation_id = "grantSupportAccess", request_body = GrantSupportAccess, responses((status = 200, body = SupportAccessView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation")))]
 pub async fn grant_support_access(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<GrantSupportAccess>,
 ) -> Result<Json<SupportAccessView>, ApiError> {
-    require_root(&actor)?;
+    actor.require(Permission::PanelUpdate)?;
     let (grant, token) = state
         .panel
-        .grant_support_access(actor.user_id(), request.hours)
+        .grant_support_access(actor.user_id, request.hours)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(SupportAccessView {
@@ -571,13 +510,13 @@ pub async fn grant_support_access(
 /// Returns `403` for a non-root administrator and `404` when none exists.
 #[utoipa::path(delete, path = "/api/v1/panel/support-access", operation_id = "revokeSupportAccess", responses((status = 200, body = SupportAccessView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub async fn revoke_support_access(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
 ) -> Result<Json<SupportAccessView>, ApiError> {
-    require_root(&actor)?;
+    actor.require(Permission::PanelUpdate)?;
     let grant = state
         .panel
-        .revoke_support_access(actor.user_id())
+        .revoke_support_access(actor.user_id)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(SupportAccessView {
@@ -604,13 +543,13 @@ pub struct PanelDatabaseBackupView {
 /// Returns `403` for a non-root administrator.
 #[utoipa::path(post, path = "/api/v1/panel/database/backup", operation_id = "backupPanelDatabase", responses((status = 200, body = PanelDatabaseBackupView), (status = 401, description = "no session"), (status = 403, description = "refused")))]
 pub async fn backup_database(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
 ) -> Result<Json<PanelDatabaseBackupView>, ApiError> {
-    require_root(&actor)?;
+    actor.require(Permission::PanelUpdate)?;
     let bytes = state
         .panel
-        .backup_database(actor.user_id())
+        .backup_database(actor.user_id)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(PanelDatabaseBackupView {
@@ -633,11 +572,11 @@ pub struct RestoreDatabase {
 /// Returns `403` for a non-root administrator and `422` for malformed base64.
 #[utoipa::path(post, path = "/api/v1/panel/database/restore", operation_id = "restorePanelDatabase", request_body = RestoreDatabase, responses((status = 204, description = "restored"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation")))]
 pub async fn restore_database(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<RestoreDatabase>,
 ) -> Result<StatusCode, ApiError> {
-    require_root(&actor)?;
+    actor.require(Permission::PanelUpdate)?;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(&request.content_base64)
         .map_err(|_| {
@@ -648,7 +587,7 @@ pub async fn restore_database(
         })?;
     state
         .panel
-        .restore_database(actor.user_id(), bytes)
+        .restore_database(actor.user_id, bytes)
         .await
         .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)
@@ -661,13 +600,13 @@ pub async fn restore_database(
 /// Returns `403` for a non-root administrator.
 #[utoipa::path(post, path = "/api/v1/panel/database/repair", operation_id = "repairPanelDatabase", responses((status = 200, body = RepairView), (status = 401, description = "no session"), (status = 403, description = "refused")))]
 pub async fn repair_database(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
 ) -> Result<Json<RepairView>, ApiError> {
-    require_root(&actor)?;
+    actor.require(Permission::PanelUpdate)?;
     let result = state
         .panel
-        .repair_database(actor.user_id())
+        .repair_database(actor.user_id)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(RepairView { result }))
@@ -680,13 +619,13 @@ pub async fn repair_database(
 /// Propagates storage failures.
 #[utoipa::path(get, path = "/api/v1/search", operation_id = "searchPanel", params(("q" = String, Query, description = "The search text")), responses((status = 200, body = Vec<SearchHitView>), (status = 401, description = "no session")))]
 pub async fn search(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Query(params): Query<SearchParams>,
 ) -> Result<Json<Vec<SearchHitView>>, ApiError> {
     let hits = state
         .panel
-        .search(actor.user_id(), actor.is_admin(), &params.q)
+        .search(actor.user_id, actor.is_admin(), &params.q)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(
@@ -707,11 +646,11 @@ pub async fn search(
 /// Returns `403` for a non-administrator.
 #[utoipa::path(get, path = "/api/v1/nodes/{id}/virtualization", operation_id = "getNodeVirtualization", params(("id" = String, description = "The node id")), responses((status = 200, body = VirtualizationView), (status = 401, description = "no session"), (status = 403, description = "refused")))]
 pub async fn get_node_virtualization(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<VirtualizationView>, ApiError> {
-    require_admin_for(&state, &actor, AclResource::Nodes).await?;
+    actor.require(Permission::NodeView)?;
     let node: NodeId = id
         .parse()
         .map_err(|_| ApiError::bad_request("malformed node id"))?;
@@ -736,12 +675,12 @@ pub async fn get_node_virtualization(
 /// Returns `403` for a non-administrator and `422` for unknown kinds.
 #[utoipa::path(put, path = "/api/v1/nodes/{id}/virtualization", operation_id = "setNodeVirtualization", request_body = SetVirtualization, params(("id" = String, description = "The node id")), responses((status = 200, body = VirtualizationView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation")))]
 pub async fn set_node_virtualization(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<SetVirtualization>,
 ) -> Result<Json<VirtualizationView>, ApiError> {
-    require_admin_for(&state, &actor, AclResource::Nodes).await?;
+    actor.require(Permission::NodeUpdate)?;
     let node: NodeId = id
         .parse()
         .map_err(|_| ApiError::bad_request("malformed node id"))?;
@@ -760,7 +699,7 @@ pub async fn set_node_virtualization(
     }
     let config = state
         .panel
-        .set_node_virtualization(actor.user_id(), node, kinds)
+        .set_node_virtualization(actor.user_id, node, kinds)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(VirtualizationView {
@@ -779,10 +718,10 @@ pub async fn set_node_virtualization(
 /// Returns `403` for a non-administrator.
 #[utoipa::path(get, path = "/api/v1/panel/license", operation_id = "getLicense", responses((status = 200, body = LicenseView), (status = 401, description = "no session"), (status = 403, description = "refused")))]
 pub async fn get_license(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
 ) -> Result<Json<LicenseView>, ApiError> {
-    require_admin_for(&state, &actor, AclResource::Settings).await?;
+    actor.require(Permission::PanelView)?;
     let info = state.panel.license().await.map_err(ApiError::from)?;
     Ok(Json(license_view(&info, state.panel.now())))
 }
@@ -794,11 +733,11 @@ pub async fn get_license(
 /// Returns `403` for a non-administrator and `422` for a malformed expiry.
 #[utoipa::path(put, path = "/api/v1/panel/license", operation_id = "saveLicense", request_body = SaveLicense, responses((status = 200, body = LicenseView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation")))]
 pub async fn save_license(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<SaveLicense>,
 ) -> Result<Json<LicenseView>, ApiError> {
-    require_admin_for(&state, &actor, AclResource::Settings).await?;
+    actor.require(Permission::PanelUpdate)?;
     let expires_at = request
         .expires_at
         .map(|text| {
@@ -808,7 +747,7 @@ pub async fn save_license(
         .transpose()?;
     let info = state
         .panel
-        .save_license(actor.user_id(), request.valid, expires_at, request.limits)
+        .save_license(actor.user_id, request.valid, expires_at, request.limits)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(license_view(&info, state.panel.now())))
@@ -821,10 +760,10 @@ pub async fn save_license(
 /// Returns `403` for a non-administrator.
 #[utoipa::path(get, path = "/api/v1/panel/cloud-setup", operation_id = "getCloudSetup", responses((status = 200, body = CloudSetupView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub async fn get_cloud_setup(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
 ) -> Result<Json<CloudSetupView>, ApiError> {
-    require_admin_for(&state, &actor, AclResource::Settings).await?;
+    actor.require(Permission::PanelView)?;
     let setup = state
         .panel
         .cloud_setup()
@@ -849,11 +788,11 @@ pub async fn get_cloud_setup(
 /// Returns `403` for a non-administrator and `422` for invalid fields.
 #[utoipa::path(put, path = "/api/v1/panel/cloud-setup", operation_id = "saveCloudSetup", request_body = SaveCloudSetup, responses((status = 200, body = CloudSetupView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation")))]
 pub async fn save_cloud_setup(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<SaveCloudSetup>,
 ) -> Result<Json<CloudSetupView>, ApiError> {
-    require_admin_for(&state, &actor, AclResource::Settings).await?;
+    actor.require(Permission::PanelUpdate)?;
     let node_group: NodeGroupId = request.node_group.parse().map_err(ApiError::from)?;
     let templates = request
         .default_template_ids
@@ -864,7 +803,7 @@ pub async fn save_cloud_setup(
         .collect::<Result<Vec<_>, _>>()?;
     let setup = state
         .panel
-        .save_cloud_setup(actor.user_id(), request.region, node_group, templates)
+        .save_cloud_setup(actor.user_id, request.region, node_group, templates)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(CloudSetupView {
@@ -885,11 +824,11 @@ pub async fn save_cloud_setup(
 /// Returns `403` for a non-administrator and propagates transport failures.
 #[utoipa::path(post, path = "/api/v1/email/send", operation_id = "sendMail", request_body = SendMail, responses((status = 200, body = MailSentView), (status = 401, description = "no session"), (status = 403, description = "refused")))]
 pub async fn send_mail(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<SendMail>,
 ) -> Result<Json<MailSentView>, ApiError> {
-    require_admin_for(&state, &actor, AclResource::Settings).await?;
+    actor.require(Permission::EmailUpdate)?;
     let user_id = request
         .user_id
         .map(|text| {
@@ -899,7 +838,7 @@ pub async fn send_mail(
         .transpose()?;
     let sent = state
         .panel
-        .send_mail(actor.user_id(), user_id, request.subject, request.body)
+        .send_mail(actor.user_id, user_id, request.subject, request.body)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(MailSentView { sent }))
@@ -912,10 +851,10 @@ pub async fn send_mail(
 /// Returns `403` for a non-administrator and reports transport failures.
 #[utoipa::path(post, path = "/api/v1/email/test", operation_id = "testMailTransport", responses((status = 204, description = "sent"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 503, description = "transport failed")))]
 pub async fn test_mail_transport(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
 ) -> Result<StatusCode, ApiError> {
-    require_admin_for(&state, &actor, AclResource::Settings).await?;
+    actor.require(Permission::EmailUpdate)?;
     state
         .panel
         .test_email_transport()
@@ -932,12 +871,12 @@ pub async fn test_mail_transport(
 /// `422` for blank fields.
 #[utoipa::path(patch, path = "/api/v1/email/templates/{id}", operation_id = "updateEmailTemplate", request_body = EditTemplate, params(("id" = String, description = "The template id")), responses((status = 200, body = super::EmailTemplateView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
 pub async fn update_email_template(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<EditTemplate>,
 ) -> Result<Json<super::EmailTemplateView>, ApiError> {
-    require_admin_for(&state, &actor, AclResource::Settings).await?;
+    actor.require(Permission::EmailUpdate)?;
     let id: EmailTemplateId = id.parse().map_err(ApiError::from)?;
     let template = state
         .panel
@@ -954,11 +893,11 @@ pub async fn update_email_template(
 /// Returns `403` for a non-administrator and `404` for an unknown template.
 #[utoipa::path(post, path = "/api/v1/email/templates/{id}/reset", operation_id = "resetEmailTemplate", params(("id" = String, description = "The template id")), responses((status = 200, body = super::EmailTemplateView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub async fn reset_email_template(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<super::EmailTemplateView>, ApiError> {
-    require_admin_for(&state, &actor, AclResource::Settings).await?;
+    actor.require(Permission::EmailUpdate)?;
     let id: EmailTemplateId = id.parse().map_err(ApiError::from)?;
     let template = state
         .panel
@@ -968,164 +907,7 @@ pub async fn reset_email_template(
     Ok(Json(super::email_template_view(&template)))
 }
 
-/// `GET /mcp/settings`.
-///
-/// # Errors
-///
-/// Returns `403` for a non-administrator.
-#[utoipa::path(get, path = "/api/v1/mcp/settings", operation_id = "getMcpSettings", responses((status = 200, body = McpSettingsView), (status = 401, description = "no session"), (status = 403, description = "refused")))]
-pub async fn get_mcp_settings(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
-    State(state): State<AppState>,
-) -> Result<Json<McpSettingsView>, ApiError> {
-    require_admin_for(&state, &actor, AclResource::Settings).await?;
-    let settings = state.panel.mcp_settings().await.map_err(ApiError::from)?;
-    Ok(Json(mcp_settings_view(&settings)))
-}
-
-/// `PUT /mcp/settings`.
-///
-/// # Errors
-///
-/// Returns `403` for a non-administrator.
-#[utoipa::path(put, path = "/api/v1/mcp/settings", operation_id = "setMcpEnabled", request_body = SetMcpEnabled, responses((status = 200, body = McpSettingsView), (status = 401, description = "no session"), (status = 403, description = "refused")))]
-pub async fn set_mcp_enabled(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
-    State(state): State<AppState>,
-    Json(request): Json<SetMcpEnabled>,
-) -> Result<Json<McpSettingsView>, ApiError> {
-    require_admin_for(&state, &actor, AclResource::Settings).await?;
-    let settings = state
-        .panel
-        .set_mcp_enabled(actor.user_id(), request.enabled)
-        .await
-        .map_err(ApiError::from)?;
-    Ok(Json(mcp_settings_view(&settings)))
-}
-
-/// `POST /mcp/keys`.
-///
-/// # Errors
-///
-/// Returns `403` for a non-administrator and `422` for an empty tool list.
-#[utoipa::path(post, path = "/api/v1/mcp/keys", operation_id = "createMcpKey", request_body = CreateMcpKey, responses((status = 201, body = CreatedMcpKeyView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation")))]
-pub async fn create_mcp_key(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
-    State(state): State<AppState>,
-    Json(request): Json<CreateMcpKey>,
-) -> Result<(StatusCode, Json<CreatedMcpKeyView>), ApiError> {
-    require_admin_for(&state, &actor, AclResource::Settings).await?;
-    let owner = request
-        .owner_id
-        .map(|text| {
-            text.parse::<UserId>()
-                .map_err(|_| ApiError::bad_request("malformed user id"))
-        })
-        .transpose()?
-        .unwrap_or_else(|| actor.user_id());
-    let (key, secret) = state
-        .panel
-        .create_mcp_key(actor.user_id(), owner, request.tools)
-        .await
-        .map_err(ApiError::from)?;
-    Ok((
-        StatusCode::CREATED,
-        Json(CreatedMcpKeyView {
-            key: mcp_key_view(&key),
-            secret,
-        }),
-    ))
-}
-
-/// `POST /mcp/keys/{id}/rotate`.
-///
-/// # Errors
-///
-/// Returns `403` for a non-administrator and `404` for an unknown key.
-#[utoipa::path(post, path = "/api/v1/mcp/keys/{id}/rotate", operation_id = "rotateMcpKey", params(("id" = String, description = "The key id")), responses((status = 200, body = CreatedMcpKeyView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
-pub async fn rotate_mcp_key(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Result<Json<serde_json::Value>, ApiError> {
-    require_admin_for(&state, &actor, AclResource::Settings).await?;
-    let secret = state
-        .panel
-        .rotate_mcp_key(actor.user_id(), &id)
-        .await
-        .map_err(ApiError::from)?;
-    Ok(Json(serde_json::json!({ "key_id": id, "secret": secret })))
-}
-
-/// `DELETE /mcp/keys/{id}`.
-///
-/// # Errors
-///
-/// Returns `403` for a non-administrator and `404` for an unknown key.
-#[utoipa::path(delete, path = "/api/v1/mcp/keys/{id}", operation_id = "revokeMcpKey", params(("id" = String, description = "The key id")), responses((status = 204, description = "revoked"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
-pub async fn revoke_mcp_key(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Result<StatusCode, ApiError> {
-    require_admin_for(&state, &actor, AclResource::Settings).await?;
-    state
-        .panel
-        .revoke_mcp_key(actor.user_id(), &id)
-        .await
-        .map_err(ApiError::from)?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-/// `GET /mcp/configuration`.
-///
-/// # Errors
-///
-/// Returns `403` for a non-administrator.
-#[utoipa::path(get, path = "/api/v1/mcp/configuration", operation_id = "getMcpConfiguration", responses((status = 200, body = McpConfigurationView), (status = 401, description = "no session"), (status = 403, description = "refused")))]
-pub async fn get_mcp_configuration(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
-    State(state): State<AppState>,
-) -> Result<Json<McpConfigurationView>, ApiError> {
-    require_admin_for(&state, &actor, AclResource::Settings).await?;
-    let settings = state.panel.mcp_settings().await.map_err(ApiError::from)?;
-    Ok(Json(McpConfigurationView {
-        endpoint: "/api/v1/mcp".to_owned(),
-        authorization: "Bearer <mcp_key_id>:<secret>".to_owned(),
-        enabled: settings.is_enabled(),
-    }))
-}
-
-/// `POST /mcp/call`: authorize a tool call for an MCP key.
-///
-/// # Errors
-///
-/// Returns `409` when MCP is disabled, `403` for an unknown key, and `422` for
-/// an unlisted tool.
-#[utoipa::path(post, path = "/api/v1/mcp/call", operation_id = "callMcpTool", request_body = McpCall, responses((status = 204, description = "allowed"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 409, description = "disabled"), (status = 422, description = "not allowed")))]
-pub async fn call_mcp_tool(
-    _user: CurrentUser,
-    State(state): State<AppState>,
-    Json(request): Json<McpCall>,
-) -> Result<StatusCode, ApiError> {
-    state
-        .panel
-        .authorize_mcp_tool(&request.key_id, &request.tool)
-        .await
-        .map_err(ApiError::from)?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-/// What an MCP client posts to call a tool.
-#[derive(Debug, Clone, Deserialize, ToSchema)]
-pub struct McpCall {
-    /// The MCP key id.
-    pub key_id: String,
-    /// The tool name.
-    pub tool: String,
-}
-
-fn certificate_view(certificate: &domain_users::PanelCertificate) -> CertificateView {
+fn certificate_view(certificate: &domain_platform::PanelCertificate) -> CertificateView {
     CertificateView {
         domain: certificate.domain().to_owned(),
         certificate_pem: certificate.certificate_pem().to_owned(),
@@ -1141,22 +923,6 @@ fn license_view(info: &LicenseInfo, now: jiff::Timestamp) -> LicenseView {
         expires_at: info.expires_at().map(|at| at.to_string()),
         limits: info.limits().clone(),
         warning: info.warning(now),
-    }
-}
-
-fn mcp_settings_view(settings: &McpSettings) -> McpSettingsView {
-    McpSettingsView {
-        enabled: settings.is_enabled(),
-        keys: settings.keys().iter().map(mcp_key_view).collect(),
-    }
-}
-
-fn mcp_key_view(key: &McpKey) -> McpKeyView {
-    McpKeyView {
-        key_id: key.key_id().to_owned(),
-        owner_id: key.owner().to_string(),
-        tools: key.tools().iter().cloned().collect(),
-        revoked: key.is_revoked(),
     }
 }
 
@@ -1217,16 +983,4 @@ pub fn router() -> Router<AppState> {
             "/api/v1/email/templates/{id}/reset",
             route_post(reset_email_template),
         )
-        .route(
-            "/api/v1/mcp/settings",
-            route_get(get_mcp_settings).put(set_mcp_enabled),
-        )
-        .route("/api/v1/mcp/keys", route_post(create_mcp_key))
-        .route("/api/v1/mcp/keys/{id}/rotate", route_post(rotate_mcp_key))
-        .route("/api/v1/mcp/keys/{id}", delete(revoke_mcp_key))
-        .route(
-            "/api/v1/mcp/configuration",
-            route_get(get_mcp_configuration),
-        )
-        .route("/api/v1/mcp/call", route_post(call_mcp_tool))
 }

@@ -109,7 +109,9 @@ pub fn status_from_error(error: &DomainError) -> tonic::Status {
         DomainError::Forbidden => tonic::Status::permission_denied(error.to_string()),
         DomainError::Unavailable(_) => tonic::Status::unavailable(error.to_string()),
         DomainError::Unsupported(_) => tonic::Status::unimplemented(error.to_string()),
-        DomainError::RateLimited { .. } => tonic::Status::resource_exhausted(error.to_string()),
+        DomainError::RateLimited { .. } | DomainError::TooManyRequests(_) => {
+            tonic::Status::resource_exhausted(error.to_string())
+        }
     }
 }
 

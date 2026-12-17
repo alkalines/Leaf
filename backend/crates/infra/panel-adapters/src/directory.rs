@@ -34,7 +34,7 @@ impl LdapDirectoryAuthenticator {
             match character {
                 '\\' | '*' | '(' | ')' | '\0' => {
                     use std::fmt::Write as _;
-                    let _ = write!(escaped, "\\{:02x}", character as u32);
+                    let _ = write!(escaped, "\\{:02x}", u32::from(character));
                 }
                 other => escaped.push(other),
             }
@@ -51,7 +51,7 @@ impl DirectoryAuthenticator for LdapDirectoryAuthenticator {
         email: &str,
         password: &str,
     ) -> Result<(), DomainError> {
-        if password.is_empty() {
+        if !settings.is_enabled() || password.is_empty() {
             return Err(DomainError::Forbidden);
         }
         let bind_password = match settings.bind_password_ciphertext() {
@@ -103,5 +103,76 @@ impl DirectoryAuthenticator for LdapDirectoryAuthenticator {
             return Err(DomainError::Forbidden);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings(enabled: bool, use_tls: bool, port: u16) -> LdapSettings {
+        LdapSettings::new(
+            enabled,
+            "ldap.example.com".to_owned(),
+            port,
+            "cn=admin,dc=example,dc=com".to_owned(),
+            "ou=people,dc=example,dc=com".to_owned(),
+            use_tls,
+        )
+        .expect("a valid configuration")
+    }
+
+    struct UnusedCipher;
+
+    impl SecretCipher for UnusedCipher {
+        fn encrypt(&self, _plaintext: &str) -> Result<String, DomainError> {
+            Err(DomainError::unavailable("cipher"))
+        }
+
+        fn decrypt(&self, _ciphertext: &str) -> Result<String, DomainError> {
+            Err(DomainError::unavailable("cipher"))
+        }
+    }
+
+    #[test]
+    fn the_url_uses_ldaps_when_tls_is_enabled() {
+        assert_eq!(
+            LdapDirectoryAuthenticator::url(&settings(true, true, 636)),
+            "ldaps://ldap.example.com:636"
+        );
+        assert_eq!(
+            LdapDirectoryAuthenticator::url(&settings(true, false, 389)),
+            "ldap://ldap.example.com:389"
+        );
+    }
+
+    #[test]
+    fn search_filters_escape_ldap_metacharacters() {
+        assert_eq!(
+            LdapDirectoryAuthenticator::escape_filter("a*b(c)\\d\0"),
+            "a\\2ab\\28c\\29\\5cd\\00"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_disabled_directory_or_blank_password_is_refused_before_connecting() {
+        let authenticator = LdapDirectoryAuthenticator::new(Arc::new(UnusedCipher));
+        let disabled = settings(false, false, 389);
+        assert_eq!(
+            authenticator
+                .verify(&disabled, "user@example.com", "pw")
+                .await
+                .expect_err("disabled directory refuses"),
+            DomainError::Forbidden
+        );
+
+        let enabled = settings(true, false, 389);
+        assert_eq!(
+            authenticator
+                .verify(&enabled, "user@example.com", "")
+                .await
+                .expect_err("blank password refuses"),
+            DomainError::Forbidden
+        );
     }
 }

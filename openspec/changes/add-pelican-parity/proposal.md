@@ -6,18 +6,16 @@ Leaf covers accounts, sessions, servers, nodes, provisioning, console, and the H
 
 ## What Changes
 
-- **Access control:** a programmable API with account and application access tokens and scoped permissions; admin roles with per-resource permissions, Root Admin, and node-restricted roles; per-server subusers with granular permissions; an append-only activity and audit log; webhooks with global and server scopes; account security additions (passkeys, OIDC linking, SSH keys, recovery codes, email MFA, email verification, login captcha).
+- **Access control:** per-server subusers with granular permissions; an append-only activity and audit log; webhooks with global and server scopes. Account security, roles, API tokens, and themes moved to `overhaul-web-interface`.
 - **Server lifecycle and capacity:** extended server states for installing, reinstall failures, suspension, and backup restore; resource and feature limits (swap, IO, CPU percentage, CPU pinning, OOM killer, database/allocation/backup limits); settings, command, resources, and allocation endpoints; automatic node and allocation placement; single and batch node transfers.
 - **Game server content:** eggs with startup commands, Docker images, install scripts, configuration files, features, and validated variables; per-server file management with signed uploads and downloads; backups with hosts, locking, restore, and retention rules; cron schedules with ordered tasks; volume mounts; server databases against admin-managed hosts.
 - **Nodes and agents:** node connection, resource, and overallocation fields; tags, public, and maintenance flags; configuration documents and deployment credentials; diagnostics and system information; bulk allocation creation; agent protocol operations for files, backups, configuration updates, installs, reinstall, and transfers.
 - **Panel operations:** runtime settings with environment locks and audit; health checks; log viewer and diagnostics upload; in-panel updater; web installer; notifications and per-server notification preferences; localization; themes and per-user customization; a sandboxed plugin system with a hub.
-- **HTTP and UI:** access token bearer authentication, per-resource rate limits, signed URLs for file and backup transfers, and screens for every new capability.
+- **HTTP and UI:** per-resource rate limits, signed URLs for file and backup transfers, and screens for every new capability.
 
 ## Capabilities
 
 ### New Capabilities
-- `programmable-api`: account and application access tokens with scoped permissions, allowed IPs, expiry, and usage tracking.
-- `roles`: admin roles, permission strings, Root Admin, and node-restricted roles.
 - `subusers`: per-server subusers and granular server permissions.
 - `activity-log`: append-only activity and audit records, feeds, daemon ingestion, privacy, and pruning.
 - `webhooks`: global and server-scoped webhook configurations, event catalog, delivery log, retry, and test delivery.
@@ -35,20 +33,16 @@ Leaf covers accounts, sessions, servers, nodes, provisioning, console, and the H
 - `panel-updater`: in-panel update flow with preflight, maintenance, backup, and rollback status.
 - `panel-installer`: first-run web installer for requirements, configuration, migrations, and root admin.
 - `localization`: language catalogs, per-user language selection, and plugin language packs.
-- `themes`: theme selection and per-user interface customization.
 - `plugins`: sandboxed extensions, lifecycle, hub, and extension points.
 - `notifications`: account, server, backup, and subuser notifications with per-server preferences.
-- `account-security`: passkeys, OIDC linking, SSH keys, TOTP recovery codes, email MFA, and email verification.
 
 ### Modified Capabilities
-- `users`: username, profile preferences, email change throttling, password reset, and admin user protections.
-- `sessions`: device and session management with revocation and configurable expiry.
 - `servers`: extended state machine, resource and feature limits, settings, command and resource endpoints, client allocations, delete variants, and suspension/reinstall behavior.
 - `nodes`: node connection and capacity fields, configuration and deployment, diagnostics, version reporting, bulk allocations, and deletion guards.
 - `console`: console command submission and command history.
 - `provisioning`: reinstall and suspension paths through the node provider.
 - `agent-protocol`: file, backup, configuration, install, and transfer operations between panel and agent.
-- `http-api`: access token bearer authentication and per-resource rate limits.
+- `http-api`: per-resource rate limits and signed URLs.
 
 ## Impact
 

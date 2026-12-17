@@ -4,9 +4,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{AllocationId, NodeId, ServerId, UserId};
+use leaf_kernel::id::{AllocationId, NodeId, OrganizationId, ServerId, UserId};
 
 use crate::allocation::Allocation;
+use crate::owner::ServerOwner;
 use crate::power::{PowerAction, PowerActionRecord};
 use crate::server::Server;
 
@@ -31,6 +32,12 @@ pub trait ServerRepository: Send + Sync {
 
     /// Every server owned by a user.
     async fn list_by_owner(&self, owner: UserId) -> Result<Vec<Server>, DomainError>;
+
+    /// Every server owned by an organization.
+    async fn list_by_organization(
+        &self,
+        organization: OrganizationId,
+    ) -> Result<Vec<Server>, DomainError>;
 
     /// Every server, which only administrators read.
     async fn list(&self) -> Result<Vec<Server>, DomainError>;
@@ -99,6 +106,11 @@ pub struct Seed {
     pub node: NodeId,
     /// A second node, for the same reason.
     pub other_node: NodeId,
+    /// A second organization, for the organization-owner list case.
+    pub organization: OrganizationId,
+    /// A second organization, for the cases that must not see the first one's
+    /// servers.
+    pub other_organization: OrganizationId,
 }
 
 /// Run the [`ServerRepository`] contract against one implementation.
@@ -118,6 +130,7 @@ where
     deletes_a_server(build().await).await;
     lists_by_node(build().await).await;
     lists_by_owner(build().await).await;
+    lists_by_organization(build().await).await;
     lists_every_server(build().await).await;
     reports_a_missing_server_as_absent(build().await).await;
     stores_and_finds_an_allocation(build().await).await;
@@ -139,13 +152,19 @@ fn server(seed: Seed, name: &str) -> Server {
 
     Server::new(
         ServerId::new(),
-        seed.owner,
+        ServerOwner::User(seed.owner),
         seed.node,
         name.to_owned(),
         ServerKind::Container,
         spec,
     )
     .expect("the suite only builds valid servers")
+}
+
+fn organization_server(seed: Seed, organization: OrganizationId, name: &str) -> Server {
+    let mut server = server(seed, name);
+    server.transfer_owner(ServerOwner::Organization(organization));
+    server
 }
 
 fn allocation(seed: Seed) -> Allocation {
@@ -317,6 +336,22 @@ async fn lists_every_server((repository, seed): (Arc<dyn ServerRepository>, Seed
     assert!(listed.contains(&second));
 }
 
+async fn lists_by_organization((repository, seed): (Arc<dyn ServerRepository>, Seed)) {
+    let mine = organization_server(seed, seed.organization, "org-owned");
+    let theirs = organization_server(seed, seed.other_organization, "other-org-owned");
+    let personal = server(seed, "personal");
+    repository.create(&mine).await.expect("create succeeds");
+    repository.create(&theirs).await.expect("create succeeds");
+    repository.create(&personal).await.expect("create succeeds");
+
+    let listed = repository
+        .list_by_organization(seed.organization)
+        .await
+        .expect("list succeeds");
+
+    assert_eq!(listed, vec![mine]);
+}
+
 async fn reports_a_missing_server_as_absent(
     (repository, _seed): (Arc<dyn ServerRepository>, Seed),
 ) {
@@ -391,7 +426,10 @@ async fn records_power_actions((repository, seed): (Arc<dyn ServerRepository>, S
 
     let mut record = crate::power::PowerActionRecord::requested(
         stored.id(),
-        stored.owner_id(),
+        match stored.owner() {
+            ServerOwner::User(id) => id,
+            ServerOwner::Organization(_) => seed.owner,
+        },
         crate::power::PowerAction::Stop,
     );
     repository
@@ -433,6 +471,8 @@ mod tests {
             let seed = Seed {
                 owner: UserId::new(),
                 other_owner: UserId::new(),
+                organization: OrganizationId::new(),
+                other_organization: OrganizationId::new(),
                 node: NodeId::new(),
                 other_node: NodeId::new(),
             };

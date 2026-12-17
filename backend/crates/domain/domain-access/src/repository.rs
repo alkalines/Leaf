@@ -1,46 +1,60 @@
-//! Repository ports for roles, role assignments, and subusers, each with a
-//! contract suite every adapter runs.
+//! The role repository port and its contract suite.
 
 use std::collections::BTreeSet;
+use std::future::Future;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{ServerId, UserId};
+use leaf_kernel::id::{RoleId, ServerId, UserId};
 
-use crate::permission::{AdminPermission, ServerPermissionSet};
-use crate::role::{Role, RoleId};
+use crate::permission::Permission;
+use crate::role::Role;
+use crate::server_permission::ServerPermissionSet;
 use crate::subuser::{Subuser, SubuserId};
 
-/// Storage for [`Role`] records and the roles assigned to users.
+/// Storage for [`Role`] records and their user assignments.
 #[async_trait]
 pub trait RoleRepository: Send + Sync {
-    /// Store a new role, rejecting a taken name.
+    /// Store a new role.
     async fn create(&self, role: &Role) -> Result<(), DomainError>;
 
     /// Find a role by identifier.
     async fn find_by_id(&self, id: RoleId) -> Result<Option<Role>, DomainError>;
 
-    /// Find a role by name.
+    /// Find a role by its name.
     async fn find_by_name(&self, name: &str) -> Result<Option<Role>, DomainError>;
 
-    /// Replace the stored record for an existing role.
+    /// Replace the stored role.
     async fn update(&self, role: &Role) -> Result<(), DomainError>;
 
-    /// Remove a role and every assignment of it.
+    /// Delete a role and its assignments.
     async fn delete(&self, id: RoleId) -> Result<(), DomainError>;
 
-    /// Every role, in a stable order.
+    /// Every role.
     async fn list(&self) -> Result<Vec<Role>, DomainError>;
 
-    /// Replace the set of roles a user holds.
-    async fn assign_roles(&self, user_id: UserId, role_ids: &[RoleId]) -> Result<(), DomainError>;
+    /// Assign a role to a user, idempotently.
+    async fn assign(&self, user_id: UserId, role_id: RoleId) -> Result<(), DomainError>;
 
-    /// The roles a user holds.
-    async fn roles_for_user(&self, user_id: UserId) -> Result<Vec<Role>, DomainError>;
+    /// Remove a role from a user, reporting whether it was assigned.
+    async fn unassign(&self, user_id: UserId, role_id: RoleId) -> Result<bool, DomainError>;
 
-    /// The users holding a role.
+    /// Every role assigned to a user.
+    async fn roles_of(&self, user_id: UserId) -> Result<Vec<Role>, DomainError>;
+
+    /// Every user holding a role.
     async fn users_with_role(&self, role_id: RoleId) -> Result<Vec<UserId>, DomainError>;
+
+    /// How many users hold a role.
+    async fn assignment_count(&self, role_id: RoleId) -> Result<u64, DomainError>;
+}
+
+/// The users a database-backed adapter needs rows for before an assignment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Seed {
+    /// The user who receives roles in the assignment cases.
+    pub user: UserId,
 }
 
 /// Storage for [`Subuser`] assignments.
@@ -73,177 +87,223 @@ pub trait SubuserRepository: Send + Sync {
     async fn list_by_user(&self, user_id: UserId) -> Result<Vec<Subuser>, DomainError>;
 }
 
-fn role(name: &str) -> Role {
-    Role::new(
-        RoleId::new(),
-        name,
-        [AdminPermission::ViewNode]
-            .into_iter()
-            .collect::<BTreeSet<_>>(),
-        BTreeSet::new(),
-    )
-    .expect("the suite only builds valid roles")
+/// The server and user rows a database-backed adapter needs before a subuser
+/// assignment can be stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SubuserSeed {
+    /// The server that receives subusers in the list cases.
+    pub server: ServerId,
+    /// A second server, for the list cases that must not leak foreign grants.
+    pub other_server: ServerId,
+    /// The user granted access in the first assignment.
+    pub user: UserId,
+    /// A second user, for the duplicate and list cases.
+    pub other_user: UserId,
 }
 
 /// Run the [`RoleRepository`] contract against one implementation.
-pub async fn run_role_contract<F, Fut>(build: F)
+pub async fn run_contract<F, Fut>(build: F)
 where
     F: Fn() -> Fut,
-    Fut: Future<Output = Arc<dyn RoleRepository>>,
+    Fut: Future<Output = (Arc<dyn RoleRepository>, Seed)>,
 {
-    role_creates_and_finds_by_id(build().await.as_ref()).await;
-    role_creates_and_finds_by_name(build().await.as_ref()).await;
-    role_rejects_a_taken_name(build().await.as_ref()).await;
-    role_updates_an_existing_role(build().await.as_ref()).await;
-    role_deletes_a_role(build().await.as_ref()).await;
-    role_lists_every_role(build().await.as_ref()).await;
-    role_assigns_and_lists_user_roles(build().await.as_ref()).await;
-    role_lists_users_holding_it(build().await.as_ref()).await;
+    let (repository, _) = build().await;
+    creates_and_finds(repository.as_ref()).await;
+
+    let (repository, _) = build().await;
+    rejects_a_duplicate_name(repository.as_ref()).await;
+
+    let (repository, _) = build().await;
+    updates_a_role(repository.as_ref()).await;
+
+    let (repository, _) = build().await;
+    deletes_a_role(repository.as_ref()).await;
+
+    let (repository, seed) = build().await;
+    assigns_and_unassigns(repository.as_ref(), seed).await;
+
+    let (repository, seed) = build().await;
+    lists_roles_of_a_user(repository.as_ref(), seed).await;
 }
 
-async fn role_creates_and_finds_by_id(repository: &dyn RoleRepository) {
-    let stored = role("by-id");
-    repository.create(&stored).await.expect("create succeeds");
+async fn creates_and_finds(repository: &dyn RoleRepository) {
+    let role = Role::new(
+        RoleId::new(),
+        "Node reader",
+        BTreeSet::from([Permission::NodeList]),
+        None,
+    )
+    .expect("valid role");
+
+    repository.create(&role).await.expect("create succeeds");
 
     assert_eq!(
         repository
-            .find_by_id(stored.id())
+            .find_by_id(role.id())
             .await
             .expect("lookup succeeds"),
-        Some(stored)
+        Some(role.clone())
     );
-}
-
-async fn role_creates_and_finds_by_name(repository: &dyn RoleRepository) {
-    let stored = role("by-name");
-    repository.create(&stored).await.expect("create succeeds");
-
     assert_eq!(
         repository
-            .find_by_name("by-name")
+            .find_by_name("Node reader")
             .await
             .expect("lookup succeeds"),
-        Some(stored)
+        Some(role)
     );
 }
 
-async fn role_rejects_a_taken_name(repository: &dyn RoleRepository) {
-    repository
-        .create(&role("taken"))
-        .await
-        .expect("create succeeds");
+async fn rejects_a_duplicate_name(repository: &dyn RoleRepository) {
+    let first = Role::new(RoleId::new(), "Duplicated", BTreeSet::new(), None).expect("valid role");
+    let second = Role::new(RoleId::new(), "Duplicated", BTreeSet::new(), None).expect("valid role");
+    repository.create(&first).await.expect("create succeeds");
 
     let error = repository
-        .create(&role("taken"))
+        .create(&second)
         .await
-        .expect_err("role names are unique");
-
+        .expect_err("the name is taken");
     assert!(matches!(error, DomainError::Conflict(_)), "{error}");
 }
 
-async fn role_updates_an_existing_role(repository: &dyn RoleRepository) {
-    let mut stored = role("update");
-    repository.create(&stored).await.expect("create succeeds");
+async fn updates_a_role(repository: &dyn RoleRepository) {
+    let mut role = Role::new(
+        RoleId::new(),
+        "Updatable",
+        BTreeSet::from([Permission::ServerList]),
+        None,
+    )
+    .expect("valid role");
+    repository.create(&role).await.expect("create succeeds");
 
-    stored.set_permissions([AdminPermission::UpdateNode].into_iter().collect());
-    repository.update(&stored).await.expect("update succeeds");
-
-    let found = repository
-        .find_by_id(stored.id())
-        .await
-        .expect("lookup succeeds")
-        .expect("the role is present");
-
-    assert!(found.grants(AdminPermission::UpdateNode));
-}
-
-async fn role_deletes_a_role(repository: &dyn RoleRepository) {
-    let stored = role("delete");
-    repository.create(&stored).await.expect("create succeeds");
-
-    repository
-        .delete(stored.id())
-        .await
-        .expect("delete succeeds");
+    role.set_permissions(BTreeSet::from([
+        Permission::ServerList,
+        Permission::ServerView,
+    ]));
+    repository.update(&role).await.expect("update succeeds");
 
     assert_eq!(
         repository
-            .find_by_id(stored.id())
+            .find_by_id(role.id())
+            .await
+            .expect("lookup succeeds"),
+        Some(role)
+    );
+}
+
+async fn deletes_a_role(repository: &dyn RoleRepository) {
+    let role = Role::new(RoleId::new(), "Deletable", BTreeSet::new(), None).expect("valid role");
+    repository.create(&role).await.expect("create succeeds");
+
+    repository.delete(role.id()).await.expect("delete succeeds");
+
+    assert_eq!(
+        repository
+            .find_by_id(role.id())
             .await
             .expect("lookup succeeds"),
         None
     );
 }
 
-async fn role_lists_every_role(repository: &dyn RoleRepository) {
-    let first = role("list-one");
-    let second = role("list-two");
-    repository.create(&first).await.expect("create succeeds");
-    repository.create(&second).await.expect("create succeeds");
+async fn assigns_and_unassigns(repository: &dyn RoleRepository, seed: Seed) {
+    let role = Role::new(RoleId::new(), "Assigned", BTreeSet::new(), None).expect("valid role");
+    repository.create(&role).await.expect("create succeeds");
 
-    let listed = repository.list().await.expect("list succeeds");
-
-    assert_eq!(listed.len(), 2);
-    assert!(listed.contains(&first));
-    assert!(listed.contains(&second));
-}
-
-async fn role_assigns_and_lists_user_roles(repository: &dyn RoleRepository) {
-    let first = role("assign-one");
-    let second = role("assign-two");
-    repository.create(&first).await.expect("create succeeds");
-    repository.create(&second).await.expect("create succeeds");
-
-    let user = UserId::new();
     repository
-        .assign_roles(user, &[first.id(), second.id()])
+        .assign(seed.user, role.id())
         .await
         .expect("assign succeeds");
-
-    let roles = repository
-        .roles_for_user(user)
-        .await
-        .expect("lookup succeeds");
-    assert_eq!(roles.len(), 2);
-    assert!(roles.contains(&first));
-    assert!(roles.contains(&second));
-
     repository
-        .assign_roles(user, &[second.id()])
+        .assign(seed.user, role.id())
         .await
-        .expect("replace succeeds");
+        .expect("assign is idempotent");
+
     assert_eq!(
         repository
-            .roles_for_user(user)
+            .roles_of(seed.user)
             .await
-            .expect("lookup succeeds"),
-        vec![second]
+            .expect("list succeeds")
+            .len(),
+        1
+    );
+    assert_eq!(
+        repository
+            .assignment_count(role.id())
+            .await
+            .expect("count succeeds"),
+        1
+    );
+    assert_eq!(
+        repository
+            .users_with_role(role.id())
+            .await
+            .expect("list succeeds"),
+        vec![seed.user]
+    );
+
+    assert!(
+        repository
+            .unassign(seed.user, role.id())
+            .await
+            .expect("unassign succeeds")
+    );
+    assert!(
+        !repository
+            .unassign(seed.user, role.id())
+            .await
+            .expect("unassign is idempotent")
+    );
+    assert_eq!(
+        repository.roles_of(seed.user).await.expect("list succeeds"),
+        Vec::<crate::role::Role>::new()
     );
 }
 
-async fn role_lists_users_holding_it(repository: &dyn RoleRepository) {
-    let stored = role("holders");
-    repository.create(&stored).await.expect("create succeeds");
-
-    let first = UserId::new();
-    let second = UserId::new();
+async fn lists_roles_of_a_user(repository: &dyn RoleRepository, seed: Seed) {
+    let first = Role::new(RoleId::new(), "First", BTreeSet::new(), None).expect("valid role");
+    let second = Role::new(RoleId::new(), "Second", BTreeSet::new(), None).expect("valid role");
+    repository.create(&first).await.expect("create succeeds");
+    repository.create(&second).await.expect("create succeeds");
     repository
-        .assign_roles(first, &[stored.id()])
+        .assign(seed.user, first.id())
         .await
-        .expect("assign succeeds");
+        .expect("assigns");
     repository
-        .assign_roles(second, &[stored.id()])
+        .assign(seed.user, second.id())
         .await
-        .expect("assign succeeds");
+        .expect("assigns");
 
-    let holders = repository
-        .users_with_role(stored.id())
+    let mut names: Vec<String> = repository
+        .roles_of(seed.user)
         .await
-        .expect("lookup succeeds");
+        .expect("list succeeds")
+        .into_iter()
+        .map(|role| role.name().to_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, vec!["First".to_owned(), "Second".to_owned()]);
+}
 
-    assert_eq!(holders.len(), 2);
-    assert!(holders.contains(&first));
-    assert!(holders.contains(&second));
+/// Run the [`SubuserRepository`] contract against one implementation.
+pub async fn run_subuser_contract<F, Fut>(build: F)
+where
+    F: Fn() -> Fut,
+    Fut: Future<Output = (Arc<dyn SubuserRepository>, SubuserSeed)>,
+{
+    let (repository, seed) = build().await;
+    subuser_creates_and_finds(repository.as_ref(), seed).await;
+
+    let (repository, seed) = build().await;
+    subuser_rejects_a_duplicate_assignment(repository.as_ref(), seed).await;
+
+    let (repository, seed) = build().await;
+    subuser_updates_permissions(repository.as_ref(), seed).await;
+
+    let (repository, seed) = build().await;
+    subuser_deletes_an_assignment(repository.as_ref(), seed).await;
+
+    let (repository, seed) = build().await;
+    subuser_lists_by_server_and_user(repository.as_ref(), seed).await;
 }
 
 fn subuser(server: ServerId, user: UserId) -> Subuser {
@@ -255,21 +315,8 @@ fn subuser(server: ServerId, user: UserId) -> Subuser {
     )
 }
 
-/// Run the [`SubuserRepository`] contract against one implementation.
-pub async fn run_subuser_contract<F, Fut>(build: F)
-where
-    F: Fn() -> Fut,
-    Fut: Future<Output = Arc<dyn SubuserRepository>>,
-{
-    subuser_creates_and_finds(build().await.as_ref()).await;
-    subuser_rejects_a_duplicate_assignment(build().await.as_ref()).await;
-    subuser_updates_permissions(build().await.as_ref()).await;
-    subuser_deletes_an_assignment(build().await.as_ref()).await;
-    subuser_lists_by_server_and_user(build().await.as_ref()).await;
-}
-
-async fn subuser_creates_and_finds(repository: &dyn SubuserRepository) {
-    let stored = subuser(ServerId::new(), UserId::new());
+async fn subuser_creates_and_finds(repository: &dyn SubuserRepository, seed: SubuserSeed) {
+    let stored = subuser(seed.server, seed.user);
     repository.create(&stored).await.expect("create succeeds");
 
     assert_eq!(
@@ -288,24 +335,25 @@ async fn subuser_creates_and_finds(repository: &dyn SubuserRepository) {
     );
 }
 
-async fn subuser_rejects_a_duplicate_assignment(repository: &dyn SubuserRepository) {
-    let server = ServerId::new();
-    let user = UserId::new();
+async fn subuser_rejects_a_duplicate_assignment(
+    repository: &dyn SubuserRepository,
+    seed: SubuserSeed,
+) {
     repository
-        .create(&subuser(server, user))
+        .create(&subuser(seed.server, seed.user))
         .await
         .expect("create succeeds");
 
     let error = repository
-        .create(&subuser(server, user))
+        .create(&subuser(seed.server, seed.user))
         .await
         .expect_err("one assignment per server and account");
 
     assert!(matches!(error, DomainError::Conflict(_)), "{error}");
 }
 
-async fn subuser_updates_permissions(repository: &dyn SubuserRepository) {
-    let mut stored = subuser(ServerId::new(), UserId::new());
+async fn subuser_updates_permissions(repository: &dyn SubuserRepository, seed: SubuserSeed) {
+    let mut stored = subuser(seed.server, seed.user);
     repository.create(&stored).await.expect("create succeeds");
 
     stored.set_permissions(ServerPermissionSet::from_names(["control.start"]));
@@ -320,8 +368,8 @@ async fn subuser_updates_permissions(repository: &dyn SubuserRepository) {
     assert_eq!(found.permissions(), stored.permissions());
 }
 
-async fn subuser_deletes_an_assignment(repository: &dyn SubuserRepository) {
-    let stored = subuser(ServerId::new(), UserId::new());
+async fn subuser_deletes_an_assignment(repository: &dyn SubuserRepository, seed: SubuserSeed) {
+    let stored = subuser(seed.server, seed.user);
     repository.create(&stored).await.expect("create succeeds");
 
     repository
@@ -338,18 +386,16 @@ async fn subuser_deletes_an_assignment(repository: &dyn SubuserRepository) {
     );
 }
 
-async fn subuser_lists_by_server_and_user(repository: &dyn SubuserRepository) {
-    let server = ServerId::new();
-    let other_server = ServerId::new();
-    let first = subuser(server, UserId::new());
-    let second = subuser(server, UserId::new());
-    let foreign = subuser(other_server, first.user_id());
+async fn subuser_lists_by_server_and_user(repository: &dyn SubuserRepository, seed: SubuserSeed) {
+    let first = subuser(seed.server, seed.user);
+    let second = subuser(seed.server, seed.other_user);
+    let foreign = subuser(seed.other_server, seed.user);
     repository.create(&first).await.expect("create succeeds");
     repository.create(&second).await.expect("create succeeds");
     repository.create(&foreign).await.expect("create succeeds");
 
     let listed = repository
-        .list_by_server(server)
+        .list_by_server(seed.server)
         .await
         .expect("list succeeds");
     assert_eq!(listed.len(), 2);
@@ -357,7 +403,7 @@ async fn subuser_lists_by_server_and_user(repository: &dyn SubuserRepository) {
     assert!(listed.contains(&second));
 
     let by_user = repository
-        .list_by_user(first.user_id())
+        .list_by_user(seed.user)
         .await
         .expect("list succeeds");
     assert_eq!(by_user.len(), 2);
@@ -372,10 +418,13 @@ mod tests {
     use crate::fakes::{InMemoryRoleRepository, InMemorySubuserRepository};
 
     #[tokio::test]
-    async fn in_memory_role_repository_honours_the_contract() {
-        run_role_contract(|| async {
+    async fn in_memory_repository_honours_the_contract() {
+        run_contract(|| async {
+            let seed = Seed {
+                user: UserId::new(),
+            };
             let repository: Arc<dyn RoleRepository> = Arc::new(InMemoryRoleRepository::default());
-            repository
+            (repository, seed)
         })
         .await;
     }
@@ -383,9 +432,15 @@ mod tests {
     #[tokio::test]
     async fn in_memory_subuser_repository_honours_the_contract() {
         run_subuser_contract(|| async {
+            let seed = SubuserSeed {
+                server: ServerId::new(),
+                other_server: ServerId::new(),
+                user: UserId::new(),
+                other_user: UserId::new(),
+            };
             let repository: Arc<dyn SubuserRepository> =
                 Arc::new(InMemorySubuserRepository::default());
-            repository
+            (repository, seed)
         })
         .await;
     }

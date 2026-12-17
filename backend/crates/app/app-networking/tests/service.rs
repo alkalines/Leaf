@@ -15,7 +15,7 @@ use domain_platform::ports::InMemoryVpsPlanRepository;
 use domain_platform::{PlanFeatures, PlanResources, VpsPlan, VpsPlanId, VpsPlanRepository as _};
 use domain_servers::fakes::InMemoryServerRepository;
 use domain_servers::spec::ServerSpec;
-use domain_servers::{Server, ServerKind, ServerRepository as _};
+use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository as _};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
 
@@ -61,7 +61,7 @@ async fn a_plan_without_the_vpc_feature_refuses_the_attach() {
     plans.create(&plan).await.expect("stored");
     let mut server = Server::new(
         ServerId::new(),
-        owner,
+        ServerOwner::User(owner),
         NodeId::new(),
         "web".to_owned(),
         ServerKind::Container,

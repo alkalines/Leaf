@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 domain-users.workspace = true
+domain-sessions.workspace = true
 leaf-kernel.workspace = true
 serde.workspace = true
 thiserror.workspace = true
@@ -18,6 +19,7 @@ rand.workspace = true
 
 [dev-dependencies]
 domain-users = { path = "../../domain/domain-users", features = ["fakes"] }
+domain-sessions = { path = "../../domain/domain-sessions", features = ["fakes"] }
 leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
 tokio.workspace = true
 

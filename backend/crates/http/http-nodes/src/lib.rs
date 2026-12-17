@@ -8,12 +8,11 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::get as route_get;
 use axum::{Json, Router};
+use domain_access::Permission;
 use domain_nodes::NodeStatus;
 use domain_servers::Allocation;
 use futures::SinkExt;
-use http_core::{
-    ApiError, AppState, AuthenticatedActor, CurrentUser, Page, PageQuery, require_admin_for,
-};
+use http_core::{Actor, ApiError, AppState, Page, PageQuery};
 use leaf_kernel::id::{AllocationId, NodeId};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -113,13 +112,23 @@ pub struct CreateAllocation {
     responses((status = 200, body = http_core::PageOf<NodeView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     query: Query<PageQuery>,
 ) -> Result<Json<Page<NodeView>>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Nodes).await?;
+    actor.require(Permission::NodeList)?;
     let nodes = state.nodes.list().await.map_err(ApiError::from)?;
-    let views: Vec<NodeView> = nodes.iter().map(view).collect();
+    let all: Vec<NodeId> = nodes.iter().map(domain_nodes::Node::id).collect();
+    let visible = state
+        .access
+        .visible_nodes(actor.user_id, &all)
+        .await
+        .map_err(ApiError::from)?;
+    let views: Vec<NodeView> = nodes
+        .iter()
+        .filter(|node| visible.contains(&node.id()))
+        .map(view)
+        .collect();
 
     Ok(Json(query.0.paginate(views)))
 }
@@ -137,11 +146,11 @@ pub async fn list(
     responses((status = 201, body = NodeView), (status = 401, description = "no session"), (status = 409, description = "refused"))
 )]
 pub async fn register(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<RegisterNode>,
 ) -> Result<(StatusCode, Json<NodeView>), ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Nodes).await?;
+    actor.require(Permission::NodeCreate)?;
     let node = state
         .nodes
         .register(app_nodes::NewNode {
@@ -171,16 +180,14 @@ pub async fn register(
     responses((status = 200, body = NodeView), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn get(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<NodeView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Nodes).await?;
-    let node = state
-        .nodes
-        .get(parse_node(&id)?)
-        .await
-        .map_err(ApiError::from)?;
+    actor.require(Permission::NodeView)?;
+    let id = parse_node(&id)?;
+    require_visible(&state, &actor, id).await?;
+    let node = state.nodes.get(id).await.map_err(ApiError::from)?;
 
     Ok(Json(view(&node)))
 }
@@ -201,12 +208,14 @@ pub async fn get(
     responses((status = 200, body = NodeView), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn update(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(changes): Json<UpdateNode>,
 ) -> Result<Json<NodeView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Nodes).await?;
+    actor.require(Permission::NodeUpdate)?;
+    let target = parse_node(&id)?;
+    require_visible(&state, &actor, target).await?;
     let status = match changes.status {
         Some(status) => Some(status.parse::<NodeStatus>().map_err(ApiError::from)?),
         None => None,
@@ -215,7 +224,7 @@ pub async fn update(
     let node = state
         .nodes
         .update(
-            parse_node(&id)?,
+            target,
             app_nodes::NodeChanges {
                 name: changes.name,
                 hostname: changes.hostname,
@@ -248,16 +257,14 @@ pub async fn update(
     responses((status = 204, description = "removed"), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn remove(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Nodes).await?;
-    state
-        .nodes
-        .remove(parse_node(&id)?)
-        .await
-        .map_err(ApiError::from)?;
+    actor.require(Permission::NodeDelete)?;
+    let id = parse_node(&id)?;
+    require_visible(&state, &actor, id).await?;
+    state.nodes.remove(id).await.map_err(ApiError::from)?;
 
     Ok(StatusCode::NO_CONTENT)
 }
@@ -291,12 +298,19 @@ pub struct PlacementView {
     responses((status = 200, body = Vec<PlacementView>), (status = 401, description = "no session"))
 )]
 pub async fn placement(
-    CurrentUser { .. }: CurrentUser,
+    actor: Actor,
     State(state): State<AppState>,
 ) -> Result<Json<Vec<PlacementView>>, ApiError> {
     let nodes = state.nodes.list().await.map_err(ApiError::from)?;
+    let all: Vec<NodeId> = nodes.iter().map(domain_nodes::Node::id).collect();
+    let visible = state
+        .access
+        .visible_nodes(actor.user_id, &all)
+        .await
+        .map_err(ApiError::from)?;
     let views = nodes
         .iter()
+        .filter(|node| visible.contains(&node.id()))
         .map(|node| PlacementView {
             id: node.id().to_string(),
             name: node.name().to_string(),
@@ -322,13 +336,14 @@ pub async fn placement(
     responses((status = 200, body = http_core::PageOf<AllocationView>), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn list_allocations(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     query: Query<PageQuery>,
 ) -> Result<Json<Page<AllocationView>>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Nodes).await?;
+    actor.require(Permission::AllocationList)?;
     let node = parse_node(&id)?;
+    require_visible(&state, &actor, node).await?;
     state.nodes.get(node).await.map_err(ApiError::from)?;
 
     let allocations = state
@@ -360,13 +375,14 @@ pub async fn list_allocations(
     responses((status = 201, body = AllocationView), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn create_allocation(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<CreateAllocation>,
 ) -> Result<(StatusCode, Json<AllocationView>), ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Nodes).await?;
+    actor.require(Permission::AllocationCreate)?;
     let node = parse_node(&id)?;
+    require_visible(&state, &actor, node).await?;
     state.nodes.get(node).await.map_err(ApiError::from)?;
 
     let ip: IpAddr = request
@@ -400,11 +416,11 @@ pub async fn create_allocation(
     responses((status = 200, body = AllocationView), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn get_allocation(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<AllocationView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Nodes).await?;
+    actor.require(Permission::AllocationView)?;
     let allocation = state
         .servers
         .servers()
@@ -412,6 +428,7 @@ pub async fn get_allocation(
         .await
         .map_err(ApiError::from)?
         .ok_or_else(|| leaf_kernel::error::DomainError::not_found("allocation"))?;
+    require_visible(&state, &actor, allocation.node_id()).await?;
 
     Ok(Json(allocation_view(&allocation)))
 }
@@ -431,11 +448,11 @@ pub async fn get_allocation(
     responses((status = 204, description = "released"), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn remove_allocation(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Nodes).await?;
+    actor.require(Permission::AllocationDelete)?;
     let allocation = state
         .servers
         .servers()
@@ -443,6 +460,7 @@ pub async fn remove_allocation(
         .await
         .map_err(ApiError::from)?
         .ok_or_else(|| leaf_kernel::error::DomainError::not_found("allocation"))?;
+    require_visible(&state, &actor, allocation.node_id()).await?;
 
     state
         .servers
@@ -461,13 +479,14 @@ pub async fn remove_allocation(
 /// Returns `404` for an unknown node and `400` for a request that is not a
 /// WebSocket upgrade.
 pub async fn stats_stream(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     upgrade: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
 ) -> Result<Response, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::Nodes).await?;
+    actor.require(Permission::NodeView)?;
     let node = parse_node(&id)?;
+    require_visible(&state, &actor, node).await?;
     state.nodes.get(node).await.map_err(ApiError::from)?;
     let upgrade = upgrade.map_err(|_| ApiError::bad_request("expected a websocket upgrade"))?;
 
@@ -544,6 +563,20 @@ fn parse_node(text: &str) -> Result<NodeId, ApiError> {
 fn parse_allocation(text: &str) -> Result<AllocationId, ApiError> {
     text.parse()
         .map_err(|_| ApiError::bad_request("malformed allocation id"))
+}
+
+/// Refuse a node outside the actor's role restrictions as if it were absent.
+async fn require_visible(state: &AppState, actor: &Actor, node: NodeId) -> Result<(), ApiError> {
+    let visible = state
+        .access
+        .visible_nodes(actor.user_id, &[node])
+        .await
+        .map_err(ApiError::from)?;
+    if visible.contains(&node) {
+        Ok(())
+    } else {
+        Err(leaf_kernel::error::DomainError::not_found("node").into())
+    }
 }
 
 /// Build the node and allocation routers.

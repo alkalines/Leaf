@@ -14,8 +14,8 @@ const admin = {
 test("an administrator manages media, storage, backups, and sees the parity sections", async ({
   page,
 }) => {
-  await page.goto("/login")
-  await page.getByLabel("Email").fill(admin.email)
+  await page.goto("/auth/sign-in")
+  await page.getByLabel("Email or username").fill(admin.email)
   await page.getByLabel("Password").fill(admin.password)
   await page.getByRole("button", { name: "Sign in" }).click()
   await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible()
@@ -24,6 +24,10 @@ test("an administrator manages media, storage, backups, and sees the parity sect
   for (const name of [
     "Nodes",
     "Users",
+    "Access Control",
+    "Organizations",
+    "Servers",
+    "General Settings",
     "Media",
     "Storage",
     "Network",
@@ -34,7 +38,6 @@ test("an administrator manages media, storage, backups, and sees the parity sect
     "Clustering",
     "Platform",
     "Panel",
-    "Security",
   ]) {
     await expect(page.getByRole("link", { name, exact: true })).toBeVisible()
   }
@@ -68,7 +71,8 @@ test("an administrator manages media, storage, backups, and sees the parity sect
 
   // A volume in that pool, created through the screen.
   await page.locator("#volume-name").fill(`data-${suffix}`)
-  await page.locator("#volume-pool").selectOption({ label: `local-${suffix}` })
+  await page.locator("#volume-pool").click()
+  await page.getByRole("option", { name: `local-${suffix}` }).click()
   await page.locator("#volume-size").fill("5")
   await page.getByRole("button", { name: "Create volume" }).click()
   await expect(page.getByRole("cell", { name: `data-${suffix}` })).toBeVisible()
@@ -99,23 +103,20 @@ test("an administrator manages media, storage, backups, and sees the parity sect
 test("a non-root administrator without a grant sees only the permitted sections", async ({
   page,
 }) => {
-  // The root administrator creates a non-root administrator with a role that
-  // grants only the media resource, and narrows it with an ACL.
+  // The root administrator creates a role that grants only the media section,
+  // assigns it to a fresh account, and signs in as that account.
   const suffix = Date.now()
   const email = `limited-${suffix}@example.com`
   const password = "correct horse battery staple"
 
-  await page.goto("/login")
-  await page.getByLabel("Email").fill(admin.email)
+  await page.goto("/auth/sign-in")
+  await page.getByLabel("Email or username").fill(admin.email)
   await page.getByLabel("Password").fill(admin.password)
   await page.getByRole("button", { name: "Sign in" }).click()
   await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible()
 
-  // A role holding one administrative permission makes the account an
-  // administrator; the ACL narrows it to the media resource. `page.request`
-  // shares the browser context's session cookie.
   const role = await page.request.post("/api/v1/roles", {
-    data: { name: `media-viewer-${suffix}`, permissions: ["view node"] },
+    data: { name: `media-viewer-${suffix}`, permissions: ["media list"] },
   })
   expect(role.ok()).toBeTruthy()
   const roleId = (await role.json()).id as string
@@ -126,25 +127,15 @@ test("a non-root administrator without a grant sees only the permitted sections"
   expect(created.ok()).toBeTruthy()
   const userId = (await created.json()).id as string
 
-  const assigned = await page.request.put(`/api/v1/users/${userId}/roles`, {
-    data: { roles: [roleId] },
+  const assigned = await page.request.post(`/api/v1/users/${userId}/roles`, {
+    data: { role_id: roleId },
   })
   expect(assigned.ok()).toBeTruthy()
 
-  const acl = await page.request.post("/api/v1/acls", {
-    data: { name: `media-only-${suffix}`, resources: ["media"] },
-  })
-  expect(acl.ok()).toBeTruthy()
-  const aclId = (await acl.json()).id as string
-
-  const narrowed = await page.request.post(`/api/v1/acls/${aclId}/assign`, {
-    data: { account_id: userId },
-  })
-  expect(narrowed.ok()).toBeTruthy()
-
-  await page.getByRole("button", { name: "Sign out" }).click()
-  await page.goto("/login")
-  await page.getByLabel("Email").fill(email)
+  await page.getByRole("button", { name: /owner@example\.com/ }).click()
+  await page.getByRole("menuitem", { name: "Sign out" }).click()
+  await page.goto("/auth/sign-in")
+  await page.getByLabel("Email or username").fill(email)
   await page.getByLabel("Password").fill(password)
   await page.getByRole("button", { name: "Sign in" }).click()
   await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible()
@@ -163,10 +154,12 @@ test("a non-root administrator without a grant sees only the permitted sections"
     page.getByRole("link", { name: "Backups", exact: true }),
   ).toHaveCount(0)
 
-  // The granted screen opens; an ungranted one redirects to the dashboard.
+  // The granted screen opens; an ungranted one redirects to the admin overview.
   await page.getByRole("link", { name: "Media", exact: true }).click()
   await expect(page.getByRole("heading", { name: "Media" })).toBeVisible()
 
   await page.goto("/admin/dns")
-  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible()
+  await expect(
+    page.getByRole("heading", { name: "Administration" }),
+  ).toBeVisible()
 })

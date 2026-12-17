@@ -10,14 +10,13 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get as route_get, post as route_post, put as route_put};
 use axum::{Json, Router};
+use domain_access::Permission;
 use domain_networking::{
     BandwidthRecord, IpLogEntry, IpPool, IpPoolId, IpState, Ipv6Subnet, Ipv6SubnetId, NatGateway,
     Peering, PeeringId, PoolIp, RuleDirection, SecurityGroup, SecurityGroupId, SecurityRule,
     ServerGroupId, Vpc, VpcId, VpcSubnet, VpcSubnetId,
 };
-use http_core::{
-    ApiError, AppState, AuthenticatedActor, CurrentUser, Page, PageQuery, require_admin_for,
-};
+use http_core::{Actor, ApiError, AppState, CurrentUser, Page, PageQuery};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::ServerId;
 use serde::{Deserialize, Serialize};
@@ -355,11 +354,11 @@ pub struct BandwidthSampleView {
     responses((status = 200, body = http_core::PageOf<IpPoolView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_pools(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     query: Query<PageQuery>,
 ) -> Result<Json<Page<IpPoolView>>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::IpPools).await?;
+    actor.require(Permission::IpPoolList)?;
     let pools = state
         .networking
         .list_pools()
@@ -383,11 +382,11 @@ pub async fn list_pools(
     responses((status = 201, body = IpPoolView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
 )]
 pub async fn create_pool(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<CreateIpPool>,
 ) -> Result<(StatusCode, Json<IpPoolView>), ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::IpPools).await?;
+    actor.require(Permission::IpPoolCreate)?;
     let gateway: Ipv4Addr = request
         .gateway
         .parse()
@@ -419,12 +418,12 @@ pub async fn create_pool(
     responses((status = 200, body = IpPoolView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"), (status = 422, description = "validation"))
 )]
 pub async fn add_address(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<AddAddress>,
 ) -> Result<Json<IpPoolView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::IpPools).await?;
+    actor.require(Permission::IpPoolUpdate)?;
     let id: IpPoolId = id.parse().map_err(ApiError::from)?;
     let address: Ipv4Addr = request
         .address
@@ -451,11 +450,11 @@ pub async fn add_address(
     responses((status = 200, body = Vec<PoolIpView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn list_addresses(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<PoolIpView>>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::IpPools).await?;
+    actor.require(Permission::IpPoolView)?;
     let id: IpPoolId = id.parse().map_err(ApiError::from)?;
     let pools = state
         .networking
@@ -484,12 +483,12 @@ pub async fn list_addresses(
     responses((status = 200, body = PoolIpView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"))
 )]
 pub async fn allocate(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<AllocateRequest>,
 ) -> Result<Json<PoolIpView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::IpPools).await?;
+    actor.require(Permission::IpPoolUpdate)?;
     let id: IpPoolId = id.parse().map_err(ApiError::from)?;
     let server: ServerId = request
         .server_id
@@ -497,7 +496,7 @@ pub async fn allocate(
         .map_err(|_| ApiError::bad_request("malformed server id"))?;
     let ip = state
         .networking
-        .allocate(id, server, Some(actor.user_id()), jiff::Timestamp::now())
+        .allocate(id, server, Some(actor.user_id), jiff::Timestamp::now())
         .await
         .map_err(ApiError::from)?;
     Ok(Json(pool_ip_view(&ip)))
@@ -518,12 +517,12 @@ pub async fn allocate(
     responses((status = 200, body = IpPoolView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn set_ptr(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<SetPtr>,
 ) -> Result<Json<IpPoolView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::IpPools).await?;
+    actor.require(Permission::IpPoolUpdate)?;
     let id: IpPoolId = id.parse().map_err(ApiError::from)?;
     let address: Ipv4Addr = request
         .address
@@ -549,11 +548,11 @@ pub async fn set_ptr(
     responses((status = 200, body = http_core::PageOf<IpLogView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_ip_logs(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     query: Query<PageQuery>,
 ) -> Result<Json<Page<IpLogView>>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::IpPools).await?;
+    actor.require(Permission::IpPoolList)?;
     let entries = state
         .networking
         .all_ip_logs()
@@ -584,13 +583,7 @@ pub async fn server_ip_log(
     let server = parse_server(&id)?;
     let _ = state
         .servers
-        .get(
-            app_servers::Actor {
-                user_id: user.id,
-                is_admin: user.is_admin,
-            },
-            server,
-        )
+        .get(server_actor(&state, &user).await?, server)
         .await
         .map_err(ApiError::from)?;
     let entries = state
@@ -613,11 +606,11 @@ pub async fn server_ip_log(
     responses((status = 200, body = http_core::PageOf<Ipv6SubnetView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_ipv6(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     query: Query<PageQuery>,
 ) -> Result<Json<Page<Ipv6SubnetView>>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::IpPools).await?;
+    actor.require(Permission::IpPoolList)?;
     let subnets = state.networking.list_ipv6().await.map_err(ApiError::from)?;
     Ok(Json(
         query.0.paginate(subnets.iter().map(ipv6_view).collect()),
@@ -637,11 +630,11 @@ pub async fn list_ipv6(
     responses((status = 201, body = Ipv6SubnetView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
 )]
 pub async fn create_ipv6(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<CreateIpv6>,
 ) -> Result<(StatusCode, Json<Ipv6SubnetView>), ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::IpPools).await?;
+    actor.require(Permission::IpPoolCreate)?;
     let gateway: Ipv6Addr = request
         .gateway
         .parse()
@@ -668,11 +661,11 @@ pub async fn create_ipv6(
     responses((status = 200, body = String), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"))
 )]
 pub async fn allocate_ipv6(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<String>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::IpPools).await?;
+    actor.require(Permission::IpPoolUpdate)?;
     let id: Ipv6SubnetId = id.parse().map_err(ApiError::from)?;
     let address = state
         .networking
@@ -694,13 +687,13 @@ pub async fn allocate_ipv6(
     responses((status = 200, body = http_core::PageOf<VpcView>), (status = 401, description = "no session"))
 )]
 pub async fn list_vpcs(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     query: Query<PageQuery>,
 ) -> Result<Json<Page<VpcView>>, ApiError> {
     let vpcs = state
         .networking
-        .list_vpcs(actor.user_id(), actor.is_admin())
+        .list_vpcs(actor.user_id, actor.is_admin())
         .await
         .map_err(ApiError::from)?;
     Ok(Json(query.0.paginate(vpcs.iter().map(vpc_view).collect())))
@@ -719,7 +712,7 @@ pub async fn list_vpcs(
     responses((status = 201, body = VpcView), (status = 401, description = "no session"), (status = 409, description = "conflict"), (status = 422, description = "validation"))
 )]
 pub async fn create_vpc(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<CreateVpc>,
 ) -> Result<(StatusCode, Json<VpcView>), ApiError> {
@@ -729,7 +722,7 @@ pub async fn create_vpc(
         .map_err(|_| ApiError::bad_request("malformed server group id"))?;
     let vpc = state
         .networking
-        .create_vpc(request.name, actor.user_id(), group)
+        .create_vpc(request.name, actor.user_id, group)
         .await
         .map_err(ApiError::from)?;
     Ok((StatusCode::CREATED, Json(vpc_view(&vpc))))
@@ -750,7 +743,7 @@ pub async fn create_vpc(
     responses((status = 200, body = VpcView), (status = 401, description = "no session"), (status = 404, description = "not found"), (status = 422, description = "validation"))
 )]
 pub async fn add_subnet(
-    AuthenticatedActor { .. }: AuthenticatedActor,
+    _actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<AddSubnet>,
@@ -781,7 +774,7 @@ pub async fn add_subnet(
     responses((status = 204, description = "deleted"), (status = 401, description = "no session"), (status = 404, description = "not found"), (status = 409, description = "conflict"))
 )]
 pub async fn delete_vpc(
-    AuthenticatedActor { .. }: AuthenticatedActor,
+    _actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
@@ -808,7 +801,7 @@ pub async fn delete_vpc(
     responses((status = 200, body = VpcView), (status = 401, description = "no session"), (status = 404, description = "not found"), (status = 409, description = "conflict"))
 )]
 pub async fn attach_vpc_server(
-    AuthenticatedActor { .. }: AuthenticatedActor,
+    _actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<AttachVpcServer>,
@@ -840,7 +833,7 @@ pub async fn attach_vpc_server(
     responses((status = 201, body = NatView), (status = 401, description = "no session"), (status = 404, description = "not found"))
 )]
 pub async fn create_nat(
-    AuthenticatedActor { .. }: AuthenticatedActor,
+    _actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<CreateNat>,
@@ -886,7 +879,7 @@ pub struct NatView {
     responses((status = 201, body = PeeringView), (status = 401, description = "no session"), (status = 422, description = "validation"))
 )]
 pub async fn request_peering(
-    AuthenticatedActor { .. }: AuthenticatedActor,
+    _actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<RequestPeering>,
 ) -> Result<(StatusCode, Json<PeeringView>), ApiError> {
@@ -934,7 +927,7 @@ pub struct PeeringView {
     responses((status = 200, body = PeeringView), (status = 401, description = "no session"), (status = 404, description = "not found"), (status = 409, description = "conflict"))
 )]
 pub async fn accept_peering(
-    AuthenticatedActor { .. }: AuthenticatedActor,
+    _actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<PeeringView>, ApiError> {
@@ -959,13 +952,13 @@ pub async fn accept_peering(
     responses((status = 200, body = http_core::PageOf<SecurityGroupView>), (status = 401, description = "no session"))
 )]
 pub async fn list_security_groups(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     query: Query<PageQuery>,
 ) -> Result<Json<Page<SecurityGroupView>>, ApiError> {
     let groups = state
         .networking
-        .list_security_groups(actor.user_id(), actor.is_admin())
+        .list_security_groups(actor.user_id, actor.is_admin())
         .await
         .map_err(ApiError::from)?;
     Ok(Json(query.0.paginate(
@@ -986,14 +979,14 @@ pub async fn list_security_groups(
     responses((status = 201, body = SecurityGroupView), (status = 401, description = "no session"), (status = 422, description = "validation"))
 )]
 pub async fn create_security_group(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Json(request): Json<CreateSecurityGroup>,
 ) -> Result<(StatusCode, Json<SecurityGroupView>), ApiError> {
     let owner = if actor.is_admin() {
         None
     } else {
-        Some(actor.user_id())
+        Some(actor.user_id)
     };
     let group = state
         .networking
@@ -1017,7 +1010,7 @@ pub async fn create_security_group(
     responses((status = 200, body = SecurityGroupView), (status = 401, description = "no session"), (status = 404, description = "not found"), (status = 422, description = "validation"))
 )]
 pub async fn add_security_rule(
-    AuthenticatedActor { .. }: AuthenticatedActor,
+    _actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<AddSecurityRule>,
@@ -1064,7 +1057,7 @@ pub async fn add_security_rule(
     responses((status = 204, description = "deleted"), (status = 401, description = "no session"), (status = 404, description = "not found"), (status = 409, description = "conflict"))
 )]
 pub async fn delete_security_group(
-    AuthenticatedActor { .. }: AuthenticatedActor,
+    _actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
@@ -1091,12 +1084,12 @@ pub async fn delete_security_group(
     responses((status = 200, body = BandwidthView), (status = 401, description = "no session"), (status = 404, description = "not found"))
 )]
 pub async fn record_bandwidth(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<RecordBandwidth>,
 ) -> Result<Json<BandwidthView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::IpPools).await?;
+    actor.require(Permission::IpPoolUpdate)?;
     let server = parse_server(&id)?;
     let record = state
         .networking
@@ -1131,13 +1124,7 @@ pub async fn list_bandwidth(
     let server = parse_server(&id)?;
     let _ = state
         .servers
-        .get(
-            app_servers::Actor {
-                user_id: user.id,
-                is_admin: user.is_admin,
-            },
-            server,
-        )
+        .get(server_actor(&state, &user).await?, server)
         .await
         .map_err(ApiError::from)?;
     let records = state
@@ -1168,13 +1155,7 @@ pub async fn unsuspend_bandwidth(
     let server = parse_server(&id)?;
     let _ = state
         .servers
-        .get(
-            app_servers::Actor {
-                user_id: user.id,
-                is_admin: user.is_admin,
-            },
-            server,
-        )
+        .get(server_actor(&state, &user).await?, server)
         .await
         .map_err(ApiError::from)?;
     state
@@ -1199,12 +1180,12 @@ pub async fn unsuspend_bandwidth(
     responses((status = 200, body = ServerBandwidthView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn set_bandwidth_limit(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<SetBandwidthLimit>,
 ) -> Result<Json<ServerBandwidthView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::IpPools).await?;
+    actor.require(Permission::IpPoolUpdate)?;
     let server = state
         .networking
         .set_bandwidth_limit(parse_server(&id)?, request.limit_gb)
@@ -1232,12 +1213,12 @@ pub async fn set_bandwidth_limit(
     responses((status = 200, body = SpeedCapsView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation"))
 )]
 pub async fn set_speed_caps(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<SetSpeedCaps>,
 ) -> Result<Json<SpeedCapsView>, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::IpPools).await?;
+    actor.require(Permission::IpPoolUpdate)?;
     let server = state
         .networking
         .set_speed_caps(
@@ -1270,12 +1251,12 @@ pub async fn set_speed_caps(
     responses((status = 204, description = "reset"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn reset_bandwidth(
-    AuthenticatedActor { actor, .. }: AuthenticatedActor,
+    actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<ResetBandwidth>,
 ) -> Result<StatusCode, ApiError> {
-    require_admin_for(&state, &actor, domain_platform::AclResource::IpPools).await?;
+    actor.require(Permission::IpPoolUpdate)?;
     state
         .networking
         .reset_bandwidth(parse_server(&id)?, &request.month)
@@ -1309,13 +1290,7 @@ pub async fn bandwidth_history(
     let server = parse_server(&id)?;
     let _ = state
         .servers
-        .get(
-            app_servers::Actor {
-                user_id: user.id,
-                is_admin: user.is_admin,
-            },
-            server,
-        )
+        .get(server_actor(&state, &user).await?, server)
         .await
         .map_err(ApiError::from)?;
     let now = jiff::Timestamp::now();
@@ -1354,6 +1329,30 @@ pub struct BandwidthRange {
     pub from: Option<String>,
     /// End instant, RFC 3339.
     pub to: Option<String>,
+}
+
+async fn server_actor(
+    state: &AppState,
+    user: &CurrentUser,
+) -> Result<app_servers::Actor, ApiError> {
+    let organizations = state
+        .organizations
+        .memberships_of_user(user.id)
+        .await
+        .map_err(ApiError::from)?
+        .into_iter()
+        .map(|membership| (membership.organization_id(), membership.role()))
+        .collect();
+    Ok(app_servers::Actor {
+        user_id: user.id,
+        is_admin: user.is_admin,
+        organizations,
+        allowed_nodes: state
+            .access
+            .allowed_node_ids(user.id)
+            .await
+            .map_err(ApiError::from)?,
+    })
 }
 
 fn parse_server(id: &str) -> Result<ServerId, ApiError> {
