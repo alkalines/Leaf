@@ -1825,3 +1825,40 @@ async fn suspend_pushes_state_is_a_no_op_twice_and_refuses_during_transfer() {
     .await;
     assert_eq!(refused.status(), StatusCode::CONFLICT);
 }
+
+#[tokio::test]
+async fn force_delete_removes_the_record_when_the_node_is_unreachable() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let mut server = provisioned(
+        ServerOwner::User(fixture.owner_id),
+        NodeId::new(),
+        "orphan",
+    );
+    server.set_provider_id(Some("missing-instance".to_owned()));
+    fixture.harness.servers.create(&server).await.expect("stored");
+
+    let response = send(
+        &app,
+        Request::builder()
+            .method("DELETE")
+            .uri(format!("/api/v1/servers/{}?force=true", server.id()))
+            .header("cookie", &fixture.admin)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let body: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert!(body["node_error"].is_string());
+    assert!(fixture
+        .harness
+        .servers
+        .find_by_id(server.id())
+        .await
+        .expect("reads")
+        .is_none());
+}

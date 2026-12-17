@@ -494,4 +494,25 @@ impl BackupService {
         }
         Ok(backup)
     }
+
+    /// Remove a server's backups, optionally keeping successful ones.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn delete_for_server(
+        &self,
+        server: ServerId,
+        keep_successful: bool,
+    ) -> Result<u64, DomainError> {
+        let mut removed = 0;
+        for backup in self.backups.list_by_server(server).await? {
+            if keep_successful && matches!(backup.status(), BackupStatus::Successful) {
+                continue;
+            }
+            self.backups.delete(backup.id()).await?;
+            removed += 1;
+        }
+        Ok(removed)
+    }
 }

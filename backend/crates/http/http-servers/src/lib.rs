@@ -897,20 +897,57 @@ pub async fn remove(
     user: CurrentUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<(StatusCode, Json<ServerView>), ApiError> {
+    Query(options): Query<DeleteServerOptions>,
+) -> Result<(StatusCode, Json<serde_json::Value>), ApiError> {
     let id = parse_server(&id)?;
+    if options.force {
+        user.require(domain_access::Permission::ServerDelete)?;
+    }
     let (_, actor) =
         actor_for_server(&state, user.id, user.permissions, user.is_admin, id, &[]).await?;
     actor.require_full_access().map_err(ApiError::from)?;
+    if options.force {
+        let (server, node_error) = state
+            .servers
+            .force_delete(actor, id)
+            .await
+            .map_err(ApiError::from)?;
+        state
+            .backups
+            .delete_for_server(id, options.keep_backups)
+            .await
+            .map_err(ApiError::from)?;
+        let mut body = serde_json::to_value(view(&server))
+            .map_err(|_| ApiError::from(DomainError::unavailable("serializing the server")))?;
+        body["node_error"] = serde_json::json!(node_error);
+        return Ok((StatusCode::ACCEPTED, Json(body)));
+    }
     state
         .servers
         .delete(actor.clone(), id)
         .await
         .map_err(ApiError::from)?;
-
+    state
+        .backups
+        .delete_for_server(id, options.keep_backups)
+        .await
+        .map_err(ApiError::from)?;
     let server = state.servers.get(actor, id).await.map_err(ApiError::from)?;
+    let body = serde_json::to_value(view(&server))
+        .map_err(|_| ApiError::from(DomainError::unavailable("serializing the server")))?;
+    Ok((StatusCode::ACCEPTED, Json(body)))
+}
 
-    Ok((StatusCode::ACCEPTED, Json(view(&server))))
+/// The deletion options of `DELETE /servers/{id}`.
+#[derive(Debug, Clone, Copy, Default, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DeleteServerOptions {
+    /// Remove the panel record even when the node is unreachable.
+    #[serde(default)]
+    pub force: bool,
+    /// Keep successful backups when removing the record.
+    #[serde(default)]
+    pub keep_backups: bool,
 }
 
 /// `POST /servers/{id}/power-actions`: request a power action.

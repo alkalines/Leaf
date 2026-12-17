@@ -536,6 +536,51 @@ impl ServerService {
             .await
     }
 
+    /// Force-delete a server even when its node is unreachable.
+    ///
+    /// Returns the removed record and the node error, when one occurred.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an invisible server and
+    /// [`DomainError::Forbidden`] without full access.
+    pub async fn force_delete(
+        &self,
+        actor: Actor,
+        id: ServerId,
+    ) -> Result<(Server, Option<String>), DomainError> {
+        let server = self.get(actor.clone(), id).await?;
+        actor.require_full_access()?;
+        let mut node_error = None;
+        if let (Some(provider_id), node_id) =
+            (server.provider_id().map(str::to_owned), server.node_id())
+            && let Err(error) = self.gateway.delete_instance(node_id, &provider_id).await
+        {
+            node_error = Some(error.to_string());
+        }
+        self.addresses.release(id, actor.user_id).await?;
+        for mut volume in self.volumes.list_by_server(id).await? {
+            if volume.is_attached() {
+                volume.detach(false, false)?;
+                self.volumes.update(&volume).await?;
+            }
+        }
+        for mut vpc in self.vpcs.list().await? {
+            if vpc.detach_server(id) {
+                self.vpcs.update(&vpc).await?;
+            }
+        }
+        self.servers.delete(id).await?;
+        self.record_activity(
+            actor.user_id,
+            "server:delete",
+            id,
+            serde_json::json!({ "force": true, "node_error": node_error }),
+        )
+        .await?;
+        Ok((server, node_error))
+    }
+
     /// The addresses a server holds, which the caller may see.
     ///
     /// # Errors

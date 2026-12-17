@@ -176,15 +176,19 @@ impl ProvisioningService {
             return Ok(());
         }
 
-        if let Some(provider_id) = stored.provider_id()
-            && let Err(error) = self
+        if let Some(provider_id) = stored.provider_id() {
+            match self
                 .gateway
                 .delete_instance(stored.node_id(), provider_id)
                 .await
-        {
-            stored.mark_failed(error.to_string());
-            self.servers.update(&stored).await?;
-            return Ok(());
+            {
+                Ok(()) | Err(DomainError::NotFound { .. }) => {}
+                Err(error) => {
+                    stored.mark_failed(error.to_string());
+                    self.servers.update(&stored).await?;
+                    return Ok(());
+                }
+            }
         }
 
         self.servers.delete(id).await
