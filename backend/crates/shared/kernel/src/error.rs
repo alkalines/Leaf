@@ -38,6 +38,17 @@ pub enum DomainError {
     #[error("{0} unavailable")]
     Unavailable(String),
 
+    /// The provider does not serve this operation.
+    #[error("unsupported operation: {0}")]
+    Unsupported(String),
+
+    /// The caller is throttled and may retry after a wait.
+    #[error("too many attempts; retry in {retry_after_seconds} seconds")]
+    RateLimited {
+        /// Seconds the caller must wait.
+        retry_after_seconds: u64,
+    },
+
     /// The caller exceeded a rate limit.
     #[error("{0}")]
     TooManyRequests(String),
@@ -69,6 +80,20 @@ impl DomainError {
     #[must_use]
     pub fn unavailable(dependency: impl Into<String>) -> Self {
         Self::Unavailable(dependency.into())
+    }
+
+    /// Build a [`DomainError::Unsupported`].
+    #[must_use]
+    pub fn unsupported(operation: impl Into<String>) -> Self {
+        Self::Unsupported(operation.into())
+    }
+
+    /// Build a [`DomainError::RateLimited`].
+    #[must_use]
+    pub fn rate_limited(retry_after_seconds: u64) -> Self {
+        Self::RateLimited {
+            retry_after_seconds,
+        }
     }
 }
 
@@ -103,6 +128,14 @@ mod tests {
         assert_eq!(
             DomainError::unavailable("node agent").to_string(),
             "node agent unavailable"
+        );
+    }
+
+    #[test]
+    fn unsupported_error_names_the_operation() {
+        assert_eq!(
+            DomainError::unsupported("live migrate").to_string(),
+            "unsupported operation: live migrate"
         );
     }
 }

@@ -13,7 +13,7 @@ This change extends that shape to the Virtualizor surface. It must not move busi
 - Every capability in the proposal gets a domain model, an application service, ports, adapters, HTTP routes, and screens following the existing layer rules.
 - The provider port grows in focused traits rather than one large trait, so a provider declares only what it serves and an unsupported operation returns an explicit error.
 - Long operations use the existing job queue and surface as tasks with progress.
-- Authorization derives from the verified session and admin ACLs, never from client-supplied ids.
+- Authorization derives from the verified session and the shared role permission vocabulary, never from client-supplied ids.
 
 **Non-Goals**
 
@@ -54,7 +54,7 @@ Node groups, server groups, and HA are panel-side scheduling and failover logic 
 
 ### Access, plans, and panel operations
 
-Admin ACLs are per-action permission grants on the admin account, checked by an extractor beside `AdminOnly`; root admin bypasses. Plans are resource and feature bundles referenced by servers and users, enforced in the domain services before any provider call. API credentials are hashed pairs with key id and secret shown once, with optional IP allowlist and API logging, authenticated by a bearer extractor that records the API log; MCP keys carry per-tool permissions. Panel security covers TOTP and email second factors, LDAP authentication, social login, login throttling, and SSO session handoff. Panel operations (updates, maintenance, SSL, database tools, support access, universal search, multi-virtualization) live in a `panel` domain and app crate with its own HTTP module; maintenance mode is a middleware guard that refuses non-admin writes with 503.
+Administrative authorization uses the shared role permission vocabulary from `overhaul-web-interface`: handlers take the `Actor` extractor and require an action permission, and root admin bypasses checks. Server subusers keep their finer-grained server permission set and are managed through the same admin permissions. Plans are resource and feature bundles referenced by servers and users, enforced in the domain services before any provider call. Administrator API credentials are hashed pairs with key id and secret shown once, with optional IP allowlist and logging metadata; user and organization API keys remain the bearer authentication surface owned by `overhaul-web-interface`. Panel settings (hostname, maintenance flags, support access, mail settings, and email templates) are stored in the shared `settings` table; branding and themes stay in `overhaul-web-interface`. Panel security ports LDAP authentication and login throttling onto the shared auth/session stack, and support access opens a timed support session that ends when the grant is revoked or expires. MCP is out of scope for this change. Panel operations (updates, maintenance, SSL, database tools, support access, universal search, multi-virtualization) live in a `panel` domain and app crate with its own HTTP module; maintenance mode is a middleware guard that refuses non-admin writes with 503.
 
 ### Frontend
 
@@ -69,7 +69,7 @@ Each new capability adds routes under `_app/` and admin sections under `_app/adm
 
 ## Migration Plan
 
-Migrations are additive: new tables for templates, ISOs, media groups, distributions, volumes, storage pools, storage servers, IP pools, IPv6 subnets, VPCs and their sub-tables, firewall plans and rules, backup destinations and plans, tasks, monitoring samples, alerts, ACLs, API credentials, plans, notices, email settings and templates, branding, recipes, hooks, import sources, baremetal hierarchy, load balancers, passthrough devices, and panel settings. Existing `servers`, `nodes`, `users`, and `allocations` gain nullable or defaulted columns so existing rows remain valid. Rollback drops the new tables and columns; no existing data is rewritten in place.
+Migrations are additive: new tables for templates, ISOs, media groups, distributions, volumes, storage pools, storage servers, IP pools, IPv6 subnets, VPCs and their sub-tables, firewall plans and rules, backup destinations and plans, tasks, monitoring samples, alerts, administrator API credentials, plans, notices, email templates, recipes, hooks, import sources, baremetal hierarchy, load balancers, passthrough devices, and console sessions. Roles, role assignments, device sessions, API keys, settings, organizations, and identity providers come from `overhaul-web-interface`; this change adds only the `subusers` table and stores panel/LDAP settings in the shared `settings` table. Existing `servers`, `nodes`, `users`, and `allocations` gain nullable or defaulted columns so existing rows remain valid. Rollback drops the new tables and columns; no existing data is rewritten in place.
 
 ## Open Questions
 

@@ -71,6 +71,33 @@ impl UnixSocketTransport {
             .await
             .map_err(|error| IncusError::Transport(error.to_string()))
     }
+
+    /// Build one request and read its body as text.
+    async fn send_text(&self, method: reqwest::Method, path: &str) -> Result<String, IncusError> {
+        let url = format!("{}{API}{path}", self.configuration.base_path);
+        let response = self
+            .configuration
+            .client
+            .request(method, &url)
+            .send()
+            .await
+            .map_err(|error| IncusError::Transport(error.to_string()))?;
+        let status = response.status();
+
+        if !status.is_success() {
+            let detail = response.text().await.unwrap_or_default();
+
+            return Err(IncusError::Refused {
+                status: status.as_u16(),
+                detail,
+            });
+        }
+
+        response
+            .text()
+            .await
+            .map_err(|error| IncusError::Transport(error.to_string()))
+    }
 }
 
 /// Read the operation id out of a response, which Incus writes as a URL.
@@ -131,14 +158,26 @@ impl IncusTransport for UnixSocketTransport {
     async fn create(&self, request: &IncusCreateRequest) -> Result<IncusOperation, IncusError> {
         // Incus takes the instance as a source plus the settings it should have
         // once it exists; both are part of the same POST.
+        let mut config = json!({
+            "limits.cpu": request.cores.to_string(),
+            "limits.memory": format!("{}MiB", request.memory_mb),
+        });
+        // A VM's VNC console is QEMU's own VNC websocket bound to loopback;
+        // Incus' VGA console is SPICE, which noVNC does not speak.
+        if request.kind == "virtual-machine"
+            && let Some(object) = config.as_object_mut()
+        {
+            let ports = crate::vnc::ports(&request.name);
+            object.insert(
+                "raw.qemu".to_owned(),
+                json!(crate::vnc::raw_qemu("en-us", ports)),
+            );
+        }
         let body = json!({
             "name": request.name,
             "type": request.kind,
             "source": image_source(&request.image),
-            "config": {
-                "limits.cpu": request.cores.to_string(),
-                "limits.memory": format!("{}MiB", request.memory_mb),
-            },
+            "config": config,
             "devices": {
                 "root": {
                     "type": "disk",
@@ -229,6 +268,23 @@ impl IncusTransport for UnixSocketTransport {
             .await?;
 
         operation_of(&response)
+    }
+
+    async fn request(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<Value, IncusError> {
+        let method = reqwest::Method::from_bytes(method.as_bytes())
+            .map_err(|error| IncusError::Transport(format!("bad method {method}: {error}")))?;
+        self.send(method, path, body).await
+    }
+
+    async fn request_text(&self, method: &str, path: &str) -> Result<String, IncusError> {
+        let method = reqwest::Method::from_bytes(method.as_bytes())
+            .map_err(|error| IncusError::Transport(format!("bad method {method}: {error}")))?;
+        self.send_text(method, path).await
     }
 }
 

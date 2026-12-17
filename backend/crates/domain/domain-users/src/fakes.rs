@@ -6,6 +6,9 @@ use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::UserId;
 
+use crate::directory::{
+    AuthSettingsRepository, DirectoryAuthenticator, LdapSettings, LoginThrottle,
+};
 use crate::email::Email;
 use crate::repository::UserRepository;
 use crate::token::AuthToken;
@@ -192,6 +195,89 @@ impl TokenRepository for InMemoryTokenRepository {
             .expect("the token lock is not poisoned")
             .retain(|token| !(token.user_id() == user_id && token.kind() == kind));
         Ok(())
+    }
+}
+
+/// An [`AuthSettingsRepository`] that keeps the LDAP settings and throttle
+/// policy in memory.
+#[derive(Debug, Default)]
+pub struct InMemoryAuthSettingsRepository {
+    ldap: Mutex<Option<LdapSettings>>,
+    throttle: Mutex<LoginThrottle>,
+}
+
+impl InMemoryAuthSettingsRepository {
+    fn lock_ldap(&self) -> std::sync::MutexGuard<'_, Option<LdapSettings>> {
+        self.ldap
+            .lock()
+            .expect("the LDAP settings lock is not poisoned")
+    }
+
+    fn lock_throttle(&self) -> std::sync::MutexGuard<'_, LoginThrottle> {
+        self.throttle
+            .lock()
+            .expect("the throttle lock is not poisoned")
+    }
+}
+
+#[async_trait]
+impl AuthSettingsRepository for InMemoryAuthSettingsRepository {
+    async fn load_ldap(&self) -> Result<Option<LdapSettings>, DomainError> {
+        Ok(self.lock_ldap().clone())
+    }
+
+    async fn save_ldap(&self, settings: &LdapSettings) -> Result<(), DomainError> {
+        *self.lock_ldap() = Some(settings.clone());
+        Ok(())
+    }
+
+    async fn load_login_throttle(&self) -> Result<LoginThrottle, DomainError> {
+        Ok(*self.lock_throttle())
+    }
+
+    async fn save_login_throttle(&self, throttle: &LoginThrottle) -> Result<(), DomainError> {
+        *self.lock_throttle() = *throttle;
+        Ok(())
+    }
+}
+
+/// A [`DirectoryAuthenticator`] that accepts a fixed password when LDAP is
+/// enabled.
+#[derive(Debug, Default)]
+pub struct InMemoryDirectoryAuthenticator {
+    expected: Mutex<Option<String>>,
+}
+
+impl InMemoryDirectoryAuthenticator {
+    /// Accept credentials whose password equals `password`.
+    pub fn accept_password(&self, password: Option<String>) {
+        *self
+            .expected
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = password;
+    }
+}
+
+#[async_trait]
+impl DirectoryAuthenticator for InMemoryDirectoryAuthenticator {
+    async fn verify(
+        &self,
+        settings: &LdapSettings,
+        _email: &str,
+        password: &str,
+    ) -> Result<(), DomainError> {
+        if !settings.is_enabled() {
+            return Err(DomainError::Forbidden);
+        }
+        match self
+            .expected
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_deref()
+        {
+            Some(expected) if expected == password => Ok(()),
+            _ => Err(DomainError::Forbidden),
+        }
     }
 }
 

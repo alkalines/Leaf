@@ -8,6 +8,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
+use domain_media::IsoRepository;
 use domain_nodes::NodeRepository;
 use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec};
 use futures::{SinkExt, StreamExt};
@@ -331,6 +332,186 @@ async fn creating_a_server_returns_202_and_enqueues_provisioning() {
 }
 
 #[tokio::test]
+async fn creating_a_server_without_an_image_or_template_is_rejected() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let body = format!(
+        r#"{{"node_id":"{}","name":"empty","kind":"container","cores":1,"memory_mb":512,"disk_gb":5,"image":""}}"#,
+        fixture.node
+    );
+    let response = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/servers")
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        fixture.harness.jobs.enqueued(),
+        Vec::<domain_servers::job::Job>::new()
+    );
+}
+
+#[tokio::test]
+async fn addresses_are_allocated_on_create_and_visible_to_the_owner() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let body = format!(
+        r#"{{"node_id":"{}","name":"with-ipv6","kind":"container","cores":1,"memory_mb":512,"disk_gb":5,"image":"images:alpine/3.22","ipv6":true}}"#,
+        fixture.node
+    );
+    let response = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/servers")
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    let created = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let created: serde_json::Value = serde_json::from_slice(&created).expect("a view");
+    let id = created["id"].as_str().expect("a server id");
+
+    let listed = send(
+        &app,
+        Request::builder()
+            .method("GET")
+            .uri(format!("/api/v1/servers/{id}/addresses"))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    let listed_body = axum::body::to_bytes(listed.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let addresses: Vec<serde_json::Value> =
+        serde_json::from_slice(&listed_body).expect("addresses");
+    assert!(
+        addresses.iter().any(|address| address["ipv6"] == true),
+        "{addresses:?}"
+    );
+    assert!(
+        addresses
+            .iter()
+            .any(|address| address["primary"] == true && address["ipv6"] == false),
+        "{addresses:?}"
+    );
+
+    let stranger = send(
+        &app,
+        Request::builder()
+            .method("GET")
+            .uri(format!("/api/v1/servers/{id}/addresses"))
+            .header("cookie", &fixture.stranger)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(stranger.status(), StatusCode::NOT_FOUND);
+}
+
+async fn store_iso(harness: &Harness, node: NodeId, name: &str, size: u64) -> domain_media::Iso {
+    let mut iso = domain_media::Iso::new(
+        domain_media::IsoId::new(),
+        name.to_owned(),
+        domain_media::MediaSource::url(format!("https://example.test/{name}"))
+            .expect("a valid url"),
+        "Linux".to_owned(),
+        domain_media::Architecture::X86_64,
+    )
+    .expect("a valid iso");
+    iso.confirm_on(node, size);
+    harness.isos.create(&iso).await.expect("the iso is stored");
+    iso
+}
+
+async fn post_iso(app: &Router, fixture: &Fixture, iso: domain_media::IsoId) -> Response {
+    send(
+        app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/iso", fixture.server))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(format!(
+                r#"{{"iso_id":"{iso}","slot":"primary"}}"#
+            )))
+            .expect("a valid request"),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn attaching_and_detaching_an_iso_through_the_cdrom_slot() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let iso = store_iso(&fixture.harness, fixture.node, "debian.iso", 1_024).await;
+
+    let attached = post_iso(&app, &fixture, iso.id()).await;
+    let status = attached.status();
+    let body = axum::body::to_bytes(attached.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let view: serde_json::Value = serde_json::from_slice(&body).expect("a view");
+    assert_eq!(
+        view["advanced"]["cdrom_primary"],
+        iso.id().to_string(),
+        "{view}"
+    );
+
+    let detached = send(
+        &app,
+        Request::builder()
+            .method("DELETE")
+            .uri(format!("/api/v1/servers/{}/iso", fixture.server))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"slot":"primary"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(detached.status(), StatusCode::OK);
+    let detached_body = axum::body::to_bytes(detached.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let view: serde_json::Value = serde_json::from_slice(&detached_body).expect("a view");
+    assert_eq!(view["advanced"]["cdrom_primary"], serde_json::Value::Null);
+}
+
+#[tokio::test]
+async fn an_unknown_or_occupied_iso_slot_is_refused() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let first = store_iso(&fixture.harness, fixture.node, "debian.iso", 1_024).await;
+    let second = store_iso(&fixture.harness, fixture.node, "ubuntu.iso", 2_048).await;
+
+    let unknown = post_iso(&app, &fixture, domain_media::IsoId::new()).await;
+    assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+
+    let attached = post_iso(&app, &fixture, first.id()).await;
+    assert_eq!(attached.status(), StatusCode::OK);
+    let occupied = post_iso(&app, &fixture, second.id()).await;
+    assert_eq!(occupied.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
 async fn the_owner_receives_stats_frames() {
     let fixture = fixture().await;
     let address = serve(&fixture.harness).await;
@@ -402,6 +583,642 @@ async fn a_stranger_cannot_open_the_console() {
     .await;
 
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn the_owner_sets_a_supported_keymap_and_reads_it_back() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let set = send(
+        &app,
+        Request::builder()
+            .method("PUT")
+            .uri(format!("/api/v1/servers/{}/vnc/keymap", fixture.server))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"keymap":"de-de"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(set.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(set.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let keymap: serde_json::Value = serde_json::from_slice(&body).expect("a keymap document");
+    assert_eq!(keymap["keymap"], "de-de", "{keymap}");
+
+    let read = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/servers/{}/vnc/keymap", fixture.server))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(read.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(read.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let keymap: serde_json::Value = serde_json::from_slice(&body).expect("a keymap document");
+    assert_eq!(keymap["keymap"], "de-de", "{keymap}");
+}
+
+#[tokio::test]
+async fn an_unsupported_keymap_is_422() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let response = send(
+        &app,
+        Request::builder()
+            .method("PUT")
+            .uri(format!("/api/v1/servers/{}/vnc/keymap", fixture.server))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"keymap":"klingon"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn a_vnc_password_is_stored_encrypted_and_never_returned() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let set = send(
+        &app,
+        Request::builder()
+            .method("PUT")
+            .uri(format!("/api/v1/servers/{}/vnc/password", fixture.server))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"password":"s3cret"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(set.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(set.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let text = String::from_utf8_lossy(&body);
+    assert!(!text.contains("s3cret"), "password leaked: {text}");
+
+    let stored = fixture
+        .harness
+        .servers
+        .find_by_id(fixture.server)
+        .await
+        .expect("stored")
+        .expect("exists");
+    assert_eq!(stored.vnc_password_ciphertext(), Some("terc3s"));
+}
+
+#[tokio::test]
+async fn opening_a_vnc_session_on_a_running_vm_records_it() {
+    let node_id = NodeId::new();
+    let harness = Harness::new(node_id);
+    let app = app(&harness);
+    harness
+        .state
+        .auth
+        .register("admin@example.com", "pw")
+        .await
+        .expect("registers");
+    let owner = harness
+        .state
+        .auth
+        .register("owner@example.com", "pw")
+        .await
+        .expect("registers");
+    let node = domain_nodes::Node::new(
+        node_id,
+        "node-a".to_owned(),
+        "10.0.0.5".to_owned(),
+        7171,
+        "rack-a".to_owned(),
+        domain_nodes::NodeStatus::Online,
+    )
+    .expect("a valid node");
+    harness.nodes.create(&node).await.expect("stored");
+    let mut server = Server::new(
+        ServerId::new(),
+        ServerOwner::User(owner.id()),
+        node_id,
+        "vm".to_owned(),
+        ServerKind::Vm,
+        spec(),
+    )
+    .expect("a valid server");
+    server.set_provider_id(Some("fake-vm".to_owned()));
+    server.mark_running().expect("running");
+    harness.servers.create(&server).await.expect("stored");
+    let cookie = login(&app, "owner@example.com", "pw").await;
+
+    let opened = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/vnc/sessions", server.id()))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(opened.status(), StatusCode::OK);
+
+    let listed = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/servers/{}/console-sessions", server.id()))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(listed.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let sessions: serde_json::Value = serde_json::from_slice(&body).expect("a list");
+    let items = sessions.as_array().expect("an array");
+    assert_eq!(items.len(), 1, "{sessions}");
+    assert_eq!(items[0]["keymap"], "en-us", "{sessions}");
+    assert_eq!(items[0]["port"], 5900, "{sessions}");
+}
+
+async fn lifecycle_call(
+    app: &Router,
+    method: &str,
+    cookie: &str,
+    path: &str,
+    body: Option<serde_json::Value>,
+) -> Response {
+    let builder = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("cookie", cookie)
+        .header("content-type", "application/json");
+    let body = body.map_or_else(Body::empty, |value| Body::from(value.to_string()));
+    send(app, builder.body(body).expect("a valid request")).await
+}
+
+async fn lifecycle_json(response: Response) -> serde_json::Value {
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    serde_json::from_slice(&body).expect("a JSON document")
+}
+
+struct Lifecycle {
+    harness: Harness,
+    app: Router,
+    admin: String,
+    owner: String,
+    server: ServerId,
+    node: NodeId,
+}
+
+async fn lifecycle_fixture() -> Lifecycle {
+    let node_id = NodeId::new();
+    let harness = Harness::new(node_id);
+    let app = app(&harness);
+    let admin_account = harness
+        .state
+        .auth
+        .register("admin@example.com", "pw")
+        .await
+        .expect("registers");
+    harness.grant_root_admin(admin_account.id()).await;
+    let owner = harness
+        .state
+        .auth
+        .register("owner@example.com", "pw")
+        .await
+        .expect("registers");
+    harness
+        .state
+        .auth
+        .register("stranger@example.com", "pw")
+        .await
+        .expect("registers");
+    let node = domain_nodes::Node::new(
+        node_id,
+        "node-a".to_owned(),
+        "10.0.0.5".to_owned(),
+        7171,
+        "rack-a".to_owned(),
+        domain_nodes::NodeStatus::Online,
+    )
+    .expect("a valid node");
+    harness.nodes.create(&node).await.expect("stored");
+    let server = provisioned(ServerOwner::User(owner.id()), node.id(), "mine");
+    harness.servers.create(&server).await.expect("stored");
+    let admin = login(&app, "admin@example.com", "pw").await;
+    let owner = login(&app, "owner@example.com", "pw").await;
+    Lifecycle {
+        harness,
+        app,
+        admin,
+        owner,
+        server: server.id(),
+        node: node.id(),
+    }
+}
+
+#[tokio::test]
+async fn notes_tags_self_shutdown_and_lock_follow_the_domain_rules() {
+    let lifecycle = lifecycle_fixture().await;
+    let app = &lifecycle.app;
+    let path = format!("/api/v1/servers/{}", lifecycle.server);
+
+    let notes = lifecycle_call(
+        app,
+        "PUT",
+        &lifecycle.owner,
+        &format!("{path}/notes"),
+        Some(serde_json::json!({ "notes": "prod", "tags": ["web", "prod"] })),
+    )
+    .await;
+    assert_eq!(notes.status(), StatusCode::OK);
+    let notes = lifecycle_json(notes).await;
+    assert_eq!(notes["notes"], "prod");
+    assert_eq!(notes["tags"].as_array().expect("tags").len(), 2);
+
+    let blank_tag = lifecycle_call(
+        app,
+        "PUT",
+        &lifecycle.owner,
+        &format!("{path}/notes"),
+        Some(serde_json::json!({ "tags": [" "] })),
+    )
+    .await;
+    assert_eq!(blank_tag.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let shutdown = lifecycle_call(
+        app,
+        "PUT",
+        &lifecycle.owner,
+        &format!("{path}/self-shutdown"),
+        Some(serde_json::json!({ "hour": 4, "minute": 30 })),
+    )
+    .await;
+    assert_eq!(shutdown.status(), StatusCode::OK);
+    assert_eq!(lifecycle_json(shutdown).await["self_shutdown"]["hour"], 4);
+
+    let half = lifecycle_call(
+        app,
+        "PUT",
+        &lifecycle.owner,
+        &format!("{path}/self-shutdown"),
+        Some(serde_json::json!({ "hour": 4 })),
+    )
+    .await;
+    assert_eq!(half.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let owner_lock = lifecycle_call(
+        app,
+        "PUT",
+        &lifecycle.owner,
+        &format!("{path}/lock"),
+        Some(serde_json::json!({ "locked": true })),
+    )
+    .await;
+    assert_eq!(owner_lock.status(), StatusCode::FORBIDDEN);
+
+    let locked = lifecycle_call(
+        app,
+        "PUT",
+        &lifecycle.admin,
+        &format!("{path}/lock"),
+        Some(serde_json::json!({ "locked": true })),
+    )
+    .await;
+    assert_eq!(locked.status(), StatusCode::OK);
+    assert_eq!(lifecycle_json(locked).await["locked"], true);
+
+    let locked_shutdown = lifecycle_call(
+        app,
+        "PUT",
+        &lifecycle.owner,
+        &format!("{path}/self-shutdown"),
+        Some(serde_json::json!({ "hour": 5, "minute": 0 })),
+    )
+    .await;
+    assert_eq!(locked_shutdown.status(), StatusCode::CONFLICT);
+
+    let stranger = login(app, "stranger@example.com", "pw").await;
+    let invisible = lifecycle_call(
+        app,
+        "PUT",
+        &stranger,
+        &format!("{path}/notes"),
+        Some(serde_json::json!({ "notes": "stolen" })),
+    )
+    .await;
+    assert_eq!(invisible.status(), StatusCode::NOT_FOUND);
+
+    let unlocked = lifecycle_call(
+        app,
+        "PUT",
+        &lifecycle.admin,
+        &format!("{path}/lock"),
+        Some(serde_json::json!({ "locked": false })),
+    )
+    .await;
+    assert_eq!(unlocked.status(), StatusCode::OK);
+    assert_eq!(lifecycle_json(unlocked).await["locked"], false);
+}
+
+#[tokio::test]
+async fn configuration_and_suspension_are_administrator_controls() {
+    let lifecycle = lifecycle_fixture().await;
+    let app = &lifecycle.app;
+    let path = format!("/api/v1/servers/{}", lifecycle.server);
+
+    let configuration = lifecycle_call(
+        app,
+        "PUT",
+        &lifecycle.admin,
+        &format!("{path}/configuration"),
+        Some(serde_json::json!({
+            "boot_order": ["disk", "cdrom"],
+            "cpu_mode": "host-passthrough",
+            "disk_cache": "writeback",
+            "io_mode": "threads",
+            "iops_limit": 500,
+            "mac_anti_spoofing": true
+        })),
+    )
+    .await;
+    assert_eq!(configuration.status(), StatusCode::OK);
+    let configuration = lifecycle_json(configuration).await;
+    assert_eq!(configuration["advanced"]["boot_order"][0], "disk");
+    assert_eq!(configuration["advanced"]["iops_limit"], 500);
+    assert_eq!(configuration["advanced"]["mac_anti_spoofing"], true);
+
+    let owner_configuration = lifecycle_call(
+        app,
+        "PUT",
+        &lifecycle.owner,
+        &format!("{path}/configuration"),
+        Some(serde_json::json!({ "io_mode": "native" })),
+    )
+    .await;
+    assert_eq!(owner_configuration.status(), StatusCode::FORBIDDEN);
+
+    let bad_configuration = lifecycle_call(
+        app,
+        "PUT",
+        &lifecycle.admin,
+        &format!("{path}/configuration"),
+        Some(serde_json::json!({ "boot_order": ["floppy"] })),
+    )
+    .await;
+    assert_eq!(bad_configuration.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let owner_suspend = lifecycle_call(
+        app,
+        "POST",
+        &lifecycle.owner,
+        &format!("{path}/suspend"),
+        None,
+    )
+    .await;
+    assert_eq!(owner_suspend.status(), StatusCode::FORBIDDEN);
+
+    let suspend = lifecycle_call(
+        app,
+        "POST",
+        &lifecycle.admin,
+        &format!("{path}/suspend"),
+        None,
+    )
+    .await;
+    assert_eq!(suspend.status(), StatusCode::OK);
+    assert_eq!(lifecycle_json(suspend).await["suspended"], true);
+
+    let unsuspend = lifecycle_call(
+        app,
+        "POST",
+        &lifecycle.owner,
+        &format!("{path}/unsuspend"),
+        None,
+    )
+    .await;
+    assert_eq!(unsuspend.status(), StatusCode::OK);
+    assert_eq!(lifecycle_json(unsuspend).await["suspended"], false);
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the lifecycle scenario covers rebuild, resize, clone, and rescue in one flow"
+)]
+#[tokio::test]
+async fn rebuild_resize_clone_and_rescue_enqueue_or_refuse_by_capability() {
+    let lifecycle = lifecycle_fixture().await;
+    let app = &lifecycle.app;
+    let path = format!("/api/v1/servers/{}", lifecycle.server);
+
+    let short_password = lifecycle_call(
+        app,
+        "POST",
+        &lifecycle.owner,
+        &format!("{path}/rebuild"),
+        Some(serde_json::json!({ "template": "alpine", "root_password": "short" })),
+    )
+    .await;
+    assert_eq!(short_password.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let rebuild = lifecycle_call(
+        app,
+        "POST",
+        &lifecycle.owner,
+        &format!("{path}/rebuild"),
+        Some(serde_json::json!({
+            "template": "alpine",
+            "root_password": "long-enough-password",
+            "hostname": "rebuilt.example.com"
+        })),
+    )
+    .await;
+    assert_eq!(rebuild.status(), StatusCode::ACCEPTED);
+    assert_eq!(lifecycle_json(rebuild).await["status"], "rebuilding");
+    assert!(
+        lifecycle
+            .harness
+            .jobs
+            .enqueued()
+            .iter()
+            .any(|job| matches!(job, domain_servers::job::Job::Rebuild { .. }))
+    );
+
+    let busy = lifecycle_call(
+        app,
+        "POST",
+        &lifecycle.owner,
+        &format!("{path}/rebuild"),
+        Some(serde_json::json!({
+            "template": "alpine",
+            "root_password": "long-enough-password"
+        })),
+    )
+    .await;
+    assert_eq!(busy.status(), StatusCode::CONFLICT);
+
+    let fresh = lifecycle_fixture().await;
+    let app = &fresh.app;
+    let path = format!("/api/v1/servers/{}", fresh.server);
+
+    let resize = lifecycle_call(
+        app,
+        "POST",
+        &fresh.owner,
+        &format!("{path}/resize"),
+        Some(serde_json::json!({
+            "cores": 4,
+            "memory_mb": 2048,
+            "disk_gb": 20
+        })),
+    )
+    .await;
+    assert_eq!(resize.status(), StatusCode::ACCEPTED);
+    assert_eq!(lifecycle_json(resize).await["status"], "resizing");
+    assert!(
+        fresh
+            .harness
+            .jobs
+            .enqueued()
+            .iter()
+            .any(|job| matches!(job, domain_servers::job::Job::Resize { .. }))
+    );
+
+    let clone_fixture = lifecycle_fixture().await;
+    let clone = lifecycle_call(
+        &clone_fixture.app,
+        "POST",
+        &clone_fixture.owner,
+        &format!("/api/v1/servers/{}/clone", clone_fixture.server),
+        Some(serde_json::json!({ "name": "clone-1" })),
+    )
+    .await;
+    assert_eq!(clone.status(), StatusCode::ACCEPTED);
+    assert_eq!(lifecycle_json(clone).await["status"], "running");
+    let clone_jobs = clone_fixture.harness.jobs.enqueued();
+    assert!(
+        !clone_jobs
+            .iter()
+            .any(|job| matches!(job, domain_servers::job::Job::Provision { .. })),
+        "a second create would duplicate the instance: {clone_jobs:?}"
+    );
+
+    let rescue_fixture = lifecycle_fixture().await;
+    let rescue_path = format!("/api/v1/servers/{}", rescue_fixture.server);
+    let rescue = lifecycle_call(
+        &rescue_fixture.app,
+        "POST",
+        &rescue_fixture.owner,
+        &format!("{rescue_path}/rescue"),
+        Some(serde_json::json!({ "password": "rescue-pw" })),
+    )
+    .await;
+    assert_eq!(rescue.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let disabled = lifecycle_call(
+        &rescue_fixture.app,
+        "DELETE",
+        &rescue_fixture.owner,
+        &format!("{rescue_path}/rescue"),
+        None,
+    )
+    .await;
+    assert_eq!(disabled.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn migrate_and_migrate_disk_enforce_authorization_and_destination() {
+    let lifecycle = lifecycle_fixture().await;
+    let app = &lifecycle.app;
+    let path = format!("/api/v1/servers/{}", lifecycle.server);
+
+    let bad_target = lifecycle_call(
+        app,
+        "POST",
+        &lifecycle.admin,
+        &format!("{path}/migrate"),
+        Some(serde_json::json!({ "target_node": "not-a-node" })),
+    )
+    .await;
+    assert_eq!(bad_target.status(), StatusCode::BAD_REQUEST);
+
+    let same_node = lifecycle_call(
+        app,
+        "POST",
+        &lifecycle.admin,
+        &format!("{path}/migrate"),
+        Some(serde_json::json!({ "target_node": lifecycle.node.to_string() })),
+    )
+    .await;
+    assert_eq!(same_node.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let owner_migrate = lifecycle_call(
+        app,
+        "POST",
+        &lifecycle.owner,
+        &format!("{path}/migrate"),
+        Some(serde_json::json!({ "target_node": NodeId::new().to_string() })),
+    )
+    .await;
+    assert_eq!(owner_migrate.status(), StatusCode::FORBIDDEN);
+
+    let same_pool = lifecycle_call(
+        app,
+        "POST",
+        &lifecycle.admin,
+        &format!("{path}/migrate-disk"),
+        Some(serde_json::json!({ "from_pool": "leaf", "to_pool": "leaf" })),
+    )
+    .await;
+    assert_eq!(same_pool.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let owner_disk = lifecycle_call(
+        app,
+        "POST",
+        &lifecycle.owner,
+        &format!("{path}/migrate-disk"),
+        Some(serde_json::json!({ "from_pool": "leaf", "to_pool": "leaf2" })),
+    )
+    .await;
+    assert_eq!(owner_disk.status(), StatusCode::FORBIDDEN);
+
+    let disk = lifecycle_call(
+        app,
+        "POST",
+        &lifecycle.admin,
+        &format!("{path}/migrate-disk"),
+        Some(serde_json::json!({ "from_pool": "leaf", "to_pool": "leaf2" })),
+    )
+    .await;
+    assert_eq!(disk.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let plan = lifecycle_call(
+        app,
+        "POST",
+        &lifecycle.owner,
+        &format!("{path}/plan"),
+        Some(serde_json::json!({
+            "plan_id": "01a28000-0000-7000-8000-000000000001",
+            "cores": 1,
+            "memory_mb": 512,
+            "disk_gb": 5
+        })),
+    )
+    .await;
+    assert_eq!(plan.status(), StatusCode::CONFLICT);
 }
 
 async fn organization(harness: &Harness, owner: UserId, slug: &str) -> OrganizationId {

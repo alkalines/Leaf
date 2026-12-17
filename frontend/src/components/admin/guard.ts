@@ -1,7 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query"
 import { redirect } from "@tanstack/react-router"
 import { requireSession } from "@/features/sessions/guard"
-import { type AdminCapability, isCapabilityAvailable } from "./capabilities"
 import { canAccessAdmin, canUsePermissions } from "./permissions"
 
 /// The guard for the whole administration area: a signed-in account without
@@ -25,25 +24,6 @@ export async function requireAdminPermission(
   const session = await requireAdminAccess(queryClient)
 
   if (!canUsePermissions(session, permissions)) {
-    throw redirect({ to: "/admin" })
-  }
-
-  return session
-}
-
-/// The guard for an integration-gated section: the route stays unreachable
-/// while its capability is unavailable.
-export async function requireAdminCapability(
-  queryClient: QueryClient,
-  permissions: readonly string[],
-  capability: AdminCapability,
-) {
-  const session = await requireAdminAccess(queryClient)
-
-  if (
-    !isCapabilityAvailable(capability) ||
-    !canUsePermissions(session, permissions)
-  ) {
     throw redirect({ to: "/admin" })
   }
 

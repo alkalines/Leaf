@@ -11,29 +11,58 @@ use std::time::Duration;
 
 use agent_client::{AgentPool, NodeAddress, NodeLookup, PkiMaterial};
 use anyhow::{Context, bail};
-use app_access::AccessService;
+use app_access::{AccessService, ClientFeatures, SubuserService};
 use app_api_keys::ApiKeyService;
 use app_auth::{AuthPorts, AuthService, RegisterInput};
+use app_backups::BackupService;
+use app_clustering::ClusteringService;
+use app_dns::DnsService;
+use app_firewall::FirewallService;
+use app_media::MediaService;
+use app_networking::NetworkingService;
 use app_nodes::NodeService;
+use app_operations::OperationsService;
 use app_organizations::OrganizationService;
+use app_platform::{PanelPorts, PanelService, PlatformService, ToolsService};
 use app_servers::ServerService;
 use app_settings::SettingsService;
 use app_sso::{SsoPorts, SsoService};
+use app_storage::StorageService;
 use axum::Router;
 use axum::http::{HeaderValue, Method, header};
-use crypto::{Argon2Hasher, TotpCode};
+use crypto::{AeadCipher, Argon2Hasher, TotpCode};
+use domain_access::{AccessEvent, AccessEvents};
 use domain_users::{ProfilePreferences, User};
 use jobs::ApalisJobQueue;
 use leaf_config::ApiConfig;
+use leaf_kernel::cipher::SecretCipher;
 use leaf_kernel::clock::Clock;
 use leaf_kernel::clock::SystemClock;
+use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, RoleId, UserId};
+use panel_adapters::{
+    AcmeChallenges, CertificateService, HttpUpdateSource, LdapDirectoryAuthenticator,
+    PgDatabaseMaintenance, SmtpMailer, SystemPanelHost,
+};
 use persistence::{
-    DeviceSessionIssuer, PgActiveOrganizationStore, PgApiKeyRepository, PgChallengeStore,
-    PgEmailChangeLog, PgEmailChangeRepository, PgIdentityProviderRepository,
-    PgLinkedIdentityRepository, PgNodeRepository, PgOrganizationRepository, PgPasskeyRepository,
-    PgRoleRepository, PgServerRepository, PgSessionRepository, PgSettingsRepository,
-    PgTokenRepository, PgUserRepository,
+    DeviceSessionIssuer, PgActiveOrganizationStore, PgApiKeyRepository, PgAuditLogRepository,
+    PgAuthSettingsRepository, PgBackupPlanRepository, PgBackupRepository, PgBackupServerRepository,
+    PgBaremetalRepository, PgChallengeStore, PgConsoleSessionRepository, PgContainerRepository,
+    PgDiskRepository, PgDistributionRepository, PgDnsPlanRepository, PgDnsServerRepository,
+    PgDnsZoneRepository, PgDomainForwardingRepository, PgEmailChangeLog, PgEmailChangeRepository,
+    PgEmailTemplateRepository, PgFileRepository, PgFirewallPlanRepository,
+    PgHighAvailabilityRepository, PgHookRepository, PgIdentityProviderRepository,
+    PgImportSourceRepository, PgInstalledApplicationRepository, PgIpPoolRepository,
+    PgIpv6SubnetRepository, PgIsoRepository, PgLinkedIdentityRepository, PgLoadBalancerRepository,
+    PgMediaGroupRepository, PgMonitoringRepository, PgNetworkOperationsRepository,
+    PgNodeGroupRepository, PgNodeRepository, PgNoticeRepository, PgOrganizationRepository,
+    PgPanelSettingsRepository, PgPasskeyRepository, PgPassthroughDeviceRepository,
+    PgPoolRepository, PgRecipeRepository, PgRoleRepository, PgSecurityGroupRepository,
+    PgServerFirewallRepository, PgServerGroupRepository, PgServerRepository, PgSessionRepository,
+    PgSettingsRepository, PgSftpCredentialRepository, PgStorageServerRepository,
+    PgSubuserRepository, PgTaskRepository, PgTemplateRepository, PgTokenRepository,
+    PgUserPlanRepository, PgUserRepository, PgVirtAiStore, PgVolumeRepository, PgVpcRepository,
+    PgVpsPlanRepository,
 };
 use pki::CertificateAuthority;
 use sea_orm::{Database, DatabaseConnection};
@@ -46,6 +75,8 @@ use tower_http::trace::TraceLayer;
 use tower_sessions::SessionManagerLayer;
 use tower_sessions::SessionStore;
 use tower_sessions_sqlx_store::PostgresStore;
+
+mod sftp;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -91,6 +122,13 @@ pub fn document() -> utoipa::openapi::OpenApi {
     document.merge(http_organizations::document());
     document.merge(http_api_keys::document());
     document.merge(http_sso::document());
+    document.merge(http_media::document());
+    document.merge(http_storage::document());
+    document.merge(http_networking::document());
+    document.merge(http_firewall::document());
+    document.merge(http_backups::document());
+    document.merge(http_operations::document());
+    document.merge(http_platform::document());
 
     document
 }
@@ -274,6 +312,10 @@ fn flag_value(args: &[String], index: &mut usize, flag: &str) -> anyhow::Result<
 }
 
 /// `leaf-api user ...`: create, edit, delete, and grant Root Admin.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one CLI command dispatcher handles all user subcommands in one place"
+)]
 async fn user_command() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(2).collect();
     let command = parse_user_command(&args)?;
@@ -471,14 +513,24 @@ async fn serve() -> anyhow::Result<()> {
         .context("opening the job pool")?;
     let queue = Arc::new(ApalisJobQueue::new(pool).await?);
 
-    let state = build_state(&config, &connection, repositories, gateway, queue, clock).await?;
+    let acme_challenges = Arc::new(AcmeChallenges::default());
+    let state = build_state(
+        &config,
+        &connection,
+        repositories,
+        gateway,
+        queue,
+        clock,
+        acme_challenges.clone(),
+    )
+    .await?;
 
     let store = PostgresStore::new(pool_for_sessions(&config.database_url).await?);
     store
         .migrate()
         .await
         .context("installing the session store schema")?;
-    let router = app(state, &config, store);
+    let router = app(state, &config, store, acme_challenges);
     let address: SocketAddr = config.bind.parse().context("parsing the bind address")?;
 
     tracing::info!(bind = %config.bind, "leaf-api serving");
@@ -527,6 +579,10 @@ impl Repositories {
 }
 
 /// Assemble every service over the repositories and the running config.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the composition root wires every repository and service in one place"
+)]
 async fn build_state(
     config: &ApiConfig,
     connection: &DatabaseConnection,
@@ -534,6 +590,7 @@ async fn build_state(
     gateway: Arc<AgentPool>,
     queue: Arc<ApalisJobQueue>,
     clock: Arc<dyn Clock>,
+    acme_challenges: Arc<AcmeChallenges>,
 ) -> anyhow::Result<http_core::AppState> {
     let Repositories {
         users,
@@ -563,11 +620,178 @@ async fn build_state(
         gateway.clone(),
         Arc::clone(&clock),
     ));
+
+    let audit_logs = Arc::new(PgAuditLogRepository::new(connection.clone()));
+    let cipher: Arc<dyn SecretCipher> =
+        Arc::new(AeadCipher::new(&config.secret_key).context("building the secret cipher")?);
+    let panel_settings = Arc::new(PgPanelSettingsRepository::new(connection.clone()));
+    let panel_mailer: Arc<dyn leaf_kernel::mail::Mailer> =
+        Arc::new(SmtpMailer::new(panel_settings.clone(), cipher.clone()));
+
+    let networking = Arc::new(NetworkingService::new(
+        Arc::new(PgIpPoolRepository::new(connection.clone())),
+        Arc::new(PgIpv6SubnetRepository::new(connection.clone())),
+        Arc::new(PgVpcRepository::new(connection.clone())),
+        Arc::new(PgSecurityGroupRepository::new(connection.clone())),
+        Arc::new(PgNetworkOperationsRepository::new(connection.clone())),
+        servers.clone(),
+        gateway.clone(),
+        audit_logs.clone(),
+        Arc::new(PgVpsPlanRepository::new(connection.clone())),
+    ));
     let server_service = Arc::new(ServerService::new(
         servers.clone(),
         nodes.clone(),
-        queue,
-        gateway,
+        queue.clone(),
+        gateway.clone(),
+        Arc::new(PgConsoleSessionRepository::new(connection.clone())),
+        cipher.clone(),
+        networking.clone(),
+        Arc::new(PgVpsPlanRepository::new(connection.clone())),
+        Arc::new(PgVolumeRepository::new(connection.clone())),
+        Arc::new(PgVpcRepository::new(connection.clone())),
+        audit_logs.clone(),
+        Arc::new(PgPassthroughDeviceRepository::new(connection.clone())),
+    ));
+    let sftp_credentials = Arc::new(PgSftpCredentialRepository::new(connection.clone()));
+    let sftp_sessions = Arc::new(sftp::SftpSessions::new(sftp_credentials.clone()));
+    let subuser_service = Arc::new(SubuserService::new(
+        Arc::new(PgSubuserRepository::new(connection.clone())),
+        users.clone(),
+        servers.clone(),
+        Arc::new(Argon2Hasher),
+        sftp_sessions.clone(),
+        Arc::new(TracingAccessEvents),
+    ));
+    let tools = Arc::new(ToolsService::new(
+        Arc::new(PgContainerRepository::new(connection.clone())),
+        Arc::new(PgFileRepository::new(connection.clone())),
+        sftp_credentials,
+        Arc::new(PgInstalledApplicationRepository::new(connection.clone())),
+        Arc::new(PgVirtAiStore::new(connection.clone())),
+        servers.clone(),
+        cipher.clone(),
+        Arc::clone(&clock),
+        gateway.clone(),
+        Arc::new(PgTaskRepository::new(connection.clone())),
+        queue.clone(),
+    ));
+
+    if let Ok(bind) = std::env::var("SFTP_BIND") {
+        let tools = Arc::clone(&tools);
+        let sessions = Arc::clone(&sftp_sessions);
+        tokio::spawn(async move {
+            if let Err(error) = sftp::serve(&bind, tools, sessions).await {
+                tracing::error!(%error, "the SFTP server stopped");
+            }
+        });
+    }
+
+    let panel = Arc::new(PanelService::new(PanelPorts {
+        host: Arc::new(SystemPanelHost::new(
+            env!("CARGO_PKG_VERSION"),
+            vec![
+                "leaf-api".to_owned(),
+                "leaf-worker".to_owned(),
+                "leaf-agent".to_owned(),
+            ],
+        )),
+        updates: Arc::new(HttpUpdateSource::new(config.update_url.clone())),
+        certificates: Arc::new(CertificateService::new(
+            acme_challenges.clone(),
+            std::env::var("LEAF_ACME_STAGING").is_ok(),
+        )),
+        database: Arc::new(PgDatabaseMaintenance::new(
+            config.database_url.clone(),
+            connection.clone(),
+        )),
+        cipher: cipher.clone(),
+        clock: Arc::clone(&clock),
+        mailer: panel_mailer,
+        users: users.clone(),
+        nodes: nodes.clone(),
+        templates: Arc::new(PgTemplateRepository::new(connection.clone())),
+        isos: Arc::new(PgIsoRepository::new(connection.clone())),
+        ip_pools: Arc::new(PgIpPoolRepository::new(connection.clone())),
+        logs: audit_logs.clone(),
+        settings: panel_settings.clone(),
+        email_templates: Arc::new(PgEmailTemplateRepository::new(connection.clone())),
+        servers: servers.clone(),
+        update_key: config.update_key.clone(),
+    }));
+    let media = Arc::new(MediaService::new(
+        Arc::new(PgTemplateRepository::new(connection.clone())),
+        Arc::new(PgIsoRepository::new(connection.clone())),
+        Arc::new(PgMediaGroupRepository::new(connection.clone())),
+        Arc::new(PgDistributionRepository::new(connection.clone())),
+        gateway.clone(),
+        nodes.clone(),
+        Arc::new(PgTaskRepository::new(connection.clone())),
+    ));
+    let storage = Arc::new(StorageService::new(
+        Arc::new(PgPoolRepository::new(connection.clone())),
+        Arc::new(PgStorageServerRepository::new(connection.clone())),
+        Arc::new(PgVolumeRepository::new(connection.clone())),
+        Arc::new(PgDiskRepository::new(connection.clone())),
+        gateway.clone(),
+        servers.clone(),
+    ));
+    let firewall = Arc::new(FirewallService::new(
+        Arc::new(PgFirewallPlanRepository::new(connection.clone())),
+        Arc::new(PgServerFirewallRepository::new(connection.clone())),
+        servers.clone(),
+        gateway.clone(),
+    ));
+    let backups = Arc::new(BackupService::new(
+        Arc::new(PgBackupServerRepository::new(connection.clone())),
+        Arc::new(PgBackupPlanRepository::new(connection.clone())),
+        Arc::new(PgBackupRepository::new(connection.clone())),
+        servers.clone(),
+        queue.clone(),
+        Arc::new(PgTaskRepository::new(connection.clone())),
+    ));
+    let operations = Arc::new(OperationsService::new(
+        Arc::new(PgTaskRepository::new(connection.clone())),
+        audit_logs.clone(),
+        Arc::new(PgMonitoringRepository::new(connection.clone())),
+        servers.clone(),
+    ));
+    let clustering = Arc::new(ClusteringService::new(
+        Arc::new(PgNodeGroupRepository::new(connection.clone())),
+        Arc::new(PgServerGroupRepository::new(connection.clone())),
+        Arc::new(PgHighAvailabilityRepository::new(connection.clone())),
+        servers.clone(),
+        gateway.clone(),
+    ));
+    let platform = Arc::new(PlatformService::new(
+        Arc::new(PgVpsPlanRepository::new(connection.clone())),
+        Arc::new(PgUserPlanRepository::new(connection.clone())),
+        Arc::new(persistence::PgApiCredentialRepository::new(
+            connection.clone(),
+        )),
+        Arc::new(PgNodeGroupRepository::new(connection.clone())),
+        Arc::new(PgImportSourceRepository::new(connection.clone())),
+        Arc::new(PgBaremetalRepository::new(connection.clone())),
+        Arc::new(PgLoadBalancerRepository::new(connection.clone())),
+        Arc::new(PgPassthroughDeviceRepository::new(connection.clone())),
+        Arc::new(PgNoticeRepository::new(connection.clone())),
+        Arc::new(PgEmailTemplateRepository::new(connection.clone())),
+        Arc::new(PgRecipeRepository::new(connection.clone())),
+        panel_settings.clone(),
+        Arc::new(PgHookRepository::new(connection.clone())),
+        Arc::new(PgHighAvailabilityRepository::new(connection.clone())),
+        servers.clone(),
+        gateway.clone(),
+    ));
+    let dns = Arc::new(DnsService::new(
+        Arc::new(PgDnsServerRepository::new(connection.clone())),
+        Arc::new(PgDnsZoneRepository::new(connection.clone())),
+        Arc::new(PgDomainForwardingRepository::new(connection.clone())),
+        Arc::new(PgDnsPlanRepository::new(connection.clone())),
+        Arc::new(PgIpPoolRepository::new(connection.clone())),
+        servers.clone(),
+        app_dns::select_backend(std::env::var("LEAF_DNS_BACKEND").ok().as_deref()),
+        cipher.clone(),
     ));
     let organization_service = Arc::new(OrganizationService::new(
         organizations.clone(),
@@ -591,7 +815,7 @@ async fn build_state(
         config,
         connection,
         users.clone(),
-        organizations.clone(),
+        organizations,
         sessions,
         Arc::clone(&clock),
     )?;
@@ -609,8 +833,22 @@ async fn build_state(
     Ok(http_core::AppState {
         auth,
         session_service,
+        tools,
+        panel,
         nodes: node_service,
         servers: server_service,
+        subusers: subuser_service,
+        media,
+        storage,
+        networking,
+        firewall,
+        backups,
+        operations,
+        clustering,
+        platform,
+        dns,
+        cipher,
+        features: ClientFeatures::default(),
         access,
         organizations: organization_service,
         settings: settings_service,
@@ -663,6 +901,8 @@ fn build_auth_service(
 ) -> anyhow::Result<Arc<AuthService>> {
     let mailer =
         leaf_mailer::SmtpMailer::from_config(config.mail.clone()).context("building the mailer")?;
+    let cipher: Arc<dyn SecretCipher> =
+        Arc::new(AeadCipher::new(&config.secret_key).context("building the secret cipher")?);
 
     Ok(Arc::new(AuthService::new(AuthPorts {
         users,
@@ -674,6 +914,9 @@ fn build_auth_service(
         secrets: Arc::new(crypto::SecureSecrets),
         mailer: Arc::new(mailer),
         captcha: Arc::new(app_auth::NoCaptcha),
+        directory: Arc::new(LdapDirectoryAuthenticator::new(cipher.clone())),
+        settings: Arc::new(PgAuthSettingsRepository::new(connection.clone())),
+        cipher,
         clock: Arc::new(SystemClock),
     })))
 }
@@ -688,7 +931,12 @@ async fn pool_for_sessions(database_url: &str) -> anyhow::Result<sea_orm::sqlx::
 }
 
 /// The panel's router: resource crates, sessions, and the layers around them.
-fn app(state: http_core::AppState, config: &ApiConfig, store: PostgresStore) -> Router {
+fn app(
+    state: http_core::AppState,
+    config: &ApiConfig,
+    store: PostgresStore,
+    acme_challenges: Arc<AcmeChallenges>,
+) -> Router {
     let origins: Vec<HeaderValue> = config
         .cors_origins
         .iter()
@@ -703,21 +951,12 @@ fn app(state: http_core::AppState, config: &ApiConfig, store: PostgresStore) -> 
         .finish()
         .expect("a valid governor configuration");
 
-    let sessions = Router::new()
-        .route(
-            "/sessions/current",
-            axum::routing::get(http_sessions::current).delete(http_sessions::logout),
-        )
-        .with_state(state.clone());
-
     // Every resource crate mounts its own full path under `/api/v1`, so the
     // composition root only merges them. `nest` would build a separate service,
     // and the session layer applied outside it never reaches the handlers: the
     // `Session` extractor then answers `500` on every route that needs one.
     let resources = Router::new()
-        .merge(http_sessions::login_router())
-        .layer(GovernorLayer::new(governor))
-        .merge(sessions)
+        .merge(http_sessions::router().layer(GovernorLayer::new(governor)))
         .merge(http_users::router())
         .merge(http_nodes::router())
         .merge(http_servers::router())
@@ -726,9 +965,40 @@ fn app(state: http_core::AppState, config: &ApiConfig, store: PostgresStore) -> 
         .merge(http_organizations::router())
         .merge(http_api_keys::router())
         .merge(http_sso::router())
+        .merge(http_media::router())
+        .merge(http_storage::router())
+        .merge(http_networking::router())
+        .merge(http_firewall::router())
+        .merge(http_backups::router())
+        .merge(http_operations::router())
+        .merge(http_platform::router())
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            http_core::maintenance_guard,
+        ))
         .layer(session_layer(store, config.session_cookie_secure));
 
     Router::new()
+        .route(
+            "/.well-known/acme-challenge/{token}",
+            axum::routing::get(
+                move |axum::extract::Path(token): axum::extract::Path<String>| {
+                    let challenges = acme_challenges.clone();
+                    async move {
+                        axum::response::Response::builder()
+                            .status(if challenges.get(&token).is_some() {
+                                axum::http::StatusCode::OK
+                            } else {
+                                axum::http::StatusCode::NOT_FOUND
+                            })
+                            .body(axum::body::Body::from(
+                                challenges.get(&token).unwrap_or_default(),
+                            ))
+                            .unwrap_or_default()
+                    }
+                },
+            ),
+        )
         .merge(http_core::health_router())
         .merge(resources)
         .merge(openapi_router())
@@ -785,6 +1055,26 @@ fn node_lookup(nodes: Arc<PgNodeRepository>) -> Arc<dyn Fn(NodeId) -> NodeLookup
             }))
         })
     })
+}
+
+/// Records access changes to the tracing log until the activity log adapter
+/// owns the `AccessEvents` port.
+struct TracingAccessEvents;
+
+#[async_trait::async_trait]
+impl AccessEvents for TracingAccessEvents {
+    async fn record(&self, event: &AccessEvent) -> Result<(), DomainError> {
+        tracing::info!(
+            event = %event.event,
+            actor_id = %event.actor_id,
+            subject_user_id = %event.subject_user_id,
+            server_id = %event.server_id,
+            permissions = ?event.permissions,
+            previous_permissions = ?event.previous_permissions,
+            "access event recorded"
+        );
+        Ok(())
+    }
 }
 
 /// Whether an organization still owns servers, for deletion refusal.

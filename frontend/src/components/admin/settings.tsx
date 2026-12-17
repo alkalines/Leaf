@@ -12,9 +12,9 @@ import {
   updateBranding,
   updateSsoProvider,
 } from "@/client"
+import { SettingsGroup, SettingsRow } from "@/components/interface/primitives"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
 import {
   ColorPicker,
   ColorPickerArea,
@@ -50,19 +50,17 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
+import { DataTable } from "@/features/admin/kit"
 import { useSession } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
 import { AdminPageHeader, ErrorAlert } from "./common"
 import { hasPermission } from "./permissions"
 import { adminKeys } from "./query-keys"
+import {
+  LdapSettingsTab,
+  LoginThrottleSettingsTab,
+  SupportAccessSettingsTab,
+} from "./settings-security"
 
 type BrandingDraft = {
   siteName: string
@@ -138,43 +136,40 @@ function BrandingColorField({
   onChange: (value: string) => void
 }) {
   return (
-    <div className="flex flex-col gap-1.5">
-      <Label htmlFor={id}>{label}</Label>
-      <ColorPicker
-        className="w-full"
-        value={value}
-        format="hsla"
-        positioning={{ placement: "bottom-start", gutter: 6 }}
-        disabled={disabled}
-        onValueChange={(details) =>
-          onChange(details.value.toString("hex").toLowerCase())
-        }
-      >
-        <ColorPickerControl>
-          <InputGroup>
-            <InputGroupAddon>
-              <ColorPickerTrigger
-                aria-label={`Choose ${label.toLowerCase()}`}
-                className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <ColorPickerSwatchPreview />
-              </ColorPickerTrigger>
-            </InputGroupAddon>
-            <ColorPickerInput asChild id={id}>
-              <InputGroupInput aria-label={label} disabled={disabled} />
-            </ColorPickerInput>
-          </InputGroup>
-        </ColorPickerControl>
-        <ColorPickerContent>
-          <ColorPickerArea>
-            <ColorPickerAreaThumb />
-          </ColorPickerArea>
-          <ColorPickerView format="hsla">
-            <ColorPickerSlider channel="hue" />
-          </ColorPickerView>
-        </ColorPickerContent>
-      </ColorPicker>
-    </div>
+    <ColorPicker
+      className="w-full sm:w-64"
+      value={value}
+      format="hsla"
+      positioning={{ placement: "bottom-start", gutter: 6 }}
+      disabled={disabled}
+      onValueChange={(details) =>
+        onChange(details.value.toString("hex").toLowerCase())
+      }
+    >
+      <ColorPickerControl>
+        <InputGroup>
+          <InputGroupAddon>
+            <ColorPickerTrigger
+              aria-label={`Choose ${label.toLowerCase()}`}
+              className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <ColorPickerSwatchPreview />
+            </ColorPickerTrigger>
+          </InputGroupAddon>
+          <ColorPickerInput asChild id={id}>
+            <InputGroupInput aria-label={label} disabled={disabled} />
+          </ColorPickerInput>
+        </InputGroup>
+      </ColorPickerControl>
+      <ColorPickerContent>
+        <ColorPickerArea>
+          <ColorPickerAreaThumb />
+        </ColorPickerArea>
+        <ColorPickerView format="hsla">
+          <ColorPickerSlider channel="hue" />
+        </ColorPickerView>
+      </ColorPickerContent>
+    </ColorPicker>
   )
 }
 
@@ -331,7 +326,7 @@ export function AdminSettingsScreen() {
     removeProvider.error
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-8">
       <AdminPageHeader
         title="General Settings"
         description="Branding, themes, naming, attribution, and authentication providers."
@@ -341,28 +336,36 @@ export function AdminSettingsScreen() {
 
       {draft ? (
         <form
-          className="flex flex-col gap-3 rounded-xl border p-3"
+          className="flex flex-col gap-8"
           onSubmit={(event) => {
             event.preventDefault()
             saveBranding.mutate(draft)
           }}
         >
-          <h2 className="text-sm font-semibold">Branding</h2>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="branding-site-name">Site name</Label>
+          <SettingsGroup
+            title="Branding"
+            description="Name, identity, colors, and appearance defaults shown across the panel."
+          >
+            <SettingsRow
+              title="Site name"
+              description="Shown in the browser title and wordmark."
+              htmlFor="branding-site-name"
+            >
               <Input
                 id="branding-site-name"
+                className="w-full sm:w-64"
                 value={draft.siteName}
                 disabled={!canUpdate}
                 onChange={(event) =>
                   setDraft({ ...draft, siteName: event.target.value })
                 }
               />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="branding-avatar-provider">Avatar provider</Label>
+            </SettingsRow>
+            <SettingsRow
+              title="Avatar provider"
+              description="Choose where user avatars come from."
+              htmlFor="branding-avatar-provider"
+            >
               <Select
                 value={draft.avatarProvider}
                 disabled={!canUpdate}
@@ -370,7 +373,10 @@ export function AdminSettingsScreen() {
                   setDraft({ ...draft, avatarProvider: value })
                 }
               >
-                <SelectTrigger id="branding-avatar-provider" className="w-full">
+                <SelectTrigger
+                  id="branding-avatar-provider"
+                  className="w-full sm:w-44"
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -381,48 +387,74 @@ export function AdminSettingsScreen() {
                   ))}
                 </SelectContent>
               </Select>
-            </div>
-            <BrandingColorField
-              id="branding-primary"
-              label="Primary color"
-              value={draft.primaryColor}
-              disabled={!canUpdate}
-              onChange={(value) => setDraft({ ...draft, primaryColor: value })}
-            />
-            <BrandingColorField
-              id="branding-accent"
-              label="Accent color"
-              value={draft.accentColor}
-              disabled={!canUpdate}
-              onChange={(value) => setDraft({ ...draft, accentColor: value })}
-            />
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="branding-logo">Logo data URI</Label>
+            </SettingsRow>
+            <SettingsRow
+              title="Primary color"
+              description="Used for primary actions and brand surfaces."
+            >
+              <BrandingColorField
+                id="branding-primary"
+                label="Primary color"
+                value={draft.primaryColor}
+                disabled={!canUpdate}
+                onChange={(value) =>
+                  setDraft({ ...draft, primaryColor: value })
+                }
+              />
+            </SettingsRow>
+            <SettingsRow
+              title="Accent color"
+              description="Used for highlights and interactive details."
+            >
+              <BrandingColorField
+                id="branding-accent"
+                label="Accent color"
+                value={draft.accentColor}
+                disabled={!canUpdate}
+                onChange={(value) => setDraft({ ...draft, accentColor: value })}
+              />
+            </SettingsRow>
+            <SettingsRow
+              title="Logo"
+              description="Data URI for the wordmark logo. Leave empty to show the site name."
+              htmlFor="branding-logo"
+            >
               <Input
                 id="branding-logo"
+                className="w-full sm:w-64"
                 value={draft.logo}
                 disabled={!canUpdate}
                 onChange={(event) =>
                   setDraft({ ...draft, logo: event.target.value })
                 }
               />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="branding-favicon">Favicon data URI</Label>
+            </SettingsRow>
+            <SettingsRow
+              title="Favicon"
+              description="Data URI for the browser tab icon."
+              htmlFor="branding-favicon"
+            >
               <Input
                 id="branding-favicon"
+                className="w-full sm:w-64"
                 value={draft.favicon}
                 disabled={!canUpdate}
                 onChange={(event) =>
                   setDraft({ ...draft, favicon: event.target.value })
                 }
               />
-            </div>
-          </div>
+            </SettingsRow>
+          </SettingsGroup>
 
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="branding-default-theme">Default theme</Label>
+          <SettingsGroup
+            title="Appearance"
+            description="Control which modes are offered and which one loads first."
+          >
+            <SettingsRow
+              title="Default theme"
+              description="Applied when a user has no saved preference."
+              htmlFor="branding-default-theme"
+            >
               <Select
                 value={draft.defaultTheme}
                 disabled={!canUpdate}
@@ -430,7 +462,10 @@ export function AdminSettingsScreen() {
                   setDraft({ ...draft, defaultTheme: value })
                 }
               >
-                <SelectTrigger id="branding-default-theme" className="w-full">
+                <SelectTrigger
+                  id="branding-default-theme"
+                  className="w-full sm:w-40"
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -441,9 +476,12 @@ export function AdminSettingsScreen() {
                   ))}
                 </SelectContent>
               </Select>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="branding-forced-theme">Forced theme</Label>
+            </SettingsRow>
+            <SettingsRow
+              title="Forced theme"
+              description="Overrides every user choice while set."
+              htmlFor="branding-forced-theme"
+            >
               <Select
                 value={draft.forcedTheme}
                 disabled={!canUpdate}
@@ -451,7 +489,10 @@ export function AdminSettingsScreen() {
                   setDraft({ ...draft, forcedTheme: value })
                 }
               >
-                <SelectTrigger id="branding-forced-theme" className="w-full">
+                <SelectTrigger
+                  id="branding-forced-theme"
+                  className="w-full sm:w-40"
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -463,52 +504,50 @@ export function AdminSettingsScreen() {
                   ))}
                 </SelectContent>
               </Select>
-            </div>
-            <div className="flex flex-col gap-2">
-              <label
-                htmlFor="branding-light-enabled"
-                className="flex items-center gap-2 text-sm"
-              >
-                <Checkbox
-                  id="branding-light-enabled"
-                  checked={draft.lightEnabled}
-                  disabled={!canUpdate}
-                  onCheckedChange={(checked) =>
-                    setDraft({ ...draft, lightEnabled: checked === true })
-                  }
-                />
-                Light mode enabled
-              </label>
-              <label
-                htmlFor="branding-dark-enabled"
-                className="flex items-center gap-2 text-sm"
-              >
-                <Checkbox
-                  id="branding-dark-enabled"
-                  checked={draft.darkEnabled}
-                  disabled={!canUpdate}
-                  onCheckedChange={(checked) =>
-                    setDraft({ ...draft, darkEnabled: checked === true })
-                  }
-                />
-                Dark mode enabled
-              </label>
-              <label
-                htmlFor="branding-attribution-visible"
-                className="flex items-center gap-2 text-sm"
-              >
-                <Checkbox
-                  id="branding-attribution-visible"
-                  checked={draft.attributionVisible}
-                  disabled={!canUpdate}
-                  onCheckedChange={(checked) =>
-                    setDraft({ ...draft, attributionVisible: checked === true })
-                  }
-                />
-                Show attribution footer
-              </label>
-            </div>
-          </div>
+            </SettingsRow>
+            <SettingsRow
+              title="Light mode"
+              description="Offer the light palette to users."
+            >
+              <Switch
+                id="branding-light-enabled"
+                aria-label="Light mode enabled"
+                checked={draft.lightEnabled}
+                disabled={!canUpdate}
+                onCheckedChange={(checked) =>
+                  setDraft({ ...draft, lightEnabled: checked })
+                }
+              />
+            </SettingsRow>
+            <SettingsRow
+              title="Dark mode"
+              description="Offer the dark palette to users."
+            >
+              <Switch
+                id="branding-dark-enabled"
+                aria-label="Dark mode enabled"
+                checked={draft.darkEnabled}
+                disabled={!canUpdate}
+                onCheckedChange={(checked) =>
+                  setDraft({ ...draft, darkEnabled: checked })
+                }
+              />
+            </SettingsRow>
+            <SettingsRow
+              title="Attribution footer"
+              description="Show “Powered by Alkalines Leaf” at the bottom of the panel."
+            >
+              <Switch
+                id="branding-attribution-visible"
+                aria-label="Show attribution footer"
+                checked={draft.attributionVisible}
+                disabled={!canUpdate}
+                onCheckedChange={(checked) =>
+                  setDraft({ ...draft, attributionVisible: checked })
+                }
+              />
+            </SettingsRow>
+          </SettingsGroup>
 
           {canUpdate ? (
             <div>
@@ -521,10 +560,11 @@ export function AdminSettingsScreen() {
       ) : null}
 
       {canSsoList ? (
-        <section className="flex flex-col gap-2 rounded-xl border p-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold">Authentication providers</h2>
-            {canSsoCreate ? (
+        <SettingsGroup
+          title="Authentication providers"
+          description="Configure OIDC, social, and organization-scoped sign-in providers."
+          actions={
+            canSsoCreate ? (
               <Button
                 variant="outline"
                 size="sm"
@@ -535,31 +575,33 @@ export function AdminSettingsScreen() {
               >
                 Add provider
               </Button>
-            ) : null}
-          </div>
-
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Provider</TableHead>
-                <TableHead>Kind</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {(providers.data ?? []).map((provider: ProviderView) => (
-                <TableRow key={provider.id}>
-                  <TableCell className="font-medium">
-                    {provider.provider_id}
-                  </TableCell>
-                  <TableCell>{provider.kind}</TableCell>
-                  <TableCell>
+            ) : null
+          }
+        >
+          <div className="p-4">
+            <DataTable
+              rows={providers.data ?? []}
+              rowKey={(provider) => provider.id}
+              empty="No authentication providers configured."
+              columns={[
+                {
+                  header: "Provider",
+                  render: (provider) => (
+                    <span className="font-medium">{provider.provider_id}</span>
+                  ),
+                },
+                { header: "Kind", render: (provider) => provider.kind },
+                {
+                  header: "Status",
+                  render: (provider) => (
                     <Badge variant={provider.enabled ? "default" : "outline"}>
                       {provider.enabled ? "enabled" : "disabled"}
                     </Badge>
-                  </TableCell>
-                  <TableCell>
+                  ),
+                },
+                {
+                  header: "",
+                  render: (provider: ProviderView) => (
                     <div className="flex flex-nowrap gap-2">
                       {canSsoUpdate ? (
                         <>
@@ -601,12 +643,12 @@ export function AdminSettingsScreen() {
                         </Button>
                       ) : null}
                     </div>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </section>
+                  ),
+                },
+              ]}
+            />
+          </div>
+        </SettingsGroup>
       ) : null}
 
       {providerEditor ? (
@@ -774,6 +816,10 @@ export function AdminSettingsScreen() {
           </DialogContent>
         </Dialog>
       ) : null}
+
+      <LdapSettingsTab />
+      <LoginThrottleSettingsTab />
+      <SupportAccessSettingsTab />
     </div>
   )
 }

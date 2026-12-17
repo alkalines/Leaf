@@ -27,6 +27,7 @@ members = [
     "crates/infra/mailer",
     "crates/infra/crypto",
     "crates/infra/jobs",
+    "crates/infra/panel-adapters",
     "crates/http/http-core",
     "crates/http/http-access",
     "crates/http/http-settings",
@@ -47,6 +48,35 @@ members = [
     "bins/api",
     "bins/worker",
     "bins/agent",
+    "crates/domain/domain-content",
+    "crates/domain/domain-ops",
+    "crates/app/app-content",
+    "crates/app/app-ops",
+    "crates/http/http-content",
+    "crates/http/http-ops",
+    "crates/domain/domain-media",
+    "crates/domain/domain-storage",
+    "crates/domain/domain-networking",
+    "crates/domain/domain-firewall",
+    "crates/domain/domain-backups",
+    "crates/domain/domain-operations",
+    "crates/domain/domain-platform",
+    "crates/app/app-media",
+    "crates/app/app-storage",
+    "crates/app/app-networking",
+    "crates/app/app-firewall",
+    "crates/app/app-dns",
+    "crates/app/app-backups",
+    "crates/app/app-operations",
+    "crates/app/app-clustering",
+    "crates/app/app-platform",
+    "crates/http/http-media",
+    "crates/http/http-storage",
+    "crates/http/http-networking",
+    "crates/http/http-firewall",
+    "crates/http/http-backups",
+    "crates/http/http-operations",
+    "crates/http/http-platform",
 ]
 
 [workspace.package]
@@ -80,6 +110,35 @@ domain-users = { path = "crates/domain/domain-users" }
 domain-nodes = { path = "crates/domain/domain-nodes" }
 domain-servers = { path = "crates/domain/domain-servers" }
 domain-access = { path = "crates/domain/domain-access" }
+domain-content = { path = "crates/domain/domain-content" }
+domain-ops = { path = "crates/domain/domain-ops" }
+app-content = { path = "crates/app/app-content" }
+app-ops = { path = "crates/app/app-ops" }
+http-content = { path = "crates/http/http-content" }
+http-ops = { path = "crates/http/http-ops" }
+domain-media = { path = "crates/domain/domain-media" }
+domain-storage = { path = "crates/domain/domain-storage" }
+domain-networking = { path = "crates/domain/domain-networking" }
+domain-firewall = { path = "crates/domain/domain-firewall" }
+domain-backups = { path = "crates/domain/domain-backups" }
+domain-operations = { path = "crates/domain/domain-operations" }
+domain-platform = { path = "crates/domain/domain-platform" }
+app-media = { path = "crates/app/app-media" }
+app-storage = { path = "crates/app/app-storage" }
+app-networking = { path = "crates/app/app-networking" }
+app-firewall = { path = "crates/app/app-firewall" }
+app-dns = { path = "crates/app/app-dns" }
+app-backups = { path = "crates/app/app-backups" }
+app-operations = { path = "crates/app/app-operations" }
+app-clustering = { path = "crates/app/app-clustering" }
+app-platform = { path = "crates/app/app-platform" }
+http-media = { path = "crates/http/http-media" }
+http-storage = { path = "crates/http/http-storage" }
+http-networking = { path = "crates/http/http-networking" }
+http-firewall = { path = "crates/http/http-firewall" }
+http-backups = { path = "crates/http/http-backups" }
+http-operations = { path = "crates/http/http-operations" }
+http-platform = { path = "crates/http/http-platform" }
 domain-sessions = { path = "crates/domain/domain-sessions" }
 domain-organizations = { path = "crates/domain/domain-organizations" }
 domain-api-keys = { path = "crates/domain/domain-api-keys" }
@@ -101,6 +160,7 @@ pki = { path = "crates/infra/pki" }
 leaf-mailer = { path = "crates/infra/mailer" }
 crypto = { path = "crates/infra/crypto" }
 jobs = { path = "crates/infra/jobs" }
+panel-adapters = { path = "crates/infra/panel-adapters" }
 http-core = { path = "crates/http/http-core" }
 http-access = { path = "crates/http/http-access" }
 http-settings = { path = "crates/http/http-settings" }
@@ -143,8 +203,12 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 thiserror = "2.0.21"
 tokio = { version = "1.54.2", features = ["full"] }
+flate2 = "1"
+tar = "0.4"
 tokio-stream = { version = "0.1.17", features = ["sync"] }
 tokio-tungstenite = "0.30.0"
+russh = "0.66"
+russh-sftp = "4.0"
 tonic = { version = "0.14.10", default-features = false, features = ["codegen", "router", "tls-aws-lc", "transport"] }
 tonic-health = "0.14.10"
 tonic-prost = "0.14.10"
@@ -160,13 +224,21 @@ tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 utoipa = "6.0.0"
 utoipa-axum = "0.3.0"
-uuid = { version = "1.29.3", features = ["v7", "serde"] }
+uuid = { version = "1.29.3", features = ["v4", "v7", "serde"] }
 reqwest = { version = "0.13.1", features = ["rustls", "json"] }
-base64 = "0.23.1"
+ipnet = "2.12.3"
+url = "2.5.9"
 hmac = "0.13.0"
-lettre = { version = "0.11.26", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls"] }
-openidconnect = { version = "4.1.0", default-features = false, features = ["reqwest", "rustls-tls"] }
-rand = "0.10.5"
 sha2 = "0.11.3"
+hex = "0.4.3"
+base64 = "0.23.1"
+rand = "0.10.5"
+chacha20poly1305 = "0.10.1"
+lettre = { version = "0.11.26", default-features = false, features = ["builder", "smtp-transport", "sendmail-transport", "tokio1-rustls-tls"] }
+openidconnect = { version = "4.1.0", default-features = false, features = ["reqwest", "rustls-tls"] }
 tower-sessions-sqlx-store = { version = "0.16.0", features = ["postgres"] }
 webauthn-rs = "0.6.3"
+ldap3 = { version = "0.12.1", default-features = false, features = ["sync", "tls-rustls-ring"] }
+sysinfo = "0.40.5"
+instant-acme = "0.8.6"
+time = "0.3.44"

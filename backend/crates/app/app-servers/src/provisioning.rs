@@ -26,28 +26,74 @@ fn instance_request(server: &Server) -> InstanceRequest {
 }
 
 /// The node-side action for a panel action.
-///
-/// `Kill` and `Stop` both stop the instance; the panel keeps them apart in its
-/// history, the node does not need to.
 fn node_action(action: PowerAction) -> NodePowerAction {
     match action {
         PowerAction::Start => NodePowerAction::Start,
-        PowerAction::Stop | PowerAction::Kill => NodePowerAction::Stop,
+        PowerAction::Stop => NodePowerAction::Stop,
         PowerAction::Restart => NodePowerAction::Restart,
+        PowerAction::Kill => NodePowerAction::Kill,
     }
 }
 
 /// Runs the work a job describes against the node that hosts the server.
 pub struct ProvisioningService {
     servers: Arc<dyn ServerRepository>,
+    nodes: Arc<dyn domain_nodes::NodeRepository>,
     gateway: Arc<dyn NodeGateway>,
+    backups: Arc<dyn domain_backups::BackupRepository>,
+    logs: Arc<dyn domain_operations::AuditLogRepository>,
+    tasks: Arc<dyn domain_operations::TaskRepository>,
+    applications: Arc<dyn domain_platform::tools_ports::ApplicationStore>,
+    clock: Arc<dyn leaf_kernel::clock::Clock>,
 }
 
 impl ProvisioningService {
     /// Build the service over its ports.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the provisioning service composes every worker port in one place"
+    )]
     #[must_use]
-    pub fn new(servers: Arc<dyn ServerRepository>, gateway: Arc<dyn NodeGateway>) -> Self {
-        Self { servers, gateway }
+    pub fn new(
+        servers: Arc<dyn ServerRepository>,
+        nodes: Arc<dyn domain_nodes::NodeRepository>,
+        gateway: Arc<dyn NodeGateway>,
+        backups: Arc<dyn domain_backups::BackupRepository>,
+        logs: Arc<dyn domain_operations::AuditLogRepository>,
+        tasks: Arc<dyn domain_operations::TaskRepository>,
+        applications: Arc<dyn domain_platform::tools_ports::ApplicationStore>,
+        clock: Arc<dyn leaf_kernel::clock::Clock>,
+    ) -> Self {
+        Self {
+            servers,
+            nodes,
+            gateway,
+            backups,
+            logs,
+            tasks,
+            applications,
+            clock,
+        }
+    }
+
+    async fn audit(
+        &self,
+        action: &str,
+        subject: &str,
+        parameters: serde_json::Value,
+        success: bool,
+    ) -> Result<(), DomainError> {
+        let entry = domain_operations::AuditLogEntry::new(
+            domain_operations::AuditLogId::new(),
+            domain_operations::AuditLogKind::Server,
+            None,
+            action.to_owned(),
+            Some(subject.to_owned()),
+            parameters,
+            success,
+            self.clock.now(),
+        )?;
+        self.logs.append(&entry).await
     }
 
     /// Execute one job.
@@ -62,9 +108,32 @@ impl ProvisioningService {
             Job::Provision { server } => self.provision(server).await,
             Job::Delete { server_id } => self.delete(server_id).await,
             Job::Power { server_id, action } => self.power(server_id, action).await,
+            Job::Rebuild {
+                server_id,
+                template,
+                root_password,
+                hostname,
+            } => {
+                self.rebuild(server_id, &template, &root_password, hostname.as_deref())
+                    .await
+            }
+            Job::Resize { server_id, spec } => self.resize(server_id, spec).await,
+            Job::Migrate { server_id, live } => self.migrate(server_id, live).await,
+            Job::Restore {
+                server_id,
+                backup_id,
+                archive,
+            } => self.restore(server_id, backup_id, &archive).await,
+            Job::InstallApplication {
+                server_id,
+                installer,
+                command,
+            } => {
+                self.install_application(server_id, &installer, &command)
+                    .await
+            }
         }
     }
-
     /// Drive a server to `running`, or to `error` with the reason.
     async fn provision(&self, server: Server) -> Result<(), DomainError> {
         let Some(mut stored) = self.servers.find_by_id(server.id()).await? else {
@@ -195,5 +264,341 @@ impl ProvisioningService {
             .await?;
 
         Ok(())
+    }
+
+    /// Reinstall a server's OS, leaving it running or errored.
+    async fn rebuild(
+        &self,
+        id: ServerId,
+        template: &str,
+        root_password: &str,
+        hostname: Option<&str>,
+    ) -> Result<(), DomainError> {
+        let Some(mut stored) = self.servers.find_by_id(id).await? else {
+            return Ok(());
+        };
+        if stored.status() != ServerStatus::Rebuilding {
+            return Ok(());
+        }
+        let Some(provider_id) = stored.provider_id().map(ToOwned::to_owned) else {
+            stored.mark_failed("the server has no instance on its node");
+            self.servers.update(&stored).await?;
+            return Ok(());
+        };
+        let gateway = self.gateway.clone();
+        let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
+        match parity
+            .rebuild(
+                stored.node_id(),
+                &provider_id,
+                template,
+                root_password,
+                hostname,
+            )
+            .await
+        {
+            Ok(()) => {
+                if let Err(error) = stored.complete_operation() {
+                    stored.mark_failed(error.to_string());
+                }
+            }
+            Err(error) => stored.mark_failed(error.to_string()),
+        }
+        self.servers.update(&stored).await
+    }
+
+    /// Apply a resize, leaving the server in its prior state or errored.
+    async fn resize(
+        &self,
+        id: ServerId,
+        spec: domain_servers::ServerSpec,
+    ) -> Result<(), DomainError> {
+        let Some(mut stored) = self.servers.find_by_id(id).await? else {
+            return Ok(());
+        };
+        if stored.status() != ServerStatus::Resizing {
+            return Ok(());
+        }
+        let live = stored.previous_status() == Some(ServerStatus::Running);
+        let Some(provider_id) = stored.provider_id().map(ToOwned::to_owned) else {
+            stored.mark_failed("the server has no instance on its node");
+            self.servers.update(&stored).await?;
+            return Ok(());
+        };
+        let gateway = self.gateway.clone();
+        let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
+        match parity
+            .resize(
+                stored.node_id(),
+                &provider_id,
+                spec.cores(),
+                spec.memory_mb(),
+                spec.disk_gb(),
+                live,
+            )
+            .await
+        {
+            Ok(()) => {
+                if let Err(error) = stored.complete_resize(spec) {
+                    stored.mark_failed(error.to_string());
+                }
+            }
+            Err(error) => stored.mark_failed(error.to_string()),
+        }
+        self.servers.update(&stored).await
+    }
+
+    /// Move a server to its pending node, or record the failure.
+    async fn migrate(&self, id: ServerId, live: bool) -> Result<(), DomainError> {
+        let Some(mut stored) = self.servers.find_by_id(id).await? else {
+            return Ok(());
+        };
+        if stored.status() != ServerStatus::Migrating {
+            return Ok(());
+        }
+        let Some(target) = stored.pending_node() else {
+            stored.mark_failed("the migration has no destination");
+            self.servers.update(&stored).await?;
+            return Ok(());
+        };
+        let Some(provider_id) = stored.provider_id().map(ToOwned::to_owned) else {
+            stored.mark_failed("the server has no instance on its node");
+            self.servers.update(&stored).await?;
+            return Ok(());
+        };
+        let Some(destination) = self.nodes.find_by_id(target).await? else {
+            stored.mark_failed("the migration destination is unknown");
+            self.servers.update(&stored).await?;
+            return Ok(());
+        };
+        let spec = domain_nodes::gateway::MigrateSpec {
+            target_node: destination.name().to_owned(),
+            live,
+            disk_only: false,
+            pool: None,
+            format: None,
+        };
+        match self
+            .gateway
+            .migrate(stored.node_id(), &provider_id, &spec)
+            .await
+        {
+            Ok(()) => {
+                if let Err(error) = stored.complete_migrate() {
+                    stored.mark_failed(error.to_string());
+                }
+                self.servers.update(&stored).await?;
+                self.audit(
+                    "migrate server completed",
+                    &id.to_string(),
+                    serde_json::json!({ "live": live }),
+                    true,
+                )
+                .await
+            }
+            Err(error) => {
+                stored.fail_migrate(error.to_string());
+                self.servers.update(&stored).await?;
+                self.audit(
+                    "migrate server failed",
+                    &id.to_string(),
+                    serde_json::json!({ "live": live, "reason": error.to_string() }),
+                    false,
+                )
+                .await
+            }
+        }
+    }
+
+    /// Restore a server from a backup archive, returning it to running.
+    async fn restore(
+        &self,
+        id: ServerId,
+        backup_id: Option<uuid::Uuid>,
+        archive: &str,
+    ) -> Result<(), DomainError> {
+        let Some(mut stored) = self.servers.find_by_id(id).await? else {
+            self.finish_task(
+                domain_operations::TaskType::Restore,
+                id,
+                Err("the server no longer exists".to_owned()),
+            )
+            .await?;
+            return Ok(());
+        };
+        if stored.status() != ServerStatus::RestoringBackup {
+            return Ok(());
+        }
+        let Some(provider_id) = stored.provider_id().map(ToOwned::to_owned) else {
+            let _ = stored.fail_restore("the server has no instance on its node");
+            self.servers.update(&stored).await?;
+            self.finish_task(
+                domain_operations::TaskType::Restore,
+                stored.id(),
+                Err("the server has no instance on its node".to_owned()),
+            )
+            .await?;
+            return Ok(());
+        };
+        let gateway = self.gateway.clone();
+        let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
+        match parity
+            .restore_backup(stored.node_id(), &provider_id, archive)
+            .await
+        {
+            Ok(()) => {
+                if let Err(error) = stored.complete_restore() {
+                    let _ = stored.fail_restore(error.to_string());
+                }
+                self.servers.update(&stored).await?;
+                if let Some(backup_id) = backup_id
+                    && let Some(mut backup) = self
+                        .backups
+                        .find_by_id(domain_backups::BackupId::from_uuid(backup_id))
+                        .await?
+                {
+                    backup.mark_restored();
+                    self.backups.update(&backup).await?;
+                }
+                self.finish_task(
+                    domain_operations::TaskType::Restore,
+                    stored.id(),
+                    Ok(serde_json::json!({ "backup_id": backup_id })),
+                )
+                .await?;
+                Ok(())
+            }
+            Err(error) => {
+                let _ = stored.fail_restore(error.to_string());
+                self.servers.update(&stored).await?;
+                self.finish_task(
+                    domain_operations::TaskType::Restore,
+                    stored.id(),
+                    Err(error.to_string()),
+                )
+                .await?;
+                Ok(())
+            }
+        }
+    }
+
+    /// Run a control panel or application installer inside the server and
+    /// record the installed application only when the installer succeeds.
+    async fn install_application(
+        &self,
+        server_id: ServerId,
+        installer: &str,
+        command: &str,
+    ) -> Result<(), DomainError> {
+        let Some(stored) = self.servers.find_by_id(server_id).await? else {
+            self.finish_task(
+                domain_operations::TaskType::Install,
+                server_id,
+                Err("the server no longer exists".to_owned()),
+            )
+            .await?;
+            return Ok(());
+        };
+        let Some(provider_id) = stored.provider_id().map(ToOwned::to_owned) else {
+            self.finish_task(
+                domain_operations::TaskType::Install,
+                server_id,
+                Err("the server has no instance on its node".to_owned()),
+            )
+            .await?;
+            return Ok(());
+        };
+        let gateway = self.gateway.clone();
+        let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
+        let outcome = parity
+            .exec(
+                stored.node_id(),
+                &provider_id,
+                &["sh".to_owned(), "-c".to_owned(), command.to_owned()],
+            )
+            .await;
+        match outcome {
+            Ok(output) if output.exit_code == 0 => {
+                let Some(installer) = domain_platform::find_installer(installer) else {
+                    self.finish_task(
+                        domain_operations::TaskType::Install,
+                        server_id,
+                        Err(format!("unknown installer `{installer}`")),
+                    )
+                    .await?;
+                    return Ok(());
+                };
+                let mut details = std::collections::BTreeMap::new();
+                details.insert("url".to_owned(), installer.access_url.clone());
+                details.insert("name".to_owned(), installer.name.clone());
+                let application = domain_platform::InstalledApplication {
+                    installer: installer.id.clone(),
+                    server_id,
+                    details,
+                };
+                self.applications.create(&application).await?;
+                self.finish_task(
+                    domain_operations::TaskType::Install,
+                    server_id,
+                    Ok(serde_json::json!({ "installer": installer.id })),
+                )
+                .await?;
+            }
+            Ok(output) => {
+                self.finish_task(
+                    domain_operations::TaskType::Install,
+                    server_id,
+                    Err(format!(
+                        "the installer exited with {}: {}",
+                        output.exit_code,
+                        output.stderr.trim()
+                    )),
+                )
+                .await?;
+            }
+            Err(error) => {
+                self.finish_task(
+                    domain_operations::TaskType::Install,
+                    server_id,
+                    Err(error.to_string()),
+                )
+                .await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Close the server's active task of one type with the outcome.
+    async fn finish_task(
+        &self,
+        task_type: domain_operations::TaskType,
+        server_id: ServerId,
+        outcome: Result<serde_json::Value, String>,
+    ) -> Result<(), DomainError> {
+        let filter = domain_operations::TaskFilter {
+            task_type: Some(task_type),
+            subject: Some(domain_operations::TaskSubject::Server(server_id)),
+            status: None,
+            actor: None,
+        };
+        let Some(mut task) = self
+            .tasks
+            .list(&filter)
+            .await?
+            .into_iter()
+            .rev()
+            .find(|task| task.status().is_active())
+        else {
+            return Ok(());
+        };
+        let now = self.clock.now();
+        if task.status() == domain_operations::TaskStatus::Queued {
+            task.start(now)?;
+        }
+        match outcome {
+            Ok(result) => task.succeed(result, now)?,
+            Err(error) => task.fail(error, now)?,
+        }
+        self.tasks.update(&task).await
     }
 }

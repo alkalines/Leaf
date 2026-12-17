@@ -1,0 +1,32 @@
+[package]
+name = "app-media"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+domain-media.workspace = true
+domain-nodes.workspace = true
+domain-servers.workspace = true
+domain-operations.workspace = true
+leaf-kernel.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+async-trait.workspace = true
+futures.workspace = true
+uuid.workspace = true
+jiff.workspace = true
+serde_json.workspace = true
+workspace-hack = { version = "0.1", path = "../../workspace-hack" }
+
+[dev-dependencies]
+domain-media = { path = "../../domain/domain-media", features = ["fakes"] }
+domain-nodes = { path = "../../domain/domain-nodes", features = ["fakes"] }
+domain-servers = { path = "../../domain/domain-servers", features = ["fakes"] }
+domain-operations = { path = "../../domain/domain-operations", features = ["fakes"] }
+leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
+tokio.workspace = true
+
+[lints]
+workspace = true

@@ -196,6 +196,18 @@ async fn updates_an_existing_server((repository, seed): (Arc<dyn ServerRepositor
     repository.create(&stored).await.expect("create succeeds");
 
     stored.mark_running().expect("to running");
+    stored.begin_resize().expect("a resize starts");
+    stored
+        .complete_resize(
+            crate::spec::ServerSpec::builder()
+                .cores(8)
+                .memory_mb(4096)
+                .disk_gb(40)
+                .image("images:debian/13")
+                .build()
+                .expect("a valid spec"),
+        )
+        .expect("the resize completes");
     repository.update(&stored).await.expect("update succeeds");
 
     let found = repository
@@ -205,6 +217,24 @@ async fn updates_an_existing_server((repository, seed): (Arc<dyn ServerRepositor
         .expect("the server is present");
 
     assert_eq!(found.status(), crate::status::ServerStatus::Running);
+    assert_eq!(found.spec().cores(), 8);
+    assert_eq!(found.spec().memory_mb(), 4096);
+    assert_eq!(found.spec().disk_gb(), 40);
+    assert_eq!(found.spec().image(), "images:debian/13");
+
+    let destination = seed.other_node;
+    stored
+        .begin_migrate(destination)
+        .expect("a migration starts");
+    stored.complete_migrate().expect("the migration completes");
+    repository.update(&stored).await.expect("update succeeds");
+
+    let moved = repository
+        .find_by_id(stored.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the server is present");
+    assert_eq!(moved.node_id(), destination);
 }
 
 async fn persists_provider_id_and_extras((repository, seed): (Arc<dyn ServerRepository>, Seed)) {

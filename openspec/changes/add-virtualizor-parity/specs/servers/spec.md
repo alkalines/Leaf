@@ -13,6 +13,10 @@ Every server SHALL have a unique id, an owner, a hosting node, a name, a kind (V
 - **WHEN** a server is created with zero or negative CPU cores, memory, or disk
 - **THEN** creating the record fails with a validation error
 
+#### Scenario: Organization-owned server
+- **WHEN** a server is created with an organization as its owner
+- **THEN** the record carries that organization as its owner
+
 #### Scenario: Lifecycle fields stored
 - **WHEN** a server is created with a hostname and template
 - **THEN** the record carries both and defaults its lock and rescue flags to off
@@ -41,11 +45,15 @@ A server SHALL be in exactly one state: `provisioning`, `running`, `stopped`, `e
 - **THEN** its state goes `running → suspended → stopped` and unsuspension returns it to `stopped`
 
 ### Requirement: Server endpoints
-`GET /servers` SHALL list the caller's servers (administrators see all and may filter by owner, tag, kind, and state); create, read, update, and delete follow the resource conventions of the API, with creation and deletion returning 202 in the provisioning/deleting state. The server detail SHALL expose rebuild, clone, resize, migrate, rescue, lock, hostname, root password, notes, tags, volumes, ISOs, and firewall as subresources governed by their capabilities.
+`GET /servers` SHALL list the caller's servers (personal and organization-owned); administrators see all and may filter by owner, organization, tag, kind, and state. Create, read, update, and delete follow API conventions, with creation and deletion returning 202. The server detail SHALL expose rebuild, clone, resize, migrate, rescue, lock, hostname, root password, notes, tags, volumes, ISOs, and firewall as subresources governed by their capabilities.
 
 #### Scenario: Owner sees only their servers
 - **WHEN** two users each own a server and one lists servers
 - **THEN** only that user's server appears
+
+#### Scenario: Admin filters by organization
+- **WHEN** an administrator lists servers filtered by an organization
+- **THEN** only that organization's servers appear
 
 #### Scenario: Lifecycle subresources exposed
 - **WHEN** the owner opens a server

@@ -17,6 +17,12 @@ pub struct ApiConfig {
     pub cors_origins: Vec<String>,
     /// How many seconds a stats stream waits between readings.
     pub stats_interval_ms: u64,
+    /// Secret used to encrypt stored credentials at rest.
+    pub secret_key: String,
+    /// Optional URL of the signed update manifest.
+    pub update_url: Option<String>,
+    /// HMAC key that verifies update packages.
+    pub update_key: String,
     /// How long an idle session stays valid, in seconds.
     pub session_inactivity_seconds: i64,
     /// The absolute lifetime of a remember-me session, in seconds.
@@ -34,14 +40,35 @@ pub struct ApiConfig {
     pub mail: MailConfig,
 }
 
+/// Build the local development database URL for the published Postgres port.
+fn database_url_for_port(port: &str) -> String {
+    format!("postgres://leaf:leaf@localhost:{port}/leaf")
+}
+
+/// The host Postgres port, from `POSTGRES_PORT` or the development default.
+fn postgres_port() -> String {
+    std::env::var("POSTGRES_PORT")
+        .ok()
+        .map(|port| port.trim().to_owned())
+        .filter(|port| !port.is_empty())
+        .unwrap_or_else(|| "5434".to_owned())
+}
+
+fn default_database_url() -> String {
+    database_url_for_port(&postgres_port())
+}
+
 impl Default for ApiConfig {
     fn default() -> Self {
         Self {
             bind: "127.0.0.1:8080".to_owned(),
-            database_url: "postgres://leaf:leaf@localhost:5434/leaf".to_owned(),
+            database_url: default_database_url(),
             pki_dir: "./data/pki".to_owned(),
             cors_origins: vec!["http://localhost:5173".to_owned()],
             stats_interval_ms: 200,
+            secret_key: "leaf-development-secret".to_owned(),
+            update_url: None,
+            update_key: "leaf-update-key".to_owned(),
             session_inactivity_seconds: 60 * 60 * 12,
             session_remember_me_seconds: 60 * 60 * 24 * 30,
             two_factor_requirement: "none".to_owned(),
@@ -115,7 +142,7 @@ pub struct WorkerConfig {
 impl Default for WorkerConfig {
     fn default() -> Self {
         Self {
-            database_url: "postgres://leaf:leaf@localhost:5434/leaf".to_owned(),
+            database_url: default_database_url(),
             pki_dir: "./data/pki".to_owned(),
             heartbeat_seconds: 30,
             job_poll_interval_ms: 500,
@@ -175,12 +202,21 @@ mod tests {
     #[test]
     fn the_default_database_url_uses_the_published_postgres_port() {
         assert_eq!(
-            ApiConfig::default().database_url,
+            database_url_for_port("5434"),
             "postgres://leaf:leaf@localhost:5434/leaf"
         );
         assert_eq!(
-            WorkerConfig::default().database_url,
-            "postgres://leaf:leaf@localhost:5434/leaf"
+            database_url_for_port("6000"),
+            "postgres://leaf:leaf@localhost:6000/leaf"
+        );
+        assert!(
+            ApiConfig::default()
+                .database_url
+                .starts_with("postgres://leaf:leaf@localhost:")
+        );
+        assert_eq!(
+            ApiConfig::default().database_url,
+            WorkerConfig::default().database_url
         );
     }
 }

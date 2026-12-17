@@ -56,6 +56,7 @@ pub fn power_to_proto(action: PowerAction) -> v1::PowerAction {
         PowerAction::Start => v1::PowerAction::Start,
         PowerAction::Stop => v1::PowerAction::Stop,
         PowerAction::Restart => v1::PowerAction::Restart,
+        PowerAction::ForceStop => v1::PowerAction::ForceStop,
     }
 }
 
@@ -70,6 +71,7 @@ pub fn power_from_proto(action: i32) -> Result<PowerAction, DomainError> {
         Ok(v1::PowerAction::Start) => Ok(PowerAction::Start),
         Ok(v1::PowerAction::Stop) => Ok(PowerAction::Stop),
         Ok(v1::PowerAction::Restart) => Ok(PowerAction::Restart),
+        Ok(v1::PowerAction::ForceStop) => Ok(PowerAction::ForceStop),
         Ok(v1::PowerAction::Unspecified) | Err(_) => Err(DomainError::validation(
             "action",
             format!("unsupported power action {action}"),
@@ -106,7 +108,10 @@ pub fn status_from_error(error: &DomainError) -> tonic::Status {
         DomainError::Conflict(_) => tonic::Status::failed_precondition(error.to_string()),
         DomainError::Forbidden => tonic::Status::permission_denied(error.to_string()),
         DomainError::Unavailable(_) => tonic::Status::unavailable(error.to_string()),
-        DomainError::TooManyRequests(_) => tonic::Status::resource_exhausted(error.to_string()),
+        DomainError::Unsupported(_) => tonic::Status::unimplemented(error.to_string()),
+        DomainError::RateLimited { .. } | DomainError::TooManyRequests(_) => {
+            tonic::Status::resource_exhausted(error.to_string())
+        }
     }
 }
 
@@ -171,6 +176,7 @@ mod tests {
             DomainError::conflict("busy"),
             DomainError::Forbidden,
             DomainError::unavailable("incus"),
+            DomainError::unsupported("live migrate"),
         ]
         .iter()
         .map(|error| status_from_error(error).code())

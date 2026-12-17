@@ -1,24 +1,39 @@
 //! Servers: instances (VMs, containers, game servers) users create and control.
 
+pub mod addresses;
+
+pub mod advanced;
 pub mod allocation;
+pub mod bandwidth;
+pub mod console;
 pub mod job;
 pub mod kind;
 pub mod owner;
 pub mod power;
 pub mod repository;
 pub mod server;
+pub mod shutdown;
 pub mod spec;
 pub mod status;
 
 #[cfg(feature = "fakes")]
 pub mod fakes;
 
+pub use addresses::{ServerAddress, ServerAddressAllocator};
+
+pub use advanced::{
+    AdvancedConfig, BootDevice, CdRomSlot, CpuMode, CpuTopology, DiskCacheMode, IoMode, NumaConfig,
+    OvercommitRatio,
+};
 pub use allocation::Allocation;
+pub use bandwidth::{BandwidthLimitGb, BandwidthUsage, SpeedCapMbps, SpeedCaps};
+pub use console::{ConsoleSession, ConsoleSessionRepository};
 pub use job::JobQueue;
 pub use kind::ServerKind;
 pub use owner::ServerOwner;
 pub use power::{PowerAction, PowerActionRecord, PowerActionStatus};
 pub use repository::ServerRepository;
-pub use server::Server;
+pub use server::{Server, validate_rebuild_password};
+pub use shutdown::SelfShutdown;
 pub use spec::ServerSpec;
 pub use status::ServerStatus;

@@ -1,5 +1,4 @@
 import type { UserView } from "@/client"
-import { isCapabilityAvailable } from "./capabilities"
 
 /// The subset of the session response the admin shell needs to authorize
 /// navigation and routes.
@@ -78,9 +77,18 @@ export type AdminSection = {
     | "organizations"
     | "servers"
     | "settings"
-    | "volumes"
-    | "networking"
-    | "monitoring"
+    | "media-templates"
+    | "media-isos"
+    | "media-groups"
+    | "storage"
+    | "network"
+    | "dns"
+    | "firewall"
+    | "backups"
+    | "operations"
+    | "clustering"
+    | "platform"
+    | "panel"
   label: string
   to:
     | "/admin/nodes"
@@ -89,16 +97,30 @@ export type AdminSection = {
     | "/admin/organizations"
     | "/admin/servers"
     | "/admin/settings"
-    | "/admin/volumes"
-    | "/admin/networking"
-    | "/admin/monitoring"
+    | "/admin/media/templates"
+    | "/admin/media/isos"
+    | "/admin/media/groups"
+    | "/admin/storage"
+    | "/admin/network"
+    | "/admin/dns"
+    | "/admin/firewall"
+    | "/admin/backups"
+    | "/admin/operations"
+    | "/admin/clustering"
+    | "/admin/platform"
+    | "/admin/panel"
   permissions: readonly string[]
-  capability?: "volumes" | "networking" | "monitoring"
+}
+
+/// A collapsible group of administration sections.
+export type AdminCategory = {
+  key: "infrastructure" | "access" | "operations" | "media" | "system"
+  label: string
+  sections: readonly AdminSection[]
 }
 
 /// The admin sections in navigation order. Each entry names the permissions
-/// that make it reachable; a Root Admin bypasses the permission check, while
-/// capability availability still gates integration-pending sections.
+/// that make it reachable; a Root Admin bypasses the permission check.
 export const ADMIN_SECTIONS: readonly AdminSection[] = [
   {
     key: "nodes",
@@ -132,51 +154,175 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
   },
   {
     key: "settings",
-    label: "Settings",
+    label: "General Settings",
     to: "/admin/settings",
     permissions: ["settings view", "settings list"],
   },
   {
-    key: "volumes",
-    label: "Volumes",
-    to: "/admin/volumes",
-    permissions: ["volume list"],
-    capability: "volumes",
+    key: "media-templates",
+    label: "OS Templates",
+    to: "/admin/media/templates",
+    permissions: ["media list"],
   },
   {
-    key: "networking",
-    label: "Networking",
-    to: "/admin/networking",
-    permissions: ["network list"],
-    capability: "networking",
+    key: "media-isos",
+    label: "ISOs",
+    to: "/admin/media/isos",
+    permissions: ["media list"],
   },
   {
-    key: "monitoring",
-    label: "Monitoring",
-    to: "/admin/monitoring",
-    permissions: ["monitoring view"],
-    capability: "monitoring",
+    key: "media-groups",
+    label: "Media Groups",
+    to: "/admin/media/groups",
+    permissions: ["media list"],
+  },
+  {
+    key: "storage",
+    label: "Storage",
+    to: "/admin/storage",
+    permissions: ["storage list", "volume list"],
+  },
+  {
+    key: "network",
+    label: "Network",
+    to: "/admin/network",
+    permissions: ["network list", "ip-pool list"],
+  },
+  {
+    key: "dns",
+    label: "DNS",
+    to: "/admin/dns",
+    permissions: ["dns list"],
+  },
+  {
+    key: "firewall",
+    label: "Firewall",
+    to: "/admin/firewall",
+    permissions: ["firewall list"],
+  },
+  {
+    key: "backups",
+    label: "Backups",
+    to: "/admin/backups",
+    permissions: ["backup list"],
+  },
+  {
+    key: "operations",
+    label: "Operations",
+    to: "/admin/operations",
+    permissions: ["monitoring view", "log list"],
+  },
+  {
+    key: "clustering",
+    label: "Clustering",
+    to: "/admin/clustering",
+    permissions: [
+      "clustering list",
+      "import list",
+      "baremetal list",
+      "load-balancer list",
+      "passthrough list",
+      "node list",
+    ],
+  },
+  {
+    key: "platform",
+    label: "Platform",
+    to: "/admin/platform",
+    permissions: [
+      "plan list",
+      "api-credential list",
+      "notice list",
+      "email list",
+      "recipe list",
+    ],
+  },
+  {
+    key: "panel",
+    label: "Panel",
+    to: "/admin/panel",
+    permissions: [
+      "panel view",
+      "panel update",
+      "settings view",
+      "settings list",
+    ],
   },
 ]
 
-/// Whether a section is available to the session.
-export function canSeeSection(
-  session: AdminSession,
-  section: AdminSection,
-): boolean {
-  if (
-    section.capability !== undefined &&
-    !isCapabilityAvailable(section.capability)
-  ) {
-    return false
+function section(key: AdminSection["key"]): AdminSection {
+  const entry = ADMIN_SECTIONS.find((item) => item.key === key)
+
+  if (!entry) {
+    throw new Error(`[Leaf] Unknown administration section "${key}"`)
   }
 
-  return hasAnyPermission(session, section.permissions)
+  return entry
 }
+
+/// Administration categories in navigation order. General Settings, Platform,
+/// and Clustering deliberately share the System category.
+export const ADMIN_CATEGORIES: readonly AdminCategory[] = [
+  {
+    key: "infrastructure",
+    label: "Infrastructure",
+    sections: [
+      section("nodes"),
+      section("servers"),
+      section("storage"),
+      section("network"),
+      section("dns"),
+      section("firewall"),
+      section("backups"),
+    ],
+  },
+  {
+    key: "access",
+    label: "Access",
+    sections: [section("users"), section("access"), section("organizations")],
+  },
+  {
+    key: "operations",
+    label: "Operations",
+    sections: [section("operations")],
+  },
+  {
+    key: "media",
+    label: "Media",
+    sections: [
+      section("media-templates"),
+      section("media-isos"),
+      section("media-groups"),
+    ],
+  },
+  {
+    key: "system",
+    label: "System",
+    sections: [
+      section("settings"),
+      section("platform"),
+      section("clustering"),
+      section("panel"),
+    ],
+  },
+]
 
 /// The sections the session may see in navigation.
 export function visibleSections(session: AdminSession): AdminSection[] {
-  return ADMIN_SECTIONS.filter((section) => canSeeSection(session, section))
+  return ADMIN_SECTIONS.filter((section) =>
+    hasAnyPermission(session, section.permissions),
+  )
+}
+
+/// The categories the session may see, dropping empty categories and
+/// filtering each category's sections by permission.
+export function visibleCategories(session: AdminSession): AdminCategory[] {
+  return ADMIN_CATEGORIES.map((category) => ({
+    ...category,
+    sections: category.sections.filter((entry) =>
+      hasAnyPermission(session, entry.permissions),
+    ),
+  })).filter((category) => category.sections.length > 0)
 }
 
 /// Whether a route's permission list admits the session.

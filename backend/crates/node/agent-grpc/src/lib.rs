@@ -1,6 +1,7 @@
 //! `tonic` `NodeAgent` service implementation backed by the `ProviderRegistry`.
 
 pub mod mapping;
+pub mod parity;
 pub mod service;
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 //! Repairs databases that recorded the web-interface migration before its
 //! final columns and table were added.
 //!
-//! SeaORM records a migration as applied and never re-runs it, so a database
+//! `SeaORM` records a migration as applied and never re-runs it, so a database
 //! migrated mid-way through that file is missing `users.avatar`,
 //! `users.customization`, and `sso_challenges`. Every statement is
 //! idempotent, so a clean database where the base migration already created

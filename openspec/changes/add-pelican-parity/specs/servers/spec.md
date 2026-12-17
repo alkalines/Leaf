@@ -200,6 +200,10 @@ Every server SHALL have a unique id, a short identifier, an owner, a hosting nod
 - **WHEN** a server is created with zero or negative CPU cores, memory, or disk
 - **THEN** creating the record fails with a validation error
 
+#### Scenario: Organization-owned server
+- **WHEN** a server is created with an organization as its owner
+- **THEN** the record carries that organization as its owner
+
 #### Scenario: Game server carries startup
 - **WHEN** a game server is created with an egg
 - **THEN** the record carries the egg, its startup command, and its variable values
@@ -209,7 +213,7 @@ Every server SHALL have a unique id, a short identifier, an owner, a hosting nod
 - **THEN** it carries an eight-character short identifier unique across servers
 
 ### Requirement: Only the owner or an admin may act on a server
-Reading, changing, powering, or deleting a server SHALL be allowed only to its owner, an administrator, or a subuser holding the permission for that action. Any other user is refused.
+Reading, changing, powering, or deleting a server SHALL be allowed only to its owner (the owning user or a member of the owning organization according to their role), an administrator, or a subuser holding the permission for that action. Any other user is refused.
 
 #### Scenario: Owner reads their server
 - **WHEN** the owner asks for their server
@@ -218,6 +222,10 @@ Reading, changing, powering, or deleting a server SHALL be allowed only to its o
 #### Scenario: Stranger refused
 - **WHEN** a user who is neither the owner nor an administrator asks for the server
 - **THEN** the request is refused as if the server did not exist
+
+#### Scenario: Organization member allowed
+- **WHEN** a member of the owning organization asks for the server
+- **THEN** the server is returned
 
 #### Scenario: Subuser acts within permission
 - **WHEN** a subuser with power permission restarts the server

@@ -39,9 +39,22 @@ async fn main() -> anyhow::Result<()> {
     let lookup = node_lookup(Arc::clone(&nodes));
     let gateway: Arc<dyn NodeGateway> = Arc::new(AgentPool::new(material, lookup));
 
+    let node_repository: Arc<dyn domain_nodes::NodeRepository> = nodes.clone();
+    let backups: Arc<dyn domain_backups::BackupRepository> =
+        Arc::new(persistence::PgBackupRepository::new(connection.clone()));
+    let logs: Arc<dyn domain_operations::AuditLogRepository> =
+        Arc::new(persistence::PgAuditLogRepository::new(connection.clone()));
     let provisioning = Arc::new(ProvisioningService::new(
         Arc::clone(&servers),
+        node_repository,
         Arc::clone(&gateway),
+        backups,
+        logs,
+        Arc::new(persistence::PgTaskRepository::new(connection.clone())),
+        Arc::new(persistence::PgInstalledApplicationRepository::new(
+            connection.clone(),
+        )),
+        Arc::new(SystemClock),
     ));
 
     let pool = sea_orm::sqlx::postgres::PgPoolOptions::new()

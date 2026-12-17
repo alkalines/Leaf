@@ -72,6 +72,10 @@ An administrator SHALL grant timed support access to the panel and SHALL revoke 
 - **WHEN** an administrator revokes support access
 - **THEN** the support identity can no longer access the panel
 
+#### Scenario: Support session ends on revocation
+- **WHEN** an active support session calls an authenticated endpoint after the grant is revoked
+- **THEN** the response is 401 and the session is cleared
+
 #### Scenario: Database repaired
 - **WHEN** an administrator runs a database repair
 - **THEN** the repair runs and its result is reported

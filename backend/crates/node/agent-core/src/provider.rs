@@ -62,10 +62,12 @@ pub trait ProgressSink: Send {
 pub enum PowerAction {
     /// Power the instance on.
     Start,
-    /// Power the instance off.
+    /// Power the instance off, waiting for a graceful shutdown.
     Stop,
     /// Power the instance off and on again.
     Restart,
+    /// Power the instance off immediately, without a graceful shutdown.
+    ForceStop,
 }
 
 /// A live console attached to an instance.
@@ -261,6 +263,15 @@ async fn powers_off_and_on(provider: &dyn InstanceProvider, id: &ExternalId) {
     assert_eq!(
         provider.status(id).await.expect("the created instance"),
         InstanceState::Running
+    );
+
+    provider
+        .power(id, PowerAction::ForceStop)
+        .await
+        .expect("the instance is running");
+    assert_eq!(
+        provider.status(id).await.expect("the created instance"),
+        InstanceState::Stopped
     );
 }
 

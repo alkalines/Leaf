@@ -31,10 +31,11 @@ impl PgServerRepository {
 #[async_trait]
 impl ServerRepository for PgServerRepository {
     async fn create(&self, server: &Server) -> Result<(), DomainError> {
+        let (owner_type, owner_id) = owner_columns(server.owner());
         server::ActiveModel {
             id: Set(server.id().as_uuid()),
-            owner_type: Set(server.owner().kind().to_owned()),
-            owner_id: Set(owner_uuid(server.owner())),
+            owner_type: Set(owner_type),
+            owner_id: Set(owner_id),
             node_id: Set(server.node_id().as_uuid()),
             name: Set(server.name().to_owned()),
             kind: Set(server.kind().as_str().to_owned()),
@@ -46,6 +47,34 @@ impl ServerRepository for PgServerRepository {
             error_reason: Set(server.error_reason().map(str::to_owned)),
             provider_id: Set(server.provider_id().map(str::to_owned)),
             extras: Set(to_json(server.extras())),
+            hostname: Set(server.hostname().map(str::to_owned)),
+            template_id: Set(server.template_id()),
+            iso_id: Set(server.iso_id()),
+            notes: Set(server.notes().to_owned()),
+            tags: Set(tags_to_json(server)),
+            locked: Set(server.is_locked()),
+            rescue_enabled: Set(server.rescue_enabled()),
+            rescue_password: Set(server.rescue_password().map(str::to_owned)),
+            suspended: Set(server.is_suspended()),
+            bandwidth_limit_gb: Set(
+                i64::try_from(server.bandwidth_limit().as_gb()).unwrap_or(i64::MAX)
+            ),
+            bandwidth_used_bytes: Set(
+                i64::try_from(server.bandwidth_usage().used_bytes()).unwrap_or(i64::MAX)
+            ),
+            bandwidth_suspended: Set(server.is_bandwidth_suspended()),
+            speed_caps: Set(speed_caps_to_json(server)),
+            plan_id: Set(server.plan_id()),
+            reinstall_limit: Set(i32::try_from(server.reinstall_limit()).unwrap_or(i32::MAX)),
+            reinstall_count: Set(i32::try_from(server.reinstall_count()).unwrap_or(i32::MAX)),
+            advanced: Set(advanced_to_json(server)),
+            self_shutdown: Set(self_shutdown_to_json(server)),
+            previous_status: Set(server
+                .previous_status()
+                .map(|status| status.as_str().to_owned())),
+            pending_node: Set(server.pending_node().map(|node| node.as_uuid())),
+            vnc_keymap: Set(server.vnc_keymap().to_owned()),
+            vnc_password_ciphertext: Set(server.vnc_password_ciphertext().map(str::to_owned)),
         }
         .insert(&self.connection)
         .await
@@ -71,15 +100,45 @@ impl ServerRepository for PgServerRepository {
             .ok_or_else(|| DomainError::not_found("server"))?;
 
         let mut active: server::ActiveModel = existing.into();
-        active.name = Set(server.name().to_owned());
         let (owner_type, owner_id) = owner_columns(server.owner());
         active.owner_type = Set(owner_type);
         active.owner_id = Set(owner_id);
+        active.cores = Set(i32::try_from(server.spec().cores()).unwrap_or(i32::MAX));
+        active.memory_mb = Set(i64::try_from(server.spec().memory_mb()).unwrap_or(i64::MAX));
+        active.disk_gb = Set(i64::try_from(server.spec().disk_gb()).unwrap_or(i64::MAX));
+        active.image = Set(server.spec().image().to_owned());
+        active.name = Set(server.name().to_owned());
+        active.node_id = Set(server.node_id().as_uuid());
         active.status = Set(server.status().as_str().to_owned());
         active.error_reason = Set(server.error_reason().map(str::to_owned));
         active.provider_id = Set(server.provider_id().map(str::to_owned));
         active.extras = Set(to_json(server.extras()));
-
+        active.hostname = Set(server.hostname().map(str::to_owned));
+        active.template_id = Set(server.template_id());
+        active.iso_id = Set(server.iso_id());
+        active.notes = Set(server.notes().to_owned());
+        active.tags = Set(tags_to_json(server));
+        active.locked = Set(server.is_locked());
+        active.rescue_enabled = Set(server.rescue_enabled());
+        active.rescue_password = Set(server.rescue_password().map(str::to_owned));
+        active.suspended = Set(server.is_suspended());
+        active.bandwidth_limit_gb =
+            Set(i64::try_from(server.bandwidth_limit().as_gb()).unwrap_or(i64::MAX));
+        active.bandwidth_used_bytes =
+            Set(i64::try_from(server.bandwidth_usage().used_bytes()).unwrap_or(i64::MAX));
+        active.bandwidth_suspended = Set(server.is_bandwidth_suspended());
+        active.speed_caps = Set(speed_caps_to_json(server));
+        active.plan_id = Set(server.plan_id());
+        active.reinstall_limit = Set(i32::try_from(server.reinstall_limit()).unwrap_or(i32::MAX));
+        active.reinstall_count = Set(i32::try_from(server.reinstall_count()).unwrap_or(i32::MAX));
+        active.advanced = Set(advanced_to_json(server));
+        active.self_shutdown = Set(self_shutdown_to_json(server));
+        active.previous_status = Set(server
+            .previous_status()
+            .map(|status| status.as_str().to_owned()));
+        active.pending_node = Set(server.pending_node().map(|node| node.as_uuid()));
+        active.vnc_keymap = Set(server.vnc_keymap().to_owned());
+        active.vnc_password_ciphertext = Set(server.vnc_password_ciphertext().map(str::to_owned));
         active
             .update(&self.connection)
             .await
@@ -348,36 +407,109 @@ fn to_domain(row: server::Model) -> Result<Server, DomainError> {
 
     server.set_provider_id(row.provider_id);
     server.set_extras(from_json(&row.extras));
-    restore_state(
-        &mut server,
+    server.set_notes(row.notes);
+    server.set_tags(from_string_json(&row.tags)).ok();
+    server.set_template_id(row.template_id);
+    server.set_iso_id(row.iso_id);
+    if let Some(hostname) = row.hostname {
+        server.set_hostname(hostname)?;
+    }
+    if row.locked {
+        server.lock();
+    }
+    server.restore_rescue(row.rescue_enabled, row.rescue_password)?;
+    if row.suspended {
+        let _ = server.suspend();
+    }
+    let limit = u64::try_from(row.bandwidth_limit_gb)
+        .map_err(|_| DomainError::validation("bandwidth_limit_gb", "negative in storage"))?;
+    server.set_bandwidth_limit(domain_servers::BandwidthLimitGb::from_gb(limit)?);
+    let used = u64::try_from(row.bandwidth_used_bytes)
+        .map_err(|_| DomainError::validation("bandwidth_used_bytes", "negative in storage"))?;
+    server.restore_bandwidth_usage(domain_servers::BandwidthUsage::new(
+        used,
+        row.bandwidth_suspended,
+    ));
+    server.set_speed_caps(from_speed_caps(&row.speed_caps)?);
+    server.set_plan_id(row.plan_id);
+    server.set_reinstall_limit(
+        u32::try_from(row.reinstall_limit)
+            .map_err(|_| DomainError::validation("reinstall_limit", "negative in storage"))?,
+    );
+    server.restore_reinstall_count(
+        u32::try_from(row.reinstall_count)
+            .map_err(|_| DomainError::validation("reinstall_count", "negative in storage"))?,
+    );
+    server.set_advanced(from_advanced(&row.advanced)?);
+    server.restore_self_shutdown(from_self_shutdown(row.self_shutdown.as_ref())?);
+    let previous = row
+        .previous_status
+        .map(|status| status.parse::<ServerStatus>())
+        .transpose()?;
+    server.restore_state(
         row.status.parse::<ServerStatus>()?,
         row.error_reason,
-    );
-
+        previous,
+        row.pending_node.map(NodeId::from_uuid),
+    )?;
+    server.restore_vnc(row.vnc_keymap, row.vnc_password_ciphertext);
     Ok(server)
 }
 
-/// Replay the stored state onto a freshly built server.
-///
-/// `Server::new` always starts at `provisioning`, so the stored state is applied
-/// through the same methods live code uses, which keeps the transition table the
-/// only way into a state.
-fn restore_state(server: &mut Server, status: ServerStatus, error_reason: Option<String>) {
-    match status {
-        ServerStatus::Provisioning => {}
-        ServerStatus::Running => {
-            let _ = server.mark_running();
-        }
-        ServerStatus::Stopped => {
-            let _ = server.mark_running();
-            let _ = server.mark_stopped();
-        }
-        ServerStatus::Error => {
-            server.mark_failed(error_reason.unwrap_or_else(|| "unknown".to_owned()));
-        }
-        ServerStatus::Deleting => {
-            let _ = server.mark_deleting();
-        }
+/// Encode the tag set as a json array.
+fn tags_to_json(server: &Server) -> serde_json::Value {
+    serde_json::to_value(server.tags()).unwrap_or_else(|_| serde_json::Value::Array(Vec::new()))
+}
+
+/// Decode a json array of strings.
+fn from_string_json(value: &serde_json::Value) -> Vec<String> {
+    serde_json::from_value(value.clone()).unwrap_or_default()
+}
+
+/// Encode the speed caps as json.
+fn speed_caps_to_json(server: &Server) -> serde_json::Value {
+    serde_json::to_value(server.speed_caps()).unwrap_or_else(|_| serde_json::json!({}))
+}
+
+/// Decode the speed caps, defaulting to no caps when the column is empty.
+fn from_speed_caps(value: &serde_json::Value) -> Result<domain_servers::SpeedCaps, DomainError> {
+    if value.as_object().is_some_and(serde_json::Map::is_empty) {
+        return Ok(domain_servers::SpeedCaps::none());
+    }
+    serde_json::from_value(value.clone())
+        .map_err(|error| DomainError::validation("speed_caps", error.to_string()))
+}
+
+/// Encode the advanced configuration as json.
+fn advanced_to_json(server: &Server) -> serde_json::Value {
+    serde_json::to_value(server.advanced()).unwrap_or_else(|_| serde_json::json!({}))
+}
+
+/// Decode the advanced configuration, defaulting when the column is empty.
+fn from_advanced(value: &serde_json::Value) -> Result<domain_servers::AdvancedConfig, DomainError> {
+    if value.as_object().is_some_and(serde_json::Map::is_empty) {
+        return Ok(domain_servers::AdvancedConfig::default());
+    }
+    serde_json::from_value(value.clone())
+        .map_err(|error| DomainError::validation("advanced", error.to_string()))
+}
+
+/// Encode the self-shutdown time as json, or null when unset.
+fn self_shutdown_to_json(server: &Server) -> Option<serde_json::Value> {
+    server
+        .self_shutdown()
+        .and_then(|at| serde_json::to_value(at).ok())
+}
+
+/// Decode the self-shutdown time from json.
+fn from_self_shutdown(
+    value: Option<&serde_json::Value>,
+) -> Result<Option<domain_servers::SelfShutdown>, DomainError> {
+    match value {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(json) => serde_json::from_value(json.clone())
+            .map(Some)
+            .map_err(|error| DomainError::validation("self_shutdown", error.to_string())),
     }
 }
 
@@ -458,14 +590,6 @@ fn owner_columns(owner: ServerOwner) -> (String, uuid::Uuid) {
     match owner {
         ServerOwner::User(id) => ("user".to_owned(), id.as_uuid()),
         ServerOwner::Organization(id) => ("organization".to_owned(), id.as_uuid()),
-    }
-}
-
-/// The owner UUID of a server, whichever kind it is.
-fn owner_uuid(owner: ServerOwner) -> uuid::Uuid {
-    match owner {
-        ServerOwner::User(id) => id.as_uuid(),
-        ServerOwner::Organization(id) => id.as_uuid(),
     }
 }
 

@@ -6,9 +6,18 @@
 
 use std::sync::Arc;
 
+use app_access::{ClientFeatures, SubuserService};
 use app_auth::AuthService;
+use app_backups::BackupService;
+use app_clustering::ClusteringService;
+use app_firewall::FirewallService;
+use app_media::MediaService;
+use app_networking::NetworkingService;
 use app_nodes::NodeService;
+use app_operations::OperationsService;
+use app_platform::{PanelService, PlatformService, ToolsService};
 use app_servers::ServerService;
+use app_storage::StorageService;
 use axum::Json;
 use axum::extract::{FromRequestParts, Query, State};
 use axum::http::StatusCode;
@@ -45,10 +54,38 @@ pub struct AppState {
     pub auth: Arc<AuthService>,
     /// Device sessions: tracking, expiry, renaming and revocation.
     pub session_service: Arc<app_auth::SessionService>,
+    /// `VirtAI` settings, containers, files, SFTP, and installers.
+    pub tools: Arc<ToolsService>,
+    /// Panel operations, notifications, and panel security settings.
+    pub panel: Arc<PanelService>,
     /// Node administration and liveness.
     pub nodes: Arc<NodeService>,
     /// Server use cases.
     pub servers: Arc<ServerService>,
+    /// Server subuser management and the server access helper.
+    pub subusers: Arc<SubuserService>,
+    /// Media: templates, ISOs, groups, and distributions.
+    pub media: Arc<MediaService>,
+    /// Storage: pools, storage servers, volumes, and disks.
+    pub storage: Arc<StorageService>,
+    /// Networking: IP pools, IPv6, VPCs, security groups, and bandwidth.
+    pub networking: Arc<NetworkingService>,
+    /// Firewall plans, server rules, and node firewall status.
+    pub firewall: Arc<FirewallService>,
+    /// Backup destinations, plans, records, and restores.
+    pub backups: Arc<BackupService>,
+    /// Tasks, audit logs, and monitoring.
+    pub operations: Arc<OperationsService>,
+    /// Node groups, server groups, and high availability.
+    pub clustering: Arc<ClusteringService>,
+    /// Plans, notices, email, recipes, hooks, and panel operations.
+    pub platform: Arc<PlatformService>,
+    /// DNS servers, zones, records, reverse zones, plans, and forwarding.
+    pub dns: Arc<app_dns::DnsService>,
+    /// Authenticated encryption for secrets the panel stores at rest.
+    pub cipher: Arc<dyn leaf_kernel::cipher::SecretCipher>,
+    /// Client feature flags.
+    pub features: ClientFeatures,
     /// Role and permission use cases.
     pub access: Arc<app_access::AccessService>,
     /// Organization use cases.
@@ -75,6 +112,9 @@ pub struct ApiKeyIdentity {
     /// The effective permission scope of the key.
     pub permissions: PermissionSet,
 }
+
+/// The session key the recorded device session id is stored under.
+pub const SESSION_ID_KEY: &str = "device_session_id";
 
 /// A failure, rendered as RFC 9457 `application/problem+json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
@@ -222,7 +262,12 @@ impl From<DomainError> for ApiError {
                 "unavailable",
                 "A dependency is unavailable",
             ),
-            DomainError::TooManyRequests(_) => (
+            DomainError::Unsupported(_) => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "unsupported",
+                "Unsupported operation",
+            ),
+            DomainError::RateLimited { .. } | DomainError::TooManyRequests(_) => (
                 StatusCode::TOO_MANY_REQUESTS,
                 "rate-limited",
                 "Too many requests",
@@ -331,7 +376,8 @@ pub fn page_query(query: Option<Query<PageQuery>>) -> Result<PageQuery, ApiError
 pub struct CurrentUser {
     /// The account id.
     pub id: UserId,
-    /// Whether the account administers the installation.
+    /// Whether the account administers the installation: Root Admin or
+    /// holding at least one role permission.
     pub is_admin: bool,
     /// The account's effective permissions.
     pub permissions: PermissionSet,
@@ -601,6 +647,39 @@ pub async fn health() -> Json<Health> {
 /// The health route, which the E2E flow and compose wait for.
 pub fn health_router() -> axum::Router<AppState> {
     axum::Router::new().route("/api/v1/health", axum::routing::get(health))
+}
+
+/// Refuse non-administrator write requests while the panel is in maintenance
+/// mode or an update is running.
+///
+/// # Errors
+///
+/// Returns the middleware response: `503` under maintenance for a
+/// non-administrator and `409` during an update.
+pub async fn maintenance_guard(
+    State(state): State<AppState>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let (mut parts, body) = request.into_parts();
+    let method = parts.method.clone();
+    if matches!(
+        method,
+        axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS
+    ) {
+        return next
+            .run(axum::extract::Request::from_parts(parts, body))
+            .await;
+    }
+    let is_admin = matches!(
+        CurrentUser::from_request_parts(&mut parts, &state).await,
+        Ok(user) if user.is_admin
+    );
+    if let Err(error) = state.platform.ensure_writable(is_admin).await {
+        return ApiError::from(error).into_response();
+    }
+    next.run(axum::extract::Request::from_parts(parts, body))
+        .await
 }
 
 /// Read the state a handler needs.

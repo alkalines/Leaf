@@ -48,6 +48,7 @@ where
     deletes_a_node(build().await.as_ref()).await;
     lists_every_node(build().await.as_ref()).await;
     reports_a_missing_node_as_absent(build().await.as_ref()).await;
+    round_trips_kinds_and_capacity(build().await.as_ref()).await;
 }
 
 fn node(name: &str) -> Node {
@@ -118,6 +119,33 @@ async fn updates_an_existing_node(repository: &dyn NodeRepository) {
         .expect("the node is present");
 
     assert_eq!(found.certificate_fingerprint(), Some("AB:CD"));
+}
+
+async fn round_trips_kinds_and_capacity(repository: &dyn NodeRepository) {
+    let mut stored = node("capacity");
+    stored.set_kinds(vec!["vm".to_owned()]);
+    stored.set_capacity(4096, 200);
+    repository.create(&stored).await.expect("create succeeds");
+
+    let found = repository
+        .find_by_id(stored.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the node is present");
+    assert_eq!(found.kinds(), ["vm".to_owned()]);
+    assert_eq!(found.memory_total_mb(), 4096);
+    assert_eq!(found.disk_total_gb(), 200);
+    assert!(!found.serves_kind("container"));
+
+    stored.set_capacity(8192, 400);
+    repository.update(&stored).await.expect("update succeeds");
+    let updated = repository
+        .find_by_id(stored.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the node is present");
+    assert_eq!(updated.memory_total_mb(), 8192);
+    assert_eq!(updated.disk_total_gb(), 400);
 }
 
 async fn deletes_a_node(repository: &dyn NodeRepository) {

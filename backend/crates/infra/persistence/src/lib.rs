@@ -4,7 +4,9 @@
 //! domain entities here and nowhere else, and the domain never sees a
 //! `SeaORM` type.
 
+pub mod access;
 pub mod active_organization;
+mod aggregate;
 pub mod api_key;
 pub mod auth;
 pub mod challenge;
@@ -13,7 +15,9 @@ pub mod error;
 pub mod identity;
 pub mod node;
 pub mod organization;
+pub mod parity;
 pub mod role;
+pub mod security;
 pub mod server;
 pub mod session;
 pub mod session_issuer;
@@ -21,6 +25,7 @@ pub mod settings;
 pub mod timestamp;
 pub mod user;
 
+pub use access::PgSubuserRepository;
 pub use active_organization::PgActiveOrganizationStore;
 pub use api_key::PgApiKeyRepository;
 pub use auth::PgTokenRepository;
@@ -32,7 +37,13 @@ pub use identity::{
 };
 pub use node::PgNodeRepository;
 pub use organization::PgOrganizationRepository;
+pub use parity::*;
 pub use role::PgRoleRepository;
+pub use security::{
+    PgAuthSettingsRepository, PgContainerRepository, PgFileRepository,
+    PgInstalledApplicationRepository, PgSftpCredentialRepository, PgVirtAiOverrideRepository,
+    PgVirtAiSettingsRepository, PgVirtAiStore,
+};
 pub use server::PgServerRepository;
 pub use session::PgSessionRepository;
 pub use session_issuer::DeviceSessionIssuer;

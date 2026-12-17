@@ -1,8 +1,9 @@
 //! `/users`: self-service, profile, password, 2FA, recovery codes, password
 //! reset, email verification, and administrator management.
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::StatusCode;
+use axum::http::request::Parts;
 use axum::routing::{get as route_get, post as route_post, put as route_put};
 use axum::{Json, Router};
 use domain_access::Permission;
@@ -204,6 +205,7 @@ pub struct UsernameAvailability {
 )]
 pub async fn list(
     actor: Actor,
+    _support: SupportGrantActive,
     State(state): State<AppState>,
     query: Query<PageQuery>,
 ) -> Result<Json<Page<UserView>>, ApiError> {
@@ -234,6 +236,7 @@ pub async fn list(
 )]
 pub async fn register(
     State(state): State<AppState>,
+    _support: SupportGrantActive,
     session: Session,
     Json(request): Json<RegisterRequest>,
 ) -> Result<(StatusCode, Json<UserView>), ApiError> {
@@ -302,6 +305,7 @@ pub async fn register(
 )]
 pub async fn get(
     actor: Actor,
+    _support: SupportGrantActive,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<UserView>, ApiError> {
@@ -326,6 +330,7 @@ pub async fn get(
 )]
 pub async fn get_by_external_id(
     actor: Actor,
+    _support: SupportGrantActive,
     State(state): State<AppState>,
     Path(external_id): Path<String>,
 ) -> Result<Json<UserView>, ApiError> {
@@ -358,6 +363,7 @@ pub async fn get_by_external_id(
 )]
 pub async fn update(
     actor: Actor,
+    _support: SupportGrantActive,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(changes): Json<UpdateUser>,
@@ -478,6 +484,7 @@ pub async fn update(
 )]
 pub async fn remove(
     actor: Actor,
+    _support: SupportGrantActive,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
@@ -545,6 +552,7 @@ pub async fn remove(
 )]
 pub async fn send_reset_link(
     actor: Actor,
+    _support: SupportGrantActive,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
@@ -572,6 +580,7 @@ pub async fn send_reset_link(
 )]
 pub async fn me(
     user: CurrentUser,
+    _support: SupportGrantActive,
     State(state): State<AppState>,
 ) -> Result<Json<UserView>, ApiError> {
     let account = state
@@ -606,6 +615,7 @@ pub async fn me(
 )]
 pub async fn update_me(
     user: CurrentUser,
+    _support: SupportGrantActive,
     State(state): State<AppState>,
     Json(changes): Json<UpdateSelf>,
 ) -> Result<Json<UserView>, ApiError> {
@@ -687,6 +697,7 @@ pub async fn update_me(
 )]
 pub async fn change_email(
     user: CurrentUser,
+    _support: SupportGrantActive,
     State(state): State<AppState>,
     Json(request): Json<EmailChange>,
 ) -> Result<Json<UserView>, ApiError> {
@@ -721,6 +732,7 @@ pub async fn change_email(
 )]
 pub async fn change_username(
     user: CurrentUser,
+    _support: SupportGrantActive,
     State(state): State<AppState>,
     Json(request): Json<UsernameChange>,
 ) -> Result<Json<UserView>, ApiError> {
@@ -780,6 +792,7 @@ pub async fn check_username(
 )]
 pub async fn change_password(
     user: CurrentUser,
+    _support: SupportGrantActive,
     State(state): State<AppState>,
     session: Session,
     Json(request): Json<PasswordChange>,
@@ -868,6 +881,7 @@ pub async fn complete_password_reset(
 )]
 pub async fn request_email_verification(
     user: CurrentUser,
+    _support: SupportGrantActive,
     State(state): State<AppState>,
 ) -> Result<StatusCode, ApiError> {
     state
@@ -917,6 +931,7 @@ pub async fn verify_email(
 )]
 pub async fn begin_two_factor(
     user: CurrentUser,
+    _support: SupportGrantActive,
     State(state): State<AppState>,
 ) -> Result<Json<TotpActivationView>, ApiError> {
     let activation = state
@@ -947,6 +962,7 @@ pub async fn begin_two_factor(
 )]
 pub async fn confirm_two_factor(
     user: CurrentUser,
+    _support: SupportGrantActive,
     State(state): State<AppState>,
     Json(request): Json<TotpCode>,
 ) -> Result<Json<RecoveryCodesView>, ApiError> {
@@ -973,6 +989,7 @@ pub async fn confirm_two_factor(
 )]
 pub async fn regenerate_recovery_codes(
     user: CurrentUser,
+    _support: SupportGrantActive,
     State(state): State<AppState>,
     Json(request): Json<TotpCode>,
 ) -> Result<Json<RecoveryCodesView>, ApiError> {
@@ -1000,6 +1017,7 @@ pub async fn regenerate_recovery_codes(
 )]
 pub async fn disable_two_factor(
     user: CurrentUser,
+    _support: SupportGrantActive,
     State(state): State<AppState>,
     Json(request): Json<TotpCode>,
 ) -> Result<StatusCode, ApiError> {
@@ -1025,6 +1043,7 @@ pub async fn disable_two_factor(
 )]
 pub async fn enable_email_two_factor(
     user: CurrentUser,
+    _support: SupportGrantActive,
     State(state): State<AppState>,
 ) -> Result<StatusCode, ApiError> {
     state
@@ -1051,6 +1070,7 @@ pub async fn enable_email_two_factor(
 )]
 pub async fn disable_email_two_factor(
     user: CurrentUser,
+    _support: SupportGrantActive,
     State(state): State<AppState>,
     Json(request): Json<TotpCode>,
 ) -> Result<StatusCode, ApiError> {
@@ -1155,6 +1175,48 @@ async fn view_with_roles(state: &AppState, user: &User) -> Result<UserView, ApiE
 fn parse_id(text: &str) -> Result<UserId, ApiError> {
     text.parse()
         .map_err(|_| ApiError::bad_request("malformed id"))
+}
+
+/// The tower-session key recording the support grant token behind a support
+/// session. It matches the key written by `http-sessions`.
+const SUPPORT_ACCESS_TOKEN_KEY: &str = "support_access_token";
+
+/// Rejects requests made by a support session whose grant is no longer active.
+///
+/// The support grant token is recorded in the tower session when the support
+/// login opens the session; revoking or expiring the grant clears the session
+/// on its next request.
+pub struct SupportGrantActive;
+
+impl FromRequestParts<AppState> for SupportGrantActive {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let session = Session::from_request_parts(parts, state)
+            .await
+            .map_err(|_| ApiError::unauthorized())?;
+        if let Some(token) = session
+            .get::<String>(SUPPORT_ACCESS_TOKEN_KEY)
+            .await
+            .ok()
+            .flatten()
+        {
+            let active = state
+                .panel
+                .verify_support_token(&token)
+                .await
+                .map_err(ApiError::from)?;
+            if !active {
+                session.clear().await;
+                return Err(ApiError::unauthorized());
+            }
+        }
+
+        Ok(Self)
+    }
 }
 
 /// Build the user router.

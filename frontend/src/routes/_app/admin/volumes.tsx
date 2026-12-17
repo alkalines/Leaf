@@ -1,20 +1,9 @@
-import { createFileRoute } from "@tanstack/react-router"
-import { AdminCapabilityScreen } from "@/components/admin/capability-screens"
-import { requireAdminCapability } from "@/components/admin/guard"
+import { createFileRoute, redirect } from "@tanstack/react-router"
 
+/// Storage supersedes the old volumes placeholder.
 export const Route = createFileRoute("/_app/admin/volumes")({
-  beforeLoad: async ({ context }) => {
-    await requireAdminCapability(
-      context.queryClient,
-      ["volume list"],
-      "volumes",
-    )
+  beforeLoad: () => {
+    throw redirect({ to: "/admin/storage" })
   },
-  component: () => (
-    <AdminCapabilityScreen
-      capability="volumes"
-      title="Volumes"
-      description="Storage volumes owned by users and organizations."
-    />
-  ),
+  component: () => null,
 })

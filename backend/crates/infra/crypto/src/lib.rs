@@ -2,6 +2,10 @@
 
 pub mod secrets;
 
+pub mod cipher;
+
+pub use cipher::AeadCipher;
+
 use app_auth::{PasswordHasher, TotpProvider};
 use argon2::password_hash::PasswordHasher as _;
 use argon2::password_hash::PasswordVerifier as _;

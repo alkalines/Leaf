@@ -158,7 +158,7 @@ fn registry_for(config: &AgentConfig) -> anyhow::Result<ProviderRegistry> {
     match config.provider.as_str() {
         "mock" => {
             registry
-                .register(Arc::new(MockProvider::every_kind()))
+                .register_with_capabilities(Arc::new(MockProvider::every_kind()))
                 .context("registering the mock provider")?;
         }
         "real" => return providers::registry(config),

@@ -1,8 +1,13 @@
-import { createFileRoute, Link } from "@tanstack/react-router"
+import { useQuery } from "@tanstack/react-query"
+import { createFileRoute } from "@tanstack/react-router"
+import { Bell, BellRing, Cpu, Server, TriangleAlert } from "lucide-react"
+import { adminListServers, listAlerts, listNodes, listNotices } from "@/client"
 import { AdminPageHeader } from "@/components/admin/common"
 import { requireAdminAccess } from "@/components/admin/guard"
-import { visibleSections } from "@/components/admin/permissions"
+import { hasPermission } from "@/components/admin/permissions"
+import { StatCard } from "@/components/interface/primitives"
 import { useSession } from "@/features/sessions/hooks"
+import { keys, toApiError } from "@/lib/api"
 
 export const Route = createFileRoute("/_app/admin/")({
   beforeLoad: async ({ context }) => {
@@ -13,25 +18,133 @@ export const Route = createFileRoute("/_app/admin/")({
 
 function AdminOverview() {
   const session = useSession()
-  const sections = session.data ? visibleSections(session.data) : []
+  const account = session.data
+  const canListServers = account ? hasPermission(account, "server list") : false
+  const canListNodes = account ? hasPermission(account, "node list") : false
+  const canViewMonitoring = account
+    ? hasPermission(account, "monitoring view")
+    : false
+
+  const servers = useQuery({
+    queryKey: ["admin", "servers", "overview"],
+    enabled: canListServers,
+    queryFn: async () => {
+      try {
+        const { data } = await adminListServers({ throwOnError: true })
+
+        return data?.data ?? []
+      } catch (error) {
+        throw toApiError(error)
+      }
+    },
+  })
+
+  const nodes = useQuery({
+    queryKey: keys.nodes,
+    enabled: canListNodes,
+    queryFn: async () => {
+      try {
+        const { data } = await listNodes({ throwOnError: true })
+
+        return data?.data ?? []
+      } catch (error) {
+        throw toApiError(error)
+      }
+    },
+  })
+
+  const alerts = useQuery({
+    queryKey: ["operations", "alerts"],
+    enabled: canViewMonitoring,
+    queryFn: async () => {
+      try {
+        const { data } = await listAlerts({ throwOnError: true })
+
+        return data ?? []
+      } catch (error) {
+        throw toApiError(error)
+      }
+    },
+  })
+
+  const notices = useQuery({
+    queryKey: keys.resource("notices"),
+    queryFn: async () => {
+      try {
+        const { data } = await listNotices({ throwOnError: true })
+
+        return data ?? []
+      } catch (error) {
+        throw toApiError(error)
+      }
+    },
+  })
+
+  const serverList = servers.data ?? []
+  const serverErrors = serverList.filter(
+    (server) => server.status === "error",
+  ).length
+  const serverUp = serverList.filter(
+    (server) => server.status === "running",
+  ).length
+  const nodeList = nodes.data ?? []
+  const nodesOnline = nodeList.filter((node) => node.status === "online").length
+  const alertList = alerts.data ?? []
+  const activeAlerts = alertList.filter((alert) => alert.active).length
+  const noticeList = notices.data ?? []
+  const activeNotices = noticeList.filter((notice) => notice.active).length
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-6">
       <AdminPageHeader
         title="Administration"
-        description="Manage this installation."
+        description="Operational metrics for this installation."
       />
 
-      <div className="grid gap-2 sm:grid-cols-2">
-        {sections.map((section) => (
-          <Link
-            key={section.key}
-            to={section.to}
-            className="rounded-lg border px-3 py-2 text-sm hover:bg-muted"
-          >
-            {section.label}
-          </Link>
-        ))}
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        {canListServers ? (
+          <>
+            <StatCard
+              label="Servers up"
+              value={serverUp}
+              hint={`${serverList.length} total`}
+              icon={Server}
+              tone="success"
+            />
+            <StatCard
+              label="Errors"
+              value={serverErrors}
+              hint="Servers reporting errors"
+              icon={TriangleAlert}
+              tone="destructive"
+            />
+          </>
+        ) : null}
+        {canListNodes ? (
+          <StatCard
+            label="Nodes online"
+            value={nodesOnline}
+            hint={`${nodeList.length} total`}
+            icon={Cpu}
+            tone="info"
+          />
+        ) : null}
+        {canViewMonitoring ? (
+          <StatCard
+            label="Active alerts"
+            value={activeAlerts}
+            hint={`${alertList.length} total`}
+            icon={BellRing}
+            tone="warning"
+          />
+        ) : null}
+        <StatCard
+          label="Notifications"
+          value={activeNotices}
+          hint={`${noticeList.length} notices`}
+          icon={Bell}
+          tone="accent"
+        />
       </div>
     </div>
   )

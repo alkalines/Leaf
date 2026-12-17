@@ -52,6 +52,9 @@ const node = {
   location: "e2e",
   status: "online",
   last_seen: "2026-12-15T10:00:00Z",
+  kinds: [],
+  memory_total_mb: 0,
+  disk_total_gb: 0,
 } satisfies NodeView
 
 const branding = {
@@ -80,6 +83,13 @@ function mockLayoutReads() {
   panel.on("GET /api/v1/organizations/active", () =>
     json({ organization_id: null }),
   )
+}
+
+/// The reads the stacked general settings page makes on mount.
+function mockAdminSettingsReads() {
+  panel.on("GET /api/v1/security/ldap", () => json(null))
+  panel.on("GET /api/v1/security/throttle", () => json(null))
+  panel.on("GET /api/v1/panel/support-access", () => json(null))
 }
 
 /// The reads the security settings cards make on mount.
@@ -133,37 +143,40 @@ describe("the admin node screen", () => {
 })
 
 describe("the admin navigation", () => {
-  it("lists the administration sections in the main sidebar", async () => {
+  it("lists the administration categories in the admin shell", async () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
     panel.on("GET /api/v1/nodes", () => json(page([node])))
 
     renderApp("/admin/nodes")
 
-    const nav = await screen.findByRole("navigation", { name: "Main" })
+    const nav = await screen.findByRole("navigation", {
+      name: "Administration",
+    })
 
     expect(
-      await within(nav).findByRole("link", { name: "Overview" }),
-    ).toHaveAttribute("href", "/admin")
-    for (const [label, href] of [
-      ["Nodes", "/admin/nodes"],
-      ["Users", "/admin/users"],
-      ["Access Control", "/admin/access"],
-      ["Organizations", "/admin/organizations"],
-      ["Servers", "/admin/servers"],
-      ["General Settings", "/admin/settings"],
-    ]) {
-      expect(
-        within(nav)
-          .getAllByRole("link", { name: label })
-          .some((link) => link.getAttribute("href") === href),
-      ).toBe(true)
-    }
-    expect(
-      screen.queryByRole("navigation", { name: "Administration" }),
+      screen.queryByRole("navigation", { name: "Main" }),
     ).not.toBeInTheDocument()
+    expect(
+      within(nav).queryByRole("link", { name: "Overview" }),
+    ).not.toBeInTheDocument()
+    expect(
+      await within(nav).findByRole("link", { name: "Nodes" }),
+    ).toHaveAttribute("href", "/admin/nodes")
+
+    await userEvent.click(within(nav).getByRole("button", { name: "System" }))
+    for (const [label, href] of [
+      ["General Settings", "/admin/settings"],
+      ["Platform", "/admin/platform"],
+      ["Clustering", "/admin/clustering"],
+    ]) {
+      expect(within(nav).getByRole("link", { name: label })).toHaveAttribute(
+        "href",
+        href,
+      )
+    }
   })
 
-  it("shows only the administration sections the caller may use", async () => {
+  it("shows only the administration categories the caller may use", async () => {
     const limited = {
       ...plain,
       permissions: ["node list"],
@@ -174,13 +187,26 @@ describe("the admin navigation", () => {
 
     renderApp("/admin/nodes")
 
-    const nav = await screen.findByRole("navigation", { name: "Main" })
+    const nav = await screen.findByRole("navigation", {
+      name: "Administration",
+    })
 
     expect(
       await within(nav).findByRole("link", { name: "Nodes" }),
     ).toBeInTheDocument()
     expect(
       within(nav).queryByRole("link", { name: "Users" }),
+    ).not.toBeInTheDocument()
+    expect(
+      within(nav).queryByRole("button", { name: "Access" }),
+    ).not.toBeInTheDocument()
+
+    await userEvent.click(within(nav).getByRole("button", { name: "System" }))
+    expect(
+      within(nav).getByRole("link", { name: "Clustering" }),
+    ).toBeInTheDocument()
+    expect(
+      within(nav).queryByRole("link", { name: "General Settings" }),
     ).not.toBeInTheDocument()
   })
 })
@@ -209,10 +235,9 @@ describe("the admin user screen", () => {
 
     renderApp("/admin/users")
 
-    // The sidebar already shows the signed-in account, so the second email is
-    // what proves the table itself rendered.
     expect(await screen.findByText("user@example.com")).toBeInTheDocument()
-    expect(screen.getAllByText("admin@example.com").length).toBeGreaterThan(1)
+    expect(screen.getByText("admin@example.com")).toBeInTheDocument()
+    expect(screen.getByText("US")).toBeInTheDocument()
   })
 
   it("edits a user profile and roles from the row actions menu", async () => {
@@ -386,8 +411,42 @@ describe("the admin organizations screen", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Inspect" }))
 
-    expect(await screen.findByText(plain.id)).toBeInTheDocument()
-    expect(await screen.findByText("invitee@example.com")).toBeInTheDocument()
+    const dialog = await screen.findByRole("dialog")
+    expect(within(dialog).getByText("user@example.com")).toBeInTheDocument()
+    expect(within(dialog).getByText("US")).toBeInTheDocument()
+    expect(within(dialog).getByText("invitee@example.com")).toBeInTheDocument()
+  })
+})
+
+describe("the admin media screens", () => {
+  it("splits ISOs, OS templates, and media groups into their own screens", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/templates", () => json(page([])))
+    panel.on("GET /api/v1/isos", () => json(page([])))
+    panel.on("GET /api/v1/distributions", () => json(page([])))
+    panel.on("GET /api/v1/media-groups", () => json(page([])))
+
+    renderApp("/admin/media/templates")
+    expect(
+      await screen.findByRole("heading", { name: "OS Templates" }),
+    ).toBeInTheDocument()
+  })
+
+  it("opens the ISOs screen and the Media Groups screen", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/isos", () => json(page([])))
+
+    const first = renderApp("/admin/media/isos")
+    expect(
+      await screen.findByRole("heading", { name: "ISOs" }),
+    ).toBeInTheDocument()
+    first.unmount()
+
+    panel.on("GET /api/v1/media-groups", () => json(page([])))
+    renderApp("/admin/media/groups")
+    expect(
+      await screen.findByRole("heading", { name: "Media Groups" }),
+    ).toBeInTheDocument()
   })
 })
 
@@ -406,6 +465,30 @@ describe("the admin servers screen", () => {
       owner_type: "user",
       organization_id: null,
       status: "running",
+      advanced: {
+        boot_order: [],
+        cpu_mode: "host-passthrough",
+        cpu_pinning: [],
+        disk_cache: "none",
+        io_mode: "threads",
+        mac_anti_spoofing: false,
+        memory_overcommit_percent: 100,
+        numa: false,
+      },
+      bandwidth_limit_gb: 0,
+      bandwidth_suspended: false,
+      bandwidth_used_bytes: 0,
+      locked: false,
+      notes: "",
+      reinstall_count: 0,
+      reinstall_limit: 0,
+      rescue_enabled: false,
+      speed_cap_download_mbps: 0,
+      speed_cap_interface_mbps: 0,
+      speed_cap_upload_mbps: 0,
+      suspended: false,
+      tags: [],
+      vnc_keymap: "en-us",
     } satisfies ServerView
 
     panel.on("GET /api/v1/users/me", () => json(admin))
@@ -448,6 +531,7 @@ describe("the admin general settings screen", () => {
       organization_id: null,
     } satisfies ProviderView
 
+    mockAdminSettingsReads()
     panel.on("GET /api/v1/users/me", () => json(admin))
     panel.on("GET /api/v1/settings/branding", () => json(settings))
     panel.on("GET /api/v1/sso/providers", () => json(page([provider])))
@@ -459,6 +543,16 @@ describe("the admin general settings screen", () => {
     ).toBeInTheDocument()
     expect(await screen.findByLabelText("Site name")).toHaveValue("Leaf")
     expect(await screen.findByText("github")).toBeInTheDocument()
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument()
+    expect(
+      screen.getByRole("heading", { name: "LDAP authentication" }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("heading", { name: "Login throttling" }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("heading", { name: "Support access" }),
+    ).toBeInTheDocument()
   })
 
   it("edits branding colors with the color picker and saves them", async () => {
@@ -478,6 +572,7 @@ describe("the admin general settings screen", () => {
 
     let updateBody: Record<string, unknown> | undefined
 
+    mockAdminSettingsReads()
     panel.on("GET /api/v1/users/me", () => json(admin))
     panel.on("GET /api/v1/settings/branding", () => json(settings))
     panel.on("GET /api/v1/sso/providers", () => json(page([])))
@@ -515,6 +610,39 @@ describe("the admin general settings screen", () => {
     expect(updateBody).toMatchObject({
       primary_color: "#ff0000",
     })
+  })
+})
+
+describe("the admin platform screen", () => {
+  it("stacks the platform sections without tabs", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/plans/vps", () => json(page([])))
+    panel.on("GET /api/v1/plans/user", () => json(page([])))
+    panel.on("GET /api/v1/api-credentials", () => json(page([])))
+    panel.on("GET /api/v1/notices", () => json([]))
+    panel.on("GET /api/v1/email/templates", () => json([]))
+    panel.on("GET /api/v1/email/settings", () => json(null))
+    panel.on("GET /api/v1/virtai/settings", () => json(null))
+    panel.on("GET /api/v1/recipes", () => json(page([])))
+    panel.on("GET /api/v1/hooks", () => json([]))
+
+    renderApp("/admin/platform")
+
+    expect(
+      await screen.findByRole("heading", { name: "Platform" }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument()
+    for (const heading of [
+      "VPS plans",
+      "API credentials",
+      "Notices",
+      "Email templates",
+      "VirtAI",
+      "Recipes",
+      "Hooks",
+    ]) {
+      expect(screen.getByRole("heading", { name: heading })).toBeInTheDocument()
+    }
   })
 })
 

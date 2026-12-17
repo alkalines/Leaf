@@ -5,10 +5,11 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
-use domain_access::{Permission, RoleRepository as _};
+use domain_access::{Permission, Role, RoleRepository as _};
+use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository as _, ServerSpec};
 use domain_users::UserRepository as _;
 use http_core::testing::Harness;
-use leaf_kernel::id::{NodeId, UserId};
+use leaf_kernel::id::{NodeId, RoleId, ServerId, UserId};
 use tower::ServiceExt;
 use tower_sessions::SessionManagerLayer;
 
@@ -369,4 +370,479 @@ async fn an_unknown_permission_is_refused() {
     )
     .await;
     assert_eq!(created.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+fn server(owner: UserId, node: NodeId) -> Server {
+    Server::new(
+        ServerId::new(),
+        ServerOwner::User(owner),
+        node,
+        "mine".to_owned(),
+        ServerKind::Container,
+        ServerSpec::builder()
+            .cores(2)
+            .memory_mb(1024)
+            .disk_gb(10)
+            .image("images:alpine/3.22")
+            .build()
+            .expect("a valid spec"),
+    )
+    .expect("a valid server")
+}
+
+struct SubuserFixture {
+    harness: Harness,
+    app: Router,
+    owner: String,
+    member: String,
+    stranger: String,
+    admin: String,
+    stranger_id: UserId,
+    server: ServerId,
+}
+
+async fn subuser_fixture() -> SubuserFixture {
+    let node = NodeId::new();
+    let harness = Harness::new(node);
+    let owner_id = account(&harness, "owner@example.com", "pw").await;
+    let _member_id = account(&harness, "member@example.com", "pw").await;
+    let stranger_id = account(&harness, "stranger@example.com", "pw").await;
+    let _admin_id = account(&harness, "admin@example.com", "pw").await;
+    let game = server(owner_id, node);
+    harness.servers.create(&game).await.expect("stored");
+    let app = app(&harness);
+    let owner = login(&app, "owner@example.com", "pw").await;
+    let member = login(&app, "member@example.com", "pw").await;
+    let stranger = login(&app, "stranger@example.com", "pw").await;
+    let admin = login(&app, "admin@example.com", "pw").await;
+
+    SubuserFixture {
+        harness,
+        app,
+        owner,
+        member,
+        stranger,
+        admin,
+        stranger_id,
+        server: game.id(),
+    }
+}
+
+async fn grant_permission(harness: &Harness, email: &str, permission: Permission) {
+    let user = harness
+        .users
+        .list()
+        .await
+        .expect("lists")
+        .into_iter()
+        .find(|user| user.email().as_str() == email)
+        .expect("the account exists");
+    harness.grant(user.id(), permission).await;
+}
+
+async fn add_subuser(app: &Router, cookie: &str, server: ServerId, body: &str) -> Response {
+    send(
+        app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{server}/subusers"))
+            .header("cookie", cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_owned()))
+            .expect("a valid request"),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn the_owner_adds_a_subuser_and_lists_it() {
+    let fixture = subuser_fixture().await;
+
+    let response = add_subuser(
+        &fixture.app,
+        &fixture.owner,
+        fixture.server,
+        r#"{"email":"member@example.com","permissions":["file.read"]}"#,
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let created = json(response).await;
+    assert_eq!(created["email"], "member@example.com");
+    let permissions = created["permissions"].as_array().expect("array");
+    assert!(permissions.contains(&serde_json::json!("file.read")));
+    assert!(permissions.contains(&serde_json::json!("websocket.connect")));
+
+    let listed = send(
+        &fixture.app,
+        Request::builder()
+            .uri(format!("/api/v1/servers/{}/subusers", fixture.server))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    let page = json(listed).await;
+    assert_eq!(page["data"].as_array().expect("array").len(), 1);
+}
+
+#[tokio::test]
+async fn the_owner_cannot_add_themselves_as_a_subuser() {
+    let fixture = subuser_fixture().await;
+
+    let response = add_subuser(
+        &fixture.app,
+        &fixture.owner,
+        fixture.server,
+        r#"{"email":"owner@example.com","permissions":[]}"#,
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn adding_the_same_subuser_twice_is_409() {
+    let fixture = subuser_fixture().await;
+    let body = r#"{"email":"member@example.com","permissions":["file.read"]}"#;
+
+    let first = add_subuser(&fixture.app, &fixture.owner, fixture.server, body).await;
+    assert_eq!(first.status(), StatusCode::CREATED);
+
+    let second = add_subuser(&fixture.app, &fixture.owner, fixture.server, body).await;
+    assert_eq!(second.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn a_subuser_cannot_edit_their_own_permissions() {
+    let fixture = subuser_fixture().await;
+
+    let added = add_subuser(
+        &fixture.app,
+        &fixture.owner,
+        fixture.server,
+        r#"{"email":"member@example.com","permissions":["user.update"]}"#,
+    )
+    .await;
+    assert_eq!(added.status(), StatusCode::CREATED);
+    let user_id = json(added).await["user_id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+
+    let response = send(
+        &fixture.app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!(
+                "/api/v1/servers/{}/subusers/{user_id}",
+                fixture.server
+            ))
+            .header("cookie", &fixture.member)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"permissions":["file.read"]}"#))
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn removing_a_subuser_revokes_sftp_sessions() {
+    let fixture = subuser_fixture().await;
+
+    let added = add_subuser(
+        &fixture.app,
+        &fixture.owner,
+        fixture.server,
+        r#"{"email":"member@example.com","permissions":["file.sftp"]}"#,
+    )
+    .await;
+    assert_eq!(added.status(), StatusCode::CREATED);
+    let user_id = json(added).await["user_id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+
+    let response = send(
+        &fixture.app,
+        Request::builder()
+            .method("DELETE")
+            .uri(format!(
+                "/api/v1/servers/{}/subusers/{user_id}",
+                fixture.server
+            ))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let revoked = fixture.harness.revoker.revocations();
+    assert_eq!(revoked.len(), 1);
+    assert_eq!(revoked[0].0, fixture.server);
+}
+
+#[tokio::test]
+async fn changing_permissions_records_the_new_set() {
+    let fixture = subuser_fixture().await;
+
+    let added = add_subuser(
+        &fixture.app,
+        &fixture.owner,
+        fixture.server,
+        r#"{"email":"member@example.com","permissions":["file.read"]}"#,
+    )
+    .await;
+    assert_eq!(added.status(), StatusCode::CREATED);
+    let user_id = json(added).await["user_id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+
+    let response = send(
+        &fixture.app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!(
+                "/api/v1/servers/{}/subusers/{user_id}",
+                fixture.server
+            ))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"permissions":["control.restart"]}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json(response).await;
+    let permissions = body["permissions"].as_array().expect("array");
+    assert!(permissions.contains(&serde_json::json!("control.restart")));
+
+    let events = fixture.harness.access_events.events();
+    let update = events
+        .iter()
+        .rev()
+        .find(|event| event.event == "server:subuser.update")
+        .expect("logged");
+    assert!(update.permissions.contains(&"control.restart".to_owned()));
+}
+
+#[tokio::test]
+async fn the_server_permission_catalog_lists_every_area_and_permission() {
+    let fixture = subuser_fixture().await;
+
+    let response = send(
+        &fixture.app,
+        Request::builder()
+            .uri("/api/v1/server-permissions")
+            .header("cookie", &fixture.stranger)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json(response).await;
+    let groups = body["groups"].as_array().expect("groups");
+    let total: usize = groups
+        .iter()
+        .map(|group| group["permissions"].as_array().expect("array").len())
+        .sum();
+    assert_eq!(total, 44);
+    let areas: Vec<&str> = groups
+        .iter()
+        .map(|group| group["area"].as_str().expect("area"))
+        .collect();
+    assert!(areas.contains(&"websocket"));
+    assert!(areas.contains(&"settings"));
+}
+
+#[tokio::test]
+async fn the_server_permission_catalog_requires_a_session() {
+    let fixture = subuser_fixture().await;
+
+    let response = send(
+        &fixture.app,
+        Request::builder()
+            .uri("/api/v1/server-permissions")
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn adding_an_unknown_email_creates_a_regular_account() {
+    let fixture = subuser_fixture().await;
+
+    let response = add_subuser(
+        &fixture.app,
+        &fixture.owner,
+        fixture.server,
+        r#"{"email":"invitee@example.com","permissions":["file.read"]}"#,
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let created = fixture
+        .harness
+        .users
+        .find_by_email(&"invitee@example.com".parse().expect("valid email"))
+        .await
+        .expect("lookup")
+        .expect("account created");
+    assert!(!created.is_admin());
+}
+
+#[tokio::test]
+async fn a_subuser_with_user_read_lists_subusers_while_one_without_is_refused() {
+    let fixture = subuser_fixture().await;
+
+    let added = add_subuser(
+        &fixture.app,
+        &fixture.owner,
+        fixture.server,
+        r#"{"email":"member@example.com","permissions":["user.read"]}"#,
+    )
+    .await;
+    assert_eq!(added.status(), StatusCode::CREATED);
+
+    let allowed = send(
+        &fixture.app,
+        Request::builder()
+            .uri(format!("/api/v1/servers/{}/subusers", fixture.server))
+            .header("cookie", &fixture.member)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(allowed.status(), StatusCode::OK);
+
+    let refused = send(
+        &fixture.app,
+        Request::builder()
+            .uri(format!("/api/v1/servers/{}/subusers", fixture.server))
+            .header("cookie", &fixture.stranger)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_subuser_without_user_read_gets_403_on_subuser_list() {
+    let fixture = subuser_fixture().await;
+
+    let added = add_subuser(
+        &fixture.app,
+        &fixture.owner,
+        fixture.server,
+        r#"{"email":"member@example.com","permissions":["file.read"]}"#,
+    )
+    .await;
+    assert_eq!(added.status(), StatusCode::CREATED);
+
+    let response = send(
+        &fixture.app,
+        Request::builder()
+            .uri(format!("/api/v1/servers/{}/subusers", fixture.server))
+            .header("cookie", &fixture.member)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_restricted_admin_cannot_target_a_server_outside_their_nodes() {
+    let fixture = subuser_fixture().await;
+    let role = Role::new(
+        RoleId::new(),
+        "other-node",
+        [Permission::SubuserList].into_iter().collect(),
+        Some([NodeId::new()].into_iter().collect()),
+    )
+    .expect("valid role");
+    fixture.harness.roles.create(&role).await.expect("stored");
+    fixture
+        .harness
+        .roles
+        .assign(fixture.stranger_id, role.id())
+        .await
+        .expect("assigned");
+
+    let response = send(
+        &fixture.app,
+        Request::builder()
+            .uri(format!("/api/v1/servers/{}/subusers", fixture.server))
+            .header("cookie", &fixture.stranger)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn an_admin_with_subuser_create_adds_a_subuser_to_any_server() {
+    let fixture = subuser_fixture().await;
+    grant_permission(
+        &fixture.harness,
+        "admin@example.com",
+        Permission::SubuserCreate,
+    )
+    .await;
+
+    let response = add_subuser(
+        &fixture.app,
+        &fixture.admin,
+        fixture.server,
+        r#"{"email":"member@example.com","permissions":["file.read"]}"#,
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn an_admin_without_subuser_permission_is_refused() {
+    let fixture = subuser_fixture().await;
+    grant_permission(
+        &fixture.harness,
+        "admin@example.com",
+        Permission::ServerView,
+    )
+    .await;
+
+    let response = add_subuser(
+        &fixture.app,
+        &fixture.admin,
+        fixture.server,
+        r#"{"email":"member@example.com","permissions":["file.read"]}"#,
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn disabled_client_databases_map_to_403() {
+    let features = app_access::ClientFeatures::new(false, false);
+    let error = features.require_databases().expect_err("disabled");
+
+    assert_eq!(error, leaf_kernel::error::DomainError::Forbidden);
+    assert_eq!(
+        http_core::ApiError::from(error).status(),
+        StatusCode::FORBIDDEN
+    );
 }

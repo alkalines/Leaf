@@ -1,20 +1,9 @@
-import { createFileRoute } from "@tanstack/react-router"
-import { AdminCapabilityScreen } from "@/components/admin/capability-screens"
-import { requireAdminCapability } from "@/components/admin/guard"
+import { createFileRoute, redirect } from "@tanstack/react-router"
 
+/// Operations supersedes the old monitoring placeholder.
 export const Route = createFileRoute("/_app/admin/monitoring")({
-  beforeLoad: async ({ context }) => {
-    await requireAdminCapability(
-      context.queryClient,
-      ["monitoring view"],
-      "monitoring",
-    )
+  beforeLoad: () => {
+    throw redirect({ to: "/admin/operations" })
   },
-  component: () => (
-    <AdminCapabilityScreen
-      capability="monitoring"
-      title="Monitoring"
-      description="Node and fleet health, utilization, and alerts."
-    />
-  ),
+  component: () => null,
 })

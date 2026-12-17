@@ -12,9 +12,39 @@ import type {
   AcceptInvitationData,
   AcceptInvitationErrors,
   AcceptInvitationResponses,
+  AcceptVpcPeeringData,
+  AcceptVpcPeeringErrors,
+  AcceptVpcPeeringResponses,
+  AcknowledgeAlertData,
+  AcknowledgeAlertErrors,
+  AcknowledgeAlertResponses,
+  AddDnsRecordData,
+  AddDnsRecordErrors,
+  AddDnsRecordResponses,
+  AddLoadBalancerMemberData,
+  AddLoadBalancerMemberErrors,
+  AddLoadBalancerMemberResponses,
+  AddNodeToGroupData,
+  AddNodeToGroupErrors,
+  AddNodeToGroupResponses,
   AddOrganizationMemberData,
   AddOrganizationMemberErrors,
   AddOrganizationMemberResponses,
+  AddPoolAddressData,
+  AddPoolAddressErrors,
+  AddPoolAddressResponses,
+  AddSecurityRuleData,
+  AddSecurityRuleErrors,
+  AddSecurityRuleResponses,
+  AddServerToGroupData,
+  AddServerToGroupErrors,
+  AddServerToGroupResponses,
+  AddSubuserData,
+  AddSubuserErrors,
+  AddSubuserResponses,
+  AddVpcSubnetData,
+  AddVpcSubnetErrors,
+  AddVpcSubnetResponses,
   AdminDeleteOrganizationData,
   AdminDeleteOrganizationErrors,
   AdminDeleteOrganizationResponses,
@@ -30,12 +60,51 @@ import type {
   AdminRevokeApiKeyData,
   AdminRevokeApiKeyErrors,
   AdminRevokeApiKeyResponses,
+  AllocateIpData,
+  AllocateIpErrors,
+  AllocateIpResponses,
+  AllocateIpv6Data,
+  AllocateIpv6Errors,
+  AllocateIpv6Responses,
+  ApplyFirewallPlanData,
+  ApplyFirewallPlanErrors,
+  ApplyFirewallPlanResponses,
+  ApplyPanelUpdateData,
+  ApplyPanelUpdateErrors,
+  ApplyPanelUpdateResponses,
   AssignRoleData,
   AssignRoleErrors,
   AssignRoleResponses,
+  AttachPassthroughDeviceData,
+  AttachPassthroughDeviceErrors,
+  AttachPassthroughDeviceResponses,
+  AttachServerIsoData,
+  AttachServerIsoErrors,
+  AttachServerIsoResponses,
+  AttachVolumeData,
+  AttachVolumeErrors,
+  AttachVolumeResponses,
+  AttachVpcServerData,
+  AttachVpcServerErrors,
+  AttachVpcServerResponses,
+  AuthenticateSftpData,
+  AuthenticateSftpErrors,
+  AuthenticateSftpResponses,
+  BackupPanelDatabaseData,
+  BackupPanelDatabaseErrors,
+  BackupPanelDatabaseResponses,
   BeginTwoFactorData,
   BeginTwoFactorErrors,
   BeginTwoFactorResponses,
+  BulkApplyFirewallPlanData,
+  BulkApplyFirewallPlanErrors,
+  BulkApplyFirewallPlanResponses,
+  BulkServerActionData,
+  BulkServerActionErrors,
+  BulkServerActionResponses,
+  CancelTaskData,
+  CancelTaskErrors,
+  CancelTaskResponses,
   ChangeEmailData,
   ChangeEmailErrors,
   ChangeEmailResponses,
@@ -45,10 +114,22 @@ import type {
   ChangeUsernameData,
   ChangeUsernameErrors,
   ChangeUsernameResponses,
+  CheckPanelUpdateData,
+  CheckPanelUpdateErrors,
+  CheckPanelUpdateResponses,
   CheckUsernameData,
   CheckUsernameResponses,
+  ChmodServerFileData,
+  ChmodServerFileErrors,
+  ChmodServerFileResponses,
   ClearActiveOrganizationData,
   ClearActiveOrganizationResponses,
+  CloneServerData,
+  CloneServerErrors,
+  CloneServerResponses,
+  CompleteBackupData,
+  CompleteBackupErrors,
+  CompleteBackupResponses,
   CompletePasswordResetData,
   CompletePasswordResetErrors,
   CompletePasswordResetResponses,
@@ -61,47 +142,233 @@ import type {
   CreateAllocationData,
   CreateAllocationErrors,
   CreateAllocationResponses,
+  CreateApiCredentialData,
+  CreateApiCredentialErrors,
+  CreateApiCredentialResponses,
   CreateApiKeyData,
   CreateApiKeyErrors,
   CreateApiKeyResponses,
+  CreateBackupData,
+  CreateBackupDestinationData,
+  CreateBackupDestinationErrors,
+  CreateBackupDestinationResponses,
+  CreateBackupErrors,
+  CreateBackupPlanData,
+  CreateBackupPlanErrors,
+  CreateBackupPlanResponses,
+  CreateBackupResponses,
+  CreateBaremetalData,
+  CreateBaremetalErrors,
+  CreateBaremetalResponses,
+  CreateDistributionData,
+  CreateDistributionErrors,
+  CreateDistributionResponses,
+  CreateDnsPlanData,
+  CreateDnsPlanErrors,
+  CreateDnsPlanResponses,
+  CreateDnsServerData,
+  CreateDnsServerErrors,
+  CreateDnsServerResponses,
+  CreateDnsZoneData,
+  CreateDnsZoneErrors,
+  CreateDnsZoneResponses,
+  CreateDomainForwardingData,
+  CreateDomainForwardingErrors,
+  CreateDomainForwardingResponses,
+  CreateEmailTemplateData,
+  CreateEmailTemplateErrors,
+  CreateEmailTemplateResponses,
+  CreateFirewallPlanData,
+  CreateFirewallPlanErrors,
+  CreateFirewallPlanResponses,
+  CreateImportSourceData,
+  CreateImportSourceErrors,
+  CreateImportSourceResponses,
+  CreateIpPoolData,
+  CreateIpPoolErrors,
+  CreateIpPoolResponses,
+  CreateIpv6SubnetData,
+  CreateIpv6SubnetErrors,
+  CreateIpv6SubnetResponses,
+  CreateIsoData,
+  CreateIsoErrors,
+  CreateIsoResponses,
+  CreateLoadBalancerData,
+  CreateLoadBalancerErrors,
+  CreateLoadBalancerResponses,
+  CreateMediaGroupData,
+  CreateMediaGroupErrors,
+  CreateMediaGroupResponses,
+  CreateNodeGroupData,
+  CreateNodeGroupErrors,
+  CreateNodeGroupResponses,
+  CreateNoticeData,
+  CreateNoticeErrors,
+  CreateNoticeResponses,
   CreateOrganizationApiKeyData,
   CreateOrganizationApiKeyErrors,
   CreateOrganizationApiKeyResponses,
   CreateOrganizationData,
   CreateOrganizationErrors,
   CreateOrganizationResponses,
+  CreateRecipeData,
+  CreateRecipeErrors,
+  CreateRecipeResponses,
   CreateRoleData,
   CreateRoleErrors,
   CreateRoleResponses,
+  CreateSecurityGroupData,
+  CreateSecurityGroupErrors,
+  CreateSecurityGroupResponses,
   CreateServerData,
   CreateServerErrors,
+  CreateServerGroupData,
+  CreateServerGroupErrors,
+  CreateServerGroupResponses,
   CreateServerResponses,
   CreateSsoProviderData,
   CreateSsoProviderErrors,
   CreateSsoProviderResponses,
+  CreateStoragePoolData,
+  CreateStoragePoolErrors,
+  CreateStoragePoolResponses,
+  CreateStorageServerData,
+  CreateStorageServerErrors,
+  CreateStorageServerResponses,
+  CreateTemplateData,
+  CreateTemplateErrors,
+  CreateTemplateResponses,
+  CreateUserPlanData,
+  CreateUserPlanErrors,
+  CreateUserPlanResponses,
+  CreateVolumeData,
+  CreateVolumeErrors,
+  CreateVolumeResponses,
+  CreateVpcData,
+  CreateVpcErrors,
+  CreateVpcNatData,
+  CreateVpcNatErrors,
+  CreateVpcNatResponses,
+  CreateVpcResponses,
+  CreateVpsPlanData,
+  CreateVpsPlanErrors,
+  CreateVpsPlanResponses,
+  DeleteBackupDestinationData,
+  DeleteBackupDestinationErrors,
+  DeleteBackupDestinationResponses,
+  DeleteBackupPlanData,
+  DeleteBackupPlanErrors,
+  DeleteBackupPlanResponses,
+  DeleteDistributionData,
+  DeleteDistributionErrors,
+  DeleteDistributionResponses,
+  DeleteDnsServerData,
+  DeleteDnsServerErrors,
+  DeleteDnsServerResponses,
+  DeleteDnsZoneData,
+  DeleteDnsZoneErrors,
+  DeleteDnsZoneResponses,
+  DeleteDomainForwardingData,
+  DeleteDomainForwardingErrors,
+  DeleteDomainForwardingResponses,
+  DeleteFirewallPlanData,
+  DeleteFirewallPlanErrors,
+  DeleteFirewallPlanResponses,
+  DeleteIsoData,
+  DeleteIsoErrors,
+  DeleteIsoResponses,
+  DeleteMediaGroupData,
+  DeleteMediaGroupErrors,
+  DeleteMediaGroupResponses,
+  DeleteNodeGroupData,
+  DeleteNodeGroupErrors,
+  DeleteNodeGroupResponses,
+  DeleteNoticeData,
+  DeleteNoticeErrors,
+  DeleteNoticeResponses,
   DeleteOrganizationData,
   DeleteOrganizationErrors,
   DeleteOrganizationResponses,
+  DeleteRecipeData,
+  DeleteRecipeErrors,
+  DeleteRecipeResponses,
   DeleteRoleData,
   DeleteRoleErrors,
   DeleteRoleResponses,
+  DeleteSecurityGroupData,
+  DeleteSecurityGroupErrors,
+  DeleteSecurityGroupResponses,
+  DeleteServerFileData,
+  DeleteServerFileErrors,
+  DeleteServerFileResponses,
+  DeleteServerGroupData,
+  DeleteServerGroupErrors,
+  DeleteServerGroupResponses,
   DeleteSsoProviderData,
   DeleteSsoProviderResponses,
+  DeleteStoragePoolData,
+  DeleteStoragePoolErrors,
+  DeleteStoragePoolResponses,
+  DeleteTemplateData,
+  DeleteTemplateErrors,
+  DeleteTemplateResponses,
+  DeleteVolumeData,
+  DeleteVolumeErrors,
+  DeleteVolumeResponses,
+  DeleteVpcData,
+  DeleteVpcErrors,
+  DeleteVpcResponses,
+  DeleteVpsPlanData,
+  DeleteVpsPlanErrors,
+  DeleteVpsPlanResponses,
+  DeployComposeData,
+  DeployComposeErrors,
+  DeployComposeResponses,
+  DetachServerIsoData,
+  DetachServerIsoErrors,
+  DetachServerIsoResponses,
+  DetachVolumeData,
+  DetachVolumeErrors,
+  DetachVolumeResponses,
   DisableEmailTwoFactorData,
   DisableEmailTwoFactorResponses,
+  DisableRescueData,
+  DisableRescueErrors,
+  DisableRescueResponses,
   DisableTwoFactorData,
   DisableTwoFactorErrors,
   DisableTwoFactorResponses,
   DiscoverSsoData,
   DiscoverSsoResponses,
+  DismissNoticeData,
+  DismissNoticeErrors,
+  DismissNoticeResponses,
+  DownloadServerFileData,
+  DownloadServerFileErrors,
+  DownloadServerFileResponses,
   EnableEmailTwoFactorData,
   EnableEmailTwoFactorResponses,
+  EnableRescueData,
+  EnableRescueErrors,
+  EnableRescueResponses,
+  EnableReverseDnsData,
+  EnableReverseDnsErrors,
+  EnableReverseDnsResponses,
+  FailBackupData,
+  FailBackupErrors,
+  FailBackupResponses,
+  FailTaskData,
+  FailTaskErrors,
+  FailTaskResponses,
   FinishPasskeyRegistrationData,
   FinishPasskeyRegistrationErrors,
   FinishPasskeyRegistrationResponses,
   FinishPasskeySignInData,
   FinishPasskeySignInErrors,
   FinishPasskeySignInResponses,
+  GenerateSftpCredentialsData,
+  GenerateSftpCredentialsErrors,
+  GenerateSftpCredentialsResponses,
   GetActiveOrganizationData,
   GetActiveOrganizationResponses,
   GetAllocationData,
@@ -110,6 +377,9 @@ import type {
   GetBrandingData,
   GetBrandingErrors,
   GetBrandingResponses,
+  GetCloudSetupData,
+  GetCloudSetupErrors,
+  GetCloudSetupResponses,
   GetCurrentSessionData,
   GetCurrentSessionErrors,
   GetCurrentSessionResponses,
@@ -117,15 +387,48 @@ import type {
   GetEffectivePermissionsResponses,
   GetEffectiveThemeData,
   GetEffectiveThemeResponses,
+  GetEffectiveVirtAiData,
+  GetEffectiveVirtAiErrors,
+  GetEffectiveVirtAiResponses,
+  GetEmailSettingsData,
+  GetEmailSettingsErrors,
+  GetEmailSettingsResponses,
+  GetLdapSettingsData,
+  GetLdapSettingsErrors,
+  GetLdapSettingsResponses,
+  GetLicenseData,
+  GetLicenseErrors,
+  GetLicenseResponses,
+  GetLoginThrottleData,
+  GetLoginThrottleErrors,
+  GetLoginThrottleResponses,
   GetMeData,
   GetMeErrors,
   GetMeResponses,
   GetNodeData,
   GetNodeErrors,
+  GetNodeFirewallData,
+  GetNodeFirewallErrors,
+  GetNodeFirewallResponses,
   GetNodeResponses,
+  GetNodeVirtualizationData,
+  GetNodeVirtualizationErrors,
+  GetNodeVirtualizationResponses,
   GetOrganizationData,
   GetOrganizationErrors,
   GetOrganizationResponses,
+  GetPanelCertificateData,
+  GetPanelCertificateErrors,
+  GetPanelCertificateResponses,
+  GetPanelHostnameData,
+  GetPanelHostnameErrors,
+  GetPanelHostnameResponses,
+  GetPanelInfoData,
+  GetPanelInfoErrors,
+  GetPanelInfoResponses,
+  GetPanelOperationsData,
+  GetPanelOperationsErrors,
+  GetPanelOperationsResponses,
   GetPublicBrandingData,
   GetPublicBrandingResponses,
   GetRoleData,
@@ -133,37 +436,163 @@ import type {
   GetRoleResponses,
   GetServerData,
   GetServerErrors,
+  GetServerFirewallData,
+  GetServerFirewallErrors,
+  GetServerFirewallResponses,
+  GetServerHaData,
+  GetServerHaErrors,
+  GetServerHaResponses,
   GetServerResponses,
+  GetServerVncKeymapData,
+  GetServerVncKeymapErrors,
+  GetServerVncKeymapResponses,
+  GetSettingData,
+  GetSettingErrors,
+  GetSettingResponses,
   GetSsoProviderData,
   GetSsoProviderErrors,
   GetSsoProviderResponses,
+  GetSubuserData,
+  GetSubuserErrors,
+  GetSubuserResponses,
+  GetSupportAccessData,
+  GetSupportAccessErrors,
+  GetSupportAccessResponses,
+  GetTaskData,
+  GetTaskErrors,
+  GetTaskResponses,
   GetUserByExternalIdData,
   GetUserByExternalIdErrors,
   GetUserByExternalIdResponses,
   GetUserData,
   GetUserErrors,
   GetUserResponses,
+  GetVirtAiOverrideData,
+  GetVirtAiOverrideErrors,
+  GetVirtAiOverrideResponses,
+  GetVirtAiSettingsData,
+  GetVirtAiSettingsErrors,
+  GetVirtAiSettingsResponses,
+  GrantSupportAccessData,
+  GrantSupportAccessErrors,
+  GrantSupportAccessResponses,
+  InstallApplicationData,
+  InstallApplicationErrors,
+  InstallApplicationResponses,
+  InstallPanelCertificateData,
+  InstallPanelCertificateErrors,
+  InstallPanelCertificateResponses,
   InviteOrganizationMemberData,
   InviteOrganizationMemberErrors,
   InviteOrganizationMemberResponses,
   IssueHandoffData,
   IssueHandoffErrors,
   IssueHandoffResponses,
+  IssuePanelCertificateData,
+  IssuePanelCertificateErrors,
+  IssuePanelCertificateResponses,
   LinkIdentityData,
   LinkIdentityErrors,
   LinkIdentityResponses,
+  ListAlertsData,
+  ListAlertsErrors,
+  ListAlertsResponses,
   ListAllocationsData,
   ListAllocationsErrors,
   ListAllocationsResponses,
+  ListApiCredentialsData,
+  ListApiCredentialsErrors,
+  ListApiCredentialsResponses,
   ListApiKeysData,
   ListApiKeysResponses,
+  ListAuditLogsData,
+  ListAuditLogsErrors,
+  ListAuditLogsResponses,
+  ListBackupDestinationsData,
+  ListBackupDestinationsErrors,
+  ListBackupDestinationsResponses,
+  ListBackupHistoryData,
+  ListBackupHistoryErrors,
+  ListBackupHistoryResponses,
+  ListBackupPlansData,
+  ListBackupPlansErrors,
+  ListBackupPlansResponses,
+  ListBaremetalData,
+  ListBaremetalErrors,
+  ListBaremetalResponses,
+  ListContainerImagesData,
+  ListContainerImagesErrors,
+  ListContainerImagesResponses,
+  ListContainersData,
+  ListContainersErrors,
+  ListContainersResponses,
+  ListDistributionsData,
+  ListDistributionsErrors,
+  ListDistributionsResponses,
+  ListDnsPlansData,
+  ListDnsPlansErrors,
+  ListDnsPlansResponses,
+  ListDnsServersData,
+  ListDnsServersErrors,
+  ListDnsServersResponses,
+  ListDnsZonesData,
+  ListDnsZonesErrors,
+  ListDnsZonesResponses,
+  ListDomainForwardingsData,
+  ListDomainForwardingsErrors,
+  ListDomainForwardingsResponses,
+  ListEmailTemplatesData,
+  ListEmailTemplatesErrors,
+  ListEmailTemplatesResponses,
+  ListFirewallPlansData,
+  ListFirewallPlansErrors,
+  ListFirewallPlansResponses,
+  ListHooksData,
+  ListHooksErrors,
+  ListHooksResponses,
+  ListImportSourcesData,
+  ListImportSourcesErrors,
+  ListImportSourcesResponses,
+  ListInstalledApplicationsData,
+  ListInstalledApplicationsErrors,
+  ListInstalledApplicationsResponses,
+  ListInstallersData,
+  ListInstallersErrors,
+  ListInstallersResponses,
+  ListIpLogsData,
+  ListIpLogsErrors,
+  ListIpLogsResponses,
+  ListIpPoolsData,
+  ListIpPoolsErrors,
+  ListIpPoolsResponses,
+  ListIpv6SubnetsData,
+  ListIpv6SubnetsErrors,
+  ListIpv6SubnetsResponses,
+  ListIsosData,
+  ListIsosErrors,
+  ListIsosResponses,
   ListLinkedIdentitiesData,
   ListLinkedIdentitiesResponses,
+  ListLoadBalancersData,
+  ListLoadBalancersErrors,
+  ListLoadBalancersResponses,
+  ListMediaGroupsData,
+  ListMediaGroupsErrors,
+  ListMediaGroupsResponses,
   ListMyInvitationsData,
   ListMyInvitationsResponses,
+  ListNodeGroupsData,
+  ListNodeGroupsErrors,
+  ListNodeGroupsResponses,
+  ListNodeSamplesData,
+  ListNodeSamplesErrors,
+  ListNodeSamplesResponses,
   ListNodesData,
   ListNodesErrors,
   ListNodesResponses,
+  ListNoticesData,
+  ListNoticesErrors,
+  ListNoticesResponses,
   ListOrganizationApiKeysData,
   ListOrganizationApiKeysResponses,
   ListOrganizationInvitationsData,
@@ -172,23 +601,74 @@ import type {
   ListOrganizationMembersResponses,
   ListOrganizationsData,
   ListOrganizationsResponses,
+  ListOrphanedDisksData,
+  ListOrphanedDisksErrors,
+  ListOrphanedDisksResponses,
+  ListPanelBackupsData,
+  ListPanelBackupsErrors,
+  ListPanelBackupsResponses,
   ListPasskeysData,
   ListPasskeysResponses,
+  ListPassthroughDevicesData,
+  ListPassthroughDevicesErrors,
+  ListPassthroughDevicesResponses,
   ListPermissionsData,
   ListPermissionsErrors,
   ListPermissionsResponses,
   ListPlacementData,
   ListPlacementErrors,
   ListPlacementResponses,
+  ListPoolAddressesData,
+  ListPoolAddressesErrors,
+  ListPoolAddressesResponses,
   ListPowerActionsData,
   ListPowerActionsErrors,
   ListPowerActionsResponses,
+  ListRecipesData,
+  ListRecipesErrors,
+  ListRecipesResponses,
   ListRolesData,
   ListRolesErrors,
   ListRolesResponses,
+  ListSecurityGroupsData,
+  ListSecurityGroupsErrors,
+  ListSecurityGroupsResponses,
+  ListServerAddressesData,
+  ListServerAddressesErrors,
+  ListServerAddressesResponses,
+  ListServerBackupsData,
+  ListServerBackupsErrors,
+  ListServerBackupsResponses,
+  ListServerBandwidthData,
+  ListServerBandwidthErrors,
+  ListServerBandwidthResponses,
+  ListServerConsoleSessionsData,
+  ListServerConsoleSessionsErrors,
+  ListServerConsoleSessionsResponses,
+  ListServerDisksData,
+  ListServerDisksErrors,
+  ListServerDisksResponses,
+  ListServerFilesData,
+  ListServerFilesErrors,
+  ListServerFilesResponses,
+  ListServerGroupsData,
+  ListServerGroupsErrors,
+  ListServerGroupsResponses,
+  ListServerIpLogData,
+  ListServerIpLogErrors,
+  ListServerIpLogResponses,
+  ListServerPermissionsData,
+  ListServerPermissionsErrors,
+  ListServerPermissionsResponses,
+  ListServerSamplesData,
+  ListServerSamplesErrors,
+  ListServerSamplesResponses,
   ListServersData,
   ListServersErrors,
   ListServersResponses,
+  ListServerVolumesData,
+  ListServerVolumesErrors,
+  ListServerVolumesResponses,
   ListSessionsData,
   ListSessionsErrors,
   ListSessionsResponses,
@@ -197,20 +677,101 @@ import type {
   ListSsoProvidersData,
   ListSsoProvidersErrors,
   ListSsoProvidersResponses,
+  ListStoragePoolsData,
+  ListStoragePoolsErrors,
+  ListStoragePoolsResponses,
+  ListStorageServersData,
+  ListStorageServersErrors,
+  ListStorageServersResponses,
+  ListSubusersData,
+  ListSubusersErrors,
+  ListSubusersResponses,
+  ListTasksData,
+  ListTasksErrors,
+  ListTasksResponses,
+  ListTemplatesData,
+  ListTemplatesErrors,
+  ListTemplatesResponses,
+  ListUserPlansData,
+  ListUserPlansErrors,
+  ListUserPlansResponses,
   ListUsersData,
   ListUsersErrors,
   ListUsersResponses,
+  ListVolumesData,
+  ListVolumesErrors,
+  ListVolumesResponses,
+  ListVpcsData,
+  ListVpcsErrors,
+  ListVpcsResponses,
+  ListVpsPlansData,
+  ListVpsPlansErrors,
+  ListVpsPlansResponses,
   LoginData,
   LoginErrors,
   LoginResponses,
   LogoutData,
   LogoutResponses,
+  MigrateServerData,
+  MigrateServerDiskData,
+  MigrateServerDiskErrors,
+  MigrateServerDiskResponses,
+  MigrateServerErrors,
+  MigrateServerResponses,
+  NodeStorageHealthData,
+  NodeStorageHealthErrors,
+  NodeStorageHealthResponses,
+  OpenServerVncSessionData,
+  OpenServerVncSessionErrors,
+  OpenServerVncSessionResponses,
+  OpenTerminalData,
+  OpenTerminalErrors,
+  OpenTerminalResponses,
+  PruneAuditLogsData,
+  PruneAuditLogsErrors,
+  PruneAuditLogsResponses,
+  QueueTaskData,
+  QueueTaskErrors,
+  QueueTaskResponses,
+  RebuildServerData,
+  RebuildServerErrors,
+  RebuildServerResponses,
+  RecordNodeSampleData,
+  RecordNodeSampleErrors,
+  RecordNodeSampleResponses,
+  RecordPanelBackupData,
+  RecordPanelBackupErrors,
+  RecordPanelBackupResponses,
+  RecordServerBandwidthData,
+  RecordServerBandwidthErrors,
+  RecordServerBandwidthResponses,
+  RecordServerSampleData,
+  RecordServerSampleErrors,
+  RecordServerSampleResponses,
   RedeemHandoffData,
   RedeemHandoffErrors,
   RedeemHandoffResponses,
+  RefreshNodeMediaData,
+  RefreshNodeMediaErrors,
+  RefreshNodeMediaResponses,
+  RefreshNodeStorageHealthData,
+  RefreshNodeStorageHealthErrors,
+  RefreshNodeStorageHealthResponses,
+  RefreshOrphanedDisksData,
+  RefreshOrphanedDisksErrors,
+  RefreshOrphanedDisksResponses,
+  RefreshPassthroughDevicesData,
+  RefreshPassthroughDevicesErrors,
+  RefreshPassthroughDevicesResponses,
+  RefreshStorageCapacityData,
+  RefreshStorageCapacityErrors,
+  RefreshStorageCapacityResponses,
   RegenerateRecoveryCodesData,
   RegenerateRecoveryCodesErrors,
   RegenerateRecoveryCodesResponses,
+  RegisterHookData,
+  RegisterHookErrors,
+  RegisterHookResponses,
   RegisterNodeData,
   RegisterNodeErrors,
   RegisterNodeResponses,
@@ -222,24 +783,51 @@ import type {
   RemoveAllocationData,
   RemoveAllocationErrors,
   RemoveAllocationResponses,
+  RemoveContainerData,
+  RemoveContainerErrors,
+  RemoveContainerResponses,
+  RemoveDnsRecordData,
+  RemoveDnsRecordErrors,
+  RemoveDnsRecordResponses,
   RemoveNodeData,
   RemoveNodeErrors,
   RemoveNodeResponses,
   RemoveOrganizationMemberData,
   RemoveOrganizationMemberErrors,
   RemoveOrganizationMemberResponses,
+  RemoveOrphanedDiskData,
+  RemoveOrphanedDiskErrors,
+  RemoveOrphanedDiskResponses,
   RemovePasskeyData,
   RemovePasskeyErrors,
   RemovePasskeyResponses,
   RemoveServerData,
   RemoveServerErrors,
+  RemoveServerFirewallData,
+  RemoveServerFirewallErrors,
+  RemoveServerFirewallResponses,
   RemoveServerResponses,
+  RemoveSubuserData,
+  RemoveSubuserErrors,
+  RemoveSubuserResponses,
   RemoveUserData,
   RemoveUserErrors,
   RemoveUserResponses,
+  RenameServerFileData,
+  RenameServerFileErrors,
+  RenameServerFileResponses,
   RenameSessionData,
   RenameSessionErrors,
   RenameSessionResponses,
+  RepairPanelDatabaseData,
+  RepairPanelDatabaseErrors,
+  RepairPanelDatabaseResponses,
+  ReportLoadBalancerStatsData,
+  ReportLoadBalancerStatsErrors,
+  ReportLoadBalancerStatsResponses,
+  ReportTaskProgressData,
+  ReportTaskProgressErrors,
+  ReportTaskProgressResponses,
   RequestEmailVerificationData,
   RequestEmailVerificationResponses,
   RequestPasswordResetData,
@@ -247,6 +835,33 @@ import type {
   RequestPowerData,
   RequestPowerErrors,
   RequestPowerResponses,
+  RequestVpcPeeringData,
+  RequestVpcPeeringErrors,
+  RequestVpcPeeringResponses,
+  ResetEmailTemplateData,
+  ResetEmailTemplateErrors,
+  ResetEmailTemplateResponses,
+  ResetServerBandwidthData,
+  ResetServerBandwidthErrors,
+  ResetServerBandwidthResponses,
+  ResizeServerData,
+  ResizeServerErrors,
+  ResizeServerResponses,
+  ResizeVolumeData,
+  ResizeVolumeErrors,
+  ResizeVolumeResponses,
+  RestartPanelServicesData,
+  RestartPanelServicesErrors,
+  RestartPanelServicesResponses,
+  RestoreBackupData,
+  RestoreBackupErrors,
+  RestoreBackupResponses,
+  RestorePanelDatabaseData,
+  RestorePanelDatabaseErrors,
+  RestorePanelDatabaseResponses,
+  RevokeApiCredentialData,
+  RevokeApiCredentialErrors,
+  RevokeApiCredentialResponses,
   RevokeApiKeyData,
   RevokeApiKeyErrors,
   RevokeApiKeyResponses,
@@ -255,15 +870,126 @@ import type {
   RevokeSessionData,
   RevokeSessionErrors,
   RevokeSessionResponses,
+  RevokeSupportAccessData,
+  RevokeSupportAccessErrors,
+  RevokeSupportAccessResponses,
+  RunContainerData,
+  RunContainerErrors,
+  RunContainerResponses,
+  SaveCloudSetupData,
+  SaveCloudSetupErrors,
+  SaveCloudSetupResponses,
+  SaveEmailSettingsData,
+  SaveEmailSettingsErrors,
+  SaveEmailSettingsResponses,
+  SaveLdapSettingsData,
+  SaveLdapSettingsErrors,
+  SaveLdapSettingsResponses,
+  SaveLicenseData,
+  SaveLicenseErrors,
+  SaveLicenseResponses,
+  SaveLoginThrottleData,
+  SaveLoginThrottleErrors,
+  SaveLoginThrottleResponses,
+  SaveSettingData,
+  SaveSettingErrors,
+  SaveSettingResponses,
+  SaveVirtAiOverrideData,
+  SaveVirtAiOverrideErrors,
+  SaveVirtAiOverrideResponses,
+  SaveVirtAiSettingsData,
+  SaveVirtAiSettingsErrors,
+  SaveVirtAiSettingsResponses,
+  SearchPanelData,
+  SearchPanelErrors,
+  SearchPanelResponses,
+  SendMailData,
+  SendMailErrors,
+  SendMailResponses,
   SendUserPasswordResetData,
   SendUserPasswordResetErrors,
   SendUserPasswordResetResponses,
+  ServerBandwidthHistoryData,
+  ServerBandwidthHistoryErrors,
+  ServerBandwidthHistoryResponses,
   SetActiveOrganizationData,
   SetActiveOrganizationErrors,
   SetActiveOrganizationResponses,
+  SetBaremetalPowerData,
+  SetBaremetalPowerErrors,
+  SetBaremetalPowerResponses,
+  SetContainerRestartPolicyData,
+  SetContainerRestartPolicyErrors,
+  SetContainerRestartPolicyResponses,
+  SetDnsPtrData,
+  SetDnsPtrErrors,
+  SetDnsPtrResponses,
+  SetFirewallPlanRulesData,
+  SetFirewallPlanRulesErrors,
+  SetFirewallPlanRulesResponses,
+  SetImportDiscoveredData,
+  SetImportDiscoveredErrors,
+  SetImportDiscoveredResponses,
+  SetMaintenanceData,
+  SetMaintenanceErrors,
+  SetMaintenanceResponses,
+  SetNodeFirewallEnabledData,
+  SetNodeFirewallEnabledErrors,
+  SetNodeFirewallEnabledResponses,
+  SetNodeVirtualizationData,
+  SetNodeVirtualizationErrors,
+  SetNodeVirtualizationResponses,
+  SetPanelHostnameData,
+  SetPanelHostnameErrors,
+  SetPanelHostnameResponses,
+  SetPoolPtrData,
+  SetPoolPtrErrors,
+  SetPoolPtrResponses,
+  SetSelfShutdownData,
+  SetSelfShutdownErrors,
+  SetSelfShutdownResponses,
+  SetServerBandwidthLimitData,
+  SetServerBandwidthLimitErrors,
+  SetServerBandwidthLimitResponses,
+  SetServerConfigurationData,
+  SetServerConfigurationErrors,
+  SetServerConfigurationResponses,
+  SetServerFirewallRulesData,
+  SetServerFirewallRulesErrors,
+  SetServerFirewallRulesResponses,
+  SetServerHaData,
+  SetServerHaErrors,
+  SetServerHaResponses,
+  SetServerHostnameData,
+  SetServerHostnameErrors,
+  SetServerHostnameResponses,
+  SetServerLockData,
+  SetServerLockErrors,
+  SetServerLockResponses,
+  SetServerNotesData,
+  SetServerNotesErrors,
+  SetServerNotesResponses,
+  SetServerRootPasswordData,
+  SetServerRootPasswordErrors,
+  SetServerRootPasswordResponses,
+  SetServerSpeedCapsData,
+  SetServerSpeedCapsErrors,
+  SetServerSpeedCapsResponses,
+  SetServerVncKeymapData,
+  SetServerVncKeymapErrors,
+  SetServerVncKeymapResponses,
+  SetServerVncPasswordData,
+  SetServerVncPasswordErrors,
+  SetServerVncPasswordResponses,
   SetSsoProviderEnabledData,
   SetSsoProviderEnabledErrors,
   SetSsoProviderEnabledResponses,
+  SetUpdateRunningData,
+  SetUpdateRunningErrors,
+  SetUpdateRunningResponses,
+  StartContainerData,
+  StartContainerErrors,
+  StartContainerResponses,
   StartPasskeyRegistrationData,
   StartPasskeyRegistrationResponses,
   StartPasskeySignInData,
@@ -272,6 +998,30 @@ import type {
   StartSsoSignInData,
   StartSsoSignInErrors,
   StartSsoSignInResponses,
+  StartTaskData,
+  StartTaskErrors,
+  StartTaskResponses,
+  StopContainerData,
+  StopContainerErrors,
+  StopContainerResponses,
+  SucceedTaskData,
+  SucceedTaskErrors,
+  SucceedTaskResponses,
+  SupportLoginData,
+  SupportLoginErrors,
+  SupportLoginResponses,
+  SuspendServerData,
+  SuspendServerErrors,
+  SuspendServerResponses,
+  TestBackupDestinationData,
+  TestBackupDestinationErrors,
+  TestBackupDestinationResponses,
+  TestDnsServerData,
+  TestDnsServerErrors,
+  TestDnsServerResponses,
+  TestMailTransportData,
+  TestMailTransportErrors,
+  TestMailTransportResponses,
   TransferServerData,
   TransferServerErrors,
   TransferServerResponses,
@@ -281,9 +1031,24 @@ import type {
   UnlinkIdentityData,
   UnlinkIdentityErrors,
   UnlinkIdentityResponses,
+  UnregisterHookData,
+  UnregisterHookErrors,
+  UnregisterHookResponses,
+  UnsuspendBandwidthData,
+  UnsuspendBandwidthErrors,
+  UnsuspendBandwidthResponses,
+  UnsuspendServerData,
+  UnsuspendServerErrors,
+  UnsuspendServerResponses,
+  UpdateApiCredentialData,
+  UpdateApiCredentialErrors,
+  UpdateApiCredentialResponses,
   UpdateBrandingData,
   UpdateBrandingErrors,
   UpdateBrandingResponses,
+  UpdateEmailTemplateData,
+  UpdateEmailTemplateErrors,
+  UpdateEmailTemplateResponses,
   UpdateMeData,
   UpdateMeErrors,
   UpdateMeResponses,
@@ -305,9 +1070,21 @@ import type {
   UpdateSsoProviderData,
   UpdateSsoProviderErrors,
   UpdateSsoProviderResponses,
+  UpdateSubuserData,
+  UpdateSubuserErrors,
+  UpdateSubuserResponses,
+  UpdateTemplateData,
+  UpdateTemplateErrors,
+  UpdateTemplateResponses,
   UpdateUserData,
   UpdateUserErrors,
   UpdateUserResponses,
+  UpgradeServerPlanData,
+  UpgradeServerPlanErrors,
+  UpgradeServerPlanResponses,
+  UploadServerFileData,
+  UploadServerFileErrors,
+  UploadServerFileResponses,
   VerifyEmailData,
   VerifyEmailErrors,
   VerifyEmailResponses,
@@ -437,6 +1214,43 @@ export const adminListServers = <ThrowOnError extends boolean = false>(
   >({ url: "/api/v1/admin/servers", ...options });
 
 /**
+ * `GET /alerts`: alerts, optionally since an instant.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for an invalid instant.
+ */
+export const listAlerts = <ThrowOnError extends boolean = false>(
+  options?: Options<ListAlertsData, ThrowOnError>,
+): RequestResult<ListAlertsResponses, ListAlertsErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    ListAlertsResponses,
+    ListAlertsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/alerts", ...options });
+
+/**
+ * `POST /alerts/{id}/acknowledge`: acknowledge an alert.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` for an unknown alert, and
+ * `409` when already acknowledged.
+ */
+export const acknowledgeAlert = <ThrowOnError extends boolean = false>(
+  options: Options<AcknowledgeAlertData, ThrowOnError>,
+): RequestResult<
+  AcknowledgeAlertResponses,
+  AcknowledgeAlertErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    AcknowledgeAlertResponses,
+    AcknowledgeAlertErrors,
+    ThrowOnError
+  >({ url: "/api/v1/alerts/{id}/acknowledge", ...options });
+
+/**
  * `DELETE /allocations/{id}`: remove an allocation.
  *
  * # Errors
@@ -471,6 +1285,101 @@ export const getAllocation = <ThrowOnError extends boolean = false>(
     GetAllocationErrors,
     ThrowOnError
   >({ url: "/api/v1/allocations/{id}", ...options });
+
+/**
+ * `GET /api-credentials`: the caller's API credentials.
+ *
+ * # Errors
+ *
+ * Propagates storage failures.
+ */
+export const listApiCredentials = <ThrowOnError extends boolean = false>(
+  options?: Options<ListApiCredentialsData, ThrowOnError>,
+): RequestResult<
+  ListApiCredentialsResponses,
+  ListApiCredentialsErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    ListApiCredentialsResponses,
+    ListApiCredentialsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/api-credentials", ...options });
+
+/**
+ * `POST /api-credentials`: create an API credential pair.
+ *
+ * # Errors
+ *
+ * Returns `403` when a non-administrator requests an administrator pair.
+ */
+export const createApiCredential = <ThrowOnError extends boolean = false>(
+  options: Options<CreateApiCredentialData, ThrowOnError>,
+): RequestResult<
+  CreateApiCredentialResponses,
+  CreateApiCredentialErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    CreateApiCredentialResponses,
+    CreateApiCredentialErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/api-credentials",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /api-credentials/{id}`: revoke an API credential.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown credential.
+ */
+export const revokeApiCredential = <ThrowOnError extends boolean = false>(
+  options: Options<RevokeApiCredentialData, ThrowOnError>,
+): RequestResult<
+  RevokeApiCredentialResponses,
+  RevokeApiCredentialErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    RevokeApiCredentialResponses,
+    RevokeApiCredentialErrors,
+    ThrowOnError
+  >({ url: "/api/v1/api-credentials/{id}", ...options });
+
+/**
+ * `PATCH /api-credentials/{id}`: edit a credential's memo, allowlist, or
+ * logging flag.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown credential and `422` for an invalid allowlist.
+ */
+export const updateApiCredential = <ThrowOnError extends boolean = false>(
+  options: Options<UpdateApiCredentialData, ThrowOnError>,
+): RequestResult<
+  UpdateApiCredentialResponses,
+  UpdateApiCredentialErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).patch<
+    UpdateApiCredentialResponses,
+    UpdateApiCredentialErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/api-credentials/{id}",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
 
 /**
  * `GET /api-keys`: the caller's personal keys.
@@ -529,6 +1438,384 @@ export const revokeApiKey = <ThrowOnError extends boolean = false>(
   >({ url: "/api/v1/api-keys/{id}", ...options });
 
 /**
+ * `POST /backups`: create a manual backup of a server.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server or unknown destination and `409` when
+ * the destination is not allowed for the server's node.
+ */
+export const createBackup = <ThrowOnError extends boolean = false>(
+  options: Options<CreateBackupData, ThrowOnError>,
+): RequestResult<CreateBackupResponses, CreateBackupErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    CreateBackupResponses,
+    CreateBackupErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/backups",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /backups/history`: the master backup history across servers.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const listBackupHistory = <ThrowOnError extends boolean = false>(
+  options?: Options<ListBackupHistoryData, ThrowOnError>,
+): RequestResult<
+  ListBackupHistoryResponses,
+  ListBackupHistoryErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    ListBackupHistoryResponses,
+    ListBackupHistoryErrors,
+    ThrowOnError
+  >({ url: "/api/v1/backups/history", ...options });
+
+/**
+ * `GET /backups/panel`: every panel database backup.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const listPanelBackups = <ThrowOnError extends boolean = false>(
+  options?: Options<ListPanelBackupsData, ThrowOnError>,
+): RequestResult<
+  ListPanelBackupsResponses,
+  ListPanelBackupsErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    ListPanelBackupsResponses,
+    ListPanelBackupsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/backups/panel", ...options });
+
+/**
+ * `POST /backups/panel`: record a panel database backup.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for a blank location.
+ */
+export const recordPanelBackup = <ThrowOnError extends boolean = false>(
+  options: Options<RecordPanelBackupData, ThrowOnError>,
+): RequestResult<
+  RecordPanelBackupResponses,
+  RecordPanelBackupErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    RecordPanelBackupResponses,
+    RecordPanelBackupErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/backups/panel",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /backups/plans`: every backup plan.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const listBackupPlans = <ThrowOnError extends boolean = false>(
+  options?: Options<ListBackupPlansData, ThrowOnError>,
+): RequestResult<
+  ListBackupPlansResponses,
+  ListBackupPlansErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    ListBackupPlansResponses,
+    ListBackupPlansErrors,
+    ThrowOnError
+  >({ url: "/api/v1/backups/plans", ...options });
+
+/**
+ * `POST /backups/plans`: create a backup plan.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` for an unknown destination,
+ * and `422` for invalid fields.
+ */
+export const createBackupPlan = <ThrowOnError extends boolean = false>(
+  options: Options<CreateBackupPlanData, ThrowOnError>,
+): RequestResult<
+  CreateBackupPlanResponses,
+  CreateBackupPlanErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    CreateBackupPlanResponses,
+    CreateBackupPlanErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/backups/plans",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /backups/plans/{id}`: delete a plan.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `404` for an unknown plan.
+ */
+export const deleteBackupPlan = <ThrowOnError extends boolean = false>(
+  options: Options<DeleteBackupPlanData, ThrowOnError>,
+): RequestResult<
+  DeleteBackupPlanResponses,
+  DeleteBackupPlanErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    DeleteBackupPlanResponses,
+    DeleteBackupPlanErrors,
+    ThrowOnError
+  >({ url: "/api/v1/backups/plans/{id}", ...options });
+
+/**
+ * `GET /backups/servers`: every backup destination.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const listBackupDestinations = <ThrowOnError extends boolean = false>(
+  options?: Options<ListBackupDestinationsData, ThrowOnError>,
+): RequestResult<
+  ListBackupDestinationsResponses,
+  ListBackupDestinationsErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    ListBackupDestinationsResponses,
+    ListBackupDestinationsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/backups/servers", ...options });
+
+/**
+ * `POST /backups/servers`: register a backup destination.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for invalid fields.
+ */
+export const createBackupDestination = <ThrowOnError extends boolean = false>(
+  options: Options<CreateBackupDestinationData, ThrowOnError>,
+): RequestResult<
+  CreateBackupDestinationResponses,
+  CreateBackupDestinationErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    CreateBackupDestinationResponses,
+    CreateBackupDestinationErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/backups/servers",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /backups/servers/{id}`: delete a destination.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `404` for an unknown destination.
+ */
+export const deleteBackupDestination = <ThrowOnError extends boolean = false>(
+  options: Options<DeleteBackupDestinationData, ThrowOnError>,
+): RequestResult<
+  DeleteBackupDestinationResponses,
+  DeleteBackupDestinationErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    DeleteBackupDestinationResponses,
+    DeleteBackupDestinationErrors,
+    ThrowOnError
+  >({ url: "/api/v1/backups/servers/{id}", ...options });
+
+/**
+ * `POST /backups/servers/{id}/test`: test connectivity.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `404` for an unknown destination.
+ */
+export const testBackupDestination = <ThrowOnError extends boolean = false>(
+  options: Options<TestBackupDestinationData, ThrowOnError>,
+): RequestResult<
+  TestBackupDestinationResponses,
+  TestBackupDestinationErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    TestBackupDestinationResponses,
+    TestBackupDestinationErrors,
+    ThrowOnError
+  >({ url: "/api/v1/backups/servers/{id}/test", ...options });
+
+/**
+ * `POST /backups/{id}/complete`: record a completed backup and rotate.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `404` for an unknown backup.
+ */
+export const completeBackup = <ThrowOnError extends boolean = false>(
+  options: Options<CompleteBackupData, ThrowOnError>,
+): RequestResult<CompleteBackupResponses, CompleteBackupErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    CompleteBackupResponses,
+    CompleteBackupErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/backups/{id}/complete",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /backups/{id}/fail`: record a failed backup.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `404` for an unknown backup.
+ */
+export const failBackup = <ThrowOnError extends boolean = false>(
+  options: Options<FailBackupData, ThrowOnError>,
+): RequestResult<FailBackupResponses, FailBackupErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    FailBackupResponses,
+    FailBackupErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/backups/{id}/fail",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /backups/{id}/restore`: restore a backup.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown backup and `409` when it did not succeed.
+ */
+export const restoreBackup = <ThrowOnError extends boolean = false>(
+  options: Options<RestoreBackupData, ThrowOnError>,
+): RequestResult<RestoreBackupResponses, RestoreBackupErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    RestoreBackupResponses,
+    RestoreBackupErrors,
+    ThrowOnError
+  >({ url: "/api/v1/backups/{id}/restore", ...options });
+
+/**
+ * `GET /baremetal`: every baremetal server.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const listBaremetal = <ThrowOnError extends boolean = false>(
+  options?: Options<ListBaremetalData, ThrowOnError>,
+): RequestResult<ListBaremetalResponses, ListBaremetalErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    ListBaremetalResponses,
+    ListBaremetalErrors,
+    ThrowOnError
+  >({ url: "/api/v1/baremetal", ...options });
+
+/**
+ * `POST /baremetal`: register a baremetal server.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for invalid fields.
+ */
+export const createBaremetal = <ThrowOnError extends boolean = false>(
+  options: Options<CreateBaremetalData, ThrowOnError>,
+): RequestResult<
+  CreateBaremetalResponses,
+  CreateBaremetalErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    CreateBaremetalResponses,
+    CreateBaremetalErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/baremetal",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `PUT /baremetal/{id}/power`: power a baremetal server on or off.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `404` for an unknown server.
+ */
+export const setBaremetalPower = <ThrowOnError extends boolean = false>(
+  options: Options<SetBaremetalPowerData, ThrowOnError>,
+): RequestResult<
+  SetBaremetalPowerResponses,
+  SetBaremetalPowerErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    SetBaremetalPowerResponses,
+    SetBaremetalPowerErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/baremetal/{id}/power",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
  * `GET /branding`: the unauthenticated branding subset.
  *
  * # Errors
@@ -543,6 +1830,412 @@ export const getPublicBranding = <ThrowOnError extends boolean = false>(
     unknown,
     ThrowOnError
   >({ url: "/api/v1/branding", ...options });
+
+/**
+ * `GET /distributions`: every OS distribution.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const listDistributions = <ThrowOnError extends boolean = false>(
+  options?: Options<ListDistributionsData, ThrowOnError>,
+): RequestResult<
+  ListDistributionsResponses,
+  ListDistributionsErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    ListDistributionsResponses,
+    ListDistributionsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/distributions", ...options });
+
+/**
+ * `POST /distributions`: create an OS distribution.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for invalid fields.
+ */
+export const createDistribution = <ThrowOnError extends boolean = false>(
+  options: Options<CreateDistributionData, ThrowOnError>,
+): RequestResult<
+  CreateDistributionResponses,
+  CreateDistributionErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    CreateDistributionResponses,
+    CreateDistributionErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/distributions",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /distributions/{id}`: delete a distribution.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` for an unknown distribution,
+ * and `409` when a template references it.
+ */
+export const deleteDistribution = <ThrowOnError extends boolean = false>(
+  options: Options<DeleteDistributionData, ThrowOnError>,
+): RequestResult<
+  DeleteDistributionResponses,
+  DeleteDistributionErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    DeleteDistributionResponses,
+    DeleteDistributionErrors,
+    ThrowOnError
+  >({ url: "/api/v1/distributions/{id}", ...options });
+
+/**
+ * `GET /dns-plans`: every DNS plan.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const listDnsPlans = <ThrowOnError extends boolean = false>(
+  options?: Options<ListDnsPlansData, ThrowOnError>,
+): RequestResult<ListDnsPlansResponses, ListDnsPlansErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    ListDnsPlansResponses,
+    ListDnsPlansErrors,
+    ThrowOnError
+  >({ url: "/api/v1/dns-plans", ...options });
+
+/**
+ * `POST /dns-plans`: create a DNS plan.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `409` when no DNS server is
+ * registered or the name is taken, and `422` for invalid fields.
+ */
+export const createDnsPlan = <ThrowOnError extends boolean = false>(
+  options: Options<CreateDnsPlanData, ThrowOnError>,
+): RequestResult<CreateDnsPlanResponses, CreateDnsPlanErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    CreateDnsPlanResponses,
+    CreateDnsPlanErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/dns-plans",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /dns-servers`: every registered `PowerDNS` server.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const listDnsServers = <ThrowOnError extends boolean = false>(
+  options?: Options<ListDnsServersData, ThrowOnError>,
+): RequestResult<ListDnsServersResponses, ListDnsServersErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    ListDnsServersResponses,
+    ListDnsServersErrors,
+    ThrowOnError
+  >({ url: "/api/v1/dns-servers", ...options });
+
+/**
+ * `POST /dns-servers`: register a `PowerDNS` server.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for invalid fields.
+ */
+export const createDnsServer = <ThrowOnError extends boolean = false>(
+  options: Options<CreateDnsServerData, ThrowOnError>,
+): RequestResult<
+  CreateDnsServerResponses,
+  CreateDnsServerErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    CreateDnsServerResponses,
+    CreateDnsServerErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/dns-servers",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /dns-servers/{id}`: remove a `PowerDNS` server.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `404` for an unknown server.
+ */
+export const deleteDnsServer = <ThrowOnError extends boolean = false>(
+  options: Options<DeleteDnsServerData, ThrowOnError>,
+): RequestResult<
+  DeleteDnsServerResponses,
+  DeleteDnsServerErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    DeleteDnsServerResponses,
+    DeleteDnsServerErrors,
+    ThrowOnError
+  >({ url: "/api/v1/dns-servers/{id}", ...options });
+
+/**
+ * `POST /dns-servers/{id}/test`: test connectivity and authentication.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `404` for an unknown server.
+ */
+export const testDnsServer = <ThrowOnError extends boolean = false>(
+  options: Options<TestDnsServerData, ThrowOnError>,
+): RequestResult<TestDnsServerResponses, TestDnsServerErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    TestDnsServerResponses,
+    TestDnsServerErrors,
+    ThrowOnError
+  >({ url: "/api/v1/dns-servers/{id}/test", ...options });
+
+/**
+ * `GET /dns-zones`: zones visible to the caller.
+ *
+ * # Errors
+ *
+ * Propagates storage failures.
+ */
+export const listDnsZones = <ThrowOnError extends boolean = false>(
+  options?: Options<ListDnsZonesData, ThrowOnError>,
+): RequestResult<ListDnsZonesResponses, ListDnsZonesErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    ListDnsZonesResponses,
+    ListDnsZonesErrors,
+    ThrowOnError
+  >({ url: "/api/v1/dns-zones", ...options });
+
+/**
+ * `POST /dns-zones`: create a zone.
+ *
+ * # Errors
+ *
+ * Returns `409` when no DNS server is registered or the zone exists, and
+ * `422` for invalid fields.
+ */
+export const createDnsZone = <ThrowOnError extends boolean = false>(
+  options: Options<CreateDnsZoneData, ThrowOnError>,
+): RequestResult<CreateDnsZoneResponses, CreateDnsZoneErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    CreateDnsZoneResponses,
+    CreateDnsZoneErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/dns-zones",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /dns-zones/{id}`: delete a zone.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown zone.
+ */
+export const deleteDnsZone = <ThrowOnError extends boolean = false>(
+  options: Options<DeleteDnsZoneData, ThrowOnError>,
+): RequestResult<DeleteDnsZoneResponses, DeleteDnsZoneErrors, ThrowOnError> =>
+  (options.client ?? client).delete<
+    DeleteDnsZoneResponses,
+    DeleteDnsZoneErrors,
+    ThrowOnError
+  >({ url: "/api/v1/dns-zones/{id}", ...options });
+
+/**
+ * `POST /dns-zones/{id}/records`: add a record to a zone.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown zone, `409` for a duplicate or a plan cap, and
+ * `422` for an invalid record.
+ */
+export const addDnsRecord = <ThrowOnError extends boolean = false>(
+  options: Options<AddDnsRecordData, ThrowOnError>,
+): RequestResult<AddDnsRecordResponses, AddDnsRecordErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    AddDnsRecordResponses,
+    AddDnsRecordErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/dns-zones/{id}/records",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /dns-zones/{id}/records/{record_id}`: remove a record.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown zone or record.
+ */
+export const removeDnsRecord = <ThrowOnError extends boolean = false>(
+  options: Options<RemoveDnsRecordData, ThrowOnError>,
+): RequestResult<
+  RemoveDnsRecordResponses,
+  RemoveDnsRecordErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    RemoveDnsRecordResponses,
+    RemoveDnsRecordErrors,
+    ThrowOnError
+  >({ url: "/api/v1/dns-zones/{id}/records/{record_id}", ...options });
+
+/**
+ * `POST /dns/ptr`: set the PTR name for a pool address.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown pool or address and `422` for a blank name.
+ */
+export const setDnsPtr = <ThrowOnError extends boolean = false>(
+  options: Options<SetDnsPtrData, ThrowOnError>,
+): RequestResult<SetDnsPtrResponses, SetDnsPtrErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    SetDnsPtrResponses,
+    SetDnsPtrErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/dns/ptr",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /dns/reverse`: enable reverse DNS for an IP pool.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` for an unknown pool, and `409`
+ * when no DNS server is registered.
+ */
+export const enableReverseDns = <ThrowOnError extends boolean = false>(
+  options: Options<EnableReverseDnsData, ThrowOnError>,
+): RequestResult<
+  EnableReverseDnsResponses,
+  EnableReverseDnsErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    EnableReverseDnsResponses,
+    EnableReverseDnsErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/dns/reverse",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /domain-forwardings`: forwarding entries visible to the caller.
+ *
+ * # Errors
+ *
+ * Propagates storage failures.
+ */
+export const listDomainForwardings = <ThrowOnError extends boolean = false>(
+  options?: Options<ListDomainForwardingsData, ThrowOnError>,
+): RequestResult<
+  ListDomainForwardingsResponses,
+  ListDomainForwardingsErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    ListDomainForwardingsResponses,
+    ListDomainForwardingsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/domain-forwardings", ...options });
+
+/**
+ * `POST /domain-forwardings`: add a forwarding entry.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server, `409` for a duplicate domain and
+ * port on the node, and `422` for invalid fields.
+ */
+export const createDomainForwarding = <ThrowOnError extends boolean = false>(
+  options: Options<CreateDomainForwardingData, ThrowOnError>,
+): RequestResult<
+  CreateDomainForwardingResponses,
+  CreateDomainForwardingErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    CreateDomainForwardingResponses,
+    CreateDomainForwardingErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/domain-forwardings",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /domain-forwardings/{id}`: remove a forwarding entry.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown entry or one the actor may not see.
+ */
+export const deleteDomainForwarding = <ThrowOnError extends boolean = false>(
+  options: Options<DeleteDomainForwardingData, ThrowOnError>,
+): RequestResult<
+  DeleteDomainForwardingResponses,
+  DeleteDomainForwardingErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    DeleteDomainForwardingResponses,
+    DeleteDomainForwardingErrors,
+    ThrowOnError
+  >({ url: "/api/v1/domain-forwardings/{id}", ...options });
 
 /**
  * `POST /email-verifications`: complete email verification with a token.
@@ -566,6 +2259,487 @@ export const verifyEmail = <ThrowOnError extends boolean = false>(
       ...options.headers,
     },
   });
+
+/**
+ * `POST /email/send`.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and propagates transport failures.
+ */
+export const sendMail = <ThrowOnError extends boolean = false>(
+  options: Options<SendMailData, ThrowOnError>,
+): RequestResult<SendMailResponses, SendMailErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    SendMailResponses,
+    SendMailErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/email/send",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /email/settings`: the mail settings.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const getEmailSettings = <ThrowOnError extends boolean = false>(
+  options?: Options<GetEmailSettingsData, ThrowOnError>,
+): RequestResult<
+  GetEmailSettingsResponses,
+  GetEmailSettingsErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    GetEmailSettingsResponses,
+    GetEmailSettingsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/email/settings", ...options });
+
+/**
+ * `PUT /email/settings`: save the mail settings.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for invalid fields.
+ */
+export const saveEmailSettings = <ThrowOnError extends boolean = false>(
+  options: Options<SaveEmailSettingsData, ThrowOnError>,
+): RequestResult<
+  SaveEmailSettingsResponses,
+  SaveEmailSettingsErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    SaveEmailSettingsResponses,
+    SaveEmailSettingsErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/email/settings",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /email/templates`: every email template.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const listEmailTemplates = <ThrowOnError extends boolean = false>(
+  options?: Options<ListEmailTemplatesData, ThrowOnError>,
+): RequestResult<
+  ListEmailTemplatesResponses,
+  ListEmailTemplatesErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    ListEmailTemplatesResponses,
+    ListEmailTemplatesErrors,
+    ThrowOnError
+  >({ url: "/api/v1/email/templates", ...options });
+
+/**
+ * `POST /email/templates`: create an email template.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for invalid fields.
+ */
+export const createEmailTemplate = <ThrowOnError extends boolean = false>(
+  options: Options<CreateEmailTemplateData, ThrowOnError>,
+): RequestResult<
+  CreateEmailTemplateResponses,
+  CreateEmailTemplateErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    CreateEmailTemplateResponses,
+    CreateEmailTemplateErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/email/templates",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `PATCH /email/templates/{id}`.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` for an unknown template, and
+ * `422` for blank fields.
+ */
+export const updateEmailTemplate = <ThrowOnError extends boolean = false>(
+  options: Options<UpdateEmailTemplateData, ThrowOnError>,
+): RequestResult<
+  UpdateEmailTemplateResponses,
+  UpdateEmailTemplateErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).patch<
+    UpdateEmailTemplateResponses,
+    UpdateEmailTemplateErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/email/templates/{id}",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /email/templates/{id}/reset`.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `404` for an unknown template.
+ */
+export const resetEmailTemplate = <ThrowOnError extends boolean = false>(
+  options: Options<ResetEmailTemplateData, ThrowOnError>,
+): RequestResult<
+  ResetEmailTemplateResponses,
+  ResetEmailTemplateErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    ResetEmailTemplateResponses,
+    ResetEmailTemplateErrors,
+    ThrowOnError
+  >({ url: "/api/v1/email/templates/{id}/reset", ...options });
+
+/**
+ * `POST /email/test`.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and reports transport failures.
+ */
+export const testMailTransport = <ThrowOnError extends boolean = false>(
+  options?: Options<TestMailTransportData, ThrowOnError>,
+): RequestResult<
+  TestMailTransportResponses,
+  TestMailTransportErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).post<
+    TestMailTransportResponses,
+    TestMailTransportErrors,
+    ThrowOnError
+  >({ url: "/api/v1/email/test", ...options });
+
+/**
+ * `GET /firewall/plans`: every firewall plan.
+ *
+ * # Errors
+ *
+ * Propagates storage failures.
+ */
+export const listFirewallPlans = <ThrowOnError extends boolean = false>(
+  options?: Options<ListFirewallPlansData, ThrowOnError>,
+): RequestResult<
+  ListFirewallPlansResponses,
+  ListFirewallPlansErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    ListFirewallPlansResponses,
+    ListFirewallPlansErrors,
+    ThrowOnError
+  >({ url: "/api/v1/firewall/plans", ...options });
+
+/**
+ * `POST /firewall/plans`: create a firewall plan.
+ *
+ * # Errors
+ *
+ * Returns `409` for a duplicate name and `422` for invalid fields.
+ */
+export const createFirewallPlan = <ThrowOnError extends boolean = false>(
+  options: Options<CreateFirewallPlanData, ThrowOnError>,
+): RequestResult<
+  CreateFirewallPlanResponses,
+  CreateFirewallPlanErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    CreateFirewallPlanResponses,
+    CreateFirewallPlanErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/firewall/plans",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /firewall/plans/{id}`: delete an unused plan.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` for an unknown plan, and `409`
+ * when assigned to a server.
+ */
+export const deleteFirewallPlan = <ThrowOnError extends boolean = false>(
+  options: Options<DeleteFirewallPlanData, ThrowOnError>,
+): RequestResult<
+  DeleteFirewallPlanResponses,
+  DeleteFirewallPlanErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    DeleteFirewallPlanResponses,
+    DeleteFirewallPlanErrors,
+    ThrowOnError
+  >({ url: "/api/v1/firewall/plans/{id}", ...options });
+
+/**
+ * `POST /firewall/plans/{id}/apply`: apply a plan to a server.
+ *
+ * # Errors
+ *
+ * Returns `403` when a user applies an administrator plan, `404` for an
+ * unknown plan or server, and propagates node failures.
+ */
+export const applyFirewallPlan = <ThrowOnError extends boolean = false>(
+  options: Options<ApplyFirewallPlanData, ThrowOnError>,
+): RequestResult<
+  ApplyFirewallPlanResponses,
+  ApplyFirewallPlanErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    ApplyFirewallPlanResponses,
+    ApplyFirewallPlanErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/firewall/plans/{id}/apply",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /firewall/plans/{id}/bulk-apply`: apply a plan to several servers.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `404` for an unknown plan.
+ */
+export const bulkApplyFirewallPlan = <ThrowOnError extends boolean = false>(
+  options: Options<BulkApplyFirewallPlanData, ThrowOnError>,
+): RequestResult<
+  BulkApplyFirewallPlanResponses,
+  BulkApplyFirewallPlanErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    BulkApplyFirewallPlanResponses,
+    BulkApplyFirewallPlanErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/firewall/plans/{id}/bulk-apply",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `PUT /firewall/plans/{id}/rules`: replace a plan's rules.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` for an unknown plan, and `422`
+ * for an empty or invalid rule list.
+ */
+export const setFirewallPlanRules = <ThrowOnError extends boolean = false>(
+  options: Options<SetFirewallPlanRulesData, ThrowOnError>,
+): RequestResult<
+  SetFirewallPlanRulesResponses,
+  SetFirewallPlanRulesErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    SetFirewallPlanRulesResponses,
+    SetFirewallPlanRulesErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/firewall/plans/{id}/rules",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /hooks`: hooks registered at a point, in priority order.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for an unknown hook point.
+ */
+export const listHooks = <ThrowOnError extends boolean = false>(
+  options: Options<ListHooksData, ThrowOnError>,
+): RequestResult<ListHooksResponses, ListHooksErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    ListHooksResponses,
+    ListHooksErrors,
+    ThrowOnError
+  >({ url: "/api/v1/hooks", ...options });
+
+/**
+ * `POST /hooks`: register a hook.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for an unknown hook point.
+ */
+export const registerHook = <ThrowOnError extends boolean = false>(
+  options: Options<RegisterHookData, ThrowOnError>,
+): RequestResult<RegisterHookResponses, RegisterHookErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    RegisterHookResponses,
+    RegisterHookErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/hooks",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /hooks/{point}/{extension}`: unregister a hook.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for an unknown hook point.
+ */
+export const unregisterHook = <ThrowOnError extends boolean = false>(
+  options: Options<UnregisterHookData, ThrowOnError>,
+): RequestResult<UnregisterHookResponses, UnregisterHookErrors, ThrowOnError> =>
+  (options.client ?? client).delete<
+    UnregisterHookResponses,
+    UnregisterHookErrors,
+    ThrowOnError
+  >({ url: "/api/v1/hooks/{point}/{extension}", ...options });
+
+/**
+ * `GET /imports`: every import source.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const listImportSources = <ThrowOnError extends boolean = false>(
+  options?: Options<ListImportSourcesData, ThrowOnError>,
+): RequestResult<
+  ListImportSourcesResponses,
+  ListImportSourcesErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    ListImportSourcesResponses,
+    ListImportSourcesErrors,
+    ThrowOnError
+  >({ url: "/api/v1/imports", ...options });
+
+/**
+ * `POST /imports`: register an import source.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for invalid fields.
+ */
+export const createImportSource = <ThrowOnError extends boolean = false>(
+  options: Options<CreateImportSourceData, ThrowOnError>,
+): RequestResult<
+  CreateImportSourceResponses,
+  CreateImportSourceErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    CreateImportSourceResponses,
+    CreateImportSourceErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/imports",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `PUT /imports/{id}/discovered`: record discovered instances.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `404` for an unknown source.
+ */
+export const setImportDiscovered = <ThrowOnError extends boolean = false>(
+  options: Options<SetImportDiscoveredData, ThrowOnError>,
+): RequestResult<
+  SetImportDiscoveredResponses,
+  SetImportDiscoveredErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    SetImportDiscoveredResponses,
+    SetImportDiscoveredErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/imports/{id}/discovered",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /installers`.
+ *
+ * # Errors
+ *
+ * Never fails.
+ */
+export const listInstallers = <ThrowOnError extends boolean = false>(
+  options?: Options<ListInstallersData, ThrowOnError>,
+): RequestResult<ListInstallersResponses, ListInstallersErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    ListInstallersResponses,
+    ListInstallersErrors,
+    ThrowOnError
+  >({ url: "/api/v1/installers", ...options });
 
 /**
  * `GET /invitations`: the caller's pending invitations.
@@ -620,6 +2794,566 @@ export const acceptInvitation = <ThrowOnError extends boolean = false>(
     AcceptInvitationErrors,
     ThrowOnError
   >({ url: "/api/v1/invitations/{id}/acceptance", ...options });
+
+/**
+ * `GET /ip-logs`: every IP log entry.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const listIpLogs = <ThrowOnError extends boolean = false>(
+  options?: Options<ListIpLogsData, ThrowOnError>,
+): RequestResult<ListIpLogsResponses, ListIpLogsErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    ListIpLogsResponses,
+    ListIpLogsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/ip-logs", ...options });
+
+/**
+ * `GET /ip-pools`: every IPv4 pool.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const listIpPools = <ThrowOnError extends boolean = false>(
+  options?: Options<ListIpPoolsData, ThrowOnError>,
+): RequestResult<ListIpPoolsResponses, ListIpPoolsErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    ListIpPoolsResponses,
+    ListIpPoolsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/ip-pools", ...options });
+
+/**
+ * `POST /ip-pools`: create an IPv4 pool.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for invalid fields.
+ */
+export const createIpPool = <ThrowOnError extends boolean = false>(
+  options: Options<CreateIpPoolData, ThrowOnError>,
+): RequestResult<CreateIpPoolResponses, CreateIpPoolErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    CreateIpPoolResponses,
+    CreateIpPoolErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/ip-pools",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /ip-pools/{id}/addresses`: list addresses in a pool.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `404` for an unknown pool.
+ */
+export const listPoolAddresses = <ThrowOnError extends boolean = false>(
+  options: Options<ListPoolAddressesData, ThrowOnError>,
+): RequestResult<
+  ListPoolAddressesResponses,
+  ListPoolAddressesErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    ListPoolAddressesResponses,
+    ListPoolAddressesErrors,
+    ThrowOnError
+  >({ url: "/api/v1/ip-pools/{id}/addresses", ...options });
+
+/**
+ * `POST /ip-pools/{id}/addresses`: add an address to a pool.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` for an unknown pool, `409`
+ * for a duplicate, and `422` for an address outside the subnet.
+ */
+export const addPoolAddress = <ThrowOnError extends boolean = false>(
+  options: Options<AddPoolAddressData, ThrowOnError>,
+): RequestResult<AddPoolAddressResponses, AddPoolAddressErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    AddPoolAddressResponses,
+    AddPoolAddressErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/ip-pools/{id}/addresses",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /ip-pools/{id}/allocate`: allocate an address to a server.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` for an unknown pool, and `409`
+ * when the pool is exhausted.
+ */
+export const allocateIp = <ThrowOnError extends boolean = false>(
+  options: Options<AllocateIpData, ThrowOnError>,
+): RequestResult<AllocateIpResponses, AllocateIpErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    AllocateIpResponses,
+    AllocateIpErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/ip-pools/{id}/allocate",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /ip-pools/{id}/ptr`: set the PTR name for an address.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` for an unknown pool or
+ * address, and `422` for a blank name.
+ */
+export const setPoolPtr = <ThrowOnError extends boolean = false>(
+  options: Options<SetPoolPtrData, ThrowOnError>,
+): RequestResult<SetPoolPtrResponses, SetPoolPtrErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    SetPoolPtrResponses,
+    SetPoolPtrErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/ip-pools/{id}/ptr",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /ipv6-subnets`: every IPv6 subnet.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const listIpv6Subnets = <ThrowOnError extends boolean = false>(
+  options?: Options<ListIpv6SubnetsData, ThrowOnError>,
+): RequestResult<
+  ListIpv6SubnetsResponses,
+  ListIpv6SubnetsErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    ListIpv6SubnetsResponses,
+    ListIpv6SubnetsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/ipv6-subnets", ...options });
+
+/**
+ * `POST /ipv6-subnets`: create an IPv6 subnet.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for invalid fields.
+ */
+export const createIpv6Subnet = <ThrowOnError extends boolean = false>(
+  options: Options<CreateIpv6SubnetData, ThrowOnError>,
+): RequestResult<
+  CreateIpv6SubnetResponses,
+  CreateIpv6SubnetErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    CreateIpv6SubnetResponses,
+    CreateIpv6SubnetErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/ipv6-subnets",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /ipv6-subnets/{id}/allocate`: allocate an address.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` for an unknown subnet, and
+ * `409` when exhausted.
+ */
+export const allocateIpv6 = <ThrowOnError extends boolean = false>(
+  options: Options<AllocateIpv6Data, ThrowOnError>,
+): RequestResult<AllocateIpv6Responses, AllocateIpv6Errors, ThrowOnError> =>
+  (options.client ?? client).post<
+    AllocateIpv6Responses,
+    AllocateIpv6Errors,
+    ThrowOnError
+  >({ url: "/api/v1/ipv6-subnets/{id}/allocate", ...options });
+
+/**
+ * `GET /isos`: the ISOs visible to the caller.
+ *
+ * # Errors
+ *
+ * Propagates storage failures.
+ */
+export const listIsos = <ThrowOnError extends boolean = false>(
+  options?: Options<ListIsosData, ThrowOnError>,
+): RequestResult<ListIsosResponses, ListIsosErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    ListIsosResponses,
+    ListIsosErrors,
+    ThrowOnError
+  >({ url: "/api/v1/isos", ...options });
+
+/**
+ * `POST /isos`: register an ISO.
+ *
+ * # Errors
+ *
+ * Returns `422` for invalid fields.
+ */
+export const createIso = <ThrowOnError extends boolean = false>(
+  options: Options<CreateIsoData, ThrowOnError>,
+): RequestResult<CreateIsoResponses, CreateIsoErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    CreateIsoResponses,
+    CreateIsoErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/isos",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /isos/{id}`: delete an ISO.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown ISO and `409` when attached.
+ */
+export const deleteIso = <ThrowOnError extends boolean = false>(
+  options: Options<DeleteIsoData, ThrowOnError>,
+): RequestResult<DeleteIsoResponses, DeleteIsoErrors, ThrowOnError> =>
+  (options.client ?? client).delete<
+    DeleteIsoResponses,
+    DeleteIsoErrors,
+    ThrowOnError
+  >({ url: "/api/v1/isos/{id}", ...options });
+
+/**
+ * `GET /load-balancers`: every load balancer.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const listLoadBalancers = <ThrowOnError extends boolean = false>(
+  options?: Options<ListLoadBalancersData, ThrowOnError>,
+): RequestResult<
+  ListLoadBalancersResponses,
+  ListLoadBalancersErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    ListLoadBalancersResponses,
+    ListLoadBalancersErrors,
+    ThrowOnError
+  >({ url: "/api/v1/load-balancers", ...options });
+
+/**
+ * `POST /load-balancers`: create a load balancer.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for invalid fields.
+ */
+export const createLoadBalancer = <ThrowOnError extends boolean = false>(
+  options: Options<CreateLoadBalancerData, ThrowOnError>,
+): RequestResult<
+  CreateLoadBalancerResponses,
+  CreateLoadBalancerErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    CreateLoadBalancerResponses,
+    CreateLoadBalancerErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/load-balancers",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /load-balancers/{id}/members`: add a member.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` for an unknown balancer, and
+ * `422` for invalid fields.
+ */
+export const addLoadBalancerMember = <ThrowOnError extends boolean = false>(
+  options: Options<AddLoadBalancerMemberData, ThrowOnError>,
+): RequestResult<
+  AddLoadBalancerMemberResponses,
+  AddLoadBalancerMemberErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    AddLoadBalancerMemberResponses,
+    AddLoadBalancerMemberErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/load-balancers/{id}/members",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /load-balancers/{id}/stats`: report live statistics.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `404` for an unknown balancer.
+ */
+export const reportLoadBalancerStats = <ThrowOnError extends boolean = false>(
+  options: Options<ReportLoadBalancerStatsData, ThrowOnError>,
+): RequestResult<
+  ReportLoadBalancerStatsResponses,
+  ReportLoadBalancerStatsErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    ReportLoadBalancerStatsResponses,
+    ReportLoadBalancerStatsErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/load-balancers/{id}/stats",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /logs`: prune entries older than a cutoff.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for an invalid instant.
+ */
+export const pruneAuditLogs = <ThrowOnError extends boolean = false>(
+  options: Options<PruneAuditLogsData, ThrowOnError>,
+): RequestResult<PruneAuditLogsResponses, PruneAuditLogsErrors, ThrowOnError> =>
+  (options.client ?? client).delete<
+    PruneAuditLogsResponses,
+    PruneAuditLogsErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/logs",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /logs`: audit log entries.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const listAuditLogs = <ThrowOnError extends boolean = false>(
+  options?: Options<ListAuditLogsData, ThrowOnError>,
+): RequestResult<ListAuditLogsResponses, ListAuditLogsErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    ListAuditLogsResponses,
+    ListAuditLogsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/logs", ...options });
+
+/**
+ * `GET /media-groups`: every media group.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const listMediaGroups = <ThrowOnError extends boolean = false>(
+  options?: Options<ListMediaGroupsData, ThrowOnError>,
+): RequestResult<
+  ListMediaGroupsResponses,
+  ListMediaGroupsErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    ListMediaGroupsResponses,
+    ListMediaGroupsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/media-groups", ...options });
+
+/**
+ * `POST /media-groups`: create a media group.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for a blank name.
+ */
+export const createMediaGroup = <ThrowOnError extends boolean = false>(
+  options: Options<CreateMediaGroupData, ThrowOnError>,
+): RequestResult<
+  CreateMediaGroupResponses,
+  CreateMediaGroupErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    CreateMediaGroupResponses,
+    CreateMediaGroupErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/media-groups",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /media-groups/{id}`: delete a media group.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `404` for an unknown group.
+ */
+export const deleteMediaGroup = <ThrowOnError extends boolean = false>(
+  options: Options<DeleteMediaGroupData, ThrowOnError>,
+): RequestResult<
+  DeleteMediaGroupResponses,
+  DeleteMediaGroupErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    DeleteMediaGroupResponses,
+    DeleteMediaGroupErrors,
+    ThrowOnError
+  >({ url: "/api/v1/media-groups/{id}", ...options });
+
+/**
+ * `GET /node-groups`: every node group.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const listNodeGroups = <ThrowOnError extends boolean = false>(
+  options?: Options<ListNodeGroupsData, ThrowOnError>,
+): RequestResult<ListNodeGroupsResponses, ListNodeGroupsErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    ListNodeGroupsResponses,
+    ListNodeGroupsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/node-groups", ...options });
+
+/**
+ * `POST /node-groups`: create a node group.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for a blank name.
+ */
+export const createNodeGroup = <ThrowOnError extends boolean = false>(
+  options: Options<CreateNodeGroupData, ThrowOnError>,
+): RequestResult<
+  CreateNodeGroupResponses,
+  CreateNodeGroupErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    CreateNodeGroupResponses,
+    CreateNodeGroupErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/node-groups",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /node-groups/{id}`: delete a node group.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `404` for an unknown group.
+ */
+export const deleteNodeGroup = <ThrowOnError extends boolean = false>(
+  options: Options<DeleteNodeGroupData, ThrowOnError>,
+): RequestResult<
+  DeleteNodeGroupResponses,
+  DeleteNodeGroupErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    DeleteNodeGroupResponses,
+    DeleteNodeGroupErrors,
+    ThrowOnError
+  >({ url: "/api/v1/node-groups/{id}", ...options });
+
+/**
+ * `POST /node-groups/{id}/nodes`: add a node to a group.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `404` for an unknown group.
+ */
+export const addNodeToGroup = <ThrowOnError extends boolean = false>(
+  options: Options<AddNodeToGroupData, ThrowOnError>,
+): RequestResult<AddNodeToGroupResponses, AddNodeToGroupErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    AddNodeToGroupResponses,
+    AddNodeToGroupErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/node-groups/{id}/nodes",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
 
 /**
  * `GET /nodes`: every node.
@@ -780,6 +3514,260 @@ export const createAllocation = <ThrowOnError extends boolean = false>(
       ...options.headers,
     },
   });
+
+/**
+ * `GET /nodes/{id}/firewall`: the node's firewall state.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const getNodeFirewall = <ThrowOnError extends boolean = false>(
+  options: Options<GetNodeFirewallData, ThrowOnError>,
+): RequestResult<
+  GetNodeFirewallResponses,
+  GetNodeFirewallErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    GetNodeFirewallResponses,
+    GetNodeFirewallErrors,
+    ThrowOnError
+  >({ url: "/api/v1/nodes/{id}/firewall", ...options });
+
+/**
+ * `PUT /nodes/{id}/firewall`: enable or disable the node firewall.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `503` when the node has no
+ * supported firewall.
+ */
+export const setNodeFirewallEnabled = <ThrowOnError extends boolean = false>(
+  options: Options<SetNodeFirewallEnabledData, ThrowOnError>,
+): RequestResult<
+  SetNodeFirewallEnabledResponses,
+  SetNodeFirewallEnabledErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    SetNodeFirewallEnabledResponses,
+    SetNodeFirewallEnabledErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/nodes/{id}/firewall",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /nodes/{id}/media/refresh`: record what a node reports present.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` for an unknown node, and
+ * propagates the node's failure.
+ */
+export const refreshNodeMedia = <ThrowOnError extends boolean = false>(
+  options: Options<RefreshNodeMediaData, ThrowOnError>,
+): RequestResult<
+  RefreshNodeMediaResponses,
+  RefreshNodeMediaErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    RefreshNodeMediaResponses,
+    RefreshNodeMediaErrors,
+    ThrowOnError
+  >({ url: "/api/v1/nodes/{id}/media/refresh", ...options });
+
+/**
+ * `POST /nodes/{id}/passthrough/refresh`: refresh devices reported by a node.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and propagates node failures.
+ */
+export const refreshPassthroughDevices = <ThrowOnError extends boolean = false>(
+  options: Options<RefreshPassthroughDevicesData, ThrowOnError>,
+): RequestResult<
+  RefreshPassthroughDevicesResponses,
+  RefreshPassthroughDevicesErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    RefreshPassthroughDevicesResponses,
+    RefreshPassthroughDevicesErrors,
+    ThrowOnError
+  >({ url: "/api/v1/nodes/{id}/passthrough/refresh", ...options });
+
+/**
+ * `GET /nodes/{id}/samples`: node samples in a time range.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for a malformed range.
+ */
+export const listNodeSamples = <ThrowOnError extends boolean = false>(
+  options: Options<ListNodeSamplesData, ThrowOnError>,
+): RequestResult<
+  ListNodeSamplesResponses,
+  ListNodeSamplesErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    ListNodeSamplesResponses,
+    ListNodeSamplesErrors,
+    ThrowOnError
+  >({ url: "/api/v1/nodes/{id}/samples", ...options });
+
+/**
+ * `POST /nodes/{id}/samples`: record a node monitoring sample.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for an invalid metric.
+ */
+export const recordNodeSample = <ThrowOnError extends boolean = false>(
+  options: Options<RecordNodeSampleData, ThrowOnError>,
+): RequestResult<
+  RecordNodeSampleResponses,
+  RecordNodeSampleErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    RecordNodeSampleResponses,
+    RecordNodeSampleErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/nodes/{id}/samples",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /nodes/{id}/virtualization`.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const getNodeVirtualization = <ThrowOnError extends boolean = false>(
+  options: Options<GetNodeVirtualizationData, ThrowOnError>,
+): RequestResult<
+  GetNodeVirtualizationResponses,
+  GetNodeVirtualizationErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    GetNodeVirtualizationResponses,
+    GetNodeVirtualizationErrors,
+    ThrowOnError
+  >({ url: "/api/v1/nodes/{id}/virtualization", ...options });
+
+/**
+ * `PUT /nodes/{id}/virtualization`.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for unknown kinds.
+ */
+export const setNodeVirtualization = <ThrowOnError extends boolean = false>(
+  options: Options<SetNodeVirtualizationData, ThrowOnError>,
+): RequestResult<
+  SetNodeVirtualizationResponses,
+  SetNodeVirtualizationErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    SetNodeVirtualizationResponses,
+    SetNodeVirtualizationErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/nodes/{id}/virtualization",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /notices`: notices visible to the caller.
+ *
+ * # Errors
+ *
+ * Propagates storage failures.
+ */
+export const listNotices = <ThrowOnError extends boolean = false>(
+  options?: Options<ListNoticesData, ThrowOnError>,
+): RequestResult<ListNoticesResponses, ListNoticesErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    ListNoticesResponses,
+    ListNoticesErrors,
+    ThrowOnError
+  >({ url: "/api/v1/notices", ...options });
+
+/**
+ * `POST /notices`: create a notice.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for invalid fields.
+ */
+export const createNotice = <ThrowOnError extends boolean = false>(
+  options: Options<CreateNoticeData, ThrowOnError>,
+): RequestResult<CreateNoticeResponses, CreateNoticeErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    CreateNoticeResponses,
+    CreateNoticeErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/notices",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /notices/{id}`: delete a notice.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `404` for an unknown notice.
+ */
+export const deleteNotice = <ThrowOnError extends boolean = false>(
+  options: Options<DeleteNoticeData, ThrowOnError>,
+): RequestResult<DeleteNoticeResponses, DeleteNoticeErrors, ThrowOnError> =>
+  (options.client ?? client).delete<
+    DeleteNoticeResponses,
+    DeleteNoticeErrors,
+    ThrowOnError
+  >({ url: "/api/v1/notices/{id}", ...options });
+
+/**
+ * `POST /notices/{id}/dismiss`: dismiss a notice for the caller.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown notice.
+ */
+export const dismissNotice = <ThrowOnError extends boolean = false>(
+  options: Options<DismissNoticeData, ThrowOnError>,
+): RequestResult<DismissNoticeResponses, DismissNoticeErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    DismissNoticeResponses,
+    DismissNoticeErrors,
+    ThrowOnError
+  >({ url: "/api/v1/notices/{id}/dismiss", ...options });
 
 /**
  * `GET /organizations`: the caller's organizations.
@@ -1135,6 +4123,486 @@ export const updateOrganizationMember = <ThrowOnError extends boolean = false>(
   });
 
 /**
+ * `GET /panel/certificate`.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const getPanelCertificate = <ThrowOnError extends boolean = false>(
+  options?: Options<GetPanelCertificateData, ThrowOnError>,
+): RequestResult<
+  GetPanelCertificateResponses,
+  GetPanelCertificateErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    GetPanelCertificateResponses,
+    GetPanelCertificateErrors,
+    ThrowOnError
+  >({ url: "/api/v1/panel/certificate", ...options });
+
+/**
+ * `POST /panel/certificate`.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for invalid fields.
+ */
+export const installPanelCertificate = <ThrowOnError extends boolean = false>(
+  options: Options<InstallPanelCertificateData, ThrowOnError>,
+): RequestResult<
+  InstallPanelCertificateResponses,
+  InstallPanelCertificateErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    InstallPanelCertificateResponses,
+    InstallPanelCertificateErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/panel/certificate",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /panel/certificate/issue`.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and propagates issuer failures.
+ */
+export const issuePanelCertificate = <ThrowOnError extends boolean = false>(
+  options: Options<IssuePanelCertificateData, ThrowOnError>,
+): RequestResult<
+  IssuePanelCertificateResponses,
+  IssuePanelCertificateErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    IssuePanelCertificateResponses,
+    IssuePanelCertificateErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/panel/certificate/issue",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /panel/cloud-setup`.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const getCloudSetup = <ThrowOnError extends boolean = false>(
+  options?: Options<GetCloudSetupData, ThrowOnError>,
+): RequestResult<GetCloudSetupResponses, GetCloudSetupErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    GetCloudSetupResponses,
+    GetCloudSetupErrors,
+    ThrowOnError
+  >({ url: "/api/v1/panel/cloud-setup", ...options });
+
+/**
+ * `PUT /panel/cloud-setup`.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for invalid fields.
+ */
+export const saveCloudSetup = <ThrowOnError extends boolean = false>(
+  options: Options<SaveCloudSetupData, ThrowOnError>,
+): RequestResult<SaveCloudSetupResponses, SaveCloudSetupErrors, ThrowOnError> =>
+  (options.client ?? client).put<
+    SaveCloudSetupResponses,
+    SaveCloudSetupErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/panel/cloud-setup",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /panel/database/backup`.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-root administrator.
+ */
+export const backupPanelDatabase = <ThrowOnError extends boolean = false>(
+  options?: Options<BackupPanelDatabaseData, ThrowOnError>,
+): RequestResult<
+  BackupPanelDatabaseResponses,
+  BackupPanelDatabaseErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).post<
+    BackupPanelDatabaseResponses,
+    BackupPanelDatabaseErrors,
+    ThrowOnError
+  >({ url: "/api/v1/panel/database/backup", ...options });
+
+/**
+ * `POST /panel/database/repair`.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-root administrator.
+ */
+export const repairPanelDatabase = <ThrowOnError extends boolean = false>(
+  options?: Options<RepairPanelDatabaseData, ThrowOnError>,
+): RequestResult<
+  RepairPanelDatabaseResponses,
+  RepairPanelDatabaseErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).post<
+    RepairPanelDatabaseResponses,
+    RepairPanelDatabaseErrors,
+    ThrowOnError
+  >({ url: "/api/v1/panel/database/repair", ...options });
+
+/**
+ * `POST /panel/database/restore`.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-root administrator and `422` for malformed base64.
+ */
+export const restorePanelDatabase = <ThrowOnError extends boolean = false>(
+  options: Options<RestorePanelDatabaseData, ThrowOnError>,
+): RequestResult<
+  RestorePanelDatabaseResponses,
+  RestorePanelDatabaseErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    RestorePanelDatabaseResponses,
+    RestorePanelDatabaseErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/panel/database/restore",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /panel/hostname`.
+ *
+ * # Errors
+ *
+ * Propagates storage failures.
+ */
+export const getPanelHostname = <ThrowOnError extends boolean = false>(
+  options?: Options<GetPanelHostnameData, ThrowOnError>,
+): RequestResult<
+  GetPanelHostnameResponses,
+  GetPanelHostnameErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    GetPanelHostnameResponses,
+    GetPanelHostnameErrors,
+    ThrowOnError
+  >({ url: "/api/v1/panel/hostname", ...options });
+
+/**
+ * `PUT /panel/hostname`.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for a blank hostname.
+ */
+export const setPanelHostname = <ThrowOnError extends boolean = false>(
+  options: Options<SetPanelHostnameData, ThrowOnError>,
+): RequestResult<
+  SetPanelHostnameResponses,
+  SetPanelHostnameErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    SetPanelHostnameResponses,
+    SetPanelHostnameErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/panel/hostname",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /panel/info`.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const getPanelInfo = <ThrowOnError extends boolean = false>(
+  options?: Options<GetPanelInfoData, ThrowOnError>,
+): RequestResult<GetPanelInfoResponses, GetPanelInfoErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    GetPanelInfoResponses,
+    GetPanelInfoErrors,
+    ThrowOnError
+  >({ url: "/api/v1/panel/info", ...options });
+
+/**
+ * `GET /panel/license`.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const getLicense = <ThrowOnError extends boolean = false>(
+  options?: Options<GetLicenseData, ThrowOnError>,
+): RequestResult<GetLicenseResponses, GetLicenseErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    GetLicenseResponses,
+    GetLicenseErrors,
+    ThrowOnError
+  >({ url: "/api/v1/panel/license", ...options });
+
+/**
+ * `PUT /panel/license`.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for a malformed expiry.
+ */
+export const saveLicense = <ThrowOnError extends boolean = false>(
+  options: Options<SaveLicenseData, ThrowOnError>,
+): RequestResult<SaveLicenseResponses, SaveLicenseErrors, ThrowOnError> =>
+  (options.client ?? client).put<
+    SaveLicenseResponses,
+    SaveLicenseErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/panel/license",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `PUT /panel/maintenance`: enable or disable maintenance mode.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-root administrator.
+ */
+export const setMaintenance = <ThrowOnError extends boolean = false>(
+  options: Options<SetMaintenanceData, ThrowOnError>,
+): RequestResult<SetMaintenanceResponses, SetMaintenanceErrors, ThrowOnError> =>
+  (options.client ?? client).put<
+    SetMaintenanceResponses,
+    SetMaintenanceErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/panel/maintenance",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /panel/operations`: the maintenance and update flags.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-root administrator.
+ */
+export const getPanelOperations = <ThrowOnError extends boolean = false>(
+  options?: Options<GetPanelOperationsData, ThrowOnError>,
+): RequestResult<
+  GetPanelOperationsResponses,
+  GetPanelOperationsErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    GetPanelOperationsResponses,
+    GetPanelOperationsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/panel/operations", ...options });
+
+/**
+ * `POST /panel/services/restart`.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const restartPanelServices = <ThrowOnError extends boolean = false>(
+  options?: Options<RestartPanelServicesData, ThrowOnError>,
+): RequestResult<
+  RestartPanelServicesResponses,
+  RestartPanelServicesErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).post<
+    RestartPanelServicesResponses,
+    RestartPanelServicesErrors,
+    ThrowOnError
+  >({ url: "/api/v1/panel/services/restart", ...options });
+
+/**
+ * `DELETE /panel/support-access`.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-root administrator and `404` when none exists.
+ */
+export const revokeSupportAccess = <ThrowOnError extends boolean = false>(
+  options?: Options<RevokeSupportAccessData, ThrowOnError>,
+): RequestResult<
+  RevokeSupportAccessResponses,
+  RevokeSupportAccessErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).delete<
+    RevokeSupportAccessResponses,
+    RevokeSupportAccessErrors,
+    ThrowOnError
+  >({ url: "/api/v1/panel/support-access", ...options });
+
+/**
+ * `GET /panel/support-access`.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-root administrator.
+ */
+export const getSupportAccess = <ThrowOnError extends boolean = false>(
+  options?: Options<GetSupportAccessData, ThrowOnError>,
+): RequestResult<
+  GetSupportAccessResponses,
+  GetSupportAccessErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    GetSupportAccessResponses,
+    GetSupportAccessErrors,
+    ThrowOnError
+  >({ url: "/api/v1/panel/support-access", ...options });
+
+/**
+ * `POST /panel/support-access`.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-root administrator and `422` for zero hours.
+ */
+export const grantSupportAccess = <ThrowOnError extends boolean = false>(
+  options: Options<GrantSupportAccessData, ThrowOnError>,
+): RequestResult<
+  GrantSupportAccessResponses,
+  GrantSupportAccessErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    GrantSupportAccessResponses,
+    GrantSupportAccessErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/panel/support-access",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `PUT /panel/update`: mark a panel update as running or finished.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-root administrator.
+ */
+export const setUpdateRunning = <ThrowOnError extends boolean = false>(
+  options: Options<SetUpdateRunningData, ThrowOnError>,
+): RequestResult<
+  SetUpdateRunningResponses,
+  SetUpdateRunningErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    SetUpdateRunningResponses,
+    SetUpdateRunningErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/panel/update",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /panel/update-check`.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const checkPanelUpdate = <ThrowOnError extends boolean = false>(
+  options?: Options<CheckPanelUpdateData, ThrowOnError>,
+): RequestResult<
+  CheckPanelUpdateResponses,
+  CheckPanelUpdateErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    CheckPanelUpdateResponses,
+    CheckPanelUpdateErrors,
+    ThrowOnError
+  >({ url: "/api/v1/panel/update-check", ...options });
+
+/**
+ * `POST /panel/update/apply`.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` when no update is available,
+ * and `422` when the package signature does not verify.
+ */
+export const applyPanelUpdate = <ThrowOnError extends boolean = false>(
+  options?: Options<ApplyPanelUpdateData, ThrowOnError>,
+): RequestResult<
+  ApplyPanelUpdateResponses,
+  ApplyPanelUpdateErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).post<
+    ApplyPanelUpdateResponses,
+    ApplyPanelUpdateErrors,
+    ThrowOnError
+  >({ url: "/api/v1/panel/update/apply", ...options });
+
+/**
  * `GET /passkeys`: the caller's registered passkeys.
  *
  * # Errors
@@ -1270,6 +4738,54 @@ export const removePasskey = <ThrowOnError extends boolean = false>(
   >({ url: "/api/v1/passkeys/{id}", ...options });
 
 /**
+ * `GET /passthrough`: every passthrough device.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const listPassthroughDevices = <ThrowOnError extends boolean = false>(
+  options?: Options<ListPassthroughDevicesData, ThrowOnError>,
+): RequestResult<
+  ListPassthroughDevicesResponses,
+  ListPassthroughDevicesErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    ListPassthroughDevicesResponses,
+    ListPassthroughDevicesErrors,
+    ThrowOnError
+  >({ url: "/api/v1/passthrough", ...options });
+
+/**
+ * `POST /passthrough/{id}/attach`: attach a device to a server.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` for an unknown device or
+ * server, and `409` when already attached or hot-plug is refused.
+ */
+export const attachPassthroughDevice = <ThrowOnError extends boolean = false>(
+  options: Options<AttachPassthroughDeviceData, ThrowOnError>,
+): RequestResult<
+  AttachPassthroughDeviceResponses,
+  AttachPassthroughDeviceErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    AttachPassthroughDeviceResponses,
+    AttachPassthroughDeviceErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/passthrough/{id}/attach",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
  * `GET /permissions`: the permission vocabulary, grouped by resource.
  *
  * # Errors
@@ -1288,6 +4804,157 @@ export const listPermissions = <ThrowOnError extends boolean = false>(
     ListPermissionsErrors,
     ThrowOnError
   >({ url: "/api/v1/permissions", ...options });
+
+/**
+ * `GET /plans/user`: every user plan.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const listUserPlans = <ThrowOnError extends boolean = false>(
+  options?: Options<ListUserPlansData, ThrowOnError>,
+): RequestResult<ListUserPlansResponses, ListUserPlansErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    ListUserPlansResponses,
+    ListUserPlansErrors,
+    ThrowOnError
+  >({ url: "/api/v1/plans/user", ...options });
+
+/**
+ * `POST /plans/user`: create a user plan.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for a blank name.
+ */
+export const createUserPlan = <ThrowOnError extends boolean = false>(
+  options: Options<CreateUserPlanData, ThrowOnError>,
+): RequestResult<CreateUserPlanResponses, CreateUserPlanErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    CreateUserPlanResponses,
+    CreateUserPlanErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/plans/user",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /plans/vps`: every VPS plan.
+ *
+ * # Errors
+ *
+ * Propagates storage failures.
+ */
+export const listVpsPlans = <ThrowOnError extends boolean = false>(
+  options?: Options<ListVpsPlansData, ThrowOnError>,
+): RequestResult<ListVpsPlansResponses, ListVpsPlansErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    ListVpsPlansResponses,
+    ListVpsPlansErrors,
+    ThrowOnError
+  >({ url: "/api/v1/plans/vps", ...options });
+
+/**
+ * `POST /plans/vps`: create a VPS plan.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `409` for a duplicate name, and
+ * `422` for invalid fields.
+ */
+export const createVpsPlan = <ThrowOnError extends boolean = false>(
+  options: Options<CreateVpsPlanData, ThrowOnError>,
+): RequestResult<CreateVpsPlanResponses, CreateVpsPlanErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    CreateVpsPlanResponses,
+    CreateVpsPlanErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/plans/vps",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /plans/vps/{id}`: delete an unused VPS plan.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` for an unknown plan, and `409`
+ * when referenced by servers.
+ */
+export const deleteVpsPlan = <ThrowOnError extends boolean = false>(
+  options: Options<DeleteVpsPlanData, ThrowOnError>,
+): RequestResult<DeleteVpsPlanResponses, DeleteVpsPlanErrors, ThrowOnError> =>
+  (options.client ?? client).delete<
+    DeleteVpsPlanResponses,
+    DeleteVpsPlanErrors,
+    ThrowOnError
+  >({ url: "/api/v1/plans/vps/{id}", ...options });
+
+/**
+ * `GET /recipes`: every recipe.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const listRecipes = <ThrowOnError extends boolean = false>(
+  options?: Options<ListRecipesData, ThrowOnError>,
+): RequestResult<ListRecipesResponses, ListRecipesErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    ListRecipesResponses,
+    ListRecipesErrors,
+    ThrowOnError
+  >({ url: "/api/v1/recipes", ...options });
+
+/**
+ * `POST /recipes`: create a recipe.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for invalid fields.
+ */
+export const createRecipe = <ThrowOnError extends boolean = false>(
+  options: Options<CreateRecipeData, ThrowOnError>,
+): RequestResult<CreateRecipeResponses, CreateRecipeErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    CreateRecipeResponses,
+    CreateRecipeErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/recipes",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /recipes/{id}`: delete a recipe.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `404` for an unknown recipe.
+ */
+export const deleteRecipe = <ThrowOnError extends boolean = false>(
+  options: Options<DeleteRecipeData, ThrowOnError>,
+): RequestResult<DeleteRecipeResponses, DeleteRecipeErrors, ThrowOnError> =>
+  (options.client ?? client).delete<
+    DeleteRecipeResponses,
+    DeleteRecipeErrors,
+    ThrowOnError
+  >({ url: "/api/v1/recipes/{id}", ...options });
 
 /**
  * `GET /roles`: every role.
@@ -1388,6 +5055,324 @@ export const updateRole = <ThrowOnError extends boolean = false>(
   });
 
 /**
+ * `GET /search`.
+ *
+ * # Errors
+ *
+ * Propagates storage failures.
+ */
+export const searchPanel = <ThrowOnError extends boolean = false>(
+  options: Options<SearchPanelData, ThrowOnError>,
+): RequestResult<SearchPanelResponses, SearchPanelErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    SearchPanelResponses,
+    SearchPanelErrors,
+    ThrowOnError
+  >({ url: "/api/v1/search", ...options });
+
+/**
+ * `GET /security-groups`: security groups visible to the caller.
+ *
+ * # Errors
+ *
+ * Propagates storage failures.
+ */
+export const listSecurityGroups = <ThrowOnError extends boolean = false>(
+  options?: Options<ListSecurityGroupsData, ThrowOnError>,
+): RequestResult<
+  ListSecurityGroupsResponses,
+  ListSecurityGroupsErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    ListSecurityGroupsResponses,
+    ListSecurityGroupsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/security-groups", ...options });
+
+/**
+ * `POST /security-groups`: create a security group.
+ *
+ * # Errors
+ *
+ * Returns `422` for a blank name.
+ */
+export const createSecurityGroup = <ThrowOnError extends boolean = false>(
+  options: Options<CreateSecurityGroupData, ThrowOnError>,
+): RequestResult<
+  CreateSecurityGroupResponses,
+  CreateSecurityGroupErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    CreateSecurityGroupResponses,
+    CreateSecurityGroupErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/security-groups",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /security-groups/{id}`: delete an unassigned security group.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown group and `409` when assigned.
+ */
+export const deleteSecurityGroup = <ThrowOnError extends boolean = false>(
+  options: Options<DeleteSecurityGroupData, ThrowOnError>,
+): RequestResult<
+  DeleteSecurityGroupResponses,
+  DeleteSecurityGroupErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    DeleteSecurityGroupResponses,
+    DeleteSecurityGroupErrors,
+    ThrowOnError
+  >({ url: "/api/v1/security-groups/{id}", ...options });
+
+/**
+ * `POST /security-groups/{id}/rules`: add a rule.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown group and `422` for an invalid rule.
+ */
+export const addSecurityRule = <ThrowOnError extends boolean = false>(
+  options: Options<AddSecurityRuleData, ThrowOnError>,
+): RequestResult<
+  AddSecurityRuleResponses,
+  AddSecurityRuleErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    AddSecurityRuleResponses,
+    AddSecurityRuleErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/security-groups/{id}/rules",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /security/ldap`: the stored LDAP configuration.
+ *
+ * # Errors
+ *
+ * Returns `403` without `sso view`.
+ */
+export const getLdapSettings = <ThrowOnError extends boolean = false>(
+  options?: Options<GetLdapSettingsData, ThrowOnError>,
+): RequestResult<
+  GetLdapSettingsResponses,
+  GetLdapSettingsErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    GetLdapSettingsResponses,
+    GetLdapSettingsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/security/ldap", ...options });
+
+/**
+ * `PUT /security/ldap`: save the LDAP configuration.
+ *
+ * # Errors
+ *
+ * Returns `403` without `sso update` and `422` for an incomplete config.
+ */
+export const saveLdapSettings = <ThrowOnError extends boolean = false>(
+  options: Options<SaveLdapSettingsData, ThrowOnError>,
+): RequestResult<
+  SaveLdapSettingsResponses,
+  SaveLdapSettingsErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    SaveLdapSettingsResponses,
+    SaveLdapSettingsErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/security/ldap",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /security/throttle`: the login throttling policy.
+ *
+ * # Errors
+ *
+ * Returns `403` without `settings view`.
+ */
+export const getLoginThrottle = <ThrowOnError extends boolean = false>(
+  options?: Options<GetLoginThrottleData, ThrowOnError>,
+): RequestResult<
+  GetLoginThrottleResponses,
+  GetLoginThrottleErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    GetLoginThrottleResponses,
+    GetLoginThrottleErrors,
+    ThrowOnError
+  >({ url: "/api/v1/security/throttle", ...options });
+
+/**
+ * `PUT /security/throttle`: save the login throttling policy.
+ *
+ * # Errors
+ *
+ * Returns `403` without `settings update` and `422` for zero values.
+ */
+export const saveLoginThrottle = <ThrowOnError extends boolean = false>(
+  options: Options<SaveLoginThrottleData, ThrowOnError>,
+): RequestResult<
+  SaveLoginThrottleResponses,
+  SaveLoginThrottleErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    SaveLoginThrottleResponses,
+    SaveLoginThrottleErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/security/throttle",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /server-groups`: every server group.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const listServerGroups = <ThrowOnError extends boolean = false>(
+  options?: Options<ListServerGroupsData, ThrowOnError>,
+): RequestResult<
+  ListServerGroupsResponses,
+  ListServerGroupsErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    ListServerGroupsResponses,
+    ListServerGroupsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/server-groups", ...options });
+
+/**
+ * `POST /server-groups`: create a server group.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for a blank name.
+ */
+export const createServerGroup = <ThrowOnError extends boolean = false>(
+  options: Options<CreateServerGroupData, ThrowOnError>,
+): RequestResult<
+  CreateServerGroupResponses,
+  CreateServerGroupErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    CreateServerGroupResponses,
+    CreateServerGroupErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/server-groups",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /server-groups/{id}`: delete a server group.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `404` for an unknown group.
+ */
+export const deleteServerGroup = <ThrowOnError extends boolean = false>(
+  options: Options<DeleteServerGroupData, ThrowOnError>,
+): RequestResult<
+  DeleteServerGroupResponses,
+  DeleteServerGroupErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    DeleteServerGroupResponses,
+    DeleteServerGroupErrors,
+    ThrowOnError
+  >({ url: "/api/v1/server-groups/{id}", ...options });
+
+/**
+ * `POST /server-groups/{id}/servers`: add a server to a group.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `404` for an unknown group.
+ */
+export const addServerToGroup = <ThrowOnError extends boolean = false>(
+  options: Options<AddServerToGroupData, ThrowOnError>,
+): RequestResult<
+  AddServerToGroupResponses,
+  AddServerToGroupErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    AddServerToGroupResponses,
+    AddServerToGroupErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/server-groups/{id}/servers",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /server-permissions`: the server permission catalog.
+ *
+ * # Errors
+ *
+ * Returns `401` without a session.
+ */
+export const listServerPermissions = <ThrowOnError extends boolean = false>(
+  options?: Options<ListServerPermissionsData, ThrowOnError>,
+): RequestResult<
+  ListServerPermissionsResponses,
+  ListServerPermissionsErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    ListServerPermissionsResponses,
+    ListServerPermissionsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/server-permissions", ...options });
+
+/**
  * `GET /servers`: the servers the caller may see.
  *
  * # Errors
@@ -1420,6 +5405,33 @@ export const createServer = <ThrowOnError extends boolean = false>(
     ThrowOnError
   >({
     url: "/api/v1/servers",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /servers/bulk`: apply an action to several servers.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for an unknown action.
+ */
+export const bulkServerAction = <ThrowOnError extends boolean = false>(
+  options: Options<BulkServerActionData, ThrowOnError>,
+): RequestResult<
+  BulkServerActionResponses,
+  BulkServerActionErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    BulkServerActionResponses,
+    BulkServerActionErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/bulk",
     ...options,
     headers: {
       "Content-Type": "application/json",
@@ -1485,6 +5497,999 @@ export const updateServer = <ThrowOnError extends boolean = false>(
   });
 
 /**
+ * `GET /servers/{id}/addresses`: the addresses a server holds.
+ *
+ * # Errors
+ *
+ * Returns `404` for a server the caller may not see.
+ */
+export const listServerAddresses = <ThrowOnError extends boolean = false>(
+  options: Options<ListServerAddressesData, ThrowOnError>,
+): RequestResult<
+  ListServerAddressesResponses,
+  ListServerAddressesErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    ListServerAddressesResponses,
+    ListServerAddressesErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/addresses", ...options });
+
+/**
+ * `GET /servers/{id}/applications`.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server.
+ */
+export const listInstalledApplications = <ThrowOnError extends boolean = false>(
+  options: Options<ListInstalledApplicationsData, ThrowOnError>,
+): RequestResult<
+  ListInstalledApplicationsResponses,
+  ListInstalledApplicationsErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    ListInstalledApplicationsResponses,
+    ListInstalledApplicationsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/applications", ...options });
+
+/**
+ * `GET /servers/{id}/backups`: a server's backup history.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server.
+ */
+export const listServerBackups = <ThrowOnError extends boolean = false>(
+  options: Options<ListServerBackupsData, ThrowOnError>,
+): RequestResult<
+  ListServerBackupsResponses,
+  ListServerBackupsErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    ListServerBackupsResponses,
+    ListServerBackupsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/backups", ...options });
+
+/**
+ * `GET /servers/{id}/bandwidth`: bandwidth records for a server.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server.
+ */
+export const listServerBandwidth = <ThrowOnError extends boolean = false>(
+  options: Options<ListServerBandwidthData, ThrowOnError>,
+): RequestResult<
+  ListServerBandwidthResponses,
+  ListServerBandwidthErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    ListServerBandwidthResponses,
+    ListServerBandwidthErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/bandwidth", ...options });
+
+/**
+ * `POST /servers/{id}/bandwidth`: record a bandwidth sample.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown server.
+ */
+export const recordServerBandwidth = <ThrowOnError extends boolean = false>(
+  options: Options<RecordServerBandwidthData, ThrowOnError>,
+): RequestResult<
+  RecordServerBandwidthResponses,
+  RecordServerBandwidthErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    RecordServerBandwidthResponses,
+    RecordServerBandwidthErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/bandwidth",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `PUT /servers/{id}/bandwidth/caps`: apply network speed caps.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` for an unknown server, and
+ * `422` for caps the domain refuses.
+ */
+export const setServerSpeedCaps = <ThrowOnError extends boolean = false>(
+  options: Options<SetServerSpeedCapsData, ThrowOnError>,
+): RequestResult<
+  SetServerSpeedCapsResponses,
+  SetServerSpeedCapsErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    SetServerSpeedCapsResponses,
+    SetServerSpeedCapsErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/bandwidth/caps",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /servers/{id}/bandwidth/history`: usage samples for charting.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server and `422` for malformed timestamps.
+ */
+export const serverBandwidthHistory = <ThrowOnError extends boolean = false>(
+  options: Options<ServerBandwidthHistoryData, ThrowOnError>,
+): RequestResult<
+  ServerBandwidthHistoryResponses,
+  ServerBandwidthHistoryErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    ServerBandwidthHistoryResponses,
+    ServerBandwidthHistoryErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/bandwidth/history", ...options });
+
+/**
+ * `PUT /servers/{id}/bandwidth/limit`: replace a server's monthly allowance.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `404` for an unknown server.
+ */
+export const setServerBandwidthLimit = <ThrowOnError extends boolean = false>(
+  options: Options<SetServerBandwidthLimitData, ThrowOnError>,
+): RequestResult<
+  SetServerBandwidthLimitResponses,
+  SetServerBandwidthLimitErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    SetServerBandwidthLimitResponses,
+    SetServerBandwidthLimitErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/bandwidth/limit",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /servers/{id}/bandwidth/reset`: reset a month's usage.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `404` for an unknown server.
+ */
+export const resetServerBandwidth = <ThrowOnError extends boolean = false>(
+  options: Options<ResetServerBandwidthData, ThrowOnError>,
+): RequestResult<
+  ResetServerBandwidthResponses,
+  ResetServerBandwidthErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    ResetServerBandwidthResponses,
+    ResetServerBandwidthErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/bandwidth/reset",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /servers/{id}/bandwidth/unsuspend`: clear a bandwidth suspension.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `404` for an unknown server.
+ */
+export const unsuspendBandwidth = <ThrowOnError extends boolean = false>(
+  options: Options<UnsuspendBandwidthData, ThrowOnError>,
+): RequestResult<
+  UnsuspendBandwidthResponses,
+  UnsuspendBandwidthErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    UnsuspendBandwidthResponses,
+    UnsuspendBandwidthErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/bandwidth/unsuspend", ...options });
+
+/**
+ * `POST /servers/{id}/clone`: clone the server into a new one.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server, `409` when refused, and `422` for a
+ * blank name.
+ */
+export const cloneServer = <ThrowOnError extends boolean = false>(
+  options: Options<CloneServerData, ThrowOnError>,
+): RequestResult<CloneServerResponses, CloneServerErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    CloneServerResponses,
+    CloneServerErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/clone",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /servers/{id}/compose`.
+ *
+ * # Errors
+ *
+ * Returns `403` without permission, `404` for an invisible server, and `422`
+ * for an invalid compose document or quota.
+ */
+export const deployCompose = <ThrowOnError extends boolean = false>(
+  options: Options<DeployComposeData, ThrowOnError>,
+): RequestResult<DeployComposeResponses, DeployComposeErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    DeployComposeResponses,
+    DeployComposeErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/compose",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `PUT /servers/{id}/configuration`: change advanced VM configuration.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` for an invisible server, and
+ * `422` for invalid values.
+ */
+export const setServerConfiguration = <ThrowOnError extends boolean = false>(
+  options: Options<SetServerConfigurationData, ThrowOnError>,
+): RequestResult<
+  SetServerConfigurationResponses,
+  SetServerConfigurationErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    SetServerConfigurationResponses,
+    SetServerConfigurationErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/configuration",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /servers/{id}/console-sessions`: recorded console sessions.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server.
+ */
+export const listServerConsoleSessions = <ThrowOnError extends boolean = false>(
+  options: Options<ListServerConsoleSessionsData, ThrowOnError>,
+): RequestResult<
+  ListServerConsoleSessionsResponses,
+  ListServerConsoleSessionsErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    ListServerConsoleSessionsResponses,
+    ListServerConsoleSessionsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/console-sessions", ...options });
+
+/**
+ * `GET /servers/{id}/containers`.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server and `403` without permission.
+ */
+export const listContainers = <ThrowOnError extends boolean = false>(
+  options: Options<ListContainersData, ThrowOnError>,
+): RequestResult<ListContainersResponses, ListContainersErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    ListContainersResponses,
+    ListContainersErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/containers", ...options });
+
+/**
+ * `POST /servers/{id}/containers`.
+ *
+ * # Errors
+ *
+ * Returns `403` without permission, `404` for an invisible server, `409` for
+ * a duplicate name or port, and `422` for a quota above the server.
+ */
+export const runContainer = <ThrowOnError extends boolean = false>(
+  options: Options<RunContainerData, ThrowOnError>,
+): RequestResult<RunContainerResponses, RunContainerErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    RunContainerResponses,
+    RunContainerErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/containers",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /servers/{id}/containers/images`.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server and `403` without permission.
+ */
+export const listContainerImages = <ThrowOnError extends boolean = false>(
+  options: Options<ListContainerImagesData, ThrowOnError>,
+): RequestResult<
+  ListContainerImagesResponses,
+  ListContainerImagesErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    ListContainerImagesResponses,
+    ListContainerImagesErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/containers/images", ...options });
+
+/**
+ * `DELETE /servers/{id}/containers/{container}`.
+ *
+ * # Errors
+ *
+ * Returns `403` without permission and `404` for an unknown container.
+ */
+export const removeContainer = <ThrowOnError extends boolean = false>(
+  options: Options<RemoveContainerData, ThrowOnError>,
+): RequestResult<
+  RemoveContainerResponses,
+  RemoveContainerErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    RemoveContainerResponses,
+    RemoveContainerErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/containers/{container}", ...options });
+
+/**
+ * `PUT /servers/{id}/containers/{container}/restart-policy`.
+ *
+ * # Errors
+ *
+ * Returns `403` without permission, `404` for an unknown container, and `422`
+ * for an unknown policy.
+ */
+export const setContainerRestartPolicy = <ThrowOnError extends boolean = false>(
+  options: Options<SetContainerRestartPolicyData, ThrowOnError>,
+): RequestResult<
+  SetContainerRestartPolicyResponses,
+  SetContainerRestartPolicyErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    SetContainerRestartPolicyResponses,
+    SetContainerRestartPolicyErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/containers/{container}/restart-policy",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /servers/{id}/containers/{container}/start`.
+ *
+ * # Errors
+ *
+ * Returns `403` without permission and `404` for an unknown container.
+ */
+export const startContainer = <ThrowOnError extends boolean = false>(
+  options: Options<StartContainerData, ThrowOnError>,
+): RequestResult<StartContainerResponses, StartContainerErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    StartContainerResponses,
+    StartContainerErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/containers/{container}/start", ...options });
+
+/**
+ * `POST /servers/{id}/containers/{container}/stop`.
+ *
+ * # Errors
+ *
+ * Returns `403` without permission and `404` for an unknown container.
+ */
+export const stopContainer = <ThrowOnError extends boolean = false>(
+  options: Options<StopContainerData, ThrowOnError>,
+): RequestResult<StopContainerResponses, StopContainerErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    StopContainerResponses,
+    StopContainerErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/containers/{container}/stop", ...options });
+
+/**
+ * `GET /servers/{id}/disks`: disks attached to a server.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const listServerDisks = <ThrowOnError extends boolean = false>(
+  options: Options<ListServerDisksData, ThrowOnError>,
+): RequestResult<
+  ListServerDisksResponses,
+  ListServerDisksErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    ListServerDisksResponses,
+    ListServerDisksErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/disks", ...options });
+
+/**
+ * `DELETE /servers/{id}/files`.
+ *
+ * # Errors
+ *
+ * Returns `403` without permission and `404` for an unknown file.
+ */
+export const deleteServerFile = <ThrowOnError extends boolean = false>(
+  options: Options<DeleteServerFileData, ThrowOnError>,
+): RequestResult<
+  DeleteServerFileResponses,
+  DeleteServerFileErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    DeleteServerFileResponses,
+    DeleteServerFileErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/files", ...options });
+
+/**
+ * `GET /servers/{id}/files`.
+ *
+ * # Errors
+ *
+ * Returns `403` without permission and `404` for an invisible server.
+ */
+export const listServerFiles = <ThrowOnError extends boolean = false>(
+  options: Options<ListServerFilesData, ThrowOnError>,
+): RequestResult<
+  ListServerFilesResponses,
+  ListServerFilesErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    ListServerFilesResponses,
+    ListServerFilesErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/files", ...options });
+
+/**
+ * `POST /servers/{id}/files`.
+ *
+ * # Errors
+ *
+ * Returns `403` without permission and `422` for an invalid path or mode.
+ */
+export const uploadServerFile = <ThrowOnError extends boolean = false>(
+  options: Options<UploadServerFileData, ThrowOnError>,
+): RequestResult<
+  UploadServerFileResponses,
+  UploadServerFileErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    UploadServerFileResponses,
+    UploadServerFileErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/files",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /servers/{id}/files/download`.
+ *
+ * # Errors
+ *
+ * Returns `403` without permission and `404` for an invisible server.
+ */
+export const downloadServerFile = <ThrowOnError extends boolean = false>(
+  options: Options<DownloadServerFileData, ThrowOnError>,
+): RequestResult<
+  DownloadServerFileResponses,
+  DownloadServerFileErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    DownloadServerFileResponses,
+    DownloadServerFileErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/files/download", ...options });
+
+/**
+ * `PUT /servers/{id}/files/permissions`.
+ *
+ * # Errors
+ *
+ * Returns `403` without permission, `404` for an unknown file, and `422` for
+ * a malformed mode.
+ */
+export const chmodServerFile = <ThrowOnError extends boolean = false>(
+  options: Options<ChmodServerFileData, ThrowOnError>,
+): RequestResult<
+  ChmodServerFileResponses,
+  ChmodServerFileErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    ChmodServerFileResponses,
+    ChmodServerFileErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/files/permissions",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /servers/{id}/files/rename`.
+ *
+ * # Errors
+ *
+ * Returns `403` without permission, `404` for an unknown file, and `422` for
+ * a relative path.
+ */
+export const renameServerFile = <ThrowOnError extends boolean = false>(
+  options: Options<RenameServerFileData, ThrowOnError>,
+): RequestResult<
+  RenameServerFileResponses,
+  RenameServerFileErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    RenameServerFileResponses,
+    RenameServerFileErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/files/rename",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /servers/{id}/firewall`: remove the plan and clear the node's rules.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `404` for an unknown server.
+ */
+export const removeServerFirewall = <ThrowOnError extends boolean = false>(
+  options: Options<RemoveServerFirewallData, ThrowOnError>,
+): RequestResult<
+  RemoveServerFirewallResponses,
+  RemoveServerFirewallErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    RemoveServerFirewallResponses,
+    RemoveServerFirewallErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/firewall", ...options });
+
+/**
+ * `GET /servers/{id}/firewall`: the server's firewall state.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server.
+ */
+export const getServerFirewall = <ThrowOnError extends boolean = false>(
+  options: Options<GetServerFirewallData, ThrowOnError>,
+): RequestResult<
+  GetServerFirewallResponses,
+  GetServerFirewallErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    GetServerFirewallResponses,
+    GetServerFirewallErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/firewall", ...options });
+
+/**
+ * `PUT /servers/{id}/firewall/rules`: replace a server's rules directly.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` for an unknown server, and
+ * propagates node failures.
+ */
+export const setServerFirewallRules = <ThrowOnError extends boolean = false>(
+  options: Options<SetServerFirewallRulesData, ThrowOnError>,
+): RequestResult<
+  SetServerFirewallRulesResponses,
+  SetServerFirewallRulesErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    SetServerFirewallRulesResponses,
+    SetServerFirewallRulesErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/firewall/rules",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /servers/{id}/ha`: the HA record for a server.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server or missing HA record.
+ */
+export const getServerHa = <ThrowOnError extends boolean = false>(
+  options: Options<GetServerHaData, ThrowOnError>,
+): RequestResult<GetServerHaResponses, GetServerHaErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    GetServerHaResponses,
+    GetServerHaErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/ha", ...options });
+
+/**
+ * `PUT /servers/{id}/ha`: enable or disable high availability.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` for an unknown server, and
+ * `422` when enabling on a node without shared storage.
+ */
+export const setServerHa = <ThrowOnError extends boolean = false>(
+  options: Options<SetServerHaData, ThrowOnError>,
+): RequestResult<SetServerHaResponses, SetServerHaErrors, ThrowOnError> =>
+  (options.client ?? client).put<
+    SetServerHaResponses,
+    SetServerHaErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/ha",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `PUT /servers/{id}/hostname`: change the hostname.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server, `409` when locked, and `422` for an
+ * invalid hostname.
+ */
+export const setServerHostname = <ThrowOnError extends boolean = false>(
+  options: Options<SetServerHostnameData, ThrowOnError>,
+): RequestResult<
+  SetServerHostnameResponses,
+  SetServerHostnameErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    SetServerHostnameResponses,
+    SetServerHostnameErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/hostname",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /servers/{id}/installers`.
+ *
+ * # Errors
+ *
+ * Returns `403` without permission, `404` for an unknown installer, and `422`
+ * for an unsupported OS.
+ */
+export const installApplication = <ThrowOnError extends boolean = false>(
+  options: Options<InstallApplicationData, ThrowOnError>,
+): RequestResult<
+  InstallApplicationResponses,
+  InstallApplicationErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    InstallApplicationResponses,
+    InstallApplicationErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/installers",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /servers/{id}/ip-log`: a server's IP log entries.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server.
+ */
+export const listServerIpLog = <ThrowOnError extends boolean = false>(
+  options: Options<ListServerIpLogData, ThrowOnError>,
+): RequestResult<
+  ListServerIpLogResponses,
+  ListServerIpLogErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    ListServerIpLogResponses,
+    ListServerIpLogErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/ip-log", ...options });
+
+/**
+ * `DELETE /servers/{id}/iso`: detach the ISO from a CD-ROM slot.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server and `422` for an unknown slot.
+ */
+export const detachServerIso = <ThrowOnError extends boolean = false>(
+  options: Options<DetachServerIsoData, ThrowOnError>,
+): RequestResult<
+  DetachServerIsoResponses,
+  DetachServerIsoErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    DetachServerIsoResponses,
+    DetachServerIsoErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/iso",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /servers/{id}/iso`: attach an ISO to a CD-ROM slot.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server or unknown ISO, `409` when the slot
+ * is occupied, and `422` for an ISO not available on the node.
+ */
+export const attachServerIso = <ThrowOnError extends boolean = false>(
+  options: Options<AttachServerIsoData, ThrowOnError>,
+): RequestResult<
+  AttachServerIsoResponses,
+  AttachServerIsoErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    AttachServerIsoResponses,
+    AttachServerIsoErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/iso",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `PUT /servers/{id}/lock`: lock or unlock a server.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `404` for an invisible server.
+ */
+export const setServerLock = <ThrowOnError extends boolean = false>(
+  options: Options<SetServerLockData, ThrowOnError>,
+): RequestResult<SetServerLockResponses, SetServerLockErrors, ThrowOnError> =>
+  (options.client ?? client).put<
+    SetServerLockResponses,
+    SetServerLockErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/lock",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /servers/{id}/migrate`: migrate the server to another node.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` for an invisible server, and
+ * `422` for an invalid destination.
+ */
+export const migrateServer = <ThrowOnError extends boolean = false>(
+  options: Options<MigrateServerData, ThrowOnError>,
+): RequestResult<MigrateServerResponses, MigrateServerErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    MigrateServerResponses,
+    MigrateServerErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/migrate",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /servers/{id}/migrate-disk`: migrate the server's disk to another pool.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` for an invisible server, and
+ * `422` for an unchanged pool.
+ */
+export const migrateServerDisk = <ThrowOnError extends boolean = false>(
+  options: Options<MigrateServerDiskData, ThrowOnError>,
+): RequestResult<
+  MigrateServerDiskResponses,
+  MigrateServerDiskErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    MigrateServerDiskResponses,
+    MigrateServerDiskErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/migrate-disk",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `PUT /servers/{id}/notes`: change notes and tags.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server and `422` for a blank tag.
+ */
+export const setServerNotes = <ThrowOnError extends boolean = false>(
+  options: Options<SetServerNotesData, ThrowOnError>,
+): RequestResult<SetServerNotesResponses, SetServerNotesErrors, ThrowOnError> =>
+  (options.client ?? client).put<
+    SetServerNotesResponses,
+    SetServerNotesErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/notes",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /servers/{id}/plan`: move the server to another plan.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server and `409` when the plan downgrades a
+ * running server.
+ */
+export const upgradeServerPlan = <ThrowOnError extends boolean = false>(
+  options: Options<UpgradeServerPlanData, ThrowOnError>,
+): RequestResult<
+  UpgradeServerPlanResponses,
+  UpgradeServerPlanErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    UpgradeServerPlanResponses,
+    UpgradeServerPlanErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/plan",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
  * `GET /servers/{id}/power-actions`: the history.
  *
  * # Errors
@@ -1529,6 +6534,357 @@ export const requestPower = <ThrowOnError extends boolean = false>(
   });
 
 /**
+ * `POST /servers/{id}/rebuild`: reinstall the OS from a template.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server, `409` when refused, and `422` for an
+ * invalid template, password, or hostname.
+ */
+export const rebuildServer = <ThrowOnError extends boolean = false>(
+  options: Options<RebuildServerData, ThrowOnError>,
+): RequestResult<RebuildServerResponses, RebuildServerErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    RebuildServerResponses,
+    RebuildServerErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/rebuild",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /servers/{id}/rescue`: disable rescue mode.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server and `409` when rescue is inactive.
+ */
+export const disableRescue = <ThrowOnError extends boolean = false>(
+  options: Options<DisableRescueData, ThrowOnError>,
+): RequestResult<DisableRescueResponses, DisableRescueErrors, ThrowOnError> =>
+  (options.client ?? client).delete<
+    DisableRescueResponses,
+    DisableRescueErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/rescue", ...options });
+
+/**
+ * `POST /servers/{id}/rescue`: enable rescue mode.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server, `409` when refused, and `422` for a
+ * blank password.
+ */
+export const enableRescue = <ThrowOnError extends boolean = false>(
+  options: Options<EnableRescueData, ThrowOnError>,
+): RequestResult<EnableRescueResponses, EnableRescueErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    EnableRescueResponses,
+    EnableRescueErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/rescue",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /servers/{id}/resize`: resize CPU, memory, and disk.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server, `409` when refused, and `422` for a
+ * shrinking or non-positive value.
+ */
+export const resizeServer = <ThrowOnError extends boolean = false>(
+  options: Options<ResizeServerData, ThrowOnError>,
+): RequestResult<ResizeServerResponses, ResizeServerErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    ResizeServerResponses,
+    ResizeServerErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/resize",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `PUT /servers/{id}/root-password`: change the root password.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server, `409` when locked or stopped, and
+ * `422` for a blank password.
+ */
+export const setServerRootPassword = <ThrowOnError extends boolean = false>(
+  options: Options<SetServerRootPasswordData, ThrowOnError>,
+): RequestResult<
+  SetServerRootPasswordResponses,
+  SetServerRootPasswordErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    SetServerRootPasswordResponses,
+    SetServerRootPasswordErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/root-password",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /servers/{id}/samples`: server samples in a time range.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server and `422` for a malformed range.
+ */
+export const listServerSamples = <ThrowOnError extends boolean = false>(
+  options: Options<ListServerSamplesData, ThrowOnError>,
+): RequestResult<
+  ListServerSamplesResponses,
+  ListServerSamplesErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    ListServerSamplesResponses,
+    ListServerSamplesErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/samples", ...options });
+
+/**
+ * `POST /servers/{id}/samples`: record a server sample.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for an invalid metric or
+ * policy.
+ */
+export const recordServerSample = <ThrowOnError extends boolean = false>(
+  options: Options<RecordServerSampleData, ThrowOnError>,
+): RequestResult<
+  RecordServerSampleResponses,
+  RecordServerSampleErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    RecordServerSampleResponses,
+    RecordServerSampleErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/samples",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `PUT /servers/{id}/self-shutdown`: configure self-shutdown.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server and `409` when locked.
+ */
+export const setSelfShutdown = <ThrowOnError extends boolean = false>(
+  options: Options<SetSelfShutdownData, ThrowOnError>,
+): RequestResult<
+  SetSelfShutdownResponses,
+  SetSelfShutdownErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    SetSelfShutdownResponses,
+    SetSelfShutdownErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/self-shutdown",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /servers/{id}/sftp/credentials`.
+ *
+ * # Errors
+ *
+ * Returns `403` without permission and `404` for an invisible server.
+ */
+export const generateSftpCredentials = <ThrowOnError extends boolean = false>(
+  options: Options<GenerateSftpCredentialsData, ThrowOnError>,
+): RequestResult<
+  GenerateSftpCredentialsResponses,
+  GenerateSftpCredentialsErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    GenerateSftpCredentialsResponses,
+    GenerateSftpCredentialsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/sftp/credentials", ...options });
+
+/**
+ * `GET /servers/{id}/subusers`: every subuser of a server.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown or invisible server and `403` without the
+ * required permission.
+ */
+export const listSubusers = <ThrowOnError extends boolean = false>(
+  options: Options<ListSubusersData, ThrowOnError>,
+): RequestResult<ListSubusersResponses, ListSubusersErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    ListSubusersResponses,
+    ListSubusersErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/subusers", ...options });
+
+/**
+ * `POST /servers/{id}/subusers`: add a subuser by email.
+ *
+ * # Errors
+ *
+ * Returns `403` without the required permission, `404` for an unknown or
+ * invisible server, `409` for an existing subuser, and `422` for the owner's
+ * email or a malformed address.
+ */
+export const addSubuser = <ThrowOnError extends boolean = false>(
+  options: Options<AddSubuserData, ThrowOnError>,
+): RequestResult<AddSubuserResponses, AddSubuserErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    AddSubuserResponses,
+    AddSubuserErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/subusers",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /servers/{id}/subusers/{user_id}`: remove a subuser.
+ *
+ * # Errors
+ *
+ * Returns `403` without the required permission or when a subuser targets
+ * themselves, `404` for an unknown or invisible server or subuser.
+ */
+export const removeSubuser = <ThrowOnError extends boolean = false>(
+  options: Options<RemoveSubuserData, ThrowOnError>,
+): RequestResult<RemoveSubuserResponses, RemoveSubuserErrors, ThrowOnError> =>
+  (options.client ?? client).delete<
+    RemoveSubuserResponses,
+    RemoveSubuserErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/subusers/{user_id}", ...options });
+
+/**
+ * `GET /servers/{id}/subusers/{user_id}`: one subuser.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown or invisible server or subuser and `403`
+ * without the required permission.
+ */
+export const getSubuser = <ThrowOnError extends boolean = false>(
+  options: Options<GetSubuserData, ThrowOnError>,
+): RequestResult<GetSubuserResponses, GetSubuserErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    GetSubuserResponses,
+    GetSubuserErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/subusers/{user_id}", ...options });
+
+/**
+ * `PATCH /servers/{id}/subusers/{user_id}`: change a subuser's permissions.
+ *
+ * # Errors
+ *
+ * Returns `403` without the required permission or when a subuser targets
+ * themselves, `404` for an unknown or invisible server or subuser.
+ */
+export const updateSubuser = <ThrowOnError extends boolean = false>(
+  options: Options<UpdateSubuserData, ThrowOnError>,
+): RequestResult<UpdateSubuserResponses, UpdateSubuserErrors, ThrowOnError> =>
+  (options.client ?? client).patch<
+    UpdateSubuserResponses,
+    UpdateSubuserErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/subusers/{user_id}",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /servers/{id}/suspend`: suspend a server.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `404` for an invisible server.
+ */
+export const suspendServer = <ThrowOnError extends boolean = false>(
+  options: Options<SuspendServerData, ThrowOnError>,
+): RequestResult<SuspendServerResponses, SuspendServerErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    SuspendServerResponses,
+    SuspendServerErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/suspend", ...options });
+
+/**
+ * `POST /servers/{id}/terminal`: authorize and record a terminal session.
+ *
+ * # Errors
+ *
+ * Returns `403` without permission, `404` for an invisible server, and `422`
+ * for a Podman terminal without Podman.
+ */
+export const openTerminal = <ThrowOnError extends boolean = false>(
+  options: Options<OpenTerminalData, ThrowOnError>,
+): RequestResult<OpenTerminalResponses, OpenTerminalErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    OpenTerminalResponses,
+    OpenTerminalErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/terminal",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
  * `POST /servers/{id}/transfers`: hand a server to a new owner.
  *
  * # Errors
@@ -1552,6 +6908,141 @@ export const transferServer = <ThrowOnError extends boolean = false>(
       ...options.headers,
     },
   });
+
+/**
+ * `POST /servers/{id}/unsuspend`: clear a suspension.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server.
+ */
+export const unsuspendServer = <ThrowOnError extends boolean = false>(
+  options: Options<UnsuspendServerData, ThrowOnError>,
+): RequestResult<
+  UnsuspendServerResponses,
+  UnsuspendServerErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    UnsuspendServerResponses,
+    UnsuspendServerErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/unsuspend", ...options });
+
+/**
+ * `GET /servers/{id}/vnc/keymap`: the server's VNC keymap.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server.
+ */
+export const getServerVncKeymap = <ThrowOnError extends boolean = false>(
+  options: Options<GetServerVncKeymapData, ThrowOnError>,
+): RequestResult<
+  GetServerVncKeymapResponses,
+  GetServerVncKeymapErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    GetServerVncKeymapResponses,
+    GetServerVncKeymapErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/vnc/keymap", ...options });
+
+/**
+ * `PUT /servers/{id}/vnc/keymap`: change the server's VNC keymap.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server and `422` for an unsupported keymap.
+ */
+export const setServerVncKeymap = <ThrowOnError extends boolean = false>(
+  options: Options<SetServerVncKeymapData, ThrowOnError>,
+): RequestResult<
+  SetServerVncKeymapResponses,
+  SetServerVncKeymapErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    SetServerVncKeymapResponses,
+    SetServerVncKeymapErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/vnc/keymap",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `PUT /servers/{id}/vnc/password`: set the server's VNC password.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server and `422` for a blank password.
+ */
+export const setServerVncPassword = <ThrowOnError extends boolean = false>(
+  options: Options<SetServerVncPasswordData, ThrowOnError>,
+): RequestResult<
+  SetServerVncPasswordResponses,
+  SetServerVncPasswordErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    SetServerVncPasswordResponses,
+    SetServerVncPasswordErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/servers/{id}/vnc/password",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /servers/{id}/vnc/sessions`: open a VNC session for a running VM.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server, `409` when the VM is not running,
+ * and `422` when the server is not a VM or the node does not serve VNC.
+ */
+export const openServerVncSession = <ThrowOnError extends boolean = false>(
+  options: Options<OpenServerVncSessionData, ThrowOnError>,
+): RequestResult<
+  OpenServerVncSessionResponses,
+  OpenServerVncSessionErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    OpenServerVncSessionResponses,
+    OpenServerVncSessionErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/vnc/sessions", ...options });
+
+/**
+ * `GET /servers/{id}/volumes`: volumes attached to a server.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server.
+ */
+export const listServerVolumes = <ThrowOnError extends boolean = false>(
+  options: Options<ListServerVolumesData, ThrowOnError>,
+): RequestResult<
+  ListServerVolumesResponses,
+  ListServerVolumesErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    ListServerVolumesResponses,
+    ListServerVolumesErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/volumes", ...options });
 
 /**
  * `GET /sessions`: the caller's device sessions.
@@ -1705,6 +7196,29 @@ export const getEffectivePermissions = <ThrowOnError extends boolean = false>(
   >({ url: "/api/v1/sessions/permissions", ...options });
 
 /**
+ * `POST /sessions/support`: exchange an active support token for a session.
+ *
+ * # Errors
+ *
+ * Returns `403` when the token does not match an active grant.
+ */
+export const supportLogin = <ThrowOnError extends boolean = false>(
+  options: Options<SupportLoginData, ThrowOnError>,
+): RequestResult<SupportLoginResponses, SupportLoginErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    SupportLoginResponses,
+    SupportLoginErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/sessions/support",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
  * `POST /sessions/verifications`: complete a two-factor challenge.
  *
  * # Errors
@@ -1824,6 +7338,72 @@ export const getEffectiveTheme = <ThrowOnError extends boolean = false>(
     unknown,
     ThrowOnError
   >({ url: "/api/v1/settings/theme", ...options });
+
+/**
+ * `GET /settings/{key}`: read a panel setting.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `404` when unset.
+ */
+export const getSetting = <ThrowOnError extends boolean = false>(
+  options: Options<GetSettingData, ThrowOnError>,
+): RequestResult<GetSettingResponses, GetSettingErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    GetSettingResponses,
+    GetSettingErrors,
+    ThrowOnError
+  >({ url: "/api/v1/settings/{key}", ...options });
+
+/**
+ * `PUT /settings/{key}`: save a panel setting.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for a blank key.
+ */
+export const saveSetting = <ThrowOnError extends boolean = false>(
+  options: Options<SaveSettingData, ThrowOnError>,
+): RequestResult<SaveSettingResponses, SaveSettingErrors, ThrowOnError> =>
+  (options.client ?? client).put<
+    SaveSettingResponses,
+    SaveSettingErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/settings/{key}",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /sftp/authenticate`: verify SFTP credentials against the panel.
+ *
+ * # Errors
+ *
+ * Returns `403` when the credentials do not match.
+ */
+export const authenticateSftp = <ThrowOnError extends boolean = false>(
+  options: Options<AuthenticateSftpData, ThrowOnError>,
+): RequestResult<
+  AuthenticateSftpResponses,
+  AuthenticateSftpErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    AuthenticateSftpResponses,
+    AuthenticateSftpErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/sftp/authenticate",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
 
 /**
  * `POST /sso/authorizations`: start an OIDC or social sign-in.
@@ -2150,6 +7730,481 @@ export const listSignInProviders = <ThrowOnError extends boolean = false>(
     unknown,
     ThrowOnError
   >({ url: "/api/v1/sso/sign-in-providers", ...options });
+
+/**
+ * `POST /storage/nodes/{id}/capacity`: refresh pool capacity from a node.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and propagates node failures.
+ */
+export const refreshStorageCapacity = <ThrowOnError extends boolean = false>(
+  options: Options<RefreshStorageCapacityData, ThrowOnError>,
+): RequestResult<
+  RefreshStorageCapacityResponses,
+  RefreshStorageCapacityErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    RefreshStorageCapacityResponses,
+    RefreshStorageCapacityErrors,
+    ThrowOnError
+  >({ url: "/api/v1/storage/nodes/{id}/capacity", ...options });
+
+/**
+ * `GET /storage/nodes/{id}/health`: SMART and RAID health.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const nodeStorageHealth = <ThrowOnError extends boolean = false>(
+  options: Options<NodeStorageHealthData, ThrowOnError>,
+): RequestResult<
+  NodeStorageHealthResponses,
+  NodeStorageHealthErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    NodeStorageHealthResponses,
+    NodeStorageHealthErrors,
+    ThrowOnError
+  >({ url: "/api/v1/storage/nodes/{id}/health", ...options });
+
+/**
+ * `POST /storage/nodes/{id}/health`: refresh SMART and RAID reports.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const refreshNodeStorageHealth = <ThrowOnError extends boolean = false>(
+  options: Options<RefreshNodeStorageHealthData, ThrowOnError>,
+): RequestResult<
+  RefreshNodeStorageHealthResponses,
+  RefreshNodeStorageHealthErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    RefreshNodeStorageHealthResponses,
+    RefreshNodeStorageHealthErrors,
+    ThrowOnError
+  >({ url: "/api/v1/storage/nodes/{id}/health", ...options });
+
+/**
+ * `POST /storage/nodes/{id}/orphans`: refresh orphaned disks from a node.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const refreshOrphanedDisks = <ThrowOnError extends boolean = false>(
+  options: Options<RefreshOrphanedDisksData, ThrowOnError>,
+): RequestResult<
+  RefreshOrphanedDisksResponses,
+  RefreshOrphanedDisksErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    RefreshOrphanedDisksResponses,
+    RefreshOrphanedDisksErrors,
+    ThrowOnError
+  >({ url: "/api/v1/storage/nodes/{id}/orphans", ...options });
+
+/**
+ * `GET /storage/orphans`: orphaned disks.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const listOrphanedDisks = <ThrowOnError extends boolean = false>(
+  options?: Options<ListOrphanedDisksData, ThrowOnError>,
+): RequestResult<
+  ListOrphanedDisksResponses,
+  ListOrphanedDisksErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    ListOrphanedDisksResponses,
+    ListOrphanedDisksErrors,
+    ThrowOnError
+  >({ url: "/api/v1/storage/orphans", ...options });
+
+/**
+ * `DELETE /storage/orphans/{id}`: remove an orphaned disk with confirmation.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` for an unknown orphan, and
+ * `422` without `confirm=true`.
+ */
+export const removeOrphanedDisk = <ThrowOnError extends boolean = false>(
+  options: Options<RemoveOrphanedDiskData, ThrowOnError>,
+): RequestResult<
+  RemoveOrphanedDiskResponses,
+  RemoveOrphanedDiskErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    RemoveOrphanedDiskResponses,
+    RemoveOrphanedDiskErrors,
+    ThrowOnError
+  >({ url: "/api/v1/storage/orphans/{id}", ...options });
+
+/**
+ * `GET /storage/pools`: every storage pool.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const listStoragePools = <ThrowOnError extends boolean = false>(
+  options?: Options<ListStoragePoolsData, ThrowOnError>,
+): RequestResult<
+  ListStoragePoolsResponses,
+  ListStoragePoolsErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    ListStoragePoolsResponses,
+    ListStoragePoolsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/storage/pools", ...options });
+
+/**
+ * `POST /storage/pools`: register a pool.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for invalid fields.
+ */
+export const createStoragePool = <ThrowOnError extends boolean = false>(
+  options: Options<CreateStoragePoolData, ThrowOnError>,
+): RequestResult<
+  CreateStoragePoolResponses,
+  CreateStoragePoolErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    CreateStoragePoolResponses,
+    CreateStoragePoolErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/storage/pools",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /storage/pools/{id}`: delete a pool.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` for an unknown pool, and `409`
+ * when in use.
+ */
+export const deleteStoragePool = <ThrowOnError extends boolean = false>(
+  options: Options<DeleteStoragePoolData, ThrowOnError>,
+): RequestResult<
+  DeleteStoragePoolResponses,
+  DeleteStoragePoolErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    DeleteStoragePoolResponses,
+    DeleteStoragePoolErrors,
+    ThrowOnError
+  >({ url: "/api/v1/storage/pools/{id}", ...options });
+
+/**
+ * `GET /storage/servers`: every storage server.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const listStorageServers = <ThrowOnError extends boolean = false>(
+  options?: Options<ListStorageServersData, ThrowOnError>,
+): RequestResult<
+  ListStorageServersResponses,
+  ListStorageServersErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    ListStorageServersResponses,
+    ListStorageServersErrors,
+    ThrowOnError
+  >({ url: "/api/v1/storage/servers", ...options });
+
+/**
+ * `POST /storage/servers`: register a storage server.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` for invalid fields.
+ */
+export const createStorageServer = <ThrowOnError extends boolean = false>(
+  options: Options<CreateStorageServerData, ThrowOnError>,
+): RequestResult<
+  CreateStorageServerResponses,
+  CreateStorageServerErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    CreateStorageServerResponses,
+    CreateStorageServerErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/storage/servers",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /tasks`: tasks visible to the caller.
+ *
+ * # Errors
+ *
+ * Propagates storage failures.
+ */
+export const listTasks = <ThrowOnError extends boolean = false>(
+  options?: Options<ListTasksData, ThrowOnError>,
+): RequestResult<ListTasksResponses, ListTasksErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    ListTasksResponses,
+    ListTasksErrors,
+    ThrowOnError
+  >({ url: "/api/v1/tasks", ...options });
+
+/**
+ * `POST /tasks`: queue a task.
+ *
+ * # Errors
+ *
+ * Returns `422` for an invalid type or subject.
+ */
+export const queueTask = <ThrowOnError extends boolean = false>(
+  options: Options<QueueTaskData, ThrowOnError>,
+): RequestResult<QueueTaskResponses, QueueTaskErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    QueueTaskResponses,
+    QueueTaskErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/tasks",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /tasks/{id}`: one task.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown task.
+ */
+export const getTask = <ThrowOnError extends boolean = false>(
+  options: Options<GetTaskData, ThrowOnError>,
+): RequestResult<GetTaskResponses, GetTaskErrors, ThrowOnError> =>
+  (options.client ?? client).get<GetTaskResponses, GetTaskErrors, ThrowOnError>(
+    { url: "/api/v1/tasks/{id}", ...options },
+  );
+
+/**
+ * `POST /tasks/{id}/cancel`: cancel a queued or running task.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown task and `409` when finished or uncancellable.
+ */
+export const cancelTask = <ThrowOnError extends boolean = false>(
+  options: Options<CancelTaskData, ThrowOnError>,
+): RequestResult<CancelTaskResponses, CancelTaskErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    CancelTaskResponses,
+    CancelTaskErrors,
+    ThrowOnError
+  >({ url: "/api/v1/tasks/{id}/cancel", ...options });
+
+/**
+ * `POST /tasks/{id}/fail`: fail a task.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown task and `409` when not running.
+ */
+export const failTask = <ThrowOnError extends boolean = false>(
+  options: Options<FailTaskData, ThrowOnError>,
+): RequestResult<FailTaskResponses, FailTaskErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    FailTaskResponses,
+    FailTaskErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/tasks/{id}/fail",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /tasks/{id}/progress`: report progress.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown task and `409` when not running.
+ */
+export const reportTaskProgress = <ThrowOnError extends boolean = false>(
+  options: Options<ReportTaskProgressData, ThrowOnError>,
+): RequestResult<
+  ReportTaskProgressResponses,
+  ReportTaskProgressErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    ReportTaskProgressResponses,
+    ReportTaskProgressErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/tasks/{id}/progress",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /tasks/{id}/start`: start a queued task.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown task and `409` when not queued.
+ */
+export const startTask = <ThrowOnError extends boolean = false>(
+  options: Options<StartTaskData, ThrowOnError>,
+): RequestResult<StartTaskResponses, StartTaskErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    StartTaskResponses,
+    StartTaskErrors,
+    ThrowOnError
+  >({ url: "/api/v1/tasks/{id}/start", ...options });
+
+/**
+ * `POST /tasks/{id}/succeed`: complete a task.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown task and `409` when not running.
+ */
+export const succeedTask = <ThrowOnError extends boolean = false>(
+  options: Options<SucceedTaskData, ThrowOnError>,
+): RequestResult<SucceedTaskResponses, SucceedTaskErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    SucceedTaskResponses,
+    SucceedTaskErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/tasks/{id}/succeed",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /templates`: the templates visible to the caller.
+ *
+ * # Errors
+ *
+ * Propagates storage failures.
+ */
+export const listTemplates = <ThrowOnError extends boolean = false>(
+  options?: Options<ListTemplatesData, ThrowOnError>,
+): RequestResult<ListTemplatesResponses, ListTemplatesErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    ListTemplatesResponses,
+    ListTemplatesErrors,
+    ThrowOnError
+  >({ url: "/api/v1/templates", ...options });
+
+/**
+ * `POST /templates`: register a template.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `409` for a duplicate filename, and
+ * `422` for invalid fields.
+ */
+export const createTemplate = <ThrowOnError extends boolean = false>(
+  options: Options<CreateTemplateData, ThrowOnError>,
+): RequestResult<CreateTemplateResponses, CreateTemplateErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    CreateTemplateResponses,
+    CreateTemplateErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/templates",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /templates/{id}`: delete a template.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` for an unknown template, and
+ * `409` when in use unless `force` is set.
+ */
+export const deleteTemplate = <ThrowOnError extends boolean = false>(
+  options: Options<DeleteTemplateData, ThrowOnError>,
+): RequestResult<DeleteTemplateResponses, DeleteTemplateErrors, ThrowOnError> =>
+  (options.client ?? client).delete<
+    DeleteTemplateResponses,
+    DeleteTemplateErrors,
+    ThrowOnError
+  >({ url: "/api/v1/templates/{id}", ...options });
+
+/**
+ * `PATCH /templates/{id}`: edit template metadata.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` for an unknown template, and
+ * `422` for invalid fields.
+ */
+export const updateTemplate = <ThrowOnError extends boolean = false>(
+  options: Options<UpdateTemplateData, ThrowOnError>,
+): RequestResult<UpdateTemplateResponses, UpdateTemplateErrors, ThrowOnError> =>
+  (options.client ?? client).patch<
+    UpdateTemplateResponses,
+    UpdateTemplateErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/templates/{id}",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
 
 /**
  * `GET /usernames/{username}/availability`: whether a username is free.
@@ -2609,3 +8664,424 @@ export const unassignRole = <ThrowOnError extends boolean = false>(
     UnassignRoleErrors,
     ThrowOnError
   >({ url: "/api/v1/users/{id}/roles/{role_id}", ...options });
+
+/**
+ * `GET /virtai/effective`: the provider configuration an assistant request
+ * uses for the caller.
+ *
+ * # Errors
+ *
+ * Propagates storage failures.
+ */
+export const getEffectiveVirtAi = <ThrowOnError extends boolean = false>(
+  options?: Options<GetEffectiveVirtAiData, ThrowOnError>,
+): RequestResult<
+  GetEffectiveVirtAiResponses,
+  GetEffectiveVirtAiErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    GetEffectiveVirtAiResponses,
+    GetEffectiveVirtAiErrors,
+    ThrowOnError
+  >({ url: "/api/v1/virtai/effective", ...options });
+
+/**
+ * `GET /virtai/override`.
+ *
+ * # Errors
+ *
+ * Propagates storage failures.
+ */
+export const getVirtAiOverride = <ThrowOnError extends boolean = false>(
+  options?: Options<GetVirtAiOverrideData, ThrowOnError>,
+): RequestResult<
+  GetVirtAiOverrideResponses,
+  GetVirtAiOverrideErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    GetVirtAiOverrideResponses,
+    GetVirtAiOverrideErrors,
+    ThrowOnError
+  >({ url: "/api/v1/virtai/override", ...options });
+
+/**
+ * `PUT /virtai/override`.
+ *
+ * # Errors
+ *
+ * Returns `403` when BYOK is disabled and `422` for an invalid provider.
+ */
+export const saveVirtAiOverride = <ThrowOnError extends boolean = false>(
+  options: Options<SaveVirtAiOverrideData, ThrowOnError>,
+): RequestResult<
+  SaveVirtAiOverrideResponses,
+  SaveVirtAiOverrideErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    SaveVirtAiOverrideResponses,
+    SaveVirtAiOverrideErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/virtai/override",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /virtai/settings`.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator.
+ */
+export const getVirtAiSettings = <ThrowOnError extends boolean = false>(
+  options?: Options<GetVirtAiSettingsData, ThrowOnError>,
+): RequestResult<
+  GetVirtAiSettingsResponses,
+  GetVirtAiSettingsErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    GetVirtAiSettingsResponses,
+    GetVirtAiSettingsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/virtai/settings", ...options });
+
+/**
+ * `PUT /virtai/settings`.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator and `422` when enabled without a
+ * provider.
+ */
+export const saveVirtAiSettings = <ThrowOnError extends boolean = false>(
+  options: Options<SaveVirtAiSettingsData, ThrowOnError>,
+): RequestResult<
+  SaveVirtAiSettingsResponses,
+  SaveVirtAiSettingsErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    SaveVirtAiSettingsResponses,
+    SaveVirtAiSettingsErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/virtai/settings",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /volumes`: every volume.
+ *
+ * # Errors
+ *
+ * Propagates storage failures.
+ */
+export const listVolumes = <ThrowOnError extends boolean = false>(
+  options?: Options<ListVolumesData, ThrowOnError>,
+): RequestResult<ListVolumesResponses, ListVolumesErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    ListVolumesResponses,
+    ListVolumesErrors,
+    ThrowOnError
+  >({ url: "/api/v1/volumes", ...options });
+
+/**
+ * `POST /volumes`: create a volume.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown pool, `409` for no free space or a duplicate
+ * name, and `422` for invalid fields.
+ */
+export const createVolume = <ThrowOnError extends boolean = false>(
+  options: Options<CreateVolumeData, ThrowOnError>,
+): RequestResult<CreateVolumeResponses, CreateVolumeErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    CreateVolumeResponses,
+    CreateVolumeErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/volumes",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /volumes/{id}`: delete a detached volume.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown volume and `409` when attached.
+ */
+export const deleteVolume = <ThrowOnError extends boolean = false>(
+  options: Options<DeleteVolumeData, ThrowOnError>,
+): RequestResult<DeleteVolumeResponses, DeleteVolumeErrors, ThrowOnError> =>
+  (options.client ?? client).delete<
+    DeleteVolumeResponses,
+    DeleteVolumeErrors,
+    ThrowOnError
+  >({ url: "/api/v1/volumes/{id}", ...options });
+
+/**
+ * `POST /volumes/{id}/attach`: attach a volume to a server.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown volume or server, `409` when attached
+ * elsewhere or the server is locked or rescuing, and `422` when hot-plug is
+ * unsupported.
+ */
+export const attachVolume = <ThrowOnError extends boolean = false>(
+  options: Options<AttachVolumeData, ThrowOnError>,
+): RequestResult<AttachVolumeResponses, AttachVolumeErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    AttachVolumeResponses,
+    AttachVolumeErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/volumes/{id}/attach",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /volumes/{id}/detach`: detach a volume from its server.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown volume and `409` when detached or the server
+ * is running without hot-unplug.
+ */
+export const detachVolume = <ThrowOnError extends boolean = false>(
+  options: Options<DetachVolumeData, ThrowOnError>,
+): RequestResult<DetachVolumeResponses, DetachVolumeErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    DetachVolumeResponses,
+    DetachVolumeErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/volumes/{id}/detach",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /volumes/{id}/resize`: grow a volume.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown volume, `409` when attached or out of space,
+ * and `422` for a shrinking size.
+ */
+export const resizeVolume = <ThrowOnError extends boolean = false>(
+  options: Options<ResizeVolumeData, ThrowOnError>,
+): RequestResult<ResizeVolumeResponses, ResizeVolumeErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    ResizeVolumeResponses,
+    ResizeVolumeErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/volumes/{id}/resize",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /vpc-peerings`: request peering between two VPCs.
+ *
+ * # Errors
+ *
+ * Returns `422` for a self-peering.
+ */
+export const requestVpcPeering = <ThrowOnError extends boolean = false>(
+  options: Options<RequestVpcPeeringData, ThrowOnError>,
+): RequestResult<
+  RequestVpcPeeringResponses,
+  RequestVpcPeeringErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    RequestVpcPeeringResponses,
+    RequestVpcPeeringErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/vpc-peerings",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /vpc-peerings/{id}/accept`: accept a pending peering.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown peering and `409` when not pending.
+ */
+export const acceptVpcPeering = <ThrowOnError extends boolean = false>(
+  options: Options<AcceptVpcPeeringData, ThrowOnError>,
+): RequestResult<
+  AcceptVpcPeeringResponses,
+  AcceptVpcPeeringErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    AcceptVpcPeeringResponses,
+    AcceptVpcPeeringErrors,
+    ThrowOnError
+  >({ url: "/api/v1/vpc-peerings/{id}/accept", ...options });
+
+/**
+ * `GET /vpcs`: VPCs visible to the caller.
+ *
+ * # Errors
+ *
+ * Propagates storage failures.
+ */
+export const listVpcs = <ThrowOnError extends boolean = false>(
+  options?: Options<ListVpcsData, ThrowOnError>,
+): RequestResult<ListVpcsResponses, ListVpcsErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    ListVpcsResponses,
+    ListVpcsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/vpcs", ...options });
+
+/**
+ * `POST /vpcs`: create a VPC.
+ *
+ * # Errors
+ *
+ * Returns `409` for a duplicate name and `422` for invalid fields.
+ */
+export const createVpc = <ThrowOnError extends boolean = false>(
+  options: Options<CreateVpcData, ThrowOnError>,
+): RequestResult<CreateVpcResponses, CreateVpcErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    CreateVpcResponses,
+    CreateVpcErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/vpcs",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `DELETE /vpcs/{id}`: delete a VPC.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown VPC and `409` when servers are attached.
+ */
+export const deleteVpc = <ThrowOnError extends boolean = false>(
+  options: Options<DeleteVpcData, ThrowOnError>,
+): RequestResult<DeleteVpcResponses, DeleteVpcErrors, ThrowOnError> =>
+  (options.client ?? client).delete<
+    DeleteVpcResponses,
+    DeleteVpcErrors,
+    ThrowOnError
+  >({ url: "/api/v1/vpcs/{id}", ...options });
+
+/**
+ * `POST /vpcs/{id}/nat`: create a NAT gateway.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown VPC or subnet.
+ */
+export const createVpcNat = <ThrowOnError extends boolean = false>(
+  options: Options<CreateVpcNatData, ThrowOnError>,
+): RequestResult<CreateVpcNatResponses, CreateVpcNatErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    CreateVpcNatResponses,
+    CreateVpcNatErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/vpcs/{id}/nat",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /vpcs/{id}/servers`: attach a server to a VPC.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown VPC and `409` when the subnet is exhausted.
+ */
+export const attachVpcServer = <ThrowOnError extends boolean = false>(
+  options: Options<AttachVpcServerData, ThrowOnError>,
+): RequestResult<
+  AttachVpcServerResponses,
+  AttachVpcServerErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    AttachVpcServerResponses,
+    AttachVpcServerErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/vpcs/{id}/servers",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /vpcs/{id}/subnets`: add a subnet to a VPC.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown VPC and `422` for an invalid or overlapping
+ * subnet.
+ */
+export const addVpcSubnet = <ThrowOnError extends boolean = false>(
+  options: Options<AddVpcSubnetData, ThrowOnError>,
+): RequestResult<AddVpcSubnetResponses, AddVpcSubnetErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    AddVpcSubnetResponses,
+    AddVpcSubnetErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/vpcs/{id}/subnets",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });

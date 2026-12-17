@@ -4,16 +4,31 @@ import { useEffect, useRef, useState } from "react"
 import {
   getServer,
   listPowerActions,
+  listServerAddresses,
   removeServer,
   requestPower,
 } from "@/client"
+import { hasAnyPermission } from "@/components/admin/permissions"
 import { Badge, serverStatusTone } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Console } from "@/features/servers/console"
+import {
+  BackupsTab,
+  ConfigurationTab,
+  FirewallTab,
+  VolumesTab,
+} from "@/features/servers/detail/infrastructure"
+import { LifecycleTab } from "@/features/servers/detail/lifecycle"
+import { SubusersTab } from "@/features/servers/detail/subusers"
+import {
+  ConsoleSettingsTab,
+  ContainersTab,
+  ToolsTab,
+} from "@/features/servers/detail/tools"
 import { StatsChart } from "@/features/servers/stats-chart"
-import { errorMessage } from "@/features/sessions/hooks"
+import { errorMessage, useSession } from "@/features/sessions/hooks"
 import { keys, toApiError } from "@/lib/api"
 import { connect, socketUrl } from "@/lib/socket"
 
@@ -25,6 +40,7 @@ function ServerDetail() {
   const { serverId } = Route.useParams()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const session = useSession()
   const [readings, setReadings] = useState<{ cpu: number; memory: number }[]>(
     [],
   )
@@ -65,6 +81,22 @@ function ServerDetail() {
         return data ?? []
       } catch (error) {
         throw toApiError(error)
+      }
+    },
+  })
+
+  const addresses = useQuery({
+    queryKey: keys.resource(`server-addresses-${serverId}`),
+    queryFn: async () => {
+      try {
+        const { data } = await listServerAddresses({
+          path: { id: serverId },
+          throwOnError: true,
+        })
+
+        return data ?? []
+      } catch {
+        return []
       }
     },
   })
@@ -149,15 +181,33 @@ function ServerDetail() {
   }
 
   const detail = server.data
+  const account = session.data
+  const canAdmin = account
+    ? hasAnyPermission(account, [
+        "server update",
+        "server delete",
+        "server power",
+      ])
+    : false
+  const canManageBackups = account
+    ? hasAnyPermission(account, ["backup list", "backup create"])
+    : false
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-xl font-semibold">{detail.name}</h1>
           <Badge variant={serverStatusTone(detail.status)}>
             {detail.status}
           </Badge>
+          {detail.locked ? <Badge variant="secondary">locked</Badge> : null}
+          {detail.rescue_enabled ? (
+            <Badge variant="secondary">rescue</Badge>
+          ) : null}
+          {detail.suspended ? (
+            <Badge variant="destructive">suspended</Badge>
+          ) : null}
         </div>
         <div className="flex flex-wrap gap-2">
           {(["start", "stop", "restart", "kill"] as const).map((action) => (
@@ -189,9 +239,20 @@ function ServerDetail() {
       ) : null}
 
       <Tabs defaultValue="overview">
-        <TabsList>
+        <TabsList className="flex-wrap">
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="console">Console</TabsTrigger>
+          <TabsTrigger value="lifecycle">Lifecycle</TabsTrigger>
+          <TabsTrigger value="volumes">Volumes</TabsTrigger>
+          {canManageBackups || canAdmin ? (
+            <TabsTrigger value="backups">Backups</TabsTrigger>
+          ) : null}
+          <TabsTrigger value="firewall">Firewall</TabsTrigger>
+          <TabsTrigger value="configuration">Configuration</TabsTrigger>
+          <TabsTrigger value="containers">Containers</TabsTrigger>
+          <TabsTrigger value="tools">Tools</TabsTrigger>
+          <TabsTrigger value="console-settings">VNC</TabsTrigger>
+          <TabsTrigger value="subusers">Subusers</TabsTrigger>
           <TabsTrigger value="history">Power history</TabsTrigger>
         </TabsList>
 
@@ -226,6 +287,52 @@ function ServerDetail() {
                 <span className="text-muted-foreground">Disk</span>{" "}
                 {detail.disk_gb} GB
               </p>
+              <p>
+                <span className="text-muted-foreground">Hostname</span>{" "}
+                {detail.hostname ?? "none"}
+              </p>
+              <p>
+                <span className="text-muted-foreground">Image</span>{" "}
+                {detail.image}
+              </p>
+              <p>
+                <span className="text-muted-foreground">Tags</span>{" "}
+                {detail.tags.length === 0 ? "none" : detail.tags.join(", ")}
+              </p>
+              <p>
+                <span className="text-muted-foreground">Notes</span>{" "}
+                {detail.notes === "" ? "none" : detail.notes}
+              </p>
+              <p>
+                <span className="text-muted-foreground">Owner</span>{" "}
+                {detail.owner_type} {detail.owner_id}
+              </p>
+              <p>
+                <span className="text-muted-foreground">Organization</span>{" "}
+                {detail.organization_id ?? "none"}
+              </p>
+              <p>
+                <span className="text-muted-foreground">Bandwidth</span>{" "}
+                {detail.bandwidth_used_bytes} /{" "}
+                {detail.bandwidth_limit_gb === 0
+                  ? "unlimited"
+                  : `${detail.bandwidth_limit_gb} GB`}
+              </p>
+              <p>
+                <span className="text-muted-foreground">Reinstalls</span>{" "}
+                {detail.reinstall_count} /{" "}
+                {detail.reinstall_limit === 0
+                  ? "unlimited"
+                  : detail.reinstall_limit}
+              </p>
+              <p>
+                <span className="text-muted-foreground">Addresses</span>{" "}
+                {(addresses.data ?? []).length === 0
+                  ? "none"
+                  : (addresses.data ?? [])
+                      .map((address) => address.address)
+                      .join(", ")}
+              </p>
             </CardContent>
           </Card>
         </TabsContent>
@@ -243,6 +350,44 @@ function ServerDetail() {
               />
             </CardContent>
           </Card>
+        </TabsContent>
+
+        <TabsContent value="lifecycle">
+          <LifecycleTab server={detail} canAdmin={canAdmin} />
+        </TabsContent>
+
+        <TabsContent value="volumes">
+          <VolumesTab server={detail} />
+        </TabsContent>
+
+        {canManageBackups || canAdmin ? (
+          <TabsContent value="backups">
+            <BackupsTab server={detail} />
+          </TabsContent>
+        ) : null}
+
+        <TabsContent value="firewall">
+          <FirewallTab server={detail} />
+        </TabsContent>
+
+        <TabsContent value="configuration">
+          <ConfigurationTab server={detail} />
+        </TabsContent>
+
+        <TabsContent value="containers">
+          <ContainersTab server={detail} />
+        </TabsContent>
+
+        <TabsContent value="tools">
+          <ToolsTab server={detail} />
+        </TabsContent>
+
+        <TabsContent value="console-settings">
+          <ConsoleSettingsTab server={detail} />
+        </TabsContent>
+
+        <TabsContent value="subusers">
+          <SubusersTab server={detail} />
         </TabsContent>
 
         <TabsContent value="history">

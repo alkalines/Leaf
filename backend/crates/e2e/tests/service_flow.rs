@@ -48,13 +48,31 @@ async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
         .await
         .expect("stored");
 
+    let logs = Arc::new(domain_operations::fakes::InMemoryAuditLogRepository::default());
     let service = ServerService::new(
         servers.clone(),
         nodes.clone(),
         jobs.clone(),
         gateway.clone(),
+        Arc::new(domain_servers::fakes::InMemoryConsoleSessionRepository::default()),
+        Arc::new(leaf_kernel::fakes::ReverseCipher),
+        Arc::new(domain_servers::addresses::FakeAddressAllocator::new()),
+        Arc::new(domain_platform::ports::InMemoryVpsPlanRepository::default()),
+        Arc::new(domain_storage::fakes::InMemoryVolumeRepository::default()),
+        Arc::new(domain_networking::fakes::InMemoryVpcRepository::default()),
+        logs.clone(),
+        Arc::new(domain_platform::ports::InMemoryPassthroughDeviceRepository::default()),
     );
-    let provisioning = ProvisioningService::new(servers.clone(), gateway.clone());
+    let provisioning = ProvisioningService::new(
+        servers.clone(),
+        nodes.clone(),
+        gateway.clone(),
+        Arc::new(domain_backups::fakes::InMemoryBackupRepository::default()),
+        logs,
+        Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
+        Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
+        Arc::new(leaf_kernel::clock::SystemClock),
+    );
 
     let owner = Actor {
         user_id: UserId::new(),
@@ -71,6 +89,12 @@ async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
                 name: "mine".to_owned(),
                 kind: ServerKind::Container,
                 spec: spec(),
+                template_id: None,
+                iso_id: None,
+                plan_id: None,
+                reinstall_limit: 0,
+                bandwidth_gb: 0,
+                ipv6: false,
             },
         )
         .await
@@ -125,13 +149,31 @@ async fn a_deletion_requested_through_the_service_removes_the_instance_and_the_r
         .await
         .expect("stored");
 
+    let logs = Arc::new(domain_operations::fakes::InMemoryAuditLogRepository::default());
     let service = ServerService::new(
         servers.clone(),
         nodes.clone(),
         jobs.clone(),
         gateway.clone(),
+        Arc::new(domain_servers::fakes::InMemoryConsoleSessionRepository::default()),
+        Arc::new(leaf_kernel::fakes::ReverseCipher),
+        Arc::new(domain_servers::addresses::FakeAddressAllocator::new()),
+        Arc::new(domain_platform::ports::InMemoryVpsPlanRepository::default()),
+        Arc::new(domain_storage::fakes::InMemoryVolumeRepository::default()),
+        Arc::new(domain_networking::fakes::InMemoryVpcRepository::default()),
+        logs.clone(),
+        Arc::new(domain_platform::ports::InMemoryPassthroughDeviceRepository::default()),
     );
-    let provisioning = ProvisioningService::new(servers.clone(), gateway.clone());
+    let provisioning = ProvisioningService::new(
+        servers.clone(),
+        nodes.clone(),
+        gateway.clone(),
+        Arc::new(domain_backups::fakes::InMemoryBackupRepository::default()),
+        logs,
+        Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
+        Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
+        Arc::new(leaf_kernel::clock::SystemClock),
+    );
 
     let owner = Actor {
         user_id: UserId::new(),
@@ -148,6 +190,12 @@ async fn a_deletion_requested_through_the_service_removes_the_instance_and_the_r
                 name: "mine".to_owned(),
                 kind: ServerKind::Container,
                 spec: spec(),
+                template_id: None,
+                iso_id: None,
+                plan_id: None,
+                reinstall_limit: 0,
+                bandwidth_gb: 0,
+                ipv6: false,
             },
         )
         .await

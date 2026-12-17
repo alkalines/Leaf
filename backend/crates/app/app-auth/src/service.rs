@@ -6,10 +6,11 @@ use std::sync::Arc;
 
 use domain_sessions::SessionRepository;
 use domain_users::{
-    AuthToken, Email, PasswordHash, ProfilePreferences, TokenKind, TokenRepository, User,
-    UserRepository, Username,
+    AuthSettingsRepository, AuthToken, DirectoryAuthenticator, Email, LdapSettings, LoginThrottle,
+    PasswordHash, ProfilePreferences, TokenKind, TokenRepository, User, UserRepository, Username,
 };
 use jiff::{SignedDuration, Timestamp};
+use leaf_kernel::cipher::SecretCipher;
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{SessionId, TokenId, UserId};
@@ -18,6 +19,7 @@ use leaf_kernel::policy::SessionPolicy;
 use crate::email_log::EmailChangeLog;
 use crate::password::{PasswordHasher, TotpProvider};
 use crate::ports::{CaptchaVerifier, Mailer, SecretGenerator};
+use crate::throttle::LoginThrottleState;
 
 /// How many email changes a user may make in the rolling window.
 pub const EMAIL_CHANGE_LIMIT: u64 = 3;
@@ -50,6 +52,12 @@ pub struct AuthPorts {
     pub mailer: Arc<dyn Mailer>,
     /// Login captcha.
     pub captcha: Arc<dyn CaptchaVerifier>,
+    /// LDAP directory authentication.
+    pub directory: Arc<dyn DirectoryAuthenticator>,
+    /// LDAP and login-throttle settings.
+    pub settings: Arc<dyn AuthSettingsRepository>,
+    /// Authenticated encryption for the LDAP bind password.
+    pub cipher: Arc<dyn SecretCipher>,
     /// The clock.
     pub clock: Arc<dyn Clock>,
 }
@@ -79,6 +87,8 @@ pub struct LoginInput {
     pub password: String,
     /// The captcha response, when the provider is enabled.
     pub captcha_response: Option<String>,
+    /// The client address, used to scope login throttling.
+    pub client_ip: Option<String>,
 }
 
 /// The result of a login attempt.
@@ -141,13 +151,17 @@ pub struct LoginPolicy {
 /// Accounts: registration, login, 2FA, reset, and account changes.
 pub struct AuthService {
     ports: AuthPorts,
+    throttle_state: LoginThrottleState,
 }
 
 impl AuthService {
     /// Build the service over its ports.
     #[must_use]
     pub fn new(ports: AuthPorts) -> Self {
-        Self { ports }
+        Self {
+            ports,
+            throttle_state: LoginThrottleState::default(),
+        }
     }
 
     /// Register a new account with an email and password only.
@@ -226,22 +240,43 @@ impl AuthService {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::Validation`] for an invalid captcha and
+    /// Returns [`DomainError::Validation`] for an invalid captcha,
+    /// [`DomainError::RateLimited`] while throttled, and
     /// [`DomainError::Forbidden`] for wrong credentials.
     pub async fn login(&self, input: &LoginInput) -> Result<LoginOutcome, DomainError> {
         self.verify_captcha(input.captcha_response.as_deref())?;
 
+        let now = self.ports.clock.now();
+        let throttle = self.ports.settings.load_login_throttle().await?;
+        let key = throttle_key(input);
+        self.throttle_state.check(&key, throttle, now)?;
+
         let Some(user) = self.find_by_identifier(&input.identifier).await? else {
+            self.throttle_state.record_failure(&key, throttle, now);
             return Err(DomainError::Forbidden);
         };
 
-        if !self
-            .ports
-            .hasher
-            .verify(&input.password, user.password_hash())
-        {
+        let password_matches = match self.ports.settings.load_ldap().await? {
+            Some(ldap) if ldap.is_enabled() => match self
+                .ports
+                .directory
+                .verify(&ldap, user.email().as_str(), &input.password)
+                .await
+            {
+                Ok(()) => true,
+                Err(DomainError::Forbidden) => false,
+                Err(other) => return Err(other),
+            },
+            _ => self
+                .ports
+                .hasher
+                .verify(&input.password, user.password_hash()),
+        };
+        if !password_matches {
+            self.throttle_state.record_failure(&key, throttle, now);
             return Err(DomainError::Forbidden);
         }
+        self.throttle_state.clear(&key);
 
         let two_factor_active = user.totp_secret().is_some() || user.email_mfa_enabled();
         if !two_factor_active {
@@ -959,6 +994,77 @@ impl AuthService {
         self.ports.users.find_by_username(&username).await
     }
 
+    /// Save the LDAP configuration, encrypting a newly supplied bind password.
+    ///
+    /// An omitted or blank password keeps the stored ciphertext, so changing
+    /// the server does not require retyping the bind password.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for an incomplete configuration and
+    /// propagates cipher and storage failures.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the LDAP form carries every field in one call"
+    )]
+    pub async fn save_ldap(
+        &self,
+        enabled: bool,
+        server: String,
+        port: u16,
+        bind_dn: String,
+        bind_password: Option<String>,
+        user_search_base: String,
+        use_tls: bool,
+    ) -> Result<LdapSettings, DomainError> {
+        let mut ldap =
+            LdapSettings::new(enabled, server, port, bind_dn, user_search_base, use_tls)?;
+        let existing = self.ports.settings.load_ldap().await?;
+        let ciphertext = match bind_password {
+            Some(password) if !password.is_empty() => Some(self.ports.cipher.encrypt(&password)?),
+            _ => {
+                existing.and_then(|stored| stored.bind_password_ciphertext().map(ToOwned::to_owned))
+            }
+        };
+        ldap.set_bind_password(ciphertext);
+        self.ports.settings.save_ldap(&ldap).await?;
+        Ok(ldap)
+    }
+
+    /// The stored LDAP configuration.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn ldap(&self) -> Result<Option<LdapSettings>, DomainError> {
+        self.ports.settings.load_ldap().await
+    }
+
+    /// Save the login throttling policy.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when either value is zero and
+    /// propagates storage failures.
+    pub async fn save_throttle(
+        &self,
+        max_attempts: u32,
+        ban_seconds: u64,
+    ) -> Result<LoginThrottle, DomainError> {
+        let throttle = LoginThrottle::new(max_attempts, ban_seconds)?;
+        self.ports.settings.save_login_throttle(&throttle).await?;
+        Ok(throttle)
+    }
+
+    /// The stored login throttling policy.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn throttle(&self) -> Result<LoginThrottle, DomainError> {
+        self.ports.settings.load_login_throttle().await
+    }
+
     fn verify_captcha(&self, response: Option<&str>) -> Result<(), DomainError> {
         if self.ports.captcha.is_enabled() && !self.ports.captcha.verify(response) {
             return Err(DomainError::validation("captcha", "invalid captcha"));
@@ -1071,4 +1177,19 @@ fn derive_username(email: &str) -> String {
 /// The instant the clock reads, in whole seconds.
 fn unix_seconds(now: Timestamp) -> u64 {
     u64::try_from(now.as_second()).unwrap_or_default()
+}
+
+/// The throttle bucket for an attempt: the identifier and, when known, the
+/// client address.
+fn throttle_key(input: &LoginInput) -> String {
+    let identifier = input.identifier.trim().to_lowercase();
+    match input
+        .client_ip
+        .as_deref()
+        .map(str::trim)
+        .filter(|ip| !ip.is_empty())
+    {
+        Some(ip) => format!("{identifier}@{ip}"),
+        None => identifier,
+    }
 }

@@ -9,6 +9,9 @@ use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{SessionId, UserId};
 use leaf_kernel::policy::SessionPolicy;
 
+/// The device name recorded for a support-access session.
+pub const SUPPORT_SESSION_NAME: &str = "Support access";
+
 /// What a caller supplies when starting a session.
 #[derive(Debug, Clone)]
 pub struct SessionStart {
@@ -79,6 +82,38 @@ impl SessionService {
             input.remember_me,
         )
         .with_client(input.ip, input.user_agent);
+
+        self.sessions.create(&session).await?;
+
+        Ok(session)
+    }
+
+    /// Start a short support-access session for the support identity.
+    ///
+    /// Support sessions are not remember-me sessions and expire after one hour;
+    /// the caller also records the grant token so requests can end the session
+    /// as soon as the grant is revoked.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn start_support(
+        &self,
+        user_id: UserId,
+        ip: Option<String>,
+        user_agent: Option<String>,
+    ) -> Result<DeviceSession, DomainError> {
+        let now = self.clock.now();
+        let expires_at = now + SignedDuration::from_hours(1);
+        let session = DeviceSession::new(
+            SessionId::new(),
+            user_id,
+            SUPPORT_SESSION_NAME,
+            now,
+            expires_at,
+            false,
+        )
+        .with_client(ip, user_agent);
 
         self.sessions.create(&session).await?;
 

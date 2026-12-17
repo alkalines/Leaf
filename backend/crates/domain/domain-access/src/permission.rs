@@ -91,6 +91,16 @@ pub enum Permission {
     ApiKeyUpdate,
     /// Revoke an API key.
     ApiKeyDelete,
+    /// Read administrator API credentials.
+    ApiCredentialList,
+    /// Read one administrator API credential.
+    ApiCredentialView,
+    /// Create an administrator API credential.
+    ApiCredentialCreate,
+    /// Change an administrator API credential.
+    ApiCredentialUpdate,
+    /// Revoke an administrator API credential.
+    ApiCredentialDelete,
     /// Read settings.
     SettingsList,
     /// Read one settings section.
@@ -129,6 +139,192 @@ pub enum Permission {
     NetworkUpdate,
     /// Delete a networking resource.
     NetworkDelete,
+    /// Read media templates, ISOs, and distributions.
+    MediaList,
+    /// Read one media record.
+    MediaView,
+    /// Create a media record.
+    MediaCreate,
+    /// Change a media record.
+    MediaUpdate,
+    /// Delete a media record.
+    MediaDelete,
+    /// Read storage pools, servers, and disks.
+    StorageList,
+    /// Read one storage record.
+    StorageView,
+    /// Create a storage record.
+    StorageCreate,
+    /// Change a storage record.
+    StorageUpdate,
+    /// Delete a storage record.
+    StorageDelete,
+    /// Read IP pools and IPv6 subnets.
+    IpPoolList,
+    /// Read one IP pool.
+    IpPoolView,
+    /// Create an IP pool.
+    IpPoolCreate,
+    /// Change an IP pool.
+    IpPoolUpdate,
+    /// Delete an IP pool.
+    IpPoolDelete,
+    /// Read DNS servers, zones, and records.
+    DnsList,
+    /// Read one DNS record.
+    DnsView,
+    /// Create a DNS record.
+    DnsCreate,
+    /// Change a DNS record.
+    DnsUpdate,
+    /// Delete a DNS record.
+    DnsDelete,
+    /// Read VPCs, subnets, and security groups.
+    VpcList,
+    /// Read one VPC resource.
+    VpcView,
+    /// Create a VPC resource.
+    VpcCreate,
+    /// Change a VPC resource.
+    VpcUpdate,
+    /// Delete a VPC resource.
+    VpcDelete,
+    /// Read firewall plans and rules.
+    FirewallList,
+    /// Read one firewall rule.
+    FirewallView,
+    /// Create a firewall rule.
+    FirewallCreate,
+    /// Change a firewall rule.
+    FirewallUpdate,
+    /// Delete a firewall rule.
+    FirewallDelete,
+    /// Read backup destinations, plans, and records.
+    BackupList,
+    /// Read one backup.
+    BackupView,
+    /// Create a backup.
+    BackupCreate,
+    /// Change a backup.
+    BackupUpdate,
+    /// Delete a backup.
+    BackupDelete,
+    /// Read plans.
+    PlanList,
+    /// Read one plan.
+    PlanView,
+    /// Create a plan.
+    PlanCreate,
+    /// Change a plan.
+    PlanUpdate,
+    /// Delete a plan.
+    PlanDelete,
+    /// Read audit and activity logs.
+    LogList,
+    /// Read one log record.
+    LogView,
+    /// Delete log records.
+    LogDelete,
+    /// Read notices.
+    NoticeList,
+    /// Read one notice.
+    NoticeView,
+    /// Create a notice.
+    NoticeCreate,
+    /// Change a notice.
+    NoticeUpdate,
+    /// Delete a notice.
+    NoticeDelete,
+    /// Read email settings and templates.
+    EmailList,
+    /// Read one email template.
+    EmailView,
+    /// Change email settings or templates.
+    EmailUpdate,
+    /// Read recipes and hooks.
+    RecipeList,
+    /// Read one recipe or hook.
+    RecipeView,
+    /// Create a recipe or hook.
+    RecipeCreate,
+    /// Change a recipe or hook.
+    RecipeUpdate,
+    /// Delete a recipe or hook.
+    RecipeDelete,
+    /// Read panel operations and information.
+    PanelView,
+    /// Change panel operations.
+    PanelUpdate,
+    /// Read import sources.
+    ImportList,
+    /// Read one import source.
+    ImportView,
+    /// Create an import source.
+    ImportCreate,
+    /// Change an import source.
+    ImportUpdate,
+    /// Delete an import source.
+    ImportDelete,
+    /// Read baremetal records.
+    BaremetalList,
+    /// Read one baremetal record.
+    BaremetalView,
+    /// Create a baremetal record.
+    BaremetalCreate,
+    /// Change a baremetal record.
+    BaremetalUpdate,
+    /// Delete a baremetal record.
+    BaremetalDelete,
+    /// Read load balancers.
+    LoadBalancerList,
+    /// Read one load balancer.
+    LoadBalancerView,
+    /// Create a load balancer.
+    LoadBalancerCreate,
+    /// Change a load balancer.
+    LoadBalancerUpdate,
+    /// Delete a load balancer.
+    LoadBalancerDelete,
+    /// Read passthrough devices.
+    PassthroughList,
+    /// Read one passthrough device.
+    PassthroughView,
+    /// Create a passthrough device.
+    PassthroughCreate,
+    /// Change a passthrough device.
+    PassthroughUpdate,
+    /// Delete a passthrough device.
+    PassthroughDelete,
+    /// Read server tools (containers, files, SFTP, terminal).
+    ToolsList,
+    /// Read one tool resource.
+    ToolsView,
+    /// Create a tool resource.
+    ToolsCreate,
+    /// Change a tool resource.
+    ToolsUpdate,
+    /// Delete a tool resource.
+    ToolsDelete,
+    /// Read node groups and clustering state.
+    ClusteringList,
+    /// Read one clustering record.
+    ClusteringView,
+    /// Create a clustering record.
+    ClusteringCreate,
+    /// Change a clustering record.
+    ClusteringUpdate,
+    /// Delete a clustering record.
+    ClusteringDelete,
+    /// Read server subusers.
+    SubuserList,
+    /// Read one subuser.
+    SubuserView,
+    /// Add a subuser.
+    SubuserCreate,
+    /// Change a subuser.
+    SubuserUpdate,
+    /// Remove a subuser.
+    SubuserDelete,
     /// The special grant held only by the Root Admin role.
     RootAdmin,
 }
@@ -174,6 +370,11 @@ impl Permission {
         Self::ApiKeyCreate,
         Self::ApiKeyUpdate,
         Self::ApiKeyDelete,
+        Self::ApiCredentialList,
+        Self::ApiCredentialView,
+        Self::ApiCredentialCreate,
+        Self::ApiCredentialUpdate,
+        Self::ApiCredentialDelete,
         Self::SettingsList,
         Self::SettingsView,
         Self::SettingsUpdate,
@@ -193,11 +394,108 @@ impl Permission {
         Self::NetworkCreate,
         Self::NetworkUpdate,
         Self::NetworkDelete,
+        Self::MediaList,
+        Self::MediaView,
+        Self::MediaCreate,
+        Self::MediaUpdate,
+        Self::MediaDelete,
+        Self::StorageList,
+        Self::StorageView,
+        Self::StorageCreate,
+        Self::StorageUpdate,
+        Self::StorageDelete,
+        Self::IpPoolList,
+        Self::IpPoolView,
+        Self::IpPoolCreate,
+        Self::IpPoolUpdate,
+        Self::IpPoolDelete,
+        Self::DnsList,
+        Self::DnsView,
+        Self::DnsCreate,
+        Self::DnsUpdate,
+        Self::DnsDelete,
+        Self::VpcList,
+        Self::VpcView,
+        Self::VpcCreate,
+        Self::VpcUpdate,
+        Self::VpcDelete,
+        Self::FirewallList,
+        Self::FirewallView,
+        Self::FirewallCreate,
+        Self::FirewallUpdate,
+        Self::FirewallDelete,
+        Self::BackupList,
+        Self::BackupView,
+        Self::BackupCreate,
+        Self::BackupUpdate,
+        Self::BackupDelete,
+        Self::PlanList,
+        Self::PlanView,
+        Self::PlanCreate,
+        Self::PlanUpdate,
+        Self::PlanDelete,
+        Self::LogList,
+        Self::LogView,
+        Self::LogDelete,
+        Self::NoticeList,
+        Self::NoticeView,
+        Self::NoticeCreate,
+        Self::NoticeUpdate,
+        Self::NoticeDelete,
+        Self::EmailList,
+        Self::EmailView,
+        Self::EmailUpdate,
+        Self::RecipeList,
+        Self::RecipeView,
+        Self::RecipeCreate,
+        Self::RecipeUpdate,
+        Self::RecipeDelete,
+        Self::PanelView,
+        Self::PanelUpdate,
+        Self::ImportList,
+        Self::ImportView,
+        Self::ImportCreate,
+        Self::ImportUpdate,
+        Self::ImportDelete,
+        Self::BaremetalList,
+        Self::BaremetalView,
+        Self::BaremetalCreate,
+        Self::BaremetalUpdate,
+        Self::BaremetalDelete,
+        Self::LoadBalancerList,
+        Self::LoadBalancerView,
+        Self::LoadBalancerCreate,
+        Self::LoadBalancerUpdate,
+        Self::LoadBalancerDelete,
+        Self::PassthroughList,
+        Self::PassthroughView,
+        Self::PassthroughCreate,
+        Self::PassthroughUpdate,
+        Self::PassthroughDelete,
+        Self::ToolsList,
+        Self::ToolsView,
+        Self::ToolsCreate,
+        Self::ToolsUpdate,
+        Self::ToolsDelete,
+        Self::ClusteringList,
+        Self::ClusteringView,
+        Self::ClusteringCreate,
+        Self::ClusteringUpdate,
+        Self::ClusteringDelete,
+        Self::SubuserList,
+        Self::SubuserView,
+        Self::SubuserCreate,
+        Self::SubuserUpdate,
+        Self::SubuserDelete,
         Self::RootAdmin,
     ];
 
     /// The canonical `<action> <resource>` string.
     #[must_use]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per permission in the closed vocabulary"
+    )]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::NodeList => "node list",
@@ -238,6 +536,11 @@ impl Permission {
             Self::ApiKeyCreate => "api-key create",
             Self::ApiKeyUpdate => "api-key update",
             Self::ApiKeyDelete => "api-key delete",
+            Self::ApiCredentialList => "api-credential list",
+            Self::ApiCredentialView => "api-credential view",
+            Self::ApiCredentialCreate => "api-credential create",
+            Self::ApiCredentialUpdate => "api-credential update",
+            Self::ApiCredentialDelete => "api-credential delete",
             Self::SettingsList => "settings list",
             Self::SettingsView => "settings view",
             Self::SettingsUpdate => "settings update",
@@ -257,6 +560,99 @@ impl Permission {
             Self::NetworkCreate => "network create",
             Self::NetworkUpdate => "network update",
             Self::NetworkDelete => "network delete",
+            Self::MediaList => "media list",
+            Self::MediaView => "media view",
+            Self::MediaCreate => "media create",
+            Self::MediaUpdate => "media update",
+            Self::MediaDelete => "media delete",
+            Self::StorageList => "storage list",
+            Self::StorageView => "storage view",
+            Self::StorageCreate => "storage create",
+            Self::StorageUpdate => "storage update",
+            Self::StorageDelete => "storage delete",
+            Self::IpPoolList => "ip-pool list",
+            Self::IpPoolView => "ip-pool view",
+            Self::IpPoolCreate => "ip-pool create",
+            Self::IpPoolUpdate => "ip-pool update",
+            Self::IpPoolDelete => "ip-pool delete",
+            Self::DnsList => "dns list",
+            Self::DnsView => "dns view",
+            Self::DnsCreate => "dns create",
+            Self::DnsUpdate => "dns update",
+            Self::DnsDelete => "dns delete",
+            Self::VpcList => "vpc list",
+            Self::VpcView => "vpc view",
+            Self::VpcCreate => "vpc create",
+            Self::VpcUpdate => "vpc update",
+            Self::VpcDelete => "vpc delete",
+            Self::FirewallList => "firewall list",
+            Self::FirewallView => "firewall view",
+            Self::FirewallCreate => "firewall create",
+            Self::FirewallUpdate => "firewall update",
+            Self::FirewallDelete => "firewall delete",
+            Self::BackupList => "backup list",
+            Self::BackupView => "backup view",
+            Self::BackupCreate => "backup create",
+            Self::BackupUpdate => "backup update",
+            Self::BackupDelete => "backup delete",
+            Self::PlanList => "plan list",
+            Self::PlanView => "plan view",
+            Self::PlanCreate => "plan create",
+            Self::PlanUpdate => "plan update",
+            Self::PlanDelete => "plan delete",
+            Self::LogList => "log list",
+            Self::LogView => "log view",
+            Self::LogDelete => "log delete",
+            Self::NoticeList => "notice list",
+            Self::NoticeView => "notice view",
+            Self::NoticeCreate => "notice create",
+            Self::NoticeUpdate => "notice update",
+            Self::NoticeDelete => "notice delete",
+            Self::EmailList => "email list",
+            Self::EmailView => "email view",
+            Self::EmailUpdate => "email update",
+            Self::RecipeList => "recipe list",
+            Self::RecipeView => "recipe view",
+            Self::RecipeCreate => "recipe create",
+            Self::RecipeUpdate => "recipe update",
+            Self::RecipeDelete => "recipe delete",
+            Self::PanelView => "panel view",
+            Self::PanelUpdate => "panel update",
+            Self::ImportList => "import list",
+            Self::ImportView => "import view",
+            Self::ImportCreate => "import create",
+            Self::ImportUpdate => "import update",
+            Self::ImportDelete => "import delete",
+            Self::BaremetalList => "baremetal list",
+            Self::BaremetalView => "baremetal view",
+            Self::BaremetalCreate => "baremetal create",
+            Self::BaremetalUpdate => "baremetal update",
+            Self::BaremetalDelete => "baremetal delete",
+            Self::LoadBalancerList => "load-balancer list",
+            Self::LoadBalancerView => "load-balancer view",
+            Self::LoadBalancerCreate => "load-balancer create",
+            Self::LoadBalancerUpdate => "load-balancer update",
+            Self::LoadBalancerDelete => "load-balancer delete",
+            Self::PassthroughList => "passthrough list",
+            Self::PassthroughView => "passthrough view",
+            Self::PassthroughCreate => "passthrough create",
+            Self::PassthroughUpdate => "passthrough update",
+            Self::PassthroughDelete => "passthrough delete",
+            Self::ToolsList => "tools list",
+            Self::ToolsView => "tools view",
+            Self::ToolsCreate => "tools create",
+            Self::ToolsUpdate => "tools update",
+            Self::ToolsDelete => "tools delete",
+            Self::ClusteringList => "clustering list",
+            Self::ClusteringView => "clustering view",
+            Self::ClusteringCreate => "clustering create",
+            Self::ClusteringUpdate => "clustering update",
+            Self::ClusteringDelete => "clustering delete",
+            Self::SubuserList => "subuser list",
+            Self::SubuserView => "subuser view",
+            Self::SubuserCreate => "subuser create",
+            Self::SubuserUpdate => "subuser update",
+            Self::SubuserDelete => "subuser delete",
             Self::RootAdmin => "root admin",
         }
     }

@@ -11,9 +11,12 @@ use app_auth::{
 use domain_sessions::SessionRepository;
 use domain_sessions::fakes::InMemorySessionRepository;
 use domain_users::UserRepository;
-use domain_users::fakes::{InMemoryTokenRepository, InMemoryUserRepository};
+use domain_users::fakes::{
+    InMemoryAuthSettingsRepository, InMemoryDirectoryAuthenticator, InMemoryTokenRepository,
+    InMemoryUserRepository,
+};
 use leaf_kernel::error::DomainError;
-use leaf_kernel::fakes::FixedClock;
+use leaf_kernel::fakes::{FixedClock, ReverseCipher};
 
 struct PlainHasher;
 
@@ -115,6 +118,8 @@ struct Fixture {
     sessions: Arc<InMemorySessionRepository>,
     clock: Arc<FixedClock>,
     mail: Arc<RecordingMailer>,
+    directory: Arc<InMemoryDirectoryAuthenticator>,
+    settings: Arc<InMemoryAuthSettingsRepository>,
 }
 
 fn fixture() -> Fixture {
@@ -126,6 +131,8 @@ fn fixture() -> Fixture {
     ));
     let mail = Arc::new(RecordingMailer::default());
     let email_changes: Arc<dyn EmailChangeLog> = Arc::new(InMemoryEmailChangeLog::default());
+    let directory = Arc::new(InMemoryDirectoryAuthenticator::default());
+    let settings = Arc::new(InMemoryAuthSettingsRepository::default());
 
     let service = AuthService::new(AuthPorts {
         users: users.clone(),
@@ -137,6 +144,9 @@ fn fixture() -> Fixture {
         secrets: Arc::new(CountingSecrets),
         mailer: mail.clone(),
         captcha: Arc::new(app_auth::NoCaptcha),
+        directory: directory.clone(),
+        settings: settings.clone(),
+        cipher: Arc::new(ReverseCipher),
         clock: clock.clone(),
     });
 
@@ -146,6 +156,8 @@ fn fixture() -> Fixture {
         sessions,
         clock,
         mail,
+        directory,
+        settings,
     }
 }
 
@@ -167,6 +179,7 @@ fn credentials(identifier: &str, password: &str) -> LoginInput {
         identifier: identifier.to_owned(),
         password: password.to_owned(),
         captcha_response: None,
+        client_ip: None,
     }
 }
 
@@ -197,6 +210,8 @@ fn fixture_with_captcha() -> Fixture {
     let clock = fixture.clock.clone();
     let mail = fixture.mail.clone();
     let email_changes: Arc<dyn EmailChangeLog> = Arc::new(InMemoryEmailChangeLog::default());
+    let directory = fixture.directory.clone();
+    let settings = fixture.settings.clone();
     fixture.service = AuthService::new(AuthPorts {
         users,
         tokens,
@@ -207,6 +222,9 @@ fn fixture_with_captcha() -> Fixture {
         secrets: Arc::new(CountingSecrets),
         mailer: mail,
         captcha: Arc::new(GoodCaptcha),
+        directory,
+        settings,
+        cipher: Arc::new(ReverseCipher),
         clock,
     });
     fixture
@@ -937,6 +955,7 @@ async fn an_enabled_captcha_refuses_a_missing_or_wrong_response_and_accepts_a_va
             identifier: "user@example.com".to_owned(),
             password: "pw".to_owned(),
             captcha_response: None,
+            client_ip: None,
         })
         .await
         .expect_err("missing captcha");
@@ -976,6 +995,7 @@ async fn an_enabled_captcha_refuses_a_missing_or_wrong_response_and_accepts_a_va
             identifier: "user@example.com".to_owned(),
             password: "pw".to_owned(),
             captcha_response: Some("bad".to_owned()),
+            client_ip: None,
         })
         .await
         .expect_err("wrong captcha");
@@ -987,6 +1007,7 @@ async fn an_enabled_captcha_refuses_a_missing_or_wrong_response_and_accepts_a_va
             identifier: "user@example.com".to_owned(),
             password: "pw".to_owned(),
             captcha_response: Some("good".to_owned()),
+            client_ip: None,
         })
         .await
         .expect("valid captcha");
@@ -1191,6 +1212,182 @@ async fn an_admin_password_reset_for_an_unknown_account_is_not_found() {
 
     assert!(matches!(error, DomainError::NotFound { .. }), "{error}");
 }
+
+#[tokio::test]
+async fn ldap_login_uses_the_directory_when_enabled_and_refuses_wrong_credentials() {
+    let fixture = fixture();
+    fixture
+        .service
+        .register("user@example.com", "pw")
+        .await
+        .expect("registers");
+
+    let incomplete = fixture
+        .service
+        .save_ldap(
+            true,
+            String::new(),
+            389,
+            "cn=admin,dc=example,dc=com".to_owned(),
+            Some("directory-secret".to_owned()),
+            "ou=people,dc=example,dc=com".to_owned(),
+            false,
+        )
+        .await
+        .expect_err("a server is required");
+    assert!(
+        matches!(
+            incomplete,
+            DomainError::Validation {
+                field: "server",
+                ..
+            }
+        ),
+        "{incomplete}"
+    );
+
+    let saved = fixture
+        .service
+        .save_ldap(
+            true,
+            "ldap.example.com".to_owned(),
+            636,
+            "cn=admin,dc=example,dc=com".to_owned(),
+            Some("directory-secret".to_owned()),
+            "ou=people,dc=example,dc=com".to_owned(),
+            true,
+        )
+        .await
+        .expect("saves LDAP");
+    assert!(saved.is_enabled());
+    assert_eq!(saved.bind_password_ciphertext(), Some("terces-yrotcerid"));
+    assert_eq!(
+        fixture.service.ldap().await.expect("loads"),
+        Some(saved.clone())
+    );
+
+    fixture
+        .directory
+        .accept_password(Some("directory-pw".to_owned()));
+    let accepted = fixture
+        .service
+        .login(&credentials("user@example.com", "directory-pw"))
+        .await
+        .expect("directory credentials log in");
+    assert!(matches!(accepted, LoginOutcome::Authenticated(_)));
+
+    let refused = fixture
+        .service
+        .login(&credentials("user@example.com", "pw"))
+        .await
+        .expect_err("the local password does not bypass LDAP");
+    assert_eq!(refused, DomainError::Forbidden);
+
+    // Updating the server without a new password keeps the stored ciphertext.
+    let updated = fixture
+        .service
+        .save_ldap(
+            true,
+            "ldap2.example.com".to_owned(),
+            636,
+            "cn=admin,dc=example,dc=com".to_owned(),
+            None,
+            "ou=people,dc=example,dc=com".to_owned(),
+            true,
+        )
+        .await
+        .expect("updates LDAP");
+    assert_eq!(
+        updated.bind_password_ciphertext(),
+        saved.bind_password_ciphertext()
+    );
+}
+
+#[tokio::test]
+async fn throttle_bans_after_repeated_failures_and_recovers_after_the_wait() {
+    let fixture = fixture();
+    fixture
+        .service
+        .register("user@example.com", "pw")
+        .await
+        .expect("registers");
+
+    let saved = fixture
+        .service
+        .save_throttle(2, 60)
+        .await
+        .expect("saves throttle");
+    assert_eq!(saved.max_attempts(), 2);
+    assert_eq!(saved.ban_seconds(), 60);
+    assert_eq!(fixture.service.throttle().await.expect("loads"), saved);
+
+    for _ in 0..2 {
+        let failed = fixture
+            .service
+            .login(&credentials("user@example.com", "wrong"))
+            .await
+            .expect_err("wrong password");
+        assert_eq!(failed, DomainError::Forbidden);
+    }
+
+    let banned = fixture
+        .service
+        .login(&credentials("user@example.com", "pw"))
+        .await
+        .expect_err("banned");
+    assert_eq!(
+        banned,
+        DomainError::RateLimited {
+            retry_after_seconds: 60
+        }
+    );
+
+    fixture.clock.advance(61);
+    let recovered = fixture
+        .service
+        .login(&credentials("user@example.com", "pw"))
+        .await
+        .expect("ban elapsed");
+    assert!(matches!(recovered, LoginOutcome::Authenticated(_)));
+}
+
+#[tokio::test]
+async fn a_successful_login_clears_previous_failures() {
+    let fixture = fixture();
+    fixture
+        .service
+        .register("user@example.com", "pw")
+        .await
+        .expect("registers");
+    fixture
+        .service
+        .save_throttle(2, 60)
+        .await
+        .expect("saves throttle");
+
+    fixture
+        .service
+        .login(&credentials("user@example.com", "wrong"))
+        .await
+        .expect_err("wrong password");
+    fixture
+        .service
+        .login(&credentials("user@example.com", "pw"))
+        .await
+        .expect("succeeds");
+    fixture
+        .service
+        .login(&credentials("user@example.com", "wrong"))
+        .await
+        .expect_err("wrong password");
+    let accepted = fixture
+        .service
+        .login(&credentials("user@example.com", "pw"))
+        .await
+        .expect("not banned");
+    assert!(matches!(accepted, LoginOutcome::Authenticated(_)));
+}
+
 fn assert_eq_external(
     actual: Option<leaf_kernel::id::UserId>,
     expected: Option<leaf_kernel::id::UserId>,

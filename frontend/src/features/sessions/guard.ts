@@ -46,18 +46,3 @@ export async function requireSession(
 
   return session
 }
-
-/// The admin guard: a signed-in account that is not an administrator goes back
-/// to the dashboard.
-///
-/// The panel refuses an admin request either way, so this only keeps a screen
-/// the account cannot use out of the way; the API's refusal still decides.
-export async function requireAdmin(queryClient: QueryClient) {
-  const session = await requireSession(queryClient)
-
-  if (!session.is_admin) {
-    throw redirect({ to: "/" })
-  }
-
-  return session
-}

@@ -18,13 +18,17 @@ test("capture the panel", async ({ page }) => {
   await page.screenshot({ path: `${shots}/01-register.png` })
 
   await page.getByLabel("Email").fill(admin)
-  await page.getByLabel("Password").fill(password)
+  await page.getByLabel("Password", { exact: true }).fill(password)
   await page.getByRole("button", { name: "Create account" }).click()
-  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible()
+  await expect(
+    page.getByRole("heading", { name: "Dashboard", exact: true }),
+  ).toBeVisible()
 
   // A node, which the worker's heartbeat turns online.
-  await page.getByRole("link", { name: "Admin" }).click()
-  await page.getByRole("link", { name: "Nodes" }).click()
+  await page.getByRole("button", { name: "Account menu" }).click()
+  await page.getByRole("menuitem", { name: "Admin dashboard" }).click()
+  await page.getByRole("button", { name: "Infrastructure" }).click()
+  await page.getByRole("link", { name: "Nodes", exact: true }).click()
   await page.locator("#node-name").fill("agent")
   await page.locator("#node-hostname").fill("127.0.0.1")
   await page.locator("#node-port").fill("7171")
@@ -36,7 +40,10 @@ test("capture the panel", async ({ page }) => {
   await page.screenshot({ path: `${shots}/05-admin-nodes.png` })
 
   // Two servers: a container and a game server.
-  await page.getByRole("link", { name: "Servers" }).click()
+  await page
+    .getByRole("link", { name: "Back to dashboard", exact: true })
+    .click()
+  await page.getByRole("link", { name: "Servers", exact: true }).click()
   await page.getByRole("button", { name: "New server" }).click()
   await page.locator("#name").fill("web-01")
   await page.getByRole("button", { name: "Create" }).click()
@@ -46,8 +53,9 @@ test("capture the panel", async ({ page }) => {
 
   await page.getByRole("button", { name: "New server" }).click()
   await page.locator("#name").fill("minecraft-01")
-  await page.getByLabel("Kind").selectOption("game")
-  await expect(page.getByLabel("Kind")).toHaveValue("game")
+  await page.getByLabel("Kind").click()
+  await page.getByRole("option", { name: "Game server" }).click()
+  await expect(page.getByLabel("Kind")).toContainText("Game server")
   await page.getByRole("button", { name: "Create" }).click()
   await expect(page.getByRole("cell", { name: "minecraft-01" })).toBeVisible()
 
@@ -62,7 +70,7 @@ test("capture the panel", async ({ page }) => {
   // The detail screen of the running container: live usage and the spec.
   await page
     .getByRole("row", { name: /web-01/ })
-    .getByRole("link", { name: "Open" })
+    .getByRole("link", { name: "Open", exact: true })
     .click()
   await expect(page.getByText("Live usage")).toBeVisible()
   // Recharts draws a curve once it has two points, and the stream ticks every
@@ -102,21 +110,33 @@ test("capture the panel", async ({ page }) => {
     .toContain("status")
   await page.screenshot({ path: `${shots}/07-server-console.png` })
 
-  await page.getByRole("link", { name: "Dashboard" }).click()
-  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible()
+  await page.getByRole("link", { name: "Alkalines Leaf", exact: true }).click()
+  await expect(
+    page.getByRole("heading", { name: "Dashboard", exact: true }),
+  ).toBeVisible()
   await page.screenshot({ path: `${shots}/02-dashboard.png` })
 
-  await page.getByRole("link", { name: "Settings" }).click()
-  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible()
+  await page.getByRole("link", { name: "Settings", exact: true }).click()
+  await expect(
+    page.getByRole("heading", { name: "Settings", exact: true }),
+  ).toBeVisible()
   await page.screenshot({ path: `${shots}/08-account.png` })
 
-  await page.getByRole("link", { name: "Admin" }).click()
-  await page.getByRole("link", { name: "Users" }).click()
-  await expect(page.getByRole("heading", { name: "Users" })).toBeVisible()
+  await page.getByRole("button", { name: "Account menu" }).click()
+  await page.getByRole("menuitem", { name: "Admin dashboard" }).click()
+  await page.getByRole("button", { name: "Access" }).click()
+  await page.getByRole("link", { name: "Users", exact: true }).click()
+  await expect(
+    page.getByRole("heading", { name: "Users", exact: true }),
+  ).toBeVisible()
   await page.screenshot({ path: `${shots}/09-admin-users.png` })
   // A phone, which is where a panel is often opened first.
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.getByRole("link", { name: "Dashboard" }).click()
-  await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible()
+  await page
+    .getByRole("link", { name: "Back to dashboard", exact: true })
+    .click()
+  await expect(
+    page.getByRole("heading", { name: "Dashboard", exact: true }),
+  ).toBeVisible()
   await page.screenshot({ path: `${shots}/10-dashboard-phone.png` })
 })

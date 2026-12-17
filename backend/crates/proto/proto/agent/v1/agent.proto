@@ -5,8 +5,8 @@ package agent.v1;
 // The service a node agent exposes to the panel. Every panel -> node call goes
 // through it; mTLS is the transport's job, not a message field.
 service NodeAgent {
-  // Identity of the node: which instance kinds it hosts and the versions of the
-  // software it runs.
+  // Identity of the node: which instance kinds it hosts, the operations it
+  // serves, and the versions of the software it runs.
   rpc GetNodeInfo(NodeInfoRequest) returns (NodeInfo);
 
   // Node-level resource readings, repeated until the caller cancels.
@@ -30,6 +30,63 @@ service NodeAgent {
 
   // Bidirectional console: input flows to the instance, output flows back.
   rpc Console(stream ConsoleInput) returns (stream ConsoleOutput);
+
+  // --- Media ---------------------------------------------------------------
+  rpc ListMedia(ListMediaRequest) returns (ListMediaResponse);
+  rpc DownloadMedia(DownloadMediaRequest) returns (stream ProvisionProgress);
+  rpc DeleteMedia(DeleteMediaRequest) returns (DeleteMediaResponse);
+  rpc CreateTemplate(CreateTemplateRequest) returns (stream ProvisionProgress);
+  rpc AttachIso(AttachIsoRequest) returns (AttachIsoResponse);
+  rpc DetachIso(DetachIsoRequest) returns (DetachIsoResponse);
+
+  // --- Storage -------------------------------------------------------------
+  rpc ListPools(ListPoolsRequest) returns (ListPoolsResponse);
+  rpc CreateVolume(CreateVolumeRequest) returns (VolumeResponse);
+  rpc DeleteVolume(DeleteVolumeRequest) returns (DeleteVolumeResponse);
+  rpc ResizeVolume(ResizeVolumeRequest) returns (VolumeResponse);
+  rpc ResizeDisk(ResizeDiskRequest) returns (ResizeDiskResponse);
+  rpc ListOrphanedDisks(ListOrphanedDisksRequest) returns (ListOrphanedDisksResponse);
+  rpc RemoveOrphanedDisk(RemoveOrphanedDiskRequest) returns (RemoveOrphanedDiskResponse);
+  rpc ListSmart(ListSmartRequest) returns (ListSmartResponse);
+  rpc ListRaid(ListRaidRequest) returns (ListRaidResponse);
+
+  // --- Lifecycle -----------------------------------------------------------
+  rpc Rebuild(RebuildRequest) returns (stream ProvisionProgress);
+  rpc Clone(CloneRequest) returns (stream ProvisionProgress);
+  rpc Rescue(RescueRequest) returns (RescueResponse);
+  rpc DisableRescue(DisableRescueRequest) returns (DisableRescueResponse);
+  rpc Resize(ResizeRequest) returns (stream ProvisionProgress);
+  rpc Migrate(MigrateRequest) returns (stream ProvisionProgress);
+  rpc MigrateDisk(MigrateDiskRequest) returns (MigrateDiskResponse);
+  rpc SetHostname(SetHostnameRequest) returns (SetHostnameResponse);
+  rpc SetRootPassword(SetRootPasswordRequest) returns (SetRootPasswordResponse);
+  rpc RestoreBackup(RestoreBackupRequest) returns (RestoreBackupResponse);
+
+  // --- Network -------------------------------------------------------------
+  rpc ApplyFirewall(ApplyFirewallRequest) returns (ApplyFirewallResponse);
+  rpc RemoveFirewall(RemoveFirewallRequest) returns (RemoveFirewallResponse);
+  rpc ConfigureVpcSubnet(ConfigureVpcSubnetRequest) returns (ConfigureVpcSubnetResponse);
+  rpc ConfigureVpcTunnel(ConfigureVpcTunnelRequest) returns (ConfigureVpcTunnelResponse);
+  rpc RebuildDhcp(RebuildDhcpRequest) returns (RebuildDhcpResponse);
+  rpc GetBandwidthUsage(GetBandwidthUsageRequest) returns (GetBandwidthUsageResponse);
+  rpc ApplySpeedCaps(ApplySpeedCapsRequest) returns (ApplySpeedCapsResponse);
+
+  // --- Console (VNC) -------------------------------------------------------
+  rpc OpenVnc(OpenVncRequest) returns (VncSessionResponse);
+  rpc SetVncPassword(SetVncPasswordRequest) returns (SetVncPasswordResponse);
+  rpc ListVncKeymaps(ListVncKeymapsRequest) returns (ListVncKeymapsResponse);
+
+  // --- Passthrough ---------------------------------------------------------
+  rpc ListPassthroughDevices(ListPassthroughDevicesRequest)
+      returns (ListPassthroughDevicesResponse);
+  rpc AttachPassthroughDevice(AttachPassthroughDeviceRequest)
+      returns (AttachPassthroughDeviceResponse);
+  rpc DetachPassthroughDevice(DetachPassthroughDeviceRequest)
+      returns (DetachPassthroughDeviceResponse);
+
+  // --- Tools ---------------------------------------------------------------
+  // Run one non-interactive command inside an instance and capture its output.
+  rpc ExecInstance(ExecInstanceRequest) returns (ExecInstanceResponse);
 }
 
 // What kind of instance a node can host.
@@ -56,6 +113,7 @@ enum PowerAction {
   POWER_ACTION_START = 1;
   POWER_ACTION_STOP = 2;
   POWER_ACTION_RESTART = 3;
+  POWER_ACTION_FORCE_STOP = 4;
 }
 
 // The resources an instance is created with. Provider-specific settings ride in
@@ -76,6 +134,8 @@ message NodeInfo {
   repeated InstanceKind kinds = 2;
   // Software the node runs, keyed by name (`incus`, `wings`, `agent`).
   map<string, string> software_versions = 3;
+  // Operations the node's providers serve, by capability name.
+  repeated string capabilities = 4;
 }
 
 message NodeStatsRequest {}
@@ -176,4 +236,376 @@ message ConsoleInput {
 
 message ConsoleOutput {
   bytes data = 1;
+}
+
+// --- Media -----------------------------------------------------------------
+
+enum MediaKind {
+  MEDIA_KIND_UNSPECIFIED = 0;
+  MEDIA_KIND_TEMPLATE = 1;
+  MEDIA_KIND_ISO = 2;
+}
+
+message MediaEntry {
+  string id = 1;
+  string name = 2;
+  MediaKind kind = 3;
+  bool available = 4;
+  uint64 size_bytes = 5;
+}
+
+message ListMediaRequest {
+  MediaKind kind = 1;
+}
+
+message ListMediaResponse {
+  repeated MediaEntry entries = 1;
+}
+
+message DownloadMediaRequest {
+  MediaKind kind = 1;
+  string id = 2;
+  string name = 3;
+  string source = 4;
+}
+
+message DeleteMediaRequest {
+  MediaKind kind = 1;
+  string id = 2;
+}
+
+message DeleteMediaResponse {}
+
+message CreateTemplateRequest {
+  string provider_id = 1;
+  string name = 2;
+  string description = 3;
+}
+
+message AttachIsoRequest {
+  string provider_id = 1;
+  string iso_id = 2;
+  string slot = 3;
+  bool boot = 4;
+}
+
+message AttachIsoResponse {}
+
+message DetachIsoRequest {
+  string provider_id = 1;
+  string slot = 2;
+}
+
+message DetachIsoResponse {}
+
+// --- Storage ---------------------------------------------------------------
+
+message ListPoolsRequest {}
+
+message PoolInfo {
+  string name = 1;
+  string kind = 2;
+  optional uint64 total_bytes = 3;
+  optional uint64 used_bytes = 4;
+}
+
+message ListPoolsResponse {
+  repeated PoolInfo pools = 1;
+}
+
+message VolumeInfo {
+  string name = 1;
+  string pool = 2;
+  uint64 size_gb = 3;
+  string attached_to = 4;
+}
+
+message CreateVolumeRequest {
+  string pool = 1;
+  string name = 2;
+  uint64 size_gb = 3;
+}
+
+message DeleteVolumeRequest {
+  string pool = 1;
+  string name = 2;
+}
+
+message DeleteVolumeResponse {}
+
+message ResizeVolumeRequest {
+  string pool = 1;
+  string name = 2;
+  uint64 size_gb = 3;
+}
+
+message VolumeResponse {
+  VolumeInfo volume = 1;
+}
+
+message ResizeDiskRequest {
+  string provider_id = 1;
+  string disk = 2;
+  uint64 size_gb = 3;
+  bool resize_filesystem = 4;
+}
+
+message ResizeDiskResponse {
+  uint64 volume_size_gb = 1;
+  string filesystem_error = 2;
+}
+
+message ListOrphanedDisksRequest {}
+
+message OrphanedDiskInfo {
+  string id = 1;
+  string pool = 2;
+  uint64 size_gb = 3;
+}
+
+message ListOrphanedDisksResponse {
+  repeated OrphanedDiskInfo disks = 1;
+}
+
+message RemoveOrphanedDiskRequest {
+  string id = 1;
+}
+
+message RemoveOrphanedDiskResponse {}
+
+message ListSmartRequest {}
+
+message SmartDiskInfo {
+  string device = 1;
+  string health = 2;
+}
+
+message ListSmartResponse {
+  repeated SmartDiskInfo disks = 1;
+}
+
+message ListRaidRequest {}
+
+message RaidArrayInfo {
+  string device = 1;
+  string state = 2;
+}
+
+message ListRaidResponse {
+  repeated RaidArrayInfo arrays = 1;
+}
+
+// --- Lifecycle -------------------------------------------------------------
+
+message RebuildRequest {
+  string provider_id = 1;
+  string template = 2;
+  string root_password = 3;
+  string hostname = 4;
+}
+
+message CloneRequest {
+  string provider_id = 1;
+  string name = 2;
+  bool snapshot = 3;
+  bool include_disks = 4;
+  string target_node = 5;
+}
+
+message RescueRequest {
+  string provider_id = 1;
+  string password = 2;
+}
+
+message RescueResponse {}
+
+message DisableRescueRequest {
+  string provider_id = 1;
+}
+
+message DisableRescueResponse {}
+
+message ResizeRequest {
+  string provider_id = 1;
+  uint32 cores = 2;
+  uint64 memory_mb = 3;
+  uint64 disk_gb = 4;
+  bool live = 5;
+}
+
+message MigrateRequest {
+  string provider_id = 1;
+  string target_node = 2;
+  bool live = 3;
+  bool disk_only = 4;
+  string pool = 5;
+  string format = 6;
+}
+
+message MigrateDiskRequest {
+  string provider_id = 1;
+  string from_pool = 2;
+  string to_pool = 3;
+  string format = 4;
+}
+
+message MigrateDiskResponse {}
+
+message SetHostnameRequest {
+  string provider_id = 1;
+  string hostname = 2;
+}
+
+message SetHostnameResponse {}
+
+message SetRootPasswordRequest {
+  string provider_id = 1;
+  string password = 2;
+}
+
+message SetRootPasswordResponse {}
+
+message RestoreBackupRequest {
+  string provider_id = 1;
+  string archive = 2;
+}
+
+message RestoreBackupResponse {}
+
+// --- Network ---------------------------------------------------------------
+
+message FirewallRuleSpec {
+  string action = 1;
+  string protocol = 2;
+  string source = 3;
+  string destination = 4;
+  string ports = 5;
+}
+
+message ApplyFirewallRequest {
+  string provider_id = 1;
+  repeated FirewallRuleSpec rules = 2;
+}
+
+message ApplyFirewallResponse {}
+
+message RemoveFirewallRequest {
+  string provider_id = 1;
+}
+
+message RemoveFirewallResponse {}
+
+message ConfigureVpcSubnetRequest {
+  string subnet_id = 1;
+  string cidr = 2;
+  string gateway = 3;
+  bool dhcp = 4;
+}
+
+message ConfigureVpcSubnetResponse {}
+
+message ConfigureVpcTunnelRequest {
+  string peering_id = 1;
+  string local_vpc = 2;
+  string remote_vpc = 3;
+  string endpoint = 4;
+}
+
+message ConfigureVpcTunnelResponse {}
+
+message RebuildDhcpRequest {
+  string network = 1;
+}
+
+message RebuildDhcpResponse {}
+
+message GetBandwidthUsageRequest {
+  string provider_id = 1;
+}
+
+message GetBandwidthUsageResponse {
+  uint64 rx_bytes = 1;
+  uint64 tx_bytes = 2;
+}
+
+message ApplySpeedCapsRequest {
+  string provider_id = 1;
+  uint64 upload_kbps = 2;
+  uint64 download_kbps = 3;
+}
+
+message ApplySpeedCapsResponse {}
+
+// --- Console (VNC) ---------------------------------------------------------
+
+message OpenVncRequest {
+  string provider_id = 1;
+  string keymap = 2;
+}
+
+message VncSessionResponse {
+  string provider_id = 1;
+  string host = 2;
+  uint32 port = 3;
+  string password = 4;
+  string keymap = 5;
+  string websocket_path = 6;
+}
+
+message SetVncPasswordRequest {
+  string provider_id = 1;
+  string password = 2;
+}
+
+message SetVncPasswordResponse {}
+
+message ListVncKeymapsRequest {}
+
+message ListVncKeymapsResponse {
+  repeated string keymaps = 1;
+}
+
+// --- Passthrough -----------------------------------------------------------
+
+message PassthroughDeviceInfo {
+  string id = 1;
+  string name = 2;
+  string kind = 3;
+  string vendor = 4;
+  string product = 5;
+  string assigned_to = 6;
+}
+
+message ListPassthroughDevicesRequest {}
+
+message ListPassthroughDevicesResponse {
+  repeated PassthroughDeviceInfo devices = 1;
+}
+
+message AttachPassthroughDeviceRequest {
+  string provider_id = 1;
+  string device_id = 2;
+  string kind = 3;
+}
+
+message AttachPassthroughDeviceResponse {}
+
+message DetachPassthroughDeviceRequest {
+  string provider_id = 1;
+  string device_id = 2;
+}
+
+message DetachPassthroughDeviceResponse {}
+
+// --- Tools -----------------------------------------------------------------
+
+message ExecInstanceRequest {
+  string provider_id = 1;
+  repeated string command = 2;
+}
+
+message ExecInstanceResponse {
+  int32 exit_code = 1;
+  string stdout = 2;
+  string stderr = 3;
 }

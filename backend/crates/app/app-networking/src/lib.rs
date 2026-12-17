@@ -1,0 +1,790 @@
+//! `NetworkingService`: IP pools, IPv6 subnets, VPCs, security groups, NAT
+//! gateways, peering, and bandwidth metering with overuse suspension.
+//!
+//! Bandwidth accounting is the place where the domain and the server record
+//! meet: a month's usage over the limit suspends the server's network, and
+//! unsuspending clears the flag.
+
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::sync::Arc;
+
+use domain_networking::{
+    BandwidthRecord, BandwidthSample, IpLogAction, IpLogEntry, IpPool, IpPoolId, IpPoolRepository,
+    Ipv4Cidr, Ipv6Cidr, Ipv6Subnet, Ipv6SubnetId, Ipv6SubnetRepository, NatGateway, NatGatewayId,
+    NetworkOperationsRepository, Peering, PeeringId, PoolIp, SecurityGroup, SecurityGroupId,
+    SecurityGroupRepository, SecurityRule, ServerGroupId, Vpc, VpcId, VpcRepository, VpcSubnet,
+    VpcSubnetId,
+};
+use domain_nodes::NodeGateway;
+use domain_operations::{AuditLogEntry, AuditLogId, AuditLogKind, AuditLogRepository};
+use domain_servers::{BandwidthLimitGb, ServerRepository, SpeedCapMbps, SpeedCaps};
+use leaf_kernel::error::DomainError;
+use leaf_kernel::id::{NodeId, ServerId, UserId};
+
+/// What a caller supplies to create an IP pool.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewIpPool {
+    /// The pool name.
+    pub name: String,
+    /// The subnet in CIDR notation.
+    pub cidr: String,
+    /// The gateway address inside the subnet.
+    pub gateway: Ipv4Addr,
+}
+
+/// IP pool, VPC, security group, peering, and bandwidth use cases.
+pub struct NetworkingService {
+    pools: Arc<dyn IpPoolRepository>,
+    ipv6: Arc<dyn Ipv6SubnetRepository>,
+    vpcs: Arc<dyn VpcRepository>,
+    groups: Arc<dyn SecurityGroupRepository>,
+    operations: Arc<dyn NetworkOperationsRepository>,
+    servers: Arc<dyn ServerRepository>,
+    gateway: Arc<dyn NodeGateway>,
+    logs: Arc<dyn AuditLogRepository>,
+    plans: Arc<dyn domain_platform::VpsPlanRepository>,
+}
+
+impl NetworkingService {
+    /// Build the service over its ports.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the networking service composes every network port in one place"
+    )]
+    #[must_use]
+    pub fn new(
+        pools: Arc<dyn IpPoolRepository>,
+        ipv6: Arc<dyn Ipv6SubnetRepository>,
+        vpcs: Arc<dyn VpcRepository>,
+        groups: Arc<dyn SecurityGroupRepository>,
+        operations: Arc<dyn NetworkOperationsRepository>,
+        servers: Arc<dyn ServerRepository>,
+        gateway: Arc<dyn NodeGateway>,
+        logs: Arc<dyn AuditLogRepository>,
+        plans: Arc<dyn domain_platform::VpsPlanRepository>,
+    ) -> Self {
+        Self {
+            pools,
+            ipv6,
+            vpcs,
+            groups,
+            operations,
+            servers,
+            gateway,
+            logs,
+            plans,
+        }
+    }
+
+    /// Create an IPv4 pool.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for a blank name, malformed CIDR, or
+    /// gateway outside the subnet.
+    pub async fn create_pool(&self, new: NewIpPool) -> Result<IpPool, DomainError> {
+        let cidr = Ipv4Cidr::parse(&new.cidr)?;
+        let pool = IpPool::new(IpPoolId::new(), new.name, cidr, new.gateway)?;
+        self.pools.create(&pool).await?;
+        Ok(pool)
+    }
+
+    /// Every IPv4 pool.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn list_pools(&self) -> Result<Vec<IpPool>, DomainError> {
+        self.pools.list().await
+    }
+
+    /// Pools serving a node.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn pools_on(&self, node: NodeId) -> Result<Vec<IpPool>, DomainError> {
+        self.pools.list_by_node(node).await
+    }
+
+    /// Add an address to a pool.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown pool,
+    /// [`DomainError::Validation`] for an address outside the subnet, and
+    /// [`DomainError::Conflict`] for a duplicate.
+    pub async fn add_address(
+        &self,
+        id: IpPoolId,
+        address: Ipv4Addr,
+    ) -> Result<IpPool, DomainError> {
+        let mut pool = self
+            .pools
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("ip pool"))?;
+        pool.add_address(PoolIp::new(domain_networking::IpAddressId::new(), address))?;
+        self.pools.update(&pool).await?;
+        Ok(pool)
+    }
+
+    /// Allocate the next free address in a pool to a server.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown pool,
+    /// [`DomainError::Conflict`] when the pool is exhausted.
+    pub async fn allocate(
+        &self,
+        id: IpPoolId,
+        server: ServerId,
+        actor: Option<UserId>,
+        now: jiff::Timestamp,
+    ) -> Result<PoolIp, DomainError> {
+        let mut pool = self
+            .pools
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("ip pool"))?;
+        let allocated = pool.allocate(server)?;
+        self.pools.update(&pool).await?;
+        self.operations
+            .append_ip_log(&IpLogEntry::new(
+                domain_networking::IpLogId::new(),
+                Some(server),
+                IpAddr::V4(allocated.address()),
+                actor,
+                IpLogAction::Allocate,
+                now,
+            ))
+            .await?;
+        Ok(allocated)
+    }
+
+    /// Release every address a server holds across pools.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn release_server(
+        &self,
+        server: ServerId,
+        actor: Option<UserId>,
+        now: jiff::Timestamp,
+    ) -> Result<(), DomainError> {
+        for mut pool in self.pools.list().await? {
+            let addresses = pool.addresses_for(server);
+            if addresses.is_empty() {
+                continue;
+            }
+            pool.release_server(server);
+            self.pools.update(&pool).await?;
+            for address in addresses {
+                self.operations
+                    .append_ip_log(&IpLogEntry::new(
+                        domain_networking::IpLogId::new(),
+                        Some(server),
+                        IpAddr::V4(address.address()),
+                        actor,
+                        IpLogAction::Release,
+                        now,
+                    ))
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Set the PTR name for an address in a pool.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown pool or address and
+    /// [`DomainError::Validation`] for a blank name.
+    pub async fn set_ptr(
+        &self,
+        pool_id: IpPoolId,
+        address: Ipv4Addr,
+        ptr: String,
+    ) -> Result<IpPool, DomainError> {
+        let mut pool = self
+            .pools
+            .find_by_id(pool_id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("ip pool"))?;
+        pool.set_ptr(address, ptr)?;
+        self.pools.update(&pool).await?;
+        Ok(pool)
+    }
+
+    /// IP log entries for a server.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn server_ip_log(&self, server: ServerId) -> Result<Vec<IpLogEntry>, DomainError> {
+        self.operations.list_ip_log(server).await
+    }
+
+    /// Every IP log entry.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn all_ip_logs(&self) -> Result<Vec<IpLogEntry>, DomainError> {
+        self.operations.list_all_ip_logs().await
+    }
+
+    /// Create an IPv6 subnet.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for a malformed CIDR or gateway
+    /// outside the subnet.
+    pub async fn create_ipv6(
+        &self,
+        cidr: String,
+        gateway: Ipv6Addr,
+    ) -> Result<Ipv6Subnet, DomainError> {
+        let cidr = Ipv6Cidr::parse(&cidr)?;
+        let subnet = Ipv6Subnet::new(Ipv6SubnetId::new(), cidr, gateway)?;
+        self.ipv6.create(&subnet).await?;
+        Ok(subnet)
+    }
+
+    /// Every IPv6 subnet.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn list_ipv6(&self) -> Result<Vec<Ipv6Subnet>, DomainError> {
+        self.ipv6.list().await
+    }
+
+    /// Allocate the next address from an IPv6 subnet.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown subnet and
+    /// [`DomainError::Conflict`] when exhausted.
+    pub async fn allocate_ipv6(&self, id: Ipv6SubnetId) -> Result<Ipv6Addr, DomainError> {
+        let mut subnet = self
+            .ipv6
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("ipv6 subnet"))?;
+        let address = subnet.allocate()?;
+        self.ipv6.update(&subnet).await?;
+        Ok(address)
+    }
+
+    /// Create a VPC.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for a blank name and
+    /// [`DomainError::Conflict`] for a duplicate name in the same group.
+    pub async fn create_vpc(
+        &self,
+        name: String,
+        owner: UserId,
+        group: ServerGroupId,
+    ) -> Result<Vpc, DomainError> {
+        let vpc = Vpc::new(VpcId::new(), name, owner, group)?;
+        for existing in self.vpcs.list().await? {
+            vpc.ensure_unique_name(&existing)?;
+        }
+        self.vpcs.create(&vpc).await?;
+        Ok(vpc)
+    }
+
+    /// Every VPC, narrowed to the caller's own unless an administrator.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn list_vpcs(&self, owner: UserId, admin: bool) -> Result<Vec<Vpc>, DomainError> {
+        let vpcs = self.vpcs.list().await?;
+        if admin {
+            return Ok(vpcs);
+        }
+        Ok(vpcs
+            .into_iter()
+            .filter(|vpc| vpc.owner() == owner)
+            .collect())
+    }
+
+    /// Add a subnet to a VPC.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown VPC and
+    /// [`DomainError::Validation`] for an overlapping CIDR or gateway outside
+    /// the subnet.
+    pub async fn add_vpc_subnet(
+        &self,
+        vpc_id: VpcId,
+        cidr: String,
+        gateway: Ipv4Addr,
+    ) -> Result<Vpc, DomainError> {
+        let mut vpc = self
+            .vpcs
+            .find_by_id(vpc_id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("vpc"))?;
+        let subnet = VpcSubnet::new(VpcSubnetId::new(), Ipv4Cidr::parse(&cidr)?, gateway)?;
+        vpc.add_subnet(subnet)?;
+        self.vpcs.update(&vpc).await?;
+        Ok(vpc)
+    }
+
+    /// Delete a VPC with no attached servers.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown VPC and
+    /// [`DomainError::Conflict`] when servers are attached.
+    pub async fn delete_vpc(&self, id: VpcId) -> Result<(), DomainError> {
+        let vpc = self
+            .vpcs
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("vpc"))?;
+        vpc.ensure_deletable()?;
+        self.vpcs.delete(id).await
+    }
+
+    /// Attach a server to a VPC subnet, allocating an address.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown VPC and
+    /// [`DomainError::Conflict`] when the subnet is exhausted.
+    pub async fn attach_vpc_server(
+        &self,
+        vpc_id: VpcId,
+        server: ServerId,
+    ) -> Result<Vpc, DomainError> {
+        let mut vpc = self
+            .vpcs
+            .find_by_id(vpc_id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("vpc"))?;
+        let Some(subnet) = vpc.subnets().first().cloned() else {
+            return Err(DomainError::conflict("the vpc has no subnet"));
+        };
+        let record = self
+            .servers
+            .find_by_id(server)
+            .await?
+            .ok_or_else(|| DomainError::not_found("server"))?;
+        // A VPC attachment is a plan feature; a plan that withholds it refuses
+        // the attach before the subnet changes.
+        if let Some(plan_id) = record.plan_id()
+            && let Some(plan) = self
+                .plans
+                .find_by_id(domain_platform::VpsPlanId::from_uuid(plan_id))
+                .await?
+            && !plan.features().vpc
+        {
+            return Err(DomainError::Forbidden);
+        }
+        let mut subnet = subnet;
+        subnet.attach(server)?;
+        let id = subnet.id();
+        vpc.remove_subnet(id)?;
+        vpc.add_subnet(subnet)?;
+        self.vpcs.update(&vpc).await?;
+        Ok(vpc)
+    }
+
+    /// Create a security group.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for a blank name.
+    pub async fn create_security_group(
+        &self,
+        name: String,
+        owner: Option<UserId>,
+    ) -> Result<SecurityGroup, DomainError> {
+        let group = SecurityGroup::new(SecurityGroupId::new(), name, owner)?;
+        self.groups.create(&group).await?;
+        Ok(group)
+    }
+
+    /// Every security group visible to the caller.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn list_security_groups(
+        &self,
+        owner: UserId,
+        admin: bool,
+    ) -> Result<Vec<SecurityGroup>, DomainError> {
+        let groups = self.groups.list().await?;
+        if admin {
+            return Ok(groups);
+        }
+        Ok(groups
+            .into_iter()
+            .filter(|group| group.owner().is_none_or(|holder| holder == owner))
+            .collect())
+    }
+
+    /// Add a rule to a security group.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown group and
+    /// [`DomainError::Validation`] for an invalid rule.
+    pub async fn add_security_rule(
+        &self,
+        id: SecurityGroupId,
+        rule: SecurityRule,
+    ) -> Result<SecurityGroup, DomainError> {
+        let mut group = self
+            .groups
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("security group"))?;
+        group.add_rule(rule);
+        self.groups.update(&group).await?;
+        Ok(group)
+    }
+
+    /// Delete a security group not assigned to a server.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown group and
+    /// [`DomainError::Conflict`] when assigned.
+    pub async fn delete_security_group(&self, id: SecurityGroupId) -> Result<(), DomainError> {
+        let group = self
+            .groups
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("security group"))?;
+        group.ensure_deletable()?;
+        self.groups.delete(id).await
+    }
+
+    /// Create a NAT gateway on a VPC subnet.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown VPC.
+    pub async fn create_nat(
+        &self,
+        vpc_id: VpcId,
+        subnet_id: VpcSubnetId,
+    ) -> Result<NatGateway, DomainError> {
+        let mut vpc = self
+            .vpcs
+            .find_by_id(vpc_id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("vpc"))?;
+        if !vpc.subnets().iter().any(|subnet| subnet.id() == subnet_id) {
+            return Err(DomainError::not_found("vpc subnet"));
+        }
+        let gateway = NatGateway::new(NatGatewayId::new(), subnet_id);
+        self.operations.save_nat(&gateway).await?;
+        vpc.enable_nat(gateway.id());
+        self.vpcs.update(&vpc).await?;
+        Ok(gateway)
+    }
+
+    /// Request a peering between two VPCs.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when a VPC peers with itself.
+    pub async fn request_peering(
+        &self,
+        requester: VpcId,
+        target: VpcId,
+    ) -> Result<Peering, DomainError> {
+        let peering = Peering::request(PeeringId::new(), requester, target)?;
+        self.operations.save_peering(&peering).await?;
+        Ok(peering)
+    }
+
+    /// Accept a pending peering.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown peering and
+    /// [`DomainError::Conflict`] when not pending.
+    pub async fn accept_peering(&self, id: PeeringId) -> Result<Peering, DomainError> {
+        let mut peering = self
+            .operations
+            .find_peering(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("peering"))?;
+        peering.accept()?;
+        self.operations.save_peering(&peering).await?;
+        Ok(peering)
+    }
+
+    /// Record a bandwidth sample and update the monthly record, suspending the
+    /// server's network when the limit is reached.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown server and propagates
+    /// storage failures.
+    pub async fn record_bandwidth(
+        &self,
+        server: ServerId,
+        month: &str,
+        bytes: u64,
+        now: jiff::Timestamp,
+    ) -> Result<BandwidthRecord, DomainError> {
+        let mut server_record = self
+            .servers
+            .find_by_id(server)
+            .await?
+            .ok_or_else(|| DomainError::not_found("server"))?;
+        let existing = self.operations.find_bandwidth(server, month).await?;
+        let limit = server_record.bandwidth_limit().as_bytes();
+        let mut record = existing.unwrap_or(BandwidthRecord {
+            server_id: server,
+            month: month.to_owned(),
+            used_bytes: 0,
+            limit_bytes: limit,
+        });
+        record.used_bytes = record.used_bytes.saturating_add(bytes);
+        record.limit_bytes = limit;
+        self.operations.save_bandwidth(&record).await?;
+        self.operations
+            .append_bandwidth_sample(&BandwidthSample {
+                server_id: server,
+                at: now,
+                bytes,
+            })
+            .await?;
+
+        // The server counter tracks the month too; its return value says the
+        // limit was reached on this sample. Overuse suspends the network flag,
+        // not the administrator suspension.
+        let reached = server_record.record_bandwidth(bytes);
+        if reached {
+            self.servers.update(&server_record).await?;
+            let entry = AuditLogEntry::new(
+                AuditLogId::new(),
+                AuditLogKind::Server,
+                None,
+                "bandwidth overuse suspended".to_owned(),
+                Some(server.to_string()),
+                serde_json::json!({ "used_bytes": record.used_bytes, "limit_bytes": record.limit_bytes }),
+                true,
+                now,
+            )?;
+            self.logs.append(&entry).await?;
+        } else {
+            self.servers.update(&server_record).await?;
+        }
+        Ok(record)
+    }
+
+    /// Clear a bandwidth overuse suspension.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown server.
+    pub async fn unsuspend_bandwidth(&self, server: ServerId) -> Result<(), DomainError> {
+        let mut record = self
+            .servers
+            .find_by_id(server)
+            .await?
+            .ok_or_else(|| DomainError::not_found("server"))?;
+        record.unsuspend_bandwidth();
+        self.servers.update(&record).await
+    }
+
+    /// Bandwidth records for a server.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn bandwidth_records(
+        &self,
+        server: ServerId,
+    ) -> Result<Vec<BandwidthRecord>, DomainError> {
+        self.operations.list_bandwidth(server).await
+    }
+
+    /// Bandwidth samples for a server in a time range.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn bandwidth_samples(
+        &self,
+        server: ServerId,
+        from: jiff::Timestamp,
+        to: jiff::Timestamp,
+    ) -> Result<Vec<BandwidthSample>, DomainError> {
+        self.operations
+            .list_bandwidth_samples(server, from, to)
+            .await
+    }
+
+    /// Replace a server's monthly bandwidth allowance.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown server and
+    /// [`DomainError::Validation`] for a limit out of range.
+    pub async fn set_bandwidth_limit(
+        &self,
+        server: ServerId,
+        limit_gb: u64,
+    ) -> Result<domain_servers::Server, DomainError> {
+        let mut record = self
+            .servers
+            .find_by_id(server)
+            .await?
+            .ok_or_else(|| DomainError::not_found("server"))?;
+        let limit = BandwidthLimitGb::from_gb(limit_gb)?;
+        record.set_bandwidth_limit(limit);
+        self.servers.update(&record).await?;
+        Ok(record)
+    }
+
+    /// Apply network speed caps to a server through its node.
+    ///
+    /// The node applies the caps to the running instance; the server record
+    /// carries them for reads.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown server and propagates
+    /// the node's refusal.
+    pub async fn set_speed_caps(
+        &self,
+        server: ServerId,
+        upload_mbps: u32,
+        download_mbps: u32,
+        interface_speed_mbps: u32,
+    ) -> Result<domain_servers::Server, DomainError> {
+        let mut record = self
+            .servers
+            .find_by_id(server)
+            .await?
+            .ok_or_else(|| DomainError::not_found("server"))?;
+        let caps = SpeedCaps::new(
+            SpeedCapMbps::from_mbps(upload_mbps),
+            SpeedCapMbps::from_mbps(download_mbps),
+            SpeedCapMbps::from_mbps(interface_speed_mbps),
+        )?;
+        if let Some(provider_id) = record.provider_id().map(str::to_owned) {
+            self.gateway
+                .apply_speed_caps(
+                    record.node_id(),
+                    &provider_id,
+                    u64::from(upload_mbps),
+                    u64::from(download_mbps),
+                )
+                .await?;
+        }
+        record.set_speed_caps(caps);
+        self.servers.update(&record).await?;
+        Ok(record)
+    }
+
+    /// Reset a server's bandwidth usage for a month.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown server.
+    pub async fn reset_bandwidth(&self, server: ServerId, month: &str) -> Result<(), DomainError> {
+        let mut record = self
+            .servers
+            .find_by_id(server)
+            .await?
+            .ok_or_else(|| DomainError::not_found("server"))?;
+        if let Some(mut monthly) = self.operations.find_bandwidth(server, month).await? {
+            monthly.used_bytes = 0;
+            self.operations.save_bandwidth(&monthly).await?;
+        }
+        record.reset_bandwidth_usage();
+        self.servers.update(&record).await
+    }
+}
+
+#[async_trait::async_trait]
+impl domain_servers::ServerAddressAllocator for NetworkingService {
+    async fn allocate(
+        &self,
+        node: NodeId,
+        server: ServerId,
+        actor: UserId,
+        ipv6: bool,
+    ) -> Result<Vec<domain_servers::ServerAddress>, DomainError> {
+        let pools = self.pools_on(node).await?;
+        let mut allocated = Vec::new();
+        if !pools.is_empty() {
+            let mut chosen = None;
+            for pool in &pools {
+                if pool
+                    .addresses()
+                    .iter()
+                    .any(domain_networking::PoolIp::is_free)
+                {
+                    chosen = Some(pool.id());
+                    break;
+                }
+            }
+            let pool_id =
+                chosen.ok_or_else(|| DomainError::conflict("no free ip in the node pools"))?;
+            let ip = self
+                .allocate(pool_id, server, Some(actor), jiff::Timestamp::now())
+                .await?;
+            allocated.push(domain_servers::ServerAddress {
+                address: ip.address().to_string(),
+                pool_id: Some(pool_id.to_string()),
+                primary: ip.is_primary(),
+                ipv6: false,
+            });
+        }
+        if ipv6 {
+            let subnets = self.ipv6.list_by_node(node).await?;
+            if let Some(subnet) = subnets.first() {
+                let address = self.allocate_ipv6(subnet.id()).await?;
+                allocated.push(domain_servers::ServerAddress {
+                    address: address.to_string(),
+                    pool_id: None,
+                    primary: false,
+                    ipv6: true,
+                });
+            }
+        }
+        Ok(allocated)
+    }
+
+    async fn release(&self, server: ServerId, actor: UserId) -> Result<(), DomainError> {
+        self.release_server(server, Some(actor), jiff::Timestamp::now())
+            .await
+    }
+
+    async fn list(
+        &self,
+        server: ServerId,
+    ) -> Result<Vec<domain_servers::ServerAddress>, DomainError> {
+        let mut addresses = Vec::new();
+        for pool in self.pools.list().await? {
+            for ip in pool.addresses_for(server) {
+                addresses.push(domain_servers::ServerAddress {
+                    address: ip.address().to_string(),
+                    pool_id: Some(pool.id().to_string()),
+                    primary: ip.is_primary(),
+                    ipv6: false,
+                });
+            }
+        }
+        Ok(addresses)
+    }
+}

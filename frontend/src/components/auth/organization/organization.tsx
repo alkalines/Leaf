@@ -1,9 +1,8 @@
-import { useNavigate } from "@tanstack/react-router"
+import { Link, useNavigate } from "@tanstack/react-router"
 import { cn } from "cn"
 import { ShieldCheck, User2 } from "lucide-react"
 import { useEffect, useMemo } from "react"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useOrganizations } from "@/features/settings/hooks"
 import { OrganizationPeople } from "./organization-people"
 import { OrganizationRoles } from "./organization-roles"
@@ -25,7 +24,16 @@ const VALID: Record<string, OrganizationView> = {
   roles: "roles",
 }
 
-/// Organization management shell with settings, people, and roles tabs.
+const navItems = [
+  { view: "settings", label: "Settings" },
+  { view: "people", label: "People", icon: User2 },
+  { view: "roles", label: "Roles", icon: ShieldCheck },
+] as const
+
+const navClass =
+  "flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[status=active]:bg-muted data-[status=active]:font-medium data-[status=active]:text-foreground"
+
+/// Organization management shell with settings, people, and roles links.
 export function Organization({
   className,
   hideNav,
@@ -69,61 +77,47 @@ export function Organization({
 
   if (!organization) return null
 
-  function go(next: OrganizationView) {
-    void navigate({
-      to: "/organization/$slug/$view",
-      params: { slug: organization?.slug ?? "", view: next },
-    })
-  }
-
   return (
-    <Tabs
-      value={currentView}
-      className={cn("w-full gap-4 md:gap-6", className)}
+    <div
+      className={cn(
+        "flex w-full flex-col gap-6 md:flex-row md:gap-8",
+        className,
+      )}
     >
-      <div className={cn("no-scrollbar overflow-x-auto", hideNav && "hidden")}>
-        <TabsList
+      {!hideNav ? (
+        <nav
           aria-label="Organization"
-          className="h-auto flex-wrap justify-start"
+          className="flex shrink-0 flex-col gap-1 md:w-40"
         >
-          <TabsTrigger
-            value="settings"
-            className="flex-none gap-1"
-            onClick={() => go("settings")}
-          >
-            Settings
-          </TabsTrigger>
-          <TabsTrigger
-            value="people"
-            className="flex-none gap-1"
-            onClick={() => go("people")}
-          >
-            <User2 className="text-muted-foreground" />
-            People
-          </TabsTrigger>
-          <TabsTrigger
-            value="roles"
-            className="flex-none gap-1"
-            onClick={() => go("roles")}
-          >
-            <ShieldCheck className="text-muted-foreground" />
-            Roles
-          </TabsTrigger>
-        </TabsList>
-      </div>
+          {navItems.map((item) => {
+            const Icon = "icon" in item ? item.icon : null
+            return (
+              <Link
+                key={item.view}
+                to="/organization/$slug/$view"
+                params={{ slug: organization.slug, view: item.view }}
+                className={navClass}
+              >
+                {Icon ? <Icon className="size-4" /> : null}
+                {item.label}
+              </Link>
+            )
+          })}
+        </nav>
+      ) : null}
 
-      <TabsContent value="settings" tabIndex={-1}>
-        <OrganizationSettings
-          organizationId={organization.id}
-          organizationSlug={organization.slug}
-        />
-      </TabsContent>
-      <TabsContent value="people" tabIndex={-1}>
-        <OrganizationPeople organizationId={organization.id} />
-      </TabsContent>
-      <TabsContent value="roles" tabIndex={-1}>
-        <OrganizationRoles />
-      </TabsContent>
-    </Tabs>
+      <div className="min-w-0 flex-1">
+        {currentView === "settings" ? (
+          <OrganizationSettings
+            organizationId={organization.id}
+            organizationSlug={organization.slug}
+          />
+        ) : null}
+        {currentView === "people" ? (
+          <OrganizationPeople organizationId={organization.id} />
+        ) : null}
+        {currentView === "roles" ? <OrganizationRoles /> : null}
+      </div>
+    </div>
   )
 }

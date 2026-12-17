@@ -1,0 +1,773 @@
+//! Router tests for tasks, bulk operations, audit logs, monitoring samples,
+//! and alerts.
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use axum::response::Response;
+use domain_operations::{Alert, AlertId, AlertKind, AlertSeverity, TaskId};
+use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec};
+use http_core::testing::Harness;
+use leaf_kernel::id::{NodeId, ServerId, UserId};
+use tower::ServiceExt;
+use tower_sessions::SessionManagerLayer;
+
+fn app(harness: &Harness) -> Router {
+    Router::new()
+        .merge(http_sessions::router())
+        .merge(http_operations::router())
+        .layer(SessionManagerLayer::new(harness.store.clone()))
+        .with_state(harness.state.clone())
+}
+
+async fn send(app: &Router, request: Request<Body>) -> Response {
+    app.clone()
+        .oneshot(request)
+        .await
+        .expect("the router answers")
+}
+
+async fn json(response: Response) -> serde_json::Value {
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("the body reads");
+    serde_json::from_slice(&bytes).expect("a JSON body")
+}
+
+async fn login(app: &Router, email: &str, password: &str) -> String {
+    let body = format!(r#"{{"identifier":"{email}","password":"{password}"}}"#);
+    let response = send(
+        app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/sessions")
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK, "login succeeds");
+    response
+        .headers()
+        .get("set-cookie")
+        .expect("a session cookie")
+        .to_str()
+        .expect("an ascii cookie")
+        .split(';')
+        .next()
+        .expect("the name=value pair")
+        .to_owned()
+}
+
+async fn call(
+    app: &Router,
+    method: &str,
+    cookie: &str,
+    path: &str,
+    body: Option<serde_json::Value>,
+) -> Response {
+    let builder = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("cookie", cookie)
+        .header("content-type", "application/json");
+    let body = body.map_or_else(Body::empty, |value| Body::from(value.to_string()));
+    send(app, builder.body(body).expect("a valid request")).await
+}
+
+fn server(owner: UserId, node: NodeId, name: &str) -> Server {
+    Server::new(
+        ServerId::new(),
+        ServerOwner::User(owner),
+        node,
+        name.to_owned(),
+        ServerKind::Container,
+        ServerSpec::builder()
+            .cores(1)
+            .memory_mb(512)
+            .disk_gb(10)
+            .image("images:alpine/3.22")
+            .build()
+            .expect("a valid spec"),
+    )
+    .expect("a valid server")
+}
+
+struct Fixture {
+    harness: Harness,
+    admin: String,
+    admin_id: UserId,
+    owner: String,
+    owner_id: UserId,
+    node: NodeId,
+}
+
+async fn fixture() -> Fixture {
+    let node = NodeId::new();
+    let harness = Harness::new(node);
+    let app = app(&harness);
+    let admin = harness
+        .state
+        .auth
+        .register("admin@example.com", "pw")
+        .await
+        .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
+    let owner = harness
+        .state
+        .auth
+        .register("owner@example.com", "pw")
+        .await
+        .expect("registers");
+    Fixture {
+        admin: login(&app, "admin@example.com", "pw").await,
+        admin_id: admin.id(),
+        owner: login(&app, "owner@example.com", "pw").await,
+        owner_id: owner.id(),
+        harness,
+        node,
+    }
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the task scenario covers queueing, filtering, progress, completion, and cancellation"
+)]
+async fn tasks_are_queued_filtered_and_follow_the_status_machine() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let created = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/tasks",
+        Some(serde_json::json!({
+            "task_type": "backup",
+            "subject_kind": "server",
+            "subject_id": ServerId::new().to_string()
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let task = json(created).await;
+    assert_eq!(task["task_type"], "backup");
+    assert_eq!(task["status"], "queued");
+    assert_eq!(task["progress"], 0);
+    let id = task["id"].as_str().expect("an id");
+
+    let bad_type = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/tasks",
+        Some(serde_json::json!({
+            "task_type": "explode",
+            "subject_kind": "panel"
+        })),
+    )
+    .await;
+    assert_eq!(bad_type.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let bad_subject = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/tasks",
+        Some(serde_json::json!({
+            "task_type": "backup",
+            "subject_kind": "cluster"
+        })),
+    )
+    .await;
+    assert_eq!(bad_subject.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let panel = json(
+        call(
+            &app,
+            "POST",
+            &fixture.admin,
+            "/api/v1/tasks",
+            Some(serde_json::json!({
+                "task_type": "recipe",
+                "subject_kind": "panel"
+            })),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(panel["subject"], "panel");
+
+    let listed = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/tasks?status=queued",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(listed["data"].as_array().expect("a page").len(), 2);
+
+    let bad_filter = call(
+        &app,
+        "GET",
+        &fixture.admin,
+        "/api/v1/tasks?status=sleeping",
+        None,
+    )
+    .await;
+    assert_eq!(bad_filter.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let single = call(
+        &app,
+        "GET",
+        &fixture.owner,
+        &format!("/api/v1/tasks/{id}"),
+        None,
+    )
+    .await;
+    assert_eq!(single.status(), StatusCode::OK);
+
+    let early_progress = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &format!("/api/v1/tasks/{id}/progress"),
+        Some(serde_json::json!({ "percent": 50 })),
+    )
+    .await;
+    assert_eq!(early_progress.status(), StatusCode::CONFLICT);
+
+    let started = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &format!("/api/v1/tasks/{id}/start"),
+        None,
+    )
+    .await;
+    assert_eq!(started.status(), StatusCode::OK);
+    assert_eq!(json(started).await["status"], "running");
+
+    let progressed = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &format!("/api/v1/tasks/{id}/progress"),
+        Some(serde_json::json!({ "percent": 150 })),
+    )
+    .await;
+    assert_eq!(progressed.status(), StatusCode::OK);
+    assert_eq!(json(progressed).await["progress"], 100);
+
+    let succeeded = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &format!("/api/v1/tasks/{id}/succeed"),
+        Some(serde_json::json!({ "result": { "ok": true } })),
+    )
+    .await;
+    assert_eq!(succeeded.status(), StatusCode::OK);
+    let succeeded = json(succeeded).await;
+    assert_eq!(succeeded["status"], "succeeded");
+    assert_eq!(succeeded["result"]["ok"], true);
+
+    let again = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &format!("/api/v1/tasks/{id}/cancel"),
+        None,
+    )
+    .await;
+    assert_eq!(again.status(), StatusCode::CONFLICT);
+
+    let cancellable = json(
+        call(
+            &app,
+            "POST",
+            &fixture.admin,
+            "/api/v1/tasks",
+            Some(serde_json::json!({
+                "task_type": "recipe",
+                "subject_kind": "panel"
+            })),
+        )
+        .await,
+    )
+    .await;
+    let cancellable_id = cancellable["id"].as_str().expect("an id");
+    let cancelled = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &format!("/api/v1/tasks/{cancellable_id}/cancel"),
+        None,
+    )
+    .await;
+    assert_eq!(cancelled.status(), StatusCode::OK);
+    assert_eq!(json(cancelled).await["status"], "cancelled");
+
+    let unknown = call(
+        &app,
+        "GET",
+        &fixture.admin,
+        &format!("/api/v1/tasks/{}", TaskId::new()),
+        None,
+    )
+    .await;
+    assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn bulk_actions_require_an_administrator_and_report_each_server() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let mut record = server(fixture.owner_id, fixture.node, "web");
+    record.mark_running().expect("provisioning starts");
+    fixture
+        .harness
+        .servers
+        .create(&record)
+        .await
+        .expect("stored");
+    let server_id = record.id().to_string();
+
+    let response = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/servers/bulk",
+        Some(serde_json::json!({
+            "action": "stop",
+            "servers": [server_id, ServerId::new().to_string()]
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let report = json(response).await;
+    assert_eq!(report["action"], "stop");
+    assert_eq!(report["tasks"].as_array().expect("tasks").len(), 1);
+    assert_eq!(report["failures"].as_array().expect("failures").len(), 1);
+
+    let refused = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        "/api/v1/servers/bulk",
+        Some(serde_json::json!({ "action": "stop", "servers": [server_id] })),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+
+    let bad_action = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/servers/bulk",
+        Some(serde_json::json!({ "action": "levitate", "servers": [server_id] })),
+    )
+    .await;
+    assert_eq!(bad_action.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let bad_server = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/servers/bulk",
+        Some(serde_json::json!({ "action": "stop", "servers": ["not-a-uuid"] })),
+    )
+    .await;
+    assert_eq!(bad_server.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn audit_logs_are_appended_filtered_and_pruned_by_administrators() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    fixture
+        .harness
+        .state
+        .operations
+        .log(
+            domain_operations::AuditLogKind::Admin,
+            Some(fixture.owner_id),
+            "settings.update".to_owned(),
+            Some("panel".to_owned()),
+            serde_json::json!({ "site_name": "Leaf" }),
+            true,
+            "2026-12-15T10:00:00Z".parse().expect("a timestamp"),
+        )
+        .await
+        .expect("logged");
+
+    let listed = json(call(&app, "GET", &fixture.admin, "/api/v1/logs", None).await).await;
+    let entries = listed["data"].as_array().expect("a page");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["action"], "settings.update");
+    assert_eq!(entries[0]["kind"], "admin");
+    assert_eq!(entries[0]["success"], true);
+
+    let filtered = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/logs?kind=admin&action=settings.update",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(filtered["data"].as_array().expect("a page").len(), 1);
+
+    let bad_kind = call(&app, "GET", &fixture.admin, "/api/v1/logs?kind=audit", None).await;
+    assert_eq!(bad_kind.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let bad_time = call(
+        &app,
+        "GET",
+        &fixture.admin,
+        "/api/v1/logs?from=not-a-time",
+        None,
+    )
+    .await;
+    assert_eq!(bad_time.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let refused = call(&app, "GET", &fixture.owner, "/api/v1/logs", None).await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+
+    let bad_prune = call(
+        &app,
+        "DELETE",
+        &fixture.admin,
+        "/api/v1/logs",
+        Some(serde_json::json!({ "before": "yesterday" })),
+    )
+    .await;
+    assert_eq!(bad_prune.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let pruned = call(
+        &app,
+        "DELETE",
+        &fixture.admin,
+        "/api/v1/logs",
+        Some(serde_json::json!({ "before": "2026-12-16T00:00:00Z" })),
+    )
+    .await;
+    assert_eq!(pruned.status(), StatusCode::OK);
+    assert_eq!(json(pruned).await["removed"], 1);
+
+    let after = json(call(&app, "GET", &fixture.admin, "/api/v1/logs", None).await).await;
+    assert_eq!(after["data"].as_array().expect("a page").len(), 0);
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the monitoring scenario covers samples, CPU policy suspension, alerts, and acknowledgement"
+)]
+async fn monitoring_samples_and_alerts_enforce_the_cpu_policy() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let node_sample = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &format!("/api/v1/nodes/{}/samples", fixture.node),
+        Some(serde_json::json!({ "metric": "load", "value": 0.75 })),
+    )
+    .await;
+    assert_eq!(node_sample.status(), StatusCode::CREATED);
+    let sample = json(node_sample).await;
+    assert_eq!(sample["metric"], "load");
+    assert_eq!(sample["node_id"], fixture.node.to_string());
+
+    let blank_metric = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &format!("/api/v1/nodes/{}/samples", fixture.node),
+        Some(serde_json::json!({ "metric": " ", "value": 1.0 })),
+    )
+    .await;
+    assert_eq!(blank_metric.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let missing_metric = call(
+        &app,
+        "GET",
+        &fixture.admin,
+        &format!("/api/v1/nodes/{}/samples", fixture.node),
+        None,
+    )
+    .await;
+    assert_eq!(missing_metric.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let from = "2026-12-14T00:00:00Z";
+    let node_samples = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            &format!(
+                "/api/v1/nodes/{}/samples?metric=load&from={from}",
+                fixture.node
+            ),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(node_samples.as_array().expect("a list").len(), 1);
+
+    let mut record = server(fixture.owner_id, fixture.node, "web");
+    record.mark_running().expect("provisioning starts");
+    fixture
+        .harness
+        .servers
+        .create(&record)
+        .await
+        .expect("stored");
+    let server_id = record.id().to_string();
+
+    let suspicious = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &format!("/api/v1/servers/{server_id}/samples"),
+        Some(serde_json::json!({ "metric": "cpu", "value": 95.0 })),
+    )
+    .await;
+    assert_eq!(suspicious.status(), StatusCode::CREATED);
+
+    let suspending = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &format!("/api/v1/servers/{server_id}/samples"),
+        Some(serde_json::json!({
+            "metric": "cpu",
+            "value": 95.0,
+            "sustained_minutes": 10,
+            "cpu_policy": {
+                "enabled": true,
+                "threshold_percent": 90,
+                "window_minutes": 5
+            }
+        })),
+    )
+    .await;
+    assert_eq!(suspending.status(), StatusCode::CREATED);
+
+    let suspended = fixture
+        .harness
+        .servers
+        .find_by_id(record.id())
+        .await
+        .expect("lookup works")
+        .expect("stored");
+    assert!(suspended.is_suspended());
+
+    let alerts = json(call(&app, "GET", &fixture.admin, "/api/v1/alerts", None).await).await;
+    let alerts = alerts.as_array().expect("a list");
+    assert_eq!(alerts.len(), 1);
+    assert_eq!(alerts[0]["kind"], "cpu_auto_suspend");
+    assert_eq!(alerts[0]["active"], true);
+    let alert_id = alerts[0]["id"].as_str().expect("an id");
+
+    let acknowledged = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &format!("/api/v1/alerts/{alert_id}/acknowledge"),
+        None,
+    )
+    .await;
+    assert_eq!(acknowledged.status(), StatusCode::OK);
+    let acknowledged = json(acknowledged).await;
+    assert_eq!(acknowledged["active"], false);
+    assert_eq!(
+        acknowledged["acknowledged_by"],
+        fixture.admin_id.to_string()
+    );
+
+    let again = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &format!("/api/v1/alerts/{alert_id}/acknowledge"),
+        None,
+    )
+    .await;
+    assert_eq!(again.status(), StatusCode::CONFLICT);
+
+    let unknown = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &format!("/api/v1/alerts/{}/acknowledge", AlertId::new()),
+        None,
+    )
+    .await;
+    assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+
+    let refused = call(&app, "GET", &fixture.owner, "/api/v1/alerts", None).await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+
+    let refused_samples = call(
+        &app,
+        "GET",
+        &fixture.owner,
+        &format!("/api/v1/servers/{server_id}/samples?metric=cpu"),
+        None,
+    )
+    .await;
+    assert_eq!(refused_samples.status(), StatusCode::OK);
+
+    let stranger = {
+        fixture
+            .harness
+            .state
+            .auth
+            .register("stranger@example.com", "pw")
+            .await
+            .expect("registers");
+        login(&app, "stranger@example.com", "pw").await
+    };
+    let hidden = call(
+        &app,
+        "GET",
+        &stranger,
+        &format!("/api/v1/servers/{server_id}/samples?metric=cpu"),
+        None,
+    )
+    .await;
+    assert_eq!(hidden.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn an_alert_raised_directly_can_be_listed_since_a_cutoff() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let alert = Alert::raise(
+        AlertId::new(),
+        AlertKind::NodeOffline,
+        AlertSeverity::Warning,
+        Some(fixture.node),
+        None,
+        "node stopped reporting".to_owned(),
+        "2026-12-15T10:00:00Z".parse().expect("a timestamp"),
+    );
+    fixture
+        .harness
+        .state
+        .operations
+        .raise_alert(alert)
+        .await
+        .expect("stored");
+
+    let listed = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/alerts?since=2026-12-15T09:00:00Z",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(listed.as_array().expect("a list").len(), 1);
+
+    let future = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/alerts?since=2027-01-01T00:00:00Z",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(future.as_array().expect("a list").len(), 0);
+
+    let malformed = call(
+        &app,
+        "GET",
+        &fixture.admin,
+        "/api/v1/alerts?since=tomorrow",
+        None,
+    )
+    .await;
+    assert_eq!(malformed.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn log_and_monitoring_permissions_gate_their_own_routes() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let log_reader = fixture
+        .harness
+        .state
+        .auth
+        .register("logs@example.com", "pw")
+        .await
+        .expect("registers");
+    fixture
+        .harness
+        .grant(log_reader.id(), domain_access::Permission::LogList)
+        .await;
+    let log_cookie = login(&app, "logs@example.com", "pw").await;
+
+    let listed = call(&app, "GET", &log_cookie, "/api/v1/logs", None).await;
+    assert_eq!(listed.status(), StatusCode::OK);
+
+    let prune = call(
+        &app,
+        "DELETE",
+        &log_cookie,
+        "/api/v1/logs",
+        Some(serde_json::json!({ "before": "2026-12-15T10:00:00Z" })),
+    )
+    .await;
+    assert_eq!(prune.status(), StatusCode::FORBIDDEN);
+
+    let refused_sample = call(
+        &app,
+        "POST",
+        &log_cookie,
+        &format!("/api/v1/nodes/{}/samples", NodeId::new()),
+        Some(serde_json::json!({ "metric": "cpu", "value": 0.5 })),
+    )
+    .await;
+    assert_eq!(refused_sample.status(), StatusCode::FORBIDDEN);
+
+    let monitoring = fixture
+        .harness
+        .state
+        .auth
+        .register("monitoring@example.com", "pw")
+        .await
+        .expect("registers");
+    fixture
+        .harness
+        .grant(monitoring.id(), domain_access::Permission::MonitoringView)
+        .await;
+    let monitoring_cookie = login(&app, "monitoring@example.com", "pw").await;
+
+    let alerts = call(&app, "GET", &monitoring_cookie, "/api/v1/alerts", None).await;
+    assert_eq!(alerts.status(), StatusCode::OK);
+
+    let refused_logs = call(&app, "GET", &monitoring_cookie, "/api/v1/logs", None).await;
+    assert_eq!(refused_logs.status(), StatusCode::FORBIDDEN);
+}

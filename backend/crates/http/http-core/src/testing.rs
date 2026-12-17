@@ -6,13 +6,21 @@
 
 use std::sync::Arc;
 
-use app_access::AccessService;
+use app_access::{AccessService, ClientFeatures, SubuserService};
 use app_auth::{
     AuthPorts, AuthService, CaptchaVerifier, EmailChangeLog, InMemoryEmailChangeLog, Mailer,
     PasswordHasher, SecretGenerator, TotpProvider,
 };
+use app_backups::BackupService;
+use app_clustering::ClusteringService;
+use app_dns::{DnsService, LocalDnsBackend};
+use app_firewall::FirewallService;
+use app_media::MediaService;
+use app_networking::NetworkingService;
 use app_nodes::NodeService;
+use app_operations::OperationsService;
 use app_organizations::OrganizationService;
+use app_platform::{PanelPorts, PanelService, PlatformService, ToolsService};
 use app_servers::ServerService;
 use app_settings::SettingsService;
 use app_sso::fakes::{
@@ -20,16 +28,49 @@ use app_sso::fakes::{
     InMemoryChallengeStore,
 };
 use app_sso::{HmacHandoffSigner, SsoPorts, SsoService};
-use domain_access::fakes::InMemoryRoleRepository;
+use app_storage::StorageService;
+use domain_access::fakes::{
+    InMemoryAccessEvents, InMemoryRoleRepository, InMemorySubuserRepository, RecordingSftpRevoker,
+};
 use domain_access::{Permission, RoleRepository};
+use domain_backups::fakes::{
+    InMemoryBackupPlanRepository, InMemoryBackupRepository, InMemoryBackupServerRepository,
+};
+use domain_firewall::fakes::{InMemoryFirewallPlanRepository, InMemoryServerFirewallRepository};
+use domain_media::fakes::{
+    InMemoryDistributionRepository, InMemoryIsoRepository, InMemoryMediaGroupRepository,
+    InMemoryTemplateRepository,
+};
+use domain_networking::fakes::{
+    InMemoryDnsServerRepository, InMemoryDnsZoneRepository, InMemoryDomainForwardingRepository,
+    InMemoryIpPoolRepository, InMemoryIpv6SubnetRepository, InMemoryNetworkOperationsRepository,
+    InMemorySecurityGroupRepository, InMemoryVpcRepository,
+};
 use domain_nodes::fakes::{FakeNodeGateway, InMemoryNodeRepository};
+use domain_operations::fakes::{
+    InMemoryAuditLogRepository, InMemoryMonitoringRepository, InMemoryTaskRepository,
+};
+use domain_platform::ports::{
+    InMemoryApiCredentialRepository, InMemoryBaremetalRepository, InMemoryEmailTemplateRepository,
+    InMemoryHighAvailabilityRepository, InMemoryHookRepository, InMemoryImportSourceRepository,
+    InMemoryLoadBalancerRepository, InMemoryNodeGroupRepository, InMemoryNoticeRepository,
+    InMemoryPanelSettingsRepository, InMemoryPassthroughDeviceRepository, InMemoryRecipeRepository,
+    InMemoryServerGroupRepository, InMemoryUserPlanRepository, InMemoryVpsPlanRepository,
+};
 use domain_servers::fakes::{FakeJobQueue, InMemoryServerRepository};
 use domain_sessions::fakes::InMemorySessionRepository;
+use domain_storage::fakes::{
+    InMemoryDiskRepository, InMemoryPoolRepository, InMemoryStorageServerRepository,
+    InMemoryVolumeRepository,
+};
 use domain_users::PasswordHash;
-use domain_users::fakes::{InMemoryTokenRepository, InMemoryUserRepository};
+use domain_users::fakes::{
+    InMemoryAuthSettingsRepository, InMemoryDirectoryAuthenticator, InMemoryTokenRepository,
+    InMemoryUserRepository,
+};
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::fakes::FixedClock;
+use leaf_kernel::fakes::{FixedClock, ReverseCipher as FakeCipher};
 use tower_sessions::MemoryStore;
 
 use crate::AppState;
@@ -205,7 +246,25 @@ pub struct Harness {
     pub clock: Arc<dyn Clock>,
     /// The fixed clock behind [`Harness::clock`], for tests that advance time.
     pub fixed_clock: Arc<FixedClock>,
-    /// The mailer's log.
+    /// The ISO library.
+    pub isos: Arc<InMemoryIsoRepository>,
+    /// The subuser assignments.
+    pub subusers: Arc<InMemorySubuserRepository>,
+    /// The SFTP revocations the subuser service asked for.
+    pub revoker: Arc<RecordingSftpRevoker>,
+    /// The access events the subuser service recorded.
+    pub access_events: Arc<InMemoryAccessEvents>,
+    /// The directory authenticator behind the auth service.
+    pub directory: Arc<InMemoryDirectoryAuthenticator>,
+    /// The update source behind the panel service.
+    pub updates: Arc<domain_platform::host_ports::FakeUpdateSource>,
+    /// The panel host fake behind the panel service.
+    pub host: Arc<domain_platform::host_ports::FakePanelHost>,
+    /// The database maintenance fake behind the panel service.
+    pub database: Arc<domain_platform::host_ports::FakeDatabaseMaintenance>,
+    /// The kernel mailer's log behind the panel service.
+    pub mailer: Arc<leaf_kernel::fakes::RecordingMailer>,
+    /// The auth mailer's log.
     pub mail: Arc<RecordingMailer>,
 }
 
@@ -219,6 +278,10 @@ impl Harness {
     ///
     /// Panics only if [`NOW`] is not a valid instant, which would be a bug in
     /// this module rather than in a test.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the harness assembles every service over its fakes in one place"
+    )]
     #[must_use]
     pub fn new(known_node: leaf_kernel::id::NodeId) -> Self {
         let users = Arc::new(InMemoryUserRepository::default());
@@ -234,6 +297,11 @@ impl Harness {
         let email_changes: Arc<dyn EmailChangeLog> = Arc::new(InMemoryEmailChangeLog::default());
         let tokens = Arc::new(InMemoryTokenRepository::default());
         let captcha: Arc<dyn CaptchaVerifier> = Arc::new(app_auth::NoCaptcha);
+        let directory = Arc::new(InMemoryDirectoryAuthenticator::default());
+        let auth_settings = Arc::new(InMemoryAuthSettingsRepository::default());
+        let subusers = Arc::new(InMemorySubuserRepository::default());
+        let revoker = Arc::new(RecordingSftpRevoker::default());
+        let access_events = Arc::new(InMemoryAccessEvents::default());
 
         let auth = Arc::new(AuthService::new(AuthPorts {
             users: users.clone(),
@@ -245,6 +313,9 @@ impl Harness {
             secrets: Arc::new(CountingSecrets),
             mailer: mail.clone(),
             captcha,
+            directory: directory.clone(),
+            settings: auth_settings,
+            cipher: Arc::new(FakeCipher),
             clock: Arc::clone(&clock),
         }));
         let access = Arc::new(AccessService::new(roles.clone(), users.clone()));
@@ -259,12 +330,153 @@ impl Harness {
             gateway.clone(),
             Arc::clone(&clock),
         ));
+        let audit_logs = Arc::new(InMemoryAuditLogRepository::default());
         let server_service = Arc::new(ServerService::new(
             servers.clone(),
             nodes.clone(),
             jobs.clone(),
             gateway.clone(),
+            Arc::new(domain_servers::fakes::InMemoryConsoleSessionRepository::default()),
+            Arc::new(FakeCipher),
+            Arc::new(domain_servers::addresses::FakeAddressAllocator::new()),
+            Arc::new(InMemoryVpsPlanRepository::default()),
+            Arc::new(InMemoryVolumeRepository::default()),
+            Arc::new(InMemoryVpcRepository::default()),
+            audit_logs.clone(),
+            Arc::new(InMemoryPassthroughDeviceRepository::default()),
         ));
+        let subuser_service = Arc::new(SubuserService::new(
+            subusers.clone(),
+            users.clone(),
+            servers.clone(),
+            Arc::new(PlainHasher),
+            revoker.clone(),
+            access_events.clone(),
+        ));
+        let templates = Arc::new(InMemoryTemplateRepository::default());
+        let isos = Arc::new(InMemoryIsoRepository::default());
+        let media = Arc::new(MediaService::new(
+            templates.clone(),
+            isos.clone(),
+            Arc::new(InMemoryMediaGroupRepository::default()),
+            Arc::new(InMemoryDistributionRepository::default()),
+            gateway.clone(),
+            nodes.clone(),
+            Arc::new(InMemoryTaskRepository::default()),
+        ));
+        let storage = Arc::new(StorageService::new(
+            Arc::new(InMemoryPoolRepository::default()),
+            Arc::new(InMemoryStorageServerRepository::default()),
+            Arc::new(InMemoryVolumeRepository::default()),
+            Arc::new(InMemoryDiskRepository::default()),
+            gateway.clone(),
+            servers.clone(),
+        ));
+        let ip_pools = Arc::new(InMemoryIpPoolRepository::default());
+        let networking = Arc::new(NetworkingService::new(
+            ip_pools.clone(),
+            Arc::new(InMemoryIpv6SubnetRepository::default()),
+            Arc::new(InMemoryVpcRepository::default()),
+            Arc::new(InMemorySecurityGroupRepository::default()),
+            Arc::new(InMemoryNetworkOperationsRepository::default()),
+            servers.clone(),
+            gateway.clone(),
+            audit_logs.clone(),
+            Arc::new(InMemoryVpsPlanRepository::default()),
+        ));
+        let firewall = Arc::new(FirewallService::new(
+            Arc::new(InMemoryFirewallPlanRepository::default()),
+            Arc::new(InMemoryServerFirewallRepository::default()),
+            servers.clone(),
+            gateway.clone(),
+        ));
+        let backups = Arc::new(BackupService::new(
+            Arc::new(InMemoryBackupServerRepository::default()),
+            Arc::new(InMemoryBackupPlanRepository::default()),
+            Arc::new(InMemoryBackupRepository::default()),
+            servers.clone(),
+            jobs.clone(),
+            Arc::new(InMemoryTaskRepository::default()),
+        ));
+        let operations = Arc::new(OperationsService::new(
+            Arc::new(InMemoryTaskRepository::default()),
+            audit_logs.clone(),
+            Arc::new(InMemoryMonitoringRepository::default()),
+            servers.clone(),
+        ));
+        let clustering = Arc::new(ClusteringService::new(
+            Arc::new(InMemoryNodeGroupRepository::default()),
+            Arc::new(InMemoryServerGroupRepository::default()),
+            Arc::new(InMemoryHighAvailabilityRepository::default()),
+            servers.clone(),
+            gateway.clone(),
+        ));
+        let panel_settings = Arc::new(InMemoryPanelSettingsRepository::default());
+        let email_templates = Arc::new(InMemoryEmailTemplateRepository::default());
+        let platform = Arc::new(PlatformService::new(
+            Arc::new(InMemoryVpsPlanRepository::default()),
+            Arc::new(InMemoryUserPlanRepository::default()),
+            Arc::new(InMemoryApiCredentialRepository::default()),
+            Arc::new(InMemoryNodeGroupRepository::default()),
+            Arc::new(InMemoryImportSourceRepository::default()),
+            Arc::new(InMemoryBaremetalRepository::default()),
+            Arc::new(InMemoryLoadBalancerRepository::default()),
+            Arc::new(InMemoryPassthroughDeviceRepository::default()),
+            Arc::new(InMemoryNoticeRepository::default()),
+            email_templates.clone(),
+            Arc::new(InMemoryRecipeRepository::default()),
+            panel_settings.clone(),
+            Arc::new(InMemoryHookRepository::default()),
+            Arc::new(InMemoryHighAvailabilityRepository::default()),
+            servers.clone(),
+            gateway.clone(),
+        ));
+        let dns = Arc::new(DnsService::new(
+            Arc::new(InMemoryDnsServerRepository::default()),
+            Arc::new(InMemoryDnsZoneRepository::default()),
+            Arc::new(InMemoryDomainForwardingRepository::default()),
+            Arc::new(domain_platform::ports::InMemoryDnsPlanRepository::default()),
+            ip_pools.clone(),
+            servers.clone(),
+            Arc::new(LocalDnsBackend::default()),
+            Arc::new(FakeCipher),
+        ));
+        let tools = Arc::new(ToolsService::new(
+            Arc::new(domain_platform::tools_ports::InMemoryContainerStore::default()),
+            Arc::new(domain_platform::tools_ports::InMemoryFileStore::default()),
+            Arc::new(domain_platform::tools_ports::InMemorySftpCredentialStore::default()),
+            Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
+            Arc::new(domain_platform::tools_ports::InMemoryVirtAiStore::default()),
+            servers.clone(),
+            Arc::new(FakeCipher),
+            Arc::clone(&clock),
+            gateway.clone(),
+            Arc::new(InMemoryTaskRepository::default()),
+            jobs.clone(),
+        ));
+        let updates = Arc::new(domain_platform::host_ports::FakeUpdateSource::default());
+        let database = Arc::new(domain_platform::host_ports::FakeDatabaseMaintenance::default());
+        let host = Arc::new(domain_platform::host_ports::FakePanelHost::default());
+        let mailer = Arc::new(leaf_kernel::fakes::RecordingMailer::default());
+        let panel = Arc::new(PanelService::new(PanelPorts {
+            host: host.clone(),
+            updates: updates.clone(),
+            certificates: Arc::new(domain_platform::host_ports::FakeCertificateIssuer),
+            database: database.clone(),
+            cipher: Arc::new(FakeCipher),
+            clock: Arc::clone(&clock),
+            mailer: mailer.clone(),
+            users: users.clone(),
+            nodes: nodes.clone(),
+            templates,
+            isos: isos.clone(),
+            ip_pools,
+            logs: audit_logs,
+            settings: panel_settings,
+            email_templates,
+            servers: servers.clone(),
+            update_key: "test-update-key".to_owned(),
+        }));
         let organization_repo =
             Arc::new(domain_organizations::fakes::InMemoryOrganizationRepository::default());
         let organizations = Arc::new(OrganizationService::new(
@@ -296,8 +508,22 @@ impl Harness {
             state: AppState {
                 auth,
                 session_service,
+                tools,
+                panel,
                 nodes: node_service,
                 servers: server_service,
+                subusers: subuser_service,
+                media,
+                storage,
+                networking,
+                firewall,
+                backups,
+                operations,
+                clustering,
+                platform,
+                dns,
+                cipher: Arc::new(FakeCipher),
+                features: ClientFeatures::default(),
                 access,
                 organizations,
                 settings,
@@ -314,10 +540,19 @@ impl Harness {
             servers,
             jobs,
             gateway,
+            isos,
+            subusers,
+            revoker,
+            access_events,
+            directory,
+            updates,
+            host,
+            database,
+            mailer,
+            mail,
             store: MemoryStore::default(),
             clock,
             fixed_clock,
-            mail,
         }
     }
 

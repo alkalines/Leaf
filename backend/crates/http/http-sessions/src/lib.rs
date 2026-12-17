@@ -1,12 +1,15 @@
-//! `/sessions`: login with a two-factor challenge, verification, logout, and
-//! device-session management.
+//! `/sessions`: login with a two-factor challenge, verification, logout,
+//! device-session management, LDAP and throttle settings, and support access.
 
 use app_auth::{ChallengeMethod, ChallengeVerification, LoginInput, LoginOutcome, SessionStart};
-use axum::extract::{Path, State};
+use axum::extract::{FromRequestParts, Path, State};
+use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{delete as route_delete, get, post};
 use axum::{Json, Router};
+use domain_access::Permission;
 use domain_sessions::DeviceSession;
+use domain_users::{LdapSettings, LoginThrottle};
 use http_core::{
     Actor, ApiError, AppState, CurrentUser, Page, PageQuery, SESSION_DEVICE_KEY, SESSION_USER_KEY,
 };
@@ -15,6 +18,48 @@ use leaf_kernel::id::SessionId;
 use serde::{Deserialize, Serialize};
 use tower_sessions::Session;
 use utoipa::ToSchema;
+
+/// The tower-session key recording the support grant token behind a support
+/// session, so requests end as soon as the grant is revoked.
+pub const SUPPORT_ACCESS_TOKEN_KEY: &str = "support_access_token";
+
+/// Rejects requests made by a support session whose grant is no longer active.
+///
+/// The support grant token is recorded in the tower session when the support
+/// login opens the session; revoking or expiring the grant clears the session
+/// on its next request.
+pub struct SupportGrantActive;
+
+impl FromRequestParts<AppState> for SupportGrantActive {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let session = Session::from_request_parts(parts, state)
+            .await
+            .map_err(|_| ApiError::unauthorized())?;
+        if let Some(token) = session
+            .get::<String>(SUPPORT_ACCESS_TOKEN_KEY)
+            .await
+            .ok()
+            .flatten()
+        {
+            let active = state
+                .panel
+                .verify_support_token(&token)
+                .await
+                .map_err(ApiError::from)?;
+            if !active {
+                session.clear().await;
+                return Err(ApiError::unauthorized());
+            }
+        }
+
+        Ok(Self)
+    }
+}
 
 /// What a caller posts to log in.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
@@ -140,6 +185,7 @@ pub async fn login(
             identifier: request.identifier,
             password: request.password,
             captcha_response: request.captcha_response,
+            client_ip: client_ip(&headers),
         })
         .await
         .map_err(map_login_error)?;
@@ -219,6 +265,7 @@ pub async fn verify_login(
 )]
 pub async fn current(
     user: CurrentUser,
+    _support: SupportGrantActive,
     State(state): State<AppState>,
 ) -> Result<Json<SessionView>, ApiError> {
     let account = state
@@ -268,6 +315,7 @@ pub async fn logout(State(state): State<AppState>, session: Session) -> StatusCo
 )]
 pub async fn list(
     user: CurrentUser,
+    _support: SupportGrantActive,
     State(state): State<AppState>,
     session: Session,
     query: axum::extract::Query<PageQuery>,
@@ -306,6 +354,7 @@ pub async fn list(
 )]
 pub async fn rename(
     user: CurrentUser,
+    _support: SupportGrantActive,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<RenameSession>,
@@ -336,6 +385,7 @@ pub async fn rename(
 )]
 pub async fn revoke(
     user: CurrentUser,
+    _support: SupportGrantActive,
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
@@ -364,6 +414,7 @@ pub async fn revoke(
 )]
 pub async fn revoke_others(
     user: CurrentUser,
+    _support: SupportGrantActive,
     State(state): State<AppState>,
     session: Session,
 ) -> Result<StatusCode, ApiError> {
@@ -394,6 +445,7 @@ pub async fn revoke_others(
 )]
 pub async fn permissions(
     actor: Actor,
+    _support: SupportGrantActive,
     State(state): State<AppState>,
 ) -> Result<Json<Vec<String>>, ApiError> {
     let set = state
@@ -410,6 +462,237 @@ pub async fn permissions(
     ))
 }
 
+/// The LDAP configuration as reads render it; the bind password is omitted.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct LdapView {
+    /// Whether LDAP authentication is enabled.
+    pub enabled: bool,
+    /// Server address.
+    pub server: String,
+    /// Server port.
+    pub port: u16,
+    /// Bind distinguished name.
+    pub bind_dn: String,
+    /// Whether a bind password is stored.
+    pub has_bind_password: bool,
+    /// User search base.
+    pub user_search_base: String,
+    /// Whether LDAPS is used.
+    pub use_tls: bool,
+}
+
+/// What an administrator posts to save LDAP settings.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct SaveLdap {
+    /// Whether LDAP authentication is enabled.
+    #[serde(default)]
+    pub enabled: bool,
+    /// Server address.
+    #[serde(default)]
+    pub server: String,
+    /// Server port.
+    pub port: u16,
+    /// Bind distinguished name.
+    #[serde(default)]
+    pub bind_dn: String,
+    /// Bind password, when setting or replacing it.
+    pub bind_password: Option<String>,
+    /// User search base.
+    #[serde(default)]
+    pub user_search_base: String,
+    /// Whether LDAPS is used.
+    #[serde(default)]
+    pub use_tls: bool,
+}
+
+/// The login throttling policy.
+#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+pub struct ThrottleView {
+    /// Failed-attempt limit.
+    pub max_attempts: u32,
+    /// Ban duration in seconds.
+    pub ban_seconds: u64,
+}
+
+/// What an administrator posts to save throttling settings.
+#[derive(Debug, Clone, Copy, Deserialize, ToSchema)]
+pub struct SaveThrottle {
+    /// Failed-attempt limit.
+    pub max_attempts: u32,
+    /// Ban duration in seconds.
+    pub ban_seconds: u64,
+}
+
+/// What a support identity posts to open a session.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct SupportLogin {
+    /// The support token shown when the grant was created.
+    pub token: String,
+}
+
+/// `GET /security/ldap`: the stored LDAP configuration.
+///
+/// # Errors
+///
+/// Returns `403` without `sso view`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/security/ldap",
+    operation_id = "getLdapSettings",
+    responses((status = 200, body = Option<LdapView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
+)]
+pub async fn get_ldap(
+    actor: Actor,
+    _support: SupportGrantActive,
+    State(state): State<AppState>,
+) -> Result<Json<Option<LdapView>>, ApiError> {
+    actor.require(Permission::SsoView)?;
+    let settings = state.auth.ldap().await.map_err(ApiError::from)?;
+    Ok(Json(settings.as_ref().map(ldap_view)))
+}
+
+/// `PUT /security/ldap`: save the LDAP configuration.
+///
+/// # Errors
+///
+/// Returns `403` without `sso update` and `422` for an incomplete config.
+#[utoipa::path(
+    put,
+    path = "/api/v1/security/ldap",
+    operation_id = "saveLdapSettings",
+    request_body = SaveLdap,
+    responses((status = 200, body = LdapView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
+)]
+pub async fn save_ldap(
+    actor: Actor,
+    _support: SupportGrantActive,
+    State(state): State<AppState>,
+    Json(request): Json<SaveLdap>,
+) -> Result<Json<LdapView>, ApiError> {
+    actor.require(Permission::SsoUpdate)?;
+    let settings = state
+        .auth
+        .save_ldap(
+            request.enabled,
+            request.server,
+            request.port,
+            request.bind_dn,
+            request.bind_password,
+            request.user_search_base,
+            request.use_tls,
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(ldap_view(&settings)))
+}
+
+/// `GET /security/throttle`: the login throttling policy.
+///
+/// # Errors
+///
+/// Returns `403` without `settings view`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/security/throttle",
+    operation_id = "getLoginThrottle",
+    responses((status = 200, body = ThrottleView), (status = 401, description = "no session"), (status = 403, description = "refused"))
+)]
+pub async fn get_throttle(
+    actor: Actor,
+    _support: SupportGrantActive,
+    State(state): State<AppState>,
+) -> Result<Json<ThrottleView>, ApiError> {
+    actor.require(Permission::SettingsView)?;
+    let throttle = state.auth.throttle().await.map_err(ApiError::from)?;
+    Ok(Json(throttle_view(throttle)))
+}
+
+/// `PUT /security/throttle`: save the login throttling policy.
+///
+/// # Errors
+///
+/// Returns `403` without `settings update` and `422` for zero values.
+#[utoipa::path(
+    put,
+    path = "/api/v1/security/throttle",
+    operation_id = "saveLoginThrottle",
+    request_body = SaveThrottle,
+    responses((status = 200, body = ThrottleView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
+)]
+pub async fn save_throttle(
+    actor: Actor,
+    _support: SupportGrantActive,
+    State(state): State<AppState>,
+    Json(request): Json<SaveThrottle>,
+) -> Result<Json<ThrottleView>, ApiError> {
+    actor.require(Permission::SettingsUpdate)?;
+    let throttle = state
+        .auth
+        .save_throttle(request.max_attempts, request.ban_seconds)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(throttle_view(throttle)))
+}
+
+/// `POST /sessions/support`: exchange an active support token for a session.
+///
+/// # Errors
+///
+/// Returns `403` when the token does not match an active grant.
+#[utoipa::path(
+    post,
+    path = "/api/v1/sessions/support",
+    operation_id = "supportLogin",
+    request_body = SupportLogin,
+    responses((status = 200, body = SessionView), (status = 403, description = "refused"))
+)]
+pub async fn support_login(
+    State(state): State<AppState>,
+    session: Session,
+    headers: HeaderMap,
+    Json(request): Json<SupportLogin>,
+) -> Result<Json<SessionView>, ApiError> {
+    let valid = state
+        .panel
+        .verify_support_token(&request.token)
+        .await
+        .map_err(ApiError::from)?;
+    if !valid {
+        return Err(ApiError::forbidden());
+    }
+    let root = state
+        .auth
+        .list_users()
+        .await
+        .map_err(ApiError::from)?
+        .into_iter()
+        .find(domain_users::User::is_admin)
+        .ok_or_else(ApiError::forbidden)?;
+    let user_agent = headers
+        .get(axum::http::header::USER_AGENT)
+        .and_then(|value| value.to_str().ok())
+        .map(ToOwned::to_owned);
+    let device = state
+        .session_service
+        .start_support(root.id(), client_ip(&headers), user_agent)
+        .await
+        .map_err(ApiError::from)?;
+    session
+        .insert(SESSION_USER_KEY, root.id())
+        .await
+        .map_err(|_| ApiError::unauthorized())?;
+    session
+        .insert(SESSION_DEVICE_KEY, device.id())
+        .await
+        .map_err(|_| ApiError::unauthorized())?;
+    session
+        .insert(SUPPORT_ACCESS_TOKEN_KEY, request.token)
+        .await
+        .map_err(|_| ApiError::unauthorized())?;
+
+    Ok(Json(session_view(&state, &root).await?))
+}
+
 /// The `OpenAPI` paths this crate owns.
 #[must_use]
 pub fn document() -> utoipa::openapi::OpenApi {
@@ -424,7 +707,12 @@ pub fn document() -> utoipa::openapi::OpenApi {
             rename,
             revoke,
             revoke_others,
-            permissions
+            permissions,
+            get_ldap,
+            save_ldap,
+            get_throttle,
+            save_throttle,
+            support_login
         ),
         components(schemas(
             LoginRequest,
@@ -433,7 +721,12 @@ pub fn document() -> utoipa::openapi::OpenApi {
             ChallengeView,
             LoginResponse,
             DeviceSessionView,
-            RenameSession
+            RenameSession,
+            LdapView,
+            SaveLdap,
+            ThrottleView,
+            SaveThrottle,
+            SupportLogin
         ))
     )]
     struct Document;
@@ -455,8 +748,14 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/sessions", post(login).get(list))
         .route("/api/v1/sessions/current", get(current).delete(logout))
         .route("/api/v1/sessions/verifications", post(verify_login))
+        .route("/api/v1/sessions/support", post(support_login))
         .route("/api/v1/sessions/others", route_delete(revoke_others))
         .route("/api/v1/sessions/permissions", get(permissions))
+        .route("/api/v1/security/ldap", get(get_ldap).put(save_ldap))
+        .route(
+            "/api/v1/security/throttle",
+            get(get_throttle).put(save_throttle),
+        )
         .route(
             "/api/v1/sessions/{id}",
             axum::routing::patch(rename).delete(revoke),
@@ -504,6 +803,13 @@ async fn start_session(
         .await
         .map_err(|_| ApiError::unauthorized())?;
 
+    session_view(state, user).await
+}
+
+async fn session_view(
+    state: &AppState,
+    user: &domain_users::User,
+) -> Result<SessionView, ApiError> {
     let permissions = state
         .access
         .permissions_of(user.id())
@@ -520,6 +826,25 @@ async fn start_session(
         permissions: permission_names(&permissions),
         two_factor_active: user.totp_secret().is_some() || user.email_mfa_enabled(),
     })
+}
+
+fn ldap_view(settings: &LdapSettings) -> LdapView {
+    LdapView {
+        enabled: settings.is_enabled(),
+        server: settings.server().to_owned(),
+        port: settings.port(),
+        bind_dn: settings.bind_dn().to_owned(),
+        has_bind_password: settings.bind_password_ciphertext().is_some(),
+        user_search_base: settings.user_search_base().to_owned(),
+        use_tls: settings.uses_tls(),
+    }
+}
+
+fn throttle_view(throttle: LoginThrottle) -> ThrottleView {
+    ThrottleView {
+        max_attempts: throttle.max_attempts(),
+        ban_seconds: throttle.ban_seconds(),
+    }
 }
 
 fn permission_names(set: &domain_access::PermissionSet) -> Vec<String> {

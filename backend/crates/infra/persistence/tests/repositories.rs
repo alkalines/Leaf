@@ -231,6 +231,39 @@ async fn pg_role_repository_honours_the_contract() {
 }
 
 #[tokio::test]
+async fn pg_subuser_repository_honours_the_contract() {
+    use domain_access::repository::SubuserSeed;
+    use leaf_kernel::id::{NodeId, ServerId, UserId};
+    use persistence::PgSubuserRepository;
+
+    let connection = connect_locked().await;
+
+    domain_access::repository::run_subuser_contract(|| {
+        let connection = connection.clone();
+
+        async move {
+            clear(&connection).await;
+            let seed = SubuserSeed {
+                server: ServerId::new(),
+                other_server: ServerId::new(),
+                user: UserId::new(),
+                other_user: UserId::new(),
+            };
+            let node = NodeId::new();
+            insert_user(&connection, seed.user).await;
+            insert_user(&connection, seed.other_user).await;
+            insert_node(&connection, node).await;
+            insert_server(&connection, seed.server, seed.user, node).await;
+            insert_server(&connection, seed.other_server, seed.user, node).await;
+            let repository: Arc<dyn domain_access::SubuserRepository> =
+                Arc::new(PgSubuserRepository::new(connection));
+            (repository, seed)
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn pg_organization_repository_honours_the_contract() {
     use leaf_kernel::id::UserId;
     use persistence::PgOrganizationRepository;
@@ -255,6 +288,38 @@ async fn pg_organization_repository_honours_the_contract() {
 }
 
 /// Insert a bare user row for a foreign key to point at.
+async fn insert_node(connection: &DatabaseConnection, node: leaf_kernel::id::NodeId) {
+    connection
+        .execute_unprepared(&format!(
+            "INSERT INTO nodes (id, name, hostname, port, location, status) \
+             VALUES ('{}', 'contract-node-{}', '10.0.0.9', 9090, 'rack-a', 'offline')",
+            node.as_uuid(),
+            node.as_uuid()
+        ))
+        .await
+        .expect("inserting the contract node");
+}
+
+async fn insert_server(
+    connection: &DatabaseConnection,
+    server: leaf_kernel::id::ServerId,
+    owner: leaf_kernel::id::UserId,
+    node: leaf_kernel::id::NodeId,
+) {
+    connection
+        .execute_unprepared(&format!(
+            "INSERT INTO servers (id, owner_id, node_id, name, kind, cores, memory_mb, \
+             disk_gb, image, status, extras) \
+             VALUES ('{}', '{}', '{}', 'contract-server', 'kvm', 1, 1024, 10, \
+             'debian', 'stopped', '{{}}')",
+            server.as_uuid(),
+            owner.as_uuid(),
+            node.as_uuid()
+        ))
+        .await
+        .expect("inserting the contract server");
+}
+
 async fn insert_user(connection: &DatabaseConnection, id: leaf_kernel::id::UserId) {
     connection
         .execute_unprepared(&format!(

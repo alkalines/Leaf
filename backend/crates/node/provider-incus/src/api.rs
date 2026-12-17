@@ -131,6 +131,40 @@ pub trait IncusTransport: Send + Sync {
     ///
     /// Returns [`IncusError`] when Incus refuses or cannot be reached.
     async fn delete(&self, name: &str) -> Result<IncusOperation, IncusError>;
+
+    /// Perform one arbitrary REST call against Incus and return its JSON body.
+    ///
+    /// The parity operations (media, storage, lifecycle, network) use the
+    /// daemon's REST surface directly; a transport that does not implement
+    /// them answers `501` so the provider can report the operation unsupported.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IncusError`] when Incus refuses or cannot be reached.
+    async fn request(
+        &self,
+        _method: &str,
+        _path: &str,
+        _body: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value, IncusError> {
+        Err(IncusError::Refused {
+            status: 501,
+            detail: "the transport does not serve this operation".to_owned(),
+        })
+    }
+
+    /// Perform one REST call and return the raw body text, for endpoints that
+    /// serve plain text (instance log files).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IncusError`] when Incus refuses or cannot be reached.
+    async fn request_text(&self, _method: &str, _path: &str) -> Result<String, IncusError> {
+        Err(IncusError::Refused {
+            status: 501,
+            detail: "the transport does not serve text responses".to_owned(),
+        })
+    }
 }
 
 /// A create, as the transport sends it.
@@ -214,6 +248,22 @@ impl IncusApi {
         self.transport.wait(&operation.id).await
     }
 
+    /// Stop an instance without waiting for the guest to cooperate.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IncusError`] when Incus refuses or cannot be reached, or when
+    /// the operation fails.
+    pub async fn force_stop(&self, name: &str) -> Result<(), IncusError> {
+        self.request(
+            "PUT",
+            &format!("/instances/{name}/state"),
+            Some(serde_json::json!({ "action": "stop", "force": true })),
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// Restart an instance and wait.
     ///
     /// # Errors
@@ -232,6 +282,46 @@ impl IncusApi {
     pub async fn delete(&self, name: &str) -> Result<(), IncusError> {
         let operation = self.transport.delete(name).await?;
         self.transport.wait(&operation.id).await
+    }
+
+    /// Perform one REST call and wait for the operation when the answer carries one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IncusError`] when Incus refuses or cannot be reached, or when
+    /// the operation fails.
+    pub async fn request(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value, IncusError> {
+        let response = self.transport.request(method, path, body).await?;
+        // Websocket operations (console, migration pull) only finish once a
+        // client connects; waiting on them here would block forever.
+        let websocket_class = response
+            .pointer("/metadata/class")
+            .and_then(serde_json::Value::as_str)
+            == Some("websocket");
+        if !websocket_class
+            && let Some(url) = response
+                .get("operation")
+                .and_then(serde_json::Value::as_str)
+                .filter(|url| !url.is_empty())
+        {
+            let id = url.rsplit('/').next().unwrap_or_default();
+            self.transport.wait(id).await?;
+        }
+        Ok(response)
+    }
+
+    /// Perform one REST call that answers plain text.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IncusError`] when Incus refuses or cannot be reached.
+    pub async fn text(&self, method: &str, path: &str) -> Result<String, IncusError> {
+        self.transport.request_text(method, path).await
     }
 }
 

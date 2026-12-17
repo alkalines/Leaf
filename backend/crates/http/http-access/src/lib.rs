@@ -1,4 +1,8 @@
-//! `/roles`, `/permissions` and `/users/{id}/roles`: access control.
+//! `/roles`, `/permissions`, `/server-permissions`, `/users/{id}/roles` and
+//! `/servers/{id}/subusers`: access control.
+
+pub mod catalog;
+pub mod subusers;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
@@ -13,6 +17,9 @@ use http_core::{Actor, ApiError, AppState, Page, PageQuery};
 use leaf_kernel::id::{NodeId, RoleId, UserId};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+
+pub use catalog::{ServerPermissionCatalogView, ServerPermissionGroupView};
+pub use subusers::{AddSubuser, SubuserView, UpdateSubuser};
 
 /// One role as the API renders it.
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -315,6 +322,8 @@ pub fn router() -> Router<AppState> {
             "/api/v1/users/{id}/roles/{role_id}",
             axum::routing::delete(unassign_role),
         )
+        .merge(subusers::router())
+        .merge(catalog::router())
 }
 
 /// The `OpenAPI` paths this crate owns.
@@ -330,7 +339,13 @@ pub fn document() -> utoipa::openapi::OpenApi {
             update_role,
             delete_role,
             assign_role,
-            unassign_role
+            unassign_role,
+            subusers::list,
+            subusers::add,
+            subusers::get,
+            subusers::update,
+            subusers::remove,
+            catalog::catalog
         ),
         components(schemas(
             RoleView,
@@ -338,7 +353,12 @@ pub fn document() -> utoipa::openapi::OpenApi {
             RoleUpdateRequest,
             AssignRoleRequest,
             PermissionGroupView,
-            PermissionCatalogView
+            PermissionCatalogView,
+            SubuserView,
+            AddSubuser,
+            UpdateSubuser,
+            ServerPermissionGroupView,
+            ServerPermissionCatalogView
         ))
     )]
     struct Document;

@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import type { ColumnDef } from "@tanstack/react-table"
 import { useState } from "react"
 import { toast } from "sonner"
 import {
@@ -9,6 +10,10 @@ import {
   type RoleView,
   type UserView,
 } from "@/client"
+import { UserAvatar } from "@/components/auth/user/user-avatar"
+import { DataGridCard } from "@/components/data-grid"
+import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
+import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -29,14 +34,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
 import { useSession } from "@/features/sessions/hooks"
 import { keys, toApiError } from "@/lib/api"
 import { AdminPageHeader, ErrorAlert } from "./common"
@@ -179,6 +176,143 @@ export function AdminAccessScreen() {
       )
     : []
 
+  const roleColumns: ColumnDef<DataGridFeatures, RoleView>[] = [
+    {
+      accessorKey: "name",
+      id: "name",
+      header: ({ column }) => (
+        <DataGridColumnHeader title="Role" column={column} visibility />
+      ),
+      cell: ({ row }) => (
+        <div className="flex items-center gap-2">
+          <span className="font-medium">{row.original.name}</span>
+          {row.original.built_in ? (
+            <Badge variant="secondary">built-in</Badge>
+          ) : null}
+        </div>
+      ),
+      enableSorting: true,
+      enableHiding: false,
+      enableResizing: true,
+    },
+    {
+      id: "permissions",
+      header: ({ column }) => (
+        <DataGridColumnHeader title="Permissions" column={column} visibility />
+      ),
+      cell: ({ row }) => (
+        <span className="text-xs text-muted-foreground">
+          {row.original.permissions.length} granted
+        </span>
+      ),
+      enableSorting: false,
+      enableHiding: true,
+      enableResizing: false,
+    },
+    {
+      id: "nodes",
+      header: ({ column }) => (
+        <DataGridColumnHeader
+          title="Node restriction"
+          column={column}
+          visibility
+        />
+      ),
+      cell: ({ row }) =>
+        row.original.node_ids && row.original.node_ids.length > 0
+          ? row.original.node_ids.join(", ")
+          : "unrestricted",
+      enableSorting: false,
+      enableHiding: true,
+      enableResizing: false,
+    },
+    {
+      id: "actions",
+      header: () => null,
+      cell: ({ row }) => (
+        <div className="flex flex-nowrap gap-2">
+          {canUpdate && !row.original.built_in ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setEditor({ role: row.original })
+                setDraft(roleDraft(row.original))
+              }}
+            >
+              Edit
+            </Button>
+          ) : null}
+          {canDelete && !row.original.built_in ? (
+            <Button
+              variant="destructive"
+              size="sm"
+              disabled={remove.isPending}
+              onClick={() => {
+                remove.mutate(row.original.id)
+              }}
+            >
+              Delete
+            </Button>
+          ) : null}
+        </div>
+      ),
+      size: 180,
+      enableSorting: false,
+      enableHiding: false,
+      enableResizing: false,
+    },
+  ]
+
+  const assignmentColumns: ColumnDef<DataGridFeatures, UserView>[] = [
+    {
+      accessorKey: "email",
+      id: "account",
+      header: ({ column }) => (
+        <DataGridColumnHeader title="Account" column={column} visibility />
+      ),
+      cell: ({ row }) => (
+        <div className="flex items-center gap-2.5">
+          <UserAvatar user={row.original} className="size-7" />
+          <span className="font-medium">{row.original.email}</span>
+        </div>
+      ),
+      enableSorting: true,
+      enableHiding: false,
+      enableResizing: true,
+    },
+    {
+      id: "roles",
+      header: ({ column }) => (
+        <DataGridColumnHeader title="Roles" column={column} visibility />
+      ),
+      cell: ({ row }) => row.original.roles.join(", ") || "none",
+      enableSorting: false,
+      enableHiding: true,
+      enableResizing: false,
+    },
+    {
+      id: "actions",
+      header: () => null,
+      cell: ({ row }) => (
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            setAssignTarget(row.original)
+            setAssignRoleId("")
+          }}
+        >
+          Assign role
+        </Button>
+      ),
+      size: 140,
+      enableSorting: false,
+      enableHiding: false,
+      enableResizing: false,
+    },
+  ]
+
   return (
     <div className="flex flex-col gap-4">
       <AdminPageHeader
@@ -200,71 +334,13 @@ export function AdminAccessScreen() {
 
       <ErrorAlert error={failure} />
 
-      <section className="flex flex-col gap-2">
-        <h2 className="text-sm font-semibold">Roles</h2>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Name</TableHead>
-              <TableHead>Permissions</TableHead>
-              <TableHead>Node restriction</TableHead>
-              <TableHead />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {(roles.data ?? []).map((role: RoleView) => (
-              <TableRow key={role.id}>
-                <TableCell className="font-medium">
-                  <div className="flex items-center gap-2">
-                    {role.name}
-                    {role.built_in ? (
-                      <Badge variant="secondary">built-in</Badge>
-                    ) : null}
-                  </div>
-                </TableCell>
-                <TableCell>
-                  <span className="text-xs text-muted-foreground">
-                    {role.permissions.length} granted
-                  </span>
-                </TableCell>
-                <TableCell>
-                  {role.node_ids && role.node_ids.length > 0
-                    ? role.node_ids.join(", ")
-                    : "unrestricted"}
-                </TableCell>
-                <TableCell>
-                  <div className="flex flex-nowrap gap-2">
-                    {canUpdate && !role.built_in ? (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => {
-                          setEditor({ role })
-                          setDraft(roleDraft(role))
-                        }}
-                      >
-                        Edit
-                      </Button>
-                    ) : null}
-                    {canDelete && !role.built_in ? (
-                      <Button
-                        variant="destructive"
-                        size="sm"
-                        disabled={remove.isPending}
-                        onClick={() => {
-                          remove.mutate(role.id)
-                        }}
-                      >
-                        Delete
-                      </Button>
-                    ) : null}
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </section>
+      <DataGridCard
+        title="Roles"
+        description="Permission sets assignable to accounts."
+        columns={roleColumns}
+        data={roles.data ?? []}
+        getRowId={(role) => role.id}
+      />
 
       <section className="flex flex-col gap-2">
         <h2 className="text-sm font-semibold">Permission catalog</h2>
@@ -285,38 +361,13 @@ export function AdminAccessScreen() {
       </section>
 
       {canAssign ? (
-        <section className="flex flex-col gap-2">
-          <h2 className="text-sm font-semibold">Assignments</h2>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Account</TableHead>
-                <TableHead>Roles</TableHead>
-                <TableHead />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {(users.data ?? []).map((user: UserView) => (
-                <TableRow key={user.id}>
-                  <TableCell className="font-medium">{user.email}</TableCell>
-                  <TableCell>{user.roles.join(", ") || "none"}</TableCell>
-                  <TableCell>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setAssignTarget(user)
-                        setAssignRoleId("")
-                      }}
-                    >
-                      Assign role
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </section>
+        <DataGridCard
+          title="Assignments"
+          description="Accounts and the roles they currently hold."
+          columns={assignmentColumns}
+          data={users.data ?? []}
+          getRowId={(user) => user.id}
+        />
       ) : null}
 
       {editor ? (

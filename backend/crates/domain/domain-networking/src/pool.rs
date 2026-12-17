@@ -1,0 +1,752 @@
+//! IPv4 IP pools, their addresses, and IPv6 subnets.
+
+use std::collections::BTreeSet;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+use leaf_kernel::error::DomainError;
+use leaf_kernel::id::{NodeId, ServerId, UserId};
+use serde::{Deserialize, Serialize};
+
+use crate::ids::{IpAddressId, IpPoolId, Ipv4Cidr, Ipv6Cidr, Ipv6SubnetId, ServerGroupId};
+
+/// The allocation state of one address in a pool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", content = "value", rename_all = "snake_case")]
+pub enum IpState {
+    /// Available to allocate.
+    Free,
+    /// Allocated to a server.
+    Assigned(ServerId),
+    /// Held by an administrator; not allocatable.
+    Locked,
+    /// Reserved by the network; not allocatable.
+    Reserved,
+}
+
+/// One address in an IPv4 pool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PoolIp {
+    id: IpAddressId,
+    address: Ipv4Addr,
+    state: IpState,
+    primary: bool,
+    ptr: Option<String>,
+}
+
+impl PoolIp {
+    /// Add a free address to a pool.
+    #[must_use]
+    pub fn new(id: IpAddressId, address: Ipv4Addr) -> Self {
+        Self {
+            id,
+            address,
+            state: IpState::Free,
+            primary: false,
+            ptr: None,
+        }
+    }
+
+    /// The address identifier.
+    #[must_use]
+    pub fn id(&self) -> IpAddressId {
+        self.id
+    }
+
+    /// The IPv4 address.
+    #[must_use]
+    pub fn address(&self) -> Ipv4Addr {
+        self.address
+    }
+
+    /// The allocation state.
+    #[must_use]
+    pub fn state(&self) -> &IpState {
+        &self.state
+    }
+
+    /// Whether the address is the server's primary IP.
+    #[must_use]
+    pub fn is_primary(&self) -> bool {
+        self.primary
+    }
+
+    /// The PTR name configured for the address.
+    #[must_use]
+    pub fn ptr(&self) -> Option<&str> {
+        self.ptr.as_deref()
+    }
+
+    /// Whether the address is free to allocate.
+    #[must_use]
+    pub fn is_free(&self) -> bool {
+        matches!(self.state, IpState::Free)
+    }
+
+    /// Allocate the address to a server.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when the address is not free.
+    pub fn assign(&mut self, server_id: ServerId) -> Result<(), DomainError> {
+        if !self.is_free() {
+            return Err(DomainError::conflict("the ip is not free"));
+        }
+
+        self.state = IpState::Assigned(server_id);
+        Ok(())
+    }
+
+    /// Release the address back to the pool.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when the address is not assigned.
+    pub fn release(&mut self) -> Result<(), DomainError> {
+        if !matches!(self.state, IpState::Assigned(_)) {
+            return Err(DomainError::conflict("the ip is not assigned"));
+        }
+
+        self.state = IpState::Free;
+        self.primary = false;
+        self.ptr = None;
+        Ok(())
+    }
+
+    /// Mark the address locked.
+    pub fn lock(&mut self) {
+        self.state = IpState::Locked;
+    }
+
+    /// Mark the address reserved.
+    pub fn reserve(&mut self) {
+        self.state = IpState::Reserved;
+    }
+
+    /// Mark the address primary for its server.
+    pub fn set_primary(&mut self, primary: bool) {
+        self.primary = primary;
+    }
+
+    /// Set the PTR name.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the name is blank.
+    pub fn set_ptr(&mut self, name: String) -> Result<(), DomainError> {
+        if name.trim().is_empty() {
+            return Err(DomainError::validation("ptr", "blank"));
+        }
+        self.ptr = Some(name);
+        Ok(())
+    }
+
+    /// Refuse removing an address assigned to a server.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when assigned.
+    pub fn ensure_removable(&self) -> Result<(), DomainError> {
+        if matches!(self.state, IpState::Assigned(_)) {
+            return Err(DomainError::conflict(
+                "the ip is assigned to a server and cannot be removed",
+            ));
+        }
+
+        Ok(())
+    }
+}
+
+/// An IPv4 pool serving a set of nodes and server groups.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IpPool {
+    id: IpPoolId,
+    name: String,
+    cidr: Ipv4Cidr,
+    gateway: Ipv4Addr,
+    dns_servers: Vec<IpAddr>,
+    nodes: BTreeSet<NodeId>,
+    server_groups: BTreeSet<ServerGroupId>,
+    addresses: Vec<PoolIp>,
+    reverse_dns: bool,
+}
+
+impl IpPool {
+    /// Create an empty pool for a subnet and gateway.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the name is blank or the
+    /// gateway lies outside the subnet.
+    pub fn new(
+        id: IpPoolId,
+        name: String,
+        cidr: Ipv4Cidr,
+        gateway: Ipv4Addr,
+    ) -> Result<Self, DomainError> {
+        if name.trim().is_empty() {
+            return Err(DomainError::validation("name", "blank"));
+        }
+        if !cidr.contains(gateway) {
+            return Err(DomainError::validation(
+                "gateway",
+                "outside the pool subnet",
+            ));
+        }
+
+        Ok(Self {
+            id,
+            name,
+            cidr,
+            gateway,
+            dns_servers: Vec::new(),
+            nodes: BTreeSet::new(),
+            server_groups: BTreeSet::new(),
+            addresses: Vec::new(),
+            reverse_dns: false,
+        })
+    }
+
+    /// The pool identifier.
+    #[must_use]
+    pub fn id(&self) -> IpPoolId {
+        self.id
+    }
+
+    /// The pool name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The subnet.
+    #[must_use]
+    pub fn cidr(&self) -> Ipv4Cidr {
+        self.cidr
+    }
+
+    /// The gateway.
+    #[must_use]
+    pub fn gateway(&self) -> Ipv4Addr {
+        self.gateway
+    }
+
+    /// The netmask.
+    #[must_use]
+    pub fn netmask(&self) -> Ipv4Addr {
+        self.cidr.netmask()
+    }
+
+    /// The configured DNS servers.
+    #[must_use]
+    pub fn dns_servers(&self) -> &[IpAddr] {
+        &self.dns_servers
+    }
+
+    /// The nodes the pool serves.
+    #[must_use]
+    pub fn nodes(&self) -> &BTreeSet<NodeId> {
+        &self.nodes
+    }
+
+    /// The server groups the pool is associated with.
+    #[must_use]
+    pub fn server_groups(&self) -> &BTreeSet<ServerGroupId> {
+        &self.server_groups
+    }
+
+    /// The addresses in the pool.
+    #[must_use]
+    pub fn addresses(&self) -> &[PoolIp] {
+        &self.addresses
+    }
+
+    /// Whether reverse DNS is enabled for the pool.
+    #[must_use]
+    pub fn reverse_dns_enabled(&self) -> bool {
+        self.reverse_dns
+    }
+
+    /// Replace the DNS servers.
+    pub fn set_dns_servers(&mut self, servers: Vec<IpAddr>) {
+        self.dns_servers = servers;
+    }
+
+    /// Associate a node with the pool.
+    pub fn add_node(&mut self, node: NodeId) {
+        self.nodes.insert(node);
+    }
+
+    /// Associate a server group with the pool.
+    pub fn add_server_group(&mut self, group: ServerGroupId) {
+        self.server_groups.insert(group);
+    }
+
+    /// Enable or disable reverse DNS for the pool.
+    pub fn set_reverse_dns(&mut self, enabled: bool) {
+        self.reverse_dns = enabled;
+    }
+
+    /// Add an address to the pool, rejecting a duplicate or one outside the
+    /// subnet.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the address is outside the
+    /// subnet and [`DomainError::Conflict`] when already present.
+    pub fn add_address(&mut self, ip: PoolIp) -> Result<(), DomainError> {
+        if !self.cidr.contains(ip.address()) {
+            return Err(DomainError::validation(
+                "address",
+                "outside the pool subnet",
+            ));
+        }
+        if self
+            .addresses
+            .iter()
+            .any(|stored| stored.address() == ip.address())
+        {
+            return Err(DomainError::conflict("the ip is already in the pool"));
+        }
+
+        self.addresses.push(ip);
+        Ok(())
+    }
+
+    /// Find an address by identifier.
+    #[must_use]
+    pub fn find_address(&self, id: IpAddressId) -> Option<&PoolIp> {
+        self.addresses.iter().find(|ip| ip.id() == id)
+    }
+
+    /// Find an address by value.
+    #[must_use]
+    pub fn find_address_by_value(&self, address: Ipv4Addr) -> Option<&PoolIp> {
+        self.addresses.iter().find(|ip| ip.address() == address)
+    }
+
+    /// Set the PTR name for an address in the pool.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] when the address is absent and
+    /// [`DomainError::Validation`] when the name is blank.
+    pub fn set_ptr(&mut self, address: Ipv4Addr, ptr: String) -> Result<(), DomainError> {
+        let Some(existing) = self.addresses.iter_mut().find(|ip| ip.address() == address) else {
+            return Err(DomainError::not_found("ip address"));
+        };
+        existing.set_ptr(ptr)
+    }
+
+    /// Remove an address that is not assigned to a server.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] when absent and
+    /// [`DomainError::Conflict`] when assigned.
+    pub fn remove_address(&mut self, id: IpAddressId) -> Result<(), DomainError> {
+        let position = self
+            .addresses
+            .iter()
+            .position(|ip| ip.id() == id)
+            .ok_or_else(|| DomainError::not_found("ip address"))?;
+
+        self.addresses[position].ensure_removable()?;
+        self.addresses.remove(position);
+        Ok(())
+    }
+
+    /// Allocate a free address to a server, marking the first allocation
+    /// primary.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when no address is free.
+    pub fn allocate(&mut self, server_id: ServerId) -> Result<PoolIp, DomainError> {
+        let has_primary = self.addresses.iter().any(|ip| {
+            matches!(ip.state(), IpState::Assigned(holder) if *holder == server_id)
+                && ip.is_primary()
+        });
+        let position = self
+            .addresses
+            .iter()
+            .position(PoolIp::is_free)
+            .ok_or_else(|| DomainError::conflict("no free ip in the pool"))?;
+
+        self.addresses[position].assign(server_id)?;
+        if !has_primary {
+            self.addresses[position].set_primary(true);
+        }
+        Ok(self.addresses[position].clone())
+    }
+
+    /// Release every address held by a server.
+    pub fn release_server(&mut self, server_id: ServerId) {
+        for ip in &mut self.addresses {
+            if matches!(ip.state(), IpState::Assigned(holder) if *holder == server_id) {
+                let _ = ip.release();
+            }
+        }
+    }
+
+    /// The addresses assigned to a server.
+    #[must_use]
+    pub fn addresses_for(&self, server_id: ServerId) -> Vec<PoolIp> {
+        self.addresses
+            .iter()
+            .filter(|ip| matches!(ip.state(), IpState::Assigned(holder) if *holder == server_id))
+            .cloned()
+            .collect()
+    }
+}
+
+/// An IPv6 subnet servers allocate addresses from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ipv6Subnet {
+    id: Ipv6SubnetId,
+    cidr: Ipv6Cidr,
+    gateway: Ipv6Addr,
+    pool_id: Option<IpPoolId>,
+    nodes: BTreeSet<NodeId>,
+    allocated: BTreeSet<Ipv6Addr>,
+}
+
+impl Ipv6Subnet {
+    /// Create a subnet.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the gateway is outside the
+    /// subnet.
+    pub fn new(id: Ipv6SubnetId, cidr: Ipv6Cidr, gateway: Ipv6Addr) -> Result<Self, DomainError> {
+        if !cidr.contains(gateway) {
+            return Err(DomainError::validation("gateway", "outside the subnet"));
+        }
+
+        Ok(Self {
+            id,
+            cidr,
+            gateway,
+            pool_id: None,
+            nodes: BTreeSet::new(),
+            allocated: BTreeSet::new(),
+        })
+    }
+
+    /// The subnet identifier.
+    #[must_use]
+    pub fn id(&self) -> Ipv6SubnetId {
+        self.id
+    }
+
+    /// The CIDR.
+    #[must_use]
+    pub fn cidr(&self) -> Ipv6Cidr {
+        self.cidr
+    }
+
+    /// The gateway.
+    #[must_use]
+    pub fn gateway(&self) -> Ipv6Addr {
+        self.gateway
+    }
+
+    /// The IPv4 pool the subnet is associated with, when any.
+    #[must_use]
+    pub fn pool_id(&self) -> Option<IpPoolId> {
+        self.pool_id
+    }
+
+    /// The nodes the subnet serves.
+    #[must_use]
+    pub fn nodes(&self) -> &BTreeSet<NodeId> {
+        &self.nodes
+    }
+
+    /// Associate the subnet with an IPv4 pool.
+    pub fn set_pool_id(&mut self, pool_id: Option<IpPoolId>) {
+        self.pool_id = pool_id;
+    }
+
+    /// Associate a node with the subnet.
+    pub fn add_node(&mut self, node: NodeId) {
+        self.nodes.insert(node);
+    }
+
+    /// Allocate the next free address.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when the subnet is exhausted.
+    pub fn allocate(&mut self) -> Result<Ipv6Addr, DomainError> {
+        for offset in 2..self.cidr.size() {
+            let candidate = self.cidr.nth(offset);
+            if candidate == self.gateway || self.allocated.contains(&candidate) {
+                continue;
+            }
+            self.allocated.insert(candidate);
+            return Ok(candidate);
+        }
+
+        Err(DomainError::conflict("the ipv6 subnet is exhausted"))
+    }
+
+    /// Release an address back to the subnet.
+    pub fn release(&mut self, address: Ipv6Addr) -> bool {
+        self.allocated.remove(&address)
+    }
+
+    /// The allocated addresses.
+    #[must_use]
+    pub fn allocated(&self) -> &BTreeSet<Ipv6Addr> {
+        &self.allocated
+    }
+}
+
+/// An IP allocation, release, or change log entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IpLogEntry {
+    id: crate::ids::IpLogId,
+    server_id: Option<ServerId>,
+    address: IpAddr,
+    actor: Option<UserId>,
+    action: IpLogAction,
+    at: jiff::Timestamp,
+}
+
+/// What happened to an address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IpLogAction {
+    /// The address was assigned to a server.
+    Allocate,
+    /// The address was returned to the pool.
+    Release,
+    /// The address or its metadata changed.
+    Change,
+}
+
+impl IpLogAction {
+    /// The wire form of the action.
+    #[must_use]
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Allocate => "allocate",
+            Self::Release => "release",
+            Self::Change => "change",
+        }
+    }
+}
+
+impl IpLogEntry {
+    /// Record a log entry.
+    #[must_use]
+    pub fn new(
+        id: crate::ids::IpLogId,
+        server_id: Option<ServerId>,
+        address: IpAddr,
+        actor: Option<UserId>,
+        action: IpLogAction,
+        at: jiff::Timestamp,
+    ) -> Self {
+        Self {
+            id,
+            server_id,
+            address,
+            actor,
+            action,
+            at,
+        }
+    }
+
+    /// The entry identifier.
+    #[must_use]
+    pub fn id(&self) -> crate::ids::IpLogId {
+        self.id
+    }
+
+    /// The server the entry concerns, when any.
+    #[must_use]
+    pub fn server_id(&self) -> Option<ServerId> {
+        self.server_id
+    }
+
+    /// The address.
+    #[must_use]
+    pub fn address(&self) -> IpAddr {
+        self.address
+    }
+
+    /// The actor, when a user performed it.
+    #[must_use]
+    pub fn actor(&self) -> Option<UserId> {
+        self.actor
+    }
+
+    /// What happened.
+    #[must_use]
+    pub fn action(&self) -> IpLogAction {
+        self.action
+    }
+
+    /// When it happened.
+    #[must_use]
+    pub fn at(&self) -> jiff::Timestamp {
+        self.at
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pool() -> IpPool {
+        IpPool::new(
+            IpPoolId::new(),
+            "public".to_owned(),
+            Ipv4Cidr::parse("10.0.0.0/24").expect("valid"),
+            Ipv4Addr::new(10, 0, 0, 1),
+        )
+        .expect("valid pool")
+    }
+
+    #[test]
+    fn new_pool_starts_empty_and_gateway_must_be_inside() {
+        let pool = pool();
+        assert_eq!(pool.addresses(), Vec::new());
+        assert_eq!(pool.nodes().len(), 0);
+
+        let error = IpPool::new(
+            IpPoolId::new(),
+            "bad".to_owned(),
+            Ipv4Cidr::parse("10.0.0.0/24").expect("valid"),
+            Ipv4Addr::new(10, 0, 1, 1),
+        )
+        .expect_err("gateway outside the subnet");
+        assert!(matches!(error, DomainError::Validation { field, .. } if field == "gateway"));
+    }
+
+    #[test]
+    fn adding_addresses_lists_them_free_and_rejects_duplicates() {
+        let mut pool = pool();
+        let address = Ipv4Addr::new(10, 0, 0, 10);
+        pool.add_address(PoolIp::new(IpAddressId::new(), address))
+            .expect("valid address");
+
+        assert!(pool.addresses()[0].is_free());
+        let error = pool
+            .add_address(PoolIp::new(IpAddressId::new(), address))
+            .expect_err("duplicate");
+        assert!(matches!(error, DomainError::Conflict(_)));
+
+        let error = pool
+            .add_address(PoolIp::new(
+                IpAddressId::new(),
+                Ipv4Addr::new(192, 168, 1, 1),
+            ))
+            .expect_err("outside the subnet");
+        assert!(matches!(error, DomainError::Validation { field, .. } if field == "address"));
+    }
+
+    #[test]
+    fn allocate_takes_the_first_free_and_marks_it_primary() {
+        let mut pool = pool();
+        pool.add_address(PoolIp::new(IpAddressId::new(), Ipv4Addr::new(10, 0, 0, 10)))
+            .expect("valid");
+        pool.add_address(PoolIp::new(IpAddressId::new(), Ipv4Addr::new(10, 0, 0, 11)))
+            .expect("valid");
+        let server = ServerId::new();
+
+        let first = pool.allocate(server).expect("first free");
+        assert_eq!(first.address(), Ipv4Addr::new(10, 0, 0, 10));
+        assert!(first.is_primary());
+
+        let second = pool.allocate(server).expect("second free");
+        assert_eq!(second.address(), Ipv4Addr::new(10, 0, 0, 11));
+        assert!(!second.is_primary());
+
+        assert_eq!(pool.addresses_for(server).len(), 2);
+    }
+
+    #[test]
+    fn allocation_with_no_free_ip_is_refused() {
+        let mut pool = pool();
+        let error = pool.allocate(ServerId::new()).expect_err("empty pool");
+        assert!(matches!(error, DomainError::Conflict(_)));
+    }
+
+    #[test]
+    fn release_returns_the_address_to_free() {
+        let mut pool = pool();
+        pool.add_address(PoolIp::new(IpAddressId::new(), Ipv4Addr::new(10, 0, 0, 10)))
+            .expect("valid");
+        let server = ServerId::new();
+        pool.allocate(server).expect("allocate");
+
+        pool.release_server(server);
+
+        assert_eq!(pool.addresses_for(server), Vec::new());
+        assert!(pool.addresses()[0].is_free());
+    }
+
+    #[test]
+    fn assigned_address_cannot_be_removed() {
+        let mut pool = pool();
+        let id = IpAddressId::new();
+        pool.add_address(PoolIp::new(id, Ipv4Addr::new(10, 0, 0, 10)))
+            .expect("valid");
+        pool.allocate(ServerId::new()).expect("allocate");
+
+        let error = pool.remove_address(id).expect_err("assigned");
+        assert!(matches!(error, DomainError::Conflict(_)));
+        assert_eq!(pool.addresses().len(), 1);
+    }
+
+    #[test]
+    fn ipv6_subnet_allocates_distinct_addresses_and_releases() {
+        let mut subnet = Ipv6Subnet::new(
+            Ipv6SubnetId::new(),
+            Ipv6Cidr::parse("2001:db8:1::/64").expect("valid"),
+            "2001:db8:1::1".parse().expect("valid"),
+        )
+        .expect("valid subnet");
+
+        let first = subnet.allocate().expect("first");
+        let second = subnet.allocate().expect("second");
+        assert_ne!(first, second);
+        assert!(subnet.cidr().contains(first));
+        assert_ne!(first, subnet.gateway());
+
+        assert!(subnet.release(first));
+        assert_eq!(subnet.allocate().expect("reused"), first);
+    }
+
+    #[test]
+    fn ptr_requires_a_name() {
+        let mut ip = PoolIp::new(IpAddressId::new(), Ipv4Addr::new(10, 0, 0, 10));
+        assert!(ip.set_ptr(" ".to_owned()).is_err());
+        ip.set_ptr("host.example.com".to_owned())
+            .expect("valid ptr");
+        assert_eq!(ip.ptr(), Some("host.example.com"));
+    }
+
+    #[test]
+    fn ptr_can_be_set_on_an_assigned_address() {
+        let mut pool = pool();
+        let address = Ipv4Addr::new(10, 0, 0, 10);
+        pool.add_address(PoolIp::new(IpAddressId::new(), address))
+            .expect("valid");
+        pool.allocate(ServerId::new()).expect("allocate");
+
+        pool.set_ptr(address, "web.example.com".to_owned())
+            .expect("ptr set on assigned address");
+        let stored = pool
+            .find_address_by_value(address)
+            .expect("address present");
+        assert_eq!(stored.ptr(), Some("web.example.com"));
+
+        let missing = pool
+            .set_ptr(Ipv4Addr::new(10, 0, 0, 99), "x".to_owned())
+            .expect_err("unknown address");
+        assert!(matches!(missing, DomainError::NotFound { .. }));
+    }
+}

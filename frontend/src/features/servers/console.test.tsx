@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { installPanel, json } from "@/test/panel"
 import { Console } from "./console"
 
 /// A stand-in for the browser's WebSocket, so a test drives both directions.
@@ -78,6 +79,24 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+/// Stand-in for the noVNC RFB client, recording what the console attached.
+const rfbAttachments: { url: string; password?: string }[] = []
+
+vi.mock("@novnc/novnc", () => ({
+  default: class {
+    scaleViewport = false
+    constructor(
+      _target: HTMLElement,
+      url: string,
+      options?: { credentials?: { password?: string } },
+    ) {
+      rfbAttachments.push({ url, password: options?.credentials?.password })
+    }
+    focus() {}
+    disconnect() {}
+  },
+}))
+
 describe("the console", () => {
   it("writes what the panel sends and sends what is typed", async () => {
     render(<Console serverId="s1" kind="container" running />)
@@ -97,11 +116,38 @@ describe("the console", () => {
     expect(socket.sent).toEqual(["ls\n"])
   })
 
-  it("shows the placeholder for a virtual machine", () => {
+  it("attaches noVNC to the VNC websocket for a virtual machine", async () => {
+    const panel = installPanel()
+    panel.on("POST /api/v1/servers/s1/vnc/sessions", () =>
+      json({
+        host: "127.0.0.1",
+        port: 5900,
+        password: "session-pw",
+        keymap: "de-de",
+      }),
+    )
+    rfbAttachments.length = 0
+
     render(<Console serverId="s1" kind="vm" running />)
 
-    expect(screen.getByText(/noVNC/)).toBeInTheDocument()
-    expect(FakeSocket.instances).toHaveLength(0)
+    await waitFor(() => {
+      expect(rfbAttachments).toHaveLength(1)
+    })
+    expect(rfbAttachments[0].url).toContain("/api/v1/servers/s1/vnc")
+    expect(rfbAttachments[0].password).toBe("session-pw")
+  })
+
+  it("shows the error when the VNC session cannot open", async () => {
+    const panel = installPanel()
+    panel.on("POST /api/v1/servers/s1/vnc/sessions", () =>
+      json({ detail: "the virtual machine is not running", status: 409 }, 409),
+    )
+
+    render(<Console serverId="s1" kind="vm" running />)
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "the virtual machine is not running",
+    )
   })
 
   it("asks to start a stopped server", () => {

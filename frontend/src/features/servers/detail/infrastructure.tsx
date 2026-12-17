@@ -1,0 +1,580 @@
+import { useState } from "react"
+import type { ServerView } from "@/client"
+import {
+  attachServerIso,
+  createBackup,
+  detachServerIso,
+  detachVolume,
+  getServerFirewall,
+  getServerHa,
+  listBackupDestinations,
+  listIsos,
+  listServerBackups,
+  listServerDisks,
+  listServerVolumes,
+  removeServerFirewall,
+  restoreBackup,
+  setServerConfiguration,
+  setServerFirewallRules,
+  setServerHa,
+} from "@/client"
+import { Button } from "@/components/ui/button"
+import {
+  DataTable,
+  Field,
+  FormRow,
+  Section,
+  SelectInput,
+  SelectOption,
+  useAction,
+  useList,
+  useText,
+} from "@/features/admin/kit"
+import { keys } from "@/lib/api"
+
+/// Volumes and disks attached to a server.
+export function VolumesTab({ server }: { server: ServerView }) {
+  const volumes = useList(["server", server.id, "volumes"], async () => {
+    const { data } = await listServerVolumes({
+      path: { id: server.id },
+      throwOnError: true,
+    })
+
+    return data ?? []
+  })
+  const disks = useList(["server", server.id, "disks"], async () => {
+    const { data } = await listServerDisks({
+      path: { id: server.id },
+      throwOnError: true,
+    })
+
+    return data ?? []
+  })
+  const detach = useAction(
+    (id: string) =>
+      detachVolume({
+        path: { id },
+        body: { hot_unplug: false },
+        throwOnError: true,
+      }),
+    [["server", server.id, "volumes"]],
+  )
+
+  return (
+    <div className="flex flex-col gap-4">
+      <Section title="Volumes" error={volumes.error ?? detach.error}>
+        <DataTable
+          rows={volumes.data ?? []}
+          rowKey={(row) => row.id}
+          columns={[
+            { header: "Name", render: (row) => row.name },
+            { header: "Pool", render: (row) => row.pool_id },
+            { header: "Size GB", render: (row) => row.size_gb },
+            { header: "Format", render: (row) => row.format },
+            {
+              header: "",
+              render: (row) => (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={detach.isPending}
+                  onClick={() => detach.mutate(row.id)}
+                >
+                  Detach
+                </Button>
+              ),
+            },
+          ]}
+        />
+      </Section>
+
+      <Section title="Disks" error={disks.error}>
+        <DataTable
+          rows={disks.data ?? []}
+          rowKey={(row) => row.name}
+          columns={[
+            { header: "Name", render: (row) => row.name },
+            { header: "Pool", render: (row) => row.pool_id },
+            { header: "Size GB", render: (row) => row.size_gb },
+            { header: "Format", render: (row) => row.format },
+          ]}
+        />
+      </Section>
+    </div>
+  )
+}
+
+/// Backups and restores for a server.
+export function BackupsTab({ server }: { server: ServerView }) {
+  const backups = useList(["server", server.id, "backups"], async () => {
+    const { data } = await listServerBackups({
+      path: { id: server.id },
+      throwOnError: true,
+    })
+
+    return data ?? []
+  })
+  const destinations = useList(
+    ["resource", "backup-destinations"],
+    async () => {
+      const { data } = await listBackupDestinations({ throwOnError: true })
+
+      return data?.data ?? []
+    },
+  )
+  const [destinationId, setDestinationId] = useState("")
+  const [backupType, setBackupType] = useText("manual")
+  const create = useAction(async () => {
+    await createBackup({
+      body: {
+        server_id: server.id,
+        destination_id: destinationId,
+        backup_type: backupType,
+      },
+      throwOnError: true,
+    })
+  }, [["server", server.id, "backups"]])
+  const restore = useAction(
+    (id: string) => restoreBackup({ path: { id }, throwOnError: true }),
+    [["server", server.id, "backups"], keys.server(server.id)],
+  )
+
+  return (
+    <Section
+      title="Backups"
+      error={backups.error ?? create.error ?? restore.error}
+    >
+      <FormRow
+        submit="Create backup"
+        pending={create.isPending}
+        onSubmit={() => create.mutate(undefined)}
+      >
+        <div className="flex flex-col gap-1.5">
+          <SelectInput
+            id="backup-destination"
+            value={destinationId}
+            onChange={setDestinationId}
+          >
+            <SelectOption value="">Pick a destination</SelectOption>
+            {(destinations.data ?? []).map((destination) => (
+              <SelectOption key={destination.id} value={destination.id}>
+                {destination.name}
+              </SelectOption>
+            ))}
+          </SelectInput>
+        </div>
+        <Field
+          id="backup-type"
+          label="Type"
+          value={backupType}
+          onChange={setBackupType}
+          required
+        />
+      </FormRow>
+      <DataTable
+        rows={backups.data ?? []}
+        rowKey={(row) => row.id}
+        columns={[
+          { header: "Type", render: (row) => row.backup_type },
+          { header: "Status", render: (row) => row.status },
+          { header: "Created", render: (row) => row.created_at },
+          { header: "Size", render: (row) => row.size_bytes },
+          {
+            header: "",
+            render: (row) => (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={restore.isPending}
+                onClick={() => restore.mutate(row.id)}
+              >
+                Restore
+              </Button>
+            ),
+          },
+        ]}
+      />
+    </Section>
+  )
+}
+
+/// The server firewall and its rules.
+export function FirewallTab({ server }: { server: ServerView }) {
+  const firewall = useList(["server", server.id, "firewall"], async () => {
+    const { data } = await getServerFirewall({
+      path: { id: server.id },
+      throwOnError: true,
+    })
+
+    return data ? [data] : []
+  })
+  const [source, setSource] = useText("0.0.0.0/0")
+  const [destination, setDestination] = useText("0.0.0.0/0")
+  const [ports, setPorts] = useText("22")
+  const [protocol, setProtocol] = useText("tcp")
+  const [ruleAction, setRuleAction] = useText("allow")
+  const saveRules = useAction(async () => {
+    const current = firewall.data?.[0]?.rules ?? []
+    await setServerFirewallRules({
+      path: { id: server.id },
+      body: {
+        rules: [
+          ...current,
+          { action: ruleAction, source, destination, ports, protocol },
+        ],
+      },
+      throwOnError: true,
+    })
+  }, [["server", server.id, "firewall"]])
+  const clear = useAction(async () => {
+    await removeServerFirewall({
+      path: { id: server.id },
+      throwOnError: true,
+    })
+  }, [["server", server.id, "firewall"]])
+
+  return (
+    <Section
+      title="Firewall"
+      error={firewall.error ?? saveRules.error ?? clear.error}
+    >
+      <FormRow
+        submit="Add rule"
+        pending={saveRules.isPending}
+        onSubmit={() => saveRules.mutate(undefined)}
+      >
+        <Field
+          id="firewall-rule-action"
+          label="Action"
+          value={ruleAction}
+          onChange={setRuleAction}
+          required
+        />
+        <Field
+          id="firewall-rule-source"
+          label="Source"
+          value={source}
+          onChange={setSource}
+          required
+        />
+        <Field
+          id="firewall-rule-destination"
+          label="Destination"
+          value={destination}
+          onChange={setDestination}
+          required
+        />
+        <Field
+          id="firewall-rule-ports"
+          label="Ports"
+          value={ports}
+          onChange={setPorts}
+          required
+        />
+        <Field
+          id="firewall-rule-protocol"
+          label="Protocol"
+          value={protocol}
+          onChange={setProtocol}
+          required
+        />
+      </FormRow>
+      <DataTable
+        rows={firewall.data?.[0]?.rules ?? []}
+        rowKey={(row, index) => `${row.action}-${index}`}
+        columns={[
+          { header: "Action", render: (row) => row.action },
+          { header: "Source", render: (row) => row.source },
+          { header: "Destination", render: (row) => row.destination },
+          { header: "Ports", render: (row) => row.ports },
+          { header: "Protocol", render: (row) => row.protocol },
+        ]}
+      />
+      <Button
+        variant="destructive"
+        size="sm"
+        disabled={clear.isPending}
+        onClick={() => clear.mutate(undefined)}
+      >
+        Clear firewall
+      </Button>
+    </Section>
+  )
+}
+
+/// Advanced VM configuration and high availability.
+export function ConfigurationTab({ server }: { server: ServerView }) {
+  const advanced = server.advanced
+  const [bootOrder, setBootOrder] = useText(advanced.boot_order.join(","))
+  const [cpuMode, setCpuMode] = useText(advanced.cpu_mode)
+  const [cpuTopology, setCpuTopology] = useText(
+    (advanced.cpu_topology ?? []).join(","),
+  )
+  const [cpuPinning, setCpuPinning] = useText(advanced.cpu_pinning.join(","))
+  const [numa, setNuma] = useState(advanced.numa ? "true" : "false")
+  const [numaNode, setNumaNode] = useText(
+    advanced.numa_node == null ? "" : String(advanced.numa_node),
+  )
+  const [diskCache, setDiskCache] = useText(advanced.disk_cache)
+  const [ioMode, setIoMode] = useText(advanced.io_mode)
+  const [iops, setIops] = useText(
+    advanced.iops_limit == null ? "" : String(advanced.iops_limit),
+  )
+  const [bandwidth, setBandwidth] = useText(
+    advanced.disk_bandwidth_limit_mbps == null
+      ? ""
+      : String(advanced.disk_bandwidth_limit_mbps),
+  )
+  const [overcommit, setOvercommit] = useText(
+    String(advanced.memory_overcommit_percent / 100),
+  )
+  const [macAntiSpoofing, setMacAntiSpoofing] = useState(
+    advanced.mac_anti_spoofing ? "true" : "false",
+  )
+  const save = useAction(async () => {
+    await setServerConfiguration({
+      path: { id: server.id },
+      body: {
+        boot_order: bootOrder
+          .split(",")
+          .map((value) => value.trim())
+          .filter((value) => value !== ""),
+        cpu_mode: cpuMode,
+        cpu_topology: cpuTopology
+          .split(",")
+          .map((value) => Number(value.trim()))
+          .filter((value) => !Number.isNaN(value)),
+        cpu_pinning: cpuPinning
+          .split(",")
+          .map((value) => Number(value.trim()))
+          .filter((value) => !Number.isNaN(value)),
+        numa: numa === "true",
+        numa_node: numaNode === "" ? null : Number(numaNode),
+        disk_cache: diskCache,
+        io_mode: ioMode,
+        iops_limit: iops === "" ? null : Number(iops),
+        disk_bandwidth_limit_mbps: bandwidth === "" ? null : Number(bandwidth),
+        memory_overcommit: Number(overcommit),
+        mac_anti_spoofing: macAntiSpoofing === "true",
+      },
+      throwOnError: true,
+    })
+  }, [keys.server(server.id)])
+
+  const isos = useList(["resource", "isos"], async () => {
+    const { data } = await listIsos({ throwOnError: true })
+
+    return data?.data ?? []
+  })
+  const [isoId, setIsoId] = useState("")
+  const [isoSlot, setIsoSlot] = useState("primary")
+  const [isoBoot, setIsoBoot] = useState("false")
+  const attachIso = useAction(async () => {
+    await attachServerIso({
+      path: { id: server.id },
+      body: {
+        iso_id: isoId,
+        slot: isoSlot,
+        boot: isoBoot === "true",
+      },
+      throwOnError: true,
+    })
+  }, [keys.server(server.id)])
+  const detachIso = useAction(
+    async (slot: string) => {
+      await detachServerIso({
+        path: { id: server.id },
+        body: { slot },
+        throwOnError: true,
+      })
+    },
+    [keys.server(server.id)],
+  )
+  const ha = useList(["server", server.id, "ha"], async () => {
+    const { data } = await getServerHa({
+      path: { id: server.id },
+      throwOnError: true,
+    })
+
+    return data ? [data] : []
+  })
+  const toggleHa = useAction(
+    async (enabled: boolean) => {
+      await setServerHa({
+        path: { id: server.id },
+        body: { enabled },
+        throwOnError: true,
+      })
+    },
+    [["server", server.id, "ha"]],
+  )
+
+  const haRecord = ha.data?.[0]
+
+  const isoSection = (
+    <Section title="CD-ROM / ISO" error={attachIso.error ?? detachIso.error}>
+      <p className="text-sm text-muted-foreground">
+        Primary: {server.advanced.cdrom_primary ?? "empty"} · Secondary:{" "}
+        {server.advanced.cdrom_secondary ?? "empty"}
+      </p>
+      <FormRow
+        submit="Attach ISO"
+        pending={attachIso.isPending}
+        onSubmit={() => attachIso.mutate(undefined)}
+      >
+        <div className="flex flex-col gap-1.5">
+          <SelectInput id="iso-select" value={isoId} onChange={setIsoId}>
+            <SelectOption value="">Pick an ISO</SelectOption>
+            {(isos.data ?? []).map((iso) => (
+              <SelectOption key={iso.id} value={iso.id}>
+                {iso.name}
+              </SelectOption>
+            ))}
+          </SelectInput>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <SelectInput id="iso-slot" value={isoSlot} onChange={setIsoSlot}>
+            <SelectOption value="primary">Primary</SelectOption>
+            <SelectOption value="secondary">Secondary</SelectOption>
+          </SelectInput>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <SelectInput id="iso-boot" value={isoBoot} onChange={setIsoBoot}>
+            <SelectOption value="false">Boot from disk</SelectOption>
+            <SelectOption value="true">Boot from CD-ROM</SelectOption>
+          </SelectInput>
+        </div>
+      </FormRow>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={detachIso.isPending}
+          onClick={() => detachIso.mutate("primary")}
+        >
+          Detach primary
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={detachIso.isPending}
+          onClick={() => detachIso.mutate("secondary")}
+        >
+          Detach secondary
+        </Button>
+      </div>
+    </Section>
+  )
+
+  return (
+    <div className="flex flex-col gap-4">
+      <Section title="Advanced configuration" error={save.error}>
+        <FormRow
+          submit="Save configuration"
+          pending={save.isPending}
+          onSubmit={() => save.mutate(undefined)}
+        >
+          <Field
+            id="config-boot-order"
+            label="Boot order (disk,cdrom)"
+            value={bootOrder}
+            onChange={setBootOrder}
+          />
+          <Field
+            id="config-cpu-mode"
+            label="CPU mode"
+            value={cpuMode}
+            onChange={setCpuMode}
+          />
+          <Field
+            id="config-cpu-topology"
+            label="CPU topology (sockets,cores,threads)"
+            value={cpuTopology}
+            onChange={setCpuTopology}
+          />
+          <Field
+            id="config-cpu-pinning"
+            label="CPU pinning"
+            value={cpuPinning}
+            onChange={setCpuPinning}
+          />
+          <div className="flex flex-col gap-1.5">
+            <SelectInput id="config-numa" value={numa} onChange={setNuma}>
+              <SelectOption value="false">NUMA off</SelectOption>
+              <SelectOption value="true">NUMA on</SelectOption>
+            </SelectInput>
+          </div>
+          <Field
+            id="config-numa-node"
+            label="NUMA node"
+            value={numaNode}
+            onChange={setNumaNode}
+          />
+          <Field
+            id="config-disk-cache"
+            label="Disk cache"
+            value={diskCache}
+            onChange={setDiskCache}
+          />
+          <Field
+            id="config-io-mode"
+            label="IO mode"
+            value={ioMode}
+            onChange={setIoMode}
+          />
+          <Field
+            id="config-iops"
+            label="IOPS limit"
+            type="number"
+            value={iops}
+            onChange={setIops}
+          />
+          <Field
+            id="config-bandwidth"
+            label="Disk bandwidth Mbps"
+            type="number"
+            value={bandwidth}
+            onChange={setBandwidth}
+          />
+          <Field
+            id="config-overcommit"
+            label="Memory overcommit"
+            value={overcommit}
+            onChange={setOvercommit}
+          />
+          <div className="flex flex-col gap-1.5">
+            <SelectInput
+              id="config-mac-anti-spoofing"
+              value={macAntiSpoofing}
+              onChange={setMacAntiSpoofing}
+            >
+              <SelectOption value="false">Anti-spoofing off</SelectOption>
+              <SelectOption value="true">Anti-spoofing on</SelectOption>
+            </SelectInput>
+          </div>
+        </FormRow>
+      </Section>
+
+      {isoSection}
+
+      <Section title="High availability" error={ha.error ?? toggleHa.error}>
+        {haRecord ? (
+          <p className="text-sm text-muted-foreground">
+            {haRecord.enabled ? "Enabled" : "Disabled"} on{" "}
+            {haRecord.original_node}
+            {haRecord.failover_node
+              ? `, failover to ${haRecord.failover_node}`
+              : ""}
+          </p>
+        ) : null}
+        <Button
+          variant="outline"
+          disabled={toggleHa.isPending}
+          onClick={() => toggleHa.mutate(!(haRecord?.enabled ?? false))}
+        >
+          {haRecord?.enabled ? "Disable HA" : "Enable HA"}
+        </Button>
+      </Section>
+    </div>
+  )
+}

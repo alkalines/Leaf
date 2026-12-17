@@ -47,6 +47,12 @@ pub struct NodeView {
     pub status: String,
     /// When the node last reported, RFC 3339, or `null`.
     pub last_seen: Option<String>,
+    /// The instance kinds the node serves.
+    pub kinds: Vec<String>,
+    /// Total memory, in megabytes; zero means unknown.
+    pub memory_total_mb: u64,
+    /// Total disk, in gigabytes; zero means unknown.
+    pub disk_total_gb: u64,
 }
 
 /// What an administrator changes about a node.
@@ -62,6 +68,12 @@ pub struct UpdateNode {
     pub location: Option<String>,
     /// The status an administrator sets, which is how maintenance is entered.
     pub status: Option<String>,
+    /// The instance kinds the node serves.
+    pub kinds: Option<Vec<String>>,
+    /// Total memory, in megabytes.
+    pub memory_total_mb: Option<u64>,
+    /// Total disk, in gigabytes.
+    pub disk_total_gb: Option<u64>,
 }
 
 /// A port allocation on a node.
@@ -219,6 +231,9 @@ pub async fn update(
                 port: changes.port,
                 location: changes.location,
                 status,
+                kinds: changes.kinds,
+                memory_total_mb: changes.memory_total_mb,
+                disk_total_gb: changes.disk_total_gb,
             },
         )
         .await
@@ -524,6 +539,9 @@ fn view(node: &domain_nodes::Node) -> NodeView {
         location: node.location().to_string(),
         status: node.status().as_str().to_owned(),
         last_seen: node.last_seen().map(|seen| seen.to_string()),
+        kinds: node.kinds().to_vec(),
+        memory_total_mb: node.memory_total_mb(),
+        disk_total_gb: node.disk_total_gb(),
     }
 }
 

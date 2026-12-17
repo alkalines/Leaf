@@ -15,21 +15,24 @@ utoipa.workspace = true
 leaf-config.workspace = true
 leaf-telemetry.workspace = true
 leaf-kernel.workspace = true
+leaf-mailer.workspace = true
 app-auth.workspace = true
-app-nodes.workspace = true
-app-servers.workspace = true
-domain-nodes.workspace = true
-db-entities.workspace = true
-persistence.workspace = true
-agent-client.workspace = true
-jobs.workspace = true
-pki.workspace = true
-crypto.workspace = true
 app-access.workspace = true
 app-api-keys.workspace = true
 app-organizations.workspace = true
 app-settings.workspace = true
 app-sso.workspace = true
+app-nodes.workspace = true
+app-servers.workspace = true
+app-media.workspace = true
+app-storage.workspace = true
+app-networking.workspace = true
+app-firewall.workspace = true
+app-backups.workspace = true
+app-operations.workspace = true
+app-clustering.workspace = true
+app-platform.workspace = true
+app-dns.workspace = true
 domain-access.workspace = true
 domain-api-keys.workspace = true
 domain-organizations.workspace = true
@@ -37,29 +40,58 @@ domain-sessions.workspace = true
 domain-servers.workspace = true
 domain-sso.workspace = true
 domain-users.workspace = true
-leaf-mailer.workspace = true
+domain-platform.workspace = true
+domain-nodes.workspace = true
+db-entities.workspace = true
+persistence.workspace = true
+panel-adapters.workspace = true
+agent-client.workspace = true
+jobs.workspace = true
+pki.workspace = true
+crypto.workspace = true
+http-core.workspace = true
 http-access.workspace = true
 http-settings.workspace = true
 http-organizations.workspace = true
 http-api-keys.workspace = true
 http-sso.workspace = true
-tower-sessions-sqlx-store.workspace = true
-sqlx.workspace = true
-http-core.workspace = true
 http-sessions.workspace = true
 http-users.workspace = true
 http-nodes.workspace = true
 http-servers.workspace = true
+http-media.workspace = true
+http-storage.workspace = true
+http-networking.workspace = true
+http-firewall.workspace = true
+http-backups.workspace = true
+http-operations.workspace = true
+http-platform.workspace = true
 axum.workspace = true
 apalis-postgres.workspace = true
 sea-orm.workspace = true
 governor.workspace = true
 tower-http.workspace = true
 tower-sessions.workspace = true
+tower-sessions-sqlx-store.workspace = true
 tower_governor.workspace = true
+sqlx.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+lettre.workspace = true
+ldap3.workspace = true
+sysinfo.workspace = true
+chacha20poly1305.workspace = true
+base64.workspace = true
+instant-acme.workspace = true
+russh.workspace = true
+russh-sftp.workspace = true
+rand010 = { package = "rand", version = "0.10" }
 workspace-hack = { version = "0.1", path = "../../crates/workspace-hack" }
 
 [dev-dependencies]
 tower.workspace = true
+domain-servers = { path = "../../crates/domain/domain-servers", features = ["fakes"] }
+domain-nodes = { path = "../../crates/domain/domain-nodes", features = ["fakes"] }
+domain-platform = { path = "../../crates/domain/domain-platform", features = ["fakes"] }
+leaf-kernel = { path = "../../crates/shared/kernel", features = ["fakes"] }
+domain-operations = { path = "../../crates/domain/domain-operations", features = ["fakes"] }
