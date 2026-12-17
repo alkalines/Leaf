@@ -9,6 +9,7 @@ publish.workspace = true
 domain-networking.workspace = true
 domain-nodes.workspace = true
 domain-servers.workspace = true
+domain-platform.workspace = true
 leaf-kernel.workspace = true
 serde.workspace = true
 thiserror.workspace = true
@@ -17,12 +18,14 @@ futures.workspace = true
 uuid.workspace = true
 jiff.workspace = true
 serde_json.workspace = true
+reqwest.workspace = true
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 [dev-dependencies]
 domain-networking = { path = "../../domain/domain-networking", features = ["fakes"] }
 domain-nodes = { path = "../../domain/domain-nodes", features = ["fakes"] }
 domain-servers = { path = "../../domain/domain-servers", features = ["fakes"] }
+domain-platform = { path = "../../domain/domain-platform", features = ["fakes"] }
 leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
 tokio.workspace = true
 

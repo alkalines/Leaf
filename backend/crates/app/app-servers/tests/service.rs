@@ -62,12 +62,24 @@ struct Fixture {
     nodes: Arc<InMemoryNodeRepository>,
     jobs: Arc<FakeJobQueue>,
     gateway: Arc<FakeNodeGateway>,
+    plans: Arc<domain_platform::ports::InMemoryVpsPlanRepository>,
+    volumes: Arc<domain_storage::fakes::InMemoryVolumeRepository>,
+    vpcs: Arc<domain_networking::fakes::InMemoryVpcRepository>,
+    backups: Arc<domain_backups::fakes::InMemoryBackupRepository>,
+    logs: Arc<domain_operations::fakes::InMemoryAuditLogRepository>,
+    passthrough: Arc<domain_platform::ports::InMemoryPassthroughDeviceRepository>,
 }
 
 async fn fixture(node_status: NodeStatus) -> Fixture {
     let nodes = Arc::new(InMemoryNodeRepository::default());
     let servers = Arc::new(InMemoryServerRepository::default());
     let jobs = Arc::new(FakeJobQueue::default());
+    let plans = Arc::new(domain_platform::ports::InMemoryVpsPlanRepository::default());
+    let volumes = Arc::new(domain_storage::fakes::InMemoryVolumeRepository::default());
+    let vpcs = Arc::new(domain_networking::fakes::InMemoryVpcRepository::default());
+    let logs = Arc::new(domain_operations::fakes::InMemoryAuditLogRepository::default());
+    let passthrough =
+        Arc::new(domain_platform::ports::InMemoryPassthroughDeviceRepository::default());
     let node = online_node(node_status);
     nodes.create(&node).await.expect("the node is stored");
 
@@ -78,8 +90,26 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         nodes.clone(),
         jobs.clone(),
         gateway.clone(),
+        Arc::new(domain_servers::fakes::InMemoryConsoleSessionRepository::default()),
+        Arc::new(leaf_kernel::fakes::ReverseCipher),
+        Arc::new(domain_servers::addresses::FakeAddressAllocator::new()),
+        plans.clone(),
+        volumes.clone(),
+        vpcs.clone(),
+        logs.clone(),
+        passthrough.clone(),
     );
-    let provisioning = ProvisioningService::new(servers.clone(), gateway.clone());
+    let backups = Arc::new(domain_backups::fakes::InMemoryBackupRepository::default());
+    let provisioning = ProvisioningService::new(
+        servers.clone(),
+        nodes.clone(),
+        gateway.clone(),
+        backups.clone(),
+        logs.clone(),
+        Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
+        Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
+        Arc::new(leaf_kernel::clock::SystemClock),
+    );
 
     Fixture {
         service,
@@ -88,6 +118,12 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         nodes,
         jobs,
         gateway,
+        plans,
+        volumes,
+        vpcs,
+        backups,
+        logs,
+        passthrough,
     }
 }
 
@@ -104,6 +140,12 @@ fn new_server(node: NodeId) -> NewServer {
         name: "mine".to_owned(),
         kind: ServerKind::Container,
         spec: spec(),
+        template_id: None,
+        iso_id: None,
+        plan_id: None,
+        reinstall_limit: 0,
+        bandwidth_gb: 0,
+        ipv6: false,
     }
 }
 
@@ -292,7 +334,16 @@ async fn a_failed_provisioning_records_the_reason() {
         .expect("created");
 
     let gateway = Arc::new(FakeNodeGateway::refusing(node, "the image is gone"));
-    let provisioning = ProvisioningService::new(fixture.servers.clone(), gateway);
+    let provisioning = ProvisioningService::new(
+        fixture.servers.clone(),
+        fixture.nodes.clone(),
+        gateway,
+        fixture.backups.clone(),
+        fixture.logs.clone(),
+        Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
+        Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
+        Arc::new(leaf_kernel::clock::SystemClock),
+    );
 
     provisioning
         .run(Job::Provision {
@@ -403,7 +454,16 @@ async fn a_failed_deletion_leaves_the_server_in_error() {
         .expect("deletion is accepted");
 
     let gateway = Arc::new(FakeNodeGateway::refusing(node, "the node is gone"));
-    let provisioning = ProvisioningService::new(fixture.servers.clone(), gateway);
+    let provisioning = ProvisioningService::new(
+        fixture.servers.clone(),
+        fixture.nodes.clone(),
+        gateway,
+        fixture.backups.clone(),
+        fixture.logs.clone(),
+        Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
+        Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
+        Arc::new(leaf_kernel::clock::SystemClock),
+    );
     provisioning
         .run(Job::Delete {
             server_id: server.id(),
@@ -519,6 +579,45 @@ async fn stopping_a_stopped_server_is_a_conflict() {
 }
 
 #[tokio::test]
+async fn killing_a_server_sends_the_forced_stop_to_the_node() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let actor = owner();
+    let server = provisioned(actor.user_id, node);
+    fixture.servers.create(&server).await.expect("stored");
+    fixture
+        .service
+        .power(actor, server.id(), PowerAction::Kill)
+        .await
+        .expect("a running server can be killed");
+    fixture
+        .provisioning
+        .run(Job::Power {
+            server_id: server.id(),
+            action: PowerAction::Kill,
+        })
+        .await
+        .expect("the handler runs");
+
+    assert!(
+        fixture
+            .gateway
+            .calls()
+            .iter()
+            .any(|call| call == "power:fake-container:Kill"),
+        "{:?}",
+        fixture.gateway.calls()
+    );
+    let stored = fixture
+        .servers
+        .find_by_id(server.id())
+        .await
+        .expect("the lookup works")
+        .expect("the server exists");
+    assert_eq!(stored.status(), ServerStatus::Stopped);
+}
+
+#[tokio::test]
 async fn a_failed_power_action_leaves_the_server_in_error() {
     let fixture = fixture(NodeStatus::Online).await;
     let node = fixture.nodes.list().await.expect("lists")[0].id();
@@ -532,7 +631,16 @@ async fn a_failed_power_action_leaves_the_server_in_error() {
         .expect("accepted");
 
     let gateway = Arc::new(FakeNodeGateway::refusing(node, "no route to host"));
-    let provisioning = ProvisioningService::new(fixture.servers.clone(), gateway);
+    let provisioning = ProvisioningService::new(
+        fixture.servers.clone(),
+        fixture.nodes.clone(),
+        gateway,
+        fixture.backups.clone(),
+        fixture.logs.clone(),
+        Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
+        Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
+        Arc::new(leaf_kernel::clock::SystemClock),
+    );
     provisioning
         .run(Job::Power {
             server_id: server.id(),
@@ -598,4 +706,822 @@ async fn deleting_twice_is_a_conflict() {
         .expect_err("already deleting");
 
     assert!(matches!(error, DomainError::Conflict(_)), "{error}");
+}
+
+fn admin() -> Actor {
+    Actor {
+        user_id: UserId::new(),
+        is_admin: true,
+    }
+}
+
+#[tokio::test]
+async fn migrating_marks_the_server_and_enqueues_the_worker_job() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let source = fixture.nodes.list().await.expect("lists")[0].id();
+    let server = provisioned(actor.user_id, source);
+    fixture.servers.create(&server).await.expect("stored");
+
+    let destination_node = Node::new(
+        NodeId::new(),
+        "node-b".to_owned(),
+        "10.0.0.6".to_owned(),
+        7171,
+        "rack-b".to_owned(),
+        NodeStatus::Online,
+    )
+    .expect("a valid node");
+    fixture
+        .nodes
+        .create(&destination_node)
+        .await
+        .expect("stored");
+    let destination = destination_node.id();
+    let migrating = fixture
+        .service
+        .migrate(admin(), server.id(), destination, true)
+        .await
+        .expect("migration accepted");
+    assert_eq!(migrating.status(), ServerStatus::Migrating);
+    assert_eq!(migrating.pending_node(), Some(destination));
+
+    let jobs = fixture.jobs.enqueued();
+    assert_eq!(
+        jobs,
+        vec![Job::Migrate {
+            server_id: server.id(),
+            live: true,
+        }]
+    );
+    assert!(
+        fixture
+            .gateway
+            .calls()
+            .iter()
+            .all(|call| !call.starts_with("migrate")),
+        "the request queues the migration instead of calling the node"
+    );
+
+    fixture
+        .provisioning
+        .run(jobs[0].clone())
+        .await
+        .expect("the job runs");
+    let moved = fixture
+        .servers
+        .find_by_id(server.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the server is present");
+    assert_eq!(moved.node_id(), destination);
+    assert_eq!(moved.status(), ServerStatus::Running);
+    assert!(
+        fixture
+            .gateway
+            .calls()
+            .iter()
+            .any(|call| call == "migrate fake-container node-b live=true"),
+        "the node receives the destination member name: {:?}",
+        fixture.gateway.calls()
+    );
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario walks every migration precondition"
+)]
+async fn migration_preconditions_refuse_kind_passthrough_capacity_and_live_game() {
+    use domain_platform::ports::PassthroughDeviceRepository as _;
+    use domain_platform::{DeviceKind, PassthroughDevice, PassthroughDeviceId};
+
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let source = fixture.nodes.list().await.expect("lists")[0].id();
+    let server = provisioned(actor.user_id, source);
+    fixture.servers.create(&server).await.expect("stored");
+
+    // A destination that serves only VMs refuses a container server (422).
+    let mut vm_only = Node::new(
+        NodeId::new(),
+        "node-vm".to_owned(),
+        "10.0.0.7".to_owned(),
+        7171,
+        "rack-b".to_owned(),
+        NodeStatus::Online,
+    )
+    .expect("a valid node");
+    vm_only.set_kinds(vec!["vm".to_owned()]);
+    fixture.nodes.create(&vm_only).await.expect("stored");
+    let wrong_kind = fixture
+        .service
+        .migrate(admin(), server.id(), vm_only.id(), false)
+        .await
+        .expect_err("the destination does not serve containers");
+    assert!(
+        matches!(wrong_kind, DomainError::Validation { .. }),
+        "{wrong_kind}"
+    );
+
+    // A destination too small for the server refuses it (409).
+    let mut small = Node::new(
+        NodeId::new(),
+        "node-small".to_owned(),
+        "10.0.0.8".to_owned(),
+        7171,
+        "rack-b".to_owned(),
+        NodeStatus::Online,
+    )
+    .expect("a valid node");
+    small.set_capacity(128, 1);
+    fixture.nodes.create(&small).await.expect("stored");
+    let no_memory = fixture
+        .service
+        .migrate(admin(), server.id(), small.id(), false)
+        .await
+        .expect_err("the destination lacks memory");
+    assert!(matches!(no_memory, DomainError::Conflict(_)), "{no_memory}");
+
+    // A server with a passthrough device attached refuses migration (409).
+    let mut roomy = Node::new(
+        NodeId::new(),
+        "node-roomy".to_owned(),
+        "10.0.0.9".to_owned(),
+        7171,
+        "rack-b".to_owned(),
+        NodeStatus::Online,
+    )
+    .expect("a valid node");
+    roomy.set_capacity(8192, 100);
+    fixture.nodes.create(&roomy).await.expect("stored");
+    let mut device = PassthroughDevice::new(
+        PassthroughDeviceId::new(),
+        source,
+        "10de".to_owned(),
+        "1db6".to_owned(),
+        DeviceKind::Gpu,
+    )
+    .expect("a valid device");
+    device.attach(server.id(), false, false).expect("attached");
+    fixture.passthrough.create(&device).await.expect("stored");
+    let passthrough = fixture
+        .service
+        .migrate(admin(), server.id(), roomy.id(), false)
+        .await
+        .expect_err("passthrough devices block migration");
+    assert!(
+        matches!(passthrough, DomainError::Conflict(_)),
+        "{passthrough}"
+    );
+    device.detach();
+    fixture.passthrough.update(&device).await.expect("updated");
+
+    // A destination with enough memory but too little disk refuses it (409).
+    let mut small_disk = Node::new(
+        NodeId::new(),
+        "node-disk".to_owned(),
+        "10.0.0.10".to_owned(),
+        7171,
+        "rack-b".to_owned(),
+        NodeStatus::Online,
+    )
+    .expect("a valid node");
+    small_disk.set_capacity(16384, 5);
+    fixture.nodes.create(&small_disk).await.expect("stored");
+    let no_disk = fixture
+        .service
+        .migrate(admin(), server.id(), small_disk.id(), false)
+        .await
+        .expect_err("the destination lacks storage");
+    assert!(matches!(no_disk, DomainError::Conflict(_)), "{no_disk}");
+
+    // A queued inbound migration reserves destination capacity (409).
+    let mut tight = Node::new(
+        NodeId::new(),
+        "node-tight".to_owned(),
+        "10.0.0.11".to_owned(),
+        7171,
+        "rack-b".to_owned(),
+        NodeStatus::Online,
+    )
+    .expect("a valid node");
+    tight.set_capacity(1500, 100);
+    fixture.nodes.create(&tight).await.expect("stored");
+    let second = provisioned(actor.user_id, source);
+    fixture.servers.create(&second).await.expect("stored");
+    fixture
+        .service
+        .migrate(admin(), second.id(), tight.id(), false)
+        .await
+        .expect("the first migration fits");
+    let reserved = fixture
+        .service
+        .migrate(admin(), server.id(), tight.id(), false)
+        .await
+        .expect_err("the queued migration already reserves the destination memory");
+    assert!(matches!(reserved, DomainError::Conflict(_)), "{reserved}");
+
+    // Live migration is refused for game servers (422).
+    let mut game = Server::new(
+        ServerId::new(),
+        actor.user_id,
+        source,
+        "game".to_owned(),
+        ServerKind::Game,
+        spec(),
+    )
+    .expect("a valid game server");
+    game.mark_running().expect("running");
+    fixture.servers.create(&game).await.expect("stored");
+    let live_game = fixture
+        .service
+        .migrate(admin(), game.id(), roomy.id(), true)
+        .await
+        .expect_err("game servers do not live-migrate");
+    assert!(
+        matches!(live_game, DomainError::Validation { .. }),
+        "{live_game}"
+    );
+
+    // With the preconditions met the migration is accepted.
+    let accepted = fixture
+        .service
+        .migrate(admin(), server.id(), roomy.id(), false)
+        .await
+        .expect("the migration is accepted");
+    assert_eq!(accepted.pending_node(), Some(roomy.id()));
+}
+
+#[tokio::test]
+async fn overlapping_migrations_reserve_the_destination_only_once() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let source = fixture.nodes.list().await.expect("lists")[0].id();
+    let first = provisioned(actor.user_id, source);
+    let second = provisioned(actor.user_id, source);
+    fixture.servers.create(&first).await.expect("stored");
+    fixture.servers.create(&second).await.expect("stored");
+    let mut tight = Node::new(
+        NodeId::new(),
+        "node-overlap".to_owned(),
+        "10.0.0.12".to_owned(),
+        7171,
+        "rack-b".to_owned(),
+        NodeStatus::Online,
+    )
+    .expect("a valid node");
+    tight.set_capacity(1500, 100);
+    fixture.nodes.create(&tight).await.expect("stored");
+
+    let administrator = admin();
+    let (left, right) = tokio::join!(
+        fixture
+            .service
+            .migrate(administrator, first.id(), tight.id(), false),
+        fixture
+            .service
+            .migrate(admin(), second.id(), tight.id(), false),
+    );
+    let accepted = usize::from(left.is_ok()) + usize::from(right.is_ok());
+    let refused = usize::from(matches!(left, Err(DomainError::Conflict(_))))
+        + usize::from(matches!(right, Err(DomainError::Conflict(_))));
+    assert_eq!(
+        (accepted, refused),
+        (1, 1),
+        "exactly one overlapping migration fits: {left:?} / {right:?}"
+    );
+}
+
+#[tokio::test]
+async fn cloning_with_an_unknown_target_node_leaves_the_source_untouched() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let server = provisioned(actor.user_id, node);
+    fixture.servers.create(&server).await.expect("stored");
+
+    let error = fixture
+        .service
+        .clone(
+            actor,
+            server.id(),
+            "copy".to_owned(),
+            true,
+            Some(NodeId::new()),
+        )
+        .await
+        .expect_err("the target node is unknown");
+    assert!(matches!(error, DomainError::NotFound { .. }), "{error}");
+    let stored = fixture
+        .servers
+        .find_by_id(server.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the server is present");
+    assert_eq!(stored.status(), ServerStatus::Running);
+}
+
+#[tokio::test]
+async fn cloning_with_an_existing_name_is_a_conflict() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let server = provisioned(actor.user_id, node);
+    fixture.servers.create(&server).await.expect("stored");
+
+    let error = fixture
+        .service
+        .clone(actor, server.id(), "mine".to_owned(), true, None)
+        .await
+        .expect_err("the name is taken on the node");
+    assert!(matches!(error, DomainError::Conflict(_)), "{error}");
+    let stored = fixture
+        .servers
+        .find_by_id(server.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the server is present");
+    assert_eq!(stored.status(), ServerStatus::Running);
+}
+
+#[tokio::test]
+async fn a_stopped_clone_starts_without_a_second_create() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let mut server = provisioned(actor.user_id, node);
+    server.mark_stopped().expect("stopped");
+    fixture.servers.create(&server).await.expect("stored");
+
+    let clone = fixture
+        .service
+        .clone(actor, server.id(), "copy".to_owned(), true, None)
+        .await
+        .expect("cloned");
+    assert_eq!(clone.status(), ServerStatus::Provisioning);
+    assert_eq!(clone.provider_id(), Some("fake-container-clone"));
+    let jobs = fixture.jobs.enqueued();
+    assert_eq!(
+        jobs,
+        vec![Job::Power {
+            server_id: clone.id(),
+            action: PowerAction::Start,
+        }],
+        "the copy exists on the node; only starting it remains"
+    );
+    assert!(
+        !jobs.iter().any(|job| matches!(job, Job::Provision { .. })),
+        "a second create would duplicate the instance"
+    );
+}
+
+#[tokio::test]
+async fn a_weak_rebuild_password_is_refused() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let server = provisioned(actor.user_id, node);
+    fixture.servers.create(&server).await.expect("stored");
+
+    let error = fixture
+        .service
+        .rebuild(
+            actor,
+            server.id(),
+            "alpine".to_owned(),
+            "aaaaaaaa".to_owned(),
+            None,
+        )
+        .await
+        .expect_err("one character class is too weak");
+    assert!(
+        matches!(error, DomainError::Validation { field, .. } if field == "root_password"),
+        "{error}"
+    );
+    assert_eq!(fixture.jobs.enqueued(), Vec::<Job>::new());
+}
+
+#[tokio::test]
+async fn rebuilding_a_stopped_server_returns_it_stopped() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let mut server = provisioned(actor.user_id, node);
+    server.mark_stopped().expect("stopped");
+    fixture.servers.create(&server).await.expect("stored");
+
+    let rebuilding = fixture
+        .service
+        .rebuild(
+            actor,
+            server.id(),
+            "alpine".to_owned(),
+            "Long-enough1".to_owned(),
+            None,
+        )
+        .await
+        .expect("accepted");
+    assert_eq!(rebuilding.status(), ServerStatus::Rebuilding);
+
+    let job = fixture.jobs.enqueued().remove(0);
+    fixture.provisioning.run(job).await.expect("the job runs");
+    let done = fixture
+        .servers
+        .find_by_id(server.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the server is present");
+    assert_eq!(done.status(), ServerStatus::Stopped);
+}
+
+#[tokio::test]
+async fn restoring_a_backup_returns_the_server_to_running() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let mut server = provisioned(actor.user_id, node);
+    server.begin_restore().expect("a restore starts");
+    fixture.servers.create(&server).await.expect("stored");
+
+    fixture
+        .provisioning
+        .run(Job::Restore {
+            server_id: server.id(),
+            backup_id: None,
+            archive: "/backups/a.tar".to_owned(),
+        })
+        .await
+        .expect("the job runs");
+
+    let done = fixture
+        .servers
+        .find_by_id(server.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the server is present");
+    assert_eq!(done.status(), ServerStatus::Running);
+    assert!(
+        fixture
+            .gateway
+            .calls()
+            .iter()
+            .any(|call| call == "restore_backup fake-container /backups/a.tar"),
+        "{:?}",
+        fixture.gateway.calls()
+    );
+}
+
+#[tokio::test]
+async fn a_plan_without_the_rebuild_feature_refuses_rebuild_and_rescue() {
+    use domain_platform::{
+        PlanFeatures, PlanResources, VpsPlan, VpsPlanId, VpsPlanRepository as _,
+    };
+
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let plan = VpsPlan::new(
+        VpsPlanId::new(),
+        "basic".to_owned(),
+        PlanResources::new(2, 1024, 10, 100).expect("resources"),
+        PlanFeatures {
+            rebuild: false,
+            rescue: false,
+            ..PlanFeatures::default()
+        },
+        0,
+    )
+    .expect("plan");
+    fixture.plans.create(&plan).await.expect("stored");
+    let mut server = provisioned(actor.user_id, node);
+    server.set_plan_id(Some(plan.id().as_uuid()));
+    fixture.servers.create(&server).await.expect("stored");
+
+    let rebuild = fixture
+        .service
+        .rebuild(
+            actor,
+            server.id(),
+            "alpine".to_owned(),
+            "Long-enough1".to_owned(),
+            None,
+        )
+        .await
+        .expect_err("the plan does not grant rebuild");
+    assert!(matches!(rebuild, DomainError::Forbidden), "{rebuild}");
+
+    let rescue = fixture
+        .service
+        .enable_rescue(actor, server.id(), "secret12".to_owned())
+        .await
+        .expect_err("the plan does not grant rescue");
+    assert!(matches!(rescue, DomainError::Forbidden), "{rescue}");
+}
+
+#[tokio::test]
+async fn deleting_a_server_releases_its_volumes_and_vpc_attachment() {
+    use domain_networking::{
+        Ipv4Cidr, ServerGroupId, Vpc, VpcId, VpcRepository as _, VpcSubnet, VpcSubnetId,
+    };
+    use domain_storage::{PoolId, Volume, VolumeId, VolumeRepository as _};
+
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let server = provisioned(actor.user_id, node);
+    fixture.servers.create(&server).await.expect("stored");
+
+    let mut volume = Volume::new(
+        VolumeId::new(),
+        "data".to_owned(),
+        10,
+        PoolId::new(),
+        "raw".to_owned(),
+    )
+    .expect("volume");
+    volume.attach(server.id(), 0).expect("attached");
+    fixture.volumes.create(&volume).await.expect("stored");
+
+    let mut vpc = Vpc::new(
+        VpcId::new(),
+        "prod".to_owned(),
+        actor.user_id,
+        ServerGroupId::new(),
+    )
+    .expect("vpc");
+    let mut subnet = VpcSubnet::new(
+        VpcSubnetId::new(),
+        Ipv4Cidr::parse("10.50.0.0/24").expect("cidr"),
+        "10.50.0.1".parse().expect("gateway"),
+    )
+    .expect("subnet");
+    subnet.attach(server.id()).expect("attached to subnet");
+    vpc.add_subnet(subnet).expect("added");
+    fixture.vpcs.create(&vpc).await.expect("stored");
+
+    fixture
+        .service
+        .delete(actor, server.id())
+        .await
+        .expect("deletion accepted");
+
+    let released = fixture
+        .volumes
+        .find_by_id(volume.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("present");
+    assert!(!released.is_attached(), "the volume is detached");
+    let stored_vpc = fixture
+        .vpcs
+        .find_by_id(vpc.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("present");
+    assert_eq!(
+        stored_vpc.attached_server_count(),
+        0,
+        "the server left the VPC subnets"
+    );
+}
+
+#[tokio::test]
+async fn the_worker_marks_the_backup_restored_after_the_restore_succeeds() {
+    use domain_backups::{
+        Backup, BackupId, BackupRepository as _, BackupServerId, BackupStatus, BackupType,
+    };
+
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let mut server = provisioned(actor.user_id, node);
+    server.begin_restore().expect("restoring");
+    fixture.servers.create(&server).await.expect("stored");
+    let mut backup = Backup::new(
+        BackupId::new(),
+        server.id(),
+        None,
+        BackupServerId::new(),
+        BackupType::Full,
+        None,
+        jiff::Timestamp::now(),
+    );
+    backup.mark_successful("/backups/a.tar".to_owned(), 100);
+    fixture.backups.create(&backup).await.expect("stored");
+
+    fixture
+        .provisioning
+        .run(Job::Restore {
+            server_id: server.id(),
+            backup_id: Some(backup.id().as_uuid()),
+            archive: "/backups/a.tar".to_owned(),
+        })
+        .await
+        .expect("the job runs");
+
+    let stored = fixture
+        .backups
+        .find_by_id(backup.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("present");
+    assert_eq!(stored.status(), &BackupStatus::Restored);
+}
+
+#[tokio::test]
+async fn the_worker_closes_the_restore_task_with_the_outcome() {
+    use domain_backups::{Backup, BackupId, BackupRepository as _, BackupServerId, BackupType};
+    use domain_operations::{
+        Task, TaskFilter, TaskId, TaskRepository as _, TaskStatus, TaskSubject, TaskType,
+    };
+
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let mut server = provisioned(actor.user_id, node);
+    server.begin_restore().expect("restoring");
+    fixture.servers.create(&server).await.expect("stored");
+    let mut backup = Backup::new(
+        BackupId::new(),
+        server.id(),
+        None,
+        BackupServerId::new(),
+        BackupType::Full,
+        None,
+        jiff::Timestamp::now(),
+    );
+    backup.mark_successful("/backups/a.tar".to_owned(), 100);
+    fixture.backups.create(&backup).await.expect("stored");
+    let tasks = Arc::new(domain_operations::fakes::InMemoryTaskRepository::default());
+    tasks
+        .create(&Task::queued(
+            TaskId::new(),
+            TaskType::Restore,
+            TaskSubject::Server(server.id()),
+            None,
+            jiff::Timestamp::now(),
+        ))
+        .await
+        .expect("task");
+    let provisioning = ProvisioningService::new(
+        fixture.servers.clone(),
+        fixture.nodes.clone(),
+        fixture.gateway.clone(),
+        fixture.backups.clone(),
+        fixture.logs.clone(),
+        tasks.clone(),
+        Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
+        Arc::new(leaf_kernel::clock::SystemClock),
+    );
+
+    provisioning
+        .run(Job::Restore {
+            server_id: server.id(),
+            backup_id: Some(backup.id().as_uuid()),
+            archive: "/backups/a.tar".to_owned(),
+        })
+        .await
+        .expect("the job runs");
+
+    let recorded = tasks.list(&TaskFilter::default()).await.expect("tasks");
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0].status(), TaskStatus::Succeeded);
+}
+
+#[tokio::test]
+async fn the_worker_records_the_application_only_when_the_installer_succeeds() {
+    use domain_operations::{
+        Task, TaskFilter, TaskId, TaskRepository as _, TaskStatus, TaskSubject, TaskType,
+    };
+    use domain_platform::tools_ports::{ApplicationStore as _, InMemoryApplicationStore};
+
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let mut server = provisioned(actor.user_id, node);
+    server.set_provider_id(Some("inst-1".to_owned()));
+    fixture.servers.create(&server).await.expect("stored");
+    let tasks = Arc::new(domain_operations::fakes::InMemoryTaskRepository::default());
+    tasks
+        .create(&Task::queued(
+            TaskId::new(),
+            TaskType::Install,
+            TaskSubject::Server(server.id()),
+            None,
+            jiff::Timestamp::now(),
+        ))
+        .await
+        .expect("task");
+    let applications = Arc::new(InMemoryApplicationStore::default());
+    let provisioning = ProvisioningService::new(
+        fixture.servers.clone(),
+        fixture.nodes.clone(),
+        fixture.gateway.clone(),
+        fixture.backups.clone(),
+        fixture.logs.clone(),
+        tasks.clone(),
+        applications.clone(),
+        Arc::new(leaf_kernel::clock::SystemClock),
+    );
+
+    provisioning
+        .run(Job::InstallApplication {
+            server_id: server.id(),
+            installer: "cpanel".to_owned(),
+            command: "sh install.sh".to_owned(),
+        })
+        .await
+        .expect("the job runs");
+
+    let recorded = applications
+        .list_for_server(server.id())
+        .await
+        .expect("applications");
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0].installer, "cpanel");
+    assert_eq!(
+        recorded[0].details.get("name").map(String::as_str),
+        Some("cPanel")
+    );
+    let tasks_recorded = tasks.list(&TaskFilter::default()).await.expect("tasks");
+    assert_eq!(tasks_recorded.len(), 1);
+    assert_eq!(tasks_recorded[0].status(), TaskStatus::Succeeded);
+}
+
+#[tokio::test]
+async fn a_completed_migration_records_an_activity_entry() {
+    use domain_operations::AuditLogRepository as _;
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let source = fixture.nodes.list().await.expect("lists")[0].id();
+    let destination = Node::new(
+        NodeId::new(),
+        "node-b".to_owned(),
+        "10.0.0.6".to_owned(),
+        7171,
+        "rack-b".to_owned(),
+        NodeStatus::Online,
+    )
+    .expect("a valid node");
+    fixture.nodes.create(&destination).await.expect("stored");
+    let mut server = provisioned(actor.user_id, source);
+    server
+        .begin_migrate(destination.id())
+        .expect("migration starts");
+    fixture.servers.create(&server).await.expect("stored");
+
+    fixture
+        .provisioning
+        .run(Job::Migrate {
+            server_id: server.id(),
+            live: true,
+        })
+        .await
+        .expect("the job runs");
+
+    let logs = fixture
+        .logs
+        .list(&domain_operations::AuditLogFilter::default())
+        .await
+        .expect("logs");
+    assert!(
+        logs.iter()
+            .any(|entry| entry.action() == "migrate server completed"),
+        "{logs:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_rebuild_records_a_reinstall_entry() {
+    use domain_operations::AuditLogRepository as _;
+
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let server = provisioned(actor.user_id, node);
+    fixture.servers.create(&server).await.expect("stored");
+
+    fixture
+        .service
+        .rebuild(
+            actor,
+            server.id(),
+            "alpine".to_owned(),
+            "Long-enough1".to_owned(),
+            None,
+        )
+        .await
+        .expect("accepted");
+
+    let logs = fixture
+        .logs
+        .list(&domain_operations::AuditLogFilter::default())
+        .await
+        .expect("logs");
+    assert!(
+        logs.iter()
+            .any(|entry| entry.action() == "reinstall server"),
+        "{logs:?}"
+    );
 }

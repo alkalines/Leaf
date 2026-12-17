@@ -7,7 +7,9 @@ publish.workspace = true
 
 [dependencies]
 domain-networking.workspace = true
+domain-platform.workspace = true
 domain-nodes.workspace = true
+domain-operations.workspace = true
 domain-servers.workspace = true
 leaf-kernel.workspace = true
 serde.workspace = true
@@ -24,6 +26,8 @@ domain-networking = { path = "../../domain/domain-networking", features = ["fake
 domain-nodes = { path = "../../domain/domain-nodes", features = ["fakes"] }
 domain-servers = { path = "../../domain/domain-servers", features = ["fakes"] }
 leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
+domain-platform = { path = "../../domain/domain-platform", features = ["fakes"] }
+domain-operations = { path = "../../domain/domain-operations", features = ["fakes"] }
 tokio.workspace = true
 
 [lints]

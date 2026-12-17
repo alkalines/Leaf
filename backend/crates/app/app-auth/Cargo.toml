@@ -14,7 +14,7 @@ async-trait.workspace = true
 futures.workspace = true
 uuid.workspace = true
 jiff.workspace = true
-workspace-hack = { version = "0.1", path = "../../workspace-hack" }
+rand.workspace = true
 
 [dev-dependencies]
 domain-users = { path = "../../domain/domain-users", features = ["fakes"] }
