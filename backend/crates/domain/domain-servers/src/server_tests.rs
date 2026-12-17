@@ -69,6 +69,16 @@ fn drive_to(server: &mut Server, target: ServerStatus) {
                 .enable_rescue("secret".to_owned())
                 .expect("to rescuing");
         }
+        ServerStatus::Installing => server.start_install().expect("to installing"),
+        ServerStatus::InstallFailed => {
+            server.start_install().expect("to installing");
+            server.fail_install("seeded").expect("to install failed");
+        }
+        ServerStatus::ReinstallFailed => {
+            server.mark_running().expect("to running");
+            server.start_install().expect("to installing");
+            server.fail_install("seeded").expect("to reinstall failed");
+        }
         ServerStatus::RestoringBackup => {
             server.mark_running().expect("to running");
             server.begin_restore().expect("to restoring");
@@ -248,6 +258,9 @@ fn every_status_pair_matches_the_transition_table() {
 /// Applies `to` and reports whether the domain accepted it.
 fn transition(server: &mut Server, to: ServerStatus) -> bool {
     match to {
+        ServerStatus::Running if server.status() == ServerStatus::Installing => {
+            server.finish_install().is_ok()
+        }
         ServerStatus::Running => server.mark_running().is_ok(),
         ServerStatus::Stopped => server.mark_stopped().is_ok(),
         ServerStatus::Deleting => server.mark_deleting().is_ok(),
@@ -265,14 +278,33 @@ fn transition(server: &mut Server, to: ServerStatus) -> bool {
         ServerStatus::Migrating => server.begin_migrate(NodeId::new()).is_ok(),
         ServerStatus::Resizing => server.begin_resize().is_ok(),
         ServerStatus::Rescuing => server.enable_rescue("secret".to_owned()).is_ok(),
+        ServerStatus::Installing => server.start_install().is_ok(),
+        ServerStatus::InstallFailed => {
+            server.status() == ServerStatus::Installing
+                && server.previous_status().is_none()
+                && server.fail_install("test").is_ok()
+        }
+        ServerStatus::ReinstallFailed => {
+            server.status() == ServerStatus::Installing
+                && server.previous_status().is_some()
+                && server.fail_install("test").is_ok()
+        }
         ServerStatus::RestoringBackup => server.begin_restore().is_ok(),
     }
 }
-
 /// The transition table, stated once for the exhaustive test.
+#[expect(
+    clippy::match_same_arms,
+    reason = "the table states each permitted transition group separately"
+)]
 fn permitted(from: ServerStatus, to: ServerStatus) -> bool {
     match (from, to) {
         (_, ServerStatus::Error | ServerStatus::Deleting) => from != to,
+        (
+            ServerStatus::Provisioning | ServerStatus::Running | ServerStatus::Stopped,
+            ServerStatus::Installing,
+        )
+        | (ServerStatus::Installing, ServerStatus::Running | ServerStatus::InstallFailed) => true,
         (ServerStatus::Provisioning | ServerStatus::Stopped, ServerStatus::Running)
         | (ServerStatus::Running, ServerStatus::Stopped)
         | (
@@ -971,4 +1003,34 @@ fn organization_owned_server_carries_the_organization_and_transfers() {
     server.transfer_owner(new_owner);
 
     assert_eq!(server.owner(), new_owner);
+}
+
+#[test]
+fn reinstall_preserves_suspension_and_records_failure_reason() {
+    let mut server = server();
+    server.mark_running().expect("running");
+    server.suspend().expect("suspended");
+    server.start_install().expect("installing");
+
+    assert_eq!(server.status(), ServerStatus::Installing);
+    assert!(server.is_conflict());
+
+    server.finish_install().expect("finish");
+    assert_eq!(server.status(), ServerStatus::Running);
+    assert!(server.is_suspended());
+
+    server.start_install().expect("reinstalling");
+    server.fail_install("script exited 1").expect("failed");
+    assert_eq!(server.status(), ServerStatus::ReinstallFailed);
+    assert_eq!(server.error_reason(), Some("script exited 1"));
+}
+
+#[test]
+fn initial_install_failure_lands_in_install_failed() {
+    let mut server = server();
+    server.start_install().expect("installing");
+    server.fail_install("missing runtime").expect("failed");
+
+    assert_eq!(server.status(), ServerStatus::InstallFailed);
+    assert_eq!(server.error_reason(), Some("missing runtime"));
 }

@@ -473,6 +473,83 @@ impl Server {
         }
     }
 
+    /// Begin an install or reinstall.
+    ///
+    /// Initial installs start from `provisioning`; reinstalls start from
+    /// `running` or `stopped` and remember the prior state.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] from any other state or when locked.
+    pub fn start_install(&mut self) -> Result<(), DomainError> {
+        if self.locked {
+            return Err(DomainError::conflict("the server is locked"));
+        }
+        match self.status {
+            ServerStatus::Provisioning => {
+                self.previous_status = None;
+                self.status = ServerStatus::Installing;
+                self.error_reason = None;
+                Ok(())
+            }
+            ServerStatus::Running | ServerStatus::Stopped => {
+                self.previous_status = Some(self.status);
+                self.status = ServerStatus::Installing;
+                self.error_reason = None;
+                Ok(())
+            }
+            current => Err(Self::rejected(current, ServerStatus::Installing)),
+        }
+    }
+
+    /// Complete an install or reinstall, returning to the prior state.
+    ///
+    /// A suspended server stays suspended: the flag is preserved.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when no install is running.
+    pub fn finish_install(&mut self) -> Result<(), DomainError> {
+        if self.status != ServerStatus::Installing {
+            return Err(Self::rejected(self.status, ServerStatus::Installing));
+        }
+        self.status = self.previous_status.take().unwrap_or(ServerStatus::Running);
+        self.error_reason = None;
+        Ok(())
+    }
+
+    /// Record an install or reinstall failure with its reason.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when no install is running.
+    pub fn fail_install(&mut self, reason: impl Into<String>) -> Result<(), DomainError> {
+        if self.status != ServerStatus::Installing {
+            return Err(Self::rejected(self.status, ServerStatus::Installing));
+        }
+        self.status = if self.previous_status.is_some() {
+            ServerStatus::ReinstallFailed
+        } else {
+            ServerStatus::InstallFailed
+        };
+        self.error_reason = Some(reason.into());
+        Ok(())
+    }
+
+    /// Whether the server is in a conflict state that refuses user actions.
+    #[must_use]
+    pub fn is_conflict(&self) -> bool {
+        self.suspended
+            || matches!(
+                self.status,
+                ServerStatus::Installing
+                    | ServerStatus::InstallFailed
+                    | ServerStatus::ReinstallFailed
+                    | ServerStatus::RestoringBackup
+                    | ServerStatus::Migrating
+            )
+    }
+
     /// Record a failure and why it happened.
     ///
     /// Allowed from any state but `error` itself, which already carries a
@@ -961,14 +1038,28 @@ impl Server {
         previous_status: Option<ServerStatus>,
         pending_node: Option<NodeId>,
     ) -> Result<(), DomainError> {
-        if status == ServerStatus::Error && error_reason.is_none() {
+        if matches!(
+            status,
+            ServerStatus::Error | ServerStatus::InstallFailed | ServerStatus::ReinstallFailed
+        ) && error_reason.is_none()
+        {
             return Err(DomainError::validation(
                 "error_reason",
-                "an errored server needs a reason",
+                "a failed server needs a reason",
             ));
         }
 
-        if status.is_operation() {
+        if status == ServerStatus::Installing {
+            if !matches!(
+                previous_status,
+                None | Some(ServerStatus::Running | ServerStatus::Stopped)
+            ) {
+                return Err(DomainError::validation(
+                    "previous_status",
+                    "an installing server needs no or a running/stopped prior state",
+                ));
+            }
+        } else if status.is_operation() {
             if !matches!(
                 previous_status,
                 Some(ServerStatus::Running | ServerStatus::Stopped)
@@ -993,7 +1084,7 @@ impl Server {
 
         self.status = status;
         self.error_reason = error_reason;
-        self.previous_status = if status.is_operation() {
+        self.previous_status = if status == ServerStatus::Installing || status.is_operation() {
             previous_status
         } else {
             None

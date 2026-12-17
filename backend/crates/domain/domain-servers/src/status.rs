@@ -33,6 +33,12 @@ pub enum ServerStatus {
     Resizing,
     /// The instance is booted into the rescue image.
     Rescuing,
+    /// The egg install script is running.
+    Installing,
+    /// The initial install failed.
+    InstallFailed,
+    /// A reinstall failed.
+    ReinstallFailed,
     /// The instance's disks are being restored from a backup.
     RestoringBackup,
 }
@@ -40,7 +46,7 @@ pub enum ServerStatus {
 impl ServerStatus {
     /// Every status, in declaration order.
     #[must_use]
-    pub fn all() -> [Self; 11] {
+    pub fn all() -> [Self; 14] {
         [
             Self::Provisioning,
             Self::Running,
@@ -52,6 +58,9 @@ impl ServerStatus {
             Self::Migrating,
             Self::Resizing,
             Self::Rescuing,
+            Self::Installing,
+            Self::InstallFailed,
+            Self::ReinstallFailed,
             Self::RestoringBackup,
         ]
     }
@@ -67,6 +76,7 @@ impl ServerStatus {
                 | Self::Migrating
                 | Self::Resizing
                 | Self::Rescuing
+                | Self::Installing
                 | Self::RestoringBackup
         )
     }
@@ -85,6 +95,9 @@ impl ServerStatus {
             Self::Migrating => "migrating",
             Self::Resizing => "resizing",
             Self::Rescuing => "rescuing",
+            Self::Installing => "installing",
+            Self::InstallFailed => "install_failed",
+            Self::ReinstallFailed => "reinstall_failed",
             Self::RestoringBackup => "restoring_backup",
         }
     }
@@ -111,6 +124,9 @@ impl FromStr for ServerStatus {
             "migrating" => Ok(Self::Migrating),
             "resizing" => Ok(Self::Resizing),
             "rescuing" => Ok(Self::Rescuing),
+            "installing" => Ok(Self::Installing),
+            "install_failed" => Ok(Self::InstallFailed),
+            "reinstall_failed" => Ok(Self::ReinstallFailed),
             "restoring_backup" => Ok(Self::RestoringBackup),
             other => Err(DomainError::validation(
                 "status",
