@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useState } from "react"
+import { toast } from "sonner"
 import {
   type BrandingView,
   createSsoProvider,
@@ -15,6 +16,18 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
+  ColorPicker,
+  ColorPickerArea,
+  ColorPickerAreaThumb,
+  ColorPickerContent,
+  ColorPickerControl,
+  ColorPickerInput,
+  ColorPickerSlider,
+  ColorPickerSwatchPreview,
+  ColorPickerTrigger,
+  ColorPickerView,
+} from "@/components/ui/color-picker"
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -23,6 +36,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group"
 import { Label } from "@/components/ui/label"
 import {
   Select,
@@ -42,7 +60,7 @@ import {
 } from "@/components/ui/table"
 import { useSession } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
-import { AdminPageHeader, ErrorAlert, StatusMessage } from "./common"
+import { AdminPageHeader, ErrorAlert } from "./common"
 import { hasPermission } from "./permissions"
 import { adminKeys } from "./query-keys"
 
@@ -106,6 +124,60 @@ function providerDraft(provider: ProviderView | null): ProviderDraft {
   }
 }
 
+function BrandingColorField({
+  id,
+  label,
+  value,
+  disabled,
+  onChange,
+}: {
+  id: string
+  label: string
+  value: string
+  disabled: boolean
+  onChange: (value: string) => void
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      <ColorPicker
+        className="w-full"
+        value={value}
+        format="hsla"
+        positioning={{ placement: "bottom-start", gutter: 6 }}
+        disabled={disabled}
+        onValueChange={(details) =>
+          onChange(details.value.toString("hex").toLowerCase())
+        }
+      >
+        <ColorPickerControl>
+          <InputGroup>
+            <InputGroupAddon>
+              <ColorPickerTrigger
+                aria-label={`Choose ${label.toLowerCase()}`}
+                className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <ColorPickerSwatchPreview />
+              </ColorPickerTrigger>
+            </InputGroupAddon>
+            <ColorPickerInput asChild id={id}>
+              <InputGroupInput aria-label={label} disabled={disabled} />
+            </ColorPickerInput>
+          </InputGroup>
+        </ColorPickerControl>
+        <ColorPickerContent>
+          <ColorPickerArea>
+            <ColorPickerAreaThumb />
+          </ColorPickerArea>
+          <ColorPickerView format="hsla">
+            <ColorPickerSlider channel="hue" />
+          </ColorPickerView>
+        </ColorPickerContent>
+      </ColorPicker>
+    </div>
+  )
+}
+
 export function AdminSettingsScreen() {
   const queryClient = useQueryClient()
   const session = useSession()
@@ -116,7 +188,6 @@ export function AdminSettingsScreen() {
   const canSsoUpdate = account ? hasPermission(account, "sso update") : false
   const canSsoDelete = account ? hasPermission(account, "sso delete") : false
   const [draft, setDraft] = useState<BrandingDraft | null>(null)
-  const [message, setMessage] = useState<string | null>(null)
   const [providerEditor, setProviderEditor] = useState<{
     provider: ProviderView | null
   } | null>(null)
@@ -180,7 +251,7 @@ export function AdminSettingsScreen() {
     },
     onSuccess: (data) => {
       setDraft(draftFromBranding(data))
-      setMessage("General settings saved.")
+      toast.success("General settings saved.")
       void queryClient.invalidateQueries({ queryKey: adminKeys.branding })
     },
   })
@@ -224,7 +295,7 @@ export function AdminSettingsScreen() {
     },
     onSuccess: () => {
       setProviderEditor(null)
-      setMessage("Authentication provider saved.")
+      toast.success("Authentication provider saved.")
       void queryClient.invalidateQueries({ queryKey: adminKeys.ssoProviders })
     },
   })
@@ -238,7 +309,7 @@ export function AdminSettingsScreen() {
       })
     },
     onSuccess: () => {
-      setMessage("Authentication provider updated.")
+      toast.success("Authentication provider updated.")
       void queryClient.invalidateQueries({ queryKey: adminKeys.ssoProviders })
     },
   })
@@ -248,7 +319,7 @@ export function AdminSettingsScreen() {
       await deleteSsoProvider({ path: { id }, throwOnError: true })
     },
     onSuccess: () => {
-      setMessage("Authentication provider removed.")
+      toast.success("Authentication provider removed.")
       void queryClient.invalidateQueries({ queryKey: adminKeys.ssoProviders })
     },
   })
@@ -267,14 +338,12 @@ export function AdminSettingsScreen() {
       />
 
       <ErrorAlert error={failure} />
-      <StatusMessage message={message} />
 
       {draft ? (
         <form
           className="flex flex-col gap-3 rounded-xl border p-3"
           onSubmit={(event) => {
             event.preventDefault()
-            setMessage(null)
             saveBranding.mutate(draft)
           }}
         >
@@ -313,28 +382,20 @@ export function AdminSettingsScreen() {
                 </SelectContent>
               </Select>
             </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="branding-primary">Primary color</Label>
-              <Input
-                id="branding-primary"
-                value={draft.primaryColor}
-                disabled={!canUpdate}
-                onChange={(event) =>
-                  setDraft({ ...draft, primaryColor: event.target.value })
-                }
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="branding-accent">Accent color</Label>
-              <Input
-                id="branding-accent"
-                value={draft.accentColor}
-                disabled={!canUpdate}
-                onChange={(event) =>
-                  setDraft({ ...draft, accentColor: event.target.value })
-                }
-              />
-            </div>
+            <BrandingColorField
+              id="branding-primary"
+              label="Primary color"
+              value={draft.primaryColor}
+              disabled={!canUpdate}
+              onChange={(value) => setDraft({ ...draft, primaryColor: value })}
+            />
+            <BrandingColorField
+              id="branding-accent"
+              label="Accent color"
+              value={draft.accentColor}
+              disabled={!canUpdate}
+              onChange={(value) => setDraft({ ...draft, accentColor: value })}
+            />
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="branding-logo">Logo data URI</Label>
               <Input
@@ -507,7 +568,6 @@ export function AdminSettingsScreen() {
                             size="sm"
                             disabled={toggleProvider.isPending}
                             onClick={() => {
-                              setMessage(null)
                               toggleProvider.mutate({
                                 id: provider.id,
                                 enabled: !provider.enabled,
@@ -534,7 +594,6 @@ export function AdminSettingsScreen() {
                           size="sm"
                           disabled={removeProvider.isPending}
                           onClick={() => {
-                            setMessage(null)
                             removeProvider.mutate(provider.id)
                           }}
                         >
@@ -567,7 +626,6 @@ export function AdminSettingsScreen() {
               className="flex flex-col gap-3"
               onSubmit={(event) => {
                 event.preventDefault()
-                setMessage(null)
                 saveProvider.mutate({
                   id: providerEditor.provider?.id ?? null,
                   draft: providerForm,

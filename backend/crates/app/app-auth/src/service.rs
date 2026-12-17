@@ -801,6 +801,28 @@ impl AuthService {
         Ok(())
     }
 
+    /// Set an account's password as an administrator and revoke every device
+    /// session.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown account,
+    /// [`DomainError::Validation`] for a blank password, and
+    /// [`DomainError::Forbidden`] for an externally managed account.
+    pub async fn set_password_as_admin(
+        &self,
+        id: UserId,
+        password: &str,
+    ) -> Result<(), DomainError> {
+        let mut user = self.load(id).await?;
+        let hash: PasswordHash = self.ports.hasher.hash(password)?;
+        user.change_password(hash)?;
+        self.ports.users.update(&user).await?;
+        self.ports.sessions.delete_by_user(id).await?;
+
+        Ok(())
+    }
+
     /// Every account, which only an administrator reads.
     ///
     /// # Errors
@@ -917,7 +939,12 @@ impl AuthService {
         requirement.covers(is_admin) && user.totp_secret().is_none() && !user.email_mfa_enabled()
     }
 
-    async fn find_by_identifier(&self, identifier: &str) -> Result<Option<User>, DomainError> {
+    /// Look up an account by email or username.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures; a missing identifier yields `Ok(None)`.
+    pub async fn find_by_identifier(&self, identifier: &str) -> Result<Option<User>, DomainError> {
         let trimmed = identifier.trim();
         if let Ok(email) = trimmed.parse::<Email>()
             && let Some(user) = self.ports.users.find_by_email(&email).await?

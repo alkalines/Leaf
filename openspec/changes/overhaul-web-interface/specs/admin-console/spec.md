@@ -7,11 +7,15 @@ The administration area of the panel: a permission-aware shell and management sc
 ## ADDED Requirements
 
 ### Requirement: Admin shell and navigation
-The interface SHALL provide an administration area reachable only by users with administrative permissions, with navigation to each admin section the caller is permitted to use. A non-admin SHALL be kept out.
+The interface SHALL provide an administration area reachable only by users with administrative permissions. Its sections SHALL be listed in the main sidebar under an Administration category filtered by the caller's permissions and available capabilities; the administration area SHALL NOT render a second navigation sidebar. A non-admin SHALL be kept out.
 
 #### Scenario: Admin navigation
 - **WHEN** an administrator opens the administration area
-- **THEN** navigation to the permitted admin sections is shown
+- **THEN** the main sidebar lists Overview and the permitted admin sections under Administration
+
+#### Scenario: No nested admin sidebar
+- **WHEN** an administrator opens an admin screen
+- **THEN** only the main sidebar navigation is rendered for the administration area
 
 #### Scenario: Non-admin kept out
 - **WHEN** a non-admin navigates to an admin route
@@ -33,15 +37,23 @@ The admin nodes screen SHALL list nodes with status and last-seen time and allow
 - **THEN** the interface shows the conflict error from the API
 
 ### Requirement: User management screen
-The admin users screen SHALL list users with role and two-factor status and allow editing profile, assigning and removing roles, toggling the admin capability, disabling or deleting a user, and sending a password reset link. The screen SHALL refuse actions the API refuses, including deleting the last Root Admin or a user owning servers.
+The admin users screen SHALL present accounts in the reusable card-framed data grid with role and two-factor status. Each row SHALL end with an actions menu offering Edit, Reset password, and Delete. Editing SHALL open a dialog managing the profile, roles, administrator capability, and externally-managed state; deleting SHALL ask for confirmation. The screen SHALL refuse actions the API refuses, including deleting the last Root Admin or a user owning servers.
 
 #### Scenario: List users
 - **WHEN** an administrator opens the users screen
-- **THEN** every account appears with its roles and two-factor status
+- **THEN** every account appears in the data grid with its roles and two-factor status
 
-#### Scenario: Assign role
-- **WHEN** an administrator assigns a role to a user
-- **THEN** the user's roles update in the list
+#### Scenario: Row actions menu
+- **WHEN** an administrator opens a row's actions menu
+- **THEN** Edit, Reset password, and Delete are offered
+
+#### Scenario: Edit dialog manages roles and access
+- **WHEN** an administrator edits a user, changes the profile, toggles the administrator capability, and assigns a role
+- **THEN** the account update and role assignment are sent to the API
+
+#### Scenario: Delete asks for confirmation
+- **WHEN** an administrator chooses Delete from a row's actions menu and confirms
+- **THEN** the delete request is sent and the account is removed
 
 #### Scenario: Protected deletion surfaced
 - **WHEN** an administrator tries to delete a user who owns a server

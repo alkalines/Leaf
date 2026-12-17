@@ -33,12 +33,12 @@ export type AuthLayoutProps = {
 /// Centered shell shared by every unauthenticated auth view.
 export function AuthLayout({ children, className }: AuthLayoutProps) {
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center gap-6 bg-muted/30 p-6">
+    <div className="flex min-h-svh flex-col items-center justify-center gap-6 p-4 md:p-6">
       <div className="flex flex-col items-center gap-2">
         <Brandmark />
       </div>
 
-      <main className={cn("flex w-full max-w-sm justify-center", className)}>
+      <main className={cn("flex w-full justify-center", className)}>
         {children}
       </main>
 

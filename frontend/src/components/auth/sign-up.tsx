@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query"
 import { Link, useNavigate } from "@tanstack/react-router"
+import { cn } from "cn"
 import { Eye, EyeOff } from "lucide-react"
 import { useState } from "react"
 import { checkUsername } from "@/client"
@@ -114,7 +115,7 @@ export function SignUp({
   }
 
   return (
-    <Card className={className}>
+    <Card className={cn("w-full max-w-sm", className)}>
       <CardHeader>
         <h1 className="text-xl font-semibold">Create account</h1>
         <FieldDescription>

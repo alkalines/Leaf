@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
+import { toast } from "sonner"
 import {
   listNodes,
   type NodeView,
@@ -30,7 +31,7 @@ import {
 import { useSession } from "@/features/sessions/hooks"
 import { keys, toApiError } from "@/lib/api"
 import { formatAge } from "@/lib/time"
-import { AdminPageHeader, ErrorAlert, StatusMessage } from "./common"
+import { AdminPageHeader, ErrorAlert } from "./common"
 import { hasPermission } from "./permissions"
 
 type NodeDraft = {
@@ -69,7 +70,6 @@ export function AdminNodesScreen() {
     port: "7171",
     location: "",
   })
-  const [message, setMessage] = useState<string | null>(null)
 
   const nodes = useQuery({
     queryKey: keys.nodes,
@@ -104,7 +104,7 @@ export function AdminNodesScreen() {
     },
     onSuccess: () => {
       setDraft({ name: "", hostname: "", port: "7171", location: "" })
-      setMessage("Node registered.")
+      toast.success("Node registered.")
       void queryClient.invalidateQueries({ queryKey: keys.nodes })
     },
   })
@@ -126,7 +126,7 @@ export function AdminNodesScreen() {
     },
     onSuccess: () => {
       setEditing(null)
-      setMessage("Node updated.")
+      toast.success("Node updated.")
       void queryClient.invalidateQueries({ queryKey: keys.nodes })
     },
   })
@@ -140,7 +140,7 @@ export function AdminNodesScreen() {
       })
     },
     onSuccess: () => {
-      setMessage("Node status updated.")
+      toast.success("Node status updated.")
       void queryClient.invalidateQueries({ queryKey: keys.nodes })
     },
   })
@@ -150,7 +150,7 @@ export function AdminNodesScreen() {
       await removeNode({ path: { id }, throwOnError: true })
     },
     onSuccess: () => {
-      setMessage("Node removed.")
+      toast.success("Node removed.")
       void queryClient.invalidateQueries({ queryKey: keys.nodes })
     },
   })
@@ -167,7 +167,6 @@ export function AdminNodesScreen() {
           className="grid gap-3 rounded-xl border p-3 sm:grid-cols-2 lg:grid-cols-5"
           onSubmit={(event) => {
             event.preventDefault()
-            setMessage(null)
             register.mutate()
           }}
         >
@@ -225,7 +224,6 @@ export function AdminNodesScreen() {
       ) : null}
 
       <ErrorAlert error={failure} />
-      <StatusMessage message={message} />
 
       <Table>
         <TableHeader>
@@ -263,7 +261,6 @@ export function AdminNodesScreen() {
                         size="sm"
                         disabled={setStatus.isPending}
                         onClick={() => {
-                          setMessage(null)
                           setStatus.mutate({
                             id: node.id,
                             status:
@@ -295,7 +292,6 @@ export function AdminNodesScreen() {
                       size="sm"
                       disabled={remove.isPending}
                       onClick={() => {
-                        setMessage(null)
                         remove.mutate(node.id)
                       }}
                     >
@@ -329,7 +325,6 @@ export function AdminNodesScreen() {
             onSubmit={(event) => {
               event.preventDefault()
               if (editing) {
-                setMessage(null)
                 edit.mutate({ id: editing.id, draft: editDraft })
               }
             }}

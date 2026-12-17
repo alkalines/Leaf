@@ -22,11 +22,15 @@ An administrator SHALL have a General Settings page where they set the site name
 - **THEN** the saved values are shown
 
 ### Requirement: Colors and accent
-An administrator SHALL set the panel's primary color and accent color. The chosen colors SHALL apply to both light and dark palettes and to interactive controls.
+An administrator SHALL set the panel's primary color and accent color using a color picker with a swatch trigger, a hex input, and a popover with an area and channel sliders. The chosen colors SHALL apply to both light and dark palettes and to interactive controls.
 
 #### Scenario: Accent color applied
 - **WHEN** an administrator sets an accent color
 - **THEN** interactive controls render with the chosen accent in light and dark modes
+
+#### Scenario: Color picker edits and saves a color
+- **WHEN** an administrator enters a new primary hex color in the color picker and saves
+- **THEN** the saved primary color is the new value
 
 ### Requirement: Favicon and naming
 An administrator SHALL set the favicon and panel naming (browser title and wordmark). The interface SHALL render the configured favicon and naming on every screen.

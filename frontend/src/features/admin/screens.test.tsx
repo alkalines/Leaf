@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react"
+import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
 import type {
@@ -132,6 +132,59 @@ describe("the admin node screen", () => {
   })
 })
 
+describe("the admin navigation", () => {
+  it("lists the administration sections in the main sidebar", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/nodes", () => json(page([node])))
+
+    renderApp("/admin/nodes")
+
+    const nav = await screen.findByRole("navigation", { name: "Main" })
+
+    expect(
+      await within(nav).findByRole("link", { name: "Overview" }),
+    ).toHaveAttribute("href", "/admin")
+    for (const [label, href] of [
+      ["Nodes", "/admin/nodes"],
+      ["Users", "/admin/users"],
+      ["Access Control", "/admin/access"],
+      ["Organizations", "/admin/organizations"],
+      ["Servers", "/admin/servers"],
+      ["General Settings", "/admin/settings"],
+    ]) {
+      expect(
+        within(nav)
+          .getAllByRole("link", { name: label })
+          .some((link) => link.getAttribute("href") === href),
+      ).toBe(true)
+    }
+    expect(
+      screen.queryByRole("navigation", { name: "Administration" }),
+    ).not.toBeInTheDocument()
+  })
+
+  it("shows only the administration sections the caller may use", async () => {
+    const limited = {
+      ...plain,
+      permissions: ["node list"],
+    } satisfies UserView
+
+    panel.on("GET /api/v1/users/me", () => json(limited))
+    panel.on("GET /api/v1/nodes", () => json(page([node])))
+
+    renderApp("/admin/nodes")
+
+    const nav = await screen.findByRole("navigation", { name: "Main" })
+
+    expect(
+      await within(nav).findByRole("link", { name: "Nodes" }),
+    ).toBeInTheDocument()
+    expect(
+      within(nav).queryByRole("link", { name: "Users" }),
+    ).not.toBeInTheDocument()
+  })
+})
+
 describe("the admin user screen", () => {
   it("keeps a non-admin out", async () => {
     panel.on("GET /api/v1/users/me", () => json(plain))
@@ -160,6 +213,106 @@ describe("the admin user screen", () => {
     // what proves the table itself rendered.
     expect(await screen.findByText("user@example.com")).toBeInTheDocument()
     expect(screen.getAllByText("admin@example.com").length).toBeGreaterThan(1)
+  })
+
+  it("edits a user profile and roles from the row actions menu", async () => {
+    const role = {
+      id: "6a1c1f1e-0000-4000-8000-0000000000c1",
+      name: "Operators",
+      permissions: ["node list"],
+      node_ids: null,
+      built_in: false,
+    } satisfies RoleView
+
+    let updateBody: Record<string, unknown> | undefined
+
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/users", () => json(page([admin, plain])))
+    panel.on("GET /api/v1/roles", () => json(page([role])))
+    panel.on(`PATCH /api/v1/users/${plain.id}`, async (request) => {
+      updateBody = (await request.json()) as Record<string, unknown>
+
+      return json({ ...plain, ...updateBody })
+    })
+    panel.on(`POST /api/v1/users/${plain.id}/roles`, () => json({}))
+
+    renderApp("/admin/users")
+
+    await screen.findByText("user@example.com")
+    await userEvent.click(
+      screen.getByRole("button", { name: "Actions for user@example.com" }),
+    )
+
+    expect(
+      screen.getByRole("menuitem", { name: "Reset password" }),
+    ).toBeInTheDocument()
+    await userEvent.click(screen.getByRole("menuitem", { name: "Edit" }))
+
+    const dialog = await screen.findByRole("dialog")
+    const email = within(dialog).getByLabelText("Email")
+    await userEvent.clear(email)
+    await userEvent.type(email, "renamed@example.com")
+    await userEvent.click(
+      within(dialog).getByRole("switch", { name: "Administrator" }),
+    )
+
+    await userEvent.click(within(dialog).getByLabelText("Add role"))
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Operators" }),
+    )
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Assign" }),
+    )
+
+    expect(
+      panel.calls.some(
+        (call) =>
+          call.method === "POST" &&
+          call.url.endsWith(`/api/v1/users/${plain.id}/roles`),
+      ),
+    ).toBe(true)
+
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save" }))
+
+    await waitFor(() => {
+      expect(updateBody).toBeDefined()
+    })
+    expect(updateBody).toMatchObject({
+      email: "renamed@example.com",
+      is_admin: true,
+      externally_managed: false,
+    })
+  })
+
+  it("deletes a user from the row actions menu after confirmation", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/users", () => json(page([admin, plain])))
+    panel.on("GET /api/v1/roles", () => json(page([])))
+    panel.on(
+      `DELETE /api/v1/users/${plain.id}`,
+      () => new Response(null, { status: 204 }),
+    )
+
+    renderApp("/admin/users")
+
+    await screen.findByText("user@example.com")
+    await userEvent.click(
+      screen.getByRole("button", { name: "Actions for user@example.com" }),
+    )
+    await userEvent.click(screen.getByRole("menuitem", { name: "Delete" }))
+
+    const confirm = await screen.findByRole("alertdialog")
+    await userEvent.click(
+      within(confirm).getByRole("button", { name: "Delete" }),
+    )
+
+    expect(
+      panel.calls.some(
+        (call) =>
+          call.method === "DELETE" &&
+          call.url.endsWith(`/api/v1/users/${plain.id}`),
+      ),
+    ).toBe(true)
   })
 })
 
@@ -306,6 +459,62 @@ describe("the admin general settings screen", () => {
     ).toBeInTheDocument()
     expect(await screen.findByLabelText("Site name")).toHaveValue("Leaf")
     expect(await screen.findByText("github")).toBeInTheDocument()
+  })
+
+  it("edits branding colors with the color picker and saves them", async () => {
+    const settings = {
+      site_name: "Leaf",
+      logo: null,
+      favicon: null,
+      primary_color: "#0f172a",
+      accent_color: "#2563eb",
+      default_theme: "system",
+      light_enabled: true,
+      dark_enabled: true,
+      forced_theme: null,
+      attribution_visible: true,
+      avatar_provider: "initials",
+    } satisfies BrandingView
+
+    let updateBody: Record<string, unknown> | undefined
+
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/settings/branding", () => json(settings))
+    panel.on("GET /api/v1/sso/providers", () => json(page([])))
+    panel.on("PATCH /api/v1/settings/branding", async (request) => {
+      updateBody = (await request.json()) as Record<string, unknown>
+
+      return json({ ...settings, ...updateBody })
+    })
+
+    renderApp("/admin/settings")
+
+    const primary = await screen.findByLabelText("Primary color")
+    expect(primary).toHaveValue("#0F172A")
+    await userEvent.click(
+      screen.getByRole("button", { name: "Choose primary color" }),
+    )
+    expect(await screen.findByRole("dialog")).toBeInTheDocument()
+    // The saturation/lightness area paints through its background part, and
+    // branding hex colors have no opacity slider.
+    expect(
+      document.querySelector('[data-slot="color-picker-area-background"]'),
+    ).toBeInTheDocument()
+    expect(screen.getAllByRole("slider")).toHaveLength(2)
+    await userEvent.keyboard("{Escape}")
+
+    await userEvent.clear(primary)
+    await userEvent.type(primary, "#ff0000{Enter}")
+    await userEvent.click(
+      screen.getByRole("button", { name: "Save general settings" }),
+    )
+
+    await waitFor(() => {
+      expect(updateBody).toBeDefined()
+    })
+    expect(updateBody).toMatchObject({
+      primary_color: "#ff0000",
+    })
   })
 })
 

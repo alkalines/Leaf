@@ -55,6 +55,32 @@ beforeEach(() => {
   panel.on("GET /api/v1/sso/sign-in-providers", () => json([]))
 })
 
+describe("auth layout", () => {
+  it("renders the sign-in card at the standard width", async () => {
+    panel.on("GET /api/v1/users/me", () => problem(401, "no session"))
+
+    renderApp("/auth/sign-in")
+
+    const card = (await screen.findByLabelText("Email or username")).closest(
+      '[data-slot="card"]',
+    )
+
+    expect(card).toHaveClass("w-full", "max-w-sm")
+  })
+
+  it("renders the sign-up card at the standard width", async () => {
+    panel.on("GET /api/v1/users/me", () => problem(401, "no session"))
+
+    renderApp("/auth/sign-up")
+
+    const card = (await screen.findByLabelText("Email")).closest(
+      '[data-slot="card"]',
+    )
+
+    expect(card).toHaveClass("w-full", "max-w-sm")
+  })
+})
+
 describe("login", () => {
   it("lands on the dashboard with the right credentials", async () => {
     panel.on("GET /api/v1/users/me", () => problem(401, "no session"))

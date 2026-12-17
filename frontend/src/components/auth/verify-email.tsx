@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router"
+import { cn } from "cn"
 import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -47,7 +48,7 @@ export function VerifyEmail({ className, token }: VerifyEmailProps) {
   const isCoolingDown = cooldown > 0
 
   return (
-    <Card className={className}>
+    <Card className={cn("w-full max-w-sm", className)}>
       <CardHeader>
         <h1 className="text-xl font-semibold">Verify Email</h1>
       </CardHeader>

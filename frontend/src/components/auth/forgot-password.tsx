@@ -1,4 +1,5 @@
 import { Link, useNavigate } from "@tanstack/react-router"
+import { cn } from "cn"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
@@ -42,7 +43,7 @@ export function ForgotPassword({ className }: ForgotPasswordProps) {
   }
 
   return (
-    <Card className={className}>
+    <Card className={cn("w-full max-w-sm", className)}>
       <CardHeader>
         <h1 className="text-xl font-semibold">Forgot Password</h1>
       </CardHeader>

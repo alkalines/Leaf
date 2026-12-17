@@ -33,11 +33,15 @@ An organization SHALL have members with at least an owner, admin, and member rol
 - **THEN** the member loses access to the organization's resources
 
 ### Requirement: Organization invitations
-An invitation SHALL be accepted or rejected by the invited user and SHALL expire. Accepting an invitation SHALL add the user to the organization with the invited role. An invitation for an identity already a member SHALL be refused.
+An invitation SHALL be accepted or rejected by the invited user and SHALL expire. Accepting an invitation SHALL add the user to the organization with the invited role. An invitation for an identity already a member SHALL be refused. The invitations form SHALL offer the role choice through an accessible combobox select consistent with the rest of the interface.
 
 #### Scenario: Accept invitation
 - **WHEN** the invited user accepts a valid invitation
 - **THEN** they become a member with the invited role
+
+#### Scenario: Invite with chosen role
+- **WHEN** an organization owner chooses the admin role from the invitations select and submits an email address
+- **THEN** the invitation is created with the admin role
 
 #### Scenario: Expired invitation refused
 - **WHEN** an invitation past its expiry is accepted
@@ -70,7 +74,7 @@ A user belonging to multiple organizations SHALL select an active organization t
 - **THEN** newly created resources are owned by the selected organization and the choice persists after reload
 
 ### Requirement: Organization settings view
-The interface SHALL provide organization management with settings and people tabs for members, invitations, roles, and organization-scoped API keys, plus an organization switcher in the shell.
+The interface SHALL provide organization management with settings and people tabs for members, invitations, roles, and organization-scoped API keys. The organization switcher SHALL live in the sidebar user menu, listing Personal before the organizations the account belongs to, and SHALL offer creating an organization.
 
 #### Scenario: View organization people
 - **WHEN** an owner opens the organization people tab
@@ -79,6 +83,14 @@ The interface SHALL provide organization management with settings and people tab
 #### Scenario: Create organization from switcher
 - **WHEN** a user creates an organization from the switcher
 - **THEN** the new organization appears and becomes selectable
+
+#### Scenario: Personal clears the active organization
+- **WHEN** a user opens the sidebar user menu with an active organization and chooses Personal
+- **THEN** the active organization is cleared and Personal appears before the account's organizations
+
+#### Scenario: Personal offered without organizations
+- **WHEN** an account belonging to no organization opens the sidebar user menu
+- **THEN** Personal is still offered as an organization option
 
 ### Requirement: Admin organization management
 Administrators SHALL list, inspect, update, and delete organizations and manage their memberships. Deleting an organization that still owns servers SHALL be refused.

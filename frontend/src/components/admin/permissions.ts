@@ -132,7 +132,7 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
   },
   {
     key: "settings",
-    label: "General Settings",
+    label: "Settings",
     to: "/admin/settings",
     permissions: ["settings view", "settings list"],
   },

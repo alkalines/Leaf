@@ -1136,6 +1136,61 @@ async fn a_user_covered_by_the_two_factor_requirement_is_flagged_until_enrolled(
     ));
 }
 
+#[tokio::test]
+async fn an_admin_password_reset_changes_the_password_and_revokes_sessions() {
+    let fixture = fixture();
+    let user = fixture
+        .service
+        .register("user@example.com", "pw")
+        .await
+        .expect("registers");
+    let device = device_session(user.id(), "Laptop");
+    fixture.sessions.create(&device).await.expect("creates");
+
+    fixture
+        .service
+        .set_password_as_admin(user.id(), "new password")
+        .await
+        .expect("resets");
+
+    assert!(matches!(
+        fixture
+            .service
+            .login(&credentials("user@example.com", "pw"))
+            .await
+            .expect_err("old password refused"),
+        DomainError::Forbidden
+    ));
+    assert!(matches!(
+        fixture
+            .service
+            .login(&credentials("user@example.com", "new password"))
+            .await
+            .expect("new password logs in"),
+        LoginOutcome::Authenticated(_)
+    ));
+    assert_eq!(
+        fixture
+            .sessions
+            .list_by_user(user.id())
+            .await
+            .expect("lists"),
+        Vec::new()
+    );
+}
+
+#[tokio::test]
+async fn an_admin_password_reset_for_an_unknown_account_is_not_found() {
+    let fixture = fixture();
+
+    let error = fixture
+        .service
+        .set_password_as_admin(leaf_kernel::id::UserId::new(), "new password")
+        .await
+        .expect_err("unknown account");
+
+    assert!(matches!(error, DomainError::NotFound { .. }), "{error}");
+}
 fn assert_eq_external(
     actual: Option<leaf_kernel::id::UserId>,
     expected: Option<leaf_kernel::id::UserId>,

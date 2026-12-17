@@ -1,4 +1,5 @@
 import { Link, useNavigate } from "@tanstack/react-router"
+import { cn } from "cn"
 import { Eye, EyeOff } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
@@ -68,7 +69,7 @@ export function ResetPassword({
 
   if (!token) {
     return (
-      <Card className={className}>
+      <Card className={cn("w-full max-w-sm", className)}>
         <CardHeader>
           <h1 className="text-xl font-semibold">Reset Password</h1>
         </CardHeader>
@@ -85,7 +86,7 @@ export function ResetPassword({
   }
 
   return (
-    <Card className={className}>
+    <Card className={cn("w-full max-w-sm", className)}>
       <CardHeader>
         <h1 className="text-xl font-semibold">Reset Password</h1>
       </CardHeader>

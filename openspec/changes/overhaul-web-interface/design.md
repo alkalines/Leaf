@@ -94,6 +94,22 @@ The admin shell derives navigation from the caller's permissions and from which 
 
 - **Why:** user instruction to avoid showing features before their integration; keeps the admin shell stable as capabilities land.
 
+### 11. Interface refinements follow Better Auth UI source
+
+Auth views copy the Better Auth UI card width (`w-full max-w-sm`) inside a centered full-height shell, with branding above and the attribution footer below. The organization switcher moves into the sidebar `UserButton` menu as a radio group with `Personal` first, followed by the account's organizations and a create-organization item; the theme picker uses the Better Auth UI tabs-in-menu pattern so organization options are the menu's only radio items. The invitation role field uses the standard shadcn/ui `Select` instead of a native select element.
+
+### 12. Operator user management runs through `leaf-api user`
+
+The panel binary gains a `user` subcommand (`create`, `edit`, `delete`, `admin`) wired to the existing auth and access services, with password reset revoking device sessions and the same delete protections as the admin API. The root `justfile` exposes it as `just user ...`, running inside the backend container against the dev Postgres (`API_DATABASE_URL`), so operators can create, edit, delete, or grant Root Admin without the web interface.
+
+### 13. Administration navigation lives in the main sidebar
+
+The admin layout no longer renders its own navigation; the main sidebar lists Overview and every visible admin section under the Administration category using the same permission and capability filter (`visibleSections`). The admin route layout keeps only the access guard and `<Outlet />`, so the accessible tree has one navigation landmark.
+
+### 14. Reusable data grid and color picker components
+
+Admin tables use a reusable `DataGridCard` wrapper around the copied ReUI data-grid primitives (`@reui/c-data-grid-19`) from the `@reui` registry configured in `components.json`. The admin users screen supplies columns with row actions in an overflow menu (Edit, Reset password, Delete); Edit consolidates profile, roles, administrator, and externally-managed state, and Delete uses a confirmation dialog. Branding colors use a local `components/ui/color-picker.tsx` implementing the shadcn.io color-picker API on Ark UI (`@ark-ui/react`): swatch preview, hex input, area, hue/alpha sliders, transparency grid, and `parseColor`. The shadcn.io registry itself requires an account token, so the component is included in the repo with the same documented parts and props. Successful admin mutations confirm through sonner toasts; inline alerts stay for API failures.
+
 ## Risks / Trade-offs
 
 - **Compatibility adapter drift:** Better Auth UI copied components may call client methods or expect response shapes not yet mapped. → Keep the adapter typed against the component hooks; cover each plugin with tests against the panel API; document unsupported methods.
