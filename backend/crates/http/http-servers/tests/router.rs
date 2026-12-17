@@ -2480,7 +2480,6 @@ async fn batch_transfers_refuse_conflicts_capacity_and_cancel() {
     let batch: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
     let batch_id = batch["id"].as_str().expect("id").to_owned();
     assert_eq!(batch["items"][0]["status"], "queued");
-
     let conflict = start(format!(
         r#"{{"target_node":"{target_id}","servers":["{}"]}}"#,
         fixture.server

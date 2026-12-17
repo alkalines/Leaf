@@ -302,6 +302,12 @@ pub async fn remove(
     actor.require(Permission::NodeDelete)?;
     let id = parse_node(&id)?;
     require_visible(&state, &actor, id).await?;
+    if !state.transfers.list_batches(Some(id)).is_empty() {
+        return Err(leaf_kernel::error::DomainError::conflict(
+            "the node is part of a transfer batch",
+        )
+        .into());
+    }
     state.nodes.remove(id).await.map_err(ApiError::from)?;
 
     Ok(StatusCode::NO_CONTENT)

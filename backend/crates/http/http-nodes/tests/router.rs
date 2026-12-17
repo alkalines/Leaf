@@ -5,6 +5,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
 use domain_access::RoleRepository as _;
+use domain_nodes::NodeRepository as _;
 use domain_servers::ServerRepository;
 use http_core::testing::Harness;
 use leaf_kernel::id::NodeId;
@@ -206,6 +207,46 @@ async fn a_node_that_hosts_a_server_cannot_be_deleted() {
     )
     .expect("a valid server");
     harness.servers.create(&server).await.expect("stored");
+    let target_id = NodeId::new();
+    let mut target = domain_nodes::Node::new(
+        target_id,
+        "node-b".to_owned(),
+        "10.0.0.6".to_owned(),
+        7171,
+        "rack-b".to_owned(),
+        domain_nodes::NodeStatus::Online,
+    )
+    .expect("node");
+    target
+        .set_capacity_details(8, 4096, 100, 0, 0, 0)
+        .expect("capacity");
+    harness.nodes.create(&target).await.expect("stored");
+    let started = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/nodes/{node_id}/transfer-batches"))
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(format!(
+                r#"{{"target_node":"{target_id}","servers":["{}"]}}"#,
+                server.id()
+            )))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(started.status(), StatusCode::ACCEPTED);
+    let guarded = send(
+        &app,
+        Request::builder()
+            .method("DELETE")
+            .uri(format!("/api/v1/nodes/{target_id}"))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(guarded.status(), StatusCode::CONFLICT);
 
     let response = send(
         &app,
