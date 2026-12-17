@@ -9,6 +9,7 @@ import {
   sendUserPasswordReset,
   type UserView,
 } from "@/client"
+import { UserAvatar } from "@/components/auth/user/user-avatar"
 import { DataGridCard } from "@/components/data-grid"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
@@ -25,7 +26,7 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { useSession } from "@/features/sessions/hooks"
 import { keys, toApiError } from "@/lib/api"
-import { ErrorAlert } from "./common"
+import { AdminPageHeader, ErrorAlert } from "./common"
 import { hasPermission } from "./permissions"
 import { adminKeys } from "./query-keys"
 import { UserRowActions } from "./user-actions"
@@ -107,13 +108,16 @@ export function AdminUsersScreen() {
         <DataGridColumnHeader title="Account" column={column} visibility />
       ),
       cell: ({ row }) => (
-        <div className="space-y-px">
-          <p className="font-medium">{row.original.email}</p>
-          {row.original.username ? (
-            <p className="text-xs text-muted-foreground">
-              {row.original.username}
-            </p>
-          ) : null}
+        <div className="flex items-center gap-2.5">
+          <UserAvatar user={row.original} className="size-7" />
+          <div className="min-w-0 space-y-px">
+            <p className="truncate font-medium">{row.original.email}</p>
+            {row.original.username ? (
+              <p className="truncate text-xs text-muted-foreground">
+                {row.original.username}
+              </p>
+            ) : null}
+          </div>
         </div>
       ),
       minSize: 220,
@@ -202,12 +206,16 @@ export function AdminUsersScreen() {
   ]
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-6">
+      <AdminPageHeader
+        title="Users"
+        description="Accounts, roles, access, and account status."
+      />
       <ErrorAlert error={failure} />
 
       <DataGridCard
-        title="Users"
-        description="Accounts, roles, and access."
+        title="Accounts"
+        description="Every account in the installation."
         columns={columns}
         data={users.data ?? []}
         getRowId={userId}

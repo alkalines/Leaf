@@ -21,6 +21,7 @@ import {
   setPanelHostname,
   setUpdateRunning,
 } from "@/client"
+import { AdminPageHeader } from "@/components/admin/common"
 import { requireAdminPermission } from "@/components/admin/guard"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -206,7 +207,10 @@ function PanelScreen() {
 
   return (
     <div className="flex flex-col gap-4">
-      <h1 className="text-xl font-semibold">Panel</h1>
+      <AdminPageHeader
+        title="Panel"
+        description="Installation health, operations, certificates, database tools, and licensing."
+      />
 
       <Section title="Hostname" error={hostname.error ?? saveHostname.error}>
         <p className="text-sm text-muted-foreground">

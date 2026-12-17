@@ -1,20 +1,13 @@
-import { createFileRoute } from "@tanstack/react-router"
 import { useState } from "react"
 import {
   createDistribution,
-  createIso,
-  createMediaGroup,
   createTemplate,
   deleteDistribution,
-  deleteIso,
-  deleteMediaGroup,
   deleteTemplate,
   listDistributions,
-  listIsos,
-  listMediaGroups,
   listTemplates,
 } from "@/client"
-import { requireAdminPermission } from "@/components/admin/guard"
+import { AdminPageHeader } from "@/components/admin/common"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -27,21 +20,10 @@ import {
   useText,
 } from "@/features/admin/kit"
 
-export const Route = createFileRoute("/_app/admin/media")({
-  beforeLoad: async ({ context }) => {
-    await requireAdminPermission(context.queryClient, ["media list"])
-  },
-  component: MediaScreen,
-})
-
-function MediaScreen() {
+/// OS templates and their distributions.
+export function AdminMediaTemplatesScreen() {
   const templates = useList(["media", "templates"], async () => {
     const { data } = await listTemplates({ throwOnError: true })
-
-    return data?.data ?? []
-  })
-  const isos = useList(["media", "isos"], async () => {
-    const { data } = await listIsos({ throwOnError: true })
 
     return data?.data ?? []
   })
@@ -50,33 +32,18 @@ function MediaScreen() {
 
     return data?.data ?? []
   })
-  const groups = useList(["media", "groups"], async () => {
-    const { data } = await listMediaGroups({ throwOnError: true })
-
-    return data?.data ?? []
-  })
 
   const invalidate = [
     ["media", "templates"],
-    ["media", "isos"],
     ["media", "distributions"],
-    ["media", "groups"],
   ]
 
   const removeTemplate = useAction(
     (id: string) => deleteTemplate({ path: { id }, throwOnError: true }),
     invalidate,
   )
-  const removeIso = useAction(
-    (id: string) => deleteIso({ path: { id }, throwOnError: true }),
-    invalidate,
-  )
   const removeDistribution = useAction(
     (id: string) => deleteDistribution({ path: { id }, throwOnError: true }),
-    invalidate,
-  )
-  const removeGroup = useAction(
-    (id: string) => deleteMediaGroup({ path: { id }, throwOnError: true }),
     invalidate,
   )
 
@@ -102,32 +69,6 @@ function MediaScreen() {
     })
   }, invalidate)
 
-  const [isoName, setIsoName] = useState("")
-  const [isoDist, setIsoDist] = useState("")
-  const [isoArch, setIsoArch] = useState("x86_64")
-  const [isoSource, setIsoSource] = useState("")
-
-  const createIsoAction = useAction(async () => {
-    await createIso({
-      body: {
-        name: isoName,
-        distribution: isoDist,
-        architecture: isoArch,
-        source: isoSource,
-        source_kind: "url",
-      },
-      throwOnError: true,
-    })
-  }, invalidate)
-
-  const [groupName, setGroupName] = useText()
-  const createGroup = useAction(async () => {
-    await createMediaGroup({
-      body: { name: groupName },
-      throwOnError: true,
-    })
-  }, invalidate)
-
   const [distName, setDistName] = useText()
   const [distFamily, setDistFamily] = useText()
   const [distVersion, setDistVersion] = useText()
@@ -145,8 +86,11 @@ function MediaScreen() {
   }, invalidate)
 
   return (
-    <div className="flex flex-col gap-4">
-      <h1 className="text-xl font-semibold">Media</h1>
+    <div className="flex flex-col gap-6">
+      <AdminPageHeader
+        title="OS Templates"
+        description="Templates and distributions used to create and rebuild servers."
+      />
 
       <Section
         title="Templates"
@@ -238,114 +182,8 @@ function MediaScreen() {
       </Section>
 
       <Section
-        title="ISOs"
-        error={isos.error ?? createIsoAction.error ?? removeIso.error}
-      >
-        <FormRow
-          submit="Add ISO"
-          pending={createIsoAction.isPending}
-          onSubmit={() => createIsoAction.mutate(undefined)}
-        >
-          <Field
-            id="iso-name"
-            label="Name"
-            value={isoName}
-            onChange={setIsoName}
-            required
-          />
-          <Field
-            id="iso-distribution"
-            label="Distribution"
-            value={isoDist}
-            onChange={setIsoDist}
-            required
-          />
-          <Field
-            id="iso-architecture"
-            label="Architecture"
-            value={isoArch}
-            onChange={setIsoArch}
-            required
-          />
-          <Field
-            id="iso-source"
-            label="Source"
-            value={isoSource}
-            onChange={setIsoSource}
-            required
-          />
-        </FormRow>
-        <DataTable
-          rows={isos.data ?? []}
-          rowKey={(row) => row.id}
-          columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Distribution", render: (row) => row.distribution },
-            { header: "Architecture", render: (row) => row.architecture },
-            {
-              header: "Status",
-              render: (row) => <Badge variant="outline">{row.status}</Badge>,
-            },
-            {
-              header: "",
-              render: (row) => (
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  disabled={removeIso.isPending}
-                  onClick={() => removeIso.mutate(row.id)}
-                >
-                  Delete
-                </Button>
-              ),
-            },
-          ]}
-        />
-      </Section>
-
-      <Section
-        title="Media groups"
-        description="Templates and ISOs grouped for plan visibility."
-        error={groups.error ?? createGroup.error ?? removeGroup.error}
-      >
-        <FormRow
-          submit="Add group"
-          pending={createGroup.isPending}
-          onSubmit={() => createGroup.mutate(undefined)}
-        >
-          <Field
-            id="group-name"
-            label="Name"
-            value={groupName}
-            onChange={setGroupName}
-            required
-          />
-        </FormRow>
-        <DataTable
-          rows={groups.data ?? []}
-          rowKey={(row) => row.id}
-          columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Members", render: (row) => row.member_count },
-            {
-              header: "",
-              render: (row) => (
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  disabled={removeGroup.isPending}
-                  onClick={() => removeGroup.mutate(row.id)}
-                >
-                  Delete
-                </Button>
-              ),
-            },
-          ]}
-        />
-      </Section>
-
-      <Section
         title="Distributions"
+        description="Distribution metadata attached to templates."
         error={
           distributions.error ?? createDist.error ?? removeDistribution.error
         }

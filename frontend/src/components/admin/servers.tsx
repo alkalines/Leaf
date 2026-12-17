@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { toApiError } from "@/lib/api"
-import { ErrorAlert } from "./common"
+import { AdminPageHeader, ErrorAlert } from "./common"
 import { adminKeys } from "./query-keys"
 
 const serverId = (server: ServerView) => server.id
@@ -122,9 +122,13 @@ export function AdminServersScreen() {
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-6">
+      <AdminPageHeader
+        title="Servers"
+        description="Every server in the installation, across owners and organizations."
+      />
       <form
-        className="flex flex-wrap items-end gap-3 rounded-xl border p-3"
+        className="flex flex-wrap items-end gap-3 rounded-xl border bg-card p-4"
         onSubmit={(event) => {
           event.preventDefault()
           applyFilters()
@@ -157,8 +161,8 @@ export function AdminServersScreen() {
       <ErrorAlert error={servers.error} />
 
       <DataGridCard
-        title="Servers"
-        description="Every server in the installation, across owners and organizations."
+        title="Server inventory"
+        description="Filter by owner or organization to narrow the list."
         columns={columns}
         data={servers.data ?? []}
         getRowId={serverId}

@@ -77,7 +77,9 @@ export type AdminSection = {
     | "organizations"
     | "servers"
     | "settings"
-    | "media"
+    | "media-templates"
+    | "media-isos"
+    | "media-groups"
     | "storage"
     | "network"
     | "dns"
@@ -95,7 +97,9 @@ export type AdminSection = {
     | "/admin/organizations"
     | "/admin/servers"
     | "/admin/settings"
-    | "/admin/media"
+    | "/admin/media/templates"
+    | "/admin/media/isos"
+    | "/admin/media/groups"
     | "/admin/storage"
     | "/admin/network"
     | "/admin/dns"
@@ -106,6 +110,13 @@ export type AdminSection = {
     | "/admin/platform"
     | "/admin/panel"
   permissions: readonly string[]
+}
+
+/// A collapsible group of administration sections.
+export type AdminCategory = {
+  key: "infrastructure" | "access" | "operations" | "media" | "system"
+  label: string
+  sections: readonly AdminSection[]
 }
 
 /// The admin sections in navigation order. Each entry names the permissions
@@ -148,9 +159,21 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     permissions: ["settings view", "settings list"],
   },
   {
-    key: "media",
-    label: "Media",
-    to: "/admin/media",
+    key: "media-templates",
+    label: "OS Templates",
+    to: "/admin/media/templates",
+    permissions: ["media list"],
+  },
+  {
+    key: "media-isos",
+    label: "ISOs",
+    to: "/admin/media/isos",
+    permissions: ["media list"],
+  },
+  {
+    key: "media-groups",
+    label: "Media Groups",
+    to: "/admin/media/groups",
     permissions: ["media list"],
   },
   {
@@ -227,11 +250,79 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
   },
 ]
 
+function section(key: AdminSection["key"]): AdminSection {
+  const entry = ADMIN_SECTIONS.find((item) => item.key === key)
+
+  if (!entry) {
+    throw new Error(`[Leaf] Unknown administration section "${key}"`)
+  }
+
+  return entry
+}
+
+/// Administration categories in navigation order. General Settings, Platform,
+/// and Clustering deliberately share the System category.
+export const ADMIN_CATEGORIES: readonly AdminCategory[] = [
+  {
+    key: "infrastructure",
+    label: "Infrastructure",
+    sections: [
+      section("nodes"),
+      section("servers"),
+      section("storage"),
+      section("network"),
+      section("dns"),
+      section("firewall"),
+      section("backups"),
+    ],
+  },
+  {
+    key: "access",
+    label: "Access",
+    sections: [section("users"), section("access"), section("organizations")],
+  },
+  {
+    key: "operations",
+    label: "Operations",
+    sections: [section("operations")],
+  },
+  {
+    key: "media",
+    label: "Media",
+    sections: [
+      section("media-templates"),
+      section("media-isos"),
+      section("media-groups"),
+    ],
+  },
+  {
+    key: "system",
+    label: "System",
+    sections: [
+      section("settings"),
+      section("platform"),
+      section("clustering"),
+      section("panel"),
+    ],
+  },
+]
+
 /// The sections the session may see in navigation.
 export function visibleSections(session: AdminSession): AdminSection[] {
   return ADMIN_SECTIONS.filter((section) =>
     hasAnyPermission(session, section.permissions),
   )
+}
+
+/// The categories the session may see, dropping empty categories and
+/// filtering each category's sections by permission.
+export function visibleCategories(session: AdminSession): AdminCategory[] {
+  return ADMIN_CATEGORIES.map((category) => ({
+    ...category,
+    sections: category.sections.filter((entry) =>
+      hasAnyPermission(session, entry.permissions),
+    ),
+  })).filter((category) => category.sections.length > 0)
 }
 
 /// Whether a route's permission list admits the session.

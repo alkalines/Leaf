@@ -18,6 +18,7 @@ import {
   setDnsPtr,
   testDnsServer,
 } from "@/client"
+import { AdminPageHeader } from "@/components/admin/common"
 import { requireAdminPermission } from "@/components/admin/guard"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -200,7 +201,10 @@ function DnsScreen() {
 
   return (
     <div className="flex flex-col gap-4">
-      <h1 className="text-xl font-semibold">DNS</h1>
+      <AdminPageHeader
+        title="DNS"
+        description="Servers, zones, plans, and domain forwarding."
+      />
 
       <Section
         title="DNS servers"

@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import type { ColumnDef } from "@tanstack/react-table"
 import { useState } from "react"
 import { toast } from "sonner"
 import {
@@ -8,6 +9,9 @@ import {
   removeNode,
   updateNode,
 } from "@/client"
+import { DataGridCard } from "@/components/data-grid"
+import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
+import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
 import { Badge, nodeStatusTone } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -20,14 +24,6 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
 import { useSession } from "@/features/sessions/hooks"
 import { keys, toApiError } from "@/lib/api"
 import { formatAge } from "@/lib/time"
@@ -158,6 +154,127 @@ export function AdminNodesScreen() {
   const failure =
     register.error ?? edit.error ?? setStatus.error ?? remove.error
 
+  const columns: ColumnDef<DataGridFeatures, NodeView>[] = [
+    {
+      accessorKey: "name",
+      id: "name",
+      header: ({ column }) => (
+        <DataGridColumnHeader title="Name" column={column} visibility />
+      ),
+      cell: ({ row }) => (
+        <span className="font-medium">{row.original.name}</span>
+      ),
+      minSize: 140,
+      enableSorting: true,
+      enableHiding: false,
+      enableResizing: true,
+    },
+    {
+      id: "address",
+      header: ({ column }) => (
+        <DataGridColumnHeader title="Address" column={column} visibility />
+      ),
+      cell: ({ row }) => `${row.original.hostname}:${row.original.port}`,
+      enableSorting: false,
+      enableHiding: true,
+      enableResizing: false,
+    },
+    {
+      id: "location",
+      header: ({ column }) => (
+        <DataGridColumnHeader title="Location" column={column} visibility />
+      ),
+      cell: ({ row }) => row.original.location,
+      enableSorting: false,
+      enableHiding: true,
+      enableResizing: false,
+    },
+    {
+      id: "status",
+      header: ({ column }) => (
+        <DataGridColumnHeader title="Status" column={column} visibility />
+      ),
+      cell: ({ row }) => (
+        <Badge variant={nodeStatusTone(row.original.status)}>
+          {row.original.status}
+        </Badge>
+      ),
+      enableSorting: false,
+      enableHiding: true,
+      enableResizing: false,
+    },
+    {
+      id: "last_seen",
+      header: ({ column }) => (
+        <DataGridColumnHeader title="Last seen" column={column} visibility />
+      ),
+      cell: ({ row }) => (
+        <span className="text-muted-foreground">
+          {formatAge(row.original.last_seen)}
+        </span>
+      ),
+      enableSorting: false,
+      enableHiding: true,
+      enableResizing: false,
+    },
+    {
+      id: "actions",
+      header: () => null,
+      cell: ({ row }) => (
+        <div className="flex flex-nowrap gap-2">
+          {canUpdate ? (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={setStatus.isPending}
+                onClick={() => {
+                  setStatus.mutate({
+                    id: row.original.id,
+                    status:
+                      row.original.status === "maintenance"
+                        ? "online"
+                        : "maintenance",
+                  })
+                }}
+              >
+                {row.original.status === "maintenance"
+                  ? "Resume"
+                  : "Maintenance"}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setEditing(row.original)
+                  setEditDraft(draftFromNode(row.original))
+                }}
+              >
+                Edit
+              </Button>
+            </>
+          ) : null}
+          {canDelete ? (
+            <Button
+              variant="destructive"
+              size="sm"
+              disabled={remove.isPending}
+              onClick={() => {
+                remove.mutate(row.original.id)
+              }}
+            >
+              Remove
+            </Button>
+          ) : null}
+        </div>
+      ),
+      size: 220,
+      enableSorting: false,
+      enableHiding: false,
+      enableResizing: false,
+    },
+  ]
+
   return (
     <div className="flex flex-col gap-4">
       <AdminPageHeader title="Nodes" description="Agents that host servers." />
@@ -225,85 +342,13 @@ export function AdminNodesScreen() {
 
       <ErrorAlert error={failure} />
 
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Name</TableHead>
-            <TableHead>Address</TableHead>
-            <TableHead>Location</TableHead>
-            <TableHead>Status</TableHead>
-            <TableHead>Last seen</TableHead>
-            <TableHead />
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {(nodes.data ?? []).map((node) => (
-            <TableRow key={node.id}>
-              <TableCell className="font-medium">{node.name}</TableCell>
-              <TableCell>
-                {node.hostname}:{node.port}
-              </TableCell>
-              <TableCell>{node.location}</TableCell>
-              <TableCell>
-                <Badge variant={nodeStatusTone(node.status)}>
-                  {node.status}
-                </Badge>
-              </TableCell>
-              <TableCell className="text-muted-foreground">
-                {formatAge(node.last_seen)}
-              </TableCell>
-              <TableCell>
-                <div className="flex flex-nowrap gap-2">
-                  {canUpdate ? (
-                    <>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={setStatus.isPending}
-                        onClick={() => {
-                          setStatus.mutate({
-                            id: node.id,
-                            status:
-                              node.status === "maintenance"
-                                ? "online"
-                                : "maintenance",
-                          })
-                        }}
-                      >
-                        {node.status === "maintenance"
-                          ? "Resume"
-                          : "Maintenance"}
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => {
-                          setEditing(node)
-                          setEditDraft(draftFromNode(node))
-                        }}
-                      >
-                        Edit
-                      </Button>
-                    </>
-                  ) : null}
-                  {canDelete ? (
-                    <Button
-                      variant="destructive"
-                      size="sm"
-                      disabled={remove.isPending}
-                      onClick={() => {
-                        remove.mutate(node.id)
-                      }}
-                    >
-                      Remove
-                    </Button>
-                  ) : null}
-                </div>
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+      <DataGridCard
+        title="Node inventory"
+        description="Every agent registered with the panel."
+        columns={columns}
+        data={nodes.data ?? []}
+        getRowId={(node) => node.id}
+      />
 
       <Dialog
         open={editing !== null}

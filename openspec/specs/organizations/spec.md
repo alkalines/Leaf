@@ -74,10 +74,10 @@ A user belonging to multiple organizations SHALL select an active organization t
 - **THEN** newly created resources are owned by the selected organization and the choice persists after reload
 
 ### Requirement: Organization settings view
-The interface SHALL provide organization management with settings and people tabs for members, invitations, roles, and organization-scoped API keys. The organization switcher SHALL live in the sidebar user menu, listing Personal before the organizations the account belongs to, and SHALL offer creating an organization.
+The interface SHALL provide organization management with settings, people, and roles navigation links for members, invitations, roles, and organization-scoped API keys. The organization switcher SHALL live at the bottom of the main sidebar, listing Personal before the organizations the account belongs to, and SHALL offer creating and managing an organization.
 
 #### Scenario: View organization people
-- **WHEN** an owner opens the organization people tab
+- **WHEN** an owner opens the organization people view
 - **THEN** members and pending invitations appear with their roles
 
 #### Scenario: Create organization from switcher
@@ -85,11 +85,11 @@ The interface SHALL provide organization management with settings and people tab
 - **THEN** the new organization appears and becomes selectable
 
 #### Scenario: Personal clears the active organization
-- **WHEN** a user opens the sidebar user menu with an active organization and chooses Personal
+- **WHEN** a user opens the sidebar organization switcher with an active organization and chooses Personal
 - **THEN** the active organization is cleared and Personal appears before the account's organizations
 
 #### Scenario: Personal offered without organizations
-- **WHEN** an account belonging to no organization opens the sidebar user menu
+- **WHEN** an account belonging to no organization opens the sidebar organization switcher
 - **THEN** Personal is still offered as an organization option
 
 ### Requirement: Admin organization management

@@ -107,11 +107,11 @@ The account security settings SHALL let a user register and remove passkeys and 
 - **THEN** the interface reports the refusal from the API
 
 ### Requirement: Account settings shell
-The authenticated interface SHALL provide a settings area with account, security, appearance, and organizations sections reachable from a user menu, and an account profile card for display name and avatar.
+The authenticated interface SHALL provide a settings area with account, security, appearance, and organizations sections reachable from the topbar account menu and the settings navigation links, and an account profile card for display name and avatar.
 
 #### Scenario: Navigate account settings
-- **WHEN** the user opens account settings from the user menu
-- **THEN** the settings sections are reachable
+- **WHEN** the user opens account settings from the topbar account menu
+- **THEN** the settings sections are reachable as navigation links
 
 #### Scenario: Profile update saved
 - **WHEN** the user saves a new display name

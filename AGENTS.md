@@ -43,7 +43,7 @@ Ports & adapters, with dependencies pointing inward:
 - Errors: `thiserror` in libs, `anyhow` in bins, `?` instead of `unwrap()` outside tests.
 - Logs with `tracing` and structured fields.
 - Dependencies: add with `cargo add`/`bun add` (they pick the current version), declare in `[workspace.dependencies]` and run `cargo hakari generate`.
-- Frontend: `bun` for everything.
+- Frontend: `bun` for everything. Every screen and component follows the shared interface specification in `openspec/specs/interface/spec.md` and the guide in `docs/agents/interface.md`: use the shared primitives and shells, keep page-level navigation free of tabs, and keep administration navigation in permission-filtered categories.
 
 ## Git
 
@@ -106,7 +106,7 @@ Before using a crate's API, confirm it on docs.rs for the installed version.
 - creating or changing an HTTP route → `docs/agents/rest-api.md`
 - writing a test (fakes, database, E2E) → `docs/agents/testing.md`
 - touching `node/*`, Incus or Wings → `docs/agents/node.md`
-- touching `frontend/` → `docs/agents/frontend.md`
+- creating or changing any interface screen or component → `openspec/specs/interface/spec.md`, `docs/agents/interface.md`, and `docs/agents/frontend.md`
 - picking the next task → `openspec/changes/` for active work (earliest unstarted change in build order; its `tasks.md` is the checklist, `design.md` the how), and `openspec/specs/` for the behavior already delivered; the whole build order is in `docs/agents/base.md`
 - writing any code → `code-practices` skill; writing docs/specs → `documentation` skill; committing → `git-commits` skill
 - proposing or changing a spec → `openspec-propose` / `openspec-apply-change` / `openspec-archive-change`

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react"
+import { PageHeader } from "@/components/interface/primitives"
 import { errorMessage } from "@/features/sessions/hooks"
 
 /// A page heading and its optional action area.
@@ -12,15 +13,7 @@ export function AdminPageHeader({
   actions?: ReactNode
 }) {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-3">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-xl font-semibold">{title}</h1>
-        {description ? (
-          <p className="text-sm text-muted-foreground">{description}</p>
-        ) : null}
-      </div>
-      {actions ? <div className="flex gap-2">{actions}</div> : null}
-    </div>
+    <PageHeader title={title} description={description} actions={actions} />
   )
 }
 

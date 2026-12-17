@@ -1,0 +1,58 @@
+import { Link } from "@tanstack/react-router"
+import { Server, Settings } from "lucide-react"
+import type { ReactNode } from "react"
+import { OrganizationSwitcher } from "@/components/auth/organization/organization-switcher"
+import { UserButton } from "@/components/auth/user/user-button"
+import { BrandingFooter, Brandmark } from "@/lib/branding"
+
+const navClass =
+  "flex shrink-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm whitespace-nowrap text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[status=active]:bg-muted data-[status=active]:font-medium data-[status=active]:text-foreground"
+
+/// The authenticated shell used outside the administration area: a sidebar
+/// with the brand home link, primary navigation and the organization switcher
+/// at the bottom, a topbar with the icon-only account menu, and the page body.
+export function AppShell({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex min-h-dvh flex-col bg-background md:flex-row">
+      <aside className="sticky top-0 z-30 flex shrink-0 flex-col gap-2 border-b bg-sidebar p-2 text-sidebar-foreground md:h-dvh md:w-60 md:border-r md:border-b-0 md:p-3">
+        <Link
+          to="/"
+          className="mb-1 flex items-center gap-2 px-2 py-1 text-sm font-semibold"
+        >
+          <Brandmark className="truncate" />
+        </Link>
+
+        <nav
+          aria-label="Main"
+          className="no-scrollbar flex items-center gap-1 overflow-x-auto md:flex-col md:items-stretch md:overflow-visible"
+        >
+          <Link to="/servers" className={navClass}>
+            <Server className="size-4" />
+            Servers
+          </Link>
+          <Link to="/settings/account" className={navClass}>
+            <Settings className="size-4" />
+            Settings
+          </Link>
+        </nav>
+
+        <div className="mt-auto border-t pt-2">
+          <OrganizationSwitcher />
+        </div>
+      </aside>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-end gap-2 border-b bg-background/95 px-4 backdrop-blur">
+          <UserButton />
+        </header>
+
+        <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
+          <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
+            {children}
+          </div>
+        </main>
+        <BrandingFooter className="border-t px-4 py-3 text-xs text-muted-foreground sm:px-6" />
+      </div>
+    </div>
+  )
+}

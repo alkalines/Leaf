@@ -1,9 +1,8 @@
+import { cn } from "cn"
 import { Monitor, Moon, Palette, Sun } from "lucide-react"
 import { useTheme } from "next-themes"
-import { useRef } from "react"
 
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu"
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 
 const THEMES = [
   { value: "system", label: "System", icon: Monitor },
@@ -11,86 +10,50 @@ const THEMES = [
   { value: "dark", label: "Dark", icon: Moon },
 ] as const
 
-/// Keep arrow keys inside the menu navigating between menu items.
-function handleTabsKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
-  if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return
-
-  const target = event.target
-  if (!(target instanceof HTMLElement) || target.getAttribute("role") !== "tab")
-    return
-
-  const wrapper = target.closest<HTMLElement>('[role="menuitem"]')
-  const content = wrapper?.closest<HTMLElement>(
-    '[data-slot="dropdown-menu-content"]',
-  )
-  if (!wrapper || !content) return
-
-  const items = Array.from(
-    content.querySelectorAll<HTMLElement>(
-      '[role="menuitem"]:not([aria-disabled="true"])',
-    ),
-  )
-  const currentIndex = items.indexOf(wrapper)
-  const nextIndex =
-    event.key === "ArrowDown" ? currentIndex + 1 : currentIndex - 1
-  const next = items[nextIndex]
-  if (!next) return
-
-  event.preventDefault()
-  next.focus()
-}
-
-/// Theme selector rendered inside the user menu.
+/// Theme selector rendered inside the account menu. It uses plain icon
+/// buttons instead of a tab strip so the menu stays a single listbox-like
+/// surface.
 export function ThemeToggleItem() {
   const { theme, setTheme, themes = [], forcedTheme } = useTheme()
-  const tabsListRef = useRef<HTMLDivElement>(null)
   const available =
     themes.length > 0
       ? THEMES.filter((option) => themes.includes(option.value))
       : [...THEMES]
 
-  const focusActiveTab = () => {
-    const activeTab = tabsListRef.current?.querySelector<HTMLElement>(
-      '[role="tab"][data-state="active"]',
-    )
-    activeTab?.focus({ preventScroll: true })
-  }
-
   return (
     <DropdownMenuItem
       onSelect={(event) => event.preventDefault()}
-      onFocus={(event) => {
-        if (event.target === event.currentTarget) focusActiveTab()
-      }}
+      className="flex items-center gap-2"
     >
       <Palette className="text-muted-foreground" />
       <span>Theme</span>
-
-      <Tabs
-        className="ml-auto"
-        {...(theme !== undefined && { value: theme })}
-        onValueChange={(value) => {
-          if (!forcedTheme) setTheme(value)
-        }}
-        onKeyDown={handleTabsKeyDown}
-      >
-        <TabsList ref={tabsListRef} className="group-data-horizontal/tabs:h-6">
-          {available.map((option) => {
-            const Icon = option.icon
-            return (
-              <TabsTrigger
-                key={option.value}
-                value={option.value}
-                className="size-5 p-0"
-                aria-label={option.label}
-                disabled={Boolean(forcedTheme)}
-              >
-                <Icon className="size-3" />
-              </TabsTrigger>
-            )
-          })}
-        </TabsList>
-      </Tabs>
+      <fieldset className="m-0 ml-auto flex min-w-0 items-center gap-0.5 rounded-md border p-0.5">
+        <legend className="sr-only">Theme</legend>
+        {available.map((option) => {
+          const Icon = option.icon
+          const active = theme === option.value
+          return (
+            <button
+              key={option.value}
+              type="button"
+              aria-label={option.label}
+              aria-pressed={active}
+              disabled={Boolean(forcedTheme)}
+              onClick={(event) => {
+                event.preventDefault()
+                event.stopPropagation()
+                if (!forcedTheme) setTheme(option.value)
+              }}
+              className={cn(
+                "flex size-5 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50",
+                active && "bg-muted text-foreground",
+              )}
+            >
+              <Icon className="size-3" />
+            </button>
+          )
+        })}
+      </fieldset>
     </DropdownMenuItem>
   )
 }
