@@ -5,7 +5,8 @@ pub mod activity;
 
 use std::sync::Arc;
 
-pub use activity::{ActivityDraft, ActivityService, ActivitySink};
+pub use activity::{ActivityDraft, ActivityService, ActivitySink, NodeActivityEvent};
+pub use domain_operations::ActivitySubject;
 use domain_operations::{
     Alert, AlertId, AlertKind, AlertSeverity, AuditLogEntry, AuditLogFilter, AuditLogId,
     AuditLogKind, AuditLogRepository, AutoSuspendOutcome, BulkAction, BulkOperationReport,

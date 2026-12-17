@@ -672,6 +672,7 @@ async fn build_state(
         sftp_sessions.clone(),
         Arc::new(TracingAccessEvents),
         rate_limiter.clone(),
+        activity_service.clone(),
     ));
     let tools = Arc::new(ToolsService::new(
         Arc::new(PgContainerRepository::new(connection.clone())),

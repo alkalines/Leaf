@@ -9,6 +9,7 @@ publish.workspace = true
 http-core.workspace = true
 domain-platform.workspace = true
 app-nodes.workspace = true
+app-operations.workspace = true
 app-servers.workspace = true
 domain-access.workspace = true
 domain-nodes.workspace = true
@@ -30,6 +31,7 @@ http-users.workspace = true
 http-servers.workspace = true
 tower.workspace = true
 tower-sessions.workspace = true
+domain-operations.workspace = true
 tokio.workspace = true
 serde_json.workspace = true
 

@@ -1,6 +1,7 @@
 //! `/tasks`, `/logs`, `/monitoring`, `/alerts`: tasks, bulk operations, audit
 //! logs, monitoring samples, and alerts.
 
+mod activity;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get as route_get, post as route_post};
@@ -1060,6 +1061,22 @@ pub fn router() -> Router<AppState> {
             "/api/v1/alerts/{id}/acknowledge",
             route_post(acknowledge_alert),
         )
+        .route(
+            "/api/v1/activity",
+            route_get(activity::list_account_activity),
+        )
+        .route(
+            "/api/v1/admin/activity",
+            route_get(activity::list_admin_activity),
+        )
+        .route(
+            "/api/v1/servers/{id}/activity",
+            route_get(activity::list_server_activity),
+        )
+        .route(
+            "/api/v1/nodes/{id}/activity",
+            route_post(activity::ingest_node_activity),
+        )
 }
 
 /// The `OpenAPI` paths this crate owns.
@@ -1084,7 +1101,11 @@ pub fn document() -> utoipa::openapi::OpenApi {
             list_node_samples,
             list_server_samples,
             list_alerts,
-            acknowledge_alert
+            acknowledge_alert,
+            activity::list_account_activity,
+            activity::list_admin_activity,
+            activity::list_server_activity,
+            activity::ingest_node_activity,
         ),
         components(schemas(
             TaskView,

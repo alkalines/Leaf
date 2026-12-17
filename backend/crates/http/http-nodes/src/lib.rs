@@ -221,6 +221,8 @@ pub async fn update(
         None => None,
     };
 
+    let before = state.nodes.get(target).await.map_err(ApiError::from)?;
+    let before_json = node_audit_json(&before);
     let node = state
         .nodes
         .update(
@@ -235,6 +237,18 @@ pub async fn update(
                 memory_total_mb: changes.memory_total_mb,
                 disk_total_gb: changes.disk_total_gb,
             },
+        )
+        .await
+        .map_err(ApiError::from)?;
+    let after_json = node_audit_json(&node);
+    state
+        .activity
+        .record_admin_change(
+            actor.user_id,
+            "admin:node.update",
+            app_operations::ActivitySubject::node(node.id()),
+            &before_json,
+            &after_json,
         )
         .await
         .map_err(ApiError::from)?;
@@ -267,6 +281,19 @@ pub async fn remove(
     state.nodes.remove(id).await.map_err(ApiError::from)?;
 
     Ok(StatusCode::NO_CONTENT)
+}
+
+fn node_audit_json(node: &domain_nodes::Node) -> serde_json::Value {
+    serde_json::json!({
+        "name": node.name(),
+        "hostname": node.hostname(),
+        "port": node.port(),
+        "location": node.location(),
+        "status": node.status().as_str(),
+        "kinds": node.kinds().iter().map(String::as_str).collect::<Vec<_>>(),
+        "memory_total_mb": node.memory_total_mb(),
+        "disk_total_gb": node.disk_total_gb(),
+    })
 }
 
 /// What a caller needs to choose where a server goes: no addresses, no

@@ -14,6 +14,7 @@ use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{ServerId, UserId};
 
 use crate::ratelimit::{RateLimitAction, RateLimitRequest, RateLimitSubject, RateLimiter};
+use app_operations::{ActivityDraft, ActivitySink};
 use rand::distr::{Alphanumeric, SampleString};
 
 use crate::actor::Actor;
@@ -36,10 +37,15 @@ pub struct SubuserService {
     revoker: Arc<dyn SftpRevoker>,
     events: Arc<dyn AccessEvents>,
     rate_limiter: Arc<RateLimiter>,
+    activity: Arc<dyn ActivitySink>,
 }
 
 impl SubuserService {
     /// Build the service over its ports.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the service takes its ports and cross-cutting limits directly"
+    )]
     #[must_use]
     pub fn new(
         subusers: Arc<dyn SubuserRepository>,
@@ -49,6 +55,7 @@ impl SubuserService {
         revoker: Arc<dyn SftpRevoker>,
         events: Arc<dyn AccessEvents>,
         rate_limiter: Arc<RateLimiter>,
+        activity: Arc<dyn ActivitySink>,
     ) -> Self {
         Self {
             subusers,
@@ -58,6 +65,7 @@ impl SubuserService {
             revoker,
             events,
             rate_limiter,
+            activity,
         }
     }
 
@@ -262,6 +270,13 @@ impl SubuserService {
                 previous_permissions: None,
             })
             .await?;
+        self.record_activity(
+            actor.user_id(),
+            "server:subuser.create",
+            server.id(),
+            user.id(),
+        )
+        .await?;
 
         Ok(SubuserEntry {
             subuser,
@@ -321,6 +336,13 @@ impl SubuserService {
                 previous_permissions: Some(previous),
             })
             .await?;
+        self.record_activity(
+            actor.user_id(),
+            "server:subuser.update",
+            server.id(),
+            user_id,
+        )
+        .await?;
 
         Ok(SubuserEntry { subuser, email })
     }
@@ -368,6 +390,13 @@ impl SubuserService {
                 previous_permissions: Some(previous),
             })
             .await?;
+        self.record_activity(
+            actor.user_id(),
+            "server:subuser.delete",
+            server.id(),
+            user_id,
+        )
+        .await?;
 
         Ok(())
     }
@@ -389,6 +418,27 @@ impl SubuserService {
         );
 
         Ok((server, access))
+    }
+
+    async fn record_activity(
+        &self,
+        actor: UserId,
+        event: &str,
+        server: ServerId,
+        user: UserId,
+    ) -> Result<(), DomainError> {
+        self.activity
+            .record(
+                ActivityDraft::new(
+                    event,
+                    vec![
+                        app_operations::ActivitySubject::server(server),
+                        app_operations::ActivitySubject::user(user),
+                    ],
+                )
+                .with_actor(actor),
+            )
+            .await
     }
 
     async fn create_regular_account(&self, email: Email) -> Result<User, DomainError> {

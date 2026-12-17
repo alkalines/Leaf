@@ -101,6 +101,10 @@ fn subuser_fixture() -> SubuserFixture {
             app_access::RateLimitPolicies::default(),
             clock,
         )),
+        Arc::new(app_operations::ActivityService::new(
+            Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
+            Arc::new(leaf_kernel::clock::SystemClock),
+        )),
     );
 
     SubuserFixture {

@@ -362,6 +362,7 @@ impl Harness {
             revoker.clone(),
             access_events.clone(),
             rate_limiter.clone(),
+            activity_service.clone(),
         ));
         let templates = Arc::new(InMemoryTemplateRepository::default());
         let isos = Arc::new(InMemoryIsoRepository::default());

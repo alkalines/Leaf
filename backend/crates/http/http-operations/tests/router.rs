@@ -771,3 +771,151 @@ async fn log_and_monitoring_permissions_gate_their_own_routes() {
     let refused_logs = call(&app, "GET", &monitoring_cookie, "/api/v1/logs", None).await;
     assert_eq!(refused_logs.status(), StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn activity_feeds_filter_visibility_and_hide_administrator_actions() {
+    use app_operations::{ActivityDraft, ActivitySubject};
+    use leaf_kernel::id::UserId;
+
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let server = server(fixture.owner_id, fixture.node, "activity-srv");
+    fixture
+        .harness
+        .state
+        .servers
+        .servers()
+        .create(&server)
+        .await
+        .expect("creates the server");
+    fixture
+        .harness
+        .state
+        .activity
+        .record(
+            ActivityDraft::new("server:rename", vec![ActivitySubject::server(server.id())])
+                .with_actor(fixture.owner_id)
+                .with_ip("10.0.0.7".parse().expect("valid ip")),
+        )
+        .await
+        .expect("records owner activity");
+    fixture
+        .harness
+        .state
+        .activity
+        .record(
+            ActivityDraft::new(
+                "server:power.start",
+                vec![ActivitySubject::server(server.id())],
+            )
+            .with_actor(fixture.admin_id)
+            .with_ip("10.0.0.8".parse().expect("valid ip")),
+        )
+        .await
+        .expect("records admin activity");
+
+    let owner_feed = call(
+        &app,
+        "GET",
+        &fixture.owner,
+        &format!("/api/v1/servers/{}/activity", server.id()),
+        None,
+    )
+    .await;
+    assert_eq!(owner_feed.status(), StatusCode::OK);
+    let owner_feed = json(owner_feed).await;
+    assert_eq!(owner_feed.as_array().expect("an array").len(), 2);
+    assert_eq!(owner_feed[0]["ip"], "10.0.0.7");
+
+    let stranger = fixture
+        .harness
+        .state
+        .auth
+        .register("stranger@example.com", "pw")
+        .await
+        .expect("registers");
+    let _ = stranger;
+    let stranger_cookie = login(&app, "stranger@example.com", "pw").await;
+    let refused = call(
+        &app,
+        "GET",
+        &stranger_cookie,
+        &format!("/api/v1/servers/{}/activity", server.id()),
+        None,
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+
+    fixture.harness.state.activity.set_hide_admin_activity(true);
+    let hidden = json(
+        call(
+            &app,
+            "GET",
+            &fixture.owner,
+            &format!("/api/v1/servers/{}/activity", server.id()),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(hidden.as_array().expect("an array").len(), 1);
+    assert_eq!(hidden[0]["event"], "server:rename");
+    fixture
+        .harness
+        .state
+        .activity
+        .set_hide_admin_activity(false);
+
+    let global = call(&app, "GET", &fixture.admin, "/api/v1/admin/activity", None).await;
+    assert_eq!(global.status(), StatusCode::OK);
+    let global = json(global).await;
+    assert_eq!(global.as_array().expect("an array").len(), 2);
+
+    let _ = UserId::new();
+}
+
+#[tokio::test]
+async fn daemon_ingestion_keeps_only_owned_server_events() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let own = server(fixture.owner_id, fixture.node, "owned-srv");
+    let foreign = server(fixture.owner_id, NodeId::new(), "foreign-srv");
+    for server in [&own, &foreign] {
+        fixture
+            .harness
+            .state
+            .servers
+            .servers()
+            .create(server)
+            .await
+            .expect("creates the server");
+    }
+
+    let response = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &format!("/api/v1/nodes/{}/activity", fixture.node),
+        Some(serde_json::json!({
+            "events": [
+                { "event": "server:file.write", "server": own.id().to_string(), "timestamp": "2026-12-01T00:00:00Z" },
+                { "event": "server:file.write", "server": foreign.id().to_string() },
+                { "event": "node:heartbeat", "server": own.id().to_string() },
+                { "event": "server:file.read", "server": own.id().to_string(), "timestamp": "garbage" }
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(json(response).await["stored"], 2);
+
+    let records = fixture
+        .harness
+        .state
+        .activity
+        .list(&domain_operations::ActivityFilter::default())
+        .await
+        .expect("lists");
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[1].properties()["reported_timestamp"], "garbage");
+}

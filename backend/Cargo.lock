@@ -287,7 +287,9 @@ name = "app-access"
 version = "0.1.0"
 dependencies = [
  "app-auth",
+ "app-operations",
  "domain-access",
+ "domain-operations",
  "domain-servers",
  "domain-users",
  "jiff 1.1.1",
@@ -3454,10 +3456,12 @@ name = "http-nodes"
 version = "0.1.0"
 dependencies = [
  "app-nodes",
+ "app-operations",
  "app-servers",
  "axum",
  "domain-access",
  "domain-nodes",
+ "domain-operations",
  "domain-platform",
  "domain-servers",
  "futures",

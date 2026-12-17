@@ -531,3 +531,86 @@ async fn a_node_restricted_user_lists_only_their_node_and_gets_404_elsewhere() {
     .await;
     assert_eq!(refused.status(), StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn updating_a_node_records_changed_fields_in_activity() {
+    let harness = Harness::new(NodeId::new());
+    let admin = harness
+        .state
+        .auth
+        .register("admin@example.com", "pw")
+        .await
+        .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
+    let app = app(&harness);
+    let cookie = login(&app, "admin@example.com", "pw").await;
+    let created = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/nodes")
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"name":"node-a","hostname":"10.0.0.5","port":7171,"location":"rack-a"}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    let body = axum::body::to_bytes(created.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let node: serde_json::Value = serde_json::from_slice(&body).expect("a node document");
+    let node_id = node["id"].as_str().expect("an id").to_owned();
+
+    let updated = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!("/api/v1/nodes/{node_id}"))
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"memory_total_mb":2048}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(updated.status(), StatusCode::OK);
+
+    let records = harness
+        .state
+        .activity
+        .list(&domain_operations::ActivityFilter {
+            event: Some("admin:node.update".to_owned()),
+            ..domain_operations::ActivityFilter::default()
+        })
+        .await
+        .expect("lists activity");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].actor(), Some(admin.id()));
+    let properties = records[0].properties();
+    assert!(properties.get("memory_total_mb").is_some());
+    assert!(properties.get("name").is_none());
+
+    let unchanged = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!("/api/v1/nodes/{node_id}"))
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"memory_total_mb":2048}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(unchanged.status(), StatusCode::OK);
+    let records = harness
+        .state
+        .activity
+        .list(&domain_operations::ActivityFilter {
+            event: Some("admin:node.update".to_owned()),
+            ..domain_operations::ActivityFilter::default()
+        })
+        .await
+        .expect("lists activity");
+    assert_eq!(records.len(), 1);
+}

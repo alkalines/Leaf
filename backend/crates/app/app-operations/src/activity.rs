@@ -1,15 +1,17 @@
 //! Activity recording and retention.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use domain_operations::{
     ActivityFilter, ActivityId, ActivityRecord, ActivityRepository, ActivitySubject,
 };
+use domain_servers::Server;
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{ApiKeyId, UserId};
+use leaf_kernel::id::{ApiKeyId, NodeId, ServerId, UserId};
 
 /// A request to record one activity event.
 #[derive(Debug, Clone)]
@@ -97,13 +99,118 @@ pub trait ActivitySink: Send + Sync {
 pub struct ActivityService {
     repository: Arc<dyn ActivityRepository>,
     clock: Arc<dyn Clock>,
+    hide_admin_activity: AtomicBool,
 }
 
 impl ActivityService {
     /// Build the service over its repository and clock.
     #[must_use]
     pub fn new(repository: Arc<dyn ActivityRepository>, clock: Arc<dyn Clock>) -> Self {
-        Self { repository, clock }
+        Self {
+            repository,
+            clock,
+            hide_admin_activity: AtomicBool::new(false),
+        }
+    }
+
+    /// Whether server feeds hide administrator actions by non-owners.
+    #[must_use]
+    pub fn hide_admin_activity(&self) -> bool {
+        self.hide_admin_activity.load(Ordering::SeqCst)
+    }
+
+    /// Set whether server feeds hide administrator actions.
+    pub fn set_hide_admin_activity(&self, hide: bool) {
+        self.hide_admin_activity.store(hide, Ordering::SeqCst);
+    }
+
+    /// Record a batch of daemon events for the reporting node.
+    ///
+    /// Only `server:` events for servers owned by `node` are kept. A missing
+    /// IP defaults to loopback, and an unparseable timestamp is replaced by
+    /// the current time while the reported value stays in properties.
+    ///
+    /// # Errors
+    ///
+    /// Propagates validation and storage failures.
+    pub async fn ingest_node_events(
+        &self,
+        node: NodeId,
+        servers: &[Server],
+        events: Vec<NodeActivityEvent>,
+    ) -> Result<usize, DomainError> {
+        let mut stored = 0;
+        for event in events {
+            if !event.event.starts_with("server:") {
+                continue;
+            }
+            let Some(server) = servers
+                .iter()
+                .find(|server| server.id() == event.server_id && server.node_id() == node)
+            else {
+                continue;
+            };
+            let mut properties = event.properties;
+            let parsed = event
+                .timestamp
+                .as_deref()
+                .map(str::parse::<jiff::Timestamp>);
+            let at = if let Some(Ok(at)) = parsed {
+                at
+            } else {
+                if let Some(reported) = &event.timestamp
+                    && let Some(map) = properties.as_object_mut()
+                {
+                    map.insert(
+                        "reported_timestamp".to_owned(),
+                        serde_json::Value::String(reported.clone()),
+                    );
+                }
+                self.clock.now()
+            };
+            let record = ActivityRecord::new(
+                ActivityId::new(),
+                event.event,
+                at,
+                event.actor,
+                event.ip.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+                event.description,
+                properties,
+                None,
+                vec![ActivitySubject::server(server.id())],
+            )?;
+            self.repository.append(&record).await?;
+            stored += 1;
+        }
+        Ok(stored)
+    }
+
+    /// Record an administrative change with changed fields only and secret
+    /// values redacted. Returns `None` when nothing changed.
+    ///
+    /// # Errors
+    ///
+    /// Propagates validation and storage failures.
+    pub async fn record_admin_change(
+        &self,
+        actor: UserId,
+        event: &str,
+        subject: ActivitySubject,
+        before: &serde_json::Value,
+        after: &serde_json::Value,
+    ) -> Result<Option<ActivityRecord>, DomainError> {
+        let changes = changed_fields(before, after);
+        if changes.is_empty() {
+            return Ok(None);
+        }
+        let record = self
+            .record(
+                ActivityDraft::new(event, vec![subject])
+                    .with_actor(actor)
+                    .with_properties(serde_json::Value::Object(changes)),
+            )
+            .await?;
+        Ok(Some(record))
     }
 
     /// Record one event at the current clock instant.
@@ -160,6 +267,85 @@ impl ActivitySink for ActivityService {
     async fn record(&self, activity: ActivityDraft) -> Result<(), DomainError> {
         ActivityService::record(self, activity).await.map(|_| ())
     }
+}
+
+/// One event reported by a node daemon.
+#[derive(Debug, Clone)]
+pub struct NodeActivityEvent {
+    /// The event name.
+    pub event: String,
+    /// The server the event concerns.
+    pub server_id: ServerId,
+    /// The reported timestamp, when present.
+    pub timestamp: Option<String>,
+    /// The account that performed the action, when reported.
+    pub actor: Option<UserId>,
+    /// The reported client address, when present.
+    pub ip: Option<IpAddr>,
+    /// The optional description.
+    pub description: Option<String>,
+    /// Event-specific properties.
+    pub properties: serde_json::Value,
+}
+
+const REDACTED: &str = "[redacted]";
+
+fn is_secret_key(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    ["password", "secret", "token", "header", "endpoint"]
+        .iter()
+        .any(|needle| key.contains(needle))
+}
+
+fn redact(value: &serde_json::Value) -> serde_json::Value {
+    match value {
+        serde_json::Value::Object(map) => serde_json::Value::Object(
+            map.iter()
+                .map(|(key, value)| {
+                    if is_secret_key(key) {
+                        (key.clone(), serde_json::Value::String(REDACTED.to_owned()))
+                    } else {
+                        (key.clone(), redact(value))
+                    }
+                })
+                .collect(),
+        ),
+        serde_json::Value::Array(items) => {
+            serde_json::Value::Array(items.iter().map(redact).collect())
+        }
+        other => other.clone(),
+    }
+}
+
+fn changed_fields(
+    before: &serde_json::Value,
+    after: &serde_json::Value,
+) -> serde_json::Map<String, serde_json::Value> {
+    let empty = serde_json::Map::new();
+    let before = before.as_object().unwrap_or(&empty);
+    let after = after.as_object().unwrap_or(&empty);
+    let mut changes = serde_json::Map::new();
+    for key in before.keys().chain(after.keys()) {
+        if changes.contains_key(key) {
+            continue;
+        }
+        let old = before.get(key);
+        let new = after.get(key);
+        if old == new {
+            continue;
+        }
+        if is_secret_key(key) {
+            changes.insert(
+                key.clone(),
+                serde_json::json!({ "old": REDACTED, "new": REDACTED }),
+            );
+            continue;
+        }
+        let old = old.map_or(serde_json::Value::Null, redact);
+        let new = new.map_or(serde_json::Value::Null, redact);
+        changes.insert(key.clone(), serde_json::json!({ "old": old, "new": new }));
+    }
+    changes
 }
 
 #[cfg(test)]
@@ -233,5 +419,136 @@ mod tests {
             .expect("list");
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].event(), "server:stop");
+    }
+
+    fn server_on(node: NodeId) -> Server {
+        Server::new(
+            ServerId::new(),
+            domain_servers::ServerOwner::User(UserId::new()),
+            node,
+            "srv".to_owned(),
+            domain_servers::ServerKind::Container,
+            domain_servers::ServerSpec::builder()
+                .cores(1)
+                .memory_mb(512)
+                .disk_gb(10)
+                .image("alpine")
+                .build()
+                .expect("valid spec"),
+        )
+        .expect("valid server")
+    }
+
+    #[tokio::test]
+    async fn node_ingestion_keeps_only_owned_server_events_and_keeps_reported_timestamps() {
+        let (service, _) = service_at("2026-12-17T12:00:00Z");
+        let node = NodeId::new();
+        let own = server_on(node);
+        let foreign = server_on(NodeId::new());
+        let events = vec![
+            NodeActivityEvent {
+                event: "server:file.write".to_owned(),
+                server_id: own.id(),
+                timestamp: Some("2026-12-01T00:00:00Z".to_owned()),
+                actor: None,
+                ip: None,
+                description: None,
+                properties: serde_json::json!({}),
+            },
+            NodeActivityEvent {
+                event: "server:file.delete".to_owned(),
+                server_id: foreign.id(),
+                timestamp: None,
+                actor: None,
+                ip: None,
+                description: None,
+                properties: serde_json::json!({}),
+            },
+            NodeActivityEvent {
+                event: "node:heartbeat".to_owned(),
+                server_id: own.id(),
+                timestamp: None,
+                actor: None,
+                ip: None,
+                description: None,
+                properties: serde_json::json!({}),
+            },
+            NodeActivityEvent {
+                event: "server:file.read".to_owned(),
+                server_id: own.id(),
+                timestamp: Some("not a timestamp".to_owned()),
+                actor: None,
+                ip: None,
+                description: None,
+                properties: serde_json::json!({}),
+            },
+        ];
+
+        let stored = service
+            .ingest_node_events(node, &[own.clone(), foreign], events)
+            .await
+            .expect("ingested");
+
+        assert_eq!(stored, 2);
+        let records = service
+            .list(&ActivityFilter::default())
+            .await
+            .expect("list");
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].event(), "server:file.write");
+        assert_eq!(records[0].at().to_string(), "2026-12-01T00:00:00Z");
+        assert_eq!(records[0].ip(), IpAddr::V4(Ipv4Addr::LOCALHOST));
+        assert_eq!(records[1].event(), "server:file.read");
+        assert_eq!(records[1].at().to_string(), "2026-12-17T12:00:00Z");
+        assert_eq!(
+            records[1].properties()["reported_timestamp"],
+            "not a timestamp"
+        );
+    }
+
+    #[tokio::test]
+    async fn admin_changes_audit_only_changed_fields_and_redact_secrets() {
+        let (service, _) = service_at("2026-12-17T12:00:00Z");
+        let actor = UserId::new();
+        let before = serde_json::json!({
+            "memory": 1024,
+            "password": "old-secret",
+            "endpoint": "https://old.example",
+        });
+        let after = serde_json::json!({
+            "memory": 2048,
+            "password": "new-secret",
+            "endpoint": "https://new.example",
+        });
+
+        let record = service
+            .record_admin_change(
+                actor,
+                "admin:node.update",
+                ActivitySubject::user(actor),
+                &before,
+                &after,
+            )
+            .await
+            .expect("recorded")
+            .expect("a change");
+
+        assert_eq!(record.properties()["memory"]["old"], 1024);
+        assert_eq!(record.properties()["memory"]["new"], 2048);
+        assert_eq!(record.properties()["password"]["old"], "[redacted]");
+        assert_eq!(record.properties()["password"]["new"], "[redacted]");
+        assert_eq!(record.properties()["endpoint"]["new"], "[redacted]");
+
+        let unchanged = service
+            .record_admin_change(
+                actor,
+                "admin:node.update",
+                ActivitySubject::user(actor),
+                &after,
+                &after,
+            )
+            .await
+            .expect("checked");
+        assert!(unchanged.is_none());
     }
 }

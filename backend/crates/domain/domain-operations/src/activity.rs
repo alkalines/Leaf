@@ -6,7 +6,7 @@ use std::net::IpAddr;
 
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{ApiKeyId, ServerId, UserId};
+use leaf_kernel::id::{ApiKeyId, NodeId, ServerId, UserId};
 use serde::{Deserialize, Serialize};
 
 use crate::task::ActivityId;
@@ -19,6 +19,8 @@ pub enum ActivitySubjectKind {
     Server,
     /// A user account.
     User,
+    /// A node.
+    Node,
 }
 
 impl ActivitySubjectKind {
@@ -28,6 +30,7 @@ impl ActivitySubjectKind {
         match self {
             Self::Server => "server",
             Self::User => "user",
+            Self::Node => "node",
         }
     }
 }
@@ -58,6 +61,15 @@ impl ActivitySubject {
         }
     }
 
+    /// A node subject.
+    #[must_use]
+    pub fn node(id: NodeId) -> Self {
+        Self {
+            kind: ActivitySubjectKind::Node,
+            id: id.to_string(),
+        }
+    }
+
     /// Build from a stored kind and identifier.
     ///
     /// # Errors
@@ -67,6 +79,7 @@ impl ActivitySubject {
         let kind = match kind {
             "server" => ActivitySubjectKind::Server,
             "user" => ActivitySubjectKind::User,
+            "node" => ActivitySubjectKind::Node,
             other => {
                 return Err(DomainError::validation(
                     "subject",
