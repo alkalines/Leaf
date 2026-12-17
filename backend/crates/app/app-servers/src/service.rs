@@ -5,7 +5,8 @@ use std::sync::Arc;
 use domain_nodes::{NodeGateway, NodeRepository, NodeStatus};
 use domain_servers::job::{Job, JobQueue};
 use domain_servers::{
-    PowerAction, PowerActionRecord, Server, ServerKind, ServerRepository, ServerSpec, ServerStatus,
+    PowerAction, PowerActionRecord, Server, ServerAddressAllocator, ServerKind, ServerRepository,
+    ServerSpec, ServerStatus,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
@@ -41,33 +42,110 @@ pub struct NewServer {
     pub kind: ServerKind,
     /// Cores, memory, disk and image.
     pub spec: ServerSpec,
+    /// The OS template the server is created from, when any.
+    pub template_id: Option<uuid::Uuid>,
+    /// The ISO the server is created from, when any.
+    pub iso_id: Option<uuid::Uuid>,
+    /// The plan the server is placed on, when any.
+    pub plan_id: Option<uuid::Uuid>,
+    /// The OS reinstall limit taken from the plan; zero means unlimited.
+    pub reinstall_limit: u32,
+    /// The monthly bandwidth allowance from the plan, in gigabytes; zero
+    /// means unmetered.
+    pub bandwidth_gb: u64,
+    /// Whether the server also requests an IPv6 address.
+    pub ipv6: bool,
 }
 
 /// Server use cases: reading, creating, powering, deleting.
 pub struct ServerService {
-    servers: Arc<dyn ServerRepository>,
-    nodes: Arc<dyn NodeRepository>,
-    jobs: Arc<dyn JobQueue>,
-    gateway: Arc<dyn NodeGateway>,
+    pub(crate) servers: Arc<dyn ServerRepository>,
+    pub(crate) nodes: Arc<dyn NodeRepository>,
+    pub(crate) jobs: Arc<dyn JobQueue>,
+    pub(crate) gateway: Arc<dyn NodeGateway>,
+    pub(crate) console_sessions: Arc<dyn domain_servers::ConsoleSessionRepository>,
+    pub(crate) cipher: Arc<dyn leaf_kernel::cipher::SecretCipher>,
+    pub(crate) addresses: Arc<dyn ServerAddressAllocator>,
+    pub(crate) plans: Arc<dyn domain_platform::VpsPlanRepository>,
+    pub(crate) volumes: Arc<dyn domain_storage::VolumeRepository>,
+    pub(crate) vpcs: Arc<dyn domain_networking::VpcRepository>,
+    pub(crate) logs: Arc<dyn domain_operations::AuditLogRepository>,
+    pub(crate) passthrough: Arc<dyn domain_platform::PassthroughDeviceRepository>,
+    /// One admission gate per destination node, so capacity checks and the
+    /// reservation write serialize against overlapping migrations.
+    migration_gates:
+        std::sync::Mutex<std::collections::BTreeMap<NodeId, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl ServerService {
     /// Build the service over its ports.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the server service composes its repositories, queue, gateway, and cipher in one place"
+    )]
     #[must_use]
     pub fn new(
         servers: Arc<dyn ServerRepository>,
         nodes: Arc<dyn NodeRepository>,
         jobs: Arc<dyn JobQueue>,
         gateway: Arc<dyn NodeGateway>,
+        console_sessions: Arc<dyn domain_servers::ConsoleSessionRepository>,
+        cipher: Arc<dyn leaf_kernel::cipher::SecretCipher>,
+        addresses: Arc<dyn ServerAddressAllocator>,
+        plans: Arc<dyn domain_platform::VpsPlanRepository>,
+        volumes: Arc<dyn domain_storage::VolumeRepository>,
+        vpcs: Arc<dyn domain_networking::VpcRepository>,
+        logs: Arc<dyn domain_operations::AuditLogRepository>,
+        passthrough: Arc<dyn domain_platform::PassthroughDeviceRepository>,
     ) -> Self {
         Self {
             servers,
             nodes,
             jobs,
             gateway,
+            console_sessions,
+            cipher,
+            addresses,
+            plans,
+            volumes,
+            vpcs,
+            logs,
+            passthrough,
+            migration_gates: std::sync::Mutex::default(),
         }
     }
 
+    /// The admission gate for one destination node. Idle entries (map-only,
+    /// left behind by an early return) are pruned on each acquisition.
+    pub(crate) fn migration_gate(&self, node: NodeId) -> Arc<tokio::sync::Mutex<()>> {
+        let mut gates = self
+            .migration_gates
+            .lock()
+            .expect("no task panics while holding it");
+        gates.retain(|_, gate| Arc::strong_count(gate) > 1);
+        gates.entry(node).or_default().clone()
+    }
+
+    /// Record an activity entry for a server action.
+    pub(crate) async fn audit(
+        &self,
+        action: &str,
+        subject: &str,
+        parameters: serde_json::Value,
+        success: bool,
+    ) -> Result<(), DomainError> {
+        let entry = domain_operations::AuditLogEntry::new(
+            domain_operations::AuditLogId::new(),
+            domain_operations::AuditLogKind::Server,
+            None,
+            action.to_owned(),
+            Some(subject.to_owned()),
+            parameters,
+            success,
+            jiff::Timestamp::now(),
+        )?;
+        self.logs.append(&entry).await
+    }
     /// The server repository behind this service.
     #[must_use]
     pub fn servers(&self) -> &dyn ServerRepository {
@@ -77,10 +155,15 @@ impl ServerService {
     /// The gateway this service hands to the worker's handlers.
     ///
     /// The composition root builds both services over one gateway, so the panel
-    /// and the worker reach a node through the same pool.
     #[must_use]
     pub fn gateway(&self) -> Arc<dyn NodeGateway> {
         Arc::clone(&self.gateway)
+    }
+
+    /// The node repository behind this service.
+    #[must_use]
+    pub fn nodes_ref(&self) -> &dyn NodeRepository {
+        self.nodes.as_ref()
     }
 
     /// Read a server the actor may see.
@@ -138,7 +221,7 @@ impl ServerService {
             )));
         }
 
-        let server = Server::new(
+        let mut server = Server::new(
             ServerId::new(),
             actor.user_id,
             new.node_id,
@@ -146,8 +229,22 @@ impl ServerService {
             new.kind,
             new.spec,
         )?;
+        server.set_template_id(new.template_id);
+        server.set_iso_id(new.iso_id);
+        server.set_plan_id(new.plan_id);
+        server.set_reinstall_limit(new.reinstall_limit);
+        if new.bandwidth_gb > 0 {
+            server
+                .set_bandwidth_limit(domain_servers::BandwidthLimitGb::from_gb(new.bandwidth_gb)?);
+        }
 
-        self.servers.create(&server).await?;
+        self.addresses
+            .allocate(new.node_id, server.id(), actor.user_id, new.ipv6)
+            .await?;
+        if let Err(error) = self.servers.create(&server).await {
+            let _ = self.addresses.release(server.id(), actor.user_id).await;
+            return Err(error);
+        }
         self.jobs
             .enqueue(Job::Provision {
                 server: server.clone(),
@@ -207,7 +304,34 @@ impl ServerService {
 
         server.mark_deleting()?;
         self.servers.update(&server).await?;
+        self.addresses.release(id, actor.user_id).await?;
+        // A deleted server no longer holds volumes or VPC addresses.
+        for mut volume in self.volumes.list_by_server(id).await? {
+            if volume.is_attached() {
+                volume.detach(false, false)?;
+                self.volumes.update(&volume).await?;
+            }
+        }
+        for mut vpc in self.vpcs.list().await? {
+            if vpc.detach_server(id) {
+                self.vpcs.update(&vpc).await?;
+            }
+        }
         self.jobs.enqueue(Job::Delete { server_id: id }).await
+    }
+
+    /// The addresses a server holds, which the caller may see.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for a server the actor may not see.
+    pub async fn addresses(
+        &self,
+        actor: Actor,
+        id: ServerId,
+    ) -> Result<Vec<domain_servers::ServerAddress>, DomainError> {
+        self.get(actor, id).await?;
+        self.addresses.list(id).await
     }
 
     /// The power-action history of a server the actor may see.
@@ -230,5 +354,33 @@ impl ServerService {
     #[must_use]
     pub fn is_settling(status: ServerStatus) -> bool {
         matches!(status, ServerStatus::Provisioning | ServerStatus::Deleting)
+    }
+
+    /// Check that the server's plan grants a feature; servers without a plan
+    /// are unrestricted.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Forbidden`] when the plan does not grant it.
+    pub(crate) async fn plan_feature(
+        &self,
+        server: &Server,
+        feature: fn(&domain_platform::PlanFeatures) -> bool,
+    ) -> Result<(), DomainError> {
+        let Some(plan_id) = server.plan_id() else {
+            return Ok(());
+        };
+        let Some(plan) = self
+            .plans
+            .find_by_id(domain_platform::VpsPlanId::from_uuid(plan_id))
+            .await?
+        else {
+            return Ok(());
+        };
+        if feature(&plan.features()) {
+            Ok(())
+        } else {
+            Err(DomainError::Forbidden)
+        }
     }
 }

@@ -35,6 +35,12 @@ pub struct NodeChanges {
     pub location: Option<String>,
     /// The status an administrator sets, which is how maintenance is entered.
     pub status: Option<NodeStatus>,
+    /// The instance kinds the node serves.
+    pub kinds: Option<Vec<String>>,
+    /// Total memory, in megabytes; zero means unknown.
+    pub memory_total_mb: Option<u64>,
+    /// Total disk, in gigabytes; zero means unknown.
+    pub disk_total_gb: Option<u64>,
 }
 
 /// How long a node may stay silent before it reads offline.
@@ -150,6 +156,15 @@ impl NodeService {
         }
         if let Some(status) = changes.status {
             node.set_status(status);
+        }
+        if let Some(kinds) = changes.kinds {
+            node.set_kinds(kinds);
+        }
+        if changes.memory_total_mb.is_some() || changes.disk_total_gb.is_some() {
+            node.set_capacity(
+                changes.memory_total_mb.unwrap_or(node.memory_total_mb()),
+                changes.disk_total_gb.unwrap_or(node.disk_total_gb()),
+            );
         }
 
         self.nodes.update(&node).await?;

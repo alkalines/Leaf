@@ -1,6 +1,8 @@
 //! `ServerService` and `ProvisioningService`: what a user may do, and what the
 //! worker does.
 
+pub mod console;
+pub mod lifecycle;
 pub mod provisioning;
 pub mod service;
 

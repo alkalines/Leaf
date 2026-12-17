@@ -8,18 +8,30 @@ publish.workspace = true
 [dependencies]
 domain-servers.workspace = true
 domain-nodes.workspace = true
+domain-platform.workspace = true
+domain-storage.workspace = true
+domain-networking.workspace = true
+domain-operations.workspace = true
+domain-backups.workspace = true
 leaf-kernel.workspace = true
+serde_json.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 async-trait.workspace = true
 futures.workspace = true
 uuid.workspace = true
 jiff.workspace = true
+tokio.workspace = true
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 [dev-dependencies]
 domain-nodes = { path = "../../domain/domain-nodes", features = ["fakes"] }
 domain-servers = { path = "../../domain/domain-servers", features = ["fakes"] }
+domain-platform = { path = "../../domain/domain-platform", features = ["fakes"] }
+domain-storage = { path = "../../domain/domain-storage", features = ["fakes"] }
+domain-networking = { path = "../../domain/domain-networking", features = ["fakes"] }
+domain-operations = { path = "../../domain/domain-operations", features = ["fakes"] }
+domain-backups = { path = "../../domain/domain-backups", features = ["fakes"] }
 leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
 tokio.workspace = true
 
