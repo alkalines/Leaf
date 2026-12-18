@@ -24,6 +24,7 @@ use app_nodes::NodeService;
 use app_notifications::NotificationService;
 use app_operations::OperationsService;
 use app_ops::health::{HealthPorts, HealthService};
+use app_ops::logs::{LogPorts, LogService};
 use app_organizations::OrganizationService;
 use app_platform::{PanelPorts, PanelService, PlatformService, ToolsService};
 use app_servers::{ScheduleService, ServerService};
@@ -72,7 +73,7 @@ use domain_operations::fakes::{
     InMemoryAuditLogRepository, InMemoryMonitoringRepository, InMemoryTaskRepository,
 };
 use domain_ops::HealthConfig;
-use domain_ops::fakes::FakeHealthProbe;
+use domain_ops::fakes::{FakeHealthProbe, FakePanelLogUploader, InMemoryPanelLogStore};
 use domain_platform::ports::{
     InMemoryApiCredentialRepository, InMemoryBaremetalRepository, InMemoryEmailTemplateRepository,
     InMemoryHighAvailabilityRepository, InMemoryHookRepository, InMemoryImportSourceRepository,
@@ -333,6 +334,10 @@ pub struct Harness {
     pub mounts: Arc<domain_mounts::fakes::InMemoryMountRepository>,
     /// The restore lifecycle records the service stores.
     pub restores: Arc<InMemoryRestoreRepository>,
+    /// The panel log files behind the log service.
+    pub panel_logs: Arc<InMemoryPanelLogStore>,
+    /// The support endpoint fake behind the log service.
+    pub log_uploader: Arc<FakePanelLogUploader>,
 }
 
 impl Harness {
@@ -738,11 +743,18 @@ impl Harness {
                 disk_free_percent_threshold: 5,
             },
         }));
+        let panel_logs = Arc::new(InMemoryPanelLogStore::default());
+        let log_uploader = Arc::new(FakePanelLogUploader::default());
+        let logs = Arc::new(LogService::new(LogPorts {
+            store: panel_logs.clone(),
+            uploader: log_uploader.clone(),
+        }));
         Self {
             state: AppState {
                 auth,
                 session_service,
                 health,
+                logs,
                 health_secret: None,
                 tools,
                 panel,
@@ -828,6 +840,8 @@ impl Harness {
             backup_settings,
             mounts: mount_repo,
             restores,
+            panel_logs,
+            log_uploader,
         }
     }
 

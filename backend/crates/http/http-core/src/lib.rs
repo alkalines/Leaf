@@ -60,6 +60,8 @@ pub struct AppState {
     pub session_service: Arc<app_auth::SessionService>,
     /// Panel health checks.
     pub health: Arc<app_ops::HealthService>,
+    /// Panel log files and their support upload.
+    pub logs: Arc<app_ops::LogService>,
     /// Optional secret that protects the public health endpoint.
     pub health_secret: Option<String>,
     /// `VirtAI` settings, containers, files, SFTP, and installers.

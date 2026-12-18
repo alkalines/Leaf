@@ -26,7 +26,7 @@ use app_networking::NetworkingService;
 use app_nodes::NodeService;
 use app_notifications::{NotificationService, PanelNotificationSettings};
 use app_operations::OperationsService;
-use app_ops::{HealthPorts, HealthService};
+use app_ops::{HealthPorts, HealthService, LogPorts, LogService};
 use app_organizations::OrganizationService;
 use app_platform::{PanelPorts, PanelService, PlatformService, ToolsService};
 use app_servers::{ScheduleService, ServerService, StartupService};
@@ -48,9 +48,9 @@ use leaf_kernel::clock::SystemClock;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, RoleId, UserId};
 use panel_adapters::{
-    AcmeChallenges, CertificateService, HttpEggCatalogSource, HttpEggUpdateSource,
-    HttpUpdateSource, LdapDirectoryAuthenticator, NodePki, PgDatabaseMaintenance, SmtpMailer,
-    SqlxDatabaseHost, SystemHealthProbe, SystemPanelHost,
+    AcmeChallenges, CertificateService, FilePanelLogStore, HttpEggCatalogSource,
+    HttpEggUpdateSource, HttpLogUploader, HttpUpdateSource, LdapDirectoryAuthenticator, NodePki,
+    PgDatabaseMaintenance, SmtpMailer, SqlxDatabaseHost, SystemHealthProbe, SystemPanelHost,
 };
 use persistence::{
     DeviceSessionIssuer, PgActiveOrganizationStore, PgApiKeyRepository, PgAuditLogRepository,
@@ -91,9 +91,12 @@ mod sftp;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    leaf_telemetry::init();
+    let command = std::env::args().nth(1);
+    if command.is_some() {
+        leaf_telemetry::init();
+    }
 
-    match std::env::args().nth(1).as_deref() {
+    match command.as_deref() {
         Some("openapi") => print_openapi(),
         Some("pki") => pki_command(),
         Some("user") => user_command().await,
@@ -512,6 +515,8 @@ async fn set_root_admin(
 
 async fn serve() -> anyhow::Result<()> {
     let config = ApiConfig::load().context("loading the API config")?;
+    leaf_telemetry::init_writing(&config.log_dir, "panel.log")
+        .context("initialising the panel log file")?;
     let connection = Database::connect(&config.database_url)
         .await
         .context("connecting to the database")?;
@@ -1021,9 +1026,14 @@ async fn build_state(
             disk_free_percent_threshold: config.disk_free_percent_threshold,
         },
     }));
+    let logs = Arc::new(LogService::new(LogPorts {
+        store: Arc::new(FilePanelLogStore::new(&config.log_dir)),
+        uploader: Arc::new(HttpLogUploader::new(config.support_upload_url.clone())),
+    }));
     let state = http_core::AppState {
         auth,
         session_service,
+        logs,
         tools,
         panel,
         notifications: notifications.clone(),

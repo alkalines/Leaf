@@ -79,6 +79,11 @@ pub struct ApiConfig {
     /// Where the panel keeps data, the installation marker, and the scheduler
     /// heartbeat.
     pub data_dir: String,
+    /// Where the panel writes its log files.
+    pub log_dir: String,
+    /// Optional support endpoint that accepts uploaded panel logs and returns
+    /// a link.
+    pub support_upload_url: Option<String>,
     /// Outbound mail settings.
     pub mail: MailConfig,
 }
@@ -136,6 +141,8 @@ impl Default for ApiConfig {
             scheduler_window_seconds: 300,
             disk_free_percent_threshold: 5,
             data_dir: "./data".to_owned(),
+            log_dir: "./data/logs".to_owned(),
+            support_upload_url: None,
         }
     }
 }
@@ -202,6 +209,8 @@ pub struct WorkerConfig {
     pub schedule_poll_seconds: u64,
     /// Secret used to decrypt stored credentials, shared with the panel.
     pub secret_key: String,
+    /// Where the worker writes its log files.
+    pub log_dir: String,
 }
 
 impl Default for WorkerConfig {
@@ -213,6 +222,7 @@ impl Default for WorkerConfig {
             job_poll_interval_ms: 500,
             schedule_poll_seconds: 15,
             secret_key: "leaf-development-secret".to_owned(),
+            log_dir: "./data/logs".to_owned(),
         }
     }
 }

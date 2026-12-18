@@ -1,11 +1,14 @@
 //! In-memory doubles for the ports this crate owns, behind the `fakes` feature.
 
+use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 
 use async_trait::async_trait;
 use jiff::Timestamp;
+use leaf_kernel::error::DomainError;
 
 use crate::health::{DiskSpace, HealthProbe, RuntimeInfo};
+use crate::logs::{LogFileName, LogLevelCounts, PanelLogFile, PanelLogStore, PanelLogUploader};
 
 #[derive(Debug, Clone)]
 struct ProbeState {
@@ -175,5 +178,146 @@ impl HealthProbe for FakeHealthProbe {
 
     async fn runtime(&self) -> Result<RuntimeInfo, String> {
         Ok(self.lock().runtime.clone())
+    }
+}
+
+/// An in-memory [`PanelLogStore`] seeded by tests.
+#[derive(Debug, Default)]
+pub struct InMemoryPanelLogStore {
+    files: Mutex<BTreeMap<String, Vec<u8>>>,
+}
+
+impl InMemoryPanelLogStore {
+    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Vec<u8>>> {
+        self.files.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Store `contents` under `name`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `name` is not a valid log file name, which would be a bug
+    /// in the test seed.
+    pub fn seed(&self, name: &str, contents: &str) {
+        let name = LogFileName::parse(name).expect("a valid log file name");
+        self.lock()
+            .insert(name.as_str().to_owned(), contents.as_bytes().to_vec());
+    }
+
+    /// The stored text of `name`, when it exists.
+    #[must_use]
+    pub fn contents(&self, name: &str) -> Option<String> {
+        self.lock()
+            .get(name)
+            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+    }
+}
+
+#[async_trait]
+impl PanelLogStore for InMemoryPanelLogStore {
+    async fn list(&self) -> Result<Vec<PanelLogFile>, DomainError> {
+        let files = self.lock();
+        let mut entries: Vec<PanelLogFile> = files
+            .iter()
+            .map(|(name, contents)| {
+                let name = LogFileName::parse(name).expect("seeded names are valid");
+                let text = String::from_utf8_lossy(contents);
+                let size_bytes = u64::try_from(contents.len()).unwrap_or(u64::MAX);
+                PanelLogFile::new(name, size_bytes, LogLevelCounts::from_text(&text))
+            })
+            .collect();
+        entries.sort_by(|left, right| left.name().as_str().cmp(right.name().as_str()));
+        Ok(entries)
+    }
+
+    async fn tail(&self, name: &LogFileName, lines: usize) -> Result<Vec<String>, DomainError> {
+        let files = self.lock();
+        let contents = files
+            .get(name.as_str())
+            .ok_or_else(|| DomainError::not_found("log file"))?;
+        let text = String::from_utf8_lossy(contents);
+        let all: Vec<String> = text.lines().map(ToOwned::to_owned).collect();
+        let start = all.len().saturating_sub(lines);
+        Ok(all[start..].to_vec())
+    }
+
+    async fn read(&self, name: &LogFileName) -> Result<Vec<u8>, DomainError> {
+        self.lock()
+            .get(name.as_str())
+            .cloned()
+            .ok_or_else(|| DomainError::not_found("log file"))
+    }
+
+    async fn delete(&self, names: &[LogFileName]) -> Result<u32, DomainError> {
+        let mut files = self.lock();
+        let mut deleted = 0u32;
+        for name in names {
+            if files.remove(name.as_str()).is_some() {
+                deleted = deleted.saturating_add(1);
+            }
+        }
+        Ok(deleted)
+    }
+}
+
+#[derive(Debug)]
+struct UploaderState {
+    link: String,
+    failure: Option<String>,
+    uploads: Vec<(String, Vec<u8>)>,
+}
+
+/// A [`PanelLogUploader`] whose link, failure, and uploads tests control.
+#[derive(Debug)]
+pub struct FakePanelLogUploader {
+    state: Mutex<UploaderState>,
+}
+
+impl Default for FakePanelLogUploader {
+    fn default() -> Self {
+        Self {
+            state: Mutex::new(UploaderState {
+                link: "https://support.example/logs/1".to_owned(),
+                failure: None,
+                uploads: Vec::new(),
+            }),
+        }
+    }
+}
+
+impl FakePanelLogUploader {
+    fn lock(&self) -> std::sync::MutexGuard<'_, UploaderState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Set the link the next successful upload returns.
+    pub fn set_link(&self, link: &str) {
+        let mut state = self.lock();
+        link.clone_into(&mut state.link);
+    }
+
+    /// Make uploads fail with `reason`, or succeed when `None`.
+    pub fn set_failure(&self, reason: Option<&str>) {
+        self.lock().failure = reason.map(ToOwned::to_owned);
+    }
+
+    /// Every upload attempt, as `(name, contents)`.
+    #[must_use]
+    pub fn uploads(&self) -> Vec<(String, Vec<u8>)> {
+        self.lock().uploads.clone()
+    }
+}
+
+#[async_trait]
+impl PanelLogUploader for FakePanelLogUploader {
+    async fn upload(&self, name: &LogFileName, contents: &[u8]) -> Result<String, DomainError> {
+        let mut state = self.lock();
+        state
+            .uploads
+            .push((name.as_str().to_owned(), contents.to_vec()));
+        if let Some(failure) = &state.failure {
+            return Err(DomainError::Unavailable(failure.clone()));
+        }
+        Ok(state.link.clone())
     }
 }

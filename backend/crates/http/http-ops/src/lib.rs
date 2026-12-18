@@ -1,13 +1,13 @@
-//! Panel health endpoints: the administrator health page and the optional
-//! secret-protected monitoring endpoint.
+//! Panel health and log endpoints: the administrator health page, the
+//! secret-protected monitoring endpoint, and the log viewer.
 
-use axum::extract::{Query, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get as route_get, post as route_post};
+use axum::routing::{delete as route_delete, get as route_get, post as route_post};
 use axum::{Json, Router};
 use domain_access::Permission;
-use domain_ops::{HealthCheck, HealthReport, HealthStatus};
+use domain_ops::{HealthCheck, HealthReport, HealthStatus, PanelLogFile};
 use http_core::{Actor, ApiError, AppState};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -143,11 +143,299 @@ fn secret_matches(expected: &str, provided: &str) -> bool {
         == 0
 }
 
+/// One panel log file's level counts as the API renders them.
+#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+pub struct LogLevelsView {
+    /// Lines logged at trace level.
+    pub trace: u64,
+    /// Lines logged at debug level.
+    pub debug: u64,
+    /// Lines logged at info level.
+    pub info: u64,
+    /// Lines logged at warning level.
+    pub warning: u64,
+    /// Lines logged at error level.
+    pub error: u64,
+}
+
+/// One panel log file as the API renders it.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct PanelLogView {
+    /// The file name.
+    pub name: String,
+    /// The file size in bytes.
+    pub size_bytes: u64,
+    /// The level counts across the file.
+    pub levels: LogLevelsView,
+}
+
+/// The tail of one panel log file as the API renders it.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct LogTailView {
+    /// The file name.
+    pub name: String,
+    /// The most recent lines, oldest first.
+    pub lines: Vec<String>,
+}
+
+/// The query parameters of the log tail endpoint.
+#[derive(Debug, Clone, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct LogTailQuery {
+    /// How many recent lines to return, at most 1000.
+    pub lines: Option<usize>,
+}
+
+/// What an administrator posts to delete selected log files.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct DeleteLogsRequest {
+    /// The file names to delete.
+    pub files: Vec<String>,
+}
+
+/// How many log files a bulk deletion removed.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct DeleteLogsView {
+    /// The number of files removed.
+    pub deleted: u32,
+}
+
+/// The link returned after uploading a panel log.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct LogUploadView {
+    /// The uploaded file name.
+    pub name: String,
+    /// The link the support endpoint returned.
+    pub url: String,
+}
+
+fn log_view(file: &PanelLogFile) -> PanelLogView {
+    let counts = file.level_counts();
+    PanelLogView {
+        name: file.name().as_str().to_owned(),
+        size_bytes: file.size_bytes(),
+        levels: LogLevelsView {
+            trace: counts.trace,
+            debug: counts.debug,
+            info: counts.info,
+            warning: counts.warning,
+            error: counts.error,
+        },
+    }
+}
+
+/// `GET /panel/logs`: list panel log files with level counts.
+///
+/// # Errors
+///
+/// Returns `403` without log list permission and `503` when the log directory
+/// cannot be read.
+#[utoipa::path(
+    get,
+    path = "/api/v1/panel/logs",
+    operation_id = "listPanelLogs",
+    responses(
+        (status = 200, body = Vec<PanelLogView>),
+        (status = 401, description = "no session"),
+        (status = 403, description = "refused"),
+        (status = 503, description = "logs unavailable")
+    )
+)]
+pub async fn list_logs(
+    actor: Actor,
+    State(state): State<AppState>,
+) -> Result<Json<Vec<PanelLogView>>, ApiError> {
+    actor.require(Permission::LogList)?;
+    let files = state.logs.list().await.map_err(ApiError::from)?;
+    Ok(Json(files.iter().map(log_view).collect()))
+}
+
+/// `GET /panel/logs/{name}/tail`: the most recent lines of one log file.
+///
+/// # Errors
+///
+/// Returns `403` without log view permission, `404` for a missing file, and
+/// `422` for a bad file name or line count.
+#[utoipa::path(
+    get,
+    path = "/api/v1/panel/logs/{name}/tail",
+    operation_id = "tailPanelLog",
+    params(("name" = String, description = "The log file name"), LogTailQuery),
+    responses(
+        (status = 200, body = LogTailView),
+        (status = 403, description = "refused"),
+        (status = 404, description = "not found"),
+        (status = 422, description = "validation")
+    )
+)]
+pub async fn tail_log(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Query(query): Query<LogTailQuery>,
+) -> Result<Json<LogTailView>, ApiError> {
+    actor.require(Permission::LogView)?;
+    let tail = state
+        .logs
+        .tail(&name, query.lines)
+        .await
+        .map_err(ApiError::from)?;
+    let (name, lines) = tail.into_parts();
+    Ok(Json(LogTailView {
+        name: name.as_str().to_owned(),
+        lines,
+    }))
+}
+
+/// `GET /panel/logs/{name}/download`: download one log file's contents.
+///
+/// # Errors
+///
+/// Returns `403` without log view permission, `404` for a missing file, and
+/// `422` for a bad file name.
+#[utoipa::path(
+    get,
+    path = "/api/v1/panel/logs/{name}/download",
+    operation_id = "downloadPanelLog",
+    params(("name" = String, description = "The log file name")),
+    responses(
+        (status = 200, description = "the log file contents", body = String),
+        (status = 403, description = "refused"),
+        (status = 404, description = "not found"),
+        (status = 422, description = "validation")
+    )
+)]
+pub async fn download_log(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Result<Response, ApiError> {
+    actor.require(Permission::LogView)?;
+    let download = state.logs.download(&name).await.map_err(ApiError::from)?;
+    let (name, contents) = download.into_parts();
+    let disposition = format!("attachment; filename=\"{name}\"");
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=utf-8"),
+    );
+    headers.insert(
+        header::CONTENT_DISPOSITION,
+        HeaderValue::from_str(&disposition)
+            .map_err(|_| ApiError::bad_request("malformed log file name"))?,
+    );
+    Ok((headers, contents).into_response())
+}
+
+/// `DELETE /panel/logs/{name}`: delete one log file.
+///
+/// # Errors
+///
+/// Returns `403` without log delete permission and `422` for a bad file name.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/panel/logs/{name}",
+    operation_id = "deletePanelLog",
+    params(("name" = String, description = "The log file name")),
+    responses(
+        (status = 204, description = "deleted"),
+        (status = 403, description = "refused"),
+        (status = 422, description = "validation")
+    )
+)]
+pub async fn delete_log(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    actor.require(Permission::LogDelete)?;
+    state
+        .logs
+        .delete(std::slice::from_ref(&name))
+        .await
+        .map_err(ApiError::from)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /panel/logs/delete`: delete selected log files.
+///
+/// # Errors
+///
+/// Returns `403` without log delete permission and `422` for an empty
+/// selection or a bad file name.
+#[utoipa::path(
+    post,
+    path = "/api/v1/panel/logs/delete",
+    operation_id = "deletePanelLogs",
+    request_body = DeleteLogsRequest,
+    responses(
+        (status = 200, body = DeleteLogsView),
+        (status = 403, description = "refused"),
+        (status = 422, description = "validation")
+    )
+)]
+pub async fn delete_logs(
+    actor: Actor,
+    State(state): State<AppState>,
+    Json(request): Json<DeleteLogsRequest>,
+) -> Result<Json<DeleteLogsView>, ApiError> {
+    actor.require(Permission::LogDelete)?;
+    let deleted = state
+        .logs
+        .delete(&request.files)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(DeleteLogsView { deleted }))
+}
+
+/// `POST /panel/logs/{name}/upload`: upload one log file to the support
+/// endpoint and return its link.
+///
+/// # Errors
+///
+/// Returns `403` without log view permission, `404` for a missing file, `422`
+/// for a bad file name, and `503` when the support endpoint fails.
+#[utoipa::path(
+    post,
+    path = "/api/v1/panel/logs/{name}/upload",
+    operation_id = "uploadPanelLog",
+    params(("name" = String, description = "The log file name")),
+    responses(
+        (status = 200, body = LogUploadView),
+        (status = 403, description = "refused"),
+        (status = 404, description = "not found"),
+        (status = 422, description = "validation"),
+        (status = 503, description = "support endpoint unavailable")
+    )
+)]
+pub async fn upload_log(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Result<Json<LogUploadView>, ApiError> {
+    actor.require(Permission::LogView)?;
+    let upload = state.logs.upload(&name).await.map_err(ApiError::from)?;
+    let (name, url) = upload.into_parts();
+    Ok(Json(LogUploadView {
+        name: name.as_str().to_owned(),
+        url,
+    }))
+}
+
 /// Build the administrator health subrouter.
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/panel/health", route_get(get_health))
         .route("/api/v1/panel/health/refresh", route_post(refresh_health))
+        .route("/api/v1/panel/logs", route_get(list_logs))
+        .route("/api/v1/panel/logs/delete", route_post(delete_logs))
+        .route("/api/v1/panel/logs/{name}", route_delete(delete_log))
+        .route("/api/v1/panel/logs/{name}/tail", route_get(tail_log))
+        .route(
+            "/api/v1/panel/logs/{name}/download",
+            route_get(download_log),
+        )
+        .route("/api/v1/panel/logs/{name}/upload", route_post(upload_log))
 }
 
 /// Build the monitoring health route, merged outside the session layer.
@@ -160,8 +448,27 @@ pub fn health_router() -> Router<AppState> {
 pub fn document() -> utoipa::openapi::OpenApi {
     #[derive(utoipa::OpenApi)]
     #[openapi(
-        paths(get_health, refresh_health, public_health),
-        components(schemas(HealthCheckView, HealthReportView))
+        paths(
+            get_health,
+            refresh_health,
+            public_health,
+            list_logs,
+            tail_log,
+            download_log,
+            delete_log,
+            delete_logs,
+            upload_log
+        ),
+        components(schemas(
+            HealthCheckView,
+            HealthReportView,
+            LogLevelsView,
+            PanelLogView,
+            LogTailView,
+            DeleteLogsRequest,
+            DeleteLogsView,
+            LogUploadView
+        ))
     )]
     struct Document;
 

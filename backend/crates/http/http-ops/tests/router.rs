@@ -77,6 +77,33 @@ async fn call(app: &Router, method: &str, path: &str, cookie: &str) -> Response 
     .await
 }
 
+async fn call_json(
+    app: &Router,
+    method: &str,
+    path: &str,
+    cookie: &str,
+    body: &serde_json::Value,
+) -> Response {
+    send(
+        app,
+        Request::builder()
+            .method(method)
+            .uri(path)
+            .header("cookie", cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .expect("a valid request"),
+    )
+    .await
+}
+
+async fn bytes(response: Response) -> Vec<u8> {
+    axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .expect("a readable body")
+        .to_vec()
+}
+
 fn check<'a>(body: &'a serde_json::Value, id: &str) -> &'a serde_json::Value {
     body["checks"]
         .as_array()
@@ -245,4 +272,249 @@ async fn an_unconfigured_secret_leaves_the_health_endpoint_open() {
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(json(response).await["status"], "ok");
+}
+
+#[tokio::test]
+async fn admin_lists_tails_downloads_and_deletes_panel_logs() {
+    let (harness, app, cookie) = admin_harness().await;
+    let panel = concat!(
+        "2026-12-18T10:00:00Z  INFO leaf: started\n",
+        "2026-12-18T10:00:01Z  WARN leaf: slow\n",
+        "2026-12-18T10:00:02Z ERROR leaf: failed\n",
+    );
+    harness.panel_logs.seed("panel.log", panel);
+    harness
+        .panel_logs
+        .seed("worker.log", "2026-12-18T10:00:00Z  INFO leaf: job ran\n");
+
+    let listed = call(&app, "GET", "/api/v1/panel/logs", &cookie).await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    let body = json(listed).await;
+    let files = body.as_array().expect("a list of logs");
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0]["name"], "panel.log");
+    assert_eq!(
+        files[0]["size_bytes"].as_u64(),
+        Some(u64::try_from(panel.len()).expect("size fits"))
+    );
+    assert_eq!(files[0]["levels"]["info"], 1);
+    assert_eq!(files[0]["levels"]["warning"], 1);
+    assert_eq!(files[0]["levels"]["error"], 1);
+    assert_eq!(files[1]["name"], "worker.log");
+    assert_eq!(files[1]["levels"]["info"], 1);
+
+    let tail = call(
+        &app,
+        "GET",
+        "/api/v1/panel/logs/panel.log/tail?lines=2",
+        &cookie,
+    )
+    .await;
+    assert_eq!(tail.status(), StatusCode::OK);
+    let body = json(tail).await;
+    assert_eq!(body["name"], "panel.log");
+    let lines = body["lines"].as_array().expect("tail lines");
+    assert_eq!(lines.len(), 2);
+    assert!(lines[0].as_str().expect("line").ends_with("slow"));
+    assert!(lines[1].as_str().expect("line").ends_with("failed"));
+
+    let download = call(
+        &app,
+        "GET",
+        "/api/v1/panel/logs/panel.log/download",
+        &cookie,
+    )
+    .await;
+    assert_eq!(download.status(), StatusCode::OK);
+    assert_eq!(
+        download
+            .headers()
+            .get("content-type")
+            .expect("content type"),
+        "text/plain; charset=utf-8"
+    );
+    assert!(
+        download
+            .headers()
+            .get("content-disposition")
+            .expect("disposition")
+            .to_str()
+            .expect("ascii")
+            .contains("panel.log")
+    );
+    assert_eq!(bytes(download).await, panel.as_bytes());
+
+    let bad_name = call(
+        &app,
+        "GET",
+        "/api/v1/panel/logs/notes.txt/download",
+        &cookie,
+    )
+    .await;
+    assert_eq!(bad_name.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let bad_lines = call(
+        &app,
+        "GET",
+        "/api/v1/panel/logs/panel.log/tail?lines=0",
+        &cookie,
+    )
+    .await;
+    assert_eq!(bad_lines.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let deleted = call(&app, "DELETE", "/api/v1/panel/logs/worker.log", &cookie).await;
+    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+    let listed = json(call(&app, "GET", "/api/v1/panel/logs", &cookie).await).await;
+    assert_eq!(listed.as_array().expect("logs").len(), 1);
+
+    let bulk = call_json(
+        &app,
+        "POST",
+        "/api/v1/panel/logs/delete",
+        &cookie,
+        &serde_json::json!({ "files": ["panel.log"] }),
+    )
+    .await;
+    assert_eq!(bulk.status(), StatusCode::OK);
+    assert_eq!(json(bulk).await["deleted"], 1);
+    let listed = json(call(&app, "GET", "/api/v1/panel/logs", &cookie).await).await;
+    assert_eq!(listed.as_array().expect("logs").len(), 0);
+}
+
+#[tokio::test]
+async fn panel_log_view_and_delete_permissions_are_enforced() {
+    let harness = Harness::new(NodeId::new());
+    let viewer = harness
+        .state
+        .auth
+        .register("viewer@example.com", "pw")
+        .await
+        .expect("registers");
+    harness.grant(viewer.id(), Permission::LogList).await;
+    harness.grant(viewer.id(), Permission::LogView).await;
+    let deleter = harness
+        .state
+        .auth
+        .register("deleter@example.com", "pw")
+        .await
+        .expect("registers");
+    harness.grant(deleter.id(), Permission::LogDelete).await;
+    harness
+        .state
+        .auth
+        .register("user@example.com", "pw")
+        .await
+        .expect("registers");
+    harness
+        .panel_logs
+        .seed("panel.log", "2026-12-18T10:00:00Z  INFO leaf: started\n");
+    let app = app(&harness);
+    let viewer_cookie = login(&app, "viewer@example.com", "pw").await;
+    let deleter_cookie = login(&app, "deleter@example.com", "pw").await;
+    let regular_cookie = login(&app, "user@example.com", "pw").await;
+
+    for (method, path) in [
+        ("GET", "/api/v1/panel/logs"),
+        ("GET", "/api/v1/panel/logs/panel.log/tail"),
+        ("GET", "/api/v1/panel/logs/panel.log/download"),
+        ("DELETE", "/api/v1/panel/logs/panel.log"),
+    ] {
+        let response = call(&app, method, path, &regular_cookie).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{method} {path}");
+    }
+
+    assert_eq!(
+        call(&app, "GET", "/api/v1/panel/logs", &viewer_cookie)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        call(
+            &app,
+            "GET",
+            "/api/v1/panel/logs/panel.log/tail",
+            &viewer_cookie
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        call(
+            &app,
+            "GET",
+            "/api/v1/panel/logs/panel.log/download",
+            &viewer_cookie
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    let refused = call(
+        &app,
+        "DELETE",
+        "/api/v1/panel/logs/panel.log",
+        &viewer_cookie,
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    let refused_bulk = call_json(
+        &app,
+        "POST",
+        "/api/v1/panel/logs/delete",
+        &viewer_cookie,
+        &serde_json::json!({ "files": ["panel.log"] }),
+    )
+    .await;
+    assert_eq!(refused_bulk.status(), StatusCode::FORBIDDEN);
+    assert!(harness.panel_logs.contents("panel.log").is_some());
+
+    let removed = call(
+        &app,
+        "DELETE",
+        "/api/v1/panel/logs/panel.log",
+        &deleter_cookie,
+    )
+    .await;
+    assert_eq!(removed.status(), StatusCode::NO_CONTENT);
+    assert!(harness.panel_logs.contents("panel.log").is_none());
+}
+
+#[tokio::test]
+async fn panel_log_upload_returns_the_link_and_reports_unreachable_support() {
+    let (harness, app, cookie) = admin_harness().await;
+    let contents = "2026-12-18T10:00:00Z  INFO leaf: started\n";
+    harness.panel_logs.seed("panel.log", contents);
+    harness
+        .log_uploader
+        .set_link("https://support.example/logs/42");
+
+    let uploaded = call(&app, "POST", "/api/v1/panel/logs/panel.log/upload", &cookie).await;
+    assert_eq!(uploaded.status(), StatusCode::OK);
+    let body = json(uploaded).await;
+    assert_eq!(body["name"], "panel.log");
+    assert_eq!(body["url"], "https://support.example/logs/42");
+    let uploads = harness.log_uploader.uploads();
+    assert_eq!(uploads.len(), 1);
+    assert_eq!(uploads[0].0, "panel.log");
+    assert_eq!(uploads[0].1, contents.as_bytes());
+
+    harness.log_uploader.set_failure(Some("connection refused"));
+    let failed = call(&app, "POST", "/api/v1/panel/logs/panel.log/upload", &cookie).await;
+    assert_eq!(failed.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let problem = json(failed).await;
+    assert_eq!(problem["status"], 503);
+    assert_eq!(
+        harness.panel_logs.contents("panel.log").as_deref(),
+        Some(contents)
+    );
+
+    let missing = call(
+        &app,
+        "POST",
+        "/api/v1/panel/logs/missing.log/upload",
+        &cookie,
+    )
+    .await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
 }

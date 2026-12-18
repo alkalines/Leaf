@@ -36,9 +36,9 @@ use sea_orm::Database;
 )]
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    leaf_telemetry::init();
-
     let config = WorkerConfig::load().context("loading the worker config")?;
+    leaf_telemetry::init_writing(&config.log_dir, "worker.log")
+        .context("initialising the worker log file")?;
     let connection = Database::connect(&config.database_url)
         .await
         .context("connecting to the database")?;
