@@ -1,15 +1,16 @@
 //! `/servers/{id}/startup`: startup selection, variable editing, and image
 //! restriction.
 
+use crate::{actor_for_server, parse_server};
 use app_servers::{StartupError, StartupSettings, StartupVariable};
 use axum::extract::{Path, State};
 use axum::routing::{get as route_get, post as route_post, put as route_put};
 use axum::{Json, Router};
 use http_core::{ApiError, AppState, CurrentUser};
+use leaf_kernel::error::DomainError;
+use leaf_kernel::id::EggId;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
-
-use crate::{actor_for_server, parse_server};
 
 /// One startup variable as the API renders it.
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -73,11 +74,18 @@ pub struct UpdateDockerImageRequest {
     pub docker_image: String,
 }
 
-/// What a caller posts to select a startup command.
+/// What a caller posts to select a startup command or change the egg.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct UpdateStartupCommandRequest {
     /// One of the egg's startup commands.
-    pub startup: String,
+    #[serde(default)]
+    pub startup: Option<String>,
+    /// The egg to switch to; requires an administrator.
+    #[serde(default)]
+    pub egg_id: Option<String>,
+    /// Whether matching variable values carry over when changing the egg.
+    #[serde(default)]
+    pub preserve_variables: bool,
 }
 
 fn startup_error(error: StartupError) -> ApiError {
@@ -148,12 +156,15 @@ pub async fn get_startup(
     Ok(Json(view(&settings)))
 }
 
-/// `PATCH /servers/{id}/startup`: select one of the egg's startup commands.
+/// `PATCH /servers/{id}/startup`: select one of the egg's startup commands,
+/// or change the egg when an administrator supplies `egg_id`.
 ///
 /// # Errors
 ///
-/// Returns `403` without `startup update`, `409` in a conflict state, and
-/// `422` for a command outside the egg's commands.
+/// Returns `403` without `startup update` (or `server update` when changing
+/// the egg), `404` for an unknown egg, `409` in a conflict state, and `422`
+/// for a command outside the egg's commands or a preserved value the new
+/// egg's rules refuse.
 #[utoipa::path(
     patch,
     path = "/api/v1/servers/{id}/startup",
@@ -176,11 +187,36 @@ pub async fn update_startup(
     Json(request): Json<UpdateStartupCommandRequest>,
 ) -> Result<Json<StartupView>, ApiError> {
     let id = parse_server(&id)?;
+    if let Some(egg_id) = request.egg_id.as_deref() {
+        user.require(domain_access::Permission::ServerUpdate)?;
+        if request.startup.is_some() {
+            return Err(DomainError::validation(
+                "startup",
+                "cannot be combined with an egg change",
+            )
+            .into());
+        }
+        let egg_id: EggId = egg_id
+            .parse()
+            .map_err(|_| ApiError::bad_request("malformed egg id"))?;
+        let (_, actor) =
+            actor_for_server(&state, user.id, user.permissions, user.is_admin, id, &[]).await?;
+        let settings = state
+            .startup
+            .change_egg(actor, id, egg_id, request.preserve_variables)
+            .await
+            .map_err(startup_error)?;
+        return Ok(Json(view(&settings)));
+    }
+    let startup = request
+        .startup
+        .as_deref()
+        .ok_or_else(|| ApiError::from(DomainError::validation("startup", "blank")))?;
     let (_, actor) =
         actor_for_server(&state, user.id, user.permissions, user.is_admin, id, &[]).await?;
     let settings = state
         .startup
-        .update_startup(actor, id, &request.startup)
+        .update_startup(actor, id, startup)
         .await
         .map_err(startup_error)?;
     Ok(Json(view(&settings)))

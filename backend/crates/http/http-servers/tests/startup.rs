@@ -16,6 +16,7 @@ use tower_sessions::SessionManagerLayer;
 
 const STARTUP: &str = "java -Xmx{{SERVER_MEMORY}}M -Dport={{SERVER_PORT}} -Dver={{JAVA_VERSION}} -Drcon={{RCON_PASSWORD}} -Dro={{READ_ONLY}} -Dopt={{OPTIONAL}} -jar server.jar";
 const ALT_STARTUP: &str = "java -jar alt.jar";
+const PAPER_STARTUP: &str = "java -Xmx{{SERVER_MEMORY}}M -Dport={{SERVER_PORT}} -Dver={{JAVA_VERSION}} -Dextra={{EXTRA}} -Drcon={{RCON_PASSWORD}} -jar paper.jar";
 
 fn app(harness: &Harness) -> Router {
     Router::new()
@@ -104,6 +105,7 @@ fn variable(
 struct Fixture {
     harness: Harness,
     owner: String,
+    admin: String,
     server: ServerId,
     egg: EggId,
     node: NodeId,
@@ -114,6 +116,7 @@ async fn seed_egg(harness: &Harness) -> EggId {
         .state
         .eggs
         .create_egg(NewEgg {
+            version: "1.0.0".to_owned(),
             name: "Vanilla Minecraft".to_owned(),
             identifier: "vanilla-minecraft".to_owned(),
             author: "support".to_owned(),
@@ -158,6 +161,104 @@ async fn seed_egg(harness: &Harness) -> EggId {
             .await
             .expect("creates the variable");
     }
+    egg.id()
+}
+
+async fn seed_second_egg(harness: &Harness) -> EggId {
+    let egg = harness
+        .state
+        .eggs
+        .create_egg(NewEgg {
+            version: "1.0.0".to_owned(),
+            name: "Paper".to_owned(),
+            identifier: "paper".to_owned(),
+            author: "support".to_owned(),
+            description: "A second game server template".to_owned(),
+            icon: None,
+            docker_images: vec![
+                "ghcr.io/example/paper:1".to_owned(),
+                "ghcr.io/example/paper:2".to_owned(),
+            ],
+            startup_commands: vec![PAPER_STARTUP.to_owned()],
+            install_script: None,
+            config_files: None,
+            startup_detection: None,
+            stop_command: None,
+            log_configuration: None,
+            features: Vec::new(),
+            file_denylist: Vec::new(),
+            force_outgoing_ip: false,
+            update_url: None,
+            tags: Vec::new(),
+            parent_id: None,
+        })
+        .await
+        .expect("creates the egg");
+    for spec in [
+        variable(
+            "JAVA_VERSION",
+            "17",
+            &["required", "numeric"],
+            1,
+            true,
+            true,
+        ),
+        variable("EXTRA", "extra-default", &[], 2, true, true),
+        variable(
+            "RCON_PASSWORD",
+            "new-secret",
+            &["required"],
+            3,
+            false,
+            false,
+        ),
+    ] {
+        harness
+            .state
+            .eggs
+            .create_variable(egg.id(), spec)
+            .await
+            .expect("creates the variable");
+    }
+    egg.id()
+}
+
+async fn seed_strict_egg(harness: &Harness) -> EggId {
+    let egg = harness
+        .state
+        .eggs
+        .create_egg(NewEgg {
+            version: "1.0.0".to_owned(),
+            name: "Strict".to_owned(),
+            identifier: "strict".to_owned(),
+            author: "support".to_owned(),
+            description: "A template with a numeric variable".to_owned(),
+            icon: None,
+            docker_images: vec!["ghcr.io/example/strict:1".to_owned()],
+            startup_commands: vec!["strict --opt={{OPTIONAL}}".to_owned()],
+            install_script: None,
+            config_files: None,
+            startup_detection: None,
+            stop_command: None,
+            log_configuration: None,
+            features: Vec::new(),
+            file_denylist: Vec::new(),
+            force_outgoing_ip: false,
+            update_url: None,
+            tags: Vec::new(),
+            parent_id: None,
+        })
+        .await
+        .expect("creates the egg");
+    harness
+        .state
+        .eggs
+        .create_variable(
+            egg.id(),
+            variable("OPTIONAL", "5", &["numeric"], 1, true, true),
+        )
+        .await
+        .expect("creates the variable");
     egg.id()
 }
 
@@ -238,6 +339,13 @@ async fn fixture() -> Fixture {
     let harness = Harness::new(node_id);
     let app = app(&harness);
 
+    let admin = harness
+        .state
+        .auth
+        .register("admin@example.com", "pw")
+        .await
+        .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
     harness
         .state
         .auth
@@ -262,6 +370,7 @@ async fn fixture() -> Fixture {
     Fixture {
         harness,
         owner: cookie,
+        admin: login(&app, "admin@example.com", "pw").await,
         server,
         egg,
         node: node_id,
@@ -584,4 +693,190 @@ async fn startup_edits_are_refused_while_installing() {
     .await;
 
     assert_eq!(response.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn changing_the_egg_resets_image_startup_and_variables_to_defaults() {
+    let fixture = fixture().await;
+    let new_egg = seed_second_egg(&fixture.harness).await;
+    let app = app(&fixture.harness);
+
+    let response = call(
+        &app,
+        "PATCH",
+        &fixture.admin,
+        &format!("/api/v1/servers/{}/startup", fixture.server),
+        Some(serde_json::json!({ "egg_id": new_egg.to_string() })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json(response).await;
+    assert_eq!(body["egg_id"], serde_json::json!(new_egg.to_string()));
+    assert_eq!(body["image"], "ghcr.io/example/paper:1");
+    assert_eq!(
+        body["images"],
+        serde_json::json!(["ghcr.io/example/paper:1", "ghcr.io/example/paper:2"])
+    );
+    assert_eq!(body["startup"], PAPER_STARTUP);
+    assert_eq!(
+        body["resolved_startup"],
+        "java -Xmx1024M -Dport=25565 -Dver=17 -Dextra=extra-default -Drcon=<hidden> -jar paper.jar"
+    );
+
+    let stored = fixture
+        .harness
+        .servers
+        .find_by_id(fixture.server)
+        .await
+        .expect("reads")
+        .expect("stored");
+    assert_eq!(stored.egg_id(), Some(new_egg));
+    assert_eq!(stored.spec().image(), "ghcr.io/example/paper:1");
+    assert_eq!(stored.startup(), Some(PAPER_STARTUP));
+    assert_eq!(stored.variable_value("JAVA_VERSION"), Some("17"));
+    assert_eq!(stored.variable_value("EXTRA"), Some("extra-default"));
+    assert_eq!(stored.variable_value("RCON_PASSWORD"), Some("new-secret"));
+    assert_eq!(stored.variable_value("OPTIONAL"), None);
+    assert_eq!(stored.variable_value("READ_ONLY"), None);
+
+    let records = fixture
+        .harness
+        .state
+        .activity
+        .list(&ActivityFilter {
+            subject: Some(ActivitySubject::server(fixture.server)),
+            ..ActivityFilter::default()
+        })
+        .await
+        .expect("lists activity");
+    assert!(
+        records
+            .iter()
+            .any(|record| record.event() == "server:egg.change"),
+        "an egg change record exists"
+    );
+}
+
+#[tokio::test]
+async fn changing_the_egg_can_preserve_matching_variable_values() {
+    let fixture = fixture().await;
+    let new_egg = seed_second_egg(&fixture.harness).await;
+    let app = app(&fixture.harness);
+
+    let changed = call(
+        &app,
+        "PUT",
+        &fixture.owner,
+        &format!("/api/v1/servers/{}/startup/variable", fixture.server),
+        Some(serde_json::json!({ "key": "JAVA_VERSION", "value": "11" })),
+    )
+    .await;
+    assert_eq!(changed.status(), StatusCode::OK);
+
+    let response = call(
+        &app,
+        "PATCH",
+        &fixture.admin,
+        &format!("/api/v1/servers/{}/startup", fixture.server),
+        Some(serde_json::json!({
+            "egg_id": new_egg.to_string(),
+            "preserve_variables": true
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json(response).await;
+    assert_eq!(body["image"], "ghcr.io/example/paper:1");
+    assert_eq!(body["startup"], PAPER_STARTUP);
+    assert_eq!(
+        body["resolved_startup"],
+        "java -Xmx1024M -Dport=25565 -Dver=11 -Dextra=extra-default -Drcon=<hidden> -jar paper.jar"
+    );
+
+    let stored = fixture
+        .harness
+        .servers
+        .find_by_id(fixture.server)
+        .await
+        .expect("reads")
+        .expect("stored");
+    assert_eq!(stored.egg_id(), Some(new_egg));
+    assert_eq!(stored.variable_value("JAVA_VERSION"), Some("11"));
+    assert_eq!(stored.variable_value("EXTRA"), Some("extra-default"));
+    assert_eq!(stored.variable_value("RCON_PASSWORD"), Some("secret"));
+    assert_eq!(stored.variable_value("OPTIONAL"), None);
+}
+
+#[tokio::test]
+async fn changing_the_egg_requires_an_administrator() {
+    let fixture = fixture().await;
+    let new_egg = seed_second_egg(&fixture.harness).await;
+    let app = app(&fixture.harness);
+
+    let response = call(
+        &app,
+        "PATCH",
+        &fixture.owner,
+        &format!("/api/v1/servers/{}/startup", fixture.server),
+        Some(serde_json::json!({ "egg_id": new_egg.to_string() })),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let stored = fixture
+        .harness
+        .servers
+        .find_by_id(fixture.server)
+        .await
+        .expect("reads")
+        .expect("stored");
+    assert_eq!(stored.egg_id(), Some(fixture.egg));
+    assert_eq!(stored.spec().image(), "ghcr.io/example/java:21");
+}
+
+#[tokio::test]
+async fn changing_the_egg_rejects_an_unknown_egg() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let response = call(
+        &app,
+        "PATCH",
+        &fixture.admin,
+        &format!("/api/v1/servers/{}/startup", fixture.server),
+        Some(serde_json::json!({ "egg_id": EggId::new().to_string() })),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn changing_the_egg_rejects_a_preserved_value_the_new_egg_refuses() {
+    let fixture = fixture().await;
+    let strict_egg = seed_strict_egg(&fixture.harness).await;
+    let app = app(&fixture.harness);
+
+    let response = call(
+        &app,
+        "PATCH",
+        &fixture.admin,
+        &format!("/api/v1/servers/{}/startup", fixture.server),
+        Some(serde_json::json!({
+            "egg_id": strict_egg.to_string(),
+            "preserve_variables": true
+        })),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let stored = fixture
+        .harness
+        .servers
+        .find_by_id(fixture.server)
+        .await
+        .expect("reads")
+        .expect("stored");
+    assert_eq!(stored.egg_id(), Some(fixture.egg));
+    assert_eq!(stored.variable_value("OPTIONAL"), Some("hello"));
 }

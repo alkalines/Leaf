@@ -1,5 +1,6 @@
 //! Server startup selection, variable editing, and resolved command rendering.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use app_operations::{ActivityDraft, ActivitySink, ActivitySubject};
@@ -226,6 +227,73 @@ impl StartupService {
         server.set_startup(Some(startup.to_owned()));
         self.servers.servers().update(&server).await?;
         self.record(actor.user_id, id, serde_json::json!({ "startup": startup }))
+            .await?;
+        self.build_settings(&server)
+            .await
+            .map_err(StartupError::from)
+    }
+
+    /// Change the server's egg, resetting image and startup to the new egg's
+    /// defaults and optionally preserving variable values by environment name.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Forbidden`] for a non-administrator,
+    /// [`DomainError::NotFound`] when the egg is missing,
+    /// [`DomainError::Conflict`] while the server is in a conflict state, and
+    /// [`DomainError::Validation`] when a preserved value fails the new
+    /// egg's rules.
+    pub async fn change_egg(
+        &self,
+        actor: Actor,
+        id: ServerId,
+        egg_id: EggId,
+        preserve_variables: bool,
+    ) -> Result<StartupSettings, StartupError> {
+        let mut server = self.servers.get(actor.clone(), id).await?;
+        if !actor.is_admin {
+            return Err(DomainError::Forbidden.into());
+        }
+        Self::ensure_editable(&server)?;
+        let egg = self.require_egg(egg_id).await?;
+        let image = egg.docker_images().first().cloned().ok_or_else(|| {
+            DomainError::validation("docker_images", "at least one image is required")
+        })?;
+        let startup = egg.startup_commands().first().cloned().ok_or_else(|| {
+            DomainError::validation(
+                "startup_commands",
+                "at least one startup command is required",
+            )
+        })?;
+        let egg_variables = self.variables.list_by_egg(egg.id()).await?;
+        let mut values = BTreeMap::new();
+        for variable in &egg_variables {
+            let value = if preserve_variables
+                && let Some(existing) = server.variable_value(variable.env_variable())
+            {
+                variable.validate_value(existing)?;
+                existing.to_owned()
+            } else {
+                variable.default_value().to_owned()
+            };
+            values.insert(variable.env_variable().to_owned(), value);
+        }
+        let previous_egg = server.egg_id();
+        server.set_egg_id(Some(egg.id()));
+        server.set_image(image)?;
+        server.set_startup(Some(startup));
+        server.set_egg_variables(values);
+        self.servers.servers().update(&server).await?;
+        self.activity
+            .record(
+                ActivityDraft::new("server:egg.change", vec![ActivitySubject::server(id)])
+                    .with_actor(actor.user_id)
+                    .with_properties(serde_json::json!({
+                        "old_egg": previous_egg.map(|egg| egg.to_string()),
+                        "new_egg": egg.id().to_string(),
+                        "preserve_variables": preserve_variables,
+                    })),
+            )
             .await?;
         self.build_settings(&server)
             .await
