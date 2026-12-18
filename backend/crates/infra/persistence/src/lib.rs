@@ -11,6 +11,7 @@ mod aggregate;
 pub mod api_key;
 pub mod auth;
 pub mod challenge;
+pub mod databases;
 pub mod eggs;
 pub mod email_log;
 pub mod error;
@@ -38,6 +39,7 @@ pub use activity::PgActivityRepository;
 pub use api_key::PgApiKeyRepository;
 pub use auth::PgTokenRepository;
 pub use challenge::PgChallengeStore;
+pub use databases::{PgDatabaseHostRepository, PgServerDatabaseRepository};
 pub use email_log::PgEmailChangeLog;
 pub use identity::{
     PgEmailChangeRepository, PgIdentityProviderRepository, PgLinkedIdentityRepository,

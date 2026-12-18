@@ -13,6 +13,7 @@ use app_auth::{
 };
 use app_backups::BackupService;
 use app_clustering::ClusteringService;
+use app_databases::DatabaseService;
 use app_dns::{DnsService, LocalDnsBackend};
 use app_eggs::EggService;
 use app_firewall::FirewallService;
@@ -36,6 +37,9 @@ use domain_access::fakes::{
 use domain_access::{Permission, RoleRepository};
 use domain_backups::fakes::{
     InMemoryBackupPlanRepository, InMemoryBackupRepository, InMemoryBackupServerRepository,
+};
+use domain_databases::fakes::{
+    FakeDatabaseHost, InMemoryDatabaseHostRepository, InMemoryServerDatabaseRepository,
 };
 use domain_eggs::fakes::{InMemoryEggRepository, InMemoryEggUsage, InMemoryEggVariableRepository};
 use domain_firewall::fakes::{InMemoryFirewallPlanRepository, InMemoryServerFirewallRepository};
@@ -240,6 +244,12 @@ pub struct Harness {
     pub servers: Arc<InMemoryServerRepository>,
     /// The jobs the services enqueued.
     pub jobs: Arc<FakeJobQueue>,
+    /// The database hosts.
+    pub database_hosts: Arc<InMemoryDatabaseHostRepository>,
+    /// The server databases.
+    pub server_databases: Arc<InMemoryServerDatabaseRepository>,
+    /// The fake remote database host.
+    pub database_port: Arc<FakeDatabaseHost>,
     /// The node the fake gateway answers for, once a test registers one.
     pub gateway: Arc<FakeNodeGateway>,
     /// The session store, shared with the middleware.
@@ -433,6 +443,17 @@ impl Harness {
             activity_service.clone(),
             Arc::clone(&clock),
         ));
+        let database_hosts = Arc::new(InMemoryDatabaseHostRepository::default());
+        let server_databases = Arc::new(InMemoryServerDatabaseRepository::default());
+        let database_port = Arc::new(FakeDatabaseHost::default());
+        let databases = Arc::new(DatabaseService::new(
+            database_hosts.clone(),
+            server_databases.clone(),
+            database_port.clone(),
+            servers.clone(),
+            Arc::new(FakeCipher),
+            activity_service.clone(),
+        ));
         let operations = Arc::new(OperationsService::new(
             Arc::new(InMemoryTaskRepository::default()),
             audit_logs.clone(),
@@ -573,6 +594,7 @@ impl Harness {
                 firewall,
                 backups,
                 schedules,
+                databases,
                 operations,
                 activity: activity_service,
                 webhooks: webhook_service,
@@ -608,6 +630,9 @@ impl Harness {
             jobs,
             gateway,
             isos,
+            database_hosts,
+            server_databases,
+            database_port,
             subusers,
             revoker,
             access_events,

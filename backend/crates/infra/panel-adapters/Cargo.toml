@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 domain-platform.workspace = true
+domain-databases.workspace = true
 domain-users.workspace = true
 leaf-kernel.workspace = true
 pki.workspace = true
@@ -26,6 +27,7 @@ serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 sea-orm.workspace = true
+sqlx = { workspace = true, features = ["mysql"] }
 tracing.workspace = true
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 

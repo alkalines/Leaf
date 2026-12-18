@@ -16,6 +16,7 @@ use app_api_keys::ApiKeyService;
 use app_auth::{AuthPorts, AuthService, RegisterInput};
 use app_backups::BackupService;
 use app_clustering::ClusteringService;
+use app_databases::DatabaseService;
 use app_dns::DnsService;
 use app_eggs::EggService;
 use app_firewall::FirewallService;
@@ -44,27 +45,29 @@ use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, RoleId, UserId};
 use panel_adapters::{
     AcmeChallenges, CertificateService, HttpUpdateSource, LdapDirectoryAuthenticator,
-    PgDatabaseMaintenance, SmtpMailer, SystemPanelHost,
+    PgDatabaseMaintenance, SmtpMailer, SqlxDatabaseHost, SystemPanelHost,
 };
 use persistence::{
     DeviceSessionIssuer, PgActiveOrganizationStore, PgApiKeyRepository, PgAuditLogRepository,
     PgAuthSettingsRepository, PgBackupPlanRepository, PgBackupRepository, PgBackupServerRepository,
     PgBaremetalRepository, PgChallengeStore, PgConsoleSessionRepository, PgContainerRepository,
-    PgDiskRepository, PgDistributionRepository, PgDnsPlanRepository, PgDnsServerRepository,
-    PgDnsZoneRepository, PgDomainForwardingRepository, PgEggRepository, PgEggUsage,
-    PgEggVariableRepository, PgEmailChangeLog, PgEmailChangeRepository, PgEmailTemplateRepository,
-    PgFileRepository, PgFirewallPlanRepository, PgHighAvailabilityRepository, PgHookRepository,
-    PgIdentityProviderRepository, PgImportSourceRepository, PgInstalledApplicationRepository,
-    PgIpPoolRepository, PgIpv6SubnetRepository, PgIsoRepository, PgLinkedIdentityRepository,
-    PgLoadBalancerRepository, PgMediaGroupRepository, PgMonitoringRepository, PgMountRepository,
+    PgDatabaseHostRepository, PgDiskRepository, PgDistributionRepository, PgDnsPlanRepository,
+    PgDnsServerRepository, PgDnsZoneRepository, PgDomainForwardingRepository, PgEggRepository,
+    PgEggUsage, PgEggVariableRepository, PgEmailChangeLog, PgEmailChangeRepository,
+    PgEmailTemplateRepository, PgFileRepository, PgFirewallPlanRepository,
+    PgHighAvailabilityRepository, PgHookRepository, PgIdentityProviderRepository,
+    PgImportSourceRepository, PgInstalledApplicationRepository, PgIpPoolRepository,
+    PgIpv6SubnetRepository, PgIsoRepository, PgLinkedIdentityRepository, PgLoadBalancerRepository,
+    PgMediaGroupRepository, PgMonitoringRepository, PgMountRepository,
     PgNetworkOperationsRepository, PgNodeGroupRepository, PgNodeRepository, PgNoticeRepository,
     PgOrganizationRepository, PgPanelSettingsRepository, PgPasskeyRepository,
     PgPassthroughDeviceRepository, PgPoolRepository, PgRecipeRepository, PgRoleRepository,
-    PgScheduleRepository, PgSecurityGroupRepository, PgServerFirewallRepository,
-    PgServerGroupRepository, PgServerRepository, PgSessionRepository, PgSettingsRepository,
-    PgSftpCredentialRepository, PgStorageServerRepository, PgSubuserRepository, PgTaskRepository,
-    PgTemplateRepository, PgTokenRepository, PgUserPlanRepository, PgUserRepository, PgVirtAiStore,
-    PgVolumeRepository, PgVpcRepository, PgVpsPlanRepository,
+    PgScheduleRepository, PgSecurityGroupRepository, PgServerDatabaseRepository,
+    PgServerFirewallRepository, PgServerGroupRepository, PgServerRepository, PgSessionRepository,
+    PgSettingsRepository, PgSftpCredentialRepository, PgStorageServerRepository,
+    PgSubuserRepository, PgTaskRepository, PgTemplateRepository, PgTokenRepository,
+    PgUserPlanRepository, PgUserRepository, PgVirtAiStore, PgVolumeRepository, PgVpcRepository,
+    PgVpsPlanRepository,
 };
 use pki::CertificateAuthority;
 use sea_orm::{Database, DatabaseConnection};
@@ -130,6 +133,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     document.merge(http_firewall::document());
     document.merge(http_backups::document());
     document.merge(http_mounts::document());
+    document.merge(http_databases::document());
     document.merge(http_operations::document());
     document.merge(http_eggs::document());
     document.merge(http_platform::document());
@@ -791,6 +795,14 @@ async fn build_state(
         activity_service.clone(),
         Arc::clone(&clock),
     ));
+    let databases = Arc::new(DatabaseService::new(
+        Arc::new(PgDatabaseHostRepository::new(connection.clone())),
+        Arc::new(PgServerDatabaseRepository::new(connection.clone())),
+        Arc::new(SqlxDatabaseHost::new()),
+        servers.clone(),
+        cipher.clone(),
+        activity_service.clone(),
+    ));
     let operations = Arc::new(OperationsService::new(
         Arc::new(PgTaskRepository::new(connection.clone())),
         audit_logs.clone(),
@@ -907,6 +919,7 @@ async fn build_state(
         firewall,
         backups,
         schedules,
+        databases,
         operations,
         editable_descriptions: config.editable_descriptions,
         activity: activity_service,
@@ -1051,6 +1064,7 @@ fn app(
         .merge(http_networking::router())
         .merge(http_firewall::router())
         .merge(http_backups::router())
+        .merge(http_databases::router())
         .merge(http_operations::router())
         .merge(http_platform::router())
         .merge(http_eggs::router())

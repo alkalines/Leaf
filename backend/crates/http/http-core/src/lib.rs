@@ -11,6 +11,7 @@ pub use app_access::{ClientFeatures, RateLimitAction, RateLimitSubject};
 use app_auth::AuthService;
 use app_backups::BackupService;
 use app_clustering::ClusteringService;
+use app_databases::DatabaseService;
 use app_firewall::FirewallService;
 use app_media::MediaService;
 use app_networking::NetworkingService;
@@ -66,6 +67,8 @@ pub struct AppState {
     pub eggs: Arc<app_eggs::EggService>,
     /// Server use cases.
     pub servers: Arc<ServerService>,
+    /// Database hosts and server databases.
+    pub databases: Arc<DatabaseService>,
     /// Server subuser management and the server access helper.
     pub subusers: Arc<SubuserService>,
     /// Media: templates, ISOs, groups, and distributions.

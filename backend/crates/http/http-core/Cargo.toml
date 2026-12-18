@@ -24,6 +24,7 @@ testing = [
     "domain-networking/fakes",
     "domain-firewall/fakes",
     "domain-backups/fakes",
+    "domain-databases/fakes",
     "domain-operations/fakes",
     "domain-platform/fakes",
     "leaf-kernel/fakes",
@@ -47,6 +48,7 @@ app-networking.workspace = true
 app-firewall.workspace = true
 app-backups.workspace = true
 app-mounts.workspace = true
+app-databases.workspace = true
 app-operations.workspace = true
 app-clustering.workspace = true
 app-platform.workspace = true
@@ -65,6 +67,7 @@ domain-networking.workspace = true
 domain-firewall.workspace = true
 domain-mounts.workspace = true
 domain-backups.workspace = true
+domain-databases.workspace = true
 domain-sessions.workspace = true
 domain-settings.workspace = true
 domain-organizations.workspace = true

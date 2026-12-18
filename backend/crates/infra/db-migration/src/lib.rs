@@ -19,6 +19,7 @@ pub mod m20261220_000008_allocation_alias;
 pub mod m20261220_000009_transfers;
 pub mod m20261220_000010_eggs;
 pub mod m20261220_000011_mounts;
+pub mod m20261220_000012_database_hosts;
 pub mod m20261220_000013_schedules;
 
 /// Every migration, in the order they apply.
@@ -46,6 +47,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261220_000009_transfers::Migration),
             Box::new(m20261220_000010_eggs::Migration),
             Box::new(m20261220_000011_mounts::Migration),
+            Box::new(m20261220_000012_database_hosts::Migration),
             Box::new(m20261220_000013_schedules::Migration),
         ]
     }

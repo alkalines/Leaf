@@ -4,6 +4,7 @@
 
 pub mod certificates;
 pub mod database;
+pub mod database_hosts;
 pub mod directory;
 pub mod host;
 pub mod mail;
@@ -11,6 +12,7 @@ pub mod updates;
 
 pub use certificates::{AcmeChallenges, CertificateService};
 pub use database::PgDatabaseMaintenance;
+pub use database_hosts::SqlxDatabaseHost;
 pub use directory::LdapDirectoryAuthenticator;
 pub use host::SystemPanelHost;
 pub use mail::SmtpMailer;

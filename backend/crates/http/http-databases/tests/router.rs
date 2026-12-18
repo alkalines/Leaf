@@ -1,0 +1,823 @@
+//! Router tests for database hosts and server databases.
+
+use std::str::FromStr;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use axum::response::Response;
+use domain_access::{
+    Permission, Role, RoleRepository, ServerPermissionSet, Subuser, SubuserId, SubuserRepository,
+};
+use domain_databases::DatabaseHostId;
+use domain_servers::{
+    FeatureLimits, Server, ServerKind, ServerOwner, ServerRepository, ServerSpec,
+};
+use http_core::testing::Harness;
+use leaf_kernel::id::{NodeId, RoleId, ServerId, UserId};
+use tower::ServiceExt;
+use tower_sessions::SessionManagerLayer;
+
+fn app(harness: &Harness) -> Router {
+    Router::new()
+        .merge(http_sessions::router())
+        .merge(http_databases::router())
+        .layer(SessionManagerLayer::new(harness.store.clone()))
+        .with_state(harness.state.clone())
+}
+
+async fn send(app: &Router, request: Request<Body>) -> Response {
+    app.clone()
+        .oneshot(request)
+        .await
+        .expect("the router answers")
+}
+
+async fn json(response: Response) -> serde_json::Value {
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("the body reads");
+    serde_json::from_slice(&bytes).expect("a JSON body")
+}
+
+async fn login(app: &Router, email: &str, password: &str) -> String {
+    let body = format!(r#"{{"identifier":"{email}","password":"{password}"}}"#);
+    let response = send(
+        app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/sessions")
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK, "login succeeds");
+    response
+        .headers()
+        .get("set-cookie")
+        .expect("a session cookie")
+        .to_str()
+        .expect("an ascii cookie")
+        .split(';')
+        .next()
+        .expect("the name=value pair")
+        .to_owned()
+}
+
+async fn call(
+    app: &Router,
+    method: &str,
+    cookie: &str,
+    path: &str,
+    body: Option<serde_json::Value>,
+) -> Response {
+    let builder = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("cookie", cookie)
+        .header("content-type", "application/json");
+    let body = body.map_or_else(Body::empty, |value| Body::from(value.to_string()));
+    send(app, builder.body(body).expect("a valid request")).await
+}
+
+fn server(owner: UserId, node: NodeId, database_limit: u32) -> Server {
+    let spec = ServerSpec::builder()
+        .cores(1)
+        .memory_mb(512)
+        .disk_gb(10)
+        .image("images:alpine/3.22")
+        .build()
+        .expect("a valid spec");
+    let mut server = Server::new(
+        ServerId::new(),
+        ServerOwner::User(owner),
+        node,
+        "mine".to_owned(),
+        ServerKind::Container,
+        spec,
+    )
+    .expect("a valid server");
+    server.set_feature_limits(FeatureLimits::new(database_limit, 0, 0));
+    server
+}
+
+struct Fixture {
+    harness: Harness,
+    node: NodeId,
+    admin: String,
+    owner: String,
+    server_id: ServerId,
+    server_short_id: String,
+}
+
+async fn fixture_with_limit(database_limit: u32) -> Fixture {
+    let node = NodeId::new();
+    let harness = Harness::new(node);
+    let app = app(&harness);
+    let admin = harness
+        .state
+        .auth
+        .register("admin@example.com", "pw")
+        .await
+        .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
+    let owner = harness
+        .state
+        .auth
+        .register("owner@example.com", "pw")
+        .await
+        .expect("registers");
+    let record = server(owner.id(), node, database_limit);
+    harness.servers.create(&record).await.expect("stored");
+    Fixture {
+        admin: login(&app, "admin@example.com", "pw").await,
+        owner: login(&app, "owner@example.com", "pw").await,
+        server_id: record.id(),
+        server_short_id: record.short_id().to_owned(),
+        harness,
+        node,
+    }
+}
+
+async fn fixture() -> Fixture {
+    fixture_with_limit(5).await
+}
+
+async fn create_host(
+    app: &Router,
+    cookie: &str,
+    nodes: Vec<NodeId>,
+    max: u32,
+) -> serde_json::Value {
+    let nodes: Vec<String> = nodes.iter().map(ToString::to_string).collect();
+    let response = call(
+        app,
+        "POST",
+        cookie,
+        "/api/v1/database-hosts",
+        Some(serde_json::json!({
+            "name": "primary",
+            "hostname": "db.internal",
+            "port": 3306,
+            "username": "root",
+            "password": "secret",
+            "max_databases": max,
+            "nodes": nodes
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    json(response).await
+}
+
+async fn grant_restricted(
+    harness: &Harness,
+    user_id: UserId,
+    permissions: &[Permission],
+    nodes: &[NodeId],
+) {
+    let role = Role::new(
+        RoleId::new(),
+        format!("restricted-{user_id}"),
+        permissions.iter().copied().collect(),
+        Some(nodes.iter().copied().collect()),
+    )
+    .expect("valid role");
+    harness.roles.create(&role).await.expect("stored");
+    harness
+        .roles
+        .assign(user_id, role.id())
+        .await
+        .expect("assigned");
+}
+
+async fn subuser_cookie(
+    harness: &Harness,
+    server_id: ServerId,
+    email: &str,
+    permissions: &[&str],
+) -> String {
+    let user = harness
+        .state
+        .auth
+        .register(email, "pw")
+        .await
+        .expect("registers");
+    let subuser = Subuser::new(
+        SubuserId::new(),
+        server_id,
+        user.id(),
+        ServerPermissionSet::from_names(permissions.iter().copied()),
+    );
+    harness.subusers.create(&subuser).await.expect("stored");
+    let app = app(harness);
+    login(&app, email, "pw").await
+}
+
+#[tokio::test]
+async fn a_host_is_created_without_its_password_and_reports_not_full() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let host = create_host(&app, &fixture.admin, vec![fixture.node], 10).await;
+    assert_eq!(host["port"], 3306);
+    assert_eq!(host["max_databases"], 10);
+    assert_eq!(host["database_count"], 0);
+    assert_eq!(host["full"], false);
+    assert_eq!(host["has_credentials"], true);
+    assert!(host.get("password").is_none());
+    assert!(host.get("password_ciphertext").is_none());
+    let id = host["id"].as_str().expect("an id");
+
+    let listed =
+        json(call(&app, "GET", &fixture.admin, "/api/v1/database-hosts", None).await).await;
+    let entries = listed["data"].as_array().expect("a page");
+    assert_eq!(entries.len(), 1);
+    assert!(entries[0].get("password").is_none());
+
+    let fetched = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            &format!("/api/v1/database-hosts/{id}"),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(fetched["name"], "primary");
+    assert!(fetched.get("password").is_none());
+
+    let refused = call(&app, "GET", &fixture.owner, "/api/v1/database-hosts", None).await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+
+    let invalid = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/database-hosts",
+        Some(serde_json::json!({
+            "name": "broken",
+            "hostname": "db.internal",
+            "port": 0,
+            "username": "root",
+            "password": "secret",
+            "max_databases": 10,
+            "nodes": []
+        })),
+    )
+    .await;
+    assert_eq!(invalid.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn a_restricted_admin_sees_linked_and_global_hosts_and_cannot_choose_foreign_nodes() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let other = NodeId::new();
+    let linked = create_host(&app, &fixture.admin, vec![fixture.node], 10).await;
+    let foreign = create_host(&app, &fixture.admin, vec![other], 10).await;
+    let global = create_host(&app, &fixture.admin, Vec::new(), 10).await;
+
+    let user = fixture
+        .harness
+        .state
+        .auth
+        .register("restricted@example.com", "pw")
+        .await
+        .expect("registers");
+    grant_restricted(
+        &fixture.harness,
+        user.id(),
+        &[
+            Permission::DatabaseList,
+            Permission::DatabaseView,
+            Permission::DatabaseCreate,
+            Permission::DatabaseUpdate,
+        ],
+        &[fixture.node],
+    )
+    .await;
+    let restricted = login(&app, "restricted@example.com", "pw").await;
+
+    let listed = json(call(&app, "GET", &restricted, "/api/v1/database-hosts", None).await).await;
+    let ids: Vec<&str> = listed["data"]
+        .as_array()
+        .expect("a page")
+        .iter()
+        .filter_map(|entry| entry["id"].as_str())
+        .collect();
+    assert!(ids.contains(&linked["id"].as_str().expect("an id")));
+    assert!(ids.contains(&global["id"].as_str().expect("an id")));
+    assert!(!ids.contains(&foreign["id"].as_str().expect("an id")));
+
+    let hidden = call(
+        &app,
+        "PATCH",
+        &restricted,
+        &format!(
+            "/api/v1/database-hosts/{}",
+            foreign["id"].as_str().expect("an id")
+        ),
+        Some(serde_json::json!({"name": "renamed"})),
+    )
+    .await;
+    assert_eq!(hidden.status(), StatusCode::NOT_FOUND);
+
+    let forbidden = call(
+        &app,
+        "POST",
+        &restricted,
+        "/api/v1/database-hosts",
+        Some(serde_json::json!({
+            "name": "foreign",
+            "hostname": "db2.internal",
+            "port": 3306,
+            "username": "root",
+            "password": "secret",
+            "max_databases": 10,
+            "nodes": [other.to_string()]
+        })),
+    )
+    .await;
+    assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
+
+    let updated = call(
+        &app,
+        "PATCH",
+        &restricted,
+        &format!(
+            "/api/v1/database-hosts/{}",
+            linked["id"].as_str().expect("an id")
+        ),
+        Some(serde_json::json!({"max_databases": 4})),
+    )
+    .await;
+    assert_eq!(updated.status(), StatusCode::OK);
+    assert_eq!(json(updated).await["max_databases"], 4);
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario covers creation, listing, and password visibility"
+)]
+async fn creating_and_listing_a_database_respects_password_visibility() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let host = create_host(&app, &fixture.admin, vec![fixture.node], 10).await;
+    let host_id = host["id"].as_str().expect("an id");
+
+    let created = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &format!("/api/v1/servers/{}/databases", fixture.server_id),
+        Some(serde_json::json!({
+            "host": host_id,
+            "name": "app",
+            "remote": "%",
+            "max_connections": 50
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created = json(created).await;
+    let expected_name = format!("{}_app", fixture.server_short_id);
+    assert_eq!(created["name"], expected_name);
+    assert_eq!(created["username"], expected_name);
+    assert_eq!(created["max_connections"], 50);
+    let password = created["password"].as_str().expect("returned password");
+    assert_ne!(password, "");
+    let database_id = created["id"].as_str().expect("an id");
+    assert!(fixture.harness.database_port.database_exists(
+        DatabaseHostId::from_str(host_id).expect("uuid"),
+        &expected_name
+    ));
+
+    let owner_list = json(
+        call(
+            &app,
+            "GET",
+            &fixture.owner,
+            &format!("/api/v1/servers/{}/databases", fixture.server_id),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(owner_list[0]["password"], password);
+
+    let reader = subuser_cookie(
+        &fixture.harness,
+        fixture.server_id,
+        "reader@example.com",
+        &["database.read"],
+    )
+    .await;
+    let reader_list = json(
+        call(
+            &app,
+            "GET",
+            &reader,
+            &format!("/api/v1/servers/{}/databases", fixture.server_id),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert!(reader_list[0].get("password").is_none());
+
+    let viewer = subuser_cookie(
+        &fixture.harness,
+        fixture.server_id,
+        "viewer@example.com",
+        &["database.read", "database.view-password"],
+    )
+    .await;
+    let viewer_list = json(
+        call(
+            &app,
+            "GET",
+            &viewer,
+            &format!("/api/v1/servers/{}/databases", fixture.server_id),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(viewer_list[0]["password"], password);
+
+    let stranger = subuser_cookie(
+        &fixture.harness,
+        fixture.server_id,
+        "stranger@example.com",
+        &["file.read"],
+    )
+    .await;
+    let refused = call(
+        &app,
+        "GET",
+        &stranger,
+        &format!("/api/v1/servers/{}/databases", fixture.server_id),
+        None,
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+
+    let rotate_refused = call(
+        &app,
+        "POST",
+        &reader,
+        &format!(
+            "/api/v1/servers/{}/databases/{database_id}/rotate-password",
+            fixture.server_id
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(rotate_refused.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn invalid_names_limits_and_missing_hosts_map_to_the_documented_statuses() {
+    let fixture = fixture_with_limit(1).await;
+    let app = app(&fixture.harness);
+    let host = create_host(&app, &fixture.admin, vec![fixture.node], 10).await;
+    let host_id = host["id"].as_str().expect("an id");
+
+    let invalid = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &format!("/api/v1/servers/{}/databases", fixture.server_id),
+        Some(serde_json::json!({
+            "host": host_id,
+            "name": "app;drop",
+            "remote": "%"
+        })),
+    )
+    .await;
+    assert_eq!(invalid.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(fixture.harness.database_port.calls(), Vec::<String>::new());
+
+    let created = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &format!("/api/v1/servers/{}/databases", fixture.server_id),
+        Some(serde_json::json!({
+            "host": host_id,
+            "name": "app",
+            "remote": "%"
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+
+    let limit = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &format!("/api/v1/servers/{}/databases", fixture.server_id),
+        Some(serde_json::json!({
+            "host": host_id,
+            "name": "second",
+            "remote": "%"
+        })),
+    )
+    .await;
+    assert_eq!(limit.status(), StatusCode::CONFLICT);
+
+    let no_host = fixture_with_limit(5).await;
+    let no_host_app = self::app(&no_host.harness);
+    let missing = call(
+        &no_host_app,
+        "POST",
+        &no_host.owner,
+        &format!("/api/v1/servers/{}/databases", no_host.server_id),
+        Some(serde_json::json!({
+            "name": "app",
+            "remote": "%"
+        })),
+    )
+    .await;
+    assert_eq!(missing.status(), StatusCode::CONFLICT);
+
+    let global_host = no_host
+        .harness
+        .state
+        .databases
+        .create_host(
+            app_databases::NewDatabaseHost {
+                name: "global".to_owned(),
+                hostname: "global.internal".to_owned(),
+                port: 3306,
+                username: "root".to_owned(),
+                password: "secret".to_owned(),
+                max_databases: 10,
+                nodes: Vec::new(),
+            },
+            None,
+        )
+        .await
+        .expect("created");
+    let global = call(
+        &no_host_app,
+        "POST",
+        &no_host.owner,
+        &format!("/api/v1/servers/{}/databases", no_host.server_id),
+        Some(serde_json::json!({
+            "host": global_host.host.id().to_string(),
+            "name": "app",
+            "remote": "%"
+        })),
+    )
+    .await;
+    assert_eq!(global.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn a_full_host_refuses_new_databases() {
+    let fixture = fixture_with_limit(5).await;
+    let app = app(&fixture.harness);
+    let host = create_host(&app, &fixture.admin, vec![fixture.node], 1).await;
+    let host_id = host["id"].as_str().expect("an id");
+
+    let first = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &format!("/api/v1/servers/{}/databases", fixture.server_id),
+        Some(serde_json::json!({
+            "host": host_id,
+            "name": "app",
+            "remote": "%"
+        })),
+    )
+    .await;
+    assert_eq!(first.status(), StatusCode::CREATED);
+
+    let second = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &format!("/api/v1/servers/{}/databases", fixture.server_id),
+        Some(serde_json::json!({
+            "host": host_id,
+            "name": "second",
+            "remote": "%"
+        })),
+    )
+    .await;
+    assert_eq!(second.status(), StatusCode::CONFLICT);
+
+    let listed =
+        json(call(&app, "GET", &fixture.admin, "/api/v1/database-hosts", None).await).await;
+    assert_eq!(listed["data"][0]["full"], true);
+    assert_eq!(listed["data"][0]["database_count"], 1);
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario covers rotation, failed rotation, deletion, and listing"
+)]
+async fn rotation_deletion_and_failure_visibility_work_end_to_end() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let host = create_host(&app, &fixture.admin, vec![fixture.node], 10).await;
+    let host_id = host["id"].as_str().expect("an id");
+    let host_uuid = DatabaseHostId::from_str(host_id).expect("uuid");
+
+    let created = json(
+        call(
+            &app,
+            "POST",
+            &fixture.owner,
+            &format!("/api/v1/servers/{}/databases", fixture.server_id),
+            Some(serde_json::json!({
+                "host": host_id,
+                "name": "app",
+                "remote": "%"
+            })),
+        )
+        .await,
+    )
+    .await;
+    let database_id = created["id"].as_str().expect("an id");
+    let old_password = created["password"].as_str().expect("password").to_owned();
+    let username = created["username"].as_str().expect("username").to_owned();
+
+    let rotated = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &format!(
+            "/api/v1/servers/{}/databases/{database_id}/rotate-password",
+            fixture.server_id
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(rotated.status(), StatusCode::OK);
+    let rotated = json(rotated).await;
+    let new_password = rotated["password"].as_str().expect("password").to_owned();
+    assert_ne!(new_password, old_password);
+    assert_eq!(
+        fixture
+            .harness
+            .database_port
+            .user_password(host_uuid, &username),
+        Some(new_password.clone())
+    );
+
+    fixture
+        .harness
+        .database_port
+        .fail_rotations(Some("host refused".to_owned()));
+    let failed = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &format!(
+            "/api/v1/servers/{}/databases/{database_id}/rotate-password",
+            fixture.server_id
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(failed.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        fixture
+            .harness
+            .database_port
+            .user_password(host_uuid, &username),
+        Some(new_password.clone())
+    );
+
+    let deleted = call(
+        &app,
+        "DELETE",
+        &fixture.owner,
+        &format!(
+            "/api/v1/servers/{}/databases/{database_id}",
+            fixture.server_id
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+    assert!(
+        !fixture
+            .harness
+            .database_port
+            .database_exists(host_uuid, &username)
+    );
+    assert!(
+        !fixture
+            .harness
+            .database_port
+            .user_exists(host_uuid, &username)
+    );
+
+    let listed = json(
+        call(
+            &app,
+            "GET",
+            &fixture.owner,
+            &format!("/api/v1/servers/{}/databases", fixture.server_id),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(listed.as_array().expect("a list").len(), 0);
+}
+
+#[tokio::test]
+async fn client_database_creation_is_refused_when_the_feature_is_disabled() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let host = create_host(&app, &fixture.admin, vec![fixture.node], 10).await;
+
+    let mut state = fixture.harness.state.clone();
+    state.features = http_core::ClientFeatures::new(true, false);
+    let disabled = Router::new()
+        .merge(http_sessions::router())
+        .merge(http_databases::router())
+        .layer(SessionManagerLayer::new(fixture.harness.store.clone()))
+        .with_state(state);
+
+    let refused = call(
+        &disabled,
+        "POST",
+        &fixture.owner,
+        &format!("/api/v1/servers/{}/databases", fixture.server_id),
+        Some(serde_json::json!({
+            "host": host["id"].as_str().expect("an id"),
+            "name": "app",
+            "remote": "%"
+        })),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn deleting_a_host_with_databases_is_a_conflict_and_an_empty_host_deletes() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let host = create_host(&app, &fixture.admin, vec![fixture.node], 10).await;
+    let host_id = host["id"].as_str().expect("an id");
+    call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &format!("/api/v1/servers/{}/databases", fixture.server_id),
+        Some(serde_json::json!({
+            "host": host_id,
+            "name": "app",
+            "remote": "%"
+        })),
+    )
+    .await;
+
+    let conflict = call(
+        &app,
+        "DELETE",
+        &fixture.admin,
+        &format!("/api/v1/database-hosts/{host_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(conflict.status(), StatusCode::CONFLICT);
+
+    let empty = create_host(&app, &fixture.admin, vec![fixture.node], 10).await;
+    let deleted = call(
+        &app,
+        "DELETE",
+        &fixture.admin,
+        &format!(
+            "/api/v1/database-hosts/{}",
+            empty["id"].as_str().expect("an id")
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+    let missing = call(
+        &app,
+        "GET",
+        &fixture.admin,
+        &format!(
+            "/api/v1/database-hosts/{}",
+            empty["id"].as_str().expect("an id")
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+}

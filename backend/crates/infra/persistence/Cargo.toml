@@ -17,6 +17,7 @@ domain-nodes.workspace = true
 domain-servers.workspace = true
 domain-eggs.workspace = true
 domain-media.workspace = true
+domain-databases.workspace = true
 domain-storage.workspace = true
 domain-networking.workspace = true
 domain-firewall.workspace = true
@@ -52,6 +53,7 @@ domain-storage = { path = "../../domain/domain-storage", features = ["fakes"] }
 domain-networking = { path = "../../domain/domain-networking", features = ["fakes"] }
 domain-firewall = { path = "../../domain/domain-firewall", features = ["fakes"] }
 domain-backups = { path = "../../domain/domain-backups", features = ["fakes"] }
+domain-databases = { path = "../../domain/domain-databases", features = ["fakes"] }
 domain-operations = { path = "../../domain/domain-operations", features = ["fakes"] }
 domain-platform = { path = "../../domain/domain-platform", features = ["fakes"] }
 domain-access = { path = "../../domain/domain-access", features = ["fakes"] }

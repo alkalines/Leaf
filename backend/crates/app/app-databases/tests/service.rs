@@ -1,0 +1,860 @@
+//! Service tests for database hosts and server databases over the in-memory
+//! repositories and the fake remote host.
+
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
+
+use app_databases::{DatabaseService, NewDatabaseHost, NewServerDatabase, UpdateDatabaseHost};
+use app_operations::{ActivityDraft, ActivitySink};
+use domain_databases::fakes::{
+    FakeDatabaseHost, InMemoryDatabaseHostRepository, InMemoryServerDatabaseRepository,
+};
+use domain_databases::{DatabaseHostRepository, ServerDatabaseRepository};
+use domain_servers::fakes::InMemoryServerRepository;
+use domain_servers::{
+    FeatureLimits, Server, ServerKind, ServerOwner, ServerRepository, ServerSpec,
+};
+use leaf_kernel::error::DomainError;
+use leaf_kernel::fakes::ReverseCipher;
+use leaf_kernel::id::{NodeId, ServerId, UserId};
+
+#[derive(Default)]
+struct RecordingActivity {
+    drafts: Mutex<Vec<ActivityDraft>>,
+}
+
+impl RecordingActivity {
+    fn events(&self) -> Vec<String> {
+        self.drafts
+            .lock()
+            .expect("lock")
+            .iter()
+            .map(|draft| draft.event.clone())
+            .collect()
+    }
+}
+
+#[async_trait::async_trait]
+impl ActivitySink for RecordingActivity {
+    async fn record(&self, activity: ActivityDraft) -> Result<(), DomainError> {
+        self.drafts.lock().expect("lock").push(activity);
+        Ok(())
+    }
+}
+
+struct Fixture {
+    service: DatabaseService,
+    hosts: Arc<InMemoryDatabaseHostRepository>,
+    databases: Arc<InMemoryServerDatabaseRepository>,
+    port: Arc<FakeDatabaseHost>,
+    servers: Arc<InMemoryServerRepository>,
+    activity: Arc<RecordingActivity>,
+}
+
+fn fixture() -> Fixture {
+    let hosts = Arc::new(InMemoryDatabaseHostRepository::default());
+    let databases = Arc::new(InMemoryServerDatabaseRepository::default());
+    let port = Arc::new(FakeDatabaseHost::default());
+    let servers = Arc::new(InMemoryServerRepository::default());
+    let activity = Arc::new(RecordingActivity::default());
+    let service = DatabaseService::new(
+        hosts.clone(),
+        databases.clone(),
+        port.clone(),
+        servers.clone(),
+        Arc::new(ReverseCipher),
+        activity.clone(),
+    );
+    Fixture {
+        service,
+        hosts,
+        databases,
+        port,
+        servers,
+        activity,
+    }
+}
+
+fn new_host(node: NodeId, max_databases: u32) -> NewDatabaseHost {
+    NewDatabaseHost {
+        name: "primary".to_owned(),
+        hostname: "db.internal".to_owned(),
+        port: 3306,
+        username: "root".to_owned(),
+        password: "secret".to_owned(),
+        max_databases,
+        nodes: vec![node],
+    }
+}
+
+fn server(owner: UserId, node: NodeId, database_limit: u32) -> Server {
+    let spec = ServerSpec::builder()
+        .cores(1)
+        .memory_mb(512)
+        .disk_gb(10)
+        .image("images:alpine/3.22")
+        .build()
+        .expect("a valid spec");
+    let mut server = Server::new(
+        ServerId::new(),
+        ServerOwner::User(owner),
+        node,
+        "mine".to_owned(),
+        ServerKind::Container,
+        spec,
+    )
+    .expect("a valid server");
+    server.set_feature_limits(FeatureLimits::new(database_limit, 0, 0));
+    server
+}
+
+#[tokio::test]
+async fn creating_a_host_encrypts_the_password_and_reports_not_full() {
+    let fixture = fixture();
+    let node = NodeId::new();
+
+    let summary = fixture
+        .service
+        .create_host(new_host(node, 10), None)
+        .await
+        .expect("created");
+
+    assert_eq!(summary.host.port(), 3306);
+    assert_eq!(summary.host.max_databases(), 10);
+    assert_eq!(summary.database_count, 0);
+    assert!(!summary.full);
+    assert!(summary.host.has_credentials());
+    assert_ne!(summary.host.password_ciphertext(), "secret");
+    assert_eq!(summary.host.nodes(), &BTreeSet::from([node]));
+
+    let stored = fixture
+        .hosts
+        .list()
+        .await
+        .expect("lists")
+        .into_iter()
+        .find(|host| host.id() == summary.host.id())
+        .expect("stored");
+    assert_ne!(stored.password_ciphertext(), "secret");
+}
+
+#[tokio::test]
+async fn a_host_reports_full_at_its_limit_and_refuses_new_databases() {
+    let fixture = fixture();
+    let node = NodeId::new();
+    let owner = UserId::new();
+    let record = server(owner, node, 5);
+    fixture.servers.create(&record).await.expect("stored");
+    let host = fixture
+        .service
+        .create_host(new_host(node, 1), None)
+        .await
+        .expect("created");
+
+    fixture
+        .service
+        .create_database(
+            owner,
+            record.id(),
+            NewServerDatabase {
+                host_id: Some(host.host.id()),
+                name: "app".to_owned(),
+                remote: "%".to_owned(),
+                max_connections: None,
+            },
+        )
+        .await
+        .expect("created");
+
+    let listed = fixture.service.list_hosts(None).await.expect("lists");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].database_count, 1);
+    assert!(listed[0].full);
+
+    let error = fixture
+        .service
+        .create_database(
+            owner,
+            record.id(),
+            NewServerDatabase {
+                host_id: Some(host.host.id()),
+                name: "second".to_owned(),
+                remote: "%".to_owned(),
+                max_connections: None,
+            },
+        )
+        .await
+        .expect_err("host is full");
+    assert!(matches!(error, DomainError::Conflict(_)), "{error}");
+}
+
+#[tokio::test]
+async fn a_restricted_admin_sees_and_chooses_only_accessible_nodes() {
+    let fixture = fixture();
+    let first = NodeId::new();
+    let second = NodeId::new();
+    let global = fixture
+        .service
+        .create_host(new_host(first, 10), None)
+        .await
+        .expect("created")
+        .host;
+    let mut global_new = new_host(first, 10);
+    global_new.name = "global".to_owned();
+    global_new.nodes = Vec::new();
+    let global_host = fixture
+        .service
+        .create_host(global_new, None)
+        .await
+        .expect("created")
+        .host;
+    let mut foreign_new = new_host(second, 10);
+    foreign_new.name = "foreign".to_owned();
+    let foreign = fixture
+        .service
+        .create_host(foreign_new, None)
+        .await
+        .expect("created")
+        .host;
+
+    let allowed = BTreeSet::from([first]);
+    let visible = fixture
+        .service
+        .list_hosts(Some(&allowed))
+        .await
+        .expect("lists");
+    let ids: Vec<_> = visible.iter().map(|summary| summary.host.id()).collect();
+    assert!(ids.contains(&global.id()));
+    assert!(ids.contains(&global_host.id()));
+    assert!(!ids.contains(&foreign.id()));
+
+    let error = fixture
+        .service
+        .host(foreign.id(), Some(&allowed))
+        .await
+        .expect_err("invisible");
+    assert!(matches!(error, DomainError::NotFound { .. }), "{error}");
+
+    let error = fixture
+        .service
+        .create_host(new_host(second, 10), Some(&allowed))
+        .await
+        .expect_err("node outside scope");
+    assert_eq!(error, DomainError::Forbidden);
+
+    let error = fixture
+        .service
+        .update_host(
+            global.id(),
+            UpdateDatabaseHost {
+                nodes: Some(vec![second]),
+                ..UpdateDatabaseHost::default()
+            },
+            Some(&allowed),
+        )
+        .await
+        .expect_err("node outside scope");
+    assert_eq!(error, DomainError::Forbidden);
+}
+
+#[tokio::test]
+async fn updating_a_host_reencrypts_a_new_password_and_keeps_the_old_one() {
+    let fixture = fixture();
+    let node = NodeId::new();
+    let host = fixture
+        .service
+        .create_host(new_host(node, 10), None)
+        .await
+        .expect("created")
+        .host;
+    let before = host.password_ciphertext().to_owned();
+
+    let updated = fixture
+        .service
+        .update_host(
+            host.id(),
+            UpdateDatabaseHost {
+                password: Some("rotated".to_owned()),
+                max_databases: Some(5),
+                ..UpdateDatabaseHost::default()
+            },
+            None,
+        )
+        .await
+        .expect("updated");
+    assert_ne!(updated.host.password_ciphertext(), before);
+    assert_ne!(updated.host.password_ciphertext(), "rotated");
+    assert_eq!(updated.host.max_databases(), 5);
+
+    let unchanged = fixture
+        .service
+        .update_host(
+            host.id(),
+            UpdateDatabaseHost {
+                name: Some("renamed".to_owned()),
+                ..UpdateDatabaseHost::default()
+            },
+            None,
+        )
+        .await
+        .expect("updated");
+    assert_eq!(unchanged.host.name(), "renamed");
+    assert_eq!(
+        unchanged.host.password_ciphertext(),
+        updated.host.password_ciphertext()
+    );
+}
+
+#[tokio::test]
+async fn a_host_holding_databases_cannot_be_deleted() {
+    let fixture = fixture();
+    let node = NodeId::new();
+    let owner = UserId::new();
+    let record = server(owner, node, 5);
+    fixture.servers.create(&record).await.expect("stored");
+    let host = fixture
+        .service
+        .create_host(new_host(node, 10), None)
+        .await
+        .expect("created")
+        .host;
+    fixture
+        .service
+        .create_database(
+            owner,
+            record.id(),
+            NewServerDatabase {
+                host_id: Some(host.id()),
+                name: "app".to_owned(),
+                remote: "%".to_owned(),
+                max_connections: None,
+            },
+        )
+        .await
+        .expect("created");
+
+    let error = fixture
+        .service
+        .delete_host(host.id(), None)
+        .await
+        .expect_err("still holds databases");
+    assert!(matches!(error, DomainError::Conflict(_)), "{error}");
+
+    let empty = fixture
+        .service
+        .create_host(new_host(node, 10), None)
+        .await
+        .expect("created")
+        .host;
+    fixture
+        .service
+        .delete_host(empty.id(), None)
+        .await
+        .expect("deleted");
+    assert!(
+        fixture
+            .hosts
+            .find_by_id(empty.id())
+            .await
+            .expect("lookup")
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn creating_a_database_provisions_the_prefixed_objects_and_returns_the_password() {
+    let fixture = fixture();
+    let node = NodeId::new();
+    let owner = UserId::new();
+    let record = server(owner, node, 5);
+    fixture.servers.create(&record).await.expect("stored");
+    let host = fixture
+        .service
+        .create_host(new_host(node, 10), None)
+        .await
+        .expect("created")
+        .host;
+
+    let created = fixture
+        .service
+        .create_database(
+            owner,
+            record.id(),
+            NewServerDatabase {
+                host_id: Some(host.id()),
+                name: "app".to_owned(),
+                remote: "127.0.0.1".to_owned(),
+                max_connections: Some(50),
+            },
+        )
+        .await
+        .expect("created");
+
+    let expected_name = format!("{}_app", record.short_id());
+    assert_eq!(created.database.name(), expected_name);
+    assert_eq!(created.database.username(), expected_name);
+    assert!(fixture.port.database_exists(host.id(), &expected_name));
+    assert!(fixture.port.user_exists(host.id(), &expected_name));
+    let password = created.password.expect("password is returned");
+    assert_eq!(
+        fixture.port.user_password(host.id(), &expected_name),
+        Some(password.clone())
+    );
+    assert_eq!(
+        fixture.port.user_max_connections(host.id(), &expected_name),
+        Some(Some(50))
+    );
+    assert_ne!(created.database.password_ciphertext(), password);
+    assert_eq!(fixture.activity.events(), vec!["server:database.create"]);
+}
+
+#[tokio::test]
+async fn an_invalid_database_name_is_rejected_before_reaching_the_host() {
+    let fixture = fixture();
+    let node = NodeId::new();
+    let owner = UserId::new();
+    let record = server(owner, node, 5);
+    fixture.servers.create(&record).await.expect("stored");
+    let host = fixture
+        .service
+        .create_host(new_host(node, 10), None)
+        .await
+        .expect("created")
+        .host;
+
+    let error = fixture
+        .service
+        .create_database(
+            owner,
+            record.id(),
+            NewServerDatabase {
+                host_id: Some(host.id()),
+                name: "app;drop".to_owned(),
+                remote: "%".to_owned(),
+                max_connections: None,
+            },
+        )
+        .await
+        .expect_err("invalid name");
+    assert!(matches!(error, DomainError::Validation { .. }), "{error}");
+    assert_eq!(fixture.port.calls(), Vec::<String>::new());
+    assert_eq!(
+        fixture
+            .databases
+            .list_by_server(record.id())
+            .await
+            .expect("lists"),
+        Vec::<domain_databases::ServerDatabase>::new()
+    );
+}
+
+#[tokio::test]
+async fn a_name_needing_quoting_is_accepted_and_reaches_the_host_with_its_prefix() {
+    let fixture = fixture();
+    let node = NodeId::new();
+    let owner = UserId::new();
+    let record = server(owner, node, 5);
+    fixture.servers.create(&record).await.expect("stored");
+    let host = fixture
+        .service
+        .create_host(new_host(node, 10), None)
+        .await
+        .expect("created")
+        .host;
+
+    let created = fixture
+        .service
+        .create_database(
+            owner,
+            record.id(),
+            NewServerDatabase {
+                host_id: Some(host.id()),
+                name: "app-db".to_owned(),
+                remote: "%".to_owned(),
+                max_connections: None,
+            },
+        )
+        .await
+        .expect("created");
+    assert_eq!(
+        created.database.name(),
+        format!("{}_app-db", record.short_id())
+    );
+    assert!(
+        fixture
+            .port
+            .database_exists(host.id(), created.database.name())
+    );
+}
+
+#[tokio::test]
+async fn the_server_limit_is_refused_with_conflict() {
+    let fixture = fixture();
+    let node = NodeId::new();
+    let owner = UserId::new();
+    let record = server(owner, node, 1);
+    fixture.servers.create(&record).await.expect("stored");
+    let host = fixture
+        .service
+        .create_host(new_host(node, 10), None)
+        .await
+        .expect("created")
+        .host;
+    fixture
+        .service
+        .create_database(
+            owner,
+            record.id(),
+            NewServerDatabase {
+                host_id: Some(host.id()),
+                name: "first".to_owned(),
+                remote: "%".to_owned(),
+                max_connections: None,
+            },
+        )
+        .await
+        .expect("created");
+
+    let error = fixture
+        .service
+        .create_database(
+            owner,
+            record.id(),
+            NewServerDatabase {
+                host_id: Some(host.id()),
+                name: "second".to_owned(),
+                remote: "%".to_owned(),
+                max_connections: None,
+            },
+        )
+        .await
+        .expect_err("server limit reached");
+    assert!(matches!(error, DomainError::Conflict(_)), "{error}");
+}
+
+#[tokio::test]
+async fn a_server_node_without_a_linked_host_is_refused_with_conflict() {
+    let fixture = fixture();
+    let node = NodeId::new();
+    let other = NodeId::new();
+    let owner = UserId::new();
+    let record = server(owner, node, 5);
+    fixture.servers.create(&record).await.expect("stored");
+    fixture
+        .service
+        .create_host(new_host(other, 10), None)
+        .await
+        .expect("created");
+
+    let error = fixture
+        .service
+        .create_database(
+            owner,
+            record.id(),
+            NewServerDatabase {
+                host_id: None,
+                name: "app".to_owned(),
+                remote: "%".to_owned(),
+                max_connections: None,
+            },
+        )
+        .await
+        .expect_err("no linked host");
+    assert!(matches!(error, DomainError::Conflict(_)), "{error}");
+}
+
+#[tokio::test]
+async fn a_global_host_is_refused_when_random_selection_is_disabled() {
+    let fixture = fixture();
+    let node = NodeId::new();
+    let owner = UserId::new();
+    let record = server(owner, node, 5);
+    fixture.servers.create(&record).await.expect("stored");
+    let mut global_new = new_host(node, 10);
+    global_new.nodes = Vec::new();
+    let global = fixture
+        .service
+        .create_host(global_new, None)
+        .await
+        .expect("created")
+        .host;
+
+    let error = fixture
+        .service
+        .create_database(
+            owner,
+            record.id(),
+            NewServerDatabase {
+                host_id: Some(global.id()),
+                name: "app".to_owned(),
+                remote: "%".to_owned(),
+                max_connections: None,
+            },
+        )
+        .await
+        .expect_err("global host needs random selection");
+    assert!(matches!(error, DomainError::Conflict(_)), "{error}");
+    assert_eq!(fixture.port.calls(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn listing_hides_passwords_unless_revealed() {
+    let fixture = fixture();
+    let node = NodeId::new();
+    let owner = UserId::new();
+    let record = server(owner, node, 5);
+    fixture.servers.create(&record).await.expect("stored");
+    let host = fixture
+        .service
+        .create_host(new_host(node, 10), None)
+        .await
+        .expect("created")
+        .host;
+    let created = fixture
+        .service
+        .create_database(
+            owner,
+            record.id(),
+            NewServerDatabase {
+                host_id: Some(host.id()),
+                name: "app".to_owned(),
+                remote: "%".to_owned(),
+                max_connections: None,
+            },
+        )
+        .await
+        .expect("created");
+    let password = created.password.clone().expect("returned");
+
+    let hidden = fixture
+        .service
+        .list_databases(record.id(), false)
+        .await
+        .expect("lists");
+    assert_eq!(hidden.len(), 1);
+    assert_eq!(hidden[0].password, None);
+
+    let revealed = fixture
+        .service
+        .list_databases(record.id(), true)
+        .await
+        .expect("lists");
+    assert_eq!(revealed[0].password, Some(password));
+}
+
+#[tokio::test]
+async fn rotating_a_password_changes_the_remote_and_stored_credentials() {
+    let fixture = fixture();
+    let node = NodeId::new();
+    let owner = UserId::new();
+    let record = server(owner, node, 5);
+    fixture.servers.create(&record).await.expect("stored");
+    let host = fixture
+        .service
+        .create_host(new_host(node, 10), None)
+        .await
+        .expect("created")
+        .host;
+    let created = fixture
+        .service
+        .create_database(
+            owner,
+            record.id(),
+            NewServerDatabase {
+                host_id: Some(host.id()),
+                name: "app".to_owned(),
+                remote: "%".to_owned(),
+                max_connections: None,
+            },
+        )
+        .await
+        .expect("created");
+    let old_password = created.password.expect("returned");
+
+    let rotated = fixture
+        .service
+        .rotate_password(owner, record.id(), created.database.id())
+        .await
+        .expect("rotated");
+    let new_password = rotated.password.expect("returned");
+    assert_ne!(new_password, old_password);
+    assert_eq!(
+        fixture
+            .port
+            .user_password(host.id(), created.database.username()),
+        Some(new_password.clone())
+    );
+    assert_ne!(rotated.database.password_ciphertext(), new_password);
+
+    let revealed = fixture
+        .service
+        .list_databases(record.id(), true)
+        .await
+        .expect("lists");
+    assert_eq!(revealed[0].password, Some(new_password));
+    assert_eq!(
+        fixture.activity.events(),
+        vec!["server:database.create", "server:database.rotate"]
+    );
+}
+
+#[tokio::test]
+async fn a_failed_rotation_leaves_the_existing_account_usable() {
+    let fixture = fixture();
+    let node = NodeId::new();
+    let owner = UserId::new();
+    let record = server(owner, node, 5);
+    fixture.servers.create(&record).await.expect("stored");
+    let host = fixture
+        .service
+        .create_host(new_host(node, 10), None)
+        .await
+        .expect("created")
+        .host;
+    let created = fixture
+        .service
+        .create_database(
+            owner,
+            record.id(),
+            NewServerDatabase {
+                host_id: Some(host.id()),
+                name: "app".to_owned(),
+                remote: "%".to_owned(),
+                max_connections: None,
+            },
+        )
+        .await
+        .expect("created");
+    let old_password = created.password.clone().expect("returned");
+    let before = created.database.password_ciphertext().to_owned();
+    fixture.port.fail_rotations(Some("host refused".to_owned()));
+
+    let error = fixture
+        .service
+        .rotate_password(owner, record.id(), created.database.id())
+        .await
+        .expect_err("rotation failed");
+    assert!(matches!(error, DomainError::Unavailable(_)), "{error}");
+    assert_eq!(
+        fixture
+            .port
+            .user_password(host.id(), created.database.username()),
+        Some(old_password.clone())
+    );
+
+    let stored = fixture
+        .databases
+        .find_by_id(created.database.id())
+        .await
+        .expect("lookup")
+        .expect("stored");
+    assert_eq!(stored.password_ciphertext(), before);
+    let revealed = fixture
+        .service
+        .list_databases(record.id(), true)
+        .await
+        .expect("lists");
+    assert_eq!(revealed[0].password, Some(old_password));
+    assert_eq!(fixture.activity.events(), vec!["server:database.create"]);
+}
+
+#[tokio::test]
+async fn deleting_a_database_removes_the_remote_objects_and_record() {
+    let fixture = fixture();
+    let node = NodeId::new();
+    let owner = UserId::new();
+    let record = server(owner, node, 5);
+    fixture.servers.create(&record).await.expect("stored");
+    let host = fixture
+        .service
+        .create_host(new_host(node, 10), None)
+        .await
+        .expect("created")
+        .host;
+    let created = fixture
+        .service
+        .create_database(
+            owner,
+            record.id(),
+            NewServerDatabase {
+                host_id: Some(host.id()),
+                name: "app".to_owned(),
+                remote: "%".to_owned(),
+                max_connections: None,
+            },
+        )
+        .await
+        .expect("created");
+
+    fixture
+        .service
+        .delete_database(owner, record.id(), created.database.id())
+        .await
+        .expect("deleted");
+
+    assert!(
+        !fixture
+            .port
+            .database_exists(host.id(), created.database.name())
+    );
+    assert!(
+        !fixture
+            .port
+            .user_exists(host.id(), created.database.username())
+    );
+    assert!(
+        fixture
+            .databases
+            .find_by_id(created.database.id())
+            .await
+            .expect("lookup")
+            .is_none()
+    );
+    assert_eq!(
+        fixture.activity.events(),
+        vec!["server:database.create", "server:database.delete"]
+    );
+}
+
+#[tokio::test]
+async fn a_database_of_another_server_cannot_be_rotated_or_deleted() {
+    let fixture = fixture();
+    let node = NodeId::new();
+    let owner = UserId::new();
+    let record = server(owner, node, 5);
+    fixture.servers.create(&record).await.expect("stored");
+    let host = fixture
+        .service
+        .create_host(new_host(node, 10), None)
+        .await
+        .expect("created")
+        .host;
+    let created = fixture
+        .service
+        .create_database(
+            owner,
+            record.id(),
+            NewServerDatabase {
+                host_id: Some(host.id()),
+                name: "app".to_owned(),
+                remote: "%".to_owned(),
+                max_connections: None,
+            },
+        )
+        .await
+        .expect("created");
+
+    let other_server = ServerId::new();
+    let rotate = fixture
+        .service
+        .rotate_password(owner, other_server, created.database.id())
+        .await
+        .expect_err("foreign database");
+    assert!(matches!(rotate, DomainError::NotFound { .. }), "{rotate}");
+    let delete = fixture
+        .service
+        .delete_database(owner, other_server, created.database.id())
+        .await
+        .expect_err("foreign database");
+    assert!(matches!(delete, DomainError::NotFound { .. }), "{delete}");
+}

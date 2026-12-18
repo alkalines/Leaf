@@ -223,6 +223,16 @@ pub enum Permission {
     LogList,
     /// Read one log record.
     LogView,
+    /// Read database hosts.
+    DatabaseList,
+    /// Read one database host.
+    DatabaseView,
+    /// Create a database host.
+    DatabaseCreate,
+    /// Change a database host.
+    DatabaseUpdate,
+    /// Delete a database host.
+    DatabaseDelete,
     /// Delete log records.
     LogDelete,
     /// Read notices.
@@ -440,6 +450,11 @@ impl Permission {
         Self::VpcUpdate,
         Self::VpcDelete,
         Self::FirewallList,
+        Self::DatabaseList,
+        Self::DatabaseView,
+        Self::DatabaseCreate,
+        Self::DatabaseUpdate,
+        Self::DatabaseDelete,
         Self::FirewallView,
         Self::FirewallCreate,
         Self::FirewallUpdate,
@@ -612,6 +627,11 @@ impl Permission {
             Self::DnsDelete => "dns delete",
             Self::VpcList => "vpc list",
             Self::VpcView => "vpc view",
+            Self::DatabaseList => "database list",
+            Self::DatabaseView => "database view",
+            Self::DatabaseCreate => "database create",
+            Self::DatabaseUpdate => "database update",
+            Self::DatabaseDelete => "database delete",
             Self::VpcCreate => "vpc create",
             Self::VpcUpdate => "vpc update",
             Self::VpcDelete => "vpc delete",

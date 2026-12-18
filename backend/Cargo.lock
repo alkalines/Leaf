@@ -398,6 +398,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "app-databases"
+version = "0.1.0"
+dependencies = [
+ "app-operations",
+ "async-trait",
+ "domain-databases",
+ "domain-servers",
+ "leaf-kernel",
+ "rand 0.10.5",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "workspace-hack",
+]
+
+[[package]]
 name = "app-dns"
 version = "0.1.0"
 dependencies = [
@@ -2282,6 +2299,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "domain-databases"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-databases",
+ "leaf-kernel",
+ "serde",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
 name = "domain-eggs"
 version = "0.1.0"
 dependencies = [
@@ -3396,6 +3427,7 @@ dependencies = [
  "app-auth",
  "app-backups",
  "app-clustering",
+ "app-databases",
  "app-dns",
  "app-eggs",
  "app-firewall",
@@ -3415,6 +3447,7 @@ dependencies = [
  "domain-access",
  "domain-api-keys",
  "domain-backups",
+ "domain-databases",
  "domain-eggs",
  "domain-firewall",
  "domain-media",
@@ -3440,6 +3473,29 @@ dependencies = [
  "tracing",
  "utoipa",
  "uuid",
+ "workspace-hack",
+]
+
+[[package]]
+name = "http-databases"
+version = "0.1.0"
+dependencies = [
+ "app-databases",
+ "axum",
+ "domain-access",
+ "domain-databases",
+ "domain-servers",
+ "http-core",
+ "http-sessions",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "tower-sessions",
+ "tracing",
+ "utoipa",
  "workspace-hack",
 ]
 
@@ -4555,6 +4611,7 @@ dependencies = [
  "app-auth",
  "app-backups",
  "app-clustering",
+ "app-databases",
  "app-dns",
  "app-eggs",
  "app-firewall",
@@ -4577,6 +4634,7 @@ dependencies = [
  "db-entities",
  "domain-access",
  "domain-api-keys",
+ "domain-databases",
  "domain-mounts",
  "domain-nodes",
  "domain-operations",
@@ -4591,6 +4649,7 @@ dependencies = [
  "http-api-keys",
  "http-backups",
  "http-core",
+ "http-databases",
  "http-eggs",
  "http-firewall",
  "http-media",
@@ -5447,6 +5506,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
+ "domain-databases",
  "domain-platform",
  "domain-users",
  "flate2",
@@ -5461,6 +5521,7 @@ dependencies = [
  "sea-orm",
  "serde",
  "serde_json",
+ "sqlx",
  "sysinfo",
  "tar",
  "tokio",
@@ -5588,6 +5649,7 @@ dependencies = [
  "domain-access",
  "domain-api-keys",
  "domain-backups",
+ "domain-databases",
  "domain-eggs",
  "domain-firewall",
  "domain-media",
@@ -9271,6 +9333,7 @@ dependencies = [
  "futures-sink",
  "futures-task",
  "futures-util",
+ "generic-array",
  "getrandom 0.2.17",
  "getrandom 0.3.4",
  "getrandom 0.4.4",
@@ -9320,6 +9383,7 @@ dependencies = [
  "sqlx-core",
  "sqlx-macros",
  "sqlx-macros-core",
+ "sqlx-mysql",
  "sqlx-postgres",
  "subtle",
  "syn 2.0.119",

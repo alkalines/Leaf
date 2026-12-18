@@ -1,0 +1,36 @@
+[package]
+name = "http-databases"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+domain-access.workspace = true
+domain-databases.workspace = true
+domain-servers.workspace = true
+http-core.workspace = true
+app-databases.workspace = true
+leaf-kernel.workspace = true
+axum.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+utoipa.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+workspace-hack = { version = "0.1", path = "../../workspace-hack" }
+
+[dev-dependencies]
+http-core = { workspace = true, features = ["testing"] }
+domain-access = { workspace = true, features = ["fakes"] }
+domain-databases = { workspace = true, features = ["fakes"] }
+domain-servers = { workspace = true, features = ["fakes"] }
+http-sessions.workspace = true
+tower.workspace = true
+tower-sessions.workspace = true
+tokio.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
