@@ -688,11 +688,6 @@ async fn build_state(
         users.clone(),
         activity_service.clone(),
     ));
-    let installer_service = Arc::new(installer::build_installer(
-        config,
-        auth.clone(),
-        access.clone(),
-    ));
     let authority = CertificateAuthority::load(&config.pki_dir)
         .with_context(|| format!("loading the certificate authority from {}", config.pki_dir))?;
     let node_service = Arc::new(NodeService::new(
@@ -771,6 +766,12 @@ async fn build_state(
         )),
         Arc::new(PgEggCatalogCache::new(connection.clone())),
         Arc::new(JsonEggDocumentImporter),
+    ));
+    let installer_service = Arc::new(installer::build_installer(
+        config,
+        auth.clone(),
+        access.clone(),
+        egg_catalog.clone(),
     ));
     let databases = Arc::new(DatabaseService::new(
         Arc::new(PgDatabaseHostRepository::new(connection.clone())),

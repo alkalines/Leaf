@@ -7,10 +7,11 @@ use std::sync::Arc;
 
 use app_access::AccessService;
 use app_auth::AuthService;
+use app_eggs::EggCatalogService;
 use app_installer::{InstallerPorts, InstallerService};
 use domain_installer::{
-    CatalogCategory, DatabaseConfig, DatabaseProvisioner, EggCatalog, EnvironmentDocument,
-    EnvironmentWriter, InstallationMarker, Requirement, RequirementsProbe,
+    CatalogCategory, CatalogEgg, DatabaseConfig, DatabaseProvisioner, EggCatalog,
+    EnvironmentDocument, EnvironmentWriter, InstallationMarker, Requirement, RequirementsProbe,
 };
 use leaf_config::ApiConfig;
 use leaf_kernel::error::DomainError;
@@ -24,6 +25,7 @@ pub fn build_installer(
     config: &ApiConfig,
     auth: Arc<AuthService>,
     access: Arc<AccessService>,
+    egg_catalog: Arc<EggCatalogService>,
 ) -> InstallerService {
     let marker_path = PathBuf::from(&config.installer_marker_path);
     let environment_path = PathBuf::from(&config.installer_environment_file);
@@ -41,7 +43,7 @@ pub fn build_installer(
             )),
             database: Arc::new(PostgresDatabaseProvisioner),
             environment: Arc::new(FileEnvironmentWriter::new(environment_path)),
-            eggs: Arc::new(FileEggCatalog::new(catalog_path)),
+            eggs: Arc::new(FileEggCatalog::new(catalog_path, egg_catalog)),
             auth,
             access,
         },
@@ -267,45 +269,322 @@ impl EnvironmentWriter for FileEnvironmentWriter {
 }
 
 /// The JSON document the installer's content step offers.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 struct CatalogDocument {
     #[serde(default)]
-    categories: Vec<CatalogCategory>,
+    categories: Vec<CatalogCategoryDocument>,
 }
 
-/// Reads the egg catalog from its JSON document.
+#[derive(Debug, Deserialize)]
+struct CatalogCategoryDocument {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    eggs: Vec<serde_json::Value>,
+}
+
+/// Reads the egg catalog from its JSON document and imports the chosen eggs
+/// into the panel's egg library.
 ///
-/// Installing a chosen egg is the integration point for the egg catalog
-/// (task 6.2b): until that lands, the selection is recorded in the log and the
-/// panel's egg library is untouched.
+/// Each catalog entry is an egg document, an entry carrying an inline
+/// `document`, a `path` relative to the catalog file, a `url`, or an `id`
+/// reference into the configured egg catalog index.
 pub struct FileEggCatalog {
     path: PathBuf,
+    catalog: Arc<EggCatalogService>,
 }
 
 impl FileEggCatalog {
-    /// Build the adapter over its catalog document path.
+    /// Build the adapter over its catalog document path and the egg catalog
+    /// service that stores imported eggs.
     #[must_use]
-    pub fn new(path: PathBuf) -> Self {
-        Self { path }
+    pub fn new(path: PathBuf, catalog: Arc<EggCatalogService>) -> Self {
+        Self { path, catalog }
+    }
+
+    async fn load(&self) -> Result<CatalogDocument, DomainError> {
+        match tokio::fs::read_to_string(&self.path).await {
+            Ok(contents) => serde_json::from_str(&contents)
+                .map_err(|error| DomainError::validation("egg_catalog", error.to_string())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Ok(CatalogDocument::default())
+            }
+            Err(error) => Err(DomainError::unavailable(format!("egg catalog: {error}"))),
+        }
+    }
+
+    async fn install_entry(
+        &self,
+        egg_id: &str,
+        entry: &serde_json::Value,
+    ) -> Result<(), DomainError> {
+        if let Some(document) = entry.get("document") {
+            let document = match document {
+                serde_json::Value::String(text) => text.clone(),
+                other => egg_document_text(egg_id, other)?,
+            };
+            return self
+                .catalog
+                .install_from_document(&document)
+                .await
+                .map(|_| ());
+        }
+        if let Some(path) = string_field(entry, "path") {
+            let path = self.resolve_path(path);
+            let document = tokio::fs::read_to_string(&path).await.map_err(|error| {
+                DomainError::unavailable(format!("egg document {}: {error}", path.display()))
+            })?;
+            return self
+                .catalog
+                .install_from_document(&document)
+                .await
+                .map(|_| ());
+        }
+        if let Some(url) = string_field(entry, "url") {
+            return self.catalog.install_from_url(url).await.map(|_| ());
+        }
+        if is_egg_document(entry) {
+            let document = egg_document_text(egg_id, entry)?;
+            return self
+                .catalog
+                .install_from_document(&document)
+                .await
+                .map(|_| ());
+        }
+        self.catalog.install_from_catalog(egg_id).await.map(|_| ())
+    }
+
+    fn resolve_path(&self, path: &str) -> PathBuf {
+        let candidate = Path::new(path);
+        if candidate.is_absolute() {
+            return candidate.to_path_buf();
+        }
+        match self.path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent.join(candidate),
+            _ => candidate.to_path_buf(),
+        }
     }
 }
 
 #[async_trait::async_trait]
 impl EggCatalog for FileEggCatalog {
     async fn catalog(&self) -> Result<Vec<CatalogCategory>, DomainError> {
-        match tokio::fs::read_to_string(&self.path).await {
-            Ok(contents) => {
-                let document: CatalogDocument = serde_json::from_str(&contents)
-                    .map_err(|error| DomainError::validation("egg_catalog", error.to_string()))?;
-                Ok(document.categories)
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(error) => Err(DomainError::unavailable(format!("egg catalog: {error}"))),
-        }
+        let document = self.load().await?;
+        Ok(document
+            .categories
+            .into_iter()
+            .map(|category| CatalogCategory {
+                name: category.name,
+                eggs: category
+                    .eggs
+                    .iter()
+                    .filter_map(|entry| {
+                        let id = catalog_egg_id(entry)?;
+                        Some(CatalogEgg {
+                            id: id.to_owned(),
+                            name: egg_display(entry, "name").unwrap_or(id).to_owned(),
+                            description: egg_display(entry, "description")
+                                .unwrap_or_default()
+                                .to_owned(),
+                        })
+                    })
+                    .collect(),
+            })
+            .collect())
     }
 
     async fn install(&self, egg_id: &str) -> Result<(), DomainError> {
-        tracing::info!(egg_id, "installer selected a catalog egg for installation");
-        Ok(())
+        let document = self.load().await?;
+        let entry = document
+            .categories
+            .iter()
+            .flat_map(|category| category.eggs.iter())
+            .find(|entry| catalog_egg_id(entry) == Some(egg_id))
+            .ok_or_else(|| DomainError::not_found("catalog egg"))?;
+        match self.install_entry(egg_id, entry).await {
+            Ok(()) => {
+                tracing::info!(egg_id, "installed a catalog egg into the egg library");
+                Ok(())
+            }
+            Err(DomainError::Conflict(_)) => {
+                tracing::info!(egg_id, "catalog egg is already in the egg library");
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
+    }
+}
+
+fn string_field<'a>(entry: &'a serde_json::Value, key: &str) -> Option<&'a str> {
+    entry
+        .get(key)
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+}
+
+fn egg_display<'a>(entry: &'a serde_json::Value, key: &str) -> Option<&'a str> {
+    string_field(entry, key).or_else(|| {
+        entry
+            .get("document")
+            .and_then(|document| string_field(document, key))
+    })
+}
+
+fn catalog_egg_id(entry: &serde_json::Value) -> Option<&str> {
+    string_field(entry, "id").or_else(|| egg_display(entry, "identifier"))
+}
+
+fn is_egg_document(entry: &serde_json::Value) -> bool {
+    ["docker_images", "startup_commands", "startup"]
+        .iter()
+        .any(|key| entry.get(*key).is_some())
+}
+
+fn egg_document_text(egg_id: &str, document: &serde_json::Value) -> Result<String, DomainError> {
+    let mut document = document.clone();
+    if let Some(object) = document.as_object_mut() {
+        object
+            .entry("identifier")
+            .or_insert_with(|| serde_json::Value::String(egg_id.to_owned()));
+    }
+    serde_json::to_string(&document)
+        .map_err(|error| DomainError::validation("egg_catalog", error.to_string()))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use app_installer::InstallerPorts;
+    use domain_installer::{
+        AdminAccount, CacheConfig, DatabaseConfig, EnvironmentConfig, InstallationRequest,
+        QueueConfig, Requirement, SessionConfig,
+    };
+    use http_core::testing::Harness;
+    use leaf_kernel::id::NodeId;
+
+    fn catalog_document() -> serde_json::Value {
+        serde_json::json!({
+            "categories": [{
+                "name": "Minecraft",
+                "eggs": [{
+                    "id": "vanilla",
+                    "name": "Vanilla",
+                    "description": "Official Minecraft server",
+                    "document": {
+                        "name": "Vanilla",
+                        "identifier": "vanilla",
+                        "author": "support",
+                        "description": "Official Minecraft server",
+                        "docker_images": ["ghcr.io/pelican-eggs/yolks:java_21"],
+                        "startup_commands": ["java -jar server.jar"],
+                        "variables": [{
+                            "name": "Java Version",
+                            "description": "The Java runtime",
+                            "env_variable": "JAVA_VERSION",
+                            "default_value": "21",
+                            "rules": "required|numeric",
+                            "sort_order": 1,
+                            "user_viewable": true,
+                            "user_editable": true
+                        }]
+                    }
+                }]
+            }]
+        })
+    }
+
+    fn installation_request() -> InstallationRequest {
+        InstallationRequest::new(
+            EnvironmentConfig::new(
+                "Leaf Panel",
+                "https://panel.example.com",
+                "production",
+                false,
+                "UTC",
+                "en-US",
+            )
+            .expect("valid environment"),
+            DatabaseConfig::new("db.example.com", 5432, "leaf", "leaf", "secret")
+                .expect("valid database"),
+            vec!["vanilla".to_owned()],
+            CacheConfig::new("database", None, None).expect("valid cache"),
+            QueueConfig::new("database", None, None).expect("valid queue"),
+            SessionConfig::new("database", 120).expect("valid session"),
+            AdminAccount::new(
+                "admin@example.com",
+                Some("admin".to_owned()),
+                "pw",
+                Some("Root Admin".to_owned()),
+            )
+            .expect("valid admin"),
+        )
+        .expect("valid request")
+    }
+
+    #[tokio::test]
+    async fn completion_imports_the_chosen_catalog_egg_into_the_egg_library() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let catalog_path = temp.path().join("egg-catalog.json");
+        tokio::fs::write(&catalog_path, catalog_document().to_string())
+            .await
+            .expect("writes the catalog");
+
+        let harness = Harness::new(NodeId::new());
+        harness.installer_requirements.set(vec![
+            Requirement::passed("data_directory", "Data directory is writable"),
+            Requirement::passed(
+                "application_key",
+                "Application encryption key is configured",
+            ),
+        ]);
+        let installer = InstallerService::new(
+            InstallerPorts {
+                marker: harness.installer_marker.clone(),
+                requirements: harness.installer_requirements.clone(),
+                database: harness.installer_database.clone(),
+                environment: harness.installer_environment.clone(),
+                eggs: Arc::new(FileEggCatalog::new(
+                    catalog_path.clone(),
+                    harness.state.egg_catalog.clone(),
+                )),
+                auth: harness.state.auth.clone(),
+                access: harness.state.access.clone(),
+            },
+            false,
+        );
+
+        let outcome = installer
+            .complete(&installation_request())
+            .await
+            .expect("the installation completes");
+        assert_eq!(outcome.eggs, ["vanilla"]);
+
+        let eggs = harness.state.eggs.list_eggs().await.expect("lists eggs");
+        assert_eq!(eggs.len(), 1, "the chosen egg is in the egg library");
+        assert_eq!(eggs[0].identifier(), "vanilla");
+        let variables = harness
+            .state
+            .eggs
+            .list_variables(eggs[0].id())
+            .await
+            .expect("lists variables");
+        assert_eq!(variables.len(), 1);
+        assert_eq!(variables[0].env_variable(), "JAVA_VERSION");
+
+        FileEggCatalog::new(catalog_path, harness.state.egg_catalog.clone())
+            .install("vanilla")
+            .await
+            .expect("re-running the catalog install is idempotent");
+        assert_eq!(
+            harness
+                .state
+                .eggs
+                .list_eggs()
+                .await
+                .expect("lists eggs")
+                .len(),
+            1,
+            "re-running does not duplicate the egg"
+        );
     }
 }

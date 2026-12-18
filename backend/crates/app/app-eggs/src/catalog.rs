@@ -113,11 +113,22 @@ impl EggCatalogService {
         self.install_document_from_url(url).await
     }
 
+    /// Install an egg from a JSON egg document.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the document is malformed or
+    /// an egg or variable field breaks its invariant, and
+    /// [`DomainError::Conflict`] when the egg identifier already exists.
+    pub async fn install_from_document(&self, document: &str) -> Result<Egg, DomainError> {
+        let imported = self.importer.import_document(document).await?;
+        self.store_imported(imported).await
+    }
+
     async fn install_document_from_url(&self, url: &str) -> Result<Egg, DomainError> {
         validate_url(url)?;
         let document = self.source.fetch_document(url.trim()).await?;
-        let imported = self.importer.import_document(&document).await?;
-        self.store_imported(imported).await
+        self.install_from_document(&document).await
     }
 
     async fn store_imported(&self, imported: ImportedEgg) -> Result<Egg, DomainError> {
