@@ -901,6 +901,21 @@ async fn configuration_export_import_create_from_backup_and_restore_status() {
         .await
         .expect("node stored");
 
+    for port in [65500_u16, 65501] {
+        let allocation = domain_servers::Allocation::new(
+            leaf_kernel::id::AllocationId::new(),
+            fixture.node,
+            "10.0.0.5".parse().expect("an address"),
+            port,
+        );
+        fixture
+            .harness
+            .servers
+            .create_allocation(&allocation)
+            .await
+            .expect("allocation stored");
+    }
+
     let egg = leaf_kernel::id::EggId::new();
     let mut record = server(fixture.owner_id, fixture.node, "web", 5);
     record.set_egg_id(Some(egg));

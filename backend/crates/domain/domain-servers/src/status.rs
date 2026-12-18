@@ -19,6 +19,8 @@ pub enum ServerStatus {
     Running,
     /// The instance exists and is powered off.
     Stopped,
+    /// An administrator suspended the server.
+    Suspended,
     /// The last operation failed; the record carries the reason.
     Error,
     /// The instance is being removed.
@@ -46,11 +48,12 @@ pub enum ServerStatus {
 impl ServerStatus {
     /// Every status, in declaration order.
     #[must_use]
-    pub fn all() -> [Self; 14] {
+    pub fn all() -> [Self; 15] {
         [
             Self::Provisioning,
             Self::Running,
             Self::Stopped,
+            Self::Suspended,
             Self::Error,
             Self::Deleting,
             Self::Rebuilding,
@@ -88,6 +91,7 @@ impl ServerStatus {
             Self::Provisioning => "provisioning",
             Self::Running => "running",
             Self::Stopped => "stopped",
+            Self::Suspended => "suspended",
             Self::Error => "error",
             Self::Deleting => "deleting",
             Self::Rebuilding => "rebuilding",
@@ -117,6 +121,7 @@ impl FromStr for ServerStatus {
             "provisioning" => Ok(Self::Provisioning),
             "running" => Ok(Self::Running),
             "stopped" => Ok(Self::Stopped),
+            "suspended" => Ok(Self::Suspended),
             "error" => Ok(Self::Error),
             "deleting" => Ok(Self::Deleting),
             "rebuilding" => Ok(Self::Rebuilding),

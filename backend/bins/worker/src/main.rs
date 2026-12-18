@@ -125,6 +125,18 @@ async fn main() -> anyhow::Result<()> {
     webhook_service.set_retention(i64::from(current_settings.webhook_retention_days()));
     activity_service.set_webhooks(Arc::clone(&webhook_service));
     let activity: Arc<dyn app_operations::ActivitySink> = activity_service.clone();
+    let databases = Arc::new(app_databases::DatabaseService::new(
+        Arc::new(persistence::PgDatabaseHostRepository::new(
+            connection.clone(),
+        )),
+        Arc::new(persistence::PgServerDatabaseRepository::new(
+            connection.clone(),
+        )),
+        Arc::new(panel_adapters::SqlxDatabaseHost::new()),
+        servers.clone(),
+        cipher.clone(),
+        activity.clone(),
+    ));
     let ports = WorkerPorts {
         connection,
         servers,
@@ -137,6 +149,7 @@ async fn main() -> anyhow::Result<()> {
         queue,
         cipher,
         activity,
+        databases,
         notifications,
         secret_key: config.secret_key.clone(),
         signed_url_secret: config.signed_url_secret.clone(),
@@ -300,6 +313,7 @@ struct WorkerPorts {
     queue: Arc<dyn JobQueue>,
     cipher: Arc<dyn leaf_kernel::cipher::SecretCipher>,
     activity: Arc<dyn app_operations::ActivitySink>,
+    databases: Arc<app_databases::DatabaseService>,
     notifications: Arc<dyn domain_notifications::Notifier>,
     secret_key: String,
     signed_url_secret: String,
@@ -350,6 +364,7 @@ fn build_provisioning_service(ports: &WorkerPorts) -> ProvisioningService {
         Arc::clone(&ports.hosts),
         Arc::clone(&ports.cipher),
         Arc::clone(&ports.activity),
+        Arc::clone(&ports.databases),
     )
     .with_notifier(Arc::clone(&ports.notifications))
 }

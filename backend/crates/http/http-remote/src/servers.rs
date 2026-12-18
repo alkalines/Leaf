@@ -384,6 +384,7 @@ fn status_from_wings(name: &str) -> ServerStatus {
         "install_failed" => ServerStatus::InstallFailed,
         "reinstall_failed" => ServerStatus::ReinstallFailed,
         "stopping" | "offline" | "stopped" => ServerStatus::Stopped,
+        "suspended" => ServerStatus::Suspended,
         "deleting" => ServerStatus::Deleting,
         _ => ServerStatus::Error,
     }

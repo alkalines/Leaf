@@ -45,6 +45,10 @@ fn drive_to(server: &mut Server, target: ServerStatus) {
             server.mark_running().expect("to running");
             server.mark_stopped().expect("to stopped");
         }
+        ServerStatus::Suspended => {
+            server.mark_running().expect("to running");
+            server.suspend().expect("to suspended");
+        }
         ServerStatus::Error => server.mark_failed("seeded"),
         ServerStatus::Deleting => server.mark_deleting().expect("to deleting"),
         ServerStatus::Rebuilding => {
@@ -263,6 +267,7 @@ fn transition(server: &mut Server, to: ServerStatus) -> bool {
         }
         ServerStatus::Running => server.mark_running().is_ok(),
         ServerStatus::Stopped => server.mark_stopped().is_ok(),
+        ServerStatus::Suspended => server.suspend().is_ok(),
         ServerStatus::Deleting => server.mark_deleting().is_ok(),
         // Failure is infallible, so it counts as accepted unless the
         // server already failed.
@@ -300,15 +305,22 @@ fn transition(server: &mut Server, to: ServerStatus) -> bool {
 fn permitted(from: ServerStatus, to: ServerStatus) -> bool {
     match (from, to) {
         (_, ServerStatus::Error | ServerStatus::Deleting) => from != to,
+        (_, ServerStatus::Suspended) => from != ServerStatus::Deleting,
         (
-            ServerStatus::Provisioning | ServerStatus::Running | ServerStatus::Stopped,
+            ServerStatus::Provisioning
+            | ServerStatus::Running
+            | ServerStatus::Stopped
+            | ServerStatus::Suspended,
             ServerStatus::Installing,
         )
         | (ServerStatus::Installing, ServerStatus::Running | ServerStatus::InstallFailed) => true,
         (ServerStatus::Provisioning | ServerStatus::Stopped, ServerStatus::Running)
         | (ServerStatus::Running, ServerStatus::Stopped)
         | (
-            ServerStatus::Running | ServerStatus::Stopped | ServerStatus::Error,
+            ServerStatus::Running
+            | ServerStatus::Stopped
+            | ServerStatus::Suspended
+            | ServerStatus::Error,
             ServerStatus::Rebuilding,
         )
         | (
@@ -933,6 +945,32 @@ fn suspend_marks_the_server_and_deleting_cannot_be_suspended() {
 }
 
 #[test]
+fn suspension_transitions_the_status_to_suspended_and_back_to_stopped() {
+    let mut server = server();
+    server.mark_running().expect("running");
+    server.suspend().expect("suspended");
+    assert_eq!(server.status().as_str(), "suspended");
+    assert!(server.is_suspended());
+
+    server.unsuspend();
+    assert_eq!(server.status(), ServerStatus::Stopped);
+    assert!(!server.is_suspended());
+}
+
+#[test]
+fn a_suspended_server_finishes_reinstalling_still_suspended() {
+    let mut server = server();
+    server.mark_running().expect("running");
+    server.suspend().expect("suspended");
+    server.start_install().expect("reinstalling");
+
+    server.finish_install().expect("finished");
+
+    assert_eq!(server.status().as_str(), "suspended");
+    assert!(server.is_suspended());
+}
+
+#[test]
 fn restore_state_validates_operation_invariants() {
     let mut server = server();
     let node = server.node_id();
@@ -1016,7 +1054,7 @@ fn reinstall_preserves_suspension_and_records_failure_reason() {
     assert!(server.is_conflict());
 
     server.finish_install().expect("finish");
-    assert_eq!(server.status(), ServerStatus::Running);
+    assert_eq!(server.status(), ServerStatus::Suspended);
     assert!(server.is_suspended());
 
     server.start_install().expect("reinstalling");

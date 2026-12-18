@@ -540,6 +540,17 @@ impl Harness {
             transfer_signer.clone(),
         ));
         let restores = Arc::new(InMemoryRestoreRepository::default());
+        let database_hosts = Arc::new(InMemoryDatabaseHostRepository::default());
+        let server_databases = Arc::new(InMemoryServerDatabaseRepository::default());
+        let database_port = Arc::new(FakeDatabaseHost::default());
+        let databases = Arc::new(DatabaseService::new(
+            database_hosts.clone(),
+            server_databases.clone(),
+            database_port.clone(),
+            servers.clone(),
+            Arc::new(FakeCipher),
+            activity_service.clone(),
+        ));
         let server_service = Arc::new(
             ServerService::new(
                 servers.clone(),
@@ -557,6 +568,7 @@ impl Harness {
                 activity_service.clone(),
                 backup_records.clone(),
                 restores.clone(),
+                databases.clone(),
             )
             .with_clock(Arc::clone(&clock)),
         );
@@ -655,17 +667,6 @@ impl Harness {
             )
             .with_task_types(task_types),
         );
-        let database_hosts = Arc::new(InMemoryDatabaseHostRepository::default());
-        let server_databases = Arc::new(InMemoryServerDatabaseRepository::default());
-        let database_port = Arc::new(FakeDatabaseHost::default());
-        let databases = Arc::new(DatabaseService::new(
-            database_hosts.clone(),
-            server_databases.clone(),
-            database_port.clone(),
-            servers.clone(),
-            Arc::new(FakeCipher),
-            activity_service.clone(),
-        ));
         let operations = Arc::new(OperationsService::new(
             Arc::new(InMemoryTaskRepository::default()),
             audit_logs.clone(),

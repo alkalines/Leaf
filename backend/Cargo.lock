@@ -698,11 +698,13 @@ dependencies = [
 name = "app-servers"
 version = "0.1.0"
 dependencies = [
+ "app-databases",
  "app-mounts",
  "app-operations",
  "async-trait",
  "domain-access",
  "domain-backups",
+ "domain-databases",
  "domain-eggs",
  "domain-extensions",
  "domain-mounts",
@@ -2910,9 +2912,11 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 name = "e2e"
 version = "0.1.0"
 dependencies = [
+ "app-databases",
  "app-operations",
  "app-servers",
  "domain-backups",
+ "domain-databases",
  "domain-networking",
  "domain-nodes",
  "domain-operations",
@@ -5260,6 +5264,7 @@ dependencies = [
  "apalis",
  "apalis-postgres",
  "app-backups",
+ "app-databases",
  "app-nodes",
  "app-notifications",
  "app-operations",

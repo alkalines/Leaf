@@ -198,12 +198,24 @@ impl ServerRepository for PgServerRepository {
     }
 
     async fn delete(&self, id: ServerId) -> Result<(), DomainError> {
-        server::Entity::delete_by_id(id.as_uuid())
-            .exec(&self.connection)
+        let transaction = self
+            .connection
+            .begin()
             .await
             .map_err(crate::error::from_db_err)?;
 
-        Ok(())
+        let outcome = delete_in(&transaction, id).await;
+
+        match outcome {
+            Ok(()) => transaction
+                .commit()
+                .await
+                .map_err(crate::error::from_db_err),
+            Err(error) => {
+                let _ = transaction.rollback().await;
+                Err(error)
+            }
+        }
     }
 
     async fn list_by_node(&self, node: NodeId) -> Result<Vec<Server>, DomainError> {
@@ -475,6 +487,34 @@ fn placement_lock_key(node: NodeId) -> i64 {
     ])
 }
 
+/// Release the server's allocations with their attributes reset, then remove
+/// the server row, inside one transaction.
+async fn delete_in(transaction: &DatabaseTransaction, id: ServerId) -> Result<(), DomainError> {
+    let bound = allocation::Entity::find()
+        .filter(allocation::Column::ServerId.eq(id.as_uuid()))
+        .all(transaction)
+        .await
+        .map_err(crate::error::from_db_err)?;
+    for row in bound {
+        let mut active: allocation::ActiveModel = row.into();
+        active.server_id = Set(None);
+        active.alias = Set(None);
+        active.notes = Set(String::new());
+        active.primary = Set(false);
+        active.locked = Set(false);
+        active.show_port = Set(true);
+        active
+            .update(transaction)
+            .await
+            .map_err(crate::error::from_db_err)?;
+    }
+
+    server::Entity::delete_by_id(id.as_uuid())
+        .exec(transaction)
+        .await
+        .map_err(crate::error::from_db_err)?;
+    Ok(())
+}
 /// Bind inside an open transaction, reading the current holder first.
 async fn bind_in(
     transaction: &DatabaseTransaction,

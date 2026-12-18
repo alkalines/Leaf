@@ -302,6 +302,51 @@ async fn deletes_a_server((repository, seed): (Arc<dyn ServerRepository>, Seed))
     let stored = server(seed, "delete");
     repository.create(&stored).await.expect("create succeeds");
 
+    let bound = allocation(seed);
+    repository
+        .create_allocation(&bound)
+        .await
+        .expect("allocation stored");
+    repository
+        .bind_allocation(bound.id(), stored.id())
+        .await
+        .expect("allocation bound");
+    let mut attributed = repository
+        .find_allocation(bound.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("allocation present");
+    attributed.set_alias(Some("play".to_owned()));
+    attributed.set_notes("keep me".to_owned());
+    attributed.set_primary(true);
+    attributed.set_locked(true);
+    attributed.set_show_port(false);
+    repository
+        .update_allocation(&attributed)
+        .await
+        .expect("attributes stored");
+
+    let untouched = allocation(Seed {
+        node: seed.other_node,
+        ..seed
+    });
+    repository
+        .create_allocation(&untouched)
+        .await
+        .expect("second allocation stored");
+    let other = server(
+        Seed {
+            node: seed.other_node,
+            ..seed
+        },
+        "other",
+    );
+    repository.create(&other).await.expect("create succeeds");
+    repository
+        .bind_allocation(untouched.id(), other.id())
+        .await
+        .expect("second allocation bound");
+
     repository
         .delete(stored.id())
         .await
@@ -314,6 +359,27 @@ async fn deletes_a_server((repository, seed): (Arc<dyn ServerRepository>, Seed))
             .expect("lookup succeeds"),
         None
     );
+    let freed = repository
+        .find_allocation(bound.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the allocation remains");
+    assert!(
+        freed.is_free(),
+        "the deleted server releases its allocation"
+    );
+    assert_eq!(freed.alias(), None);
+    assert_eq!(freed.notes(), "");
+    assert!(!freed.is_primary());
+    assert!(!freed.is_locked());
+    assert!(freed.show_port());
+
+    let still_bound = repository
+        .find_allocation(untouched.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the second allocation remains");
+    assert_eq!(still_bound.server_id(), Some(other.id()));
 }
 
 async fn lists_by_node((repository, seed): (Arc<dyn ServerRepository>, Seed)) {

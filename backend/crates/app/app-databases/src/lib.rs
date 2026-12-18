@@ -537,6 +537,22 @@ impl DatabaseService {
         })
     }
 
+    /// Drop every database a server holds from its host and remove the
+    /// panel-side records.
+    ///
+    /// # Errors
+    ///
+    /// Returns the port's failure when a host rejects a drop and propagates
+    /// storage failures.
+    pub async fn delete_for_server(&self, server_id: ServerId) -> Result<(), DomainError> {
+        for database in self.databases.list_by_server(server_id).await? {
+            let host = self.host_of(&database).await?;
+            self.drop_remote(&host, &database).await?;
+            self.databases.delete(database.id()).await?;
+        }
+        Ok(())
+    }
+
     /// Delete a database and its user from the host, then remove the record.
     ///
     /// # Errors
@@ -551,19 +567,7 @@ impl DatabaseService {
     ) -> Result<(), DomainError> {
         let database = self.database_of_server(server_id, database_id).await?;
         let host = self.host_of(&database).await?;
-        let admin_password = self.cipher.decrypt(host.password_ciphertext())?;
-
-        self.port
-            .drop_database(&host, &admin_password, database.name())
-            .await?;
-        self.port
-            .drop_user(
-                &host,
-                &admin_password,
-                database.username(),
-                database.remote(),
-            )
-            .await?;
+        self.drop_remote(&host, &database).await?;
         self.databases.delete(database.id()).await?;
         self.activity
             .record(
@@ -580,6 +584,26 @@ impl DatabaseService {
             .await?;
 
         Ok(())
+    }
+
+    /// Drop a database and its user on the host.
+    async fn drop_remote(
+        &self,
+        host: &DatabaseHost,
+        database: &ServerDatabase,
+    ) -> Result<(), DomainError> {
+        let admin_password = self.cipher.decrypt(host.password_ciphertext())?;
+        self.port
+            .drop_database(host, &admin_password, database.name())
+            .await?;
+        self.port
+            .drop_user(
+                host,
+                &admin_password,
+                database.username(),
+                database.remote(),
+            )
+            .await
     }
 
     async fn select_host(

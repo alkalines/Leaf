@@ -202,6 +202,7 @@ pub struct ServerService {
     pub(crate) logs: Arc<dyn domain_operations::AuditLogRepository>,
     pub(crate) passthrough: Arc<dyn domain_platform::PassthroughDeviceRepository>,
     pub(crate) activity: Arc<dyn app_operations::ActivitySink>,
+    pub(crate) databases: Arc<app_databases::DatabaseService>,
     /// The clock behind remote report timestamps.
     clock: Arc<dyn Clock>,
     /// The latest container status a node reported, with its arrival instant.
@@ -235,6 +236,7 @@ impl ServerService {
         activity: Arc<dyn app_operations::ActivitySink>,
         backups: Arc<dyn BackupRepository>,
         restores: Arc<dyn RestoreRepository>,
+        databases: Arc<app_databases::DatabaseService>,
     ) -> Self {
         Self {
             servers,
@@ -251,6 +253,7 @@ impl ServerService {
             vpcs,
             logs,
             passthrough,
+            databases,
             activity,
             clock: Arc::new(SystemClock),
             reported: std::sync::Mutex::default(),
@@ -444,8 +447,9 @@ impl ServerService {
     /// # Errors
     ///
     /// Returns [`DomainError::NotFound`] for an unknown node,
-    /// [`DomainError::Conflict`] when the node is not online, and
-    /// [`DomainError::Validation`] for a name or spec the domain rejects.
+    /// [`DomainError::Conflict`] when the node is not online, lacks capacity,
+    /// or has no free allocation, and [`DomainError::Validation`] for a name
+    /// or spec the domain rejects.
     pub async fn create(&self, actor: Actor, new: NewServer) -> Result<Server, DomainError> {
         let node = self
             .nodes
@@ -477,6 +481,14 @@ impl ServerService {
         ) {
             return Err(DomainError::conflict("no capacity left on the node"));
         }
+        let allocation = self
+            .servers
+            .list_allocations(node.id())
+            .await?
+            .into_iter()
+            .filter(domain_servers::Allocation::is_free)
+            .min_by_key(domain_servers::Allocation::port)
+            .ok_or_else(|| DomainError::conflict("no free allocation is available on the node"))?;
 
         let mut server = Server::new(
             ServerId::new(),
@@ -507,18 +519,14 @@ impl ServerService {
             let _ = self.addresses.release(server.id(), actor.user_id).await;
             return Err(error);
         }
-        if let Some(allocation) = self
+        if let Err(error) = self
             .servers
-            .list_allocations(node.id())
-            .await?
-            .into_iter()
-            .filter(domain_servers::Allocation::is_free)
-            .min_by_key(domain_servers::Allocation::port)
+            .bind_allocation(allocation.id(), server.id())
+            .await
         {
-            let _ = self
-                .servers
-                .bind_allocation(allocation.id(), server.id())
-                .await;
+            let _ = self.servers.delete(server.id()).await;
+            let _ = self.addresses.release(server.id(), actor.user_id).await;
+            return Err(error);
         }
         self.jobs
             .enqueue(Job::Provision {
@@ -654,9 +662,13 @@ impl ServerService {
 
     /// Pick the first viable node for a resource request.
     ///
+    /// A node without a free allocation is skipped, because creation cannot
+    /// bind a port on it.
+    ///
     /// # Errors
     ///
-    /// Returns [`DomainError::Conflict`] when no node has capacity.
+    /// Returns [`DomainError::Conflict`] naming whether no node has capacity or
+    /// no viable node has a free allocation.
     pub async fn select_node(
         &self,
         cpu_cores: u32,
@@ -664,6 +676,7 @@ impl ServerService {
         disk_gb: u64,
     ) -> Result<NodeId, DomainError> {
         let nodes = self.nodes.list().await?;
+        let mut had_capacity = false;
         for node in nodes {
             if node.status() != NodeStatus::Online {
                 continue;
@@ -672,7 +685,7 @@ impl ServerService {
             let allocated_cpu: u32 = allocated.iter().map(|s| s.spec().cores()).sum();
             let allocated_memory: u64 = allocated.iter().map(|s| s.spec().memory_mb()).sum();
             let allocated_disk: u64 = allocated.iter().map(|s| s.spec().disk_gb()).sum();
-            if node.viable_for(
+            if !node.viable_for(
                 cpu_cores,
                 memory_mb,
                 disk_gb,
@@ -680,10 +693,44 @@ impl ServerService {
                 allocated_memory,
                 allocated_disk,
             ) {
+                continue;
+            }
+            had_capacity = true;
+            let has_free = self
+                .servers
+                .list_allocations(node.id())
+                .await?
+                .iter()
+                .any(domain_servers::Allocation::is_free);
+            if has_free {
                 return Ok(node.id());
             }
         }
-        Err(DomainError::conflict("no node has capacity for the server"))
+        if had_capacity {
+            Err(DomainError::conflict(
+                "no free allocation is available on any viable node",
+            ))
+        } else {
+            Err(DomainError::conflict("no node has capacity for the server"))
+        }
+    }
+
+    /// Refuse an operation while the server is in a conflict state or its
+    /// node is in maintenance.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] for a conflict state or a maintenance
+    /// node and propagates node lookup failures.
+    pub(crate) async fn ensure_operable(&self, server: &Server) -> Result<(), DomainError> {
+        if server.is_conflict() {
+            return Err(DomainError::conflict("the server is in a conflict state"));
+        }
+        let node = self.nodes.find_by_id(server.node_id()).await?;
+        if node.is_some_and(|node| node.status() == NodeStatus::Maintenance) {
+            return Err(DomainError::conflict("the server's node is in maintenance"));
+        }
+        Ok(())
     }
 
     /// Request a power action, recording it and enqueueing the work.
@@ -706,9 +753,7 @@ impl ServerService {
             PowerAction::Restart => ServerPermission::ControlRestart,
         };
         actor.require_server_permission(required)?;
-        if server.is_conflict() {
-            return Err(DomainError::conflict("the server is in a conflict state"));
-        }
+        self.ensure_operable(&server).await?;
 
         // The state machine decides, not this service: asking the domain keeps
         // the rule in one place, and the record is only written once it agrees.
@@ -805,6 +850,7 @@ impl ServerService {
                 self.vpcs.update(&vpc).await?;
             }
         }
+        self.databases.delete_for_server(id).await?;
         self.servers.delete(id).await?;
         self.record_activity(
             actor.user_id,

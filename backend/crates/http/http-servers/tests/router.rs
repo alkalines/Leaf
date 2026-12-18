@@ -166,6 +166,18 @@ async fn fixture() -> Fixture {
     .expect("a valid node");
     harness.nodes.create(&node).await.expect("stored");
 
+    let allocation = domain_servers::Allocation::new(
+        leaf_kernel::id::AllocationId::new(),
+        node_id,
+        "10.0.0.5".parse().expect("a valid address"),
+        65500,
+    );
+    harness
+        .servers
+        .create_allocation(&allocation)
+        .await
+        .expect("allocation stored");
+
     let server = provisioned(ServerOwner::User(owner.id()), node.id(), "mine");
     harness.servers.create(&server).await.expect("stored");
 
@@ -1028,7 +1040,9 @@ async fn configuration_and_suspension_are_administrator_controls() {
     )
     .await;
     assert_eq!(suspend.status(), StatusCode::OK);
-    assert_eq!(lifecycle_json(suspend).await["suspended"], true);
+    let suspended = lifecycle_json(suspend).await;
+    assert_eq!(suspended["suspended"], true);
+    assert_eq!(suspended["status"], "suspended");
 
     let unsuspend = lifecycle_call(
         app,
@@ -1039,7 +1053,9 @@ async fn configuration_and_suspension_are_administrator_controls() {
     )
     .await;
     assert_eq!(unsuspend.status(), StatusCode::OK);
-    assert_eq!(lifecycle_json(unsuspend).await["suspended"], false);
+    let unsuspended = lifecycle_json(unsuspend).await;
+    assert_eq!(unsuspended["suspended"], false);
+    assert_eq!(unsuspended["status"], "stopped");
 }
 
 #[expect(

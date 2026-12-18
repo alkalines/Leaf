@@ -198,6 +198,17 @@ async fn fixture() -> Fixture {
     )
     .expect("a valid node");
     harness.nodes.create(&node).await.expect("stored");
+    let free = Allocation::new(
+        AllocationId::new(),
+        node_id,
+        "10.0.0.5".parse().expect("an address"),
+        65500,
+    );
+    harness
+        .servers
+        .create_allocation(&free)
+        .await
+        .expect("stores the free allocation");
 
     let egg = seed_egg(&harness).await;
     let admin_cookie = login(&app, "admin@example.com", "pw").await;

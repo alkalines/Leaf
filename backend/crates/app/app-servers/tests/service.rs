@@ -11,18 +11,22 @@ use domain_backups::{
     Backup, BackupHost, BackupHostRepository as _, BackupHostSchema, BackupId,
     BackupRepository as _, RestoreId, RestoreRecord, RestoreRepository as _, RestoreStatus,
 };
+use domain_databases::ports::{
+    DatabaseHost as _, DatabaseHostRepository as _, ServerDatabaseRepository as _,
+};
+use domain_databases::{DatabaseHost, DatabaseHostId, ServerDatabase, ServerDatabaseId};
 use domain_nodes::fakes::{FakeNodeGateway, InMemoryNodeRepository};
 use domain_nodes::{Node, NodeRepository, NodeStatus};
 use domain_organizations::MemberRole;
 use domain_servers::fakes::{FakeJobQueue, InMemoryServerRepository};
 use domain_servers::job::Job;
 use domain_servers::{
-    FeatureLimits, PowerAction, PowerActionStatus, Server, ServerConfiguration, ServerKind,
-    ServerOwner, ServerRepository, ServerSpec, ServerStatus,
+    Allocation, FeatureLimits, PowerAction, PowerActionStatus, Server, ServerConfiguration,
+    ServerKind, ServerOwner, ServerRepository, ServerSpec, ServerStatus,
 };
 use leaf_kernel::cipher::SecretCipher as _;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{EggId, NodeId, OrganizationId, ServerId, UserId};
+use leaf_kernel::id::{AllocationId, EggId, NodeId, OrganizationId, ServerId, UserId};
 
 fn spec() -> ServerSpec {
     ServerSpec::builder()
@@ -100,8 +104,16 @@ struct Fixture {
     notifier: Arc<domain_notifications::fakes::RecordingNotifier>,
     activity: Arc<domain_operations::fakes::InMemoryActivityRepository>,
     activity_service: Arc<app_operations::ActivityService>,
+    database_hosts: Arc<domain_databases::fakes::InMemoryDatabaseHostRepository>,
+    server_databases: Arc<domain_databases::fakes::InMemoryServerDatabaseRepository>,
+    database_port: Arc<domain_databases::fakes::FakeDatabaseHost>,
+    databases: Arc<app_databases::DatabaseService>,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the fixture assembles the node, allocation, database fakes, and services in one place"
+)]
 async fn fixture(node_status: NodeStatus) -> Fixture {
     let nodes = Arc::new(InMemoryNodeRepository::default());
     let servers = Arc::new(InMemoryServerRepository::default());
@@ -126,6 +138,29 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         activity.clone(),
         Arc::new(leaf_kernel::clock::SystemClock),
     ));
+    let database_hosts =
+        Arc::new(domain_databases::fakes::InMemoryDatabaseHostRepository::default());
+    let server_databases =
+        Arc::new(domain_databases::fakes::InMemoryServerDatabaseRepository::default());
+    let database_port = Arc::new(domain_databases::fakes::FakeDatabaseHost::default());
+    let databases = Arc::new(app_databases::DatabaseService::new(
+        database_hosts.clone(),
+        server_databases.clone(),
+        database_port.clone(),
+        servers.clone(),
+        Arc::new(leaf_kernel::fakes::ReverseCipher),
+        activity_service.clone(),
+    ));
+    let allocation = domain_servers::Allocation::new(
+        leaf_kernel::id::AllocationId::new(),
+        node.id(),
+        "10.0.0.5".parse().expect("a valid address"),
+        65500,
+    );
+    servers
+        .create_allocation(&allocation)
+        .await
+        .expect("allocation stored");
     let service = ServerService::new(
         servers.clone(),
         nodes.clone(),
@@ -142,6 +177,7 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         activity_service.clone(),
         backups.clone(),
         restores.clone(),
+        databases.clone(),
     );
     let provisioning = ProvisioningService::new(
         servers.clone(),
@@ -156,6 +192,7 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         hosts.clone(),
         Arc::new(leaf_kernel::fakes::ReverseCipher),
         activity_service.clone(),
+        databases.clone(),
     )
     .with_notifier(notifier.clone());
     Fixture {
@@ -176,6 +213,10 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         notifier,
         activity,
         activity_service,
+        database_hosts,
+        server_databases,
+        database_port,
+        databases,
     }
 }
 
@@ -217,6 +258,64 @@ fn new_server(node: NodeId) -> NewServer {
         startup: None,
         egg_variables: std::collections::BTreeMap::new(),
     }
+}
+
+/// Seed a database host linked to `node` and one database for `server`, with
+/// the matching remote objects on the fake host.
+async fn seed_database(
+    fixture: &Fixture,
+    node: NodeId,
+    server: ServerId,
+) -> (DatabaseHostId, String) {
+    let host = DatabaseHost::new(
+        DatabaseHostId::new(),
+        "db-a".to_owned(),
+        "10.0.0.9".to_owned(),
+        3306,
+        "root".to_owned(),
+        "ciphertext".to_owned(),
+        10,
+        [node],
+    )
+    .expect("a valid host");
+    fixture
+        .database_hosts
+        .create(&host)
+        .await
+        .expect("host stored");
+    let database = ServerDatabase::new(
+        ServerDatabaseId::new(),
+        server,
+        host.id(),
+        "abcd1234_app".to_owned(),
+        "abcd1234_app".to_owned(),
+        "ciphertext".to_owned(),
+        "%".to_owned(),
+        None,
+    )
+    .expect("a valid database");
+    fixture
+        .server_databases
+        .create(&database)
+        .await
+        .expect("database stored");
+    fixture
+        .database_port
+        .create_database(&host, "admin-pw", database.name())
+        .await
+        .expect("remote database");
+    fixture
+        .database_port
+        .create_user(
+            &host,
+            "admin-pw",
+            database.username(),
+            database.remote(),
+            "secret",
+        )
+        .await
+        .expect("remote user");
+    (host.id(), database.name().to_owned())
 }
 
 #[tokio::test]
@@ -425,6 +524,100 @@ async fn creating_on_an_offline_node_is_a_conflict() {
 }
 
 #[tokio::test]
+async fn creating_without_a_free_allocation_is_a_conflict() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let node = Node::new(
+        NodeId::new(),
+        "node-b".to_owned(),
+        "10.0.0.6".to_owned(),
+        7172,
+        "rack-b".to_owned(),
+        NodeStatus::Online,
+    )
+    .expect("a valid node");
+    fixture
+        .nodes
+        .create(&node)
+        .await
+        .expect("the node is stored");
+
+    let error = fixture
+        .service
+        .create(owner(), new_server(node.id()))
+        .await
+        .expect_err("no free allocation exists on the node");
+
+    assert!(matches!(error, DomainError::Conflict(_)), "{error}");
+    assert!(error.to_string().contains("allocation"), "{error}");
+    assert!(
+        fixture.servers.list().await.expect("lists").is_empty(),
+        "no server record is created"
+    );
+    assert!(fixture.jobs.enqueued().is_empty(), "nothing is enqueued");
+}
+
+#[tokio::test]
+async fn selecting_a_node_without_a_free_allocation_names_the_missing_allocation() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let holder = provisioned(UserId::new(), node);
+    fixture.servers.create(&holder).await.expect("stored");
+    let free = fixture
+        .servers
+        .list_allocations(node)
+        .await
+        .expect("lists")
+        .into_iter()
+        .find(Allocation::is_free)
+        .expect("the fixture seeds a free allocation");
+    fixture
+        .servers
+        .bind_allocation(free.id(), holder.id())
+        .await
+        .expect("bound");
+
+    let error = fixture
+        .service
+        .select_node(1, 128, 1)
+        .await
+        .expect_err("no viable node has a free allocation");
+
+    assert!(matches!(error, DomainError::Conflict(_)), "{error}");
+    assert!(error.to_string().contains("allocation"), "{error}");
+}
+
+#[tokio::test]
+async fn power_and_lifecycle_actions_are_refused_while_the_node_is_in_maintenance() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let actor = owner();
+    let server = provisioned(actor.user_id, node);
+    fixture.servers.create(&server).await.expect("stored");
+    let mut stored_node = fixture
+        .nodes
+        .find_by_id(node)
+        .await
+        .expect("reads")
+        .expect("the node exists");
+    stored_node.set_status(NodeStatus::Maintenance);
+    fixture.nodes.update(&stored_node).await.expect("updated");
+
+    let power = fixture
+        .service
+        .power(actor.clone(), server.id(), PowerAction::Stop)
+        .await
+        .expect_err("a maintenance node refuses power actions");
+    assert!(matches!(power, DomainError::Conflict(_)), "{power}");
+
+    let hostname = fixture
+        .service
+        .set_hostname(actor, server.id(), "host.example.com".to_owned())
+        .await
+        .expect_err("a maintenance node refuses lifecycle actions");
+    assert!(matches!(hostname, DomainError::Conflict(_)), "{hostname}");
+}
+
+#[tokio::test]
 async fn creating_on_an_unknown_node_is_not_found() {
     let fixture = fixture(NodeStatus::Online).await;
 
@@ -513,6 +706,7 @@ async fn a_failed_provisioning_records_the_reason() {
         fixture.hosts.clone(),
         Arc::new(leaf_kernel::fakes::ReverseCipher),
         fixture.activity_service.clone(),
+        fixture.databases.clone(),
     );
 
     provisioning
@@ -637,6 +831,7 @@ async fn a_failed_deletion_leaves_the_server_in_error() {
         fixture.hosts.clone(),
         Arc::new(leaf_kernel::fakes::ReverseCipher),
         fixture.activity_service.clone(),
+        fixture.databases.clone(),
     );
     provisioning
         .run(Job::Delete {
@@ -654,6 +849,235 @@ async fn a_failed_deletion_leaves_the_server_in_error() {
 
     assert_eq!(stored.status(), ServerStatus::Error);
     assert!(stored.error_reason().is_some());
+}
+
+#[tokio::test]
+async fn deletion_drops_databases_and_resets_bound_allocations() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let actor = owner();
+    let server = provisioned(actor.user_id, node);
+    fixture.servers.create(&server).await.expect("stored");
+    let allocation = Allocation::new(
+        AllocationId::new(),
+        node,
+        "10.0.0.5".parse().expect("an address"),
+        25565,
+    );
+    fixture
+        .servers
+        .create_allocation(&allocation)
+        .await
+        .expect("stored");
+    fixture
+        .servers
+        .bind_allocation(allocation.id(), server.id())
+        .await
+        .expect("bound");
+    let mut bound = fixture
+        .servers
+        .find_allocation(allocation.id())
+        .await
+        .expect("reads")
+        .expect("present");
+    bound.set_notes("keep".to_owned());
+    bound.set_locked(true);
+    bound.set_show_port(false);
+    bound.set_alias(Some("play".to_owned()));
+    bound.set_primary(true);
+    fixture
+        .servers
+        .update_allocation(&bound)
+        .await
+        .expect("updated");
+    let (host_id, database_name) = seed_database(&fixture, node, server.id()).await;
+
+    fixture
+        .service
+        .delete(actor, server.id())
+        .await
+        .expect("deletion is accepted");
+    fixture
+        .provisioning
+        .run(Job::Delete {
+            server_id: server.id(),
+        })
+        .await
+        .expect("the handler runs");
+
+    assert!(
+        fixture
+            .servers
+            .find_by_id(server.id())
+            .await
+            .expect("reads")
+            .is_none()
+    );
+    assert!(
+        !fixture
+            .database_port
+            .database_exists(host_id, &database_name),
+        "the database is dropped from its host"
+    );
+    assert!(
+        !fixture.database_port.user_exists(host_id, &database_name),
+        "the database user is dropped from its host"
+    );
+    let remaining = fixture
+        .server_databases
+        .list_by_server(server.id())
+        .await
+        .expect("lists");
+    assert_eq!(remaining, Vec::<domain_databases::ServerDatabase>::new());
+    let freed = fixture
+        .servers
+        .find_allocation(allocation.id())
+        .await
+        .expect("reads")
+        .expect("present");
+    assert!(freed.is_free());
+    assert_eq!(freed.notes(), "");
+    assert_eq!(freed.alias(), None);
+    assert!(!freed.is_locked());
+    assert!(!freed.is_primary());
+    assert!(freed.show_port());
+}
+
+#[tokio::test]
+async fn failed_deletion_keeps_databases_and_allocations() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let actor = owner();
+    let server = provisioned(actor.user_id, node);
+    fixture.servers.create(&server).await.expect("stored");
+    let allocation = Allocation::new(
+        AllocationId::new(),
+        node,
+        "10.0.0.5".parse().expect("an address"),
+        25565,
+    );
+    fixture
+        .servers
+        .create_allocation(&allocation)
+        .await
+        .expect("stored");
+    fixture
+        .servers
+        .bind_allocation(allocation.id(), server.id())
+        .await
+        .expect("bound");
+    let (host_id, database_name) = seed_database(&fixture, node, server.id()).await;
+    fixture.gateway.refuse("the node is gone");
+
+    fixture
+        .service
+        .delete(actor, server.id())
+        .await
+        .expect("deletion is accepted");
+    fixture
+        .provisioning
+        .run(Job::Delete {
+            server_id: server.id(),
+        })
+        .await
+        .expect("the handler records the failure");
+
+    let stored = fixture
+        .servers
+        .find_by_id(server.id())
+        .await
+        .expect("reads")
+        .expect("the server remains");
+    assert_eq!(stored.status(), ServerStatus::Error);
+    assert!(
+        fixture
+            .database_port
+            .database_exists(host_id, &database_name),
+        "a failed deletion leaves the database on its host"
+    );
+    assert_eq!(
+        fixture
+            .server_databases
+            .list_by_server(server.id())
+            .await
+            .expect("lists")
+            .len(),
+        1
+    );
+    let still_bound = fixture
+        .servers
+        .find_allocation(allocation.id())
+        .await
+        .expect("reads")
+        .expect("present");
+    assert_eq!(still_bound.server_id(), Some(server.id()));
+}
+
+#[tokio::test]
+async fn force_delete_drops_databases_and_resets_allocations() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let actor = owner();
+    let server = provisioned(actor.user_id, node);
+    fixture.servers.create(&server).await.expect("stored");
+    let allocation = Allocation::new(
+        AllocationId::new(),
+        node,
+        "10.0.0.5".parse().expect("an address"),
+        25565,
+    );
+    fixture
+        .servers
+        .create_allocation(&allocation)
+        .await
+        .expect("stored");
+    fixture
+        .servers
+        .bind_allocation(allocation.id(), server.id())
+        .await
+        .expect("bound");
+    let (host_id, database_name) = seed_database(&fixture, node, server.id()).await;
+
+    let (removed, node_error) = fixture
+        .service
+        .force_delete(admin(), server.id())
+        .await
+        .expect("force deletion succeeds");
+
+    assert_eq!(removed.id(), server.id());
+    assert!(node_error.is_none());
+    assert!(
+        fixture
+            .servers
+            .find_by_id(server.id())
+            .await
+            .expect("reads")
+            .is_none()
+    );
+    assert!(
+        !fixture
+            .database_port
+            .database_exists(host_id, &database_name)
+    );
+    assert!(!fixture.database_port.user_exists(host_id, &database_name));
+    let remaining = fixture
+        .server_databases
+        .list_by_server(server.id())
+        .await
+        .expect("lists");
+    assert_eq!(remaining, Vec::<domain_databases::ServerDatabase>::new());
+    let freed = fixture
+        .servers
+        .find_allocation(allocation.id())
+        .await
+        .expect("reads")
+        .expect("present");
+    assert!(freed.is_free());
+    assert_eq!(freed.notes(), "");
+    assert_eq!(freed.alias(), None);
+    assert!(!freed.is_locked());
+    assert!(!freed.is_primary());
+    assert!(freed.show_port());
 }
 
 #[tokio::test]
@@ -818,6 +1242,7 @@ async fn a_failed_power_action_leaves_the_server_in_error() {
         fixture.hosts.clone(),
         Arc::new(leaf_kernel::fakes::ReverseCipher),
         fixture.activity_service.clone(),
+        fixture.databases.clone(),
     );
     provisioning
         .run(Job::Power {
@@ -1627,6 +2052,7 @@ async fn the_worker_closes_the_restore_task_with_the_outcome() {
         fixture.hosts.clone(),
         Arc::new(leaf_kernel::fakes::ReverseCipher),
         fixture.activity_service.clone(),
+        fixture.databases.clone(),
     );
 
     provisioning
@@ -1681,6 +2107,7 @@ async fn the_worker_records_the_application_only_when_the_installer_succeeds() {
         fixture.hosts.clone(),
         Arc::new(leaf_kernel::fakes::ReverseCipher),
         fixture.activity_service.clone(),
+        fixture.databases.clone(),
     );
 
     provisioning
@@ -2775,6 +3202,7 @@ async fn suspension_persists_before_contacting_an_unreachable_node() {
         .expect("lookup works")
         .expect("the server exists");
     assert!(stored.is_suspended());
+    assert_eq!(stored.status(), ServerStatus::Suspended);
 }
 
 #[tokio::test]
@@ -2792,6 +3220,7 @@ async fn suspension_reaches_a_reachable_node() {
         .await
         .expect("the server suspends");
     assert!(suspended.is_suspended());
+    assert_eq!(suspended.status(), ServerStatus::Suspended);
     let calls = fixture.gateway.calls();
     assert!(
         calls
@@ -2805,6 +3234,30 @@ async fn suspension_reaches_a_reachable_node() {
             .any(|call| call.starts_with("power:fake-container:Stop")),
         "{calls:?}"
     );
+}
+
+#[tokio::test]
+async fn unsuspending_returns_a_suspended_server_to_stopped() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let admin = admin();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let server = provisioned(UserId::new(), node);
+    fixture.servers.create(&server).await.expect("stored");
+
+    let suspended = fixture
+        .service
+        .suspend(admin.clone(), server.id())
+        .await
+        .expect("the server suspends");
+    assert_eq!(suspended.status(), ServerStatus::Suspended);
+
+    let unsuspended = fixture
+        .service
+        .unsuspend(admin, server.id())
+        .await
+        .expect("the server unsuspends");
+    assert!(!unsuspended.is_suspended());
+    assert_eq!(unsuspended.status(), ServerStatus::Stopped);
 }
 
 #[tokio::test]

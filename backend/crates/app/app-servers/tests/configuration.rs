@@ -66,6 +66,17 @@ async fn fixture_inner(
     let servers = Arc::new(InMemoryServerRepository::default());
     let jobs = Arc::new(FakeJobQueue::default());
     let gateway = Arc::new(FakeNodeGateway::answering_for(node_id));
+    let databases = Arc::new(app_databases::DatabaseService::new(
+        Arc::new(domain_databases::fakes::InMemoryDatabaseHostRepository::default()),
+        Arc::new(domain_databases::fakes::InMemoryServerDatabaseRepository::default()),
+        Arc::new(domain_databases::fakes::FakeDatabaseHost::default()),
+        servers.clone(),
+        Arc::new(leaf_kernel::fakes::ReverseCipher),
+        Arc::new(app_operations::ActivityService::new(
+            Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
+            Arc::new(leaf_kernel::clock::SystemClock),
+        )),
+    ));
     let server_service = Arc::new(ServerService::new(
         servers.clone(),
         nodes.clone(),
@@ -85,6 +96,7 @@ async fn fixture_inner(
         )),
         Arc::new(domain_backups::fakes::InMemoryBackupRepository::default()),
         Arc::new(domain_backups::fakes::InMemoryRestoreRepository::default()),
+        databases.clone(),
     ));
     let egg_repo = Arc::new(InMemoryEggRepository::default());
     let variable_repo = Arc::new(InMemoryEggVariableRepository::default());

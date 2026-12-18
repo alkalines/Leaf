@@ -772,6 +772,14 @@ async fn build_state(
         Arc::new(PgEggCatalogCache::new(connection.clone())),
         Arc::new(JsonEggDocumentImporter),
     ));
+    let databases = Arc::new(DatabaseService::new(
+        Arc::new(PgDatabaseHostRepository::new(connection.clone())),
+        Arc::new(PgServerDatabaseRepository::new(connection.clone())),
+        Arc::new(SqlxDatabaseHost::new()),
+        servers.clone(),
+        cipher.clone(),
+        activity_service.clone(),
+    ));
     let server_service = Arc::new(
         ServerService::new(
             servers.clone(),
@@ -789,6 +797,7 @@ async fn build_state(
             activity_service.clone(),
             Arc::new(PgBackupRepository::new(connection.clone())),
             Arc::new(PgRestoreRepository::new(connection.clone())),
+            databases.clone(),
         )
         .with_clock(Arc::clone(&clock)),
     );
@@ -935,14 +944,6 @@ async fn build_state(
         .with_task_limit(config.schedule_task_limit)
         .with_task_types(task_types),
     );
-    let databases = Arc::new(DatabaseService::new(
-        Arc::new(PgDatabaseHostRepository::new(connection.clone())),
-        Arc::new(PgServerDatabaseRepository::new(connection.clone())),
-        Arc::new(SqlxDatabaseHost::new()),
-        servers.clone(),
-        cipher.clone(),
-        activity_service.clone(),
-    ));
     let operations = Arc::new(OperationsService::new(
         Arc::new(PgTaskRepository::new(connection.clone())),
         audit_logs.clone(),

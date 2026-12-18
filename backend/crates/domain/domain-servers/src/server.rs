@@ -637,7 +637,11 @@ impl Server {
 
         match self.status {
             ServerStatus::Provisioning | ServerStatus::Stopped => {
-                self.status = ServerStatus::Running;
+                self.status = if self.suspended {
+                    ServerStatus::Suspended
+                } else {
+                    ServerStatus::Running
+                };
                 Ok(())
             }
             current => Err(Self::rejected(current, ServerStatus::Running)),
@@ -683,8 +687,12 @@ impl Server {
                 self.error_reason = None;
                 Ok(())
             }
-            ServerStatus::Running | ServerStatus::Stopped => {
-                self.previous_status = Some(self.status);
+            ServerStatus::Running | ServerStatus::Stopped | ServerStatus::Suspended => {
+                self.previous_status = Some(if self.status == ServerStatus::Running {
+                    ServerStatus::Running
+                } else {
+                    ServerStatus::Stopped
+                });
                 self.status = ServerStatus::Installing;
                 self.error_reason = None;
                 Ok(())
@@ -695,7 +703,8 @@ impl Server {
 
     /// Complete an install or reinstall, returning to the prior state.
     ///
-    /// A suspended server stays suspended: the flag is preserved.
+    /// A suspended server stays suspended: the flag is preserved and the state
+    /// lands on `suspended`.
     ///
     /// # Errors
     ///
@@ -704,7 +713,12 @@ impl Server {
         if self.status != ServerStatus::Installing {
             return Err(Self::rejected(self.status, ServerStatus::Installing));
         }
-        self.status = self.previous_status.take().unwrap_or(ServerStatus::Running);
+        if self.suspended {
+            self.status = ServerStatus::Suspended;
+            self.previous_status = None;
+        } else {
+            self.status = self.previous_status.take().unwrap_or(ServerStatus::Running);
+        }
         self.error_reason = None;
         Ok(())
     }
@@ -757,7 +771,8 @@ impl Server {
             || !self.installed
             || matches!(
                 self.status,
-                ServerStatus::Installing
+                ServerStatus::Suspended
+                    | ServerStatus::Installing
                     | ServerStatus::InstallFailed
                     | ServerStatus::ReinstallFailed
                     | ServerStatus::RestoringBackup
@@ -813,6 +828,10 @@ impl Server {
 
     /// Suspend the server, which excludes it from scheduled backups.
     ///
+    /// A server that is running, stopped, or in a failed state enters
+    /// [`ServerStatus::Suspended`]. A server in an operation state keeps that
+    /// state until the operation finishes, which then lands on `suspended`.
+    ///
     /// # Errors
     ///
     /// Returns [`DomainError::Conflict`] when the server is being deleted.
@@ -824,12 +843,27 @@ impl Server {
         }
 
         self.suspended = true;
+        if matches!(
+            self.status,
+            ServerStatus::Running
+                | ServerStatus::Stopped
+                | ServerStatus::Error
+                | ServerStatus::InstallFailed
+                | ServerStatus::ReinstallFailed
+        ) {
+            self.status = ServerStatus::Suspended;
+            self.previous_status = None;
+        }
         Ok(())
     }
 
-    /// Clear the suspension flag.
+    /// Clear the suspension flag, returning a suspended server to stopped.
     pub fn unsuspend(&mut self) {
         self.suspended = false;
+        if self.status == ServerStatus::Suspended {
+            self.status = ServerStatus::Stopped;
+            self.previous_status = None;
+        }
     }
 
     /// Replace the monthly bandwidth allowance.
@@ -979,7 +1013,10 @@ impl Server {
         }
 
         match self.status {
-            ServerStatus::Running | ServerStatus::Stopped | ServerStatus::Error => {}
+            ServerStatus::Running
+            | ServerStatus::Stopped
+            | ServerStatus::Suspended
+            | ServerStatus::Error => {}
             current => return Err(Self::rejected(current, ServerStatus::Rebuilding)),
         }
 
@@ -987,7 +1024,7 @@ impl Server {
             return Err(DomainError::conflict("the reinstall limit is reached"));
         }
 
-        let previous = if self.status == ServerStatus::Stopped {
+        let previous = if matches!(self.status, ServerStatus::Stopped | ServerStatus::Suspended) {
             ServerStatus::Stopped
         } else {
             // A rebuild reinstalls and starts the OS, so anything but a
@@ -1018,13 +1055,16 @@ impl Server {
             ));
         }
         match self.status {
-            ServerStatus::Running | ServerStatus::Stopped | ServerStatus::Error => {}
+            ServerStatus::Running
+            | ServerStatus::Stopped
+            | ServerStatus::Suspended
+            | ServerStatus::Error => {}
             current => return Err(Self::rejected(current, ServerStatus::Installing)),
         }
         if !is_admin && self.reinstall_limit > 0 && self.reinstall_count >= self.reinstall_limit {
             return Err(DomainError::conflict("the reinstall limit is reached"));
         }
-        let previous = if self.status == ServerStatus::Stopped {
+        let previous = if matches!(self.status, ServerStatus::Stopped | ServerStatus::Suspended) {
             ServerStatus::Stopped
         } else {
             ServerStatus::Running
@@ -1233,7 +1273,11 @@ impl Server {
         }
 
         self.previous_status = None;
-        self.status = ServerStatus::Running;
+        self.status = if self.suspended {
+            ServerStatus::Suspended
+        } else {
+            ServerStatus::Running
+        };
         Ok(())
     }
 
@@ -1248,7 +1292,12 @@ impl Server {
             return Err(Self::rejected(self.status, ServerStatus::RestoringBackup));
         }
 
-        self.status = self.previous_status.take().unwrap_or(ServerStatus::Running);
+        let prior = self.previous_status.take().unwrap_or(ServerStatus::Running);
+        self.status = if self.suspended {
+            ServerStatus::Suspended
+        } else {
+            prior
+        };
         self.error_reason = Some(reason.into());
         Ok(())
     }
@@ -1345,6 +1394,9 @@ impl Server {
         } else {
             None
         };
+        if status == ServerStatus::Suspended {
+            self.suspended = true;
+        }
 
         Ok(())
     }
@@ -1413,9 +1465,13 @@ impl Server {
         }
     }
 
-    /// Return to the prior state recorded when the operation began.
     fn finish_operation(&mut self) {
-        self.status = self.previous_status.take().unwrap_or(ServerStatus::Running);
+        let prior = self.previous_status.take().unwrap_or(ServerStatus::Running);
+        self.status = if self.suspended {
+            ServerStatus::Suspended
+        } else {
+            prior
+        };
     }
 
     /// The conflict reported for a transition the table does not permit.

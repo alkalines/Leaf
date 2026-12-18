@@ -56,12 +56,12 @@
 - [x] 8.4 Filter administrative audit records out of server feeds and keep subuser records when hiding administrator activity
 - [x] 8.5 Enforce per-resource rate limits on allocation creation, backup restore, database creation, and schedule creation
 - [ ] 8.6 Record the API key access token on service-level activity paths
-- [ ] 8.7 Refuse power and lifecycle actions while the node is in maintenance
-- [ ] 8.8 Drop server databases and reset allocation attributes on server deletion
+- [x] 8.7 Refuse power and lifecycle actions while the node is in maintenance
+- [x] 8.8 Drop server databases and reset allocation attributes on server deletion
 - [ ] 8.9 Reserve free target allocations and select backups in batch transfers and fix queued-item expiry timing
 - [ ] 8.10 Make worker retries idempotent for transfer, backup, and restore node requests
-- [ ] 8.11 Fail server creation when no free allocation exists
-- [ ] 8.12 Add the Suspended server state and transition the status on suspend and unsuspend
+- [x] 8.11 Fail server creation when no free allocation exists
+- [x] 8.12 Add the Suspended server state and transition the status on suspend and unsuspend
 - [ ] 8.13 Restrict the node deletion guard to running transfer batches and add node terminal and DHCP rebuild endpoints and node view allocation and version details
 - [ ] 8.14 Make allocation show_port hide the port in displayed addresses
 - [x] 8.15 Complete provider transfer and configuration support: Wings transfer provider, Incus cancel_transfer and full update_config, and agent extension backup adapters

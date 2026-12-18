@@ -44,6 +44,7 @@ impl ServerService {
         let is_admin = actor.is_admin;
         let mut server = self.get(actor.clone(), id).await?;
         actor.require_server_permission(ServerPermission::SettingsReinstall)?;
+        self.ensure_operable(&server).await?;
         self.plan_feature(&server, |features| features.rebuild)
             .await?;
         if let Some(hostname) = hostname.clone() {
@@ -112,6 +113,7 @@ impl ServerService {
         };
         let mut server = self.get(actor.clone(), id).await?;
         actor.require_full_access()?;
+        self.ensure_operable(&server).await?;
         let placement = target_node.unwrap_or(server.node_id());
         if self
             .servers
@@ -211,6 +213,7 @@ impl ServerService {
         password: String,
     ) -> Result<Server, DomainError> {
         let mut server = self.get(actor.clone(), id).await?;
+        self.ensure_operable(&server).await?;
         self.plan_feature(&server, |features| features.rescue)
             .await?;
         server.enable_rescue(password.clone())?;
@@ -248,6 +251,7 @@ impl ServerService {
     pub async fn disable_rescue(&self, actor: Actor, id: ServerId) -> Result<Server, DomainError> {
         let mut server = self.get(actor.clone(), id).await?;
         actor.require_full_access()?;
+        self.ensure_operable(&server).await?;
         server.disable_rescue()?;
         let node_id = server.node_id();
         let provider_id = server
@@ -318,6 +322,7 @@ impl ServerService {
     ) -> Result<Server, DomainError> {
         let mut server = self.get(actor.clone(), id).await?;
         actor.require_full_access()?;
+        self.ensure_operable(&server).await?;
         if server.is_locked() {
             return Err(DomainError::conflict("the server is locked"));
         }
@@ -355,6 +360,7 @@ impl ServerService {
     ) -> Result<Server, DomainError> {
         let server = self.get(actor.clone(), id).await?;
         actor.require_full_access()?;
+        self.ensure_operable(&server).await?;
         let mut probe = server.clone();
         probe.change_root_password(&password)?;
         let node_id = server.node_id();
@@ -490,6 +496,7 @@ impl ServerService {
     ) -> Result<Server, DomainError> {
         let mut server = self.get(actor.clone(), id).await?;
         actor.require_full_access()?;
+        self.ensure_operable(&server).await?;
         let mut probe = server.clone();
         probe.begin_resize()?;
         probe.complete_resize(spec.clone())?;
@@ -567,6 +574,7 @@ impl ServerService {
             return Err(DomainError::Forbidden);
         }
         let mut server = self.get(actor.clone(), id).await?;
+        self.ensure_operable(&server).await?;
         server.begin_migrate(target_node)?;
         let destination = self
             .nodes
@@ -715,6 +723,7 @@ impl ServerService {
             ));
         }
         let server = self.get(actor.clone(), id).await?;
+        self.ensure_operable(&server).await?;
         if server.is_locked() {
             return Err(DomainError::conflict("the server is locked"));
         }
@@ -854,6 +863,7 @@ impl ServerService {
     ) -> Result<Server, DomainError> {
         let mut server = self.get(actor.clone(), id).await?;
         actor.require_full_access()?;
+        self.ensure_operable(&server).await?;
         self.plan_feature(&server, |features| features.iso).await?;
         let provider_id = server.provider_id().map(str::to_owned);
         let mut advanced = server.advanced().clone();
@@ -911,6 +921,7 @@ impl ServerService {
     ) -> Result<Server, DomainError> {
         let mut server = self.get(actor.clone(), id).await?;
         actor.require_full_access()?;
+        self.ensure_operable(&server).await?;
         let provider_id = server.provider_id().map(str::to_owned);
         if let Some(provider_id) = provider_id {
             let gateway = self.gateway();

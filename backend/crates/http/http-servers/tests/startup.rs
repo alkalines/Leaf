@@ -269,6 +269,17 @@ async fn seed_server(
     node_id: NodeId,
     egg: EggId,
 ) -> ServerId {
+    let free = Allocation::new(
+        AllocationId::new(),
+        node_id,
+        "10.0.0.5".parse().expect("an address"),
+        65500,
+    );
+    harness
+        .servers
+        .create_allocation(&free)
+        .await
+        .expect("stores the free allocation");
     let created = call(
         app,
         "POST",

@@ -52,6 +52,17 @@ async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
         .await
         .expect("stored");
 
+    let allocation = domain_servers::Allocation::new(
+        leaf_kernel::id::AllocationId::new(),
+        node_id,
+        "10.0.0.5".parse().expect("a valid address"),
+        25565,
+    );
+    servers
+        .create_allocation(&allocation)
+        .await
+        .expect("allocation stored");
+
     let logs = Arc::new(domain_operations::fakes::InMemoryAuditLogRepository::default());
     let backups = Arc::new(domain_backups::fakes::InMemoryBackupRepository::default());
     let restores = Arc::new(domain_backups::fakes::InMemoryRestoreRepository::default());
@@ -59,6 +70,14 @@ async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
     let activity_service = Arc::new(app_operations::ActivityService::new(
         Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
         Arc::new(leaf_kernel::clock::SystemClock),
+    ));
+    let databases = Arc::new(app_databases::DatabaseService::new(
+        Arc::new(domain_databases::fakes::InMemoryDatabaseHostRepository::default()),
+        Arc::new(domain_databases::fakes::InMemoryServerDatabaseRepository::default()),
+        Arc::new(domain_databases::fakes::FakeDatabaseHost::default()),
+        servers.clone(),
+        Arc::new(leaf_kernel::fakes::ReverseCipher),
+        activity_service.clone(),
     ));
     let service = ServerService::new(
         servers.clone(),
@@ -76,6 +95,7 @@ async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
         activity_service.clone(),
         backups.clone(),
         restores.clone(),
+        databases.clone(),
     );
     let provisioning = ProvisioningService::new(
         servers.clone(),
@@ -90,6 +110,7 @@ async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
         hosts,
         Arc::new(leaf_kernel::fakes::ReverseCipher),
         activity_service,
+        databases.clone(),
     );
 
     let owner = Actor {
@@ -177,6 +198,17 @@ async fn a_deletion_requested_through_the_service_removes_the_instance_and_the_r
         .await
         .expect("stored");
 
+    let allocation = domain_servers::Allocation::new(
+        leaf_kernel::id::AllocationId::new(),
+        node_id,
+        "10.0.0.5".parse().expect("a valid address"),
+        25565,
+    );
+    servers
+        .create_allocation(&allocation)
+        .await
+        .expect("allocation stored");
+
     let logs = Arc::new(domain_operations::fakes::InMemoryAuditLogRepository::default());
     let backups = Arc::new(domain_backups::fakes::InMemoryBackupRepository::default());
     let restores = Arc::new(domain_backups::fakes::InMemoryRestoreRepository::default());
@@ -184,6 +216,14 @@ async fn a_deletion_requested_through_the_service_removes_the_instance_and_the_r
     let activity_service = Arc::new(app_operations::ActivityService::new(
         Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
         Arc::new(leaf_kernel::clock::SystemClock),
+    ));
+    let databases = Arc::new(app_databases::DatabaseService::new(
+        Arc::new(domain_databases::fakes::InMemoryDatabaseHostRepository::default()),
+        Arc::new(domain_databases::fakes::InMemoryServerDatabaseRepository::default()),
+        Arc::new(domain_databases::fakes::FakeDatabaseHost::default()),
+        servers.clone(),
+        Arc::new(leaf_kernel::fakes::ReverseCipher),
+        activity_service.clone(),
     ));
     let service = ServerService::new(
         servers.clone(),
@@ -201,6 +241,7 @@ async fn a_deletion_requested_through_the_service_removes_the_instance_and_the_r
         activity_service.clone(),
         backups.clone(),
         restores.clone(),
+        databases.clone(),
     );
     let provisioning = ProvisioningService::new(
         servers.clone(),
@@ -215,6 +256,7 @@ async fn a_deletion_requested_through_the_service_removes_the_instance_and_the_r
         hosts,
         Arc::new(leaf_kernel::fakes::ReverseCipher),
         activity_service,
+        databases.clone(),
     );
 
     let owner = Actor {

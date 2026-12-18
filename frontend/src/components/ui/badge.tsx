@@ -55,6 +55,8 @@ export function serverStatusTone(status: string): BadgeVariant {
       return "default"
     case "error":
       return "destructive"
+    case "suspended":
+      return "destructive"
     case "provisioning":
     case "deleting":
       return "secondary"

@@ -132,7 +132,7 @@ impl StartupService {
     ) -> Result<StartupSettings, StartupError> {
         let mut server = self.servers.get(actor.clone(), id).await?;
         actor.require_server_permission(ServerPermission::StartupUpdate)?;
-        Self::ensure_editable(&server)?;
+        self.servers.ensure_operable(&server).await?;
         let egg_id = server
             .egg_id()
             .ok_or_else(|| DomainError::conflict("the server does not use an egg"))?;
@@ -182,7 +182,7 @@ impl StartupService {
     ) -> Result<StartupSettings, StartupError> {
         let mut server = self.servers.get(actor.clone(), id).await?;
         actor.require_server_permission(ServerPermission::StartupDockerImage)?;
-        Self::ensure_editable(&server)?;
+        self.servers.ensure_operable(&server).await?;
         self.validate_image(&server, image).await?;
         server.set_image(image)?;
         self.servers.servers().update(&server).await?;
@@ -210,7 +210,7 @@ impl StartupService {
     ) -> Result<StartupSettings, StartupError> {
         let mut server = self.servers.get(actor.clone(), id).await?;
         actor.require_server_permission(ServerPermission::StartupUpdate)?;
-        Self::ensure_editable(&server)?;
+        self.servers.ensure_operable(&server).await?;
         if startup.trim().is_empty() {
             return Err(DomainError::validation("startup", "blank").into());
         }
@@ -259,7 +259,7 @@ impl StartupService {
         if !actor.is_admin {
             return Err(DomainError::Forbidden.into());
         }
-        Self::ensure_editable(&server)?;
+        self.servers.ensure_operable(&server).await?;
         let egg = self.require_egg(egg_id).await?;
         let image = egg.docker_images().first().cloned().ok_or_else(|| {
             DomainError::validation("docker_images", "at least one image is required")
@@ -326,13 +326,6 @@ impl StartupService {
                     "not one of the egg's images",
                 ));
             }
-        }
-        Ok(())
-    }
-
-    fn ensure_editable(server: &Server) -> Result<(), DomainError> {
-        if server.is_conflict() {
-            return Err(DomainError::conflict("the server is in a conflict state"));
         }
         Ok(())
     }

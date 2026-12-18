@@ -441,6 +441,7 @@ function ServersScreen() {
               "running",
               "stopped",
               "error",
+              "suspended",
               "deleting",
               "rebuilding",
               "cloning",

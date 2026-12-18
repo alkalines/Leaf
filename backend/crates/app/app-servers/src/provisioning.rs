@@ -62,6 +62,7 @@ pub struct ProvisioningService {
     clock: Arc<dyn leaf_kernel::clock::Clock>,
     notifier: Option<Arc<dyn Notifier>>,
     activity: Arc<dyn ActivitySink>,
+    databases: Arc<app_databases::DatabaseService>,
 }
 
 impl ProvisioningService {
@@ -84,6 +85,7 @@ impl ProvisioningService {
         hosts: Arc<dyn BackupHostRepository>,
         cipher: Arc<dyn SecretCipher>,
         activity: Arc<dyn ActivitySink>,
+        databases: Arc<app_databases::DatabaseService>,
     ) -> Self {
         Self {
             servers,
@@ -99,6 +101,7 @@ impl ProvisioningService {
             clock,
             notifier: None,
             activity,
+            databases,
         }
     }
 
@@ -318,6 +321,7 @@ impl ProvisioningService {
             }
         }
 
+        self.databases.delete_for_server(id).await?;
         self.servers.delete(id).await
     }
 
@@ -340,13 +344,15 @@ impl ProvisioningService {
 
         match outcome {
             Ok(()) => {
-                let transition = match action {
-                    PowerAction::Start | PowerAction::Restart => stored.mark_running(),
-                    PowerAction::Stop | PowerAction::Kill => stored.mark_stopped(),
-                };
+                if !stored.is_suspended() {
+                    let transition = match action {
+                        PowerAction::Start | PowerAction::Restart => stored.mark_running(),
+                        PowerAction::Stop | PowerAction::Kill => stored.mark_stopped(),
+                    };
 
-                if let Err(error) = transition {
-                    stored.mark_failed(error.to_string());
+                    if let Err(error) = transition {
+                        stored.mark_failed(error.to_string());
+                    }
                 }
             }
             Err(error) => stored.mark_failed(error.to_string()),

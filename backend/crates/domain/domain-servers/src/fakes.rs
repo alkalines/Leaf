@@ -84,7 +84,13 @@ impl ServerRepository for InMemoryServerRepository {
     }
 
     async fn delete(&self, id: ServerId) -> Result<(), DomainError> {
-        self.lock().servers.retain(|server| server.id() != id);
+        let mut store = self.lock();
+        store.servers.retain(|server| server.id() != id);
+        for allocation in &mut store.allocations {
+            if allocation.server_id() == Some(id) {
+                allocation.release();
+            }
+        }
         Ok(())
     }
 
