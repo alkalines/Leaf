@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use domain_access::ServerPermission;
+use domain_extensions::ExtensionPointRegistry;
 use leaf_kernel::error::DomainError;
 
 /// How a registered task action is authorized.
@@ -130,6 +131,28 @@ impl TaskTypeRegistry {
     pub fn contains(&self, action: &str) -> bool {
         self.kinds.contains_key(action.trim())
     }
+
+    /// Register every task action contributed by enabled extensions.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when a contributed action collides
+    /// with an already registered action.
+    pub fn apply_extension_points(
+        &mut self,
+        registry: &ExtensionPointRegistry,
+    ) -> Result<(), DomainError> {
+        for task in registry.task_types() {
+            if self.contains(&task.action) {
+                return Err(DomainError::validation(
+                    "action",
+                    format!("task action `{}` is already registered", task.action),
+                ));
+            }
+            self.register(task.action, task.permission)?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -209,6 +232,33 @@ mod tests {
         assert!(registry.contains("custom"));
         assert_eq!(
             registry.required_permission("custom", "anything"),
+            Ok(ServerPermission::StartupUpdate)
+        );
+    }
+
+    #[test]
+    fn extension_points_add_task_actions() {
+        let registry = ExtensionPointRegistry::new();
+        registry
+            .register(
+                "audit",
+                domain_extensions::ResolvedExtensionPoints {
+                    task_types: vec![domain_extensions::TaskTypeDefinition {
+                        action: "audit_flush".into(),
+                        permission: ServerPermission::StartupUpdate,
+                    }],
+                    ..domain_extensions::ResolvedExtensionPoints::default()
+                },
+            )
+            .expect("extension points register");
+        let mut actions = TaskTypeRegistry::builtin();
+        actions
+            .apply_extension_points(&registry)
+            .expect("extension action registers");
+
+        assert!(actions.contains("audit_flush"));
+        assert_eq!(
+            actions.required_permission("audit_flush", ""),
             Ok(ServerPermission::StartupUpdate)
         );
     }

@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use domain_extensions::{ExtensionPointRegistry, WebhookTypeDefinition};
 use domain_operations::{
     NewWebhook, Webhook, WebhookDelivery, WebhookDeliveryId, WebhookId, WebhookRepository,
     WebhookScope, endpoint_host,
@@ -21,6 +22,18 @@ pub struct WebhookType {
     pub payload_template: Option<String>,
     /// How many delivery attempts the type allows.
     pub max_retries: u32,
+}
+
+impl WebhookType {
+    /// Convert an extension point declaration into a webhook type.
+    #[must_use]
+    pub fn from_extension(definition: WebhookTypeDefinition) -> Self {
+        Self {
+            name: definition.name,
+            payload_template: definition.payload_template,
+            max_retries: definition.max_retries,
+        }
+    }
 }
 
 /// What a dispatcher returns for one attempt.
@@ -125,6 +138,7 @@ pub struct WebhookService {
     clock: Arc<dyn Clock>,
     dispatcher: Arc<dyn WebhookDispatcher>,
     types: Vec<WebhookType>,
+    extension_points: Option<Arc<ExtensionPointRegistry>>,
     timeout: std::sync::atomic::AtomicU64,
     retention_days: std::sync::atomic::AtomicI64,
 }
@@ -155,9 +169,17 @@ impl WebhookService {
                     max_retries: 2,
                 },
             ],
+            extension_points: None,
             timeout: std::sync::atomic::AtomicU64::new(5),
             retention_days: std::sync::atomic::AtomicI64::new(30),
         }
+    }
+
+    /// Include webhook types registered by enabled extensions.
+    #[must_use]
+    pub fn with_extension_points(mut self, registry: Arc<ExtensionPointRegistry>) -> Self {
+        self.extension_points = Some(registry);
+        self
     }
 
     /// Set the delivery timeout.
@@ -199,10 +221,18 @@ impl WebhookService {
             .load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// The registered webhook types.
+    /// The registered webhook types, built-in first and extension types after.
     #[must_use]
-    pub fn types(&self) -> &[WebhookType] {
-        &self.types
+    pub fn types(&self) -> Vec<WebhookType> {
+        let mut types = self.types.clone();
+        if let Some(registry) = &self.extension_points {
+            for kind in registry.webhook_types() {
+                if !types.iter().any(|existing| existing.name == kind.name) {
+                    types.push(WebhookType::from_extension(kind));
+                }
+            }
+        }
+        types
     }
 
     /// The events a scope may watch.
@@ -211,8 +241,8 @@ impl WebhookService {
         scope.catalog()
     }
 
-    fn type_of(&self, name: &str) -> Option<&WebhookType> {
-        self.types.iter().find(|kind| kind.name == name)
+    fn type_of(&self, name: &str) -> Option<WebhookType> {
+        self.types().into_iter().find(|kind| kind.name == name)
     }
 
     /// Create a webhook configuration.
@@ -655,5 +685,37 @@ mod tests {
         let mut unknown = new_webhook(WebhookScope::Global, None);
         unknown.events = vec!["nope".to_owned()];
         assert!(service.create(unknown).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn extension_registers_a_selectable_webhook_type() {
+        let (service, dispatcher, _) = service();
+        let registry = Arc::new(ExtensionPointRegistry::new());
+        registry
+            .register(
+                "audit",
+                domain_extensions::ResolvedExtensionPoints {
+                    webhook_types: vec![WebhookTypeDefinition {
+                        name: "slack".into(),
+                        payload_template: Some(r#"{"text":"{{event}}"}"#.into()),
+                        max_retries: 1,
+                    }],
+                    ..domain_extensions::ResolvedExtensionPoints::default()
+                },
+            )
+            .expect("extension points register");
+        let service = service.with_extension_points(registry);
+
+        assert!(service.types().iter().any(|kind| kind.name == "slack"));
+        let mut new = new_webhook(WebhookScope::Global, None);
+        new.webhook_type = "slack".into();
+        let webhook = service
+            .create(new)
+            .await
+            .expect("extension webhook type is selectable");
+        service.test_delivery(webhook.id()).await.expect("delivers");
+
+        let attempts = dispatcher.attempts.lock().expect("lock");
+        assert!(attempts[0].2.contains(r#""text":"activity.logged""#));
     }
 }

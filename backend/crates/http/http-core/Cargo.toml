@@ -60,6 +60,7 @@ app-platform.workspace = true
 app-installer.workspace = true
 app-dns.workspace = true
 domain-access.workspace = true
+domain-extensions.workspace = true
 domain-api-keys.workspace = true
 domain-servers.workspace = true
 domain-eggs.workspace = true

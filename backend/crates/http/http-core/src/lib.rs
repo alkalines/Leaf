@@ -140,6 +140,8 @@ pub struct AppState {
     pub clock: Arc<dyn leaf_kernel::clock::Clock>,
     /// First-run installer flow.
     pub installer: Arc<InstallerService>,
+    /// Extension points contributed by enabled extensions.
+    pub extensions: Arc<domain_extensions::ExtensionPointRegistry>,
 }
 
 impl AppState {

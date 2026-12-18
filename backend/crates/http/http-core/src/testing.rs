@@ -49,6 +49,7 @@ use domain_eggs::fakes::{
     FakeEggCatalogSource, InMemoryEggCatalogCache, InMemoryEggRepository, InMemoryEggUpdateSource,
     InMemoryEggUsage, InMemoryEggVariableRepository,
 };
+use domain_extensions::ExtensionPointRegistry;
 use domain_firewall::fakes::{InMemoryFirewallPlanRepository, InMemoryServerFirewallRepository};
 use domain_installer::fakes::{
     FakeDatabaseProvisioner, FakeRequirementsProbe, InMemoryEggCatalog, InMemoryInstallationMarker,
@@ -360,6 +361,7 @@ impl Harness {
             Arc::clone(&clock),
             900,
         ));
+        let extensions = Arc::new(ExtensionPointRegistry::new());
         let mail = Arc::new(RecordingMailer::default());
         let mailer = Arc::new(leaf_kernel::fakes::RecordingMailer::default());
         let notification_preferences =
@@ -519,12 +521,19 @@ impl Harness {
             )
             .with_notifier(notifications.clone()),
         );
-        let schedules = Arc::new(ScheduleService::new(
-            Arc::new(InMemoryScheduleRepository::default()),
-            servers.clone(),
-            activity_service.clone(),
-            Arc::clone(&clock),
-        ));
+        let mut task_types = app_servers::TaskTypeRegistry::builtin();
+        task_types
+            .apply_extension_points(&extensions)
+            .expect("no extension task types at harness start");
+        let schedules = Arc::new(
+            ScheduleService::new(
+                Arc::new(InMemoryScheduleRepository::default()),
+                servers.clone(),
+                activity_service.clone(),
+                Arc::clone(&clock),
+            )
+            .with_task_types(task_types),
+        );
         let database_hosts = Arc::new(InMemoryDatabaseHostRepository::default());
         let server_databases = Arc::new(InMemoryServerDatabaseRepository::default());
         let database_port = Arc::new(FakeDatabaseHost::default());
@@ -667,11 +676,14 @@ impl Harness {
             activity_service.clone(),
         ));
 
-        let webhook_service = Arc::new(app_operations::WebhookService::new(
-            Arc::new(domain_operations::fakes::InMemoryWebhookRepository::default()),
-            Arc::clone(&clock),
-            Arc::new(app_operations::DisabledDispatcher),
-        ));
+        let webhook_service = Arc::new(
+            app_operations::WebhookService::new(
+                Arc::new(domain_operations::fakes::InMemoryWebhookRepository::default()),
+                Arc::clone(&clock),
+                Arc::new(app_operations::DisabledDispatcher),
+            )
+            .with_extension_points(Arc::clone(&extensions)),
+        );
         let mounts = Arc::new(app_mounts::MountService::new(Arc::new(
             domain_mounts::fakes::InMemoryMountRepository::default(),
         )));
@@ -756,6 +768,7 @@ impl Harness {
                 api_keys: Some(api_keys),
                 clock: clock.clone(),
                 installer,
+                extensions,
             },
             users,
             roles,

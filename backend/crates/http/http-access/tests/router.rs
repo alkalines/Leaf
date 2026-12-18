@@ -902,3 +902,79 @@ async fn refused_subuser_attempts_are_throttled_on_their_own_key() {
     .await;
     assert_eq!(allowed.status(), StatusCode::CREATED);
 }
+
+#[tokio::test]
+async fn extension_permissions_appear_in_role_and_subuser_catalogs() {
+    let harness = Harness::new(NodeId::new());
+    harness
+        .state
+        .extensions
+        .register(
+            "audit",
+            domain_extensions::ResolvedExtensionPoints {
+                permissions: vec![
+                    domain_extensions::ExtensionPermission {
+                        name: "audit view".into(),
+                        description: "Read the audit screen".into(),
+                        scope: domain_extensions::PermissionScope::Role,
+                    },
+                    domain_extensions::ExtensionPermission {
+                        name: "audit.read".into(),
+                        description: "Read server audit entries".into(),
+                        scope: domain_extensions::PermissionScope::Subuser,
+                    },
+                ],
+                ..domain_extensions::ResolvedExtensionPoints::default()
+            },
+        )
+        .expect("extension points register");
+    let app = app(&harness);
+    let admin = account(&harness, "admin@example.com", "pw").await;
+    harness.grant_root_admin(admin).await;
+    let cookie = login(&app, "admin@example.com", "pw").await;
+
+    let catalog = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/permissions")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(catalog.status(), StatusCode::OK);
+    let document = json(catalog).await;
+    let role_permissions: Vec<&str> = document["groups"]
+        .as_array()
+        .expect("groups")
+        .iter()
+        .flat_map(|group| group["permissions"].as_array().expect("permissions"))
+        .filter_map(|permission| permission.as_str())
+        .collect();
+    assert!(role_permissions.contains(&"audit view"));
+
+    let server_catalog = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/server-permissions")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(server_catalog.status(), StatusCode::OK);
+    let body = json(server_catalog).await;
+    let audit = body["groups"]
+        .as_array()
+        .expect("groups")
+        .iter()
+        .find(|group| group["area"] == "audit")
+        .expect("extension area");
+    assert!(
+        audit["permissions"]
+            .as_array()
+            .expect("permissions")
+            .iter()
+            .any(|permission| permission == "audit.read")
+    );
+}

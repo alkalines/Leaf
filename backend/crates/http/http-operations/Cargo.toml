@@ -35,6 +35,7 @@ tower.workspace = true
 tower-sessions.workspace = true
 tokio.workspace = true
 serde_json.workspace = true
+domain-extensions.workspace = true
 
 [lints]
 workspace = true

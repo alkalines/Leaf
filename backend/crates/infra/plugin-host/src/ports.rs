@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use domain_extensions::{ExtensionPointRegistry, ResolvedExtensionPoints};
 use semver::Version;
 
 use crate::error::ExtensionError;
@@ -51,9 +52,13 @@ pub trait ExtensionHttpClient: Send + Sync {
     fn request(&self, host: &str, path: &str) -> Result<(), ExtensionError>;
 }
 
-/// Receives lifecycle notifications so extension points can drop the state an
-/// uninstalled extension registered.
+/// Receives lifecycle notifications so extension points are registered while
+/// an extension is loaded and dropped when it is disabled, failed, or
+/// uninstalled.
 pub trait ExtensionRegistrationHook: Send + Sync {
+    /// Publish `points` contributed by the enabled extension `id`.
+    fn register(&self, _id: &ExtensionId, _points: &ResolvedExtensionPoints) {}
+
     /// Remove everything `id` registered.
     fn unregister(&self, id: &ExtensionId);
 }
@@ -98,6 +103,37 @@ pub struct NoRegistrationHook;
 
 impl ExtensionRegistrationHook for NoRegistrationHook {
     fn unregister(&self, _id: &ExtensionId) {}
+}
+
+/// Publishes enabled extensions' points into a shared registry.
+pub struct RegistryRegistrationHook {
+    registry: Arc<ExtensionPointRegistry>,
+}
+
+impl RegistryRegistrationHook {
+    /// Wrap `registry` so the host can register and unregister contributions.
+    #[must_use]
+    pub fn new(registry: Arc<ExtensionPointRegistry>) -> Self {
+        Self { registry }
+    }
+
+    /// The shared registry this hook writes to.
+    #[must_use]
+    pub fn registry(&self) -> &Arc<ExtensionPointRegistry> {
+        &self.registry
+    }
+}
+
+impl ExtensionRegistrationHook for RegistryRegistrationHook {
+    fn register(&self, id: &ExtensionId, points: &ResolvedExtensionPoints) {
+        if let Err(error) = self.registry.register(id.as_str(), points.clone()) {
+            tracing::warn!(extension = %id, %error, "cannot register extension points");
+        }
+    }
+
+    fn unregister(&self, id: &ExtensionId) {
+        self.registry.unregister(id.as_str());
+    }
 }
 
 /// The external services an [`crate::ExtensionHost`] uses.

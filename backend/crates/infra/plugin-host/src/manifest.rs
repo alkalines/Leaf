@@ -4,10 +4,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
 
+use crate::error::ExtensionError;
+pub use domain_extensions::ExtensionCategory;
+use domain_extensions::{ExtensionPointKind, ExtensionPoints};
 use semver::{Version, VersionReq};
 use serde::{Deserialize, Deserializer, Serialize};
-
-use crate::error::ExtensionError;
 
 /// Identifiers that extensions may not claim.
 const RESERVED_IDS: &[&str] = &[
@@ -91,19 +92,12 @@ impl<'de> Deserialize<'de> for ExtensionId {
     }
 }
 
-/// The kind of extension a manifest describes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ExtensionCategory {
-    /// An extension adding screens, hooks, or runtime behavior.
-    Extension,
-    /// A language pack adding translations.
-    Language,
-}
-
-/// Capabilities an extension declares in its manifest.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "manifest capability flags are independent boolean grants"
+)]
 pub struct Capabilities {
     /// Hosts the extension may reach through the host HTTP bridge.
     #[serde(default)]
@@ -111,15 +105,50 @@ pub struct Capabilities {
     /// Whether the extension gets a writable storage directory.
     #[serde(default)]
     pub storage: bool,
+    /// Whether the extension may contribute administrative screens.
+    #[serde(default)]
+    pub admin_screens: bool,
+    /// Whether the extension may contribute role and subuser permissions.
+    #[serde(default)]
+    pub permissions: bool,
+    /// Whether the extension may contribute webhook types.
+    #[serde(default)]
+    pub webhook_types: bool,
+    /// Whether the extension may contribute schedule task types.
+    #[serde(default)]
+    pub task_types: bool,
+    /// Whether the extension may contribute language packs.
+    #[serde(default)]
+    pub language_packs: bool,
+    /// Whether the extension may contribute render-hook content.
+    #[serde(default)]
+    pub render_hooks: bool,
+    /// Whether the extension may contribute background tasks.
+    #[serde(default)]
+    pub background_tasks: bool,
 }
 
 impl Capabilities {
-    /// Whether the manifest allows an HTTP request to `host`.
+    /// Whether the manifest allows a request to `host`.
     #[must_use]
     pub fn allows_http(&self, host: &str) -> bool {
         self.http
             .iter()
             .any(|allowed| allowed.eq_ignore_ascii_case(host.trim()))
+    }
+
+    /// Whether the manifest grants the capability for `kind`.
+    #[must_use]
+    pub const fn allows(&self, kind: ExtensionPointKind) -> bool {
+        match kind {
+            ExtensionPointKind::AdminScreens => self.admin_screens,
+            ExtensionPointKind::Permissions => self.permissions,
+            ExtensionPointKind::WebhookTypes => self.webhook_types,
+            ExtensionPointKind::TaskTypes => self.task_types,
+            ExtensionPointKind::LanguagePacks => self.language_packs,
+            ExtensionPointKind::RenderHooks => self.render_hooks,
+            ExtensionPointKind::BackgroundTasks => self.background_tasks,
+        }
     }
 }
 
@@ -171,6 +200,9 @@ pub struct Manifest {
     /// Settings the extension exposes to administrators.
     #[serde(default)]
     pub settings: Vec<SettingField>,
+    /// Extension points declared by the extension.
+    #[serde(default)]
+    pub extension_points: ExtensionPoints,
     /// WebAssembly module path inside the extension directory.
     #[serde(default = "default_entrypoint")]
     pub entrypoint: String,
@@ -223,6 +255,17 @@ impl Manifest {
         }
         for host in &self.capabilities.http {
             validate_http_host(host)?;
+        }
+        self.extension_points
+            .validate()
+            .map_err(|error| ExtensionError::Validation(error.to_string()))?;
+        for kind in self.extension_points.declared_kinds() {
+            if !self.capabilities.allows(kind) {
+                return Err(ExtensionError::Validation(format!(
+                    "extension points `{}` require the matching capability",
+                    kind.as_str()
+                )));
+            }
         }
         let mut keys = BTreeSet::new();
         let mut env_keys = BTreeSet::new();

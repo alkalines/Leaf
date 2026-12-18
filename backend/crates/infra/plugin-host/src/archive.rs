@@ -1,10 +1,11 @@
 //! Extension archive validation and safe extraction.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, OpenOptions};
 use std::io::{Cursor, Read, Seek, Write};
 use std::path::Path;
 
+use domain_extensions::LanguagePack;
 use sha2::{Digest, Sha256};
 use zip::ZipArchive;
 
@@ -73,7 +74,34 @@ pub(crate) fn read_archive(
     let manifest = read_manifest(&mut archive, &entries, &prefix)?;
     verify_entrypoint(&entries, &prefix, &manifest)?;
     let files = collect_files(&mut archive, &entries, &prefix, limits)?;
+    verify_language_packs(&files, &manifest)?;
     Ok(ParsedArchive { manifest, files })
+}
+
+fn verify_language_packs(
+    files: &[(String, Vec<u8>)],
+    manifest: &Manifest,
+) -> Result<(), ExtensionError> {
+    for decl in &manifest.extension_points.language_packs {
+        let Some((_, bytes)) = files.iter().find(|(path, _)| path == &decl.path) else {
+            return Err(ExtensionError::Archive(format!(
+                "archive has no language pack `{}`",
+                decl.path
+            )));
+        };
+        let keys: BTreeMap<String, String> = serde_json::from_slice(bytes).map_err(|error| {
+            ExtensionError::Validation(format!("language pack `{}`: {error}", decl.path))
+        })?;
+        LanguagePack {
+            locale: decl.locale.clone(),
+            keys,
+        }
+        .validate()
+        .map_err(|error| {
+            ExtensionError::Validation(format!("language pack `{}`: {error}", decl.path))
+        })?;
+    }
+    Ok(())
 }
 
 fn read_entries<R: Read + Seek>(

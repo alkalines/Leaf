@@ -1061,3 +1061,54 @@ async fn webhooks_validate_create_test_and_keep_history_after_delete() {
     assert_eq!(restored.status(), StatusCode::OK);
     assert_eq!(json(restored).await["deleted"], false);
 }
+
+#[tokio::test]
+async fn extension_webhook_type_is_listed_and_selectable() {
+    let fixture = fixture().await;
+    fixture
+        .harness
+        .state
+        .extensions
+        .register(
+            "audit",
+            domain_extensions::ResolvedExtensionPoints {
+                webhook_types: vec![domain_extensions::WebhookTypeDefinition {
+                    name: "slack".into(),
+                    payload_template: Some(r#"{"text":"{{event}}"}"#.into()),
+                    max_retries: 1,
+                }],
+                ..domain_extensions::ResolvedExtensionPoints::default()
+            },
+        )
+        .expect("extension points register");
+    let app = app(&fixture.harness);
+
+    let types = call(&app, "GET", &fixture.admin, "/api/v1/webhooks/types", None).await;
+    assert_eq!(types.status(), StatusCode::OK);
+    assert!(
+        json(types)
+            .await
+            .as_array()
+            .expect("array")
+            .iter()
+            .any(|kind| kind["name"] == "slack")
+    );
+
+    let created = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/webhooks",
+        Some(serde_json::json!({
+            "name": "slack hook",
+            "endpoint": "https://hooks.example.test/slack",
+            "events": ["activity.logged"],
+            "secret": "s3cret",
+            "scope": "global",
+            "type": "slack"
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    assert_eq!(json(created).await["type"], "slack");
+}

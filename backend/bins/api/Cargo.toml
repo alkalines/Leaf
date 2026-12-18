@@ -52,6 +52,7 @@ domain-ops.workspace = true
 domain-mounts.workspace = true
 domain-databases.workspace = true
 domain-installer.workspace = true
+domain-extensions.workspace = true
 domain-nodes.workspace = true
 db-entities.workspace = true
 persistence.workspace = true

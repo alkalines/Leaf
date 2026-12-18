@@ -13,6 +13,7 @@ use axum::http::StatusCode;
 use axum::routing::{get as route_get, post as route_post};
 use axum::{Json, Router};
 use domain_access::{Permission, Role};
+use domain_extensions::ExtensionPointRegistry;
 use http_core::{Actor, ApiError, AppState, Page, PageQuery};
 use leaf_kernel::id::{NodeId, RoleId, UserId};
 use serde::{Deserialize, Serialize};
@@ -94,9 +95,12 @@ pub struct PermissionCatalogView {
     operation_id = "listPermissions",
     responses((status = 200, body = PermissionCatalogView), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
-pub async fn list_permissions(actor: Actor) -> Result<Json<PermissionCatalogView>, ApiError> {
+pub async fn list_permissions(
+    actor: Actor,
+    State(state): State<AppState>,
+) -> Result<Json<PermissionCatalogView>, ApiError> {
     actor.require(Permission::RoleList)?;
-    Ok(Json(catalog()))
+    Ok(Json(catalog(&state.extensions)))
 }
 
 /// `GET /roles`: every role.
@@ -385,22 +389,29 @@ fn view(role: &Role) -> RoleView {
     }
 }
 
-/// The catalog: every permission, grouped by its resource.
-fn catalog() -> PermissionCatalogView {
-    let mut grouped: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
-    // Permission names lead with the managed resource: group by that token.
+/// The catalog: every permission, grouped by its leading token.
+fn catalog(extensions: &ExtensionPointRegistry) -> PermissionCatalogView {
+    let mut grouped: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for permission in Permission::ALL {
         grouped
-            .entry(permission.action())
+            .entry(permission.action().to_owned())
             .or_default()
             .push(permission.as_str().to_owned());
+    }
+    for permission in extensions.role_permissions() {
+        let group = permission
+            .name
+            .split_once(' ')
+            .map_or(permission.name.as_str(), |(first, _)| first)
+            .to_owned();
+        grouped.entry(group).or_default().push(permission.name);
     }
 
     PermissionCatalogView {
         groups: grouped
             .into_iter()
             .map(|(resource, permissions)| PermissionGroupView {
-                resource: resource.to_owned(),
+                resource,
                 permissions,
             })
             .collect(),

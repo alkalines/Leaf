@@ -36,9 +36,9 @@ pub struct ServerPermissionCatalogView {
 )]
 pub async fn catalog(
     _actor: Actor,
-    State(_state): State<AppState>,
+    State(state): State<AppState>,
 ) -> Json<ServerPermissionCatalogView> {
-    let groups = SubuserService::catalog()
+    let mut groups: Vec<ServerPermissionGroupView> = SubuserService::catalog()
         .into_iter()
         .map(|(area, permissions)| ServerPermissionGroupView {
             area: area.as_str().to_owned(),
@@ -48,6 +48,21 @@ pub async fn catalog(
                 .collect(),
         })
         .collect();
+    for permission in state.extensions.subuser_permissions() {
+        let area = permission
+            .name
+            .split_once('.')
+            .map_or("extension", |(area, _)| area)
+            .to_owned();
+        if let Some(group) = groups.iter_mut().find(|group| group.area == area) {
+            group.permissions.push(permission.name);
+        } else {
+            groups.push(ServerPermissionGroupView {
+                area,
+                permissions: vec![permission.name],
+            });
+        }
+    }
 
     Json(ServerPermissionCatalogView { groups })
 }

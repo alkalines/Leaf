@@ -4,6 +4,7 @@
 pub mod archive;
 pub mod error;
 pub mod host;
+pub mod hub;
 pub mod limits;
 pub mod manifest;
 pub mod ports;
@@ -13,6 +14,7 @@ pub mod status;
 
 pub use error::ExtensionError;
 pub use host::{ExtensionHost, HostConfig};
+pub use hub::{ExtensionHub, HttpExtensionHubClient};
 pub use limits::HostLimits;
 pub use manifest::{
     Capabilities, ExtensionCategory, ExtensionId, Manifest, SettingField, setting_env_key,
@@ -21,5 +23,6 @@ pub use manifest::{
 pub use ports::{
     ExtensionArchiveFetcher, ExtensionHttpClient, ExtensionRegistrationHook, ExtensionUpdateSource,
     FetchedArchive, HostPorts, NoArchiveFetcher, NoHttpClient, NoRegistrationHook, NoUpdateSource,
+    RegistryRegistrationHook,
 };
 pub use status::{Extension, ExtensionStatus, LoadError, LoadReport, LoadedExtension};

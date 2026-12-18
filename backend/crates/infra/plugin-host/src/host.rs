@@ -5,13 +5,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use domain_extensions::{ExtensionPoints, LanguagePack, ResolvedExtensionPoints};
 use semver::Version;
 use uuid::Uuid;
 
 use crate::archive::{self, ParsedArchive};
 use crate::error::ExtensionError;
 use crate::limits::HostLimits;
-use crate::manifest::{ExtensionCategory, ExtensionId, validate_http_url};
+use crate::manifest::{ExtensionCategory, ExtensionId, Manifest, validate_http_url};
 use crate::ports::HostPorts;
 use crate::sandbox::{ExecutionInput, Sandbox};
 use crate::state;
@@ -174,13 +175,42 @@ impl ExtensionHost {
         archive: &[u8],
         checksum: Option<&str>,
     ) -> Result<ExtensionId, ExtensionError> {
+        self.install_archive(None, archive, checksum)
+    }
+
+    /// Import an archive that must belong to `expected`, used by the hub.
+    pub(crate) fn import_expected(
+        &mut self,
+        expected: &ExtensionId,
+        archive: &[u8],
+        checksum: Option<&str>,
+    ) -> Result<ExtensionId, ExtensionError> {
+        self.install_archive(Some(expected), archive, checksum)
+    }
+
+    fn install_archive(
+        &mut self,
+        expected: Option<&ExtensionId>,
+        archive: &[u8],
+        checksum: Option<&str>,
+    ) -> Result<ExtensionId, ExtensionError> {
         let parsed = archive::read_archive(archive, checksum, &self.config.limits)?;
         let id = parsed.manifest.id.clone();
+        if let Some(expected) = expected
+            && id != *expected
+        {
+            return Err(ExtensionError::Validation(format!(
+                "archive identifier `{id}` does not match extension `{expected}`"
+            )));
+        }
         let existing = self.extensions.get(&id).cloned();
         self.install_files(&id, &parsed.files)?;
         let record = self.installed_record(&id, parsed, existing.as_ref(), true);
         self.extensions.insert(id.clone(), record);
         self.loaded.retain(|loaded| loaded != &id);
+        if existing.is_some() {
+            self.ports.registration_hook.unregister(&id);
+        }
         self.persist()?;
         Ok(id)
     }
@@ -263,6 +293,7 @@ impl ExtensionHost {
         extension.enabled = false;
         extension.status = ExtensionStatus::Disabled;
         self.loaded.retain(|loaded| loaded != id);
+        self.ports.registration_hook.unregister(id);
         self.persist()
     }
 
@@ -426,6 +457,7 @@ impl ExtensionHost {
         let record = self.installed_record(id, parsed, Some(&existing), true);
         self.extensions.insert(id.clone(), record);
         self.loaded.retain(|loaded| loaded != id);
+        self.ports.registration_hook.unregister(id);
         self.persist()
     }
 
@@ -515,6 +547,9 @@ impl ExtensionHost {
             return;
         }
         let directory = self.extension_dir(id);
+        let Some(points) = self.resolve_extension_points(id, &directory, &manifest, report) else {
+            return;
+        };
         let module_bytes = match fs::read(directory.join(&manifest.entrypoint)) {
             Ok(bytes) => bytes,
             Err(error) => {
@@ -563,6 +598,7 @@ impl ExtensionHost {
                     record.status = ExtensionStatus::Enabled;
                 }
                 self.loaded.push(id.clone());
+                self.ports.registration_hook.register(id, &points);
                 report.loaded.push(LoadedExtension {
                     id: id.clone(),
                     stdout: output.stdout,
@@ -589,6 +625,29 @@ impl ExtensionHost {
         }
     }
 
+    fn resolve_extension_points(
+        &mut self,
+        id: &ExtensionId,
+        directory: &Path,
+        manifest: &Manifest,
+        report: &mut LoadReport,
+    ) -> Option<ResolvedExtensionPoints> {
+        match resolve_points(directory, &manifest.extension_points) {
+            Ok(points) => Some(points),
+            Err(error) => {
+                self.fail(
+                    id,
+                    ExtensionStatus::Errored {
+                        message: error.to_string(),
+                    },
+                    false,
+                    report,
+                );
+                None
+            }
+        }
+    }
+
     fn fail(
         &mut self,
         id: &ExtensionId,
@@ -602,6 +661,7 @@ impl ExtensionHost {
             record.status = status;
         }
         self.loaded.retain(|loaded| loaded != id);
+        self.ports.registration_hook.unregister(id);
         if let Err(error) = self.persist() {
             tracing::error!(%id, %error, "cannot persist extension failure");
         }
@@ -708,4 +768,29 @@ impl ExtensionHost {
         let snapshot = state::snapshot_state(&self.extensions);
         state::save_state(&self.config.extensions_dir, &snapshot)
     }
+}
+
+fn resolve_points(
+    directory: &Path,
+    declared: &ExtensionPoints,
+) -> Result<ResolvedExtensionPoints, ExtensionError> {
+    let mut packs = Vec::with_capacity(declared.language_packs.len());
+    for decl in &declared.language_packs {
+        let path = directory.join(&decl.path);
+        let bytes = fs::read(&path).map_err(|error| {
+            ExtensionError::Validation(format!("language pack `{}`: {error}", decl.path))
+        })?;
+        let keys: BTreeMap<String, String> = serde_json::from_slice(&bytes).map_err(|error| {
+            ExtensionError::Validation(format!("language pack `{}`: {error}", decl.path))
+        })?;
+        packs.push(LanguagePack {
+            locale: decl.locale.clone(),
+            keys,
+        });
+    }
+    let resolved = declared.clone().resolve(packs);
+    resolved
+        .validate()
+        .map_err(|error| ExtensionError::Validation(error.to_string()))?;
+    Ok(resolved)
 }

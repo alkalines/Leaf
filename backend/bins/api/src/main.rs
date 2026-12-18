@@ -861,6 +861,11 @@ async fn build_state(
         )
         .with_notifier(notifications.clone()),
     );
+    let extensions = Arc::new(domain_extensions::ExtensionPointRegistry::new());
+    let mut task_types = app_servers::TaskTypeRegistry::builtin();
+    task_types
+        .apply_extension_points(&extensions)
+        .context("applying extension task types")?;
     let schedules = Arc::new(
         ScheduleService::new(
             Arc::new(PgScheduleRepository::new(connection.clone())),
@@ -868,7 +873,8 @@ async fn build_state(
             activity_service.clone(),
             Arc::clone(&clock),
         )
-        .with_task_limit(config.schedule_task_limit),
+        .with_task_limit(config.schedule_task_limit)
+        .with_task_types(task_types),
     );
     let databases = Arc::new(DatabaseService::new(
         Arc::new(PgDatabaseHostRepository::new(connection.clone())),
@@ -968,14 +974,17 @@ async fn build_state(
     let mounts = Arc::new(MountService::new(Arc::new(PgMountRepository::new(
         connection.clone(),
     ))));
-    let webhook_service = Arc::new(app_operations::WebhookService::new(
-        Arc::new(persistence::PgWebhookRepository::new(connection.clone())),
-        Arc::clone(&clock),
-        Arc::new(
-            app_operations::HttpWebhookDispatcher::new(std::time::Duration::from_secs(5))
-                .context("building the webhook dispatcher")?,
-        ),
-    ));
+    let webhook_service = Arc::new(
+        app_operations::WebhookService::new(
+            Arc::new(persistence::PgWebhookRepository::new(connection.clone())),
+            Arc::clone(&clock),
+            Arc::new(
+                app_operations::HttpWebhookDispatcher::new(std::time::Duration::from_secs(5))
+                    .context("building the webhook dispatcher")?,
+            ),
+        )
+        .with_extension_points(Arc::clone(&extensions)),
+    );
     webhook_service.set_retention(i64::from(effective_panel_settings.webhook_retention_days()));
     webhook_service.set_timeout(std::time::Duration::from_secs(u64::from(
         effective_panel_settings.webhook_timeout_seconds(),
@@ -1046,6 +1055,7 @@ async fn build_state(
         clock,
         health,
         health_secret: config.health_secret.clone(),
+        extensions,
     };
     state
         .apply_panel_settings(&effective_panel_settings)

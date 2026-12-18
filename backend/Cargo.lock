@@ -596,6 +596,7 @@ name = "app-operations"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "domain-extensions",
  "domain-nodes",
  "domain-operations",
  "domain-servers",
@@ -684,6 +685,7 @@ dependencies = [
  "domain-access",
  "domain-backups",
  "domain-eggs",
+ "domain-extensions",
  "domain-networking",
  "domain-nodes",
  "domain-notifications",
@@ -2566,6 +2568,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "domain-extensions"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-access",
+ "leaf-kernel",
+ "semver",
+ "serde",
+ "thiserror 2.0.21",
+ "workspace-hack",
+]
+
+[[package]]
 name = "domain-firewall"
 version = "0.1.0"
 dependencies = [
@@ -3603,6 +3618,7 @@ dependencies = [
  "app-access",
  "axum",
  "domain-access",
+ "domain-extensions",
  "domain-servers",
  "domain-users",
  "http-core",
@@ -3749,6 +3765,7 @@ dependencies = [
  "domain-backups",
  "domain-databases",
  "domain-eggs",
+ "domain-extensions",
  "domain-firewall",
  "domain-installer",
  "domain-media",
@@ -4008,6 +4025,7 @@ dependencies = [
  "app-servers",
  "axum",
  "domain-access",
+ "domain-extensions",
  "domain-operations",
  "domain-platform",
  "domain-servers",
@@ -4993,6 +5011,7 @@ dependencies = [
  "domain-access",
  "domain-api-keys",
  "domain-databases",
+ "domain-extensions",
  "domain-installer",
  "domain-mounts",
  "domain-nodes",
@@ -6253,13 +6272,18 @@ dependencies = [
 name = "plugin-host"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "domain-extensions",
  "hex",
+ "leaf-kernel",
+ "reqwest 0.13.5",
  "semver",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "tracing",
  "url",
  "uuid",

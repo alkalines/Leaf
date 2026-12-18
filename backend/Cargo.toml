@@ -6,6 +6,7 @@ members = [
     "crates/shared/telemetry",
     "crates/proto",
     "crates/domain/domain-access",
+    "crates/domain/domain-extensions",
     "crates/domain/domain-sessions",
     "crates/domain/domain-api-keys",
     "crates/domain/domain-organizations",
@@ -193,6 +194,7 @@ crypto = { path = "crates/infra/crypto" }
 jobs = { path = "crates/infra/jobs" }
 panel-adapters = { path = "crates/infra/panel-adapters" }
 plugin-host = { path = "crates/infra/plugin-host" }
+domain-extensions = { path = "crates/domain/domain-extensions" }
 http-core = { path = "crates/http/http-core" }
 http-access = { path = "crates/http/http-access" }
 http-settings = { path = "crates/http/http-settings" }
