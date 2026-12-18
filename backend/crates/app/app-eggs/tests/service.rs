@@ -5,10 +5,13 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use app_eggs::{
-    EGG_DOCUMENT_VERSION, EggChanges, EggDocument, EggService, EggVariableChanges,
-    EggVariableDocument, NewEgg, NewEggVariable,
+    EGG_DOCUMENT_VERSION, EggChanges, EggDocument, EggDocumentFormat, EggService,
+    EggVariableChanges, EggVariableDocument, NewEgg, NewEggVariable, decode_document,
+    encode_document,
 };
-use domain_eggs::fakes::{InMemoryEggRepository, InMemoryEggUsage, InMemoryEggVariableRepository};
+use domain_eggs::fakes::{
+    InMemoryEggRepository, InMemoryEggUpdateSource, InMemoryEggUsage, InMemoryEggVariableRepository,
+};
 use domain_eggs::{
     ConfigFile, ConfigReplacement, EggRepository, EggVariableRepository, InstallScript,
     LogConfiguration, StartupDetection,
@@ -21,23 +24,32 @@ struct Fixture {
     eggs: Arc<InMemoryEggRepository>,
     variables: Arc<InMemoryEggVariableRepository>,
     usage: Arc<InMemoryEggUsage>,
+    updates: Arc<InMemoryEggUpdateSource>,
 }
 
 fn fixture() -> Fixture {
     let eggs = Arc::new(InMemoryEggRepository::default());
     let variables = Arc::new(InMemoryEggVariableRepository::default());
     let usage = Arc::new(InMemoryEggUsage::default());
-    let service = EggService::new(eggs.clone(), variables.clone(), usage.clone());
+    let updates = Arc::new(InMemoryEggUpdateSource::default());
+    let service = EggService::new(
+        eggs.clone(),
+        variables.clone(),
+        usage.clone(),
+        updates.clone(),
+    );
     Fixture {
         service,
         eggs,
         variables,
         usage,
+        updates,
     }
 }
 
 fn new_egg(name: &str, identifier: &str) -> NewEgg {
     NewEgg {
+        version: "1.0.0".to_owned(),
         name: name.to_owned(),
         identifier: identifier.to_owned(),
         author: "author".to_owned(),
@@ -440,6 +452,7 @@ async fn deleting_an_egg_removes_its_variables() {
 
 fn egg_document() -> EggDocument {
     EggDocument {
+        egg_version: "1.0.0".to_owned(),
         version: EGG_DOCUMENT_VERSION,
         name: "Vanilla Minecraft".to_owned(),
         identifier: "vanilla-minecraft".to_owned(),
@@ -736,4 +749,101 @@ async fn importing_an_existing_identifier_creates_a_unique_one() {
         .expect("imports again");
     assert_eq!(original.identifier(), "vanilla-minecraft");
     assert_eq!(imported.identifier(), "vanilla-minecraft-2");
+}
+
+#[tokio::test]
+async fn checking_an_egg_update_reports_a_newer_version() {
+    let fixture = fixture();
+    let mut egg = new_egg("Vanilla", "vanilla");
+    egg.update_url = Some("https://example.com/egg.json".to_owned());
+    let created = fixture.service.create_egg(egg).await.expect("creates");
+    fixture
+        .updates
+        .advertise("https://example.com/egg.json", "1.2.0");
+
+    let available = fixture
+        .service
+        .check_update(created.id())
+        .await
+        .expect("checks");
+    assert_eq!(available.as_deref(), Some("1.2.0"));
+    let refreshed = fixture.service.get_egg(created.id()).await.expect("reads");
+    assert_eq!(refreshed.update_available(), Some("1.2.0"));
+}
+
+#[tokio::test]
+async fn checking_an_egg_update_reports_no_update_when_not_newer() {
+    let fixture = fixture();
+    let mut egg = new_egg("Vanilla", "vanilla");
+    egg.update_url = Some("https://example.com/egg.json".to_owned());
+    let created = fixture.service.create_egg(egg).await.expect("creates");
+
+    fixture
+        .updates
+        .advertise("https://example.com/egg.json", "2.0.0");
+    assert_eq!(
+        fixture
+            .service
+            .check_update(created.id())
+            .await
+            .expect("checks"),
+        Some("2.0.0".to_owned())
+    );
+
+    fixture
+        .updates
+        .advertise("https://example.com/egg.json", "1.0.0");
+    assert_eq!(
+        fixture
+            .service
+            .check_update(created.id())
+            .await
+            .expect("checks"),
+        None
+    );
+    let refreshed = fixture.service.get_egg(created.id()).await.expect("reads");
+    assert_eq!(refreshed.update_available(), None);
+
+    fixture
+        .updates
+        .advertise("https://example.com/egg.json", "0.9.0");
+    assert_eq!(
+        fixture
+            .service
+            .check_update(created.id())
+            .await
+            .expect("checks"),
+        None
+    );
+}
+
+#[tokio::test]
+async fn a_yaml_exported_document_round_trips_through_import() {
+    let fixture = fixture();
+    let original = fixture
+        .service
+        .import_egg(egg_document())
+        .await
+        .expect("imports");
+    let document = fixture
+        .service
+        .export_egg(original.id())
+        .await
+        .expect("exports");
+
+    let yaml = encode_document(&document, EggDocumentFormat::Yaml).expect("encodes YAML");
+    let decoded: EggDocument =
+        decode_document(&yaml, Some("application/yaml")).expect("decodes YAML");
+    assert_eq!(decoded, document);
+
+    let imported = fixture
+        .service
+        .import_egg(decoded)
+        .await
+        .expect("re-imports");
+    assert_ne!(imported.id(), original.id());
+    assert_eq!(imported.version(), original.version());
+    assert_eq!(imported.docker_images(), original.docker_images());
+    assert_eq!(imported.startup_commands(), original.startup_commands());
+    assert_eq!(imported.update_url(), original.update_url());
 }

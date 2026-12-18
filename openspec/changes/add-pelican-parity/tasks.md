@@ -77,7 +77,7 @@ Personal and organization API keys and bearer authentication were delivered by `
 - [x] 8.2 Implement task CRUD with action-specific permissions, registered task types, sequence rebalancing, offset bounds, task limit, and backup-at-zero-limit refusal, and verify each task scenario
 - [ ] 8.3 Implement schedule execution in the worker with ordered tasks, offsets, queue flag, online-only skip, manual run, processing guard, conflict-state skip, and failure semantics with continue-on-failure, and verify execution, skip, manual-run, disabled, failure, and conflict scenarios
 - [x] 8.4 Add schedule import and export, and verify the round-trip and invalid-document scenarios
-- [ ] 8.5 Add egg update checking against the update URL and YAML export format, and verify update-available and YAML round-trip scenarios
+- [x] 8.5 Add egg update checking against the update URL and YAML export format, and verify update-available and YAML round-trip scenarios
 
 ## 9. Nodes, agents, and panel operations
 

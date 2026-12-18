@@ -1,6 +1,6 @@
 //! In-memory doubles for the egg repository ports, behind the `fakes` feature.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
@@ -10,7 +10,8 @@ use leaf_kernel::id::{EggId, EggVariableId};
 use crate::catalog::CachedCatalog;
 use crate::egg::Egg;
 use crate::ports::{
-    EggCatalogCache, EggCatalogSource, EggRepository, EggUsage, EggVariableRepository,
+    EggCatalogCache, EggCatalogSource, EggRepository, EggUpdateSource, EggUsage,
+    EggVariableRepository,
 };
 use crate::variable::EggVariable;
 
@@ -198,6 +199,18 @@ impl FakeEggCatalogSource {
             .insert(url.to_owned(), Err(error));
     }
 }
+/// An [`EggUpdateSource`] whose advertised versions tests set directly.
+#[derive(Debug, Default)]
+pub struct InMemoryEggUpdateSource {
+    versions: Mutex<BTreeMap<String, String>>,
+}
+
+impl InMemoryEggUpdateSource {
+    /// Advertise `version` at `url`.
+    pub fn advertise(&self, url: &str, version: &str) {
+        lock(&self.versions).insert(url.to_owned(), version.to_owned());
+    }
+}
 
 #[async_trait]
 impl EggCatalogSource for FakeEggCatalogSource {
@@ -239,5 +252,11 @@ impl EggCatalogCache for InMemoryEggCatalogCache {
     async fn store(&self, catalog: &CachedCatalog) -> Result<(), DomainError> {
         *lock(&self.catalog) = Some(catalog.clone());
         Ok(())
+    }
+}
+#[async_trait]
+impl EggUpdateSource for InMemoryEggUpdateSource {
+    async fn latest_version(&self, url: &str) -> Result<Option<String>, DomainError> {
+        Ok(lock(&self.versions).get(url).cloned())
     }
 }

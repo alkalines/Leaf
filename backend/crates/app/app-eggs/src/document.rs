@@ -4,11 +4,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use async_trait::async_trait;
 use domain_eggs::{
-    ConfigFile, Egg, EggSpec, EggVariable, InstallScript, LogConfiguration, StartupDetection,
-    VariableSpec, deserialize_rules, is_reserved_env_name,
+    ConfigFile, DEFAULT_EGG_VERSION, Egg, EggSpec, EggVariable, InstallScript, LogConfiguration,
+    StartupDetection, VariableSpec, deserialize_rules, is_reserved_env_name,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{EggId, EggVariableId};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::{EggService, NewEgg, NewEggVariable};
@@ -20,11 +21,84 @@ pub const EGG_DOCUMENT_VERSION: u32 = 1;
 /// is rewritten.
 pub const RESERVED_ENV_PREFIX: &str = "EGG_";
 
+/// The wire format of a portable egg document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EggDocumentFormat {
+    /// Compact JSON.
+    Json,
+    /// YAML.
+    Yaml,
+}
+
+impl EggDocumentFormat {
+    /// Parse a format name from a query parameter or header.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for an unsupported format name.
+    pub fn parse(raw: &str) -> Result<Self, DomainError> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "json" => Ok(Self::Json),
+            "yaml" | "yml" => Ok(Self::Yaml),
+            other => Err(DomainError::validation(
+                "format",
+                format!("unsupported egg document format `{other}`"),
+            )),
+        }
+    }
+}
+
+/// Serialize a document value in the requested format.
+///
+/// # Errors
+///
+/// Returns [`DomainError::Validation`] when serialization fails.
+pub fn encode_document<T: Serialize>(
+    document: &T,
+    format: EggDocumentFormat,
+) -> Result<Vec<u8>, DomainError> {
+    match format {
+        EggDocumentFormat::Json => serde_json::to_vec(document)
+            .map_err(|error| DomainError::validation("document", error.to_string())),
+        EggDocumentFormat::Yaml => serde_yaml::to_string(document)
+            .map(String::into_bytes)
+            .map_err(|error| DomainError::validation("document", error.to_string())),
+    }
+}
+
+/// Parse a JSON or YAML document, using the content type when given.
+///
+/// # Errors
+///
+/// Returns [`DomainError::Validation`] when the document is malformed.
+pub fn decode_document<T: DeserializeOwned>(
+    body: &[u8],
+    content_type: Option<&str>,
+) -> Result<T, DomainError> {
+    let content_type = content_type.unwrap_or_default().to_ascii_lowercase();
+    if content_type.contains("yaml") {
+        return serde_yaml::from_slice(body)
+            .map_err(|error| DomainError::validation("document", error.to_string()));
+    }
+    if content_type.contains("json") {
+        return serde_json::from_slice(body)
+            .map_err(|error| DomainError::validation("document", error.to_string()));
+    }
+    match serde_json::from_slice(body) {
+        Ok(document) => Ok(document),
+        Err(_) => serde_yaml::from_slice(body)
+            .map_err(|error| DomainError::validation("document", error.to_string())),
+    }
+}
+
 /// A portable egg definition and its variables.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EggDocument {
     /// The document format version.
     pub version: u32,
+    /// Semantic version of the egg definition.
+    #[serde(default = "default_egg_version")]
+    pub egg_version: String,
     /// Operator-facing name.
     pub name: String,
     /// Unique slug; derived from the name when blank.
@@ -109,10 +183,15 @@ fn default_true() -> bool {
     true
 }
 
+fn default_egg_version() -> String {
+    DEFAULT_EGG_VERSION.to_owned()
+}
+
 impl EggDocument {
     fn from_egg(egg: &Egg, variables: &[EggVariable]) -> Self {
         Self {
             version: EGG_DOCUMENT_VERSION,
+            egg_version: egg.version().to_owned(),
             name: egg.name().to_owned(),
             identifier: egg.identifier().to_owned(),
             author: egg.author().to_owned(),
@@ -231,6 +310,7 @@ impl EggService {
 
 fn egg_spec(document: &EggDocument) -> EggSpec {
     EggSpec {
+        version: document.egg_version.clone(),
         name: document.name.clone(),
         identifier: document.identifier.clone(),
         author: document.author.clone(),
@@ -440,6 +520,7 @@ impl EggDocumentImporter for JsonEggDocumentImporter {
             .map_err(|error| DomainError::validation("document", error.to_string()))?;
 
         let egg_spec = EggSpec {
+            version: domain_eggs::DEFAULT_EGG_VERSION.to_owned(),
             name: document.name,
             identifier: document.identifier,
             author: document.author,

@@ -65,6 +65,19 @@ pub trait EggVariableRepository: Send + Sync {
     async fn list_by_egg(&self, egg_id: EggId) -> Result<Vec<EggVariable>, DomainError>;
 }
 
+/// Resolves the version advertised at an egg's update URL.
+#[async_trait]
+pub trait EggUpdateSource: Send + Sync {
+    /// Return the version advertised at `url`, or `None` when nothing is
+    /// advertised.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the source cannot be reached or its response is
+    /// malformed.
+    async fn latest_version(&self, url: &str) -> Result<Option<String>, DomainError>;
+}
+
 /// Reports how many servers use an egg, for deletion guards.
 #[async_trait]
 pub trait EggUsage: Send + Sync {

@@ -48,9 +48,9 @@ use leaf_kernel::clock::SystemClock;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, RoleId, UserId};
 use panel_adapters::{
-    AcmeChallenges, CertificateService, HttpEggCatalogSource, HttpUpdateSource,
-    LdapDirectoryAuthenticator, PgDatabaseMaintenance, SmtpMailer, SqlxDatabaseHost,
-    SystemHealthProbe, SystemPanelHost,
+    AcmeChallenges, CertificateService, HttpEggCatalogSource, HttpEggUpdateSource,
+    HttpUpdateSource, LdapDirectoryAuthenticator, PgDatabaseMaintenance, SmtpMailer,
+    SqlxDatabaseHost, SystemHealthProbe, SystemPanelHost,
 };
 use persistence::{
     DeviceSessionIssuer, PgActiveOrganizationStore, PgApiKeyRepository, PgAuditLogRepository,
@@ -701,6 +701,7 @@ async fn build_state(
         egg_repo.clone(),
         egg_variables.clone(),
         Arc::new(PgEggUsage::new(connection.clone())),
+        Arc::new(HttpEggUpdateSource::new()),
     ));
     let egg_catalog = Arc::new(EggCatalogService::new(
         eggs.clone(),

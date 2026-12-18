@@ -5,7 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::EggId;
+use semver::Version;
 use serde::{Deserialize, Serialize};
+
+/// The version an egg starts at when none is supplied.
+pub const DEFAULT_EGG_VERSION: &str = "1.0.0";
 
 /// The installation script an egg runs before the server starts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,6 +99,8 @@ where
 /// The fields an egg is created with or restored from.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EggSpec {
+    /// Semantic version of the egg definition.
+    pub version: String,
     /// Operator-facing name.
     pub name: String,
     /// Unique slug; derived from the name when blank.
@@ -137,6 +143,8 @@ pub struct EggSpec {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Egg {
     id: EggId,
+    #[serde(default = "default_egg_version")]
+    version: String,
     name: String,
     identifier: String,
     author: String,
@@ -155,6 +163,12 @@ pub struct Egg {
     update_url: Option<String>,
     tags: Vec<String>,
     parent_id: Option<EggId>,
+    #[serde(default)]
+    update_available: Option<String>,
+}
+
+fn default_egg_version() -> String {
+    DEFAULT_EGG_VERSION.to_owned()
 }
 
 impl Egg {
@@ -187,6 +201,15 @@ impl Egg {
                 "must be alphanumeric with dashes, underscores, or dots",
             ));
         }
+
+        let version = if spec.version.trim().is_empty() {
+            DEFAULT_EGG_VERSION.to_owned()
+        } else {
+            spec.version.trim().to_owned()
+        };
+        Version::parse(&version).map_err(|_| {
+            DomainError::validation("version", "must be a semantic version such as 1.0.0")
+        })?;
 
         if spec.docker_images.is_empty() {
             return Err(DomainError::validation(
@@ -231,6 +254,7 @@ impl Egg {
 
         Ok(Self {
             id,
+            version,
             name,
             identifier,
             author: spec.author,
@@ -249,6 +273,7 @@ impl Egg {
             update_url: spec.update_url,
             tags: spec.tags,
             parent_id: spec.parent_id,
+            update_available: None,
         })
     }
 
@@ -256,6 +281,12 @@ impl Egg {
     #[must_use]
     pub fn id(&self) -> EggId {
         self.id
+    }
+
+    /// The egg definition version.
+    #[must_use]
+    pub fn version(&self) -> &str {
+        &self.version
     }
 
     /// The operator-facing name.
@@ -354,6 +385,40 @@ impl Egg {
         self.update_url.as_deref()
     }
 
+    /// The cached version advertised by the update URL when it is newer.
+    #[must_use]
+    pub fn update_available(&self) -> Option<&str> {
+        self.update_available.as_deref()
+    }
+
+    /// Whether an advertised version is newer than this egg's version.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the advertised version is not
+    /// a semantic version.
+    pub fn newer_version(&self, advertised: &str) -> Result<Option<String>, DomainError> {
+        let advertised = advertised.trim();
+        if advertised.is_empty() {
+            return Ok(None);
+        }
+        let candidate = Version::parse(advertised).map_err(|_| {
+            DomainError::validation(
+                "version",
+                format!("advertised version `{advertised}` is not a semantic version"),
+            )
+        })?;
+        let current = Version::parse(&self.version).map_err(|_| {
+            DomainError::validation("version", "the egg version is not a semantic version")
+        })?;
+        Ok((candidate > current).then(|| candidate.to_string()))
+    }
+
+    /// Replace the cached available update version.
+    pub fn record_update_available(&mut self, version: Option<String>) {
+        self.update_available = version;
+    }
+
     /// The free-form tags.
     #[must_use]
     pub fn tags(&self) -> &[String] {
@@ -407,6 +472,7 @@ impl Egg {
     #[must_use]
     pub fn to_spec(&self) -> EggSpec {
         EggSpec {
+            version: self.version.clone(),
             name: self.name.clone(),
             identifier: self.identifier.clone(),
             author: self.author.clone(),

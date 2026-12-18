@@ -5,16 +5,16 @@ pub mod document;
 
 pub use catalog::EggCatalogService;
 pub use document::{
-    EGG_DOCUMENT_VERSION, EggDocument, EggDocumentImporter, EggVariableDocument, ImportedEgg,
-    JsonEggDocumentImporter, RESERVED_ENV_PREFIX,
+    EGG_DOCUMENT_VERSION, EggDocument, EggDocumentFormat, EggDocumentImporter, EggVariableDocument,
+    ImportedEgg, JsonEggDocumentImporter, RESERVED_ENV_PREFIX, decode_document, encode_document,
 };
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use domain_eggs::{
-    ConfigFile, Egg, EggRepository, EggSpec, EggUsage, EggVariable, EggVariableRepository,
-    InstallScript, LogConfiguration, StartupDetection, VariableSpec,
+    ConfigFile, Egg, EggRepository, EggSpec, EggUpdateSource, EggUsage, EggVariable,
+    EggVariableRepository, InstallScript, LogConfiguration, StartupDetection, VariableSpec,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{EggId, EggVariableId};
@@ -22,6 +22,8 @@ use leaf_kernel::id::{EggId, EggVariableId};
 /// What an administrator supplies to create an egg.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewEgg {
+    /// Semantic version of the egg definition.
+    pub version: String,
     /// Operator-facing name.
     pub name: String,
     /// Unique slug; derived from the name when blank.
@@ -63,6 +65,8 @@ pub struct NewEgg {
 /// What an administrator can change about an egg.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EggChanges {
+    /// A new semantic version.
+    pub version: Option<String>,
     /// A new name.
     pub name: Option<String>,
     /// A new identifier.
@@ -148,6 +152,7 @@ pub struct EggService {
     eggs: Arc<dyn EggRepository>,
     variables: Arc<dyn EggVariableRepository>,
     usage: Arc<dyn EggUsage>,
+    updates: Arc<dyn EggUpdateSource>,
 }
 
 impl EggService {
@@ -157,11 +162,13 @@ impl EggService {
         eggs: Arc<dyn EggRepository>,
         variables: Arc<dyn EggVariableRepository>,
         usage: Arc<dyn EggUsage>,
+        updates: Arc<dyn EggUpdateSource>,
     ) -> Self {
         Self {
             eggs,
             variables,
             usage,
+            updates,
         }
     }
 
@@ -402,6 +409,36 @@ impl EggService {
         Ok(())
     }
 
+    /// Check an egg's update URL and cache the newer advertised version.
+    ///
+    /// Returns the advertised version when it is newer than the egg's current
+    /// version, or `None` when no update is available or no update URL is set.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown egg, propagates the
+    /// update source failure, and returns [`DomainError::Validation`] when the
+    /// advertised version is malformed.
+    pub async fn check_update(&self, id: EggId) -> Result<Option<String>, DomainError> {
+        let mut egg = self
+            .eggs
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("egg"))?;
+        let available = match egg.update_url().map(str::to_owned) {
+            Some(url) => match self.updates.latest_version(&url).await? {
+                Some(advertised) => egg.newer_version(&advertised)?,
+                None => None,
+            },
+            None => None,
+        };
+        if egg.update_available() != available.as_deref() {
+            egg.record_update_available(available.clone());
+            self.eggs.update(&egg).await?;
+        }
+        Ok(available)
+    }
+
     /// Resolve inherited configuration and script fields through the parent
     /// chain, applying ancestors from the root down to the direct parent.
     async fn resolve_effective(&self, egg: &Egg) -> Result<Egg, DomainError> {
@@ -440,6 +477,7 @@ impl EggService {
 
 fn spec_from_new(new: NewEgg) -> EggSpec {
     EggSpec {
+        version: new.version,
         name: new.name,
         identifier: new.identifier,
         author: new.author,
@@ -462,6 +500,9 @@ fn spec_from_new(new: NewEgg) -> EggSpec {
 }
 
 fn apply_egg_changes(spec: &mut EggSpec, changes: EggChanges) {
+    if let Some(value) = changes.version {
+        spec.version = value;
+    }
     if let Some(value) = changes.name {
         spec.name = value;
     }
@@ -534,6 +575,7 @@ fn spec_from_new_variable(new: NewEggVariable) -> VariableSpec {
 impl From<EggSpec> for NewEgg {
     fn from(spec: EggSpec) -> Self {
         Self {
+            version: spec.version,
             name: spec.name,
             identifier: spec.identifier,
             author: spec.author,

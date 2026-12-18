@@ -11,8 +11,8 @@ pub mod fakes;
 
 pub use catalog::{CachedCatalog, CatalogEntry, EggCatalogIndex, parse_catalog_index};
 pub use egg::{
-    ConfigFile, ConfigReplacement, Egg, EggSpec, InstallScript, LogConfiguration, StartupDetection,
-    deserialize_done_lines,
+    ConfigFile, ConfigReplacement, DEFAULT_EGG_VERSION, Egg, EggSpec, InstallScript,
+    LogConfiguration, StartupDetection, deserialize_done_lines,
 };
 pub use features::{
     DEFAULT_PID_LIMIT, EULA_ENV, EggFeatureRule, FEATURE_EULA, FEATURE_GSL_TOKEN,
@@ -22,7 +22,8 @@ pub use features::{
     SteamDiskSpaceRule, java_major_version,
 };
 pub use ports::{
-    EggCatalogCache, EggCatalogSource, EggRepository, EggUsage, EggVariableRepository,
+    EggCatalogCache, EggCatalogSource, EggRepository, EggUpdateSource, EggUsage,
+    EggVariableRepository,
 };
 pub use variable::{
     EggVariable, RESERVED_ENV_NAMES, VariableSpec, deserialize_rules, is_reserved_env_name,

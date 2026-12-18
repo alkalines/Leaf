@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use app_eggs::{EggCatalogService, EggService, JsonEggDocumentImporter};
 use domain_eggs::fakes::{
-    FakeEggCatalogSource, InMemoryEggCatalogCache, InMemoryEggRepository, InMemoryEggUsage,
-    InMemoryEggVariableRepository,
+    FakeEggCatalogSource, InMemoryEggCatalogCache, InMemoryEggRepository, InMemoryEggUpdateSource,
+    InMemoryEggUsage, InMemoryEggVariableRepository,
 };
 use domain_eggs::{EggRepository, EggVariableRepository};
 use leaf_kernel::error::DomainError;
@@ -24,7 +24,12 @@ fn fixture() -> Fixture {
     let eggs = Arc::new(InMemoryEggRepository::default());
     let variables = Arc::new(InMemoryEggVariableRepository::default());
     let usage = Arc::new(InMemoryEggUsage::default());
-    let eggs_service = Arc::new(EggService::new(eggs.clone(), variables.clone(), usage));
+    let eggs_service = Arc::new(EggService::new(
+        eggs.clone(),
+        variables.clone(),
+        usage,
+        Arc::new(InMemoryEggUpdateSource::default()),
+    ));
     let source = Arc::new(FakeEggCatalogSource::default());
     let cache = Arc::new(InMemoryEggCatalogCache::default());
     let service = EggCatalogService::new(
@@ -246,6 +251,7 @@ async fn unreachable_sources_report_failure_and_leave_existing_state() {
     let existing = fixture
         .eggs_service
         .create_egg(app_eggs::NewEgg {
+            version: "1.0.0".to_owned(),
             name: "Existing".to_owned(),
             identifier: "existing".to_owned(),
             author: "support".to_owned(),

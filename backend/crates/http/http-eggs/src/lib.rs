@@ -3,17 +3,19 @@
 use std::collections::BTreeMap;
 
 use app_eggs::{
-    EggChanges, EggDocument, EggVariableChanges, EggVariableDocument, NewEgg, NewEggVariable,
+    EggChanges, EggDocument, EggDocumentFormat, EggVariableChanges, EggVariableDocument, NewEgg,
+    NewEggVariable, decode_document, encode_document,
 };
 use axum::Json;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use domain_access::Permission;
 use domain_eggs::{
-    CatalogEntry, ConfigFile, ConfigReplacement, Egg, EggVariable, InstallScript, LogConfiguration,
-    StartupDetection, deserialize_done_lines, deserialize_rules,
+    CatalogEntry, ConfigFile, ConfigReplacement, DEFAULT_EGG_VERSION, Egg, EggVariable,
+    InstallScript, LogConfiguration, StartupDetection, deserialize_done_lines, deserialize_rules,
 };
 use http_core::{Actor, ApiError, AppState, Page, PageQuery};
 use leaf_kernel::error::DomainError;
@@ -82,6 +84,9 @@ pub struct LogConfigurationRequest {
 /// What an administrator posts to create an egg.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct CreateEggRequest {
+    /// Egg definition semantic version; defaults to `1.0.0`.
+    #[serde(default)]
+    pub version: Option<String>,
     /// Operator-facing name.
     pub name: String,
     /// Unique slug; derived from the name when blank.
@@ -140,6 +145,8 @@ pub struct CreateEggRequest {
 /// What an administrator posts to change an egg.
 #[derive(Debug, Clone, Default, Deserialize, ToSchema)]
 pub struct UpdateEggRequest {
+    /// A new semantic version.
+    pub version: Option<String>,
     /// A new name.
     pub name: Option<String>,
     /// A new identifier.
@@ -235,6 +242,10 @@ pub struct LogConfigurationView {
 pub struct EggView {
     /// The egg id.
     pub id: String,
+    /// Egg definition version.
+    pub version: String,
+    /// Version advertised by the update URL when newer.
+    pub update_available: Option<String>,
     /// Operator-facing name.
     pub name: String,
     /// Unique identifier.
@@ -381,6 +392,9 @@ pub struct EggVariableDocumentRequest {
 pub struct EggDocumentRequest {
     /// The document format version.
     pub version: u32,
+    /// Semantic version of the egg definition.
+    #[serde(default = "default_egg_version")]
+    pub egg_version: String,
     /// Operator-facing name.
     pub name: String,
     /// Unique slug; derived from the name when blank.
@@ -460,6 +474,8 @@ pub struct EggVariableDocumentView {
 pub struct EggDocumentView {
     /// The document format version.
     pub version: u32,
+    /// Semantic version of the egg definition.
+    pub egg_version: String,
     /// Operator-facing name.
     pub name: String,
     /// Unique slug.
@@ -541,8 +557,28 @@ pub struct ImportEggRequest {
     pub url: Option<String>,
 }
 
+/// Query parameters for exporting an egg.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ExportEggQuery {
+    /// Output format: `json` (default) or `yaml`.
+    pub format: Option<String>,
+}
+
+/// The result of checking an egg's update URL.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct EggUpdateView {
+    /// Whether a newer version is available.
+    pub available: bool,
+    /// The newer version, when available.
+    pub version: Option<String>,
+}
+
 fn default_true() -> bool {
     true
+}
+
+fn default_egg_version() -> String {
+    DEFAULT_EGG_VERSION.to_owned()
 }
 
 /// `GET /eggs`: every egg, with inherited configuration resolved.
@@ -822,7 +858,7 @@ pub async fn delete_variable(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// `POST /eggs/import`: import an egg from a portable JSON document.
+/// `POST /eggs/import`: import an egg from a portable JSON or YAML document.
 ///
 /// # Errors
 ///
@@ -838,11 +874,15 @@ pub async fn delete_variable(
 pub async fn import_egg(
     actor: Actor,
     State(state): State<AppState>,
+    headers: HeaderMap,
     body: Bytes,
 ) -> Result<(StatusCode, Json<EggView>), ApiError> {
     actor.require(Permission::EggCreate)?;
-    let request: EggDocumentRequest = serde_json::from_slice(&body)
-        .map_err(|error| ApiError::from(DomainError::validation("document", error.to_string())))?;
+    let content_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok());
+    let request: EggDocumentRequest =
+        decode_document(&body, content_type).map_err(ApiError::from)?;
     let created = state
         .eggs
         .import_egg(document_from_request(request))
@@ -852,30 +892,73 @@ pub async fn import_egg(
 }
 
 /// `GET /eggs/{id}/export`: export an egg and its variables as a portable JSON
-/// document.
+/// or YAML document.
 ///
 /// # Errors
 ///
-/// Returns `403` for a caller without `egg view` and `404` for an unknown egg.
+/// Returns `403` for a caller without `egg view`, `404` for an unknown egg,
+/// and `422` for an unsupported format.
 #[utoipa::path(
     get,
     path = "/api/v1/eggs/{id}/export",
     operation_id = "exportEgg",
-    params(("id" = String, description = "The egg id")),
-    responses((status = 200, body = EggDocumentView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
+    params(("id" = String, description = "The egg id"), ("format" = Option<String>, Query, description = "Output format: json or yaml")),
+    responses((status = 200, body = EggDocumentView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation"))
 )]
 pub async fn export_egg(
     actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<EggDocumentView>, ApiError> {
+    Query(query): Query<ExportEggQuery>,
+) -> Result<Response, ApiError> {
     actor.require(Permission::EggView)?;
+    let format = query
+        .format
+        .as_deref()
+        .map_or(Ok(EggDocumentFormat::Json), EggDocumentFormat::parse)?;
     let document = state
         .eggs
         .export_egg(parse_egg_id(&id)?)
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(document_view(&document)))
+    let body = encode_document(&document_view(&document), format).map_err(ApiError::from)?;
+    let content_type = match format {
+        EggDocumentFormat::Json => "application/json",
+        EggDocumentFormat::Yaml => "application/yaml",
+    };
+    Ok(([(header::CONTENT_TYPE, content_type)], body).into_response())
+}
+
+/// `POST /eggs/{id}/update-check`: check the egg's update URL and cache a
+/// newer advertised version.
+///
+/// # Errors
+///
+/// Returns `403` for a caller without `egg update`, `404` for an unknown egg,
+/// `422` for a malformed advertised version, and `503` when the update URL is
+/// unreachable.
+#[utoipa::path(
+    post,
+    path = "/api/v1/eggs/{id}/update-check",
+    operation_id = "checkEggUpdate",
+    params(("id" = String, description = "The egg id")),
+    responses((status = 200, body = EggUpdateView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation"), (status = 503, description = "unavailable"))
+)]
+pub async fn check_egg_update(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<EggUpdateView>, ApiError> {
+    actor.require(Permission::EggUpdate)?;
+    let version = state
+        .eggs
+        .check_update(parse_egg_id(&id)?)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(EggUpdateView {
+        available: version.is_some(),
+        version,
+    }))
 }
 /// `GET /egg-catalog`: search the cached egg catalog.
 ///
@@ -1042,6 +1125,9 @@ fn log_configuration(request: LogConfigurationRequest) -> LogConfiguration {
 
 fn new_egg(request: CreateEggRequest) -> Result<NewEgg, ApiError> {
     Ok(NewEgg {
+        version: request
+            .version
+            .unwrap_or_else(|| DEFAULT_EGG_VERSION.to_owned()),
         name: request.name,
         identifier: request.identifier,
         author: request.author,
@@ -1065,6 +1151,7 @@ fn new_egg(request: CreateEggRequest) -> Result<NewEgg, ApiError> {
 
 fn egg_changes(request: UpdateEggRequest) -> Result<EggChanges, ApiError> {
     Ok(EggChanges {
+        version: request.version,
         name: request.name,
         identifier: request.identifier,
         author: request.author,
@@ -1115,6 +1202,7 @@ fn variable_changes(request: UpdateVariableRequest) -> EggVariableChanges {
 fn document_from_request(request: EggDocumentRequest) -> EggDocument {
     EggDocument {
         version: request.version,
+        egg_version: request.egg_version,
         name: request.name,
         identifier: request.identifier,
         author: request.author,
@@ -1199,6 +1287,8 @@ fn log_configuration_view(configuration: &LogConfiguration) -> LogConfigurationV
 fn egg_view(egg: &Egg) -> EggView {
     EggView {
         id: egg.id().to_string(),
+        version: egg.version().to_owned(),
+        update_available: egg.update_available().map(str::to_owned),
         name: egg.name().to_owned(),
         identifier: egg.identifier().to_owned(),
         author: egg.author().to_owned(),
@@ -1239,6 +1329,7 @@ fn variable_view(variable: &EggVariable) -> VariableView {
 fn document_view(document: &EggDocument) -> EggDocumentView {
     EggDocumentView {
         version: document.version,
+        egg_version: document.egg_version.clone(),
         name: document.name.clone(),
         identifier: document.identifier.clone(),
         author: document.author.clone(),
@@ -1312,6 +1403,10 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/v1/eggs/{id}/export", axum::routing::get(export_egg))
         .route(
+            "/api/v1/eggs/{id}/update-check",
+            axum::routing::post(check_egg_update),
+        )
+        .route(
             "/api/v1/eggs/{id}/variables",
             axum::routing::get(list_variables).post(create_variable),
         )
@@ -1345,6 +1440,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             delete_egg,
             import_egg,
             export_egg,
+            check_egg_update,
             list_variables,
             create_variable,
             get_variable,
@@ -1372,6 +1468,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             EggDocumentRequest,
             EggVariableDocumentView,
             EggDocumentView,
+            EggUpdateView,
             CreateVariableRequest,
             UpdateVariableRequest,
             VariableView,

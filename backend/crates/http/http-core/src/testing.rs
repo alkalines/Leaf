@@ -46,8 +46,8 @@ use domain_databases::fakes::{
     FakeDatabaseHost, InMemoryDatabaseHostRepository, InMemoryServerDatabaseRepository,
 };
 use domain_eggs::fakes::{
-    FakeEggCatalogSource, InMemoryEggCatalogCache, InMemoryEggRepository, InMemoryEggUsage,
-    InMemoryEggVariableRepository,
+    FakeEggCatalogSource, InMemoryEggCatalogCache, InMemoryEggRepository, InMemoryEggUpdateSource,
+    InMemoryEggUsage, InMemoryEggVariableRepository,
 };
 use domain_firewall::fakes::{InMemoryFirewallPlanRepository, InMemoryServerFirewallRepository};
 use domain_installer::fakes::{
@@ -302,6 +302,8 @@ pub struct Harness {
     pub egg_variables: Arc<InMemoryEggVariableRepository>,
     /// The egg server-usage counts.
     pub egg_usage: Arc<InMemoryEggUsage>,
+    /// The egg update source fake.
+    pub egg_updates: Arc<InMemoryEggUpdateSource>,
     /// Notification delivery and per-server preferences.
     pub notifications: Arc<NotificationService>,
     /// The stored per-server notification preferences.
@@ -638,10 +640,12 @@ impl Harness {
         let egg_repo = Arc::new(InMemoryEggRepository::default());
         let egg_variables = Arc::new(InMemoryEggVariableRepository::default());
         let egg_usage = Arc::new(InMemoryEggUsage::default());
+        let egg_updates = Arc::new(InMemoryEggUpdateSource::default());
         let egg_service = Arc::new(EggService::new(
             egg_repo.clone(),
             egg_variables.clone(),
             egg_usage.clone(),
+            egg_updates.clone(),
         ));
         let catalog_source = Arc::new(FakeEggCatalogSource::default());
         let catalog_cache = Arc::new(InMemoryEggCatalogCache::default());
@@ -772,6 +776,7 @@ impl Harness {
             egg_usage,
             catalog_source,
             catalog_cache,
+            egg_updates,
             mailer,
             mail,
             notifications,
