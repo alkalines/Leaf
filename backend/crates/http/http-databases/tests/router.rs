@@ -9,7 +9,7 @@ use axum::response::Response;
 use domain_access::{
     Permission, Role, RoleRepository, ServerPermissionSet, Subuser, SubuserId, SubuserRepository,
 };
-use domain_databases::DatabaseHostId;
+use domain_databases::{DatabaseHostId, ServerDatabaseRepository};
 use domain_servers::{
     FeatureLimits, Server, ServerKind, ServerOwner, ServerRepository, ServerSpec,
 };
@@ -587,7 +587,14 @@ async fn invalid_names_limits_and_missing_hosts_map_to_the_documented_statuses()
     assert_eq!(limit.status(), StatusCode::CONFLICT);
 
     let no_host = fixture_with_limit(5).await;
-    let no_host_app = self::app(&no_host.harness);
+    let mut no_random_state = no_host.harness.state.clone();
+    no_random_state.features =
+        http_core::ClientFeatures::default().with_databases_allow_random(false);
+    let no_host_app = Router::new()
+        .merge(http_sessions::router())
+        .merge(http_databases::router())
+        .layer(SessionManagerLayer::new(no_host.harness.store.clone()))
+        .with_state(no_random_state);
     let missing = call(
         &no_host_app,
         "POST",
@@ -609,6 +616,13 @@ async fn a_global_host_is_refused_without_random_selection() {
     let global = create_host(&app, &fixture.admin, Vec::new(), 10).await;
     let global_id_text = global["id"].as_str().expect("an id");
     let global_id = DatabaseHostId::from_str(global_id_text).expect("uuid");
+    let mut state = fixture.harness.state.clone();
+    state.features = http_core::ClientFeatures::default().with_databases_allow_random(false);
+    let app = Router::new()
+        .merge(http_sessions::router())
+        .merge(http_databases::router())
+        .layer(SessionManagerLayer::new(fixture.harness.store.clone()))
+        .with_state(state);
 
     let omitted = call(
         &app,
@@ -882,4 +896,138 @@ async fn deleting_a_host_with_databases_is_a_conflict_and_an_empty_host_deletes(
     )
     .await;
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn random_host_and_generated_name_are_used_when_both_are_omitted() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let host = create_host(&app, &fixture.admin, Vec::new(), 10).await;
+    let host_id = host["id"].as_str().expect("an id");
+    let host_uuid = DatabaseHostId::from_str(host_id).expect("uuid");
+
+    let created = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &format!("/api/v1/servers/{}/databases", fixture.server_id),
+        Some(serde_json::json!({ "remote": "%" })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let body = json(created).await;
+    assert_eq!(body["host_id"], host_id);
+    let name = body["name"].as_str().expect("a name");
+    let generated = name
+        .strip_prefix(&format!("{}_", fixture.server_short_id))
+        .expect("the generated name carries the server prefix");
+    assert_ne!(generated, "");
+    assert!(
+        generated
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+    );
+    assert_eq!(body["username"], name);
+    assert!(body["password"].as_str().is_some());
+    assert!(
+        fixture
+            .harness
+            .database_port
+            .database_exists(host_uuid, name)
+    );
+}
+
+#[tokio::test]
+async fn client_database_creation_follows_the_runtime_panel_setting() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let host = create_host(&app, &fixture.admin, vec![fixture.node], 10).await;
+    let host_id = host["id"].as_str().expect("an id");
+
+    fixture
+        .harness
+        .state
+        .settings
+        .set_panel_settings(domain_settings::PanelSettingsUpdate {
+            client_databases_enabled: Some(false),
+            ..domain_settings::PanelSettingsUpdate::default()
+        })
+        .await
+        .expect("saved");
+
+    let refused = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &format!("/api/v1/servers/{}/databases", fixture.server_id),
+        Some(serde_json::json!({
+            "host": host_id,
+            "name": "app",
+            "remote": "%"
+        })),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    assert_eq!(fixture.harness.database_port.calls(), Vec::<String>::new());
+    assert_eq!(
+        fixture
+            .harness
+            .server_databases
+            .list_by_server(fixture.server_id)
+            .await
+            .expect("lists"),
+        Vec::<domain_databases::ServerDatabase>::new()
+    );
+
+    fixture
+        .harness
+        .state
+        .settings
+        .set_panel_settings(domain_settings::PanelSettingsUpdate {
+            client_databases_enabled: Some(true),
+            ..domain_settings::PanelSettingsUpdate::default()
+        })
+        .await
+        .expect("saved");
+
+    let created = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &format!("/api/v1/servers/{}/databases", fixture.server_id),
+        Some(serde_json::json!({
+            "host": host_id,
+            "name": "app",
+            "remote": "%"
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn omitting_the_name_without_random_selection_is_unprocessable() {
+    let fixture = fixture().await;
+    let mut state = fixture.harness.state.clone();
+    state.features = http_core::ClientFeatures::default().with_databases_allow_random(false);
+    let app = Router::new()
+        .merge(http_sessions::router())
+        .merge(http_databases::router())
+        .layer(SessionManagerLayer::new(fixture.harness.store.clone()))
+        .with_state(state);
+    let host = create_host(&app, &fixture.admin, vec![fixture.node], 10).await;
+
+    let refused = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &format!("/api/v1/servers/{}/databases", fixture.server_id),
+        Some(serde_json::json!({
+            "host": host["id"].as_str().expect("an id"),
+            "remote": "%"
+        })),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(fixture.harness.database_port.calls(), Vec::<String>::new());
 }

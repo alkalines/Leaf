@@ -111,8 +111,10 @@ pub struct CreateServerDatabase {
     /// The host to provision on; absent selects a linked host.
     #[serde(default)]
     pub host: Option<String>,
-    /// The user-supplied name, without the server prefix.
-    pub name: String,
+    /// The user-supplied name, without the server prefix; absent generates one
+    /// when random host selection is enabled.
+    #[serde(default)]
+    pub name: Option<String>,
     /// The remote access pattern.
     #[serde(default = "default_remote")]
     pub remote: String,
@@ -372,7 +374,8 @@ pub async fn create_server_database(
     access
         .require(ServerPermission::DatabaseCreate)
         .map_err(ApiError::from)?;
-    state.features.require_databases().map_err(ApiError::from)?;
+    let features = state.effective_features();
+    features.require_databases().map_err(ApiError::from)?;
     let host_id = request
         .host
         .as_deref()
@@ -390,6 +393,7 @@ pub async fn create_server_database(
                 remote: request.remote,
                 max_connections: request.max_connections,
             },
+            features.databases_allow_random(),
         )
         .await
         .map_err(ApiError::from)?;

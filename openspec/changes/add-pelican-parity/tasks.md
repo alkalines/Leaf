@@ -54,7 +54,7 @@ Personal and organization API keys and bearer authentication were delivered by `
 - [ ] 6.4 Implement egg change with default reset and optional variable preservation, and verify reset and preserve scenarios
 - [x] 6.5 Add mounts with CRUD, path validation, egg/node/server associations, node-restricted scoping, user-mountable attach/detach, and inclusion in server configuration, and verify mount scenarios
 - [x] 6.6 Add database hosts with encrypted credentials, limits, and node associations, and server database provisioning, listing with password visibility, rotation, and deletion through a `DatabaseHost` port with strict name validation and quoting, and verify host and database scenarios
-- [ ] 6.7 Add database feature enablement, random host and name selection, and client database flag behavior, and verify random-host and disabled-feature scenarios
+- [x] 6.7 Add database feature enablement, random host and name selection, and client database flag behavior, and verify random-host and disabled-feature scenarios
 - [x] 6.8 Add database maximum connection count and global-host/random-host rule, and verify connection-limit and global-host scenarios
 - [ ] 6.9 Add egg configuration file and process configuration resolution (find keys, conditional replacement, malformed-entry skip, stop signal, startup detection, log configuration) and verify each scenario
 

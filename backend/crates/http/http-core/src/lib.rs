@@ -206,10 +206,13 @@ impl AppState {
     #[must_use]
     pub fn effective_features(&self) -> ClientFeatures {
         let panel = self.settings.current_panel_settings();
-        ClientFeatures::new(
-            self.features.allocations_enabled() || panel.client_allocations_enabled(),
-            self.features.databases_enabled() && panel.client_databases_enabled(),
-        )
+        self.features
+            .with_allocations_enabled(
+                self.features.allocations_enabled() || panel.client_allocations_enabled(),
+            )
+            .with_databases_enabled(
+                self.features.databases_enabled() && panel.client_databases_enabled(),
+            )
     }
 
     /// Whether owners may edit server descriptions after runtime settings.

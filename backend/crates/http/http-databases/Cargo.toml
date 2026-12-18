@@ -25,6 +25,7 @@ workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 http-core = { workspace = true, features = ["testing"] }
 domain-access = { workspace = true, features = ["fakes"] }
 domain-databases = { workspace = true, features = ["fakes"] }
+domain-settings.workspace = true
 domain-servers = { workspace = true, features = ["fakes"] }
 http-sessions.workspace = true
 tower.workspace = true

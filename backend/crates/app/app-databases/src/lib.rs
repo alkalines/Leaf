@@ -14,6 +14,7 @@ use domain_servers::{Server, ServerRepository};
 use leaf_kernel::cipher::SecretCipher;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
+use rand::RngExt;
 use rand::distr::{Alphanumeric, SampleString};
 
 /// What an administrator supplies to register a database host.
@@ -70,8 +71,9 @@ pub struct HostSummary {
 pub struct NewServerDatabase {
     /// The host to provision on; absent selects a linked host.
     pub host_id: Option<DatabaseHostId>,
-    /// The user-supplied name, without the server prefix.
-    pub name: String,
+    /// The user-supplied name, without the server prefix; absent generates a
+    /// name when random host selection is enabled.
+    pub name: Option<String>,
     /// The remote access pattern.
     pub remote: String,
     /// The connection limit, when set.
@@ -259,21 +261,30 @@ impl DatabaseService {
     /// node, within the server and host limits.
     ///
     /// The requested name and the remote pattern are validated before any
-    /// remote call, so a rejected request never reaches the host.
+    /// remote call, so a rejected request never reaches the host. When
+    /// `allow_random` is set, an omitted host is chosen from the linked and
+    /// global hosts that still have room, and an omitted name is generated
+    /// from the server prefix. Without random selection the name is required
+    /// and an omitted host resolves to the linked host with the lowest id.
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::Validation`] for an invalid name or remote,
-    /// [`DomainError::NotFound`] for an unknown server or host,
-    /// [`DomainError::Conflict`] when a limit is reached or no linked host is
-    /// available, and the port's failure when provisioning fails.
+    /// Returns [`DomainError::Validation`] for an invalid or missing name or
+    /// an invalid remote, [`DomainError::NotFound`] for an unknown server or
+    /// host, [`DomainError::Conflict`] when a limit is reached or no usable
+    /// host is available, and the port's failure when provisioning fails.
     pub async fn create_database(
         &self,
         actor: UserId,
         server_id: ServerId,
         request: NewServerDatabase,
+        allow_random: bool,
     ) -> Result<DatabaseWithPassword, DomainError> {
-        validate_database_name(&request.name)?;
+        if let Some(name) = &request.name {
+            validate_database_name(name)?;
+        } else if !allow_random {
+            return Err(DomainError::validation("name", "required"));
+        }
         validate_remote(&request.remote)?;
 
         let server = self
@@ -289,15 +300,19 @@ impl DatabaseService {
             return Err(DomainError::conflict("server database limit reached"));
         }
 
-        // Without random host selection, only hosts linked to the server's node are eligible.
-        let host = self.select_host(&server, request.host_id, false).await?;
+        let host = self
+            .select_host(&server, request.host_id, allow_random)
+            .await?;
         let host_count =
             u32::try_from(self.databases.list_by_host(host.id()).await?.len()).unwrap_or(u32::MAX);
         if host.is_full(host_count) {
             return Err(DomainError::conflict("database host is full"));
         }
 
-        let name = prefixed_identifier(server.short_id(), &request.name)?;
+        let name = match request.name {
+            Some(requested) => prefixed_identifier(server.short_id(), &requested)?,
+            None => generate_database_name(server.short_id(), &existing)?,
+        };
         let username = name.clone();
         let password = generate_password();
         let admin_password = self.cipher.decrypt(host.password_ciphertext())?;
@@ -526,7 +541,7 @@ impl DatabaseService {
         &self,
         server: &Server,
         requested: Option<DatabaseHostId>,
-        random_selection_enabled: bool,
+        allow_random: bool,
     ) -> Result<DatabaseHost, DomainError> {
         let hosts = self.hosts.list().await?;
         if let Some(id) = requested {
@@ -534,7 +549,7 @@ impl DatabaseService {
                 .into_iter()
                 .find(|host| host.id() == id)
                 .ok_or_else(|| DomainError::not_found("database host"))?;
-            if host.is_eligible_for(server.node_id(), random_selection_enabled) {
+            if host.is_eligible_for(server.node_id(), allow_random) {
                 return Ok(host);
             }
             if host.is_global() {
@@ -547,26 +562,38 @@ impl DatabaseService {
             ));
         }
 
-        let mut eligible: Vec<DatabaseHost> = hosts
-            .into_iter()
-            .filter(|host| host.is_eligible_for(server.node_id(), random_selection_enabled))
-            .collect();
-        if eligible.is_empty() {
+        let mut available = Vec::new();
+        let mut had_candidate = false;
+        for host in hosts {
+            let candidate = host.is_eligible_for(server.node_id(), allow_random);
+            if !candidate {
+                continue;
+            }
+            had_candidate = true;
+            let count = u32::try_from(self.databases.list_by_host(host.id()).await?.len())
+                .unwrap_or(u32::MAX);
+            if !host.is_full(count) {
+                available.push(host);
+            }
+        }
+        if !had_candidate {
             return Err(DomainError::conflict(
                 "no database host is linked to the server's node",
             ));
         }
-        eligible.sort_by_key(DatabaseHost::id);
-        for host in eligible {
-            let count = u32::try_from(self.databases.list_by_host(host.id()).await?.len())
-                .unwrap_or(u32::MAX);
-            if !host.is_full(count) {
-                return Ok(host);
-            }
+        if available.is_empty() {
+            return Err(DomainError::conflict(
+                "every eligible database host is full",
+            ));
         }
-        Err(DomainError::conflict(
-            "every eligible database host is full",
-        ))
+        if allow_random {
+            let index = rand::rng().random_range(0..available.len());
+            return Ok(available.swap_remove(index));
+        }
+        available
+            .into_iter()
+            .min_by_key(DatabaseHost::id)
+            .ok_or_else(|| DomainError::conflict("no database host is available"))
     }
 
     async fn visible_host(
@@ -635,4 +662,26 @@ fn check_nodes_allowed(
 
 fn generate_password() -> String {
     Alphanumeric.sample_string(&mut rand::rng(), 24)
+}
+
+/// Longest generated user-supplied name suffix.
+const GENERATED_NAME_LENGTH: usize = 10;
+/// How many generated names to try before reporting a conflict.
+const GENERATED_NAME_ATTEMPTS: u32 = 32;
+
+/// Generate a prefixed database name that no database of the server uses.
+fn generate_database_name(
+    short_id: &str,
+    existing: &[ServerDatabase],
+) -> Result<String, DomainError> {
+    for _ in 0..GENERATED_NAME_ATTEMPTS {
+        let candidate = Alphanumeric.sample_string(&mut rand::rng(), GENERATED_NAME_LENGTH);
+        let name = prefixed_identifier(short_id, &candidate)?;
+        if existing.iter().all(|database| database.name() != name) {
+            return Ok(name);
+        }
+    }
+    Err(DomainError::conflict(
+        "could not generate a unique database name",
+    ))
 }
