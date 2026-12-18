@@ -6045,11 +6045,12 @@ export const addNodeToGroup = <ThrowOnError extends boolean = false>(
   });
 
 /**
- * `GET /nodes`: every node.
+ * `GET /nodes`: every node, filtered and sorted.
  *
  * # Errors
  *
- * Returns `403` for a non-administrator.
+ * Returns `403` for a non-administrator and `422` for an unknown filter or
+ * sort value.
  */
 export const listNodes = <ThrowOnError extends boolean = false>(
   options?: Options<ListNodesData, ThrowOnError>,

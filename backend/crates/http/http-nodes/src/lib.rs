@@ -14,6 +14,7 @@ use domain_nodes::{NodeScheme, NodeStatus};
 use domain_servers::Allocation;
 use futures::SinkExt;
 use http_core::{Actor, ApiError, AppState, Page, PageQuery};
+use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{AllocationId, NodeId, ServerId};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -340,23 +341,141 @@ pub struct CreateAllocation {
     pub show_port: Option<bool>,
 }
 
-/// `GET /nodes`: every node.
+/// The filters and sort of `GET /nodes`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct NodeListQuery {
+    /// Only nodes in this status: `online`, `offline`, or `maintenance`.
+    pub status: Option<String>,
+    /// Only nodes serving this instance kind.
+    pub kind: Option<String>,
+    /// Only nodes carrying this tag.
+    pub tag: Option<String>,
+    /// Only nodes whose name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Sort key: `name`, `status`, `location`, or `last_seen`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+impl NodeListQuery {
+    /// The page to cut from the matching nodes.
+    fn pagination(&self) -> PageQuery {
+        PageQuery {
+            page: self.page,
+            per_page: self.per_page,
+        }
+    }
+}
+
+/// The sort key of `GET /nodes`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NodeSortKey {
+    Name,
+    Status,
+    Location,
+    LastSeen,
+}
+
+impl NodeSortKey {
+    fn parse(text: &str) -> Result<Self, DomainError> {
+        match text {
+            "name" => Ok(Self::Name),
+            "status" => Ok(Self::Status),
+            "location" => Ok(Self::Location),
+            "last_seen" => Ok(Self::LastSeen),
+            other => Err(DomainError::validation(
+                "sort",
+                format!("unknown sort key `{other}`"),
+            )),
+        }
+    }
+}
+
+/// The sort direction of `GET /nodes`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SortDirection {
+    Asc,
+    Desc,
+}
+
+impl SortDirection {
+    fn parse(text: &str) -> Result<Self, DomainError> {
+        match text {
+            "asc" => Ok(Self::Asc),
+            "desc" => Ok(Self::Desc),
+            other => Err(DomainError::validation(
+                "direction",
+                format!("unknown sort direction `{other}`"),
+            )),
+        }
+    }
+}
+
+/// `GET /nodes`: every node, filtered and sorted.
 ///
 /// # Errors
 ///
-/// Returns `403` for a non-administrator.
+/// Returns `403` for a non-administrator and `422` for an unknown filter or
+/// sort value.
 #[utoipa::path(
     get,
     path = "/api/v1/nodes",
     operation_id = "listNodes",
-    responses((status = 200, body = http_core::PageOf<NodeView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
+    params(
+        ("status" = Option<String>, Query, description = "Only nodes in this status: `online`, `offline`, or `maintenance`"),
+        ("kind" = Option<String>, Query, description = "Only nodes serving this instance kind"),
+        ("tag" = Option<String>, Query, description = "Only nodes carrying this tag"),
+        ("name" = Option<String>, Query, description = "Only nodes whose name contains this text, ignoring case"),
+        ("sort" = Option<String>, Query, description = "Sort key: `name`, `status`, `location`, or `last_seen`; defaults to `name`"),
+        ("direction" = Option<String>, Query, description = "Sort direction: `asc` or `desc`; defaults to `asc`"),
+        ("page" = Option<u64>, Query, description = "The 1-based page number"),
+        ("per_page" = Option<u64>, Query, description = "Items per page, at most 100")
+    ),
+    responses((status = 200, body = http_core::PageOf<NodeView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
 )]
 pub async fn list(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<NodeListQuery>,
 ) -> Result<Json<Page<NodeView>>, ApiError> {
     actor.require(Permission::NodeList)?;
+    let status = query
+        .status
+        .as_deref()
+        .filter(|text| !text.is_empty())
+        .map(str::parse::<NodeStatus>)
+        .transpose()
+        .map_err(ApiError::from)?;
+    let sort_key = query
+        .sort
+        .as_deref()
+        .filter(|text| !text.is_empty())
+        .map(NodeSortKey::parse)
+        .transpose()
+        .map_err(ApiError::from)?
+        .unwrap_or(NodeSortKey::Name);
+    let direction = query
+        .direction
+        .as_deref()
+        .filter(|text| !text.is_empty())
+        .map(SortDirection::parse)
+        .transpose()
+        .map_err(ApiError::from)?
+        .unwrap_or(SortDirection::Asc);
+    let needle = query
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_lowercase);
+    let kind = query.kind.as_deref().filter(|text| !text.is_empty());
+    let tag = query.tag.as_deref().filter(|text| !text.is_empty());
+
     let nodes = state.nodes.list().await.map_err(ApiError::from)?;
     let all: Vec<NodeId> = nodes.iter().map(domain_nodes::Node::id).collect();
     let visible = state
@@ -364,12 +483,40 @@ pub async fn list(
         .visible_nodes(actor.user_id, &all)
         .await
         .map_err(ApiError::from)?;
-    let mut views = Vec::with_capacity(nodes.len());
-    for node in nodes.iter().filter(|node| visible.contains(&node.id())) {
+    let mut matching: Vec<&domain_nodes::Node> = nodes
+        .iter()
+        .filter(|node| visible.contains(&node.id()))
+        .filter(|node| status.is_none_or(|status| node.status() == status))
+        .filter(|node| kind.is_none_or(|kind| node.serves_kind(kind)))
+        .filter(|node| tag.is_none_or(|tag| node.tags().contains(tag)))
+        .filter(|node| {
+            needle
+                .as_ref()
+                .is_none_or(|needle| node.name().to_lowercase().contains(needle))
+        })
+        .collect();
+    matching.sort_by(|left, right| {
+        let ordering = match sort_key {
+            NodeSortKey::Name => left.name().to_lowercase().cmp(&right.name().to_lowercase()),
+            NodeSortKey::Status => left.status().as_str().cmp(right.status().as_str()),
+            NodeSortKey::Location => left
+                .location()
+                .to_lowercase()
+                .cmp(&right.location().to_lowercase()),
+            NodeSortKey::LastSeen => left.last_seen().cmp(&right.last_seen()),
+        };
+        let ordering = match direction {
+            SortDirection::Asc => ordering,
+            SortDirection::Desc => ordering.reverse(),
+        };
+        ordering.then_with(|| left.id().cmp(&right.id()))
+    });
+    let mut views = Vec::with_capacity(matching.len());
+    for node in matching {
         views.push(view_with_details(&state, node).await?);
     }
 
-    Ok(Json(query.0.paginate(views)))
+    Ok(Json(query.pagination().paginate(views)))
 }
 
 /// `POST /nodes`: register a node.

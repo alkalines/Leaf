@@ -7358,9 +7358,87 @@
     "/api/v1/nodes": {
       "get": {
         "tags": [],
-        "summary": "`GET /nodes`: every node.",
-        "description": "# Errors\n\nReturns `403` for a non-administrator.",
+        "summary": "`GET /nodes`: every node, filtered and sorted.",
+        "description": "# Errors\n\nReturns `403` for a non-administrator and `422` for an unknown filter or\nsort value.",
         "operationId": "listNodes",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Only nodes in this status: `online`, `offline`, or `maintenance`",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Only nodes serving this instance kind",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "description": "Only nodes carrying this tag",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "description": "Only nodes whose name contains this text, ignoring case",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "Sort key: `name`, `status`, `location`, or `last_seen`; defaults to `name`",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "Sort direction: `asc` or `desc`; defaults to `asc`",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 100",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -7376,6 +7454,9 @@
           },
           "403": {
             "description": "refused"
+          },
+          "422": {
+            "description": "validation"
           }
         }
       },

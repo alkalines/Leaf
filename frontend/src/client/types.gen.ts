@@ -20018,7 +20018,40 @@ export type AddNodeToGroupResponse =
 export type ListNodesData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Only nodes in this status: `online`, `offline`, or `maintenance`
+     */
+    status?: string;
+    /**
+     * Only nodes serving this instance kind
+     */
+    kind?: string;
+    /**
+     * Only nodes carrying this tag
+     */
+    tag?: string;
+    /**
+     * Only nodes whose name contains this text, ignoring case
+     */
+    name?: string;
+    /**
+     * Sort key: `name`, `status`, `location`, or `last_seen`; defaults to `name`
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`
+     */
+    direction?: string;
+    /**
+     * The 1-based page number
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100
+     */
+    per_page?: number;
+  };
   url: "/api/v1/nodes";
 };
 
@@ -20031,6 +20064,10 @@ export type ListNodesErrors = {
    * refused
    */
   403: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
 };
 
 export type ListNodesResponses = {

@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { SelectInput, SelectOption } from "@/features/admin/kit"
 import { useSession } from "@/features/sessions/hooks"
 import { keys, toApiError } from "@/lib/api"
 import { useTranslation } from "@/lib/i18n"
@@ -37,6 +38,24 @@ type NodeDraft = {
   hostname: string
   port: string
   location: string
+}
+
+type NodeFilters = {
+  status: string
+  kind: string
+  tag: string
+  name: string
+  sort: string
+  direction: string
+}
+
+const defaultFilters: NodeFilters = {
+  status: "",
+  kind: "",
+  tag: "",
+  name: "",
+  sort: "name",
+  direction: "asc",
 }
 
 function draftFromNode(node: NodeView): NodeDraft {
@@ -69,12 +88,32 @@ export function AdminNodesScreen() {
     port: "7171",
     location: "",
   })
+  const [filters, setFilters] = useState<NodeFilters>(defaultFilters)
+  const [draftFilters, setDraftFilters] = useState<NodeFilters>(defaultFilters)
 
   const nodes = useQuery({
-    queryKey: keys.nodes,
+    queryKey: [
+      ...keys.nodes,
+      filters.status,
+      filters.kind,
+      filters.tag,
+      filters.name,
+      filters.sort,
+      filters.direction,
+    ],
     queryFn: async () => {
       try {
-        const { data } = await listNodes({ throwOnError: true })
+        const { data } = await listNodes({
+          query: {
+            status: filters.status === "" ? undefined : filters.status,
+            kind: filters.kind === "" ? undefined : filters.kind,
+            tag: filters.tag === "" ? undefined : filters.tag,
+            name: filters.name === "" ? undefined : filters.name,
+            sort: filters.sort === "" ? undefined : filters.sort,
+            direction: filters.direction === "" ? undefined : filters.direction,
+          },
+          throwOnError: true,
+        })
 
         return data?.data ?? []
       } catch (error) {
@@ -373,6 +412,124 @@ export function AdminNodesScreen() {
           </div>
         </form>
       ) : null}
+
+      <form
+        className="flex flex-wrap items-end gap-3 rounded-xl border bg-card p-4"
+        onSubmit={(event) => {
+          event.preventDefault()
+          setFilters({
+            ...draftFilters,
+            name: draftFilters.name.trim(),
+            tag: draftFilters.tag.trim(),
+          })
+        }}
+      >
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="node-name-filter">
+            {t("admin.nodes.filterName")}
+          </Label>
+          <Input
+            id="node-name-filter"
+            value={draftFilters.name}
+            onChange={(event) =>
+              setDraftFilters({ ...draftFilters, name: event.target.value })
+            }
+          />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="node-status-filter">{t("common.status")}</Label>
+          <SelectInput
+            id="node-status-filter"
+            value={draftFilters.status}
+            onChange={(value) =>
+              setDraftFilters({ ...draftFilters, status: value })
+            }
+            className="w-40"
+          >
+            <SelectOption value="">{t("admin.nodes.allStatuses")}</SelectOption>
+            <SelectOption value="online">online</SelectOption>
+            <SelectOption value="offline">offline</SelectOption>
+            <SelectOption value="maintenance">maintenance</SelectOption>
+          </SelectInput>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="node-kind-filter">{t("common.kind")}</Label>
+          <SelectInput
+            id="node-kind-filter"
+            value={draftFilters.kind}
+            onChange={(value) =>
+              setDraftFilters({ ...draftFilters, kind: value })
+            }
+            className="w-44"
+          >
+            <SelectOption value="">{t("admin.nodes.allKinds")}</SelectOption>
+            <SelectOption value="container">
+              {t("servers.list.kind.container")}
+            </SelectOption>
+            <SelectOption value="vm">{t("servers.list.kind.vm")}</SelectOption>
+            <SelectOption value="game">
+              {t("servers.list.kind.game")}
+            </SelectOption>
+          </SelectInput>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="node-tag-filter">{t("admin.nodes.filterTag")}</Label>
+          <Input
+            id="node-tag-filter"
+            value={draftFilters.tag}
+            onChange={(event) =>
+              setDraftFilters({ ...draftFilters, tag: event.target.value })
+            }
+          />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="node-sort">{t("admin.nodes.sortBy")}</Label>
+          <SelectInput
+            id="node-sort"
+            value={draftFilters.sort}
+            onChange={(value) =>
+              setDraftFilters({ ...draftFilters, sort: value })
+            }
+            className="w-40"
+          >
+            <SelectOption value="name">{t("common.name")}</SelectOption>
+            <SelectOption value="status">{t("common.status")}</SelectOption>
+            <SelectOption value="location">{t("common.location")}</SelectOption>
+            <SelectOption value="last_seen">
+              {t("admin.nodes.lastSeen")}
+            </SelectOption>
+          </SelectInput>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="node-direction">{t("admin.nodes.direction")}</Label>
+          <SelectInput
+            id="node-direction"
+            value={draftFilters.direction}
+            onChange={(value) =>
+              setDraftFilters({ ...draftFilters, direction: value })
+            }
+            className="w-40"
+          >
+            <SelectOption value="asc">
+              {t("admin.nodes.ascending")}
+            </SelectOption>
+            <SelectOption value="desc">
+              {t("admin.nodes.descending")}
+            </SelectOption>
+          </SelectInput>
+        </div>
+        <Button type="submit">{t("common.applyFilters")}</Button>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => {
+            setDraftFilters(defaultFilters)
+            setFilters(defaultFilters)
+          }}
+        >
+          {t("admin.nodes.clearFilters")}
+        </Button>
+      </form>
 
       <ErrorAlert error={failure} />
 

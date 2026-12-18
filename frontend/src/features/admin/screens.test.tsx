@@ -196,6 +196,54 @@ describe("the admin node screen", () => {
     expect(screen.getByText(/ago|never/)).toBeInTheDocument()
   })
 
+  it("passes node filters and sort parameters to the API", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/nodes", () => json(page([node])))
+
+    renderApp("/admin/nodes")
+
+    await screen.findByText("agent")
+    await userEvent.type(screen.getByLabelText("Filter by name"), "alp")
+    await userEvent.type(screen.getByLabelText("Filter by tag"), "eu")
+
+    await userEvent.click(screen.getByLabelText("Status"))
+    await userEvent.click(
+      await screen.findByRole("option", { name: "maintenance" }),
+    )
+
+    await userEvent.click(screen.getByLabelText("Kind"))
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Virtual machine" }),
+    )
+
+    await userEvent.click(screen.getByLabelText("Sort by"))
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Location" }),
+    )
+
+    await userEvent.click(screen.getByLabelText("Direction"))
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Descending" }),
+    )
+
+    await userEvent.click(screen.getByRole("button", { name: "Apply filters" }))
+
+    await waitFor(() => {
+      const listed = panel.calls.filter(
+        (call) => new URL(call.url).pathname === "/api/v1/nodes",
+      )
+      const last = listed.at(-1)
+      expect(last?.url).toBeDefined()
+      const params = new URL(last?.url ?? "http://panel.test").searchParams
+      expect(params.get("name")).toBe("alp")
+      expect(params.get("tag")).toBe("eu")
+      expect(params.get("status")).toBe("maintenance")
+      expect(params.get("kind")).toBe("vm")
+      expect(params.get("sort")).toBe("location")
+      expect(params.get("direction")).toBe("desc")
+    })
+  })
+
   it("keeps a non-admin out", async () => {
     panel.on("GET /api/v1/users/me", () => json(plain))
     panel.on("GET /api/v1/servers", () => json(page([])))

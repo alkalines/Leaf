@@ -2552,3 +2552,264 @@ async fn the_openapi_document_lists_the_node_terminal_and_dhcp_routes() {
     assert!(paths.contains_key("/api/v1/nodes/{id}/terminal"));
     assert!(paths.contains_key("/api/v1/nodes/{id}/dhcp/rebuild"));
 }
+
+/// Register a node through the API and return its rendered document.
+async fn registered_node(app: &Router, cookie: &str, body: serde_json::Value) -> serde_json::Value {
+    let created = send(
+        app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/nodes")
+            .header("cookie", cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED, "{body}");
+    node_json(created).await
+}
+
+/// Patch a node through the API and assert the change is accepted.
+async fn patch_node(app: &Router, cookie: &str, id: &str, body: serde_json::Value) {
+    let updated = send(
+        app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!("/api/v1/nodes/{id}"))
+            .header("cookie", cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(updated.status(), StatusCode::OK, "{body}");
+}
+
+/// The node names the list returns for a query string.
+async fn listed_node_names(app: &Router, cookie: &str, query: &str) -> Vec<String> {
+    let response = send(
+        app,
+        Request::builder()
+            .uri(format!("/api/v1/nodes{query}"))
+            .header("cookie", cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK, "{query}");
+    let page = node_json(response).await;
+    page["data"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|node| node["name"].as_str().expect("a name").to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_node_list_filters_by_status_kind_tag_and_name() {
+    let harness = Harness::new(NodeId::new());
+    let (app, cookie) = admin_cookie(&harness).await;
+    let alpha = registered_node(
+        &app,
+        &cookie,
+        serde_json::json!({
+            "name": "Alpha",
+            "hostname": "10.0.0.1",
+            "port": 7171,
+            "location": "rack-a",
+            "tags": ["eu", "ssd"],
+        }),
+    )
+    .await;
+    let beta = registered_node(
+        &app,
+        &cookie,
+        serde_json::json!({
+            "name": "beta",
+            "hostname": "10.0.0.2",
+            "port": 7171,
+            "location": "rack-b",
+            "tags": ["us"],
+        }),
+    )
+    .await;
+    let gamma = registered_node(
+        &app,
+        &cookie,
+        serde_json::json!({
+            "name": "gamma",
+            "hostname": "10.0.0.3",
+            "port": 7171,
+            "location": "rack-a",
+            "tags": ["eu"],
+        }),
+    )
+    .await;
+
+    patch_node(
+        &app,
+        &cookie,
+        alpha["id"].as_str().expect("an id"),
+        serde_json::json!({"status": "online", "kinds": ["vm"]}),
+    )
+    .await;
+    patch_node(
+        &app,
+        &cookie,
+        beta["id"].as_str().expect("an id"),
+        serde_json::json!({"status": "maintenance", "kinds": ["container"]}),
+    )
+    .await;
+    patch_node(
+        &app,
+        &cookie,
+        gamma["id"].as_str().expect("an id"),
+        serde_json::json!({"status": "online", "kinds": ["vm", "container"]}),
+    )
+    .await;
+
+    assert_eq!(
+        listed_node_names(&app, &cookie, "?status=maintenance").await,
+        ["beta"]
+    );
+    assert_eq!(
+        listed_node_names(&app, &cookie, "?status=online").await,
+        ["Alpha", "gamma"]
+    );
+    assert_eq!(
+        listed_node_names(&app, &cookie, "?kind=container").await,
+        ["beta", "gamma"]
+    );
+    assert_eq!(listed_node_names(&app, &cookie, "?tag=us").await, ["beta"]);
+    assert_eq!(
+        listed_node_names(&app, &cookie, "?name=alp").await,
+        ["Alpha"]
+    );
+    assert_eq!(
+        listed_node_names(&app, &cookie, "?status=online&kind=vm&tag=eu&name=gam").await,
+        ["gamma"]
+    );
+}
+
+#[tokio::test]
+async fn the_node_list_sorts_by_key_and_direction_and_keeps_pagination() {
+    let harness = Harness::new(NodeId::new());
+    let (app, cookie) = admin_cookie(&harness).await;
+    for (index, (name, location)) in [
+        ("charlie", "rack-b"),
+        ("alpha", "rack-c"),
+        ("bravo", "rack-a"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        registered_node(
+            &app,
+            &cookie,
+            serde_json::json!({
+                "name": name,
+                "hostname": format!("10.0.0.{}", index + 1),
+                "port": 7171,
+                "location": location,
+            }),
+        )
+        .await;
+    }
+
+    assert_eq!(
+        listed_node_names(&app, &cookie, "?sort=name").await,
+        ["alpha", "bravo", "charlie"]
+    );
+    assert_eq!(
+        listed_node_names(&app, &cookie, "?sort=name&direction=desc").await,
+        ["charlie", "bravo", "alpha"]
+    );
+    assert_eq!(
+        listed_node_names(&app, &cookie, "?sort=location").await,
+        ["bravo", "charlie", "alpha"]
+    );
+    assert_eq!(
+        listed_node_names(&app, &cookie, "?sort=location&direction=desc").await,
+        ["alpha", "charlie", "bravo"]
+    );
+
+    let response = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/nodes?sort=name&page=2&per_page=1")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let page: serde_json::Value = serde_json::from_str(&text).expect("a page document");
+    assert_eq!(page["meta"]["total"], 3);
+    assert_eq!(page["meta"]["page"], 2);
+    assert_eq!(page["meta"]["per_page"], 1);
+    assert_eq!(page["data"][0]["name"], "bravo");
+}
+
+#[tokio::test]
+async fn malformed_node_list_filters_and_sorts_are_rejected_with_422() {
+    let harness = Harness::new(NodeId::new());
+    let (app, cookie) = admin_cookie(&harness).await;
+
+    for query in [
+        "?status=rebooting",
+        "?sort=hostname",
+        "?direction=sideways",
+        "?sort=name&direction=up",
+    ] {
+        let response = send(
+            &app,
+            Request::builder()
+                .uri(format!("/api/v1/nodes{query}"))
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .expect("a valid request"),
+        )
+        .await;
+        assert_eq!(
+            response.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{query}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_openapi_document_declares_the_node_list_filters_and_sort() {
+    let document = http_nodes::document().to_json().expect("serializes");
+    let document: serde_json::Value = serde_json::from_str(&document).expect("JSON");
+    let parameters = document["paths"]["/api/v1/nodes"]["get"]["parameters"]
+        .as_array()
+        .expect("parameters");
+    let names: Vec<&str> = parameters
+        .iter()
+        .filter_map(|parameter| parameter["name"].as_str())
+        .collect();
+
+    for expected in [
+        "status",
+        "kind",
+        "tag",
+        "name",
+        "sort",
+        "direction",
+        "page",
+        "per_page",
+    ] {
+        assert!(
+            names.contains(&expected),
+            "{expected} missing from {names:?}"
+        );
+    }
+}
