@@ -115,3 +115,11 @@
 - [x] 11.6 Add field filters and sorting to the remaining paginated collections (backup destinations, plans, hosts, databases, eggs, mounts, roles)
 - [x] 11.7 Apply display width and navigation layout settings in the shell, expose console row and font settings in the interface, and make random database host selection configurable
 - [x] 11.8 Accept hostname and organization ownership when creating a server
+
+## 12. Audit round 6
+
+- [x] 12.1 Derive the eight-character short id from the random part of the server id so servers created together do not collide
+- [x] 12.2 Refuse a legacy destination restore on a server that is not installed with 409
+- [x] 12.3 Add the emitted file, lifecycle, transfer, backup, and database events to the webhook catalogs
+- [x] 12.4 Return 403 and record an SFTP denial activity event for an authenticated user who is not a subuser
+- [x] 12.5 Enforce node-restricted visibility on the deployable list, bulk power, and media refresh endpoints

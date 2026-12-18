@@ -1072,3 +1072,21 @@ fn initial_install_failure_lands_in_install_failed() {
     assert_eq!(server.status(), ServerStatus::InstallFailed);
     assert_eq!(server.error_reason(), Some("missing runtime"));
 }
+
+#[test]
+fn short_ids_do_not_repeat_the_uuid_timestamp() {
+    // Two UUIDv7 values minted in the same millisecond share their leading
+    // timestamp bits, so the short id must come from the random part.
+    let first = ServerId::from_uuid(
+        Uuid::parse_str("01900000-0000-7000-8000-000000000001").expect("a uuid"),
+    );
+    let second = ServerId::from_uuid(
+        Uuid::parse_str("01900000-0000-7000-8000-000000000002").expect("a uuid"),
+    );
+    let first_short = short_id_for(first);
+    let second_short = short_id_for(second);
+
+    assert_eq!(first_short.len(), 8);
+    assert_eq!(second_short.len(), 8);
+    assert_ne!(first_short, second_short);
+}

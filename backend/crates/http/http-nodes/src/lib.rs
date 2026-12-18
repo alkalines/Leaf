@@ -1682,8 +1682,17 @@ pub async fn deployable(
         )
         .await
         .map_err(ApiError::from)?;
+    let all: Vec<NodeId> = nodes.iter().map(domain_nodes::Node::id).collect();
+    let visible = state
+        .access
+        .visible_nodes(actor.user_id, &all)
+        .await
+        .map_err(ApiError::from)?;
     let mut views = Vec::with_capacity(nodes.len());
     for node in &nodes {
+        if !visible.contains(&node.id()) {
+            continue;
+        }
         let view = view_with_details(&state, node).await?;
         if text_matches(&view.name, name.as_deref())
             && text_matches(&view.status, status.as_deref())
@@ -1936,6 +1945,7 @@ pub async fn bulk_power(
 ) -> Result<Json<Vec<BulkPowerOutcome>>, ApiError> {
     actor.require(Permission::NodeUpdate)?;
     let node = parse_node(&id)?;
+    require_visible(&state, &actor, node).await?;
     let action = match request.action.as_str() {
         "start" => domain_servers::PowerAction::Start,
         "stop" => domain_servers::PowerAction::Stop,

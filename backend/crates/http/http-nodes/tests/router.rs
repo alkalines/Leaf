@@ -782,6 +782,10 @@ async fn logging_in_and_reading_the_current_session_round_trips() {
     assert!(text.contains("\"is_admin\":true"), "{text}");
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario covers list, view, deployable, and bulk power on a restricted node set"
+)]
 #[tokio::test]
 async fn a_node_restricted_user_lists_only_their_node_and_gets_404_elsewhere() {
     let harness = Harness::new(NodeId::new());
@@ -834,6 +838,7 @@ async fn a_node_restricted_user_lists_only_their_node_and_gets_404_elsewhere() {
         std::collections::BTreeSet::from([
             domain_access::Permission::NodeList,
             domain_access::Permission::NodeView,
+            domain_access::Permission::NodeUpdate,
         ]),
         Some(std::collections::BTreeSet::from([mine])),
     )
@@ -884,6 +889,37 @@ async fn a_node_restricted_user_lists_only_their_node_and_gets_404_elsewhere() {
     )
     .await;
     assert_eq!(refused.status(), StatusCode::NOT_FOUND);
+
+    let deployable = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/nodes/deployable")
+            .header("cookie", &restricted_cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(deployable.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(deployable.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let page: serde_json::Value = serde_json::from_slice(&body).expect("a page");
+    let items = page["data"].as_array().expect("a list");
+    assert_eq!(items.len(), 1, "{page}");
+    assert_eq!(items[0]["id"], ids[0]);
+
+    let refused_bulk = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/nodes/{other}/bulk-power"))
+            .header("cookie", &restricted_cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"action":"start","servers":[]}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(refused_bulk.status(), StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

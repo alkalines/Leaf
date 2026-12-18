@@ -919,6 +919,7 @@ impl BackupService {
             .find_by_id(backup.server_id())
             .await?
             .ok_or_else(|| DomainError::not_found("server"))?;
+        Self::ensure_restoreable(&server)?;
         server.begin_restore()?;
         let now = self.clock.now();
         let mut restore = RestoreRecord::pending(

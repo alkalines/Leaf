@@ -1378,6 +1378,12 @@ async fn sftp_authentication_checks_owner_subuser_keys_denial_and_throttle() {
         .register("denied@example.com", "pw")
         .await
         .expect("registers");
+    let stranger = harness
+        .state
+        .auth
+        .register("stranger@example.com", "pw")
+        .await
+        .expect("registers");
     let server = create_server(&harness, owner.id(), node, "mine").await;
     harness
         .subusers
@@ -1503,6 +1509,32 @@ async fn sftp_authentication_checks_owner_subuser_keys_denial_and_throttle() {
         &[domain_operations::ActivitySubject::server(server.id())]
     );
     assert_eq!(records[0].properties()["user"], "denied");
+
+    let stranger_login = call(
+        &app,
+        "POST",
+        "/api/remote/sftp/auth",
+        Some(&auth),
+        Some(json!({
+            "type": "password",
+            "username": format!("stranger.{}", server.short_id()),
+            "password": "pw",
+            "ip": "127.0.0.1",
+        })),
+    )
+    .await;
+    assert_eq!(stranger_login.status(), StatusCode::FORBIDDEN);
+    let records = harness
+        .activities
+        .list(&ActivityFilter {
+            event: Some("server:sftp.deny".to_owned()),
+            ..ActivityFilter::default()
+        })
+        .await
+        .expect("activity");
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[1].properties()["user"], "stranger");
+    assert_eq!(records[1].actor(), Some(stranger.id()));
 
     let wrong = json!({
         "type": "password",

@@ -1485,7 +1485,10 @@ fn default_true() -> bool {
 }
 
 fn short_id_for(id: ServerId) -> String {
-    id.as_uuid().simple().to_string().chars().take(8).collect()
+    // The leading bits of a UUIDv7 are a timestamp, so two servers created
+    // within the same second would share them. The trailing hex digits are
+    // random, which keeps the eight-character short id unique in practice.
+    id.as_uuid().simple().to_string().chars().skip(24).collect()
 }
 /// Validate a hostname: dot-separated labels of 1 to 63 letters, digits,
 /// underscores, or hyphens, not starting or ending with a hyphen, 253

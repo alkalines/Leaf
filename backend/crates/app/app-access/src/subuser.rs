@@ -662,28 +662,25 @@ impl SubuserService {
             .find_by_server_and_user(server.id(), user.id())
             .await?
         else {
-            return Ok(SftpLoginOutcome::InvalidCredentials);
+            self.record_sftp_denial(
+                &server,
+                &user,
+                username_text,
+                request,
+                "the user is not a subuser of this server",
+            )
+            .await?;
+            return Ok(SftpLoginOutcome::Denied);
         };
         if !subuser.permissions().contains(ServerPermission::FileSftp) {
-            let ip = request
-                .ip
-                .as_deref()
-                .and_then(|text| text.parse::<IpAddr>().ok())
-                .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
-            self.activity
-                .record(
-                    ActivityDraft::new(
-                        "server:sftp.deny",
-                        vec![ActivitySubject::server(server.id())],
-                    )
-                    .with_actor(user.id())
-                    .with_ip(ip)
-                    .with_properties(serde_json::json!({
-                        "reason": "the user lacks file.sftp",
-                        "user": username_text,
-                    })),
-                )
-                .await?;
+            self.record_sftp_denial(
+                &server,
+                &user,
+                username_text,
+                request,
+                "the user lacks file.sftp",
+            )
+            .await?;
             return Ok(SftpLoginOutcome::Denied);
         }
         Ok(SftpLoginOutcome::Accepted {
@@ -695,6 +692,36 @@ impl SubuserService {
                 .map(|permission| permission.as_str().to_owned())
                 .collect(),
         })
+    }
+
+    async fn record_sftp_denial(
+        &self,
+        server: &Server,
+        user: &User,
+        username: &str,
+        request: &SftpLoginRequest,
+        reason: &str,
+    ) -> Result<(), DomainError> {
+        let ip = request
+            .ip
+            .as_deref()
+            .and_then(|text| text.parse::<IpAddr>().ok())
+            .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+        self.activity
+            .record(
+                ActivityDraft::new(
+                    "server:sftp.deny",
+                    vec![ActivitySubject::server(server.id())],
+                )
+                .with_actor(user.id())
+                .with_ip(ip)
+                .with_properties(serde_json::json!({
+                    "reason": reason,
+                    "user": username,
+                })),
+            )
+            .await?;
+        Ok(())
     }
 
     fn sftp_throttled(&self, key: &str, now: Timestamp) -> bool {
