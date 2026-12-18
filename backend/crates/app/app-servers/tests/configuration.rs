@@ -197,10 +197,6 @@ async fn fixture_inner(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the wrapper forwards the fixture parameters to the inner builder"
-)]
 async fn fixture(
     config_files: Option<Vec<ConfigFile>>,
     startup_detection: Option<StartupDetection>,

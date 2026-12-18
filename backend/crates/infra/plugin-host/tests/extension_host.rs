@@ -1070,7 +1070,7 @@ fn errored_extension_is_reported_and_others_still_load() {
     assert_eq!(report.errors.len(), 1);
     assert_eq!(report.errors[0].id, broken);
     assert!(!report.errors[0].crashed);
-    assert!(!report.errors[0].message.is_empty());
+    assert_ne!(report.errors[0].message, "");
     let record = host.get(&broken).expect("broken record");
     assert!(matches!(record.status, ExtensionStatus::Errored { .. }));
     assert!(!record.enabled);

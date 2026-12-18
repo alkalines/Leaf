@@ -31,13 +31,15 @@ test("an administrator brings a node online and a user runs a server on it", asy
   ).toBeVisible()
 
   // A node, which the worker's heartbeat turns online. The name is the
-  // certificate the mock agent serves, so it is the one the recipe issued.
+  // certificate the mock agent serves; the hostname is the container the panel
+  // resolves to itself, which the stack writes for this suite.
+  const nodeHostname = process.env.E2E_NODE_HOSTNAME ?? "agent"
   await page.getByRole("button", { name: "Account menu" }).click()
   await page.getByRole("menuitem", { name: "Admin dashboard" }).click()
   await page.getByRole("button", { name: "Infrastructure" }).click()
   await page.getByRole("link", { name: "Nodes", exact: true }).click()
   await page.locator("#node-name").fill("agent")
-  await page.locator("#node-hostname").fill("127.0.0.1")
+  await page.locator("#node-hostname").fill(nodeHostname)
   await page.locator("#node-port").fill("7171")
   await page.locator("#node-location").fill("e2e")
   await page.getByRole("button", { name: "Register node" }).click()

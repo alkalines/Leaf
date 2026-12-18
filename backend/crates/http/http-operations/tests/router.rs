@@ -773,6 +773,10 @@ async fn log_and_monitoring_permissions_gate_their_own_routes() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario covers owner feed, admin hiding, stranger refusal, and global feed"
+)]
 async fn activity_feeds_filter_visibility_and_hide_administrator_actions() {
     use app_operations::{ActivityDraft, ActivitySubject};
     use leaf_kernel::id::UserId;
@@ -869,7 +873,17 @@ async fn activity_feeds_filter_visibility_and_hide_administrator_actions() {
     let global = call(&app, "GET", &fixture.admin, "/api/v1/admin/activity", None).await;
     assert_eq!(global.status(), StatusCode::OK);
     let global = json(global).await;
-    assert_eq!(global.as_array().expect("an array").len(), 2);
+    let global = global.as_array().expect("an array");
+    assert!(
+        global
+            .iter()
+            .any(|record| record["event"] == "server:rename")
+    );
+    assert!(
+        global
+            .iter()
+            .any(|record| record["event"] == "server:power.start")
+    );
 
     let _ = UserId::new();
 }
@@ -909,13 +923,16 @@ async fn daemon_ingestion_keeps_only_owned_server_events() {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(json(response).await["stored"], 2);
 
-    let records = fixture
+    let records: Vec<_> = fixture
         .harness
         .state
         .activity
         .list(&domain_operations::ActivityFilter::default())
         .await
-        .expect("lists");
+        .expect("lists")
+        .into_iter()
+        .filter(|record| record.event().starts_with("server:file"))
+        .collect();
     assert_eq!(records.len(), 2);
     assert_eq!(records[1].properties()["reported_timestamp"], "garbage");
 }

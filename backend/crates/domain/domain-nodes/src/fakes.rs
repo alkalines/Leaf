@@ -410,6 +410,12 @@ impl FakeNodeGateway {
         self.files.lock().expect("no test panics while holding it")
     }
 
+    /// The configurations the panel pushed to the agent, oldest first.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding the internal lock.
+    #[must_use]
     pub fn pushed_configs(&self) -> Vec<NodeConfig> {
         self.pushed_configs
             .lock()

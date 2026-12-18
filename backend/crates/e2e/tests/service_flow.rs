@@ -26,6 +26,10 @@ fn spec() -> ServerSpec {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the e2e flow exercises provisioning through the service and worker"
+)]
 async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
     let node_id = NodeId::new();
     let nodes = Arc::new(InMemoryNodeRepository::default());
@@ -147,6 +151,10 @@ async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the e2e flow exercises deletion through the service and worker"
+)]
 async fn a_deletion_requested_through_the_service_removes_the_instance_and_the_record() {
     let node_id = NodeId::new();
     let nodes = Arc::new(InMemoryNodeRepository::default());

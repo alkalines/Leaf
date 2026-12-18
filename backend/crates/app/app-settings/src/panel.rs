@@ -179,7 +179,7 @@ impl PanelSettingsView {
     #[must_use]
     pub fn from_settings(
         settings: &PanelSettings,
-        avatar_provider: AvatarProviderSetting,
+        avatar_provider: &AvatarProviderSetting,
         environment: &SettingsEnvironment,
         captcha_providers: &[String],
         avatar_providers: &[String],
@@ -286,7 +286,7 @@ impl SettingsService {
         let branding = self.repository.load_branding().await?;
         Ok(PanelSettingsView::from_settings(
             &effective,
-            branding.avatar_provider(),
+            &branding.avatar_provider(),
             &self.environment(),
             &self.captcha_provider_names(),
             &self.avatar_provider_names(),
@@ -326,7 +326,7 @@ impl SettingsService {
         let branding = self.repository.load_branding().await?;
         Ok(PanelSettingsView::from_settings(
             &effective,
-            branding.avatar_provider(),
+            &branding.avatar_provider(),
             &environment,
             &self.captcha_provider_names(),
             &self.avatar_provider_names(),

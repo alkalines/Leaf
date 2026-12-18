@@ -114,6 +114,9 @@ wait_for_port
 log "running the API suite"
 cargo nextest run -p e2e --features e2e
 
+# The browser suite registers its own node through the screen. Loopback is
+# refused, so it needs the container hostname the panel resolves to itself.
+printf '%s\n' "$HOSTNAME" > /workspace/.e2e-node-hostname
 # The browser suite signs in as the account this suite just registered, so it
 # cannot start before this line.
 touch /workspace/.e2e-api-done

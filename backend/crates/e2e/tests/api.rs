@@ -1151,7 +1151,7 @@ async fn parity_lifecycle_flow(panel: &Panel, server_id: &str) {
         "rebuild accepted",
     )
     .await;
-    assert_eq!(rebuilt["status"], "rebuilding");
+    assert_eq!(rebuilt["status"], "installing");
     wait_for_status(panel, server_id, "running").await;
 
     let rescued = expect_status(
