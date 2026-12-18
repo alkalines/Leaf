@@ -3626,6 +3626,772 @@
         }
       }
     },
+    "/api/v1/extensions": {
+      "get": {
+        "tags": [
+          "extensions"
+        ],
+        "summary": "`GET /extensions`: every discovered extension, optionally filtered by\ncategory.",
+        "description": "# Errors\n\nReturns `403` without settings read permission and `422` for an unknown\ncategory.",
+        "operationId": "listExtensions",
+        "parameters": [
+          {
+            "name": "category",
+            "in": "query",
+            "description": "Filter by category: `extension` or `language`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ExtensionView"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "422": {
+            "description": "validation"
+          }
+        }
+      }
+    },
+    "/api/v1/extensions/hub": {
+      "get": {
+        "tags": [
+          "hub"
+        ],
+        "summary": "`GET /extensions/hub`: browse and filter the configured extension hub.",
+        "description": "# Errors\n\nReturns `403` without settings read permission, `422` for an unknown\ncategory, and `503` when the hub is not configured or cannot be reached.",
+        "operationId": "browseExtensionHub",
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against metadata and tags.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "description": "Restrict to one category: `extension` or `language`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "description": "Restrict to one tag.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/HubExtensionView"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "422": {
+            "description": "validation"
+          },
+          "503": {
+            "description": "hub unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/extensions/hub/search": {
+      "get": {
+        "tags": [
+          "hub"
+        ],
+        "summary": "`GET /extensions/hub/search`: search the configured extension hub.",
+        "description": "# Errors\n\nReturns `403` without settings read permission, `422` for an empty search\nor an unknown category, and `503` when the hub is not configured or cannot\nbe reached.",
+        "operationId": "searchExtensionHub",
+        "parameters": [
+          {
+            "name": "search",
+            "in": "query",
+            "description": "Case-insensitive text matched against metadata and tags.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "description": "Restrict to one category: `extension` or `language`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "description": "Restrict to one tag.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/HubExtensionView"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "422": {
+            "description": "validation"
+          },
+          "503": {
+            "description": "hub unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/extensions/hub/{id}/install": {
+      "post": {
+        "tags": [
+          "hub"
+        ],
+        "summary": "`POST /extensions/hub/{id}/install`: download, verify, and install a hub\nextension.",
+        "description": "# Errors\n\nReturns `403` without `settings update`, `404` when the hub does not\npublish the extension, `422` when the checksum or archive is rejected, and\n`503` when the hub is not configured or cannot be reached.",
+        "operationId": "installHubExtension",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The extension identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtensionView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          },
+          "422": {
+            "description": "validation"
+          },
+          "503": {
+            "description": "hub unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/extensions/hub/{id}/update": {
+      "post": {
+        "tags": [
+          "hub"
+        ],
+        "summary": "`POST /extensions/hub/{id}/update`: download, verify, and apply a newer hub\nversion of an installed extension.",
+        "description": "# Errors\n\nReturns `403` without `settings update`, `404` when the extension or hub\nentry is missing, `422` when the checksum or archive is rejected, and `503`\nwhen the hub is not configured or cannot be reached.",
+        "operationId": "updateHubExtension",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The extension identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtensionView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          },
+          "422": {
+            "description": "validation"
+          },
+          "503": {
+            "description": "hub unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/extensions/import": {
+      "post": {
+        "tags": [
+          "extensions"
+        ],
+        "summary": "`POST /extensions/import`: import an uploaded extension archive.",
+        "description": "# Errors\n\nReturns `403` without `settings update` and `422` when the archive or\nmanifest is rejected.",
+        "operationId": "importExtension",
+        "parameters": [
+          {
+            "name": "checksum",
+            "in": "query",
+            "description": "Expected SHA-256 hex digest of the archive.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtensionView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "422": {
+            "description": "validation"
+          }
+        }
+      }
+    },
+    "/api/v1/extensions/install": {
+      "post": {
+        "tags": [
+          "extensions"
+        ],
+        "summary": "`POST /extensions/install`: download an extension archive from a URL and\ninstall it.",
+        "description": "# Errors\n\nReturns `403` without `settings update`, `422` for an invalid URL or\nrejected archive, and `503` when the download fails.",
+        "operationId": "installExtension",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstallFromUrlRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtensionView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "422": {
+            "description": "validation"
+          },
+          "503": {
+            "description": "download failed"
+          }
+        }
+      }
+    },
+    "/api/v1/extensions/order": {
+      "put": {
+        "tags": [
+          "extensions"
+        ],
+        "summary": "`PUT /extensions/order`: assign extension load orders.",
+        "description": "# Errors\n\nReturns `403` without `settings update`, `404` for an unknown identifier,\nand `422` for a duplicate identifier.",
+        "operationId": "reorderExtensions",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReorderExtensionsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ExtensionView"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          },
+          "422": {
+            "description": "validation"
+          }
+        }
+      }
+    },
+    "/api/v1/extensions/points": {
+      "get": {
+        "tags": [
+          "points"
+        ],
+        "summary": "`GET /extensions/points`: active extension point contributions.",
+        "description": "# Errors\n\nReturns `401` without a session or API key.",
+        "operationId": "listExtensionPoints",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtensionPointsView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          }
+        }
+      }
+    },
+    "/api/v1/extensions/{id}": {
+      "get": {
+        "tags": [
+          "extensions"
+        ],
+        "summary": "`GET /extensions/{id}`: one installed extension.",
+        "description": "# Errors\n\nReturns `403` without settings read permission, `404` for an unknown\nextension, and `422` for a malformed identifier.",
+        "operationId": "getExtension",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The extension identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtensionView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          },
+          "422": {
+            "description": "validation"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "extensions"
+        ],
+        "summary": "`DELETE /extensions/{id}`: remove an installed extension and its\ncontributions.",
+        "description": "# Errors\n\nReturns `403` without `settings update` and `404` for an unknown extension.",
+        "operationId": "uninstallExtension",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The extension identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "removed"
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          }
+        }
+      }
+    },
+    "/api/v1/extensions/{id}/disable": {
+      "post": {
+        "tags": [
+          "extensions"
+        ],
+        "summary": "`POST /extensions/{id}/disable`: disable an installed extension and unload\nits contributions.",
+        "description": "# Errors\n\nReturns `403` without `settings update` and `404` for an unknown extension.",
+        "operationId": "disableExtension",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The extension identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtensionView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          }
+        }
+      }
+    },
+    "/api/v1/extensions/{id}/enable": {
+      "post": {
+        "tags": [
+          "extensions"
+        ],
+        "summary": "`POST /extensions/{id}/enable`: enable an installed extension and load its\ncontributions.",
+        "description": "# Errors\n\nReturns `403` without `settings update`, `404` for an unknown extension,\n`409` in safe mode, and `422` when the extension is incompatible.",
+        "operationId": "enableExtension",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The extension identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtensionView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          },
+          "409": {
+            "description": "safe mode"
+          },
+          "422": {
+            "description": "validation"
+          }
+        }
+      }
+    },
+    "/api/v1/extensions/{id}/settings": {
+      "get": {
+        "tags": [
+          "extensions"
+        ],
+        "summary": "`GET /extensions/{id}/settings`: the settings form for an installed\nextension.",
+        "description": "# Errors\n\nReturns `403` without settings read permission, `404` for an unknown\nextension, and `422` when the manifest is unreadable.",
+        "operationId": "getExtensionSettings",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The extension identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtensionSettingsFormView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          },
+          "422": {
+            "description": "validation"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "extensions"
+        ],
+        "summary": "`PUT /extensions/{id}/settings`: save an extension's settings.",
+        "description": "# Errors\n\nReturns `403` without `settings update`, `404` for an unknown extension,\nand `422` for an undeclared or oversized value.",
+        "operationId": "saveExtensionSettings",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The extension identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveExtensionSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtensionSettingsFormView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          },
+          "422": {
+            "description": "validation"
+          }
+        }
+      }
+    },
+    "/api/v1/extensions/{id}/update": {
+      "post": {
+        "tags": [
+          "extensions"
+        ],
+        "summary": "`POST /extensions/{id}/update`: replace an installed extension with a newer\nuploaded archive.",
+        "description": "# Errors\n\nReturns `403` without `settings update`, `404` for an unknown extension,\nand `422` when the archive is rejected or not newer.",
+        "operationId": "updateExtension",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The extension identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "checksum",
+            "in": "query",
+            "description": "Expected SHA-256 hex digest of the archive.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtensionView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          },
+          "422": {
+            "description": "validation"
+          }
+        }
+      }
+    },
     "/api/v1/firewall/plans": {
       "get": {
         "tags": [],
@@ -20360,6 +21126,43 @@
           }
         }
       },
+      "AdminScreenView": {
+        "type": "object",
+        "description": "One administrative screen contributed by an extension.",
+        "required": [
+          "id",
+          "title",
+          "route"
+        ],
+        "properties": {
+          "asset_bundle": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional static asset bundle relative to the extension directory."
+          },
+          "id": {
+            "type": "string",
+            "description": "Stable identifier within the extension."
+          },
+          "required_permission": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional permission required to view the screen."
+          },
+          "route": {
+            "type": "string",
+            "description": "Route under the panel."
+          },
+          "title": {
+            "type": "string",
+            "description": "Display title."
+          }
+        }
+      },
       "AdvancedRequest": {
         "type": "object",
         "description": "What an administrator posts to change advanced VM configuration.",
@@ -26029,6 +26832,213 @@
           }
         }
       },
+      "ExtensionPointsView": {
+        "type": "object",
+        "description": "Every active extension contribution the interface consumes directly.",
+        "required": [
+          "admin_screens",
+          "language_packs",
+          "render_hooks"
+        ],
+        "properties": {
+          "admin_screens": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminScreenView"
+            },
+            "description": "Administrative screens contributed by enabled extensions."
+          },
+          "language_packs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LanguagePackView"
+            },
+            "description": "Language packs contributed by enabled extensions."
+          },
+          "render_hooks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RenderHookView"
+            },
+            "description": "Render hook content contributed by enabled extensions."
+          }
+        }
+      },
+      "ExtensionSettingFieldView": {
+        "type": "object",
+        "description": "One field of an extension settings form.",
+        "required": [
+          "key",
+          "label",
+          "value"
+        ],
+        "properties": {
+          "default": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Value used until an administrator saves a replacement."
+          },
+          "key": {
+            "type": "string",
+            "description": "Machine key used in saved settings."
+          },
+          "label": {
+            "type": "string",
+            "description": "Human label shown in the settings form."
+          },
+          "value": {
+            "type": "string",
+            "description": "Current effective value."
+          }
+        }
+      },
+      "ExtensionSettingsFormView": {
+        "type": "object",
+        "description": "The settings form an administrator views and saves for one extension.",
+        "required": [
+          "extension",
+          "fields"
+        ],
+        "properties": {
+          "extension": {
+            "type": "string",
+            "description": "Identifier of the extension the form belongs to."
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExtensionSettingFieldView"
+            },
+            "description": "Fields in the order the manifest declares them."
+          }
+        }
+      },
+      "ExtensionStatusView": {
+        "type": "object",
+        "description": "One extension's lifecycle status as the API renders it.",
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The failure message, when failed."
+          },
+          "state": {
+            "type": "string",
+            "description": "`not_installed`, `disabled`, `enabled`, `errored`, `incompatible`, or\n`crashed`."
+          }
+        }
+      },
+      "ExtensionView": {
+        "type": "object",
+        "description": "One installed or discovered extension as the API renders it.",
+        "required": [
+          "id",
+          "panels",
+          "status",
+          "enabled",
+          "load_order",
+          "settings"
+        ],
+        "properties": {
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Author name, when the manifest parsed."
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`extension` or `language`, when the manifest parsed."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Short description, when the manifest parsed."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether the extension is enabled in persisted state."
+          },
+          "id": {
+            "type": "string",
+            "description": "Extension identifier."
+          },
+          "load_order": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Effective load order; lower values load first."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Display name, when the manifest parsed."
+          },
+          "panels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Panel areas the extension contributes to."
+          },
+          "readme": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Installed readme text, when present."
+          },
+          "settings": {
+            "type": "object",
+            "description": "Effective settings: declared defaults overlaid with saved values.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "$ref": "#/components/schemas/ExtensionStatusView",
+            "description": "Current lifecycle status."
+          },
+          "update_available": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Newer version advertised by the update source."
+          },
+          "update_source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional update source URL."
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Installed version, when the manifest parsed."
+          }
+        }
+      },
       "ExtensionsSettingsResponse": {
         "type": "object",
         "description": "Extension host and hub settings.",
@@ -26644,6 +27654,62 @@
           }
         }
       },
+      "HubExtensionView": {
+        "type": "object",
+        "description": "One extension published by the hub as the API renders it.",
+        "required": [
+          "id",
+          "name",
+          "author",
+          "version",
+          "description",
+          "category",
+          "tags",
+          "download_url",
+          "checksum"
+        ],
+        "properties": {
+          "author": {
+            "type": "string",
+            "description": "Author name."
+          },
+          "category": {
+            "type": "string",
+            "description": "`extension` or `language`."
+          },
+          "checksum": {
+            "type": "string",
+            "description": "SHA-256 hex digest of the archive."
+          },
+          "description": {
+            "type": "string",
+            "description": "Short description."
+          },
+          "download_url": {
+            "type": "string",
+            "description": "Absolute URL of the extension archive."
+          },
+          "id": {
+            "type": "string",
+            "description": "Extension identifier."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name."
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Search tags."
+          },
+          "version": {
+            "type": "string",
+            "description": "Published version."
+          }
+        }
+      },
       "IconRequest": {
         "type": "object",
         "description": "What a caller posts to upload a server icon.",
@@ -26786,6 +27852,26 @@
           "private_key_pem": {
             "type": "string",
             "description": "The private key PEM."
+          }
+        }
+      },
+      "InstallFromUrlRequest": {
+        "type": "object",
+        "description": "What an administrator posts to install an extension from a URL.",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "checksum": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Expected SHA-256 hex digest of the archive."
+          },
+          "url": {
+            "type": "string",
+            "description": "Absolute HTTP(S) URL of the extension archive."
           }
         }
       },
@@ -27294,6 +28380,30 @@
             "propertyNames": {
               "type": "string"
             }
+          }
+        }
+      },
+      "LanguagePackView": {
+        "type": "object",
+        "description": "One resolved language pack contributed by an extension.",
+        "required": [
+          "locale",
+          "keys"
+        ],
+        "properties": {
+          "keys": {
+            "type": "object",
+            "description": "Translation keys mapped to their text.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "locale": {
+            "type": "string",
+            "description": "BCP 47 locale code."
           }
         }
       },
@@ -34174,6 +35284,40 @@
           }
         }
       },
+      "RenderHookView": {
+        "type": "object",
+        "description": "One render hook contribution.",
+        "required": [
+          "position",
+          "content"
+        ],
+        "properties": {
+          "content": {
+            "type": "string",
+            "description": "Content rendered at that position."
+          },
+          "position": {
+            "type": "string",
+            "description": "Target hook position."
+          }
+        }
+      },
+      "ReorderExtensionsRequest": {
+        "type": "object",
+        "description": "What an administrator posts to reorder extensions.",
+        "required": [
+          "ids"
+        ],
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Extension identifiers in load order."
+          }
+        }
+      },
       "RepairView": {
         "type": "object",
         "description": "A database repair result.",
@@ -34923,6 +36067,25 @@
           "username": {
             "type": "string",
             "description": "The SMTP username."
+          }
+        }
+      },
+      "SaveExtensionSettingsRequest": {
+        "type": "object",
+        "description": "What an administrator posts to save an extension's settings.",
+        "required": [
+          "values"
+        ],
+        "properties": {
+          "values": {
+            "type": "object",
+            "description": "Setting values keyed by declared setting name.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           }
         }
       },

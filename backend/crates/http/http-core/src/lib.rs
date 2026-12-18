@@ -147,6 +147,8 @@ pub struct AppState {
     pub installer: Arc<InstallerService>,
     /// Extension points contributed by enabled extensions.
     pub extensions: Arc<domain_extensions::ExtensionPointRegistry>,
+    /// Extension management, hub, and host settings.
+    pub extension_service: Arc<app_extensions::ExtensionService>,
 }
 
 impl AppState {
@@ -281,6 +283,11 @@ impl AppState {
                 app_access::RateLimitPolicy::new(configured.limit(), configured.period_seconds())?;
             self.rate_limiter.set_policy(mapped, policy);
         }
+        self.extension_service.apply_settings(
+            settings.extension_safe_mode(),
+            settings.extension_development_mode(),
+            settings.extension_import_size_limit_bytes(),
+        )?;
         Ok(())
     }
 

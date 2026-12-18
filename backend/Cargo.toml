@@ -18,6 +18,7 @@ members = [
     "crates/app/app-organizations",
     "crates/app/app-api-keys",
     "crates/app/app-settings",
+    "crates/app/app-extensions",
     "crates/app/app-nodes",
     "crates/app/app-servers",
     "crates/infra/db-entities",
@@ -93,6 +94,7 @@ members = [
     "crates/domain/domain-installer",
     "crates/app/app-installer",
     "crates/http/http-installer",
+    "crates/http/http-extensions",
     "crates/infra/plugin-host",
 ]
 
@@ -155,6 +157,7 @@ http-networking = { path = "crates/http/http-networking" }
 http-firewall = { path = "crates/http/http-firewall" }
 http-backups = { path = "crates/http/http-backups" }
 http-operations = { path = "crates/http/http-operations" }
+http-extensions = { path = "crates/http/http-extensions" }
 domain-databases = { path = "crates/domain/domain-databases" }
 app-databases = { path = "crates/app/app-databases" }
 http-databases = { path = "crates/http/http-databases" }
@@ -184,6 +187,7 @@ app-api-keys = { path = "crates/app/app-api-keys" }
 app-nodes = { path = "crates/app/app-nodes" }
 app-servers = { path = "crates/app/app-servers" }
 app-settings = { path = "crates/app/app-settings" }
+app-extensions = { path = "crates/app/app-extensions" }
 db-entities = { path = "crates/infra/db-entities" }
 db-migration = { path = "crates/infra/db-migration" }
 persistence = { path = "crates/infra/persistence" }

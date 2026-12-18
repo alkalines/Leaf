@@ -903,6 +903,9 @@ impl Harness {
                 clock: clock.clone(),
                 installer,
                 extensions,
+                extension_service: Arc::new(app_extensions::ExtensionService::new(Arc::new(
+                    StubExtensionHost,
+                ))),
             },
             users,
             roles,
@@ -987,5 +990,112 @@ impl Harness {
             .assign(user_id, role.id())
             .await
             .expect("assigns");
+    }
+}
+
+/// An extension host with no installed extensions, for router tests that do
+/// not exercise extension management.
+struct StubExtensionHost;
+
+#[async_trait::async_trait]
+impl domain_extensions::ExtensionHostPort for StubExtensionHost {
+    fn list(
+        &self,
+        _category: Option<domain_extensions::ExtensionCategory>,
+    ) -> Result<Vec<domain_extensions::ExtensionSummary>, DomainError> {
+        Ok(Vec::new())
+    }
+
+    fn get(&self, _id: &str) -> Result<domain_extensions::ExtensionSummary, DomainError> {
+        Err(DomainError::not_found("extension"))
+    }
+
+    fn import_archive(
+        &self,
+        _archive: Vec<u8>,
+        _checksum: Option<String>,
+    ) -> Result<domain_extensions::ExtensionSummary, DomainError> {
+        Err(DomainError::not_found("extension"))
+    }
+
+    async fn install_from_url(
+        &self,
+        _url: &str,
+        _checksum: Option<String>,
+    ) -> Result<domain_extensions::ExtensionSummary, DomainError> {
+        Err(DomainError::unavailable("extension host"))
+    }
+
+    fn enable(&self, _id: &str) -> Result<domain_extensions::ExtensionSummary, DomainError> {
+        Err(DomainError::not_found("extension"))
+    }
+
+    fn disable(&self, _id: &str) -> Result<domain_extensions::ExtensionSummary, DomainError> {
+        Err(DomainError::not_found("extension"))
+    }
+
+    fn update(
+        &self,
+        _id: &str,
+        _archive: Vec<u8>,
+        _checksum: Option<String>,
+    ) -> Result<domain_extensions::ExtensionSummary, DomainError> {
+        Err(DomainError::not_found("extension"))
+    }
+
+    fn uninstall(&self, _id: &str) -> Result<(), DomainError> {
+        Err(DomainError::not_found("extension"))
+    }
+
+    fn reorder(&self, _ids: &[String]) -> Result<(), DomainError> {
+        Ok(())
+    }
+
+    fn settings_form(
+        &self,
+        _id: &str,
+    ) -> Result<domain_extensions::ExtensionSettingsForm, DomainError> {
+        Err(DomainError::not_found("extension"))
+    }
+
+    fn save_settings(
+        &self,
+        _id: &str,
+        _values: std::collections::BTreeMap<String, String>,
+    ) -> Result<domain_extensions::ExtensionSettingsForm, DomainError> {
+        Err(DomainError::not_found("extension"))
+    }
+
+    async fn browse_hub(
+        &self,
+        _config: &domain_extensions::ExtensionHubConfig,
+        _query: &domain_extensions::HubQuery,
+    ) -> Result<Vec<domain_extensions::HubExtension>, DomainError> {
+        Err(DomainError::unavailable("extension hub"))
+    }
+
+    async fn install_from_hub(
+        &self,
+        _config: &domain_extensions::ExtensionHubConfig,
+        _id: &str,
+    ) -> Result<domain_extensions::ExtensionSummary, DomainError> {
+        Err(DomainError::not_found("extension"))
+    }
+
+    async fn update_from_hub(
+        &self,
+        _config: &domain_extensions::ExtensionHubConfig,
+        _id: &str,
+    ) -> Result<domain_extensions::ExtensionSummary, DomainError> {
+        Err(DomainError::not_found("extension"))
+    }
+
+    fn apply_settings(
+        &self,
+        _safe_mode: bool,
+        _development_mode: bool,
+        _import_size_limit_bytes: u64,
+    ) -> Result<(), DomainError> {
+        Ok(())
     }
 }

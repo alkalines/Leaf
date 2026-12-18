@@ -2,8 +2,8 @@
 
 ## 1. Plugins
 
-- [ ] 1.1 Wire the extension host and extension point registry into the API binary so extension contributions populate permissions, webhook types, task types, providers, egg features, language packs, and render hooks
-- [ ] 1.2 Add extension management HTTP routes (list, import, install, enable, disable, update, uninstall, reorder, settings) and hub routes (browse, search, install, update) with OpenAPI and generated client
+- [x] 1.1 Wire the extension host and extension point registry into the API binary so extension contributions populate permissions, webhook types, task types, providers, egg features, language packs, and render hooks
+- [x] 1.2 Add extension management HTTP routes (list, import, install, enable, disable, update, uninstall, reorder, settings) and hub routes (browse, search, install, update) with OpenAPI and generated client
 - [ ] 1.3 Add the extension management and hub UI (list, import, enable/disable, settings form, reorder, hub browse/install)
 
 ## 2. Transfers

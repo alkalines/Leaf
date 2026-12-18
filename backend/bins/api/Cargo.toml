@@ -15,6 +15,7 @@ utoipa.workspace = true
 leaf-config.workspace = true
 leaf-telemetry.workspace = true
 leaf-kernel.workspace = true
+app-extensions.workspace = true
 leaf-mailer.workspace = true
 app-auth.workspace = true
 app-notifications.workspace = true
@@ -77,6 +78,7 @@ http-ops.workspace = true
 http-storage.workspace = true
 http-networking.workspace = true
 http-firewall.workspace = true
+http-extensions.workspace = true
 http-backups.workspace = true
 http-mounts.workspace = true
 http-operations.workspace = true
@@ -90,6 +92,8 @@ serde_json.workspace = true
 axum.workspace = true
 apalis-postgres.workspace = true
 sea-orm.workspace = true
+plugin-host.workspace = true
+semver.workspace = true
 sea-orm-migration.workspace = true
 governor.workspace = true
 tower-http.workspace = true
@@ -112,6 +116,8 @@ workspace-hack = { version = "0.1", path = "../../crates/workspace-hack" }
 
 [dev-dependencies]
 tower.workspace = true
+tempfile.workspace = true
+zip.workspace = true
 domain-servers = { path = "../../crates/domain/domain-servers", features = ["fakes"] }
 domain-nodes = { path = "../../crates/domain/domain-nodes", features = ["fakes"] }
 domain-platform = { path = "../../crates/domain/domain-platform", features = ["fakes"] }

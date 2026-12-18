@@ -19,6 +19,7 @@ use app_clustering::ClusteringService;
 use app_databases::DatabaseService;
 use app_dns::DnsService;
 use app_eggs::{EggCatalogService, EggService, JsonEggDocumentImporter};
+use app_extensions::ExtensionService;
 use app_firewall::FirewallService;
 use app_media::MediaService;
 use app_mounts::MountService;
@@ -75,7 +76,9 @@ use persistence::{
     PgVirtAiStore, PgVolumeRepository, PgVpcRepository, PgVpsPlanRepository,
 };
 use pki::CertificateAuthority;
+use plugin_host::{ExtensionHostAdapter, HostConfig};
 use sea_orm::{Database, DatabaseConnection};
+use semver::Version;
 use tower_governor::GovernorLayer;
 use tower_governor::governor::GovernorConfigBuilder;
 use tower_http::compression::CompressionLayer;
@@ -149,6 +152,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     document.merge(http_notifications::document());
     document.merge(http_installer::document());
     document.merge(http_ops::document());
+    document.merge(http_extensions::document());
 
     document
 }
@@ -705,6 +709,22 @@ async fn build_state(
         SmtpMailer::new(panel_settings.clone(), cipher.clone())
             .with_overrides(mail_overrides.clone()),
     );
+    let extensions = Arc::new(domain_extensions::ExtensionPointRegistry::new());
+    let settings_service = Arc::new(
+        SettingsService::with_environment(settings, settings_environment)
+            .with_extension_points(Arc::clone(&extensions)),
+    );
+    let effective_panel_settings = settings_service
+        .refresh_panel_settings()
+        .await
+        .context("loading panel settings")?;
+    let extension_service = build_extension_service(
+        config,
+        effective_panel_settings.extension_safe_mode(),
+        effective_panel_settings.extension_development_mode(),
+        effective_panel_settings.extension_import_size_limit_bytes(),
+        Arc::clone(&extensions),
+    )?;
     let networking = Arc::new(NetworkingService::new(
         Arc::new(PgIpPoolRepository::new(connection.clone())),
         Arc::new(PgIpv6SubnetRepository::new(connection.clone())),
@@ -869,7 +889,11 @@ async fn build_state(
         servers.clone(),
         gateway.clone(),
     ));
-    let extensions = Arc::new(domain_extensions::ExtensionPointRegistry::new());
+    let transfer_signer = Arc::new(leaf_kernel::transfer::TransferSigner::new(
+        config.signed_url_secret.clone().into_bytes(),
+        Arc::clone(&clock),
+        config.signed_url_ttl_seconds,
+    ));
     let backups = Arc::new(
         BackupService::new(
             Arc::new(PgBackupServerRepository::new(connection.clone())),
@@ -966,14 +990,6 @@ async fn build_state(
         }),
         Arc::new(PgActiveOrganizationStore::new(connection.clone())),
     ));
-    let settings_service = Arc::new(
-        SettingsService::with_environment(settings, settings_environment)
-            .with_extension_points(Arc::clone(&extensions)),
-    );
-    let effective_panel_settings = settings_service
-        .refresh_panel_settings()
-        .await
-        .context("loading panel settings")?;
     let api_key_service = Arc::new(ApiKeyService::new(
         api_keys,
         users.clone(),
@@ -1111,11 +1127,34 @@ async fn build_state(
         health,
         health_secret: config.health_secret.clone(),
         extensions,
+        extension_service,
     };
     state
         .apply_panel_settings(&effective_panel_settings)
         .context("applying panel settings")?;
     Ok(state)
+}
+
+/// Build the extension host from the configured data directory and register
+/// enabled extensions' contributions in `registry`.
+fn build_extension_service(
+    config: &ApiConfig,
+    safe_mode: bool,
+    development_mode: bool,
+    import_size_limit_bytes: u64,
+    registry: Arc<domain_extensions::ExtensionPointRegistry>,
+) -> anyhow::Result<Arc<ExtensionService>> {
+    let extensions_dir = std::path::Path::new(&config.data_dir).join("extensions");
+    let panel_version =
+        Version::parse(env!("CARGO_PKG_VERSION")).context("parsing the panel version")?;
+    let mut host_config = HostConfig::new(extensions_dir)
+        .with_versions(panel_version, Version::new(1, 0, 0))
+        .with_safe_mode(safe_mode)
+        .with_development_mode(development_mode);
+    host_config.limits.max_archive_bytes = import_size_limit_bytes;
+    let host =
+        ExtensionHostAdapter::open(host_config, registry).context("opening the extension host")?;
+    Ok(Arc::new(ExtensionService::new(Arc::new(host))))
 }
 
 /// Assemble the SSO service over its Postgres-backed adapters.
@@ -1251,6 +1290,7 @@ fn app(
         .merge(http_mounts::router())
         .merge(http_notifications::router())
         .merge(http_installer::router())
+        .merge(http_extensions::router())
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             http_core::maintenance_guard,
@@ -1512,6 +1552,183 @@ mod tests {
                 "--unknown".to_owned(),
             ])
             .is_err()
+        );
+    }
+
+    fn extension_archive(id: &str, version: &str) -> Vec<u8> {
+        use std::io::Write as _;
+        use zip::write::SimpleFileOptions;
+        use zip::{CompressionMethod, ZipWriter};
+
+        let manifest = serde_json::json!({
+            "id": id,
+            "name": "Audit",
+            "author": "Leaf",
+            "version": version,
+            "description": "Audit extension",
+            "category": "extension",
+            "panel_version": ">=0.1.0",
+            "api_version": "^1.0.0",
+            "capabilities": {
+                "permissions": true,
+                "webhook_types": true,
+                "task_types": true,
+                "language_packs": true,
+                "render_hooks": true,
+                "captcha_providers": true,
+                "oauth_providers": true,
+                "avatar_providers": true,
+                "backup_adapters": true,
+                "egg_features": true
+            },
+            "extension_points": {
+                "permissions": [
+                    {"name": "audit view", "description": "Read audit", "scope": "role"}
+                ],
+                "webhook_types": [{"name": "slack", "max_retries": 2}],
+                "task_types": [{"action": "audit_flush", "permission": "settings.rename"}],
+                "language_packs": [{"locale": "es-ES", "path": "lang/es-ES.json"}],
+                "render_hooks": [{"position": "footer_start", "content": "<p>hi</p>"}],
+                "captcha_providers": [{"name": "turnstile", "label": "Turnstile"}],
+                "oauth_providers": [{"name": "github", "label": "GitHub"}],
+                "avatar_providers": [{"name": "boring-avatars", "label": "Boring Avatars"}],
+                "backup_adapters": [{"name": "backblaze-b2", "label": "Backblaze B2"}],
+                "egg_features": [{
+                    "name": "custom_env",
+                    "label": "Custom environment",
+                    "environment": {"CUSTOM_FEATURE": "on"}
+                }]
+            }
+        });
+        let manifest_bytes = serde_json::to_vec_pretty(&manifest).expect("manifest JSON");
+        let mut writer = ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        for (path, bytes) in [
+            ("manifest.json", manifest_bytes.as_slice()),
+            (
+                "extension.wasm",
+                br#"(module (func (export "_start")))"#.as_slice(),
+            ),
+            ("lang/es-ES.json", br#"{"hello":"Hola"}"#.as_slice()),
+        ] {
+            writer.start_file(path, options).expect("starts entry");
+            writer.write_all(bytes).expect("writes entry");
+        }
+        writer.finish().expect("finishes archive").into_inner()
+    }
+
+    #[tokio::test]
+    async fn the_api_builds_the_extension_host_and_registers_enabled_extensions() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let config = ApiConfig {
+            data_dir: temp.path().display().to_string(),
+            ..ApiConfig::default()
+        };
+        let registry = Arc::new(domain_extensions::ExtensionPointRegistry::new());
+        let service =
+            build_extension_service(&config, false, false, 1024 * 1024, Arc::clone(&registry))
+                .expect("builds the extension host");
+
+        let imported = service
+            .import_archive(extension_archive("audit", "1.0.0"), None)
+            .expect("imports");
+        assert_eq!(imported.id, "audit");
+        assert!(temp.path().join("extensions").join("audit").is_dir());
+
+        let enabled = service.enable("audit").expect("enables");
+        assert_eq!(enabled.status, domain_extensions::ExtensionStatus::Enabled);
+
+        assert!(
+            registry
+                .permissions()
+                .iter()
+                .any(|p| p.name == "audit view")
+        );
+        assert!(registry.webhook_types().iter().any(|t| t.name == "slack"));
+        assert!(
+            registry
+                .task_types()
+                .iter()
+                .any(|t| t.action == "audit_flush")
+        );
+        assert!(
+            registry
+                .language_packs()
+                .iter()
+                .any(|p| p.locale == "es-ES")
+        );
+        assert!(
+            !registry.render_hooks().is_empty(),
+            "render hooks registered"
+        );
+        assert!(
+            registry
+                .captcha_providers()
+                .iter()
+                .any(|p| p.name == "turnstile")
+        );
+        assert!(
+            registry
+                .oauth_providers()
+                .iter()
+                .any(|p| p.name == "github")
+        );
+        assert!(
+            registry
+                .avatar_providers()
+                .iter()
+                .any(|p| p.name == "boring-avatars")
+        );
+        assert!(
+            registry
+                .backup_adapters()
+                .iter()
+                .any(|a| a.name == "backblaze-b2")
+        );
+        assert!(
+            registry
+                .egg_features()
+                .iter()
+                .any(|f| f.name == "custom_env")
+        );
+    }
+
+    #[tokio::test]
+    async fn the_api_host_honours_safe_mode_and_reconfigures() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let config = ApiConfig {
+            data_dir: temp.path().display().to_string(),
+            ..ApiConfig::default()
+        };
+        let registry = Arc::new(domain_extensions::ExtensionPointRegistry::new());
+        let service =
+            build_extension_service(&config, true, false, 1024 * 1024, Arc::clone(&registry))
+                .expect("builds the extension host");
+        service
+            .import_archive(extension_archive("audit", "1.0.0"), None)
+            .expect("imports");
+        assert!(matches!(
+            service.enable("audit"),
+            Err(DomainError::Conflict(_))
+        ));
+
+        service
+            .apply_settings(false, false, 1024 * 1024)
+            .expect("safe mode off");
+        service.enable("audit").expect("enables");
+        assert!(
+            registry
+                .permissions()
+                .iter()
+                .any(|p| p.name == "audit view")
+        );
+
+        service
+            .apply_settings(true, false, 1024 * 1024)
+            .expect("safe mode on");
+        assert!(
+            registry.permissions().is_empty(),
+            "safe mode unloads points"
         );
     }
 }

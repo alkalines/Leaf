@@ -6,6 +6,7 @@ pub mod error;
 pub mod host;
 pub mod hub;
 pub mod limits;
+pub mod management;
 pub mod manifest;
 pub mod ports;
 pub mod sandbox;
@@ -16,6 +17,7 @@ pub use error::ExtensionError;
 pub use host::{ExtensionHost, HostConfig};
 pub use hub::{ExtensionHub, HttpExtensionHubClient};
 pub use limits::HostLimits;
+pub use management::ExtensionHostAdapter;
 pub use manifest::{
     Capabilities, ExtensionCategory, ExtensionId, Manifest, SettingField, setting_env_key,
     validate_http_host, validate_http_url, validate_update_source,

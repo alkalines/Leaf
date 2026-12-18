@@ -52,6 +52,31 @@ pub enum ExtensionError {
     Unavailable(String),
 }
 
+impl From<ExtensionError> for leaf_kernel::error::DomainError {
+    fn from(error: ExtensionError) -> Self {
+        match error {
+            ExtensionError::NotFound(_) => Self::not_found("extension"),
+            ExtensionError::Validation(message) | ExtensionError::Incompatible(message) => {
+                Self::validation("extension", message)
+            }
+            ExtensionError::SafeMode => {
+                Self::conflict("extensions are disabled while safe mode is enabled")
+            }
+            ExtensionError::Archive(message) | ExtensionError::Traversal(message) => {
+                Self::validation("archive", message)
+            }
+            ExtensionError::ChecksumMismatch => {
+                Self::validation("checksum", "archive checksum mismatch")
+            }
+            ExtensionError::Io(message) | ExtensionError::Runtime(message) => {
+                Self::unavailable(message)
+            }
+            ExtensionError::Settings(message) => Self::validation("settings", message),
+            ExtensionError::Unavailable(message) => Self::unavailable(message),
+        }
+    }
+}
+
 impl From<std::io::Error> for ExtensionError {
     fn from(error: std::io::Error) -> Self {
         Self::Io(error.to_string())

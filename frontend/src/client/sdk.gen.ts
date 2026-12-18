@@ -114,6 +114,9 @@ import type {
   BeginTwoFactorData,
   BeginTwoFactorErrors,
   BeginTwoFactorResponses,
+  BrowseExtensionHubData,
+  BrowseExtensionHubErrors,
+  BrowseExtensionHubResponses,
   BulkApplyFirewallPlanData,
   BulkApplyFirewallPlanErrors,
   BulkApplyFirewallPlanResponses,
@@ -464,6 +467,9 @@ import type {
   DetachVolumeResponses,
   DisableEmailTwoFactorData,
   DisableEmailTwoFactorResponses,
+  DisableExtensionData,
+  DisableExtensionErrors,
+  DisableExtensionResponses,
   DisableRescueData,
   DisableRescueErrors,
   DisableRescueResponses,
@@ -489,6 +495,9 @@ import type {
   DownloadSignedFileResponses,
   EnableEmailTwoFactorData,
   EnableEmailTwoFactorResponses,
+  EnableExtensionData,
+  EnableExtensionErrors,
+  EnableExtensionResponses,
   EnableRescueData,
   EnableRescueErrors,
   EnableRescueResponses,
@@ -567,6 +576,12 @@ import type {
   GetEmailSettingsData,
   GetEmailSettingsErrors,
   GetEmailSettingsResponses,
+  GetExtensionData,
+  GetExtensionErrors,
+  GetExtensionResponses,
+  GetExtensionSettingsData,
+  GetExtensionSettingsErrors,
+  GetExtensionSettingsResponses,
   GetInstallerData,
   GetInstallerEggsData,
   GetInstallerEggsErrors,
@@ -716,6 +731,9 @@ import type {
   ImportEggFromCatalogOrUrlErrors,
   ImportEggFromCatalogOrUrlResponses,
   ImportEggResponses,
+  ImportExtensionData,
+  ImportExtensionErrors,
+  ImportExtensionResponses,
   ImportServerScheduleData,
   ImportServerScheduleErrors,
   ImportServerScheduleResponses,
@@ -725,6 +743,12 @@ import type {
   InstallApplicationData,
   InstallApplicationErrors,
   InstallApplicationResponses,
+  InstallExtensionData,
+  InstallExtensionErrors,
+  InstallExtensionResponses,
+  InstallHubExtensionData,
+  InstallHubExtensionErrors,
+  InstallHubExtensionResponses,
   InstallPanelCertificateData,
   InstallPanelCertificateErrors,
   InstallPanelCertificateResponses,
@@ -820,6 +844,12 @@ import type {
   ListEmailTemplatesData,
   ListEmailTemplatesErrors,
   ListEmailTemplatesResponses,
+  ListExtensionPointsData,
+  ListExtensionPointsErrors,
+  ListExtensionPointsResponses,
+  ListExtensionsData,
+  ListExtensionsErrors,
+  ListExtensionsResponses,
   ListFirewallPlansData,
   ListFirewallPlansErrors,
   ListFirewallPlansResponses,
@@ -1185,6 +1215,9 @@ import type {
   RenameSessionData,
   RenameSessionErrors,
   RenameSessionResponses,
+  ReorderExtensionsData,
+  ReorderExtensionsErrors,
+  ReorderExtensionsResponses,
   RepairPanelDatabaseData,
   RepairPanelDatabaseErrors,
   RepairPanelDatabaseResponses,
@@ -1275,6 +1308,9 @@ import type {
   SaveEmailSettingsData,
   SaveEmailSettingsErrors,
   SaveEmailSettingsResponses,
+  SaveExtensionSettingsData,
+  SaveExtensionSettingsErrors,
+  SaveExtensionSettingsResponses,
   SaveLdapSettingsData,
   SaveLdapSettingsErrors,
   SaveLdapSettingsResponses,
@@ -1293,6 +1329,9 @@ import type {
   SaveVirtAiSettingsData,
   SaveVirtAiSettingsErrors,
   SaveVirtAiSettingsResponses,
+  SearchExtensionHubData,
+  SearchExtensionHubErrors,
+  SearchExtensionHubResponses,
   SearchPanelData,
   SearchPanelErrors,
   SearchPanelResponses,
@@ -1448,6 +1487,9 @@ import type {
   UnassignRoleData,
   UnassignRoleErrors,
   UnassignRoleResponses,
+  UninstallExtensionData,
+  UninstallExtensionErrors,
+  UninstallExtensionResponses,
   UnlinkIdentityData,
   UnlinkIdentityErrors,
   UnlinkIdentityResponses,
@@ -1484,6 +1526,12 @@ import type {
   UpdateEmailTemplateData,
   UpdateEmailTemplateErrors,
   UpdateEmailTemplateResponses,
+  UpdateExtensionData,
+  UpdateExtensionErrors,
+  UpdateExtensionResponses,
+  UpdateHubExtensionData,
+  UpdateHubExtensionErrors,
+  UpdateHubExtensionResponses,
   UpdateMeData,
   UpdateMeErrors,
   UpdateMeResponses,
@@ -3746,6 +3794,380 @@ export const testMailTransport = <ThrowOnError extends boolean = false>(
     TestMailTransportErrors,
     ThrowOnError
   >({ url: "/api/v1/email/test", ...options });
+
+/**
+ * `GET /extensions`: every discovered extension, optionally filtered by
+ * category.
+ *
+ * # Errors
+ *
+ * Returns `403` without settings read permission and `422` for an unknown
+ * category.
+ */
+export const listExtensions = <ThrowOnError extends boolean = false>(
+  options?: Options<ListExtensionsData, ThrowOnError>,
+): RequestResult<ListExtensionsResponses, ListExtensionsErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    ListExtensionsResponses,
+    ListExtensionsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/extensions", ...options });
+
+/**
+ * `GET /extensions/hub`: browse and filter the configured extension hub.
+ *
+ * # Errors
+ *
+ * Returns `403` without settings read permission, `422` for an unknown
+ * category, and `503` when the hub is not configured or cannot be reached.
+ */
+export const browseExtensionHub = <ThrowOnError extends boolean = false>(
+  options?: Options<BrowseExtensionHubData, ThrowOnError>,
+): RequestResult<
+  BrowseExtensionHubResponses,
+  BrowseExtensionHubErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    BrowseExtensionHubResponses,
+    BrowseExtensionHubErrors,
+    ThrowOnError
+  >({ url: "/api/v1/extensions/hub", ...options });
+
+/**
+ * `GET /extensions/hub/search`: search the configured extension hub.
+ *
+ * # Errors
+ *
+ * Returns `403` without settings read permission, `422` for an empty search
+ * or an unknown category, and `503` when the hub is not configured or cannot
+ * be reached.
+ */
+export const searchExtensionHub = <ThrowOnError extends boolean = false>(
+  options?: Options<SearchExtensionHubData, ThrowOnError>,
+): RequestResult<
+  SearchExtensionHubResponses,
+  SearchExtensionHubErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    SearchExtensionHubResponses,
+    SearchExtensionHubErrors,
+    ThrowOnError
+  >({ url: "/api/v1/extensions/hub/search", ...options });
+
+/**
+ * `POST /extensions/hub/{id}/install`: download, verify, and install a hub
+ * extension.
+ *
+ * # Errors
+ *
+ * Returns `403` without `settings update`, `404` when the hub does not
+ * publish the extension, `422` when the checksum or archive is rejected, and
+ * `503` when the hub is not configured or cannot be reached.
+ */
+export const installHubExtension = <ThrowOnError extends boolean = false>(
+  options: Options<InstallHubExtensionData, ThrowOnError>,
+): RequestResult<
+  InstallHubExtensionResponses,
+  InstallHubExtensionErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    InstallHubExtensionResponses,
+    InstallHubExtensionErrors,
+    ThrowOnError
+  >({ url: "/api/v1/extensions/hub/{id}/install", ...options });
+
+/**
+ * `POST /extensions/hub/{id}/update`: download, verify, and apply a newer hub
+ * version of an installed extension.
+ *
+ * # Errors
+ *
+ * Returns `403` without `settings update`, `404` when the extension or hub
+ * entry is missing, `422` when the checksum or archive is rejected, and `503`
+ * when the hub is not configured or cannot be reached.
+ */
+export const updateHubExtension = <ThrowOnError extends boolean = false>(
+  options: Options<UpdateHubExtensionData, ThrowOnError>,
+): RequestResult<
+  UpdateHubExtensionResponses,
+  UpdateHubExtensionErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    UpdateHubExtensionResponses,
+    UpdateHubExtensionErrors,
+    ThrowOnError
+  >({ url: "/api/v1/extensions/hub/{id}/update", ...options });
+
+/**
+ * `POST /extensions/import`: import an uploaded extension archive.
+ *
+ * # Errors
+ *
+ * Returns `403` without `settings update` and `422` when the archive or
+ * manifest is rejected.
+ */
+export const importExtension = <ThrowOnError extends boolean = false>(
+  options: Options<ImportExtensionData, ThrowOnError>,
+): RequestResult<
+  ImportExtensionResponses,
+  ImportExtensionErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    ImportExtensionResponses,
+    ImportExtensionErrors,
+    ThrowOnError
+  >({
+    bodySerializer: null,
+    url: "/api/v1/extensions/import",
+    ...options,
+    headers: {
+      "Content-Type": "application/octet-stream",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /extensions/install`: download an extension archive from a URL and
+ * install it.
+ *
+ * # Errors
+ *
+ * Returns `403` without `settings update`, `422` for an invalid URL or
+ * rejected archive, and `503` when the download fails.
+ */
+export const installExtension = <ThrowOnError extends boolean = false>(
+  options: Options<InstallExtensionData, ThrowOnError>,
+): RequestResult<
+  InstallExtensionResponses,
+  InstallExtensionErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    InstallExtensionResponses,
+    InstallExtensionErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/extensions/install",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `PUT /extensions/order`: assign extension load orders.
+ *
+ * # Errors
+ *
+ * Returns `403` without `settings update`, `404` for an unknown identifier,
+ * and `422` for a duplicate identifier.
+ */
+export const reorderExtensions = <ThrowOnError extends boolean = false>(
+  options: Options<ReorderExtensionsData, ThrowOnError>,
+): RequestResult<
+  ReorderExtensionsResponses,
+  ReorderExtensionsErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    ReorderExtensionsResponses,
+    ReorderExtensionsErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/extensions/order",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /extensions/points`: active extension point contributions.
+ *
+ * # Errors
+ *
+ * Returns `401` without a session or API key.
+ */
+export const listExtensionPoints = <ThrowOnError extends boolean = false>(
+  options?: Options<ListExtensionPointsData, ThrowOnError>,
+): RequestResult<
+  ListExtensionPointsResponses,
+  ListExtensionPointsErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    ListExtensionPointsResponses,
+    ListExtensionPointsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/extensions/points", ...options });
+
+/**
+ * `DELETE /extensions/{id}`: remove an installed extension and its
+ * contributions.
+ *
+ * # Errors
+ *
+ * Returns `403` without `settings update` and `404` for an unknown extension.
+ */
+export const uninstallExtension = <ThrowOnError extends boolean = false>(
+  options: Options<UninstallExtensionData, ThrowOnError>,
+): RequestResult<
+  UninstallExtensionResponses,
+  UninstallExtensionErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    UninstallExtensionResponses,
+    UninstallExtensionErrors,
+    ThrowOnError
+  >({ url: "/api/v1/extensions/{id}", ...options });
+
+/**
+ * `GET /extensions/{id}`: one installed extension.
+ *
+ * # Errors
+ *
+ * Returns `403` without settings read permission, `404` for an unknown
+ * extension, and `422` for a malformed identifier.
+ */
+export const getExtension = <ThrowOnError extends boolean = false>(
+  options: Options<GetExtensionData, ThrowOnError>,
+): RequestResult<GetExtensionResponses, GetExtensionErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    GetExtensionResponses,
+    GetExtensionErrors,
+    ThrowOnError
+  >({ url: "/api/v1/extensions/{id}", ...options });
+
+/**
+ * `POST /extensions/{id}/disable`: disable an installed extension and unload
+ * its contributions.
+ *
+ * # Errors
+ *
+ * Returns `403` without `settings update` and `404` for an unknown extension.
+ */
+export const disableExtension = <ThrowOnError extends boolean = false>(
+  options: Options<DisableExtensionData, ThrowOnError>,
+): RequestResult<
+  DisableExtensionResponses,
+  DisableExtensionErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    DisableExtensionResponses,
+    DisableExtensionErrors,
+    ThrowOnError
+  >({ url: "/api/v1/extensions/{id}/disable", ...options });
+
+/**
+ * `POST /extensions/{id}/enable`: enable an installed extension and load its
+ * contributions.
+ *
+ * # Errors
+ *
+ * Returns `403` without `settings update`, `404` for an unknown extension,
+ * `409` in safe mode, and `422` when the extension is incompatible.
+ */
+export const enableExtension = <ThrowOnError extends boolean = false>(
+  options: Options<EnableExtensionData, ThrowOnError>,
+): RequestResult<
+  EnableExtensionResponses,
+  EnableExtensionErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    EnableExtensionResponses,
+    EnableExtensionErrors,
+    ThrowOnError
+  >({ url: "/api/v1/extensions/{id}/enable", ...options });
+
+/**
+ * `GET /extensions/{id}/settings`: the settings form for an installed
+ * extension.
+ *
+ * # Errors
+ *
+ * Returns `403` without settings read permission, `404` for an unknown
+ * extension, and `422` when the manifest is unreadable.
+ */
+export const getExtensionSettings = <ThrowOnError extends boolean = false>(
+  options: Options<GetExtensionSettingsData, ThrowOnError>,
+): RequestResult<
+  GetExtensionSettingsResponses,
+  GetExtensionSettingsErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    GetExtensionSettingsResponses,
+    GetExtensionSettingsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/extensions/{id}/settings", ...options });
+
+/**
+ * `PUT /extensions/{id}/settings`: save an extension's settings.
+ *
+ * # Errors
+ *
+ * Returns `403` without `settings update`, `404` for an unknown extension,
+ * and `422` for an undeclared or oversized value.
+ */
+export const saveExtensionSettings = <ThrowOnError extends boolean = false>(
+  options: Options<SaveExtensionSettingsData, ThrowOnError>,
+): RequestResult<
+  SaveExtensionSettingsResponses,
+  SaveExtensionSettingsErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    SaveExtensionSettingsResponses,
+    SaveExtensionSettingsErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/extensions/{id}/settings",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /extensions/{id}/update`: replace an installed extension with a newer
+ * uploaded archive.
+ *
+ * # Errors
+ *
+ * Returns `403` without `settings update`, `404` for an unknown extension,
+ * and `422` when the archive is rejected or not newer.
+ */
+export const updateExtension = <ThrowOnError extends boolean = false>(
+  options: Options<UpdateExtensionData, ThrowOnError>,
+): RequestResult<
+  UpdateExtensionResponses,
+  UpdateExtensionErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    UpdateExtensionResponses,
+    UpdateExtensionErrors,
+    ThrowOnError
+  >({
+    bodySerializer: null,
+    url: "/api/v1/extensions/{id}/update",
+    ...options,
+    headers: {
+      "Content-Type": "application/octet-stream",
+      ...options.headers,
+    },
+  });
 
 /**
  * `GET /firewall/plans`: every firewall plan.

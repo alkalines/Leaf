@@ -199,6 +199,32 @@ export type AdminRequest = {
 };
 
 /**
+ * One administrative screen contributed by an extension.
+ */
+export type AdminScreenView = {
+  /**
+   * Optional static asset bundle relative to the extension directory.
+   */
+  asset_bundle?: string | null;
+  /**
+   * Stable identifier within the extension.
+   */
+  id: string;
+  /**
+   * Optional permission required to view the screen.
+   */
+  required_permission?: string | null;
+  /**
+   * Route under the panel.
+   */
+  route: string;
+  /**
+   * Display title.
+   */
+  title: string;
+};
+
+/**
  * What an administrator posts to change advanced VM configuration.
  */
 export type AdvancedRequest = {
@@ -4095,6 +4121,139 @@ export type EventView = {
 };
 
 /**
+ * Every active extension contribution the interface consumes directly.
+ */
+export type ExtensionPointsView = {
+  /**
+   * Administrative screens contributed by enabled extensions.
+   */
+  admin_screens: Array<AdminScreenView>;
+  /**
+   * Language packs contributed by enabled extensions.
+   */
+  language_packs: Array<LanguagePackView>;
+  /**
+   * Render hook content contributed by enabled extensions.
+   */
+  render_hooks: Array<RenderHookView>;
+};
+
+/**
+ * One field of an extension settings form.
+ */
+export type ExtensionSettingFieldView = {
+  /**
+   * Value used until an administrator saves a replacement.
+   */
+  default?: string | null;
+  /**
+   * Machine key used in saved settings.
+   */
+  key: string;
+  /**
+   * Human label shown in the settings form.
+   */
+  label: string;
+  /**
+   * Current effective value.
+   */
+  value: string;
+};
+
+/**
+ * The settings form an administrator views and saves for one extension.
+ */
+export type ExtensionSettingsFormView = {
+  /**
+   * Identifier of the extension the form belongs to.
+   */
+  extension: string;
+  /**
+   * Fields in the order the manifest declares them.
+   */
+  fields: Array<ExtensionSettingFieldView>;
+};
+
+/**
+ * One extension's lifecycle status as the API renders it.
+ */
+export type ExtensionStatusView = {
+  /**
+   * The failure message, when failed.
+   */
+  message?: string | null;
+  /**
+   * `not_installed`, `disabled`, `enabled`, `errored`, `incompatible`, or
+   * `crashed`.
+   */
+  state: string;
+};
+
+/**
+ * One installed or discovered extension as the API renders it.
+ */
+export type ExtensionView = {
+  /**
+   * Author name, when the manifest parsed.
+   */
+  author?: string | null;
+  /**
+   * `extension` or `language`, when the manifest parsed.
+   */
+  category?: string | null;
+  /**
+   * Short description, when the manifest parsed.
+   */
+  description?: string | null;
+  /**
+   * Whether the extension is enabled in persisted state.
+   */
+  enabled: boolean;
+  /**
+   * Extension identifier.
+   */
+  id: string;
+  /**
+   * Effective load order; lower values load first.
+   */
+  load_order: number;
+  /**
+   * Display name, when the manifest parsed.
+   */
+  name?: string | null;
+  /**
+   * Panel areas the extension contributes to.
+   */
+  panels: Array<string>;
+  /**
+   * Installed readme text, when present.
+   */
+  readme?: string | null;
+  /**
+   * Effective settings: declared defaults overlaid with saved values.
+   */
+  settings: {
+    [key: string]: string;
+  };
+  /**
+   * Current lifecycle status.
+   */
+  status: ExtensionStatusView;
+  /**
+   * Newer version advertised by the update source.
+   */
+  update_available?: string | null;
+  /**
+   * Optional update source URL.
+   */
+  update_source?: string | null;
+  /**
+   * Installed version, when the manifest parsed.
+   */
+  version?: string | null;
+};
+
+/**
  * Extension host and hub settings.
  */
 export type ExtensionsSettingsResponse = {
@@ -4551,6 +4710,48 @@ export type HostnameView = {
 };
 
 /**
+ * One extension published by the hub as the API renders it.
+ */
+export type HubExtensionView = {
+  /**
+   * Author name.
+   */
+  author: string;
+  /**
+   * `extension` or `language`.
+   */
+  category: string;
+  /**
+   * SHA-256 hex digest of the archive.
+   */
+  checksum: string;
+  /**
+   * Short description.
+   */
+  description: string;
+  /**
+   * Absolute URL of the extension archive.
+   */
+  download_url: string;
+  /**
+   * Extension identifier.
+   */
+  id: string;
+  /**
+   * Display name.
+   */
+  name: string;
+  /**
+   * Search tags.
+   */
+  tags: Array<string>;
+  /**
+   * Published version.
+   */
+  version: string;
+};
+
+/**
  * What a caller posts to upload a server icon.
  */
 export type IconRequest = {
@@ -4649,6 +4850,20 @@ export type InstallCertificate = {
    * The private key PEM.
    */
   private_key_pem: string;
+};
+
+/**
+ * What an administrator posts to install an extension from a URL.
+ */
+export type InstallFromUrlRequest = {
+  /**
+   * Expected SHA-256 hex digest of the archive.
+   */
+  checksum?: string | null;
+  /**
+   * Absolute HTTP(S) URL of the extension archive.
+   */
+  url: string;
 };
 
 /**
@@ -5023,6 +5238,22 @@ export type LabelsRequest = {
   labels: {
     [key: string]: string;
   };
+};
+
+/**
+ * One resolved language pack contributed by an extension.
+ */
+export type LanguagePackView = {
+  /**
+   * Translation keys mapped to their text.
+   */
+  keys: {
+    [key: string]: string;
+  };
+  /**
+   * BCP 47 locale code.
+   */
+  locale: string;
 };
 
 /**
@@ -9772,6 +10003,30 @@ export type RenameSession = {
 };
 
 /**
+ * One render hook contribution.
+ */
+export type RenderHookView = {
+  /**
+   * Content rendered at that position.
+   */
+  content: string;
+  /**
+   * Target hook position.
+   */
+  position: string;
+};
+
+/**
+ * What an administrator posts to reorder extensions.
+ */
+export type ReorderExtensionsRequest = {
+  /**
+   * Extension identifiers in load order.
+   */
+  ids: Array<string>;
+};
+
+/**
  * A database repair result.
  */
 export type RepairView = {
@@ -10298,6 +10553,18 @@ export type SaveEmailSettings = {
    * The SMTP username.
    */
   username?: string;
+};
+
+/**
+ * What an administrator posts to save an extension's settings.
+ */
+export type SaveExtensionSettingsRequest = {
+  /**
+   * Setting values keyed by declared setting name.
+   */
+  values: {
+    [key: string]: string;
+  };
 };
 
 /**
@@ -16452,6 +16719,607 @@ export type TestMailTransportResponses = {
 
 export type TestMailTransportResponse =
   TestMailTransportResponses[keyof TestMailTransportResponses];
+
+export type ListExtensionsData = {
+  body?: never;
+  path?: never;
+  query?: {
+    /**
+     * Filter by category: `extension` or `language`.
+     */
+    category?: string;
+  };
+  url: "/api/v1/extensions";
+};
+
+export type ListExtensionsErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type ListExtensionsResponses = {
+  200: Array<ExtensionView>;
+};
+
+export type ListExtensionsResponse =
+  ListExtensionsResponses[keyof ListExtensionsResponses];
+
+export type BrowseExtensionHubData = {
+  body?: never;
+  path?: never;
+  query?: {
+    /**
+     * Case-insensitive text matched against metadata and tags.
+     */
+    search?: string;
+    /**
+     * Restrict to one category: `extension` or `language`.
+     */
+    category?: string;
+    /**
+     * Restrict to one tag.
+     */
+    tag?: string;
+  };
+  url: "/api/v1/extensions/hub";
+};
+
+export type BrowseExtensionHubErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+  /**
+   * hub unavailable
+   */
+  503: unknown;
+};
+
+export type BrowseExtensionHubResponses = {
+  200: Array<HubExtensionView>;
+};
+
+export type BrowseExtensionHubResponse =
+  BrowseExtensionHubResponses[keyof BrowseExtensionHubResponses];
+
+export type SearchExtensionHubData = {
+  body?: never;
+  path?: never;
+  query?: {
+    /**
+     * Case-insensitive text matched against metadata and tags.
+     */
+    search?: string;
+    /**
+     * Restrict to one category: `extension` or `language`.
+     */
+    category?: string;
+    /**
+     * Restrict to one tag.
+     */
+    tag?: string;
+  };
+  url: "/api/v1/extensions/hub/search";
+};
+
+export type SearchExtensionHubErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+  /**
+   * hub unavailable
+   */
+  503: unknown;
+};
+
+export type SearchExtensionHubResponses = {
+  200: Array<HubExtensionView>;
+};
+
+export type SearchExtensionHubResponse =
+  SearchExtensionHubResponses[keyof SearchExtensionHubResponses];
+
+export type InstallHubExtensionData = {
+  body?: never;
+  path: {
+    /**
+     * The extension identifier
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/extensions/hub/{id}/install";
+};
+
+export type InstallHubExtensionErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+  /**
+   * hub unavailable
+   */
+  503: unknown;
+};
+
+export type InstallHubExtensionResponses = {
+  201: ExtensionView;
+};
+
+export type InstallHubExtensionResponse =
+  InstallHubExtensionResponses[keyof InstallHubExtensionResponses];
+
+export type UpdateHubExtensionData = {
+  body?: never;
+  path: {
+    /**
+     * The extension identifier
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/extensions/hub/{id}/update";
+};
+
+export type UpdateHubExtensionErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+  /**
+   * hub unavailable
+   */
+  503: unknown;
+};
+
+export type UpdateHubExtensionResponses = {
+  200: ExtensionView;
+};
+
+export type UpdateHubExtensionResponse =
+  UpdateHubExtensionResponses[keyof UpdateHubExtensionResponses];
+
+export type ImportExtensionData = {
+  body: Array<number>;
+  path?: never;
+  query?: {
+    /**
+     * Expected SHA-256 hex digest of the archive.
+     */
+    checksum?: string;
+  };
+  url: "/api/v1/extensions/import";
+};
+
+export type ImportExtensionErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type ImportExtensionResponses = {
+  201: ExtensionView;
+};
+
+export type ImportExtensionResponse =
+  ImportExtensionResponses[keyof ImportExtensionResponses];
+
+export type InstallExtensionData = {
+  body: InstallFromUrlRequest;
+  path?: never;
+  query?: never;
+  url: "/api/v1/extensions/install";
+};
+
+export type InstallExtensionErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+  /**
+   * download failed
+   */
+  503: unknown;
+};
+
+export type InstallExtensionResponses = {
+  201: ExtensionView;
+};
+
+export type InstallExtensionResponse =
+  InstallExtensionResponses[keyof InstallExtensionResponses];
+
+export type ReorderExtensionsData = {
+  body: ReorderExtensionsRequest;
+  path?: never;
+  query?: never;
+  url: "/api/v1/extensions/order";
+};
+
+export type ReorderExtensionsErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type ReorderExtensionsResponses = {
+  200: Array<ExtensionView>;
+};
+
+export type ReorderExtensionsResponse =
+  ReorderExtensionsResponses[keyof ReorderExtensionsResponses];
+
+export type ListExtensionPointsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/extensions/points";
+};
+
+export type ListExtensionPointsErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+};
+
+export type ListExtensionPointsResponses = {
+  200: ExtensionPointsView;
+};
+
+export type ListExtensionPointsResponse =
+  ListExtensionPointsResponses[keyof ListExtensionPointsResponses];
+
+export type UninstallExtensionData = {
+  body?: never;
+  path: {
+    /**
+     * The extension identifier
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/extensions/{id}";
+};
+
+export type UninstallExtensionErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type UninstallExtensionResponses = {
+  /**
+   * removed
+   */
+  204: void;
+};
+
+export type UninstallExtensionResponse =
+  UninstallExtensionResponses[keyof UninstallExtensionResponses];
+
+export type GetExtensionData = {
+  body?: never;
+  path: {
+    /**
+     * The extension identifier
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/extensions/{id}";
+};
+
+export type GetExtensionErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type GetExtensionResponses = {
+  200: ExtensionView;
+};
+
+export type GetExtensionResponse =
+  GetExtensionResponses[keyof GetExtensionResponses];
+
+export type DisableExtensionData = {
+  body?: never;
+  path: {
+    /**
+     * The extension identifier
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/extensions/{id}/disable";
+};
+
+export type DisableExtensionErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type DisableExtensionResponses = {
+  200: ExtensionView;
+};
+
+export type DisableExtensionResponse =
+  DisableExtensionResponses[keyof DisableExtensionResponses];
+
+export type EnableExtensionData = {
+  body?: never;
+  path: {
+    /**
+     * The extension identifier
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/extensions/{id}/enable";
+};
+
+export type EnableExtensionErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * safe mode
+   */
+  409: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type EnableExtensionResponses = {
+  200: ExtensionView;
+};
+
+export type EnableExtensionResponse =
+  EnableExtensionResponses[keyof EnableExtensionResponses];
+
+export type GetExtensionSettingsData = {
+  body?: never;
+  path: {
+    /**
+     * The extension identifier
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/extensions/{id}/settings";
+};
+
+export type GetExtensionSettingsErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type GetExtensionSettingsResponses = {
+  200: ExtensionSettingsFormView;
+};
+
+export type GetExtensionSettingsResponse =
+  GetExtensionSettingsResponses[keyof GetExtensionSettingsResponses];
+
+export type SaveExtensionSettingsData = {
+  body: SaveExtensionSettingsRequest;
+  path: {
+    /**
+     * The extension identifier
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/extensions/{id}/settings";
+};
+
+export type SaveExtensionSettingsErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type SaveExtensionSettingsResponses = {
+  200: ExtensionSettingsFormView;
+};
+
+export type SaveExtensionSettingsResponse =
+  SaveExtensionSettingsResponses[keyof SaveExtensionSettingsResponses];
+
+export type UpdateExtensionData = {
+  body: Array<number>;
+  path: {
+    /**
+     * The extension identifier
+     */
+    id: string;
+  };
+  query?: {
+    /**
+     * Expected SHA-256 hex digest of the archive.
+     */
+    checksum?: string;
+  };
+  url: "/api/v1/extensions/{id}/update";
+};
+
+export type UpdateExtensionErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type UpdateExtensionResponses = {
+  200: ExtensionView;
+};
+
+export type UpdateExtensionResponse =
+  UpdateExtensionResponses[keyof UpdateExtensionResponses];
 
 export type ListFirewallPlansData = {
   body?: never;

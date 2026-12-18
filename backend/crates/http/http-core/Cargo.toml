@@ -43,6 +43,7 @@ app-servers.workspace = true
 app-eggs.workspace = true
 app-access.workspace = true
 app-settings.workspace = true
+app-extensions.workspace = true
 app-organizations.workspace = true
 app-sso.workspace = true
 app-api-keys.workspace = true

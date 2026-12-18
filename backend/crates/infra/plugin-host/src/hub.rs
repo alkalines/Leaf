@@ -87,6 +87,24 @@ impl ExtensionHub {
         Ok(matching)
     }
 
+    /// Download and checksum-verify the archive for `id` without touching a
+    /// host.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ExtensionError::NotFound`] when the hub does not publish the
+    /// extension, [`ExtensionError::ChecksumMismatch`] when the archive does
+    /// not match its published digest, or a hub transport error.
+    pub async fn fetch_archive(
+        &self,
+        id: &ExtensionId,
+    ) -> Result<(Vec<u8>, String), ExtensionError> {
+        let entry = self.entry(id).await?;
+        let checksum = normalize_checksum(&entry.checksum);
+        let bytes = self.download_verified(&entry).await?;
+        Ok((bytes, checksum))
+    }
+
     /// Download and install a hub extension. Nothing is written until the
     /// checksum and archive are verified.
     ///
@@ -100,9 +118,8 @@ impl ExtensionHub {
         host: &mut ExtensionHost,
         id: &ExtensionId,
     ) -> Result<ExtensionId, ExtensionError> {
-        let entry = self.entry(id).await?;
-        let bytes = self.download_verified(&entry).await?;
-        host.import_expected(id, &bytes, Some(&entry.checksum))
+        let (bytes, checksum) = self.fetch_archive(id).await?;
+        host.import_expected(id, &bytes, Some(&checksum))
     }
 
     /// Download and apply a newer hub version of an installed extension.
@@ -122,9 +139,8 @@ impl ExtensionHub {
         if host.get(id).is_none() {
             return Err(ExtensionError::NotFound(id.clone()));
         }
-        let entry = self.entry(id).await?;
-        let bytes = self.download_verified(&entry).await?;
-        host.update(id, &bytes, Some(&entry.checksum))
+        let (bytes, checksum) = self.fetch_archive(id).await?;
+        host.update(id, &bytes, Some(&checksum))
     }
 
     async fn entry(&self, id: &ExtensionId) -> Result<HubExtension, ExtensionError> {
