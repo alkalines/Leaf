@@ -388,6 +388,7 @@ describe("the admin activity screen", () => {
 describe("the admin extensions screen", () => {
   it("saves extension host settings", async () => {
     let saved: Record<string, unknown> | undefined
+    panel.on("GET /api/v1/extensions", () => json([]))
     panel.on("GET /api/v1/settings", () => json(runtimeSettings))
     panel.on("PUT /api/v1/settings", async (request) => {
       saved = (await request.json()) as Record<string, unknown>

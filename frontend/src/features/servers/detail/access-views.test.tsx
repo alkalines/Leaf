@@ -91,6 +91,9 @@ const allocation = {
   ip: "203.0.113.10",
   port: 25565,
   alias: null,
+  locked: false,
+  notes: "",
+  show_port: true,
 } satisfies AllocationView
 
 function openServer(viewer: UserView, access: unknown) {

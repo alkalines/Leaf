@@ -11,6 +11,8 @@ import { errorMessage, useSession } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
 import { AdminPageHeader } from "./common"
 import { hasPermission } from "./permissions"
+import { ExtensionHub } from "./platform/extension-hub"
+import { ExtensionManagement } from "./platform/extension-management"
 
 /// Extension host, safe and development mode, import limit, and hub settings.
 export function ExtensionsScreen() {
@@ -81,7 +83,7 @@ export function ExtensionsScreen() {
     <div className="flex flex-col gap-6">
       <AdminPageHeader
         title="Extensions"
-        description="Extension host safe mode, development mode, import limit, and hub configuration."
+        description="Installed extensions, host settings, and the extension hub."
       />
 
       {failure ? (
@@ -96,6 +98,7 @@ export function ExtensionsScreen() {
         </p>
       ) : null}
 
+      <ExtensionManagement canUpdate={canUpdate} />
       <SettingsGroup
         title="Extension host"
         description="Controls how installed extensions load and how large an import may be."
@@ -204,6 +207,11 @@ export function ExtensionsScreen() {
           {save.isPending ? "Saving..." : "Save extension settings"}
         </Button>
       </div>
+
+      <ExtensionHub
+        canUpdate={canUpdate}
+        hubUrl={settings.data?.extensions.hub_url ?? ""}
+      />
     </div>
   )
 }

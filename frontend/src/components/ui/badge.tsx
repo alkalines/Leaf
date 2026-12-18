@@ -77,4 +77,20 @@ export function nodeStatusTone(status: string): BadgeVariant {
   }
 }
 
+/// The badge variant for an extension's lifecycle state.
+export function extensionStatusTone(status: string): BadgeVariant {
+  switch (status) {
+    case "enabled":
+      return "default"
+    case "errored":
+    case "crashed":
+    case "incompatible":
+      return "destructive"
+    case "disabled":
+      return "secondary"
+    default:
+      return "outline"
+  }
+}
+
 export { Badge, type BadgeVariant, badgeVariants }
