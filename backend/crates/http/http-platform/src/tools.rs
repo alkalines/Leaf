@@ -1,6 +1,7 @@
 //! `VirtAI` settings, VPS tools (containers, terminal, files, SFTP), and
 //! installers.
 use app_access::{RateLimitAction, RateLimitSubject};
+use app_platform::{FileEntry, normalize_file_path};
 use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
@@ -12,8 +13,8 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use domain_access::{Permission, ServerPermission};
 use domain_platform::{
-    ComposeProject, Container, ContainerStatus, FileEntry, InstalledApplication, Installer,
-    PortMapping, RestartPolicy, TerminalSession, VirtAiOverride, VirtAiSettings,
+    ComposeProject, Container, ContainerStatus, InstalledApplication, Installer, PortMapping,
+    RestartPolicy, TerminalSession, VirtAiOverride, VirtAiSettings,
 };
 use domain_servers::Server;
 use http_core::{Actor, ApiError, AppState, CurrentUser};
@@ -785,13 +786,21 @@ fn terminal_view(session: &TerminalSession) -> TerminalSessionView {
 pub struct FileEntryView {
     /// The absolute path.
     pub path: String,
+    /// The last path component.
+    pub name: String,
+    /// `file`, `directory`, or `symlink`.
+    pub kind: String,
     /// Whether it is a directory.
     pub is_dir: bool,
     /// Size in bytes.
     pub size_bytes: u64,
     /// Permission bits.
     pub permissions: String,
-    /// The content, when uploaded or downloaded.
+    /// Modification time in milliseconds since the Unix epoch.
+    pub modified_at_unix_ms: i64,
+    /// Whether the node lets the file manager overwrite the entry.
+    pub editable: bool,
+    /// The content, when a single file is uploaded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content: Option<String>,
 }
@@ -812,12 +821,28 @@ fn default_permissions() -> String {
     "644".to_owned()
 }
 
+/// What an owner posts to create a directory.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct DirectoryRequest {
+    /// The absolute directory path.
+    pub path: String,
+}
+
 /// What an owner posts to rename a file.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct RenameFile {
     /// The current path.
     pub path: String,
     /// The new path.
+    pub new_path: String,
+}
+
+/// What an owner posts to copy a file.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct CopyFile {
+    /// The current path.
+    pub path: String,
+    /// The destination path.
     pub new_path: String,
 }
 
@@ -830,10 +855,44 @@ pub struct ChmodFile {
     pub permissions: String,
 }
 
+/// What an owner posts to compress files into an archive.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct CompressFiles {
+    /// The archive path.
+    pub destination: String,
+    /// The entries to include.
+    pub sources: Vec<String>,
+    /// The archive format, such as `tar.gz`.
+    pub format: String,
+}
+
+/// What an owner posts to decompress an archive.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct DecompressFile {
+    /// The archive path.
+    pub source: String,
+    /// The destination directory.
+    pub destination: String,
+}
+
+/// What an owner posts to pull a remote URL into the server.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct PullFile {
+    /// The URL to download.
+    pub url: String,
+    /// The destination directory.
+    pub directory: String,
+    /// The file name to write.
+    pub filename: String,
+    /// An optional request header.
+    #[serde(default)]
+    pub header: String,
+}
+
 /// Query parameters for deleting a file.
 #[derive(Debug, Clone, Deserialize)]
 pub struct PathQuery {
-    /// The file path.
+    /// The file path or wildcard pattern.
     pub path: String,
 }
 
@@ -845,6 +904,16 @@ pub struct ListFilesQuery {
     pub path: Option<String>,
 }
 
+/// Query parameters for searching files.
+#[derive(Debug, Clone, Deserialize)]
+pub struct SearchFilesQuery {
+    /// The root to search under; defaults to the root.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// The pattern to match.
+    pub pattern: String,
+}
+
 /// One downloaded file as the API renders it.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct DownloadedFileView {
@@ -852,27 +921,61 @@ pub struct DownloadedFileView {
     pub path: String,
     /// The file content, base64-encoded.
     pub content_base64: String,
+    /// The file content as UTF-8 text, when it is valid UTF-8.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
 }
+
 /// `GET /servers/{id}/files`.
 ///
 /// # Errors
 ///
-/// Returns `403` without permission and `404` for an invisible server.
-#[utoipa::path(get, path = "/api/v1/servers/{id}/files", operation_id = "listServerFiles", params(("id" = String, description = "The server id"), ("path" = Option<String>, Query, description = "The directory to list")), responses((status = 200, body = Vec<FileEntryView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+/// Returns `403` without file read permission, `404` for an invisible server
+/// or missing directory, and `422` for a path outside the server root.
+#[utoipa::path(get, path = "/api/v1/servers/{id}/files", operation_id = "listServerFiles", params(("id" = String, description = "The server id"), ("path" = Option<String>, Query, description = "The directory to list")), responses((status = 200, body = Vec<FileEntryView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
 pub async fn list_files(
     actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Query(query): Query<ListFilesQuery>,
 ) -> Result<Json<Vec<FileEntryView>>, ApiError> {
-    let server = load_server(&state, &actor, &id).await?;
-    let access = server_access(&state, &actor, &server).await?;
-    access
-        .require(ServerPermission::FileRead)
-        .map_err(ApiError::from)?;
+    let (server, access) = file_access(&state, &actor, &id).await?;
+    require_file_permission(&access, ServerPermission::FileRead)?;
     let files = state
         .tools
-        .files(server.id(), query.path.as_deref().unwrap_or("/"))
+        .files(
+            actor.user_id,
+            server.id(),
+            query.path.as_deref().unwrap_or("/"),
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(files.iter().map(file_view).collect()))
+}
+
+/// `GET /servers/{id}/files/search`.
+///
+/// # Errors
+///
+/// Returns `403` without file read permission, `404` for an invisible server
+/// or root, and `422` for a path outside the server root or a blank pattern.
+#[utoipa::path(get, path = "/api/v1/servers/{id}/files/search", operation_id = "searchServerFiles", params(("id" = String, description = "The server id"), ("path" = Option<String>, Query, description = "The directory to search under"), ("pattern" = String, Query, description = "The pattern to match")), responses((status = 200, body = Vec<FileEntryView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
+pub async fn search_files(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<SearchFilesQuery>,
+) -> Result<Json<Vec<FileEntryView>>, ApiError> {
+    let (server, access) = file_access(&state, &actor, &id).await?;
+    require_file_permission(&access, ServerPermission::FileRead)?;
+    let files = state
+        .tools
+        .search_files(
+            actor.user_id,
+            server.id(),
+            query.path.as_deref().unwrap_or("/"),
+            &query.pattern,
+        )
         .await
         .map_err(ApiError::from)?;
     Ok(Json(files.iter().map(file_view).collect()))
@@ -882,40 +985,39 @@ pub async fn list_files(
 ///
 /// # Errors
 ///
-/// Returns `403` without permission and `404` for an invisible server.
-#[utoipa::path(get, path = "/api/v1/servers/{id}/files/download", operation_id = "downloadServerFile", params(("id" = String, description = "The server id"), ("path" = String, Query, description = "The file path")), responses((status = 200, body = DownloadedFileView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+/// Returns `403` without file read content permission, `404` for an invisible
+/// server or missing file, and `422` when the file exceeds the edit limit or
+/// the path escapes the root.
+#[utoipa::path(get, path = "/api/v1/servers/{id}/files/download", operation_id = "downloadServerFile", params(("id" = String, description = "The server id"), ("path" = String, Query, description = "The file path")), responses((status = 200, body = DownloadedFileView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
 pub async fn download_file(
     actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Query(query): Query<PathQuery>,
 ) -> Result<Json<DownloadedFileView>, ApiError> {
-    let server = load_server(&state, &actor, &id).await?;
-    let access = server_access(&state, &actor, &server).await?;
-    access
-        .require(ServerPermission::FileRead)
-        .map_err(ApiError::from)?;
-    let content = state
+    let (server, access) = file_access(&state, &actor, &id).await?;
+    require_file_permission(&access, ServerPermission::FileReadContent)?;
+    let file = state
         .tools
-        .download_file(server.id(), &query.path)
+        .read_file(actor.user_id, server.id(), &query.path)
         .await
         .map_err(ApiError::from)?;
-    let decoded_len = STANDARD
-        .decode(&content)
-        .map_or(0, |bytes| bytes.len() as u64);
     let limit = state
         .settings
         .current_panel_settings()
         .file_edit_limit_bytes();
-    if decoded_len > limit {
+    if file.content.len() as u64 > limit {
         return Err(ApiError::from(DomainError::validation(
             "file",
             "exceeds the file edit limit",
         )));
     }
+    let content_base64 = STANDARD.encode(&file.content);
+    let content = String::from_utf8(file.content).ok();
     Ok(Json(DownloadedFileView {
-        path: query.path,
-        content_base64: content,
+        path: file.entry.path,
+        content_base64,
+        content,
     }))
 }
 
@@ -923,19 +1025,20 @@ pub async fn download_file(
 ///
 /// # Errors
 ///
-/// Returns `403` without permission and `422` for an invalid path or mode.
-#[utoipa::path(post, path = "/api/v1/servers/{id}/files", operation_id = "uploadServerFile", request_body = UploadFile, params(("id" = String, description = "The server id")), responses((status = 201, body = FileEntryView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation")))]
+/// Returns `403` without file create or update permission, `404` for an
+/// invisible server, and `422` for an invalid path, mode, or traversal.
+#[utoipa::path(post, path = "/api/v1/servers/{id}/files", operation_id = "uploadServerFile", request_body = UploadFile, params(("id" = String, description = "The server id")), responses((status = 201, body = FileEntryView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
 pub async fn upload_file(
     actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<UploadFile>,
 ) -> Result<(StatusCode, Json<FileEntryView>), ApiError> {
-    let server = load_server(&state, &actor, &id).await?;
-    let access = server_access(&state, &actor, &server).await?;
-    access
-        .require(ServerPermission::FileCreate)
-        .map_err(ApiError::from)?;
+    let (server, access) = file_access(&state, &actor, &id).await?;
+    require_any_file_permission(
+        &access,
+        &[ServerPermission::FileCreate, ServerPermission::FileUpdate],
+    )?;
     let limit = state
         .settings
         .current_panel_settings()
@@ -948,12 +1051,36 @@ pub async fn upload_file(
     }
     let entry = state
         .tools
-        .upload_file(
+        .write_file(
+            actor.user_id,
             server.id(),
-            request.path,
-            request.content,
-            request.permissions,
+            &request.path,
+            request.content.as_bytes(),
+            &request.permissions,
         )
+        .await
+        .map_err(ApiError::from)?;
+    Ok((StatusCode::CREATED, Json(file_view(&entry))))
+}
+
+/// `POST /servers/{id}/files/directory`.
+///
+/// # Errors
+///
+/// Returns `403` without file create permission, `404` for an invisible
+/// server, and `422` for a path outside the server root.
+#[utoipa::path(post, path = "/api/v1/servers/{id}/files/directory", operation_id = "createServerDirectory", request_body = DirectoryRequest, params(("id" = String, description = "The server id")), responses((status = 201, body = FileEntryView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"), (status = 422, description = "validation")))]
+pub async fn create_directory(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<DirectoryRequest>,
+) -> Result<(StatusCode, Json<FileEntryView>), ApiError> {
+    let (server, access) = file_access(&state, &actor, &id).await?;
+    require_file_permission(&access, ServerPermission::FileCreate)?;
+    let entry = state
+        .tools
+        .make_directory(actor.user_id, server.id(), &request.path)
         .await
         .map_err(ApiError::from)?;
     Ok((StatusCode::CREATED, Json(file_view(&entry))))
@@ -963,8 +1090,8 @@ pub async fn upload_file(
 ///
 /// # Errors
 ///
-/// Returns `403` without permission, `404` for an unknown file, and `422` for
-/// a relative path.
+/// Returns `403` without file update permission, `404` for an invisible
+/// server or missing file, and `422` for a path outside the root.
 #[utoipa::path(post, path = "/api/v1/servers/{id}/files/rename", operation_id = "renameServerFile", request_body = RenameFile, params(("id" = String, description = "The server id")), responses((status = 200, body = FileEntryView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
 pub async fn rename_file(
     actor: Actor,
@@ -972,25 +1099,45 @@ pub async fn rename_file(
     Path(id): Path<String>,
     Json(request): Json<RenameFile>,
 ) -> Result<Json<FileEntryView>, ApiError> {
-    let server = load_server(&state, &actor, &id).await?;
-    let access = server_access(&state, &actor, &server).await?;
-    access
-        .require(ServerPermission::FileUpdate)
-        .map_err(ApiError::from)?;
+    let (server, access) = file_access(&state, &actor, &id).await?;
+    require_file_permission(&access, ServerPermission::FileUpdate)?;
     let entry = state
         .tools
-        .rename_file(server.id(), &request.path, request.new_path)
+        .rename_file(actor.user_id, server.id(), &request.path, &request.new_path)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(file_view(&entry)))
+}
+
+/// `POST /servers/{id}/files/copy`.
+///
+/// # Errors
+///
+/// Returns `403` without file update permission, `404` for an invisible
+/// server or missing file, and `422` for a path outside the root.
+#[utoipa::path(post, path = "/api/v1/servers/{id}/files/copy", operation_id = "copyServerFile", request_body = CopyFile, params(("id" = String, description = "The server id")), responses((status = 201, body = FileEntryView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"), (status = 422, description = "validation")))]
+pub async fn copy_file(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<CopyFile>,
+) -> Result<(StatusCode, Json<FileEntryView>), ApiError> {
+    let (server, access) = file_access(&state, &actor, &id).await?;
+    require_file_permission(&access, ServerPermission::FileUpdate)?;
+    let entry = state
+        .tools
+        .copy_file(actor.user_id, server.id(), &request.path, &request.new_path)
+        .await
+        .map_err(ApiError::from)?;
+    Ok((StatusCode::CREATED, Json(file_view(&entry))))
 }
 
 /// `PUT /servers/{id}/files/permissions`.
 ///
 /// # Errors
 ///
-/// Returns `403` without permission, `404` for an unknown file, and `422` for
-/// a malformed mode.
+/// Returns `403` without file update permission, `404` for an invisible
+/// server or missing file, and `422` for a malformed mode or traversal.
 #[utoipa::path(put, path = "/api/v1/servers/{id}/files/permissions", operation_id = "chmodServerFile", request_body = ChmodFile, params(("id" = String, description = "The server id")), responses((status = 200, body = FileEntryView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
 pub async fn chmod_file(
     actor: Actor,
@@ -998,14 +1145,16 @@ pub async fn chmod_file(
     Path(id): Path<String>,
     Json(request): Json<ChmodFile>,
 ) -> Result<Json<FileEntryView>, ApiError> {
-    let server = load_server(&state, &actor, &id).await?;
-    let access = server_access(&state, &actor, &server).await?;
-    access
-        .require(ServerPermission::FileUpdate)
-        .map_err(ApiError::from)?;
+    let (server, access) = file_access(&state, &actor, &id).await?;
+    require_file_permission(&access, ServerPermission::FileUpdate)?;
     let entry = state
         .tools
-        .chmod_file(server.id(), &request.path, request.permissions)
+        .chmod_file(
+            actor.user_id,
+            server.id(),
+            &request.path,
+            &request.permissions,
+        )
         .await
         .map_err(ApiError::from)?;
     Ok(Json(file_view(&entry)))
@@ -1015,34 +1164,131 @@ pub async fn chmod_file(
 ///
 /// # Errors
 ///
-/// Returns `403` without permission and `404` for an unknown file.
-#[utoipa::path(delete, path = "/api/v1/servers/{id}/files", operation_id = "deleteServerFile", params(("id" = String, description = "The server id"), ("path" = String, description = "The file path")), responses((status = 204, description = "deleted"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+/// Returns `403` without file delete permission, `404` for an invisible
+/// server or unmatched path, and `422` for a path outside the root.
+#[utoipa::path(delete, path = "/api/v1/servers/{id}/files", operation_id = "deleteServerFile", params(("id" = String, description = "The server id"), ("path" = String, description = "The file path or wildcard pattern")), responses((status = 204, description = "deleted"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
 pub async fn delete_file(
     actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Query(query): Query<PathQuery>,
 ) -> Result<StatusCode, ApiError> {
-    let server = load_server(&state, &actor, &id).await?;
-    let access = server_access(&state, &actor, &server).await?;
-    access
-        .require(ServerPermission::FileDelete)
-        .map_err(ApiError::from)?;
+    let (server, access) = file_access(&state, &actor, &id).await?;
+    require_file_permission(&access, ServerPermission::FileDelete)?;
     state
         .tools
-        .delete_file(server.id(), &query.path)
+        .delete_file(actor.user_id, server.id(), &query.path)
         .await
         .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// `POST /servers/{id}/files/compress`.
+///
+/// # Errors
+///
+/// Returns `403` without file archive permission, `404` for an invisible
+/// server or missing source, and `422` for an invalid archive request.
+#[utoipa::path(post, path = "/api/v1/servers/{id}/files/compress", operation_id = "compressServerFiles", request_body = CompressFiles, params(("id" = String, description = "The server id")), responses((status = 201, body = FileEntryView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
+pub async fn compress_files(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<CompressFiles>,
+) -> Result<(StatusCode, Json<FileEntryView>), ApiError> {
+    let (server, access) = file_access(&state, &actor, &id).await?;
+    require_file_permission(&access, ServerPermission::FileArchive)?;
+    let entry = state
+        .tools
+        .compress_files(
+            actor.user_id,
+            server.id(),
+            &request.destination,
+            &request.sources,
+            &request.format,
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok((StatusCode::CREATED, Json(file_view(&entry))))
+}
+
+/// `POST /servers/{id}/files/decompress`.
+///
+/// # Errors
+///
+/// Returns `403` without file archive permission, `404` for an invisible
+/// server or missing archive, and `422` for a path outside the root.
+#[utoipa::path(post, path = "/api/v1/servers/{id}/files/decompress", operation_id = "decompressServerFile", request_body = DecompressFile, params(("id" = String, description = "The server id")), responses((status = 200, body = Vec<FileEntryView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
+pub async fn decompress_file(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<DecompressFile>,
+) -> Result<Json<Vec<FileEntryView>>, ApiError> {
+    let (server, access) = file_access(&state, &actor, &id).await?;
+    require_file_permission(&access, ServerPermission::FileArchive)?;
+    let entries = state
+        .tools
+        .decompress_file(
+            actor.user_id,
+            server.id(),
+            &request.source,
+            &request.destination,
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(entries.iter().map(file_view).collect()))
+}
+
+/// `POST /servers/{id}/files/pull`.
+///
+/// # Errors
+///
+/// Returns `403` without file create permission, `404` for an invisible
+/// server or missing directory, `422` for an invalid request, and `429` when
+/// the server exceeds its pull allowance.
+#[utoipa::path(post, path = "/api/v1/servers/{id}/files/pull", operation_id = "pullServerFile", request_body = PullFile, params(("id" = String, description = "The server id")), responses((status = 201, body = FileEntryView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation"), (status = 429, description = "rate limited")))]
+pub async fn pull_file(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<PullFile>,
+) -> Result<(StatusCode, Json<FileEntryView>), ApiError> {
+    let (server, access) = file_access(&state, &actor, &id).await?;
+    let authorized = access.allows(ServerPermission::FileCreate);
+    state.check_rate_limit(
+        RateLimitAction::FilePull,
+        RateLimitSubject::Server(server.id()),
+        actor.user_id,
+        authorized,
+    )?;
+    require_file_permission(&access, ServerPermission::FileCreate)?;
+    let entry = state
+        .tools
+        .pull_file(
+            actor.user_id,
+            server.id(),
+            &request.url,
+            &request.directory,
+            &request.filename,
+            &request.header,
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok((StatusCode::CREATED, Json(file_view(&entry))))
+}
+
 fn file_view(entry: &FileEntry) -> FileEntryView {
     FileEntryView {
         path: entry.path.clone(),
-        is_dir: entry.is_dir,
+        name: entry.name.clone(),
+        kind: entry.kind.clone(),
+        is_dir: entry.kind == "directory",
         size_bytes: entry.size_bytes,
         permissions: entry.permissions.clone(),
-        content: entry.content.clone(),
+        modified_at_unix_ms: entry.modified_at_unix_ms,
+        editable: entry.editable,
+        content: None,
     }
 }
 
@@ -1069,7 +1315,7 @@ pub struct SignedUrlView {
 /// # Errors
 ///
 /// Returns `403` without the matching file permission, `404` for an invisible
-/// server, and `422` for a relative path or unknown action.
+/// server, and `422` for a relative path, traversal, or unknown action.
 #[utoipa::path(post, path = "/api/v1/servers/{id}/files/signed-url", operation_id = "createSignedFileUrl", request_body = SignedUrlRequest, params(("id" = String, description = "The server id")), responses((status = 200, body = SignedUrlView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
 pub async fn create_signed_url(
     actor: Actor,
@@ -1077,8 +1323,7 @@ pub async fn create_signed_url(
     Path(id): Path<String>,
     Json(request): Json<SignedUrlRequest>,
 ) -> Result<Json<SignedUrlView>, ApiError> {
-    let server = load_server(&state, &actor, &id).await?;
-    let access = server_access(&state, &actor, &server).await?;
+    let (server, access) = file_access(&state, &actor, &id).await?;
     let action = match request.action.as_str() {
         "download" => TransferAction::Download,
         "upload" => TransferAction::Upload,
@@ -1088,21 +1333,25 @@ pub async fn create_signed_url(
             );
         }
     };
-    let permission = match action {
-        TransferAction::Download => ServerPermission::FileRead,
-        TransferAction::Upload => ServerPermission::FileCreate,
-    };
-    access.require(permission).map_err(ApiError::from)?;
-    if !request.path.starts_with('/') {
-        return Err(DomainError::validation("path", "must be absolute").into());
+    match action {
+        TransferAction::Download => {
+            require_file_permission(&access, ServerPermission::FileReadContent)?;
+        }
+        TransferAction::Upload => {
+            require_any_file_permission(
+                &access,
+                &[ServerPermission::FileCreate, ServerPermission::FileUpdate],
+            )?;
+        }
     }
+    let path = normalize_file_path(&request.path).map_err(ApiError::from)?;
     let instance = server
         .provider_id()
         .ok_or_else(|| DomainError::conflict("the server has no provider id"))?
         .to_owned();
     let (token, expires) = state
         .transfer_signer
-        .mint(server.id(), instance, request.path, action)
+        .mint(server.id(), instance, path, action)
         .map_err(ApiError::from)?;
     Ok(Json(SignedUrlView {
         url: format!("/api/v1/signed/files/{token}"),
@@ -1141,14 +1390,11 @@ pub async fn download_signed_file(
         return Err(ApiError::from(DomainError::Forbidden));
     }
     let server = signed_server(&state, &grant).await?;
-    let content = state
+    let bytes = state
         .tools
-        .download_file(server.id(), grant.path())
+        .download_signed_file(server.id(), grant.path(), &token)
         .await
         .map_err(ApiError::from)?;
-    let bytes = STANDARD
-        .decode(content)
-        .map_err(|_| ApiError::from(DomainError::unavailable("decoding the file")))?;
     Ok((
         [(axum::http::header::CONTENT_TYPE, "application/octet-stream")],
         bytes,
@@ -1160,8 +1406,8 @@ pub async fn download_signed_file(
 ///
 /// # Errors
 ///
-/// Returns `403` for an expired, altered, or wrong-action token and `404` for
-/// an unknown server.
+/// Returns `403` for an expired, altered, or wrong-action token, `404` for
+/// an unknown server, and `422` when the node refuses the upload size.
 #[utoipa::path(
     put,
     path = "/api/v1/signed/files/{token}",
@@ -1171,7 +1417,8 @@ pub async fn download_signed_file(
     responses(
         (status = 204, description = "uploaded"),
         (status = 403, description = "refused"),
-        (status = 404, description = "not found")
+        (status = 404, description = "not found"),
+        (status = 422, description = "validation")
     )
 )]
 pub async fn upload_signed_file(
@@ -1189,7 +1436,7 @@ pub async fn upload_signed_file(
     let server = signed_server(&state, &grant).await?;
     state
         .tools
-        .write_file_bytes(server.id(), grant.path(), &body, "644")
+        .upload_signed_file(server.id(), grant.path(), &body, &token)
         .await
         .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)
@@ -1207,6 +1454,37 @@ async fn signed_server(state: &AppState, grant: &TransferGrant) -> Result<Server
         return Err(ApiError::from(DomainError::Forbidden));
     }
     Ok(server)
+}
+
+async fn file_access(
+    state: &AppState,
+    actor: &Actor,
+    id: &str,
+) -> Result<(Server, domain_access::ServerAccess), ApiError> {
+    let server = load_server(state, actor, id).await?;
+    let access = server_access(state, actor, &server).await?;
+    Ok((server, access))
+}
+
+fn require_file_permission(
+    access: &domain_access::ServerAccess,
+    permission: ServerPermission,
+) -> Result<(), ApiError> {
+    access.require(permission).map_err(ApiError::from)
+}
+
+fn require_any_file_permission(
+    access: &domain_access::ServerAccess,
+    permissions: &[ServerPermission],
+) -> Result<(), ApiError> {
+    if permissions
+        .iter()
+        .any(|permission| access.allows(*permission))
+    {
+        Ok(())
+    } else {
+        Err(ApiError::from(DomainError::Forbidden))
+    }
 }
 
 // --- SFTP -------------------------------------------------------------------
@@ -1282,11 +1560,20 @@ pub async fn authenticate_sftp(
         .server_id
         .parse()
         .map_err(|_| ApiError::bad_request("malformed server id"))?;
-    state
+    let credential = state
         .tools
         .authenticate_sftp(server, &request.username, &request.password)
         .await
         .map_err(ApiError::from)?;
+    if let Some(permissions) = state
+        .subusers
+        .subuser_permissions(server, credential.user_id())
+        .await
+        .map_err(ApiError::from)?
+        && !permissions.contains(ServerPermission::FileSftp)
+    {
+        return Err(ApiError::from(DomainError::Forbidden));
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1512,11 +1799,26 @@ pub fn router() -> Router<AppState> {
             "/api/v1/servers/{id}/files",
             route_get(list_files).post(upload_file).delete(delete_file),
         )
+        .route("/api/v1/servers/{id}/files/search", route_get(search_files))
+        .route(
+            "/api/v1/servers/{id}/files/directory",
+            route_post(create_directory),
+        )
         .route("/api/v1/servers/{id}/files/rename", route_post(rename_file))
+        .route("/api/v1/servers/{id}/files/copy", route_post(copy_file))
         .route(
             "/api/v1/servers/{id}/files/download",
             route_get(download_file),
         )
+        .route(
+            "/api/v1/servers/{id}/files/compress",
+            route_post(compress_files),
+        )
+        .route(
+            "/api/v1/servers/{id}/files/decompress",
+            route_post(decompress_file),
+        )
+        .route("/api/v1/servers/{id}/files/pull", route_post(pull_file))
         .route(
             "/api/v1/servers/{id}/files/signed-url",
             route_post(create_signed_url),

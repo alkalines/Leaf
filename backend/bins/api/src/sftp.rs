@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use app_platform::ToolsService;
-use domain_platform::FileEntry;
+use domain_nodes::gateway::FileEntry;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{ServerId, UserId};
 use russh::keys::{Algorithm, PrivateKey};
@@ -215,7 +215,12 @@ impl russh::server::Handler for SftpSession {
             return Ok(());
         }
         let active = self.sessions.register(server_id, user_id);
-        let handler = SftpFilesystem::new(Arc::clone(&self.tools), server_id, Arc::clone(&active));
+        let handler = SftpFilesystem::new(
+            Arc::clone(&self.tools),
+            server_id,
+            user_id,
+            Arc::clone(&active),
+        );
         russh_sftp::server::run(channel.into_stream(), handler).await;
         self.sessions.unregister(server_id, user_id, &active);
         Ok(())
@@ -240,16 +245,23 @@ enum OpenHandle {
 struct SftpFilesystem {
     tools: Arc<ToolsService>,
     server_id: ServerId,
+    user_id: UserId,
     active: Arc<AtomicBool>,
     next_handle: u64,
     handles: HashMap<Vec<u8>, OpenHandle>,
 }
 
 impl SftpFilesystem {
-    fn new(tools: Arc<ToolsService>, server_id: ServerId, active: Arc<AtomicBool>) -> Self {
+    fn new(
+        tools: Arc<ToolsService>,
+        server_id: ServerId,
+        user_id: UserId,
+        active: Arc<AtomicBool>,
+    ) -> Self {
         Self {
             tools,
             server_id,
+            user_id,
             active,
             next_handle: 1,
             handles: HashMap::new(),
@@ -326,7 +338,11 @@ fn attributes(entry: &FileEntry) -> FileAttributes {
         .permissions
         .parse::<u32>()
         .map_or(0o644, |mode| mode & 0o7777);
-    let type_bits = if entry.is_dir { 0o040_000 } else { 0o100_000 };
+    let type_bits = if entry.kind == "directory" {
+        0o040_000
+    } else {
+        0o100_000
+    };
     FileAttributes {
         size: Some(entry.size_bytes),
         permissions: Some(type_bits | permission_bits),
@@ -388,7 +404,7 @@ impl SftpHandler for SftpFilesystem {
             .await
             .map_err(|error| map_error(&error))?
             .ok_or(StatusCode::NoSuchFile)?;
-        if !entry.is_dir {
+        if entry.kind != "directory" {
             return Err(StatusCode::Failure);
         }
         let handle = self.insert(OpenHandle::Dir {
@@ -413,7 +429,7 @@ impl SftpHandler for SftpFilesystem {
         let path = path.clone();
         let listed = self
             .tools
-            .files(self.server_id, &path)
+            .files(self.user_id, self.server_id, &path)
             .await
             .map_err(|error| map_error(&error))?;
         let mut files = vec![
@@ -460,7 +476,7 @@ impl SftpHandler for SftpFilesystem {
                 Vec::new()
             } else {
                 self.tools
-                    .read_file_bytes(self.server_id, &path)
+                    .read_file_bytes(self.user_id, self.server_id, &path)
                     .await
                     .map_err(|error| map_error(&error))?
             }
@@ -469,7 +485,7 @@ impl SftpHandler for SftpFilesystem {
                 return Err(StatusCode::NoSuchFile);
             }
             self.tools
-                .read_file_bytes(self.server_id, &path)
+                .read_file_bytes(self.user_id, self.server_id, &path)
                 .await
                 .map_err(|error| map_error(&error))?
         };
@@ -555,7 +571,7 @@ impl SftpHandler for SftpFilesystem {
         } = open
         {
             self.tools
-                .write_file_bytes(self.server_id, &path, &data, &permissions)
+                .write_file(self.user_id, self.server_id, &path, &data, &permissions)
                 .await
                 .map_err(|error| map_error(&error))?;
         }
@@ -566,7 +582,7 @@ impl SftpHandler for SftpFilesystem {
         self.ensure_active()?;
         let path = normalize(filename.as_str());
         self.tools
-            .delete_file(self.server_id, &path)
+            .delete_file(self.user_id, self.server_id, &path)
             .await
             .map_err(|error| map_error(&error))?;
         Ok(ok(id))
@@ -582,7 +598,7 @@ impl SftpHandler for SftpFilesystem {
         let old = normalize(oldpath.as_str());
         let new = normalize(newpath.as_str());
         self.tools
-            .rename_file(self.server_id, &old, new)
+            .rename_file(self.user_id, self.server_id, &old, &new)
             .await
             .map_err(|error| map_error(&error))?;
         Ok(ok(id))
@@ -597,7 +613,7 @@ impl SftpHandler for SftpFilesystem {
         self.ensure_active()?;
         let resolved = normalize(path.as_str());
         self.tools
-            .make_directory(self.server_id, &resolved)
+            .make_directory(self.user_id, self.server_id, &resolved)
             .await
             .map_err(|error| map_error(&error))?;
         Ok(ok(id))
@@ -607,7 +623,7 @@ impl SftpHandler for SftpFilesystem {
         self.ensure_active()?;
         let resolved = normalize(path.as_str());
         self.tools
-            .remove_directory(self.server_id, &resolved)
+            .remove_directory(self.user_id, self.server_id, &resolved)
             .await
             .map_err(|error| map_error(&error))?;
         Ok(ok(id))
@@ -623,7 +639,12 @@ impl SftpHandler for SftpFilesystem {
         let resolved = normalize(path.as_str());
         if let Some(mode) = attrs.permissions {
             self.tools
-                .chmod_file(self.server_id, &resolved, format!("{:03o}", mode & 0o777))
+                .chmod_file(
+                    self.user_id,
+                    self.server_id,
+                    &resolved,
+                    &format!("{:03o}", mode & 0o777),
+                )
                 .await
                 .map_err(|error| map_error(&error))?;
         }
@@ -656,8 +677,8 @@ mod tests {
     use super::*;
     use domain_nodes::fakes::FakeNodeGateway;
     use domain_platform::tools_ports::{
-        InMemoryApplicationStore, InMemoryContainerStore, InMemoryFileStore,
-        InMemorySftpCredentialStore, InMemoryVirtAiStore,
+        InMemoryApplicationStore, InMemoryContainerStore, InMemorySftpCredentialStore,
+        InMemoryVirtAiStore,
     };
     use domain_servers::fakes::{FakeJobQueue, InMemoryServerRepository};
     use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository as _, ServerSpec};
@@ -712,9 +733,12 @@ mod tests {
         let other_id = second.id();
         servers.create(&second).await.expect("stored");
         let sftp_credentials = Arc::new(InMemorySftpCredentialStore::default());
+        let activity = Arc::new(app_operations::ActivityService::new(
+            Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
+            Arc::new(SystemClock),
+        ));
         let tools = Arc::new(ToolsService::new(
             Arc::new(InMemoryContainerStore::default()),
-            Arc::new(InMemoryFileStore::default()),
             Arc::clone(&sftp_credentials) as Arc<dyn domain_platform::SftpCredentialStore>,
             Arc::new(InMemoryApplicationStore::default()),
             Arc::new(InMemoryVirtAiStore::default()),
@@ -724,6 +748,7 @@ mod tests {
             Arc::clone(&gateway) as Arc<dyn domain_nodes::NodeGateway>,
             Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
             Arc::new(FakeJobQueue::default()),
+            activity,
         ));
         (tools, server_id, other_id, sftp_credentials, gateway)
     }
@@ -758,10 +783,12 @@ mod tests {
 
     #[tokio::test]
     async fn writing_a_file_through_sftp_writes_it_on_the_node() {
-        let (tools, server_id, _other_id, _credentials, _gateway) = fixture().await;
+        let (tools, server_id, _other_id, _credentials, gateway) = fixture().await;
+        let user = UserId::new();
         let mut filesystem = SftpFilesystem::new(
             Arc::clone(&tools),
             server_id,
+            user,
             Arc::new(AtomicBool::new(true)),
         );
         let handle = filesystem
@@ -780,28 +807,40 @@ mod tests {
             .expect("write");
         let closed = filesystem.close(3, handle).await.expect("close");
         assert_eq!(closed.status_code, StatusCode::Ok);
+        assert_eq!(
+            gateway.stored_file("fake-1", "/etc/a.txt"),
+            Some(b"hello".to_vec()),
+            "the upload reaches the node"
+        );
     }
 
     #[tokio::test]
     async fn reading_listing_and_mutations_map_to_node_commands() {
         let (tools, server_id, _other_id, _credentials, gateway) = fixture().await;
+        let user = UserId::new();
         let mut filesystem = SftpFilesystem::new(
             Arc::clone(&tools),
             server_id,
+            user,
             Arc::new(AtomicBool::new(true)),
         );
-        gateway.set_exec_stdout("directory|4096|755|/etc\n");
+        gateway.seed_directory("fake-1", "/etc", "755");
+        gateway.seed_file("fake-1", "/etc/a.txt", b"hello", "644");
         let directory = filesystem
             .opendir(1, SftpString::from("/etc"))
             .await
             .expect("opendir")
             .handle;
-        gateway.set_exec_stdout("regular file|5|644|/etc/a.txt\n");
         let listed = filesystem
             .readdir(2, directory.clone())
             .await
             .expect("readdir");
         assert!(listed.files.iter().any(|file| file.filename == "."));
+        assert!(
+            listed.files.iter().any(|file| file.filename == "a.txt"),
+            "the seeded file is listed: {:?}",
+            listed.files
+        );
         assert!(matches!(
             filesystem.readdir(3, directory).await,
             Err(StatusCode::Eof)
@@ -824,13 +863,9 @@ mod tests {
             .await
             .expect("rename");
         filesystem
-            .remove(7, SftpString::from("/etc/b.txt"))
-            .await
-            .expect("remove");
-        filesystem
             .setstat(
-                8,
-                SftpString::from("/etc/a.txt"),
+                7,
+                SftpString::from("/etc/b.txt"),
                 FileAttributes {
                     permissions: Some(0o600),
                     ..FileAttributes::empty()
@@ -838,6 +873,10 @@ mod tests {
             )
             .await
             .expect("chmod");
+        filesystem
+            .remove(8, SftpString::from("/etc/b.txt"))
+            .await
+            .expect("remove");
     }
 
     #[tokio::test]
@@ -878,7 +917,6 @@ mod tests {
         // The same credential store, but the server row is gone.
         let orphaned = Arc::new(ToolsService::new(
             Arc::new(InMemoryContainerStore::default()),
-            Arc::new(InMemoryFileStore::default()),
             Arc::clone(&credentials) as Arc<dyn domain_platform::SftpCredentialStore>,
             Arc::new(InMemoryApplicationStore::default()),
             Arc::new(InMemoryVirtAiStore::default()),
@@ -888,6 +926,10 @@ mod tests {
             Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
             Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
             Arc::new(FakeJobQueue::default()),
+            Arc::new(app_operations::ActivityService::new(
+                Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
+                Arc::new(SystemClock),
+            )),
         ));
         assert!(
             orphaned
@@ -919,7 +961,7 @@ mod tests {
         let active = sessions.register(server_id, user);
         assert_eq!(sessions.active_count(), 1);
         let mut filesystem =
-            SftpFilesystem::new(Arc::clone(&tools), server_id, Arc::clone(&active));
+            SftpFilesystem::new(Arc::clone(&tools), server_id, user, Arc::clone(&active));
         let listed = filesystem
             .realpath(1, SftpString::from("/etc"))
             .await

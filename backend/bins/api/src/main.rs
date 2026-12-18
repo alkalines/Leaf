@@ -58,7 +58,7 @@ use persistence::{
     PgDistributionRepository, PgDnsPlanRepository, PgDnsServerRepository, PgDnsZoneRepository,
     PgDomainForwardingRepository, PgEggCatalogCache, PgEggRepository, PgEggUsage,
     PgEggVariableRepository, PgEmailChangeLog, PgEmailChangeRepository, PgEmailTemplateRepository,
-    PgFileRepository, PgFirewallPlanRepository, PgHighAvailabilityRepository, PgHookRepository,
+    PgFirewallPlanRepository, PgHighAvailabilityRepository, PgHookRepository,
     PgIdentityProviderRepository, PgImportSourceRepository, PgInstalledApplicationRepository,
     PgIpPoolRepository, PgIpv6SubnetRepository, PgIsoRepository, PgLinkedIdentityRepository,
     PgLoadBalancerRepository, PgMediaGroupRepository, PgMonitoringRepository, PgMountRepository,
@@ -749,7 +749,6 @@ async fn build_state(
     );
     let tools = Arc::new(ToolsService::new(
         Arc::new(PgContainerRepository::new(connection.clone())),
-        Arc::new(PgFileRepository::new(connection.clone())),
         sftp_credentials,
         Arc::new(PgInstalledApplicationRepository::new(connection.clone())),
         Arc::new(PgVirtAiStore::new(connection.clone())),
@@ -759,6 +758,7 @@ async fn build_state(
         gateway.clone(),
         Arc::new(PgTaskRepository::new(connection.clone())),
         queue.clone(),
+        activity_service.clone(),
     ));
 
     if let Ok(bind) = std::env::var("SFTP_BIND") {

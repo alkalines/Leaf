@@ -569,7 +569,6 @@ impl Harness {
         ));
         let tools = Arc::new(ToolsService::new(
             Arc::new(domain_platform::tools_ports::InMemoryContainerStore::default()),
-            Arc::new(domain_platform::tools_ports::InMemoryFileStore::default()),
             Arc::new(domain_platform::tools_ports::InMemorySftpCredentialStore::default()),
             Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
             Arc::new(domain_platform::tools_ports::InMemoryVirtAiStore::default()),
@@ -579,6 +578,7 @@ impl Harness {
             gateway.clone(),
             Arc::new(InMemoryTaskRepository::default()),
             jobs.clone(),
+            activity_service.clone(),
         ));
         let updates = Arc::new(domain_platform::host_ports::FakeUpdateSource::default());
         let database = Arc::new(domain_platform::host_ports::FakeDatabaseMaintenance::default());

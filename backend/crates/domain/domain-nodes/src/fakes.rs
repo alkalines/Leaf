@@ -1,5 +1,6 @@
 //! In-memory doubles for the ports this crate owns, behind the `fakes` feature.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -86,6 +87,7 @@ pub struct FakeNodeGateway {
     exec_stdout: Arc<Mutex<String>>,
     stats_memory_limit_mb: Arc<Mutex<u64>>,
     backup_archive: Arc<Mutex<Vec<u8>>>,
+    files: Arc<Mutex<BTreeMap<(String, String), FakeFile>>>,
 }
 
 impl FakeNodeGateway {
@@ -109,6 +111,7 @@ impl FakeNodeGateway {
             exec_stdout: Arc::new(Mutex::new(String::new())),
             stats_memory_limit_mb: Arc::new(Mutex::new(1024)),
             backup_archive: Arc::new(Mutex::new(Vec::new())),
+            files: Arc::new(Mutex::new(BTreeMap::new())),
         }
     }
 
@@ -213,6 +216,94 @@ impl FakeNodeGateway {
     pub fn with_media(self, entries: Vec<MediaEntry>) -> Self {
         *self.media.lock().expect("no test panics while holding it") = entries;
         self
+    }
+
+    /// Seed a file in the fake node's filesystem.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `path` is not an absolute path inside the root.
+    pub fn seed_file(&self, provider_id: &str, path: &str, content: &[u8], permissions: &str) {
+        self.insert_fake_file(
+            provider_id,
+            path,
+            FakeFile {
+                kind: "file",
+                content: content.to_vec(),
+                permissions: permissions.to_owned(),
+                editable: true,
+                archive: None,
+            },
+        );
+    }
+
+    /// Seed a file the node reports as not editable.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `path` is not an absolute path inside the root.
+    pub fn seed_locked_file(
+        &self,
+        provider_id: &str,
+        path: &str,
+        content: &[u8],
+        permissions: &str,
+    ) {
+        self.insert_fake_file(
+            provider_id,
+            path,
+            FakeFile {
+                kind: "file",
+                content: content.to_vec(),
+                permissions: permissions.to_owned(),
+                editable: false,
+                archive: None,
+            },
+        );
+    }
+
+    /// Seed a directory in the fake node's filesystem.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `path` is not an absolute path inside the root.
+    pub fn seed_directory(&self, provider_id: &str, path: &str, permissions: &str) {
+        self.insert_fake_file(
+            provider_id,
+            path,
+            FakeFile {
+                kind: "directory",
+                content: Vec::new(),
+                permissions: permissions.to_owned(),
+                editable: false,
+                archive: None,
+            },
+        );
+    }
+
+    /// The bytes stored at `path` on the fake node, when a file exists there.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding the internal lock.
+    #[must_use]
+    pub fn stored_file(&self, provider_id: &str, path: &str) -> Option<Vec<u8>> {
+        let path = fake_path(path).ok()?;
+        self.file_map()
+            .get(&(provider_id.to_owned(), path))
+            .filter(|file| file.kind == "file")
+            .map(|file| file.content.clone())
+    }
+
+    fn insert_fake_file(&self, provider_id: &str, path: &str, file: FakeFile) {
+        let path = fake_path(path).expect("a seeded file path is inside the root");
+        let mut files = self.file_map();
+        ensure_fake_parents(&mut files, provider_id, &path);
+        files.insert((provider_id.to_owned(), path), file);
+    }
+
+    fn file_map(&self) -> std::sync::MutexGuard<'_, BTreeMap<(String, String), FakeFile>> {
+        self.files.lock().expect("no test panics while holding it")
     }
 }
 
@@ -565,7 +656,20 @@ impl NodeGatewayParity for FakeNodeGateway {
     ) -> Result<Vec<FileEntry>, DomainError> {
         self.ensure_known(node)?;
         self.record(format!("list_files {provider_id} {path}"));
-        Ok(Vec::new())
+        let path = fake_path(path)?;
+        let files = self.file_map();
+        if !fake_is_directory(&files, provider_id, &path) {
+            return Err(DomainError::not_found("file"));
+        }
+        let mut entries: Vec<FileEntry> = files
+            .iter()
+            .filter(|((owner, entry_path), _)| {
+                owner == provider_id && parent_path(entry_path).as_deref() == Some(path.as_str())
+            })
+            .map(|((_, entry_path), file)| fake_entry(entry_path, file))
+            .collect();
+        entries.sort_by(|left, right| left.path.cmp(&right.path));
+        Ok(entries)
     }
 
     async fn search_files(
@@ -577,7 +681,37 @@ impl NodeGatewayParity for FakeNodeGateway {
     ) -> Result<Vec<FileEntry>, DomainError> {
         self.ensure_known(node)?;
         self.record(format!("search_files {provider_id} {path} {pattern}"));
-        Ok(Vec::new())
+        let root = fake_path(path)?;
+        let files = self.file_map();
+        if !fake_is_directory(&files, provider_id, &root) {
+            return Err(DomainError::not_found("file"));
+        }
+        let prefix = if root == "/" {
+            "/".to_owned()
+        } else {
+            format!("{root}/")
+        };
+        let wildcard = pattern.contains('*') || pattern.contains('?');
+        let mut entries: Vec<FileEntry> = files
+            .iter()
+            .filter(|((owner, entry_path), file)| {
+                if owner != provider_id || file.kind != "file" {
+                    return false;
+                }
+                if root != "/" && !entry_path.starts_with(&prefix) {
+                    return false;
+                }
+                let name = file_name(entry_path);
+                if wildcard {
+                    glob_match(&name, pattern)
+                } else {
+                    name.contains(pattern) || entry_path.contains(pattern)
+                }
+            })
+            .map(|((_, entry_path), file)| fake_entry(entry_path, file))
+            .collect();
+        entries.sort_by(|left, right| left.path.cmp(&right.path));
+        Ok(entries)
     }
 
     async fn read_file(
@@ -585,13 +719,28 @@ impl NodeGatewayParity for FakeNodeGateway {
         node: NodeId,
         provider_id: &str,
         path: &str,
-        _max_bytes: u64,
+        max_bytes: u64,
     ) -> Result<FileContent, DomainError> {
         self.ensure_known(node)?;
         self.record(format!("read_file {provider_id} {path}"));
+        let path = fake_path(path)?;
+        let files = self.file_map();
+        let file = files
+            .get(&(provider_id.to_owned(), path.clone()))
+            .ok_or_else(|| DomainError::not_found("file"))?;
+        if file.kind != "file" {
+            return Err(DomainError::validation("path", "is not a file"));
+        }
+        let size = u64::try_from(file.content.len()).unwrap_or(u64::MAX);
+        if max_bytes > 0 && size > max_bytes {
+            return Err(DomainError::validation(
+                "content",
+                "the file exceeds the edit limit",
+            ));
+        }
         Ok(FileContent {
-            content: Vec::new(),
-            entry: fake_file_entry(path, "file", 0, "644", true),
+            content: file.content.clone(),
+            entry: fake_entry(&path, file),
         })
     }
 
@@ -604,13 +753,34 @@ impl NodeGatewayParity for FakeNodeGateway {
     ) -> Result<FileEntry, DomainError> {
         self.ensure_known(node)?;
         self.record(format!("write_file {provider_id} {path}"));
-        Ok(fake_file_entry(
-            path,
-            "file",
-            u64::try_from(content.len()).unwrap_or(u64::MAX),
-            "644",
-            true,
-        ))
+        let path = fake_path(path)?;
+        if path == "/" {
+            return Err(DomainError::validation("path", "cannot write the root"));
+        }
+        let mut files = self.file_map();
+        let key = (provider_id.to_owned(), path.clone());
+        let permissions = if let Some(existing) = files.get(&key) {
+            if existing.kind == "directory" {
+                return Err(DomainError::conflict("a directory exists at that path"));
+            }
+            if !existing.editable {
+                return Err(DomainError::conflict("the file is not editable"));
+            }
+            existing.permissions.clone()
+        } else {
+            "644".to_owned()
+        };
+        ensure_fake_parents(&mut files, provider_id, &path);
+        let file = FakeFile {
+            kind: "file",
+            content: content.to_vec(),
+            permissions,
+            editable: true,
+            archive: None,
+        };
+        let entry = fake_entry(&path, &file);
+        files.insert(key, file);
+        Ok(entry)
     }
 
     async fn create_directory(
@@ -621,7 +791,25 @@ impl NodeGatewayParity for FakeNodeGateway {
     ) -> Result<FileEntry, DomainError> {
         self.ensure_known(node)?;
         self.record(format!("create_directory {provider_id} {path}"));
-        Ok(fake_file_entry(path, "directory", 0, "755", false))
+        let path = fake_path(path)?;
+        if path == "/" {
+            return Err(DomainError::conflict("file already exists"));
+        }
+        let mut files = self.file_map();
+        if files.contains_key(&(provider_id.to_owned(), path.clone())) {
+            return Err(DomainError::conflict("file already exists"));
+        }
+        ensure_fake_parents(&mut files, provider_id, &path);
+        let file = FakeFile {
+            kind: "directory",
+            content: Vec::new(),
+            permissions: "755".to_owned(),
+            editable: false,
+            archive: None,
+        };
+        let entry = fake_entry(&path, &file);
+        files.insert((provider_id.to_owned(), path), file);
+        Ok(entry)
     }
 
     async fn rename_file(
@@ -633,7 +821,41 @@ impl NodeGatewayParity for FakeNodeGateway {
     ) -> Result<FileEntry, DomainError> {
         self.ensure_known(node)?;
         self.record(format!("rename_file {provider_id} {source} {destination}"));
-        Ok(fake_file_entry(destination, "file", 0, "644", true))
+        let source = fake_path(source)?;
+        let destination = fake_path(destination)?;
+        if source == "/" || destination == "/" {
+            return Err(DomainError::validation("path", "cannot move the root"));
+        }
+        let mut files = self.file_map();
+        if !files.contains_key(&(provider_id.to_owned(), source.clone())) {
+            return Err(DomainError::not_found("file"));
+        }
+        if files.contains_key(&(provider_id.to_owned(), destination.clone())) {
+            return Err(DomainError::conflict("file already exists"));
+        }
+        ensure_fake_parents(&mut files, provider_id, &destination);
+        let prefix = format!("{source}/");
+        let keys: Vec<(String, String)> = files
+            .keys()
+            .filter(|(owner, entry_path)| {
+                owner == provider_id && (entry_path == &source || entry_path.starts_with(&prefix))
+            })
+            .cloned()
+            .collect();
+        for key in keys {
+            if let Some(file) = files.remove(&key) {
+                let moved = if key.1 == source {
+                    destination.clone()
+                } else {
+                    format!("{destination}{}", &key.1[source.len()..])
+                };
+                files.insert((provider_id.to_owned(), moved), file);
+            }
+        }
+        files
+            .get(&(provider_id.to_owned(), destination.clone()))
+            .map(|file| fake_entry(&destination, file))
+            .ok_or_else(|| DomainError::not_found("file"))
     }
 
     async fn copy_file(
@@ -645,7 +867,39 @@ impl NodeGatewayParity for FakeNodeGateway {
     ) -> Result<FileEntry, DomainError> {
         self.ensure_known(node)?;
         self.record(format!("copy_file {provider_id} {source} {destination}"));
-        Ok(fake_file_entry(destination, "file", 0, "644", true))
+        let source = fake_path(source)?;
+        let destination = fake_path(destination)?;
+        if source == "/" || destination == "/" {
+            return Err(DomainError::validation("path", "cannot copy the root"));
+        }
+        let mut files = self.file_map();
+        if !files.contains_key(&(provider_id.to_owned(), source.clone())) {
+            return Err(DomainError::not_found("file"));
+        }
+        if files.contains_key(&(provider_id.to_owned(), destination.clone())) {
+            return Err(DomainError::conflict("file already exists"));
+        }
+        ensure_fake_parents(&mut files, provider_id, &destination);
+        let prefix = format!("{source}/");
+        let copies: Vec<(String, FakeFile)> = files
+            .iter()
+            .filter(|((owner, entry_path), _)| {
+                owner == provider_id && (entry_path == &source || entry_path.starts_with(&prefix))
+            })
+            .map(|((_, entry_path), file)| (entry_path.clone(), file.clone()))
+            .collect();
+        for (old_path, file) in copies {
+            let target = if old_path == source {
+                destination.clone()
+            } else {
+                format!("{destination}{}", &old_path[source.len()..])
+            };
+            files.insert((provider_id.to_owned(), target), file);
+        }
+        files
+            .get(&(provider_id.to_owned(), destination.clone()))
+            .map(|file| fake_entry(&destination, file))
+            .ok_or_else(|| DomainError::not_found("file"))
     }
 
     async fn delete_files(
@@ -656,7 +910,53 @@ impl NodeGatewayParity for FakeNodeGateway {
     ) -> Result<Vec<String>, DomainError> {
         self.ensure_known(node)?;
         self.record(format!("delete_files {provider_id} {}", paths.join(",")));
-        Ok(paths.to_vec())
+        let mut files = self.file_map();
+        let mut deleted = Vec::new();
+        for raw in paths {
+            let pattern = fake_path(raw)?;
+            if pattern == "/" {
+                return Err(DomainError::validation("path", "cannot delete the root"));
+            }
+            let (parent, name) = split_parent_name(&pattern);
+            let wildcard = name.contains('*') || name.contains('?');
+            let mut matched: Vec<String> = if wildcard {
+                files
+                    .keys()
+                    .filter(|(owner, entry_path)| {
+                        owner == provider_id
+                            && parent_path(entry_path).as_deref() == Some(parent.as_str())
+                            && glob_match(&file_name(entry_path), &name)
+                    })
+                    .map(|(_, entry_path)| entry_path.clone())
+                    .collect()
+            } else if files.contains_key(&(provider_id.to_owned(), pattern.clone())) {
+                vec![pattern.clone()]
+            } else {
+                Vec::new()
+            };
+            if matched.is_empty() {
+                return Err(DomainError::not_found("file"));
+            }
+            matched.sort();
+            for path in matched {
+                let prefix = format!("{path}/");
+                let keys: Vec<(String, String)> = files
+                    .keys()
+                    .filter(|(owner, entry_path)| {
+                        owner == provider_id
+                            && (entry_path == &path || entry_path.starts_with(&prefix))
+                    })
+                    .cloned()
+                    .collect();
+                for key in keys {
+                    files.remove(&key);
+                }
+                deleted.push(path);
+            }
+        }
+        deleted.sort();
+        deleted.dedup();
+        Ok(deleted)
     }
 
     async fn chmod_file(
@@ -668,7 +968,14 @@ impl NodeGatewayParity for FakeNodeGateway {
     ) -> Result<FileEntry, DomainError> {
         self.ensure_known(node)?;
         self.record(format!("chmod_file {provider_id} {path} {permissions}"));
-        Ok(fake_file_entry(path, "file", 0, permissions, true))
+        let path = fake_path(path)?;
+        validate_fake_permissions(permissions)?;
+        let mut files = self.file_map();
+        let file = files
+            .get_mut(&(provider_id.to_owned(), path.clone()))
+            .ok_or_else(|| DomainError::not_found("file"))?;
+        permissions.clone_into(&mut file.permissions);
+        Ok(fake_entry(&path, file))
     }
 
     async fn compress_files(
@@ -684,7 +991,64 @@ impl NodeGatewayParity for FakeNodeGateway {
             "compress_files {provider_id} {destination} {} {format}",
             sources.join(",")
         ));
-        Ok(fake_file_entry(destination, "file", 0, "644", true))
+        let destination = fake_path(destination)?;
+        if destination == "/" {
+            return Err(DomainError::validation("path", "cannot archive the root"));
+        }
+        if format.trim().is_empty() {
+            return Err(DomainError::validation("format", "must not be empty"));
+        }
+        let mut files = self.file_map();
+        let mut members: Vec<(String, Vec<u8>, String)> = Vec::new();
+        for source in sources {
+            let source = fake_path(source)?;
+            let file = files
+                .get(&(provider_id.to_owned(), source.clone()))
+                .ok_or_else(|| DomainError::not_found("file"))?;
+            if file.kind == "directory" {
+                let prefix = format!("{source}/");
+                let base = file_name(&source);
+                let mut children: Vec<(String, &FakeFile)> = files
+                    .iter()
+                    .filter(|((owner, entry_path), child)| {
+                        owner == provider_id
+                            && entry_path.starts_with(&prefix)
+                            && child.kind == "file"
+                    })
+                    .map(|((_, entry_path), child)| (entry_path.clone(), child))
+                    .collect();
+                children.sort_by(|left, right| left.0.cmp(&right.0));
+                for (child_path, child) in children {
+                    let relative = format!("{base}/{}", &child_path[prefix.len()..]);
+                    members.push((relative, child.content.clone(), child.permissions.clone()));
+                }
+            } else {
+                members.push((
+                    file_name(&source),
+                    file.content.clone(),
+                    file.permissions.clone(),
+                ));
+            }
+        }
+        if members.is_empty() {
+            return Err(DomainError::not_found("file"));
+        }
+        ensure_fake_parents(&mut files, provider_id, &destination);
+        let key = (provider_id.to_owned(), destination.clone());
+        if files.get(&key).is_some_and(|file| file.kind == "directory") {
+            return Err(DomainError::conflict("a directory exists at that path"));
+        }
+        let content = format!("archive:{}", members.len()).into_bytes();
+        let archive = FakeFile {
+            kind: "file",
+            content,
+            permissions: "644".to_owned(),
+            editable: true,
+            archive: Some(members),
+        };
+        let entry = fake_entry(&destination, &archive);
+        files.insert(key, archive);
+        Ok(entry)
     }
 
     async fn decompress_file(
@@ -698,7 +1062,37 @@ impl NodeGatewayParity for FakeNodeGateway {
         self.record(format!(
             "decompress_file {provider_id} {source} {destination}"
         ));
-        Ok(Vec::new())
+        let source = fake_path(source)?;
+        let destination = fake_path(destination)?;
+        let mut files = self.file_map();
+        let archive = files
+            .get(&(provider_id.to_owned(), source))
+            .ok_or_else(|| DomainError::not_found("file"))?;
+        let Some(members) = archive.archive.clone() else {
+            return Err(DomainError::validation("source", "is not an archive"));
+        };
+        if !fake_is_directory(&files, provider_id, &destination) {
+            return Err(DomainError::not_found("file"));
+        }
+        let mut created = Vec::new();
+        for (name, content, permissions) in members {
+            let member_path = fake_path(&format!("{destination}/{name}"))?;
+            if member_path == destination {
+                return Err(DomainError::validation("source", "has an invalid member"));
+            }
+            ensure_fake_parents(&mut files, provider_id, &member_path);
+            let file = FakeFile {
+                kind: "file",
+                content,
+                permissions,
+                editable: true,
+                archive: None,
+            };
+            created.push(fake_entry(&member_path, &file));
+            files.insert((provider_id.to_owned(), member_path), file);
+        }
+        created.sort_by(|left, right| left.path.cmp(&right.path));
+        Ok(created)
     }
 
     async fn pull_file(
@@ -714,12 +1108,33 @@ impl NodeGatewayParity for FakeNodeGateway {
         self.record(format!(
             "pull_file {provider_id} {url} {directory} {filename} {header}"
         ));
-        let path = if directory == "/" {
-            format!("/{filename}")
-        } else {
-            format!("{directory}/{filename}")
+        let directory = fake_path(directory)?;
+        let mut files = self.file_map();
+        if !fake_is_directory(&files, provider_id, &directory) {
+            return Err(DomainError::not_found("file"));
+        }
+        if filename.is_empty()
+            || filename == "."
+            || filename == ".."
+            || filename.contains('/')
+            || filename.contains('\0')
+        {
+            return Err(DomainError::validation(
+                "filename",
+                "must be a single path segment",
+            ));
+        }
+        let path = fake_path(&format!("{directory}/{filename}"))?;
+        let file = FakeFile {
+            kind: "file",
+            content: format!("pulled from {url}").into_bytes(),
+            permissions: "644".to_owned(),
+            editable: true,
+            archive: None,
         };
-        Ok(fake_file_entry(&path, "file", 0, "644", true))
+        let entry = fake_entry(&path, &file);
+        files.insert((provider_id.to_owned(), path), file);
+        Ok(entry)
     }
 
     async fn download_file(
@@ -731,7 +1146,16 @@ impl NodeGatewayParity for FakeNodeGateway {
     ) -> Result<Vec<u8>, DomainError> {
         self.ensure_known(node)?;
         self.record(format!("download_file {provider_id} {path} {token}"));
-        Ok(Vec::new())
+        let path = fake_path(path)?;
+        if token.is_empty() {
+            return Err(DomainError::Forbidden);
+        }
+        let files = self.file_map();
+        let file = files
+            .get(&(provider_id.to_owned(), path))
+            .filter(|file| file.kind == "file")
+            .ok_or_else(|| DomainError::not_found("file"))?;
+        Ok(file.content.clone())
     }
 
     async fn upload_file(
@@ -741,17 +1165,36 @@ impl NodeGatewayParity for FakeNodeGateway {
         path: &str,
         content: &[u8],
         token: &str,
-        _max_bytes: u64,
+        max_bytes: u64,
     ) -> Result<FileEntry, DomainError> {
         self.ensure_known(node)?;
         self.record(format!("upload_file {provider_id} {path} {token}"));
-        Ok(fake_file_entry(
-            path,
-            "file",
-            u64::try_from(content.len()).unwrap_or(u64::MAX),
-            "644",
-            true,
-        ))
+        let path = fake_path(path)?;
+        if token.is_empty() {
+            return Err(DomainError::Forbidden);
+        }
+        let size = u64::try_from(content.len()).unwrap_or(u64::MAX);
+        if max_bytes > 0 && size > max_bytes {
+            return Err(DomainError::validation(
+                "content",
+                "the upload exceeds the size limit",
+            ));
+        }
+        if path == "/" {
+            return Err(DomainError::validation("path", "cannot write the root"));
+        }
+        let mut files = self.file_map();
+        ensure_fake_parents(&mut files, provider_id, &path);
+        let file = FakeFile {
+            kind: "file",
+            content: content.to_vec(),
+            permissions: "644".to_owned(),
+            editable: true,
+            archive: None,
+        };
+        let entry = fake_entry(&path, &file);
+        files.insert((provider_id.to_owned(), path), file);
+        Ok(entry)
     }
 
     async fn create_backup(
@@ -836,21 +1279,159 @@ impl NodeGatewayParity for FakeNodeGateway {
     }
 }
 
-/// Build a file entry for a fake gateway response.
-fn fake_file_entry(
-    path: &str,
-    kind: &str,
-    size_bytes: u64,
-    permissions: &str,
+/// One entry in a fake node's in-memory filesystem.
+#[derive(Debug, Clone)]
+struct FakeFile {
+    kind: &'static str,
+    content: Vec<u8>,
+    permissions: String,
     editable: bool,
-) -> FileEntry {
+    archive: Option<Vec<(String, Vec<u8>, String)>>,
+}
+
+/// Build a file entry for a fake gateway response.
+fn fake_entry(path: &str, file: &FakeFile) -> FileEntry {
     FileEntry {
         path: path.to_owned(),
-        name: path.rsplit('/').next().unwrap_or(path).to_owned(),
-        kind: kind.to_owned(),
-        size_bytes,
-        permissions: permissions.to_owned(),
+        name: file_name(path),
+        kind: file.kind.to_owned(),
+        size_bytes: u64::try_from(file.content.len()).unwrap_or(u64::MAX),
+        permissions: file.permissions.clone(),
         modified_at_unix_ms: 0,
-        editable,
+        editable: file.editable,
     }
+}
+
+/// Normalize a path inside the fake node's root, rejecting escapes.
+fn fake_path(path: &str) -> Result<String, DomainError> {
+    if !path.starts_with('/') {
+        return Err(DomainError::validation("path", "must be absolute"));
+    }
+    if path.contains('\0') {
+        return Err(DomainError::validation(
+            "path",
+            "must not contain a NUL byte",
+        ));
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if parts.pop().is_none() {
+                    return Err(DomainError::validation("path", "escapes the server root"));
+                }
+            }
+            other => parts.push(other),
+        }
+    }
+    Ok(if parts.is_empty() {
+        "/".to_owned()
+    } else {
+        format!("/{}", parts.join("/"))
+    })
+}
+
+fn parent_path(path: &str) -> Option<String> {
+    if path == "/" {
+        return None;
+    }
+    let (parent, _) = path.rsplit_once('/')?;
+    Some(if parent.is_empty() {
+        "/".to_owned()
+    } else {
+        parent.to_owned()
+    })
+}
+
+fn split_parent_name(path: &str) -> (String, String) {
+    let parent = parent_path(path).unwrap_or_else(|| "/".to_owned());
+    (parent, file_name(path))
+}
+
+fn file_name(path: &str) -> String {
+    path.rsplit('/').next().unwrap_or(path).to_owned()
+}
+
+fn validate_fake_permissions(permissions: &str) -> Result<(), DomainError> {
+    if permissions.len() < 3
+        || permissions.len() > 4
+        || !permissions
+            .chars()
+            .all(|character| ('0'..='7').contains(&character))
+    {
+        return Err(DomainError::validation(
+            "permissions",
+            "must be three or four octal digits",
+        ));
+    }
+    Ok(())
+}
+
+fn fake_is_directory(
+    files: &BTreeMap<(String, String), FakeFile>,
+    provider_id: &str,
+    path: &str,
+) -> bool {
+    path == "/"
+        || files
+            .get(&(provider_id.to_owned(), path.to_owned()))
+            .is_some_and(|file| file.kind == "directory")
+}
+
+fn ensure_fake_parents(
+    files: &mut BTreeMap<(String, String), FakeFile>,
+    provider_id: &str,
+    path: &str,
+) {
+    let mut directories = Vec::new();
+    let mut current = parent_path(path);
+    while let Some(directory) = current {
+        if directory == "/" {
+            break;
+        }
+        current = parent_path(&directory);
+        directories.push(directory);
+    }
+    for directory in directories.into_iter().rev() {
+        files
+            .entry((provider_id.to_owned(), directory))
+            .or_insert_with(|| FakeFile {
+                kind: "directory",
+                content: Vec::new(),
+                permissions: "755".to_owned(),
+                editable: false,
+                archive: None,
+            });
+    }
+}
+
+fn glob_match(text: &str, pattern: &str) -> bool {
+    let text: Vec<char> = text.chars().collect();
+    let pattern: Vec<char> = pattern.chars().collect();
+    let (mut text_index, mut pattern_index) = (0, 0);
+    let mut star: Option<usize> = None;
+    let mut matched = 0;
+    while text_index < text.len() {
+        if pattern_index < pattern.len()
+            && (pattern[pattern_index] == '?' || pattern[pattern_index] == text[text_index])
+        {
+            text_index += 1;
+            pattern_index += 1;
+        } else if pattern_index < pattern.len() && pattern[pattern_index] == '*' {
+            star = Some(pattern_index);
+            matched = text_index;
+            pattern_index += 1;
+        } else if let Some(star_index) = star {
+            pattern_index = star_index + 1;
+            matched += 1;
+            text_index = matched;
+        } else {
+            return false;
+        }
+    }
+    while pattern_index < pattern.len() && pattern[pattern_index] == '*' {
+        pattern_index += 1;
+    }
+    pattern_index == pattern.len()
 }
