@@ -22,6 +22,7 @@ import {
   useDeleteSsoProvider,
   useSsoProviders,
 } from "@/features/settings/hooks"
+import { useTranslation } from "@/lib/i18n"
 
 export type OrganizationSsoProvidersProps = {
   className?: string
@@ -34,6 +35,7 @@ export function OrganizationSsoProviders({
   className,
   organizationId,
 }: OrganizationSsoProvidersProps) {
+  const { t } = useTranslation()
   const providers = useSsoProviders()
   const create = useCreateSsoProvider()
   const remove = useDeleteSsoProvider()
@@ -66,7 +68,7 @@ export function OrganizationSsoProviders({
       setClientId("")
       setClientSecret("")
       setCallbackUrl("")
-      toast.success("SSO provider created.")
+      toast.success(t("auth.sso.created"))
     } catch (error) {
       toast.error(errorMessage(error))
     }
@@ -75,7 +77,7 @@ export function OrganizationSsoProviders({
   async function removeOne(id: string) {
     try {
       await remove.mutateAsync(id)
-      toast.success("SSO provider removed.")
+      toast.success(t("auth.sso.removed"))
     } catch (error) {
       toast.error(errorMessage(error))
     }
@@ -83,7 +85,7 @@ export function OrganizationSsoProviders({
 
   return (
     <div className={className}>
-      <h2 className="mb-3 text-sm font-semibold">SSO providers</h2>
+      <h2 className="mb-3 text-sm font-semibold">{t("auth.sso.providers")}</h2>
       <Card className="p-0">
         <CardContent className="p-0">
           {providers.isPending ? (
@@ -96,7 +98,7 @@ export function OrganizationSsoProviders({
             </p>
           ) : list.length === 0 ? (
             <p className="p-4 text-sm text-muted-foreground">
-              No SSO providers configured for this organization.
+              {t("auth.sso.empty")}
             </p>
           ) : (
             <div className="divide-y">
@@ -111,7 +113,9 @@ export function OrganizationSsoProviders({
                       <Badge
                         variant={provider.enabled ? "default" : "secondary"}
                       >
-                        {provider.enabled ? "Enabled" : "Disabled"}
+                        {provider.enabled
+                          ? t("auth.sso.enabled")
+                          : t("auth.sso.disabled")}
                       </Badge>
                     </ItemTitle>
                     <ItemDescription>
@@ -123,7 +127,9 @@ export function OrganizationSsoProviders({
                       type="button"
                       variant="ghost"
                       size="icon-sm"
-                      aria-label={`Remove ${provider.provider_id}`}
+                      aria-label={t("auth.sso.remove", {
+                        provider: provider.provider_id,
+                      })}
                       disabled={remove.isPending}
                       onClick={() => void removeOne(provider.id)}
                     >
@@ -141,7 +147,9 @@ export function OrganizationSsoProviders({
             className="flex w-full flex-col gap-3 md:flex-row md:flex-wrap md:items-end"
           >
             <Field className="min-w-40 flex-1">
-              <FieldLabel htmlFor="sso-provider-id">Provider id</FieldLabel>
+              <FieldLabel htmlFor="sso-provider-id">
+                {t("auth.sso.providerId")}
+              </FieldLabel>
               <Input
                 id="sso-provider-id"
                 value={providerId}
@@ -150,7 +158,9 @@ export function OrganizationSsoProviders({
               />
             </Field>
             <Field className="min-w-40 flex-1">
-              <FieldLabel htmlFor="sso-issuer">Issuer</FieldLabel>
+              <FieldLabel htmlFor="sso-issuer">
+                {t("auth.sso.issuer")}
+              </FieldLabel>
               <Input
                 id="sso-issuer"
                 value={issuer}
@@ -158,7 +168,9 @@ export function OrganizationSsoProviders({
               />
             </Field>
             <Field className="min-w-40 flex-1">
-              <FieldLabel htmlFor="sso-client-id">Client id</FieldLabel>
+              <FieldLabel htmlFor="sso-client-id">
+                {t("auth.sso.clientId")}
+              </FieldLabel>
               <Input
                 id="sso-client-id"
                 value={clientId}
@@ -167,7 +179,9 @@ export function OrganizationSsoProviders({
               />
             </Field>
             <Field className="min-w-40 flex-1">
-              <FieldLabel htmlFor="sso-client-secret">Client secret</FieldLabel>
+              <FieldLabel htmlFor="sso-client-secret">
+                {t("auth.sso.clientSecret")}
+              </FieldLabel>
               <Input
                 id="sso-client-secret"
                 type="password"
@@ -177,7 +191,9 @@ export function OrganizationSsoProviders({
               />
             </Field>
             <Field className="min-w-40 flex-1">
-              <FieldLabel htmlFor="sso-callback">Callback URL</FieldLabel>
+              <FieldLabel htmlFor="sso-callback">
+                {t("auth.sso.callback")}
+              </FieldLabel>
               <Input
                 id="sso-callback"
                 value={callbackUrl}
@@ -186,7 +202,7 @@ export function OrganizationSsoProviders({
               />
             </Field>
             <Button type="submit" size="sm" disabled={create.isPending}>
-              Add provider
+              {t("auth.sso.add")}
             </Button>
           </form>
         </CardFooter>

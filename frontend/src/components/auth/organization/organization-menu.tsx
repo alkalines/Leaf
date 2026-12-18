@@ -17,6 +17,7 @@ import {
   useOrganizations,
   useSetActiveOrganization,
 } from "@/features/settings/hooks"
+import { useTranslation } from "@/lib/i18n"
 import { OrganizationView } from "./organization-view"
 
 const PERSONAL = "personal"
@@ -35,6 +36,7 @@ export function OrganizationMenuItems({
   onOpenCreate,
   onNavigate,
 }: OrganizationMenuItemsProps) {
+  const { t } = useTranslation()
   const navigate = useNavigate()
   const organizations = useOrganizations()
   const activeId = useActiveOrganization()
@@ -71,7 +73,9 @@ export function OrganizationMenuItems({
   if (pending) {
     return (
       <DropdownMenuGroup>
-        <DropdownMenuLabel>Organizations</DropdownMenuLabel>
+        <DropdownMenuLabel>
+          {t("auth.organization.organizations")}
+        </DropdownMenuLabel>
         <div className="flex items-center gap-2 px-2 py-1.5">
           <Skeleton className="h-4 w-24" />
         </div>
@@ -81,7 +85,9 @@ export function OrganizationMenuItems({
 
   return (
     <DropdownMenuGroup>
-      <DropdownMenuLabel>Organizations</DropdownMenuLabel>
+      <DropdownMenuLabel>
+        {t("auth.organization.organizations")}
+      </DropdownMenuLabel>
       <DropdownMenuRadioGroup
         value={active?.id ?? PERSONAL}
         onValueChange={(value) => void select(value)}
@@ -90,7 +96,7 @@ export function OrganizationMenuItems({
           <OrganizationView
             hideRole
             hideSlug
-            organization={{ name: "Personal" }}
+            organization={{ name: t("auth.organization.personal") }}
           />
         </DropdownMenuRadioItem>
         {list.map((organization) => (
@@ -111,7 +117,7 @@ export function OrganizationMenuItems({
           }}
         >
           <SettingsIcon className="text-muted-foreground" />
-          Manage organization
+          {t("auth.organization.manageOrganization")}
         </DropdownMenuItem>
       ) : null}
 
@@ -125,7 +131,7 @@ export function OrganizationMenuItems({
             }}
           >
             <PlusCircle className="text-muted-foreground" />
-            Create organization
+            {t("auth.organization.create")}
           </DropdownMenuItem>
         </>
       ) : null}

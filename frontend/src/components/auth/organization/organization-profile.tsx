@@ -11,6 +11,7 @@ import {
   useOrganizations,
   useUpdateOrganization,
 } from "@/features/settings/hooks"
+import { useTranslation } from "@/lib/i18n"
 
 export type OrganizationProfileProps = {
   className?: string
@@ -23,6 +24,7 @@ export function OrganizationProfile({
   className,
   organizationId,
 }: OrganizationProfileProps) {
+  const { t } = useTranslation()
   const navigate = useNavigate()
   const organizations = useOrganizations()
   const update = useUpdateOrganization()
@@ -44,7 +46,7 @@ export function OrganizationProfile({
         id: organizationId,
         body: { name: name.trim(), slug: slug.trim() },
       })
-      toast.success("Organization updated.")
+      toast.success(t("auth.organization.updated"))
       if (updated.slug !== organization?.slug) {
         await navigate({
           to: "/organization/$slug/$view",
@@ -58,12 +60,16 @@ export function OrganizationProfile({
 
   return (
     <div>
-      <h2 className="mb-3 text-sm font-semibold">Organization profile</h2>
+      <h2 className="mb-3 text-sm font-semibold">
+        {t("auth.organization.profile")}
+      </h2>
       <Card className={cn(className)}>
         <form onSubmit={submit}>
           <CardContent className="flex flex-col gap-4">
             <Field>
-              <FieldLabel htmlFor="organization-name">Name</FieldLabel>
+              <FieldLabel htmlFor="organization-name">
+                {t("common.name")}
+              </FieldLabel>
               <Input
                 id="organization-name"
                 value={name}
@@ -73,7 +79,9 @@ export function OrganizationProfile({
               />
             </Field>
             <Field>
-              <FieldLabel htmlFor="organization-slug">Slug</FieldLabel>
+              <FieldLabel htmlFor="organization-slug">
+                {t("common.slug")}
+              </FieldLabel>
               <Input
                 id="organization-slug"
                 value={slug}
@@ -89,7 +97,7 @@ export function OrganizationProfile({
               size="sm"
               disabled={!organization || update.isPending}
             >
-              Save changes
+              {t("auth.organization.save")}
             </Button>
           </CardFooter>
         </form>

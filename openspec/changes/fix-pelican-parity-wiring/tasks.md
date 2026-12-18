@@ -81,7 +81,7 @@
 - [x] 9.2 List registered task types in the schedule task UI and list server permissions in the subuser permission UI
 - [x] 9.3 Validate schedule imports through the task type registry and enforce the task limit, task permissions, and backup limits
 - [x] 9.4 Import the eggs chosen in the installer into the panel egg library on completion
-- [ ] 9.5 Move the remaining hardcoded interface strings into the language catalogs
+- [x] 9.5 Move the remaining hardcoded interface strings into the language catalogs
 - [x] 9.6 Support filtering and sorting on the node collection
 - [x] 9.7 Record the new permission set in the subuser change activity record
 - [x] 9.8 Implement backup creation, deletion, restore, and download for Incus instances

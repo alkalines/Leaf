@@ -9,9 +9,11 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { useTranslation } from "@/lib/i18n"
 
 /// Extension hooks registered at lifecycle points.
 export function HooksSettings() {
+  const { t } = useTranslation()
   const hooks = useList(["platform", "hooks"], async () => {
     const { data } = await listHooks({
       query: { point: "pre_create_server" },
@@ -45,31 +47,31 @@ export function HooksSettings() {
 
   return (
     <Section
-      title="Hooks"
+      title={t("admin.platform.hooks")}
       error={hooks.error ?? registerHookAction.error ?? removeHook.error}
     >
       <FormRow
-        submit="Register hook"
+        submit={t("admin.platform.registerHook")}
         pending={registerHookAction.isPending}
         onSubmit={() => registerHookAction.mutate(undefined)}
       >
         <Field
           id="hook-point"
-          label="Point"
+          label={t("admin.platform.point")}
           value={hookPoint}
           onChange={setHookPoint}
           required
         />
         <Field
           id="hook-extension"
-          label="Extension"
+          label={t("admin.platform.extension")}
           value={hookExtension}
           onChange={setHookExtension}
           required
         />
         <Field
           id="hook-priority"
-          label="Priority"
+          label={t("admin.platform.priority")}
           type="number"
           value={hookPriority}
           onChange={setHookPriority}
@@ -80,9 +82,15 @@ export function HooksSettings() {
         rows={hooks.data ?? []}
         rowKey={(row, index) => `${row.point}-${row.extension}-${index}`}
         columns={[
-          { header: "Point", render: (row) => row.point },
-          { header: "Extension", render: (row) => row.extension },
-          { header: "Priority", render: (row) => row.priority },
+          { header: t("admin.platform.point"), render: (row) => row.point },
+          {
+            header: t("admin.platform.extension"),
+            render: (row) => row.extension,
+          },
+          {
+            header: t("admin.platform.priority"),
+            render: (row) => row.priority,
+          },
           {
             header: "",
             render: (row) => (
@@ -97,7 +105,7 @@ export function HooksSettings() {
                   })
                 }
               >
-                Unregister
+                {t("admin.platform.unregister")}
               </Button>
             ),
           },

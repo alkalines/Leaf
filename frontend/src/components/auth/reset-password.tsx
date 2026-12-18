@@ -18,6 +18,7 @@ import {
   InputGroupInput,
 } from "@/components/ui/input-group"
 import { errorMessage, useResetPassword } from "@/features/sessions/hooks"
+import { useTranslation } from "@/lib/i18n"
 import { PasswordStrengthMeter } from "./password-strength-meter"
 
 export type ResetPasswordProps = {
@@ -32,6 +33,7 @@ export function ResetPassword({
   token,
   redirectTo,
 }: ResetPasswordProps) {
+  const { t } = useTranslation()
   const navigate = useNavigate()
   const resetPassword = useResetPassword()
   const [password, setPassword] = useState("")
@@ -44,12 +46,12 @@ export function ResetPassword({
     event.preventDefault()
 
     if (!token) {
-      toast.error("Invalid reset password token")
+      toast.error(t("auth.reset.invalidToken"))
       return
     }
 
     if (password !== confirmPassword) {
-      toast.error("Passwords do not match")
+      toast.error(t("auth.reset.mismatch"))
       return
     }
 
@@ -57,7 +59,7 @@ export function ResetPassword({
       { token, newPassword: password },
       {
         onSuccess: () => {
-          toast.success("Password reset successfully")
+          toast.success(t("auth.reset.success"))
           void navigate({
             to: "/auth/sign-in",
             search: redirectTo ? { redirectTo } : {},
@@ -71,14 +73,14 @@ export function ResetPassword({
     return (
       <Card className={cn("w-full max-w-sm", className)}>
         <CardHeader>
-          <h1 className="text-xl font-semibold">Reset Password</h1>
+          <h1 className="text-xl font-semibold">{t("auth.reset.title")}</h1>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <p role="alert" className="text-sm text-destructive">
-            Invalid reset password token
+            {t("auth.reset.invalidToken")}
           </p>
           <Button asChild variant="outline">
-            <Link to="/auth/sign-in">Back to sign in</Link>
+            <Link to="/auth/sign-in">{t("auth.backToSignIn")}</Link>
           </Button>
         </CardContent>
       </Card>
@@ -88,14 +90,16 @@ export function ResetPassword({
   return (
     <Card className={cn("w-full max-w-sm", className)}>
       <CardHeader>
-        <h1 className="text-xl font-semibold">Reset Password</h1>
+        <h1 className="text-xl font-semibold">{t("auth.reset.title")}</h1>
       </CardHeader>
 
       <CardContent>
         <form onSubmit={submit} noValidate>
           <FieldGroup>
             <Field>
-              <FieldLabel htmlFor="password">New password</FieldLabel>
+              <FieldLabel htmlFor="password">
+                {t("auth.reset.newPassword")}
+              </FieldLabel>
               <InputGroup>
                 <InputGroupInput
                   id="password"
@@ -111,7 +115,9 @@ export function ResetPassword({
                   <InputGroupButton
                     size="icon-xs"
                     aria-label={
-                      isPasswordVisible ? "Hide password" : "Show password"
+                      isPasswordVisible
+                        ? t("auth.signIn.hidePassword")
+                        : t("auth.signIn.showPassword")
                     }
                     onClick={() => setIsPasswordVisible((visible) => !visible)}
                   >
@@ -124,7 +130,7 @@ export function ResetPassword({
 
             <Field>
               <FieldLabel htmlFor="confirmPassword">
-                Confirm password
+                {t("auth.reset.confirmPassword")}
               </FieldLabel>
               <InputGroup>
                 <InputGroupInput
@@ -142,8 +148,8 @@ export function ResetPassword({
                     size="icon-xs"
                     aria-label={
                       isConfirmPasswordVisible
-                        ? "Hide password"
-                        : "Show password"
+                        ? t("auth.signIn.hidePassword")
+                        : t("auth.signIn.showPassword")
                     }
                     onClick={() =>
                       setIsConfirmPasswordVisible((visible) => !visible)
@@ -162,7 +168,7 @@ export function ResetPassword({
             ) : null}
 
             <Button type="submit" disabled={resetPassword.isPending}>
-              Reset password
+              {t("auth.reset.submit")}
             </Button>
           </FieldGroup>
         </form>
@@ -170,7 +176,7 @@ export function ResetPassword({
         <div className="mt-4 flex flex-col items-center gap-3">
           <FieldDescription className="text-center">
             <Link to="/auth/sign-in" className="underline underline-offset-4">
-              Back to sign in
+              {t("auth.backToSignIn")}
             </Link>
           </FieldDescription>
         </div>

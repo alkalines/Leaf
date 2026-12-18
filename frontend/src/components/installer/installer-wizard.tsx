@@ -20,10 +20,12 @@ import { Switch } from "@/components/ui/switch"
 import { Field, SelectInput, SelectOption } from "@/features/admin/kit"
 import { errorMessage } from "@/features/sessions/hooks"
 import { ApiError, toApiError } from "@/lib/api"
+import { useTranslation } from "@/lib/i18n"
 
 /// The first-run web installer walk: requirements, environment, database,
 /// initial content, cache, queue, session, and the first administrator.
 export function InstallerWizard() {
+  const { t } = useTranslation()
   const [step, setStep] = useState("requirements")
   const [panelName, setPanelName] = useState("Leaf")
   const [panelUrl, setPanelUrl] = useState("http://localhost:8080")
@@ -225,11 +227,11 @@ export function InstallerWizard() {
     const unavailable = error instanceof ApiError && error.status === 404
     return (
       <main className="mx-auto flex min-h-dvh max-w-2xl flex-col gap-4 p-6">
-        <PageHeader title="Installer" />
+        <PageHeader title={t("installer.title")} />
         <Surface className="p-4">
           <p role="alert" className="text-sm">
             {unavailable
-              ? "The panel is already installed. The installer is unavailable."
+              ? t("installer.unavailable")
               : errorMessage(status.error)}
           </p>
         </Surface>
@@ -240,17 +242,22 @@ export function InstallerWizard() {
   if (completed) {
     return (
       <main className="mx-auto flex min-h-dvh max-w-2xl flex-col gap-4 p-6">
-        <PageHeader title="Installer" description="Installation complete." />
+        <PageHeader
+          title={t("installer.title")}
+          description={t("installer.completeTitle")}
+        />
         <Surface className="flex flex-col gap-2 p-4 text-sm">
-          <p>The panel is installed and the Root Admin account is ready.</p>
+          <p>{t("installer.completeBody")}</p>
           <p className="text-muted-foreground">
-            Administrator id: {completed.admin_user_id}
+            {t("installer.adminId", { id: completed.admin_user_id })}
           </p>
           <p className="text-muted-foreground">
-            Eggs started: {completed.eggs.join(", ") || "none"}
+            {t("installer.eggsStarted", {
+              eggs: completed.eggs.join(", ") || t("common.none"),
+            })}
           </p>
           <a className="underline underline-offset-4" href="/auth/sign-in">
-            Sign in
+            {t("installer.signIn")}
           </a>
         </Surface>
       </main>
@@ -260,8 +267,10 @@ export function InstallerWizard() {
   if (!status.data) {
     return (
       <main className="mx-auto flex min-h-dvh max-w-2xl flex-col gap-4 p-6">
-        <PageHeader title="Installer" />
-        <p className="text-sm text-muted-foreground">Loading installer.</p>
+        <PageHeader title={t("installer.title")} />
+        <p className="text-sm text-muted-foreground">
+          {t("installer.loading")}
+        </p>
       </main>
     )
   }
@@ -273,8 +282,8 @@ export function InstallerWizard() {
   return (
     <main className="mx-auto flex min-h-dvh max-w-2xl flex-col gap-6 p-6">
       <PageHeader
-        title="Installer"
-        description="Configure a fresh panel and create the first administrator."
+        title={t("installer.title")}
+        description={t("installer.description")}
       />
 
       <ol className="flex flex-wrap gap-2 text-xs text-muted-foreground">
@@ -299,14 +308,18 @@ export function InstallerWizard() {
       <Surface className="flex flex-col gap-4 p-4">
         {step === "requirements" ? (
           <div className="flex flex-col gap-3">
-            <h2 className="text-sm font-medium">Requirements</h2>
+            <h2 className="text-sm font-medium">
+              {t("installer.requirements")}
+            </h2>
             <ul className="flex flex-col gap-2 text-sm">
               {requirements.requirements.map((requirement) => (
                 <li key={requirement.key} className="flex items-start gap-2">
                   <Badge
                     variant={requirement.passed ? "secondary" : "destructive"}
                   >
-                    {requirement.passed ? "ok" : "missing"}
+                    {requirement.passed
+                      ? t("installer.ok")
+                      : t("installer.missing")}
                   </Badge>
                   <span>
                     {requirement.label}
@@ -317,7 +330,9 @@ export function InstallerWizard() {
             </ul>
             {!requirements.passed ? (
               <p className="text-sm text-destructive">
-                Missing requirements: {requirements.missing.join(", ")}
+                {t("installer.missingRequirements", {
+                  list: requirements.missing.join(", "),
+                })}
               </p>
             ) : null}
             <div className="flex justify-end">
@@ -326,7 +341,7 @@ export function InstallerWizard() {
                 disabled={advance.isPending || !requirements.passed}
                 onClick={() => advance.mutate(step)}
               >
-                Continue
+                {t("installer.continue")}
               </Button>
             </div>
           </div>
@@ -334,17 +349,19 @@ export function InstallerWizard() {
 
         {step === "environment" ? (
           <div className="flex flex-col gap-3">
-            <h2 className="text-sm font-medium">Environment</h2>
+            <h2 className="text-sm font-medium">
+              {t("installer.environment")}
+            </h2>
             <Field
               id="installer-panel-name"
-              label="Panel name"
+              label={t("installer.panelName")}
               value={panelName}
               onChange={setPanelName}
               required
             />
             <Field
               id="installer-panel-url"
-              label="Panel URL"
+              label={t("installer.panelUrl")}
               value={panelUrl}
               onChange={setPanelUrl}
               required
@@ -354,15 +371,19 @@ export function InstallerWizard() {
                 htmlFor="installer-environment"
                 className="text-sm font-medium"
               >
-                Environment
+                {t("installer.environment")}
               </label>
               <SelectInput
                 id="installer-environment"
                 value={environment}
                 onChange={setEnvironment}
               >
-                <SelectOption value="production">Production</SelectOption>
-                <SelectOption value="development">Development</SelectOption>
+                <SelectOption value="production">
+                  {t("installer.production")}
+                </SelectOption>
+                <SelectOption value="development">
+                  {t("installer.development")}
+                </SelectOption>
               </SelectInput>
             </div>
             <div className="flex items-center gap-2 text-sm">
@@ -371,11 +392,13 @@ export function InstallerWizard() {
                 checked={debug}
                 onCheckedChange={setDebug}
               />
-              <label htmlFor="installer-debug">Debug mode</label>
+              <label htmlFor="installer-debug">
+                {t("installer.debugMode")}
+              </label>
             </div>
             <Field
               id="installer-timezone"
-              label="Timezone"
+              label={t("installer.timezone")}
               value={timezone}
               onChange={setTimezone}
               required
@@ -385,7 +408,7 @@ export function InstallerWizard() {
                 htmlFor="installer-language"
                 className="text-sm font-medium"
               >
-                Language
+                {t("installer.language")}
               </label>
               <SelectInput
                 id="installer-language"
@@ -405,7 +428,7 @@ export function InstallerWizard() {
                 disabled={advance.isPending}
                 onClick={() => advance.mutate(step)}
               >
-                Continue
+                {t("installer.continue")}
               </Button>
             </div>
           </div>
@@ -413,17 +436,17 @@ export function InstallerWizard() {
 
         {step === "database" ? (
           <div className="flex flex-col gap-3">
-            <h2 className="text-sm font-medium">Database</h2>
+            <h2 className="text-sm font-medium">{t("installer.database")}</h2>
             <Field
               id="installer-db-host"
-              label="Host"
+              label={t("installer.host")}
               value={dbHost}
               onChange={setDbHost}
               required
             />
             <Field
               id="installer-db-port"
-              label="Port"
+              label={t("installer.port")}
               type="number"
               value={dbPort}
               onChange={setDbPort}
@@ -431,21 +454,21 @@ export function InstallerWizard() {
             />
             <Field
               id="installer-db-name"
-              label="Database"
+              label={t("installer.databaseName")}
               value={dbName}
               onChange={setDbName}
               required
             />
             <Field
               id="installer-db-username"
-              label="Username"
+              label={t("installer.username")}
               value={dbUsername}
               onChange={setDbUsername}
               required
             />
             <Field
               id="installer-db-password"
-              label="Password"
+              label={t("installer.password")}
               type="password"
               value={dbPassword}
               onChange={setDbPassword}
@@ -456,7 +479,7 @@ export function InstallerWizard() {
                 disabled={advance.isPending}
                 onClick={() => advance.mutate(step)}
               >
-                Continue
+                {t("installer.continue")}
               </Button>
             </div>
           </div>
@@ -464,9 +487,11 @@ export function InstallerWizard() {
 
         {step === "content" ? (
           <div className="flex flex-col gap-3">
-            <h2 className="text-sm font-medium">Initial content</h2>
+            <h2 className="text-sm font-medium">
+              {t("installer.initialContent")}
+            </h2>
             <p className="text-sm text-muted-foreground">
-              Choose eggs to install after completion.
+              {t("installer.chooseEggs")}
             </p>
             {(catalog.data?.categories ?? []).map((category) => (
               <div key={category.name} className="flex flex-col gap-2">
@@ -497,7 +522,7 @@ export function InstallerWizard() {
                 disabled={advance.isPending}
                 onClick={() => advance.mutate(step)}
               >
-                Continue
+                {t("installer.continue")}
               </Button>
             </div>
           </div>
@@ -505,37 +530,43 @@ export function InstallerWizard() {
 
         {step === "cache" ? (
           <div className="flex flex-col gap-3">
-            <h2 className="text-sm font-medium">Cache</h2>
+            <h2 className="text-sm font-medium">{t("installer.cache")}</h2>
             <div className="flex flex-col gap-1.5">
               <label
                 htmlFor="installer-cache-driver"
                 className="text-sm font-medium"
               >
-                Driver
+                {t("installer.driver")}
               </label>
               <SelectInput
                 id="installer-cache-driver"
                 value={cacheDriver}
                 onChange={setCacheDriver}
               >
-                <SelectOption value="database">Database</SelectOption>
-                <SelectOption value="file">File</SelectOption>
-                <SelectOption value="memory">Memory</SelectOption>
-                <SelectOption value="redis">Redis</SelectOption>
+                <SelectOption value="database">
+                  {t("installer.database")}
+                </SelectOption>
+                <SelectOption value="file">{t("installer.file")}</SelectOption>
+                <SelectOption value="memory">
+                  {t("installer.memory")}
+                </SelectOption>
+                <SelectOption value="redis">
+                  {t("installer.redis")}
+                </SelectOption>
               </SelectInput>
             </div>
             {cacheDriver === "redis" ? (
               <>
                 <Field
                   id="installer-cache-host"
-                  label="Host"
+                  label={t("installer.host")}
                   value={cacheHost}
                   onChange={setCacheHost}
                   required
                 />
                 <Field
                   id="installer-cache-port"
-                  label="Port"
+                  label={t("installer.port")}
                   type="number"
                   value={cachePort}
                   onChange={setCachePort}
@@ -549,7 +580,7 @@ export function InstallerWizard() {
                 disabled={advance.isPending}
                 onClick={() => advance.mutate(step)}
               >
-                Continue
+                {t("installer.continue")}
               </Button>
             </div>
           </div>
@@ -557,36 +588,40 @@ export function InstallerWizard() {
 
         {step === "queue" ? (
           <div className="flex flex-col gap-3">
-            <h2 className="text-sm font-medium">Queue</h2>
+            <h2 className="text-sm font-medium">{t("installer.queue")}</h2>
             <div className="flex flex-col gap-1.5">
               <label
                 htmlFor="installer-queue-driver"
                 className="text-sm font-medium"
               >
-                Driver
+                {t("installer.driver")}
               </label>
               <SelectInput
                 id="installer-queue-driver"
                 value={queueDriver}
                 onChange={setQueueDriver}
               >
-                <SelectOption value="database">Database</SelectOption>
-                <SelectOption value="redis">Redis</SelectOption>
-                <SelectOption value="sync">Sync</SelectOption>
+                <SelectOption value="database">
+                  {t("installer.database")}
+                </SelectOption>
+                <SelectOption value="redis">
+                  {t("installer.redis")}
+                </SelectOption>
+                <SelectOption value="sync">{t("installer.sync")}</SelectOption>
               </SelectInput>
             </div>
             {queueDriver === "redis" ? (
               <>
                 <Field
                   id="installer-queue-host"
-                  label="Host"
+                  label={t("installer.host")}
                   value={queueHost}
                   onChange={setQueueHost}
                   required
                 />
                 <Field
                   id="installer-queue-port"
-                  label="Port"
+                  label={t("installer.port")}
                   type="number"
                   value={queuePort}
                   onChange={setQueuePort}
@@ -600,7 +635,7 @@ export function InstallerWizard() {
                 disabled={advance.isPending}
                 onClick={() => advance.mutate(step)}
               >
-                Continue
+                {t("installer.continue")}
               </Button>
             </div>
           </div>
@@ -608,28 +643,34 @@ export function InstallerWizard() {
 
         {step === "session" ? (
           <div className="flex flex-col gap-3">
-            <h2 className="text-sm font-medium">Session</h2>
+            <h2 className="text-sm font-medium">{t("installer.session")}</h2>
             <div className="flex flex-col gap-1.5">
               <label
                 htmlFor="installer-session-driver"
                 className="text-sm font-medium"
               >
-                Driver
+                {t("installer.driver")}
               </label>
               <SelectInput
                 id="installer-session-driver"
                 value={sessionDriver}
                 onChange={setSessionDriver}
               >
-                <SelectOption value="database">Database</SelectOption>
-                <SelectOption value="file">File</SelectOption>
-                <SelectOption value="cookie">Cookie</SelectOption>
-                <SelectOption value="redis">Redis</SelectOption>
+                <SelectOption value="database">
+                  {t("installer.database")}
+                </SelectOption>
+                <SelectOption value="file">{t("installer.file")}</SelectOption>
+                <SelectOption value="cookie">
+                  {t("installer.cookie")}
+                </SelectOption>
+                <SelectOption value="redis">
+                  {t("installer.redis")}
+                </SelectOption>
               </SelectInput>
             </div>
             <Field
               id="installer-session-lifetime"
-              label="Lifetime in minutes"
+              label={t("installer.lifetime")}
               type="number"
               value={sessionLifetime}
               onChange={setSessionLifetime}
@@ -641,7 +682,7 @@ export function InstallerWizard() {
                 disabled={advance.isPending}
                 onClick={() => advance.mutate(step)}
               >
-                Continue
+                {t("installer.continue")}
               </Button>
             </div>
           </div>
@@ -649,10 +690,12 @@ export function InstallerWizard() {
 
         {step === "admin" ? (
           <div className="flex flex-col gap-3">
-            <h2 className="text-sm font-medium">Administrator</h2>
+            <h2 className="text-sm font-medium">
+              {t("installer.administrator")}
+            </h2>
             <Field
               id="installer-admin-email"
-              label="Email"
+              label={t("installer.email")}
               type="email"
               value={adminEmail}
               onChange={setAdminEmail}
@@ -660,13 +703,13 @@ export function InstallerWizard() {
             />
             <Field
               id="installer-admin-username"
-              label="Username"
+              label={t("installer.username")}
               value={adminUsername}
               onChange={setAdminUsername}
             />
             <Field
               id="installer-admin-password"
-              label="Password"
+              label={t("installer.password")}
               type="password"
               value={adminPassword}
               onChange={setAdminPassword}
@@ -674,7 +717,7 @@ export function InstallerWizard() {
             />
             <Field
               id="installer-admin-display-name"
-              label="Display name"
+              label={t("installer.displayName")}
               value={adminDisplayName}
               onChange={setAdminDisplayName}
             />
@@ -684,7 +727,9 @@ export function InstallerWizard() {
                 disabled={complete.isPending}
                 onClick={() => complete.mutate(undefined)}
               >
-                {complete.isPending ? "Installing..." : "Complete installation"}
+                {complete.isPending
+                  ? t("installer.installing")
+                  : t("installer.complete")}
               </Button>
             </div>
           </div>

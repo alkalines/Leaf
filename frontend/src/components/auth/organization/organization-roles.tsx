@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/item"
 import { Skeleton } from "@/components/ui/skeleton"
 import { toApiError } from "@/lib/api"
+import { useTranslation } from "@/lib/i18n"
 
 export type OrganizationRolesProps = {
   className?: string
@@ -20,6 +21,7 @@ export type OrganizationRolesProps = {
 
 /// The role catalog the panel applies across organizations.
 export function OrganizationRoles({ className }: OrganizationRolesProps) {
+  const { t } = useTranslation()
   const [pending] = useState(false)
   const roles = useQuery({
     queryKey: ["roles"],
@@ -37,7 +39,9 @@ export function OrganizationRoles({ className }: OrganizationRolesProps) {
 
   return (
     <div className={className}>
-      <h2 className="mb-3 text-sm font-semibold">Roles</h2>
+      <h2 className="mb-3 text-sm font-semibold">
+        {t("auth.organization.roles")}
+      </h2>
       <Card className="p-0">
         <CardContent className="p-0">
           {roles.isPending || pending ? (
@@ -49,7 +53,9 @@ export function OrganizationRoles({ className }: OrganizationRolesProps) {
               {roles.error.message}
             </p>
           ) : list.length === 0 ? (
-            <p className="p-4 text-sm text-muted-foreground">No roles.</p>
+            <p className="p-4 text-sm text-muted-foreground">
+              {t("auth.organization.noRoles")}
+            </p>
           ) : (
             <div className="divide-y">
               {list.map((role) => (
@@ -61,11 +67,15 @@ export function OrganizationRoles({ className }: OrganizationRolesProps) {
                     <ItemTitle>
                       {role.name}
                       {role.built_in && (
-                        <Badge variant="secondary">Built-in</Badge>
+                        <Badge variant="secondary">
+                          {t("auth.organization.builtIn")}
+                        </Badge>
                       )}
                     </ItemTitle>
                     <ItemDescription>
-                      {role.permissions.length} permissions
+                      {t("auth.organization.permissions", {
+                        count: role.permissions.length,
+                      })}
                     </ItemDescription>
                   </ItemContent>
                 </Item>

@@ -39,6 +39,7 @@ import {
   useText,
 } from "@/features/admin/kit"
 import { useSession } from "@/features/sessions/hooks"
+import { useTranslation } from "@/lib/i18n"
 
 export const Route = createFileRoute("/_app/admin/panel")({
   beforeLoad: async ({ context }) => {
@@ -53,6 +54,7 @@ export const Route = createFileRoute("/_app/admin/panel")({
 })
 
 function PanelScreen() {
+  const { t } = useTranslation()
   const session = useSession()
   const root = session.data ? isRootAdmin(session.data) : false
   const hostname = useList(["panel", "hostname"], async () => {
@@ -146,7 +148,9 @@ function PanelScreen() {
   const checkUpdate = useAction(async () => {
     const { data } = await checkPanelUpdate({ throwOnError: true })
     setUpdateAvailable(
-      data?.available ? (data.version ?? "available") : "up to date",
+      data?.available
+        ? (data.version ?? t("admin.panel.available"))
+        : t("admin.panel.upToDate"),
     )
   }, invalidate)
   const applyUpdate = useAction(async () => {
@@ -228,22 +232,27 @@ function PanelScreen() {
   return (
     <div className="flex flex-col gap-4">
       <AdminPageHeader
-        title="Panel"
-        description="Installation health, operations, certificates, database tools, and licensing."
+        title={t("admin.panel.title")}
+        description={t("admin.panel.description")}
       />
 
-      <Section title="Hostname" error={hostname.error ?? saveHostname.error}>
+      <Section
+        title={t("admin.panel.hostname")}
+        error={hostname.error ?? saveHostname.error}
+      >
         <p className="text-sm text-muted-foreground">
-          Current: {hostname.data?.[0]?.hostname ?? "unknown"}
+          {t("admin.panel.current", {
+            value: hostname.data?.[0]?.hostname ?? t("common.unknown"),
+          })}
         </p>
         <FormRow
-          submit="Save hostname"
+          submit={t("admin.panel.saveHostname")}
           pending={saveHostname.isPending}
           onSubmit={() => saveHostname.mutate(undefined)}
         >
           <Field
             id="panel-hostname"
-            label="Hostname"
+            label={t("admin.panel.hostname")}
             value={hostnameValue}
             onChange={setHostnameValue}
             required
@@ -251,17 +260,33 @@ function PanelScreen() {
         </FormRow>
       </Section>
 
-      <Section title="Panel information" error={info.error}>
+      <Section title={t("admin.panel.information")} error={info.error}>
         {host ? (
           <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
-            <p>OS: {host.os}</p>
-            <p>CPU: {host.cpu_model}</p>
-            <p>Cores: {host.cpu_count}</p>
-            <p>Memory: {host.memory_total_mb} MB</p>
-            <p>Disk: {host.disk_total_gb} GB</p>
-            <p>Panel: {host.panel_version}</p>
-            <p>Agent: {host.agent_version}</p>
-            <p>Node: {host.node_version}</p>
+            <p>
+              {t("admin.panel.os")}: {host.os}
+            </p>
+            <p>
+              {t("admin.panel.cpu")}: {host.cpu_model}
+            </p>
+            <p>
+              {t("admin.panel.cores")}: {host.cpu_count}
+            </p>
+            <p>
+              {t("admin.panel.memory")}: {host.memory_total_mb} MB
+            </p>
+            <p>
+              {t("admin.panel.disk")}: {host.disk_total_gb} GB
+            </p>
+            <p>
+              {t("admin.panel.panelVersion")}: {host.panel_version}
+            </p>
+            <p>
+              {t("admin.panel.agentVersion")}: {host.agent_version}
+            </p>
+            <p>
+              {t("admin.panel.nodeVersion")}: {host.node_version}
+            </p>
           </div>
         ) : null}
         <Button
@@ -270,12 +295,12 @@ function PanelScreen() {
           disabled={restartServices.isPending}
           onClick={() => restartServices.mutate(undefined)}
         >
-          Restart services
+          {t("admin.panel.restartServices")}
         </Button>
       </Section>
 
       <Section
-        title="Operations"
+        title={t("admin.panel.operations")}
         error={
           toggleMaintenance.error ??
           toggleUpdate.error ??
@@ -286,18 +311,18 @@ function PanelScreen() {
       >
         {current ? (
           <p className="text-sm text-muted-foreground">
-            Maintenance:{" "}
+            {t("admin.panel.maintenance")}{" "}
             <Badge variant={current.maintenance ? "secondary" : "outline"}>
-              {current.maintenance ? "on" : "off"}
+              {current.maintenance ? t("admin.panel.on") : t("admin.panel.off")}
             </Badge>
             {updateEntryEnabled ? (
               <>
                 {" "}
-                Update running:{" "}
+                {t("admin.panel.updateRunning")}{" "}
                 <Badge
                   variant={current.update_running ? "secondary" : "outline"}
                 >
-                  {current.update_running ? "yes" : "no"}
+                  {current.update_running ? t("common.yes") : t("common.no")}
                 </Badge>
               </>
             ) : null}
@@ -311,8 +336,8 @@ function PanelScreen() {
             onClick={() => toggleMaintenance.mutate(undefined)}
           >
             {current?.maintenance
-              ? "Disable maintenance"
-              : "Enable maintenance"}
+              ? t("admin.panel.disableMaintenance")
+              : t("admin.panel.enableMaintenance")}
           </Button>
           {updateEntryEnabled ? (
             <>
@@ -322,7 +347,9 @@ function PanelScreen() {
                 disabled={toggleUpdate.isPending}
                 onClick={() => toggleUpdate.mutate(undefined)}
               >
-                {current?.update_running ? "Finish update" : "Start update"}
+                {current?.update_running
+                  ? t("admin.panel.finishUpdate")
+                  : t("admin.panel.startUpdate")}
               </Button>
               <Button
                 variant="outline"
@@ -330,7 +357,7 @@ function PanelScreen() {
                 disabled={checkUpdate.isPending}
                 onClick={() => checkUpdate.mutate(undefined)}
               >
-                Check update
+                {t("admin.panel.checkUpdate")}
               </Button>
               <Button
                 variant="outline"
@@ -338,7 +365,7 @@ function PanelScreen() {
                 disabled={applyUpdate.isPending}
                 onClick={() => applyUpdate.mutate(undefined)}
               >
-                Apply update
+                {t("admin.panel.applyUpdate")}
               </Button>
             </>
           ) : null}
@@ -349,10 +376,14 @@ function PanelScreen() {
         {updateEntryEnabled && updateStatusRecord ? (
           <div className="flex flex-col gap-2 text-sm">
             <p className="text-muted-foreground">
-              Update {updateStatusRecord.state ?? "idle"}:{" "}
-              {updateStatusRecord.current_version}
+              {t("admin.panel.updateLine", {
+                state: updateStatusRecord.state ?? t("admin.panel.idle"),
+                current: updateStatusRecord.current_version,
+              })}
               {updateStatusRecord.target_version
-                ? ` -> ${updateStatusRecord.target_version}`
+                ? t("admin.panel.updateTarget", {
+                    target: updateStatusRecord.target_version,
+                  })
                 : ""}
             </p>
             {updateStatusRecord.steps.length > 0 ? (
@@ -382,7 +413,9 @@ function PanelScreen() {
             ) : null}
             {updateStatusRecord.failed_step ? (
               <p className="text-destructive">
-                Failed at {updateStatusRecord.failed_step}
+                {t("admin.panel.failedAt", {
+                  step: updateStatusRecord.failed_step,
+                })}
                 {updateStatusRecord.reason
                   ? `: ${updateStatusRecord.reason}`
                   : ""}
@@ -393,25 +426,28 @@ function PanelScreen() {
       </Section>
 
       <Section
-        title="TLS certificate"
+        title={t("admin.panel.tlsCertificate")}
         error={certificate.error ?? issueCert.error}
       >
         {cert ? (
           <p className="text-sm text-muted-foreground">
-            {cert.domain} · {cert.issuer} · expires {cert.expires_at}
-            {cert.self_signed ? " · self-signed" : ""}
+            {cert.domain} · {cert.issuer} ·{" "}
+            {t("admin.panel.expires", { time: cert.expires_at })}
+            {cert.self_signed ? t("admin.panel.selfSignedSuffix") : ""}
           </p>
         ) : (
-          <p className="text-sm text-muted-foreground">No certificate.</p>
+          <p className="text-sm text-muted-foreground">
+            {t("admin.panel.noCertificate")}
+          </p>
         )}
         <FormRow
-          submit="Issue certificate"
+          submit={t("admin.panel.issueCertificate")}
           pending={issueCert.isPending}
           onSubmit={() => issueCert.mutate(undefined)}
         >
           <Field
             id="cert-domain"
-            label="Domain"
+            label={t("common.domain")}
             value={certDomain}
             onChange={setCertDomain}
             required
@@ -422,15 +458,19 @@ function PanelScreen() {
               value={certLetsEncrypt}
               onChange={setCertLetsEncrypt}
             >
-              <SelectOption value="false">Self-signed</SelectOption>
-              <SelectOption value="true">Let's Encrypt</SelectOption>
+              <SelectOption value="false">
+                {t("admin.panel.selfSigned")}
+              </SelectOption>
+              <SelectOption value="true">
+                {t("admin.panel.letsEncrypt")}
+              </SelectOption>
             </SelectInput>
           </div>
         </FormRow>
       </Section>
 
       <Section
-        title="Database tools"
+        title={t("admin.panel.databaseTools")}
         error={backupDb.error ?? restoreDb.error ?? repairDb.error}
       >
         <div className="flex flex-wrap gap-2">
@@ -440,7 +480,7 @@ function PanelScreen() {
             disabled={backupDb.isPending}
             onClick={() => backupDb.mutate(undefined)}
           >
-            Backup database
+            {t("admin.panel.backupDatabase")}
           </Button>
           <Button
             variant="outline"
@@ -448,7 +488,7 @@ function PanelScreen() {
             disabled={repairDb.isPending}
             onClick={() => repairDb.mutate(undefined)}
           >
-            Repair database
+            {t("admin.panel.repairDatabase")}
           </Button>
         </div>
         {backupContent !== "" ? (
@@ -457,13 +497,13 @@ function PanelScreen() {
           </p>
         ) : null}
         <FormRow
-          submit="Restore database"
+          submit={t("admin.panel.restoreDatabase")}
           pending={restoreDb.isPending}
           onSubmit={() => restoreDb.mutate(undefined)}
         >
           <Field
             id="restore-content"
-            label="Backup content"
+            label={t("admin.panel.backupContent")}
             value={restoreContent}
             onChange={setRestoreContent}
             required
@@ -471,15 +511,15 @@ function PanelScreen() {
         </FormRow>
       </Section>
 
-      <Section title="Search" error={runSearch.error}>
+      <Section title={t("admin.panel.search")} error={runSearch.error}>
         <FormRow
-          submit="Search"
+          submit={t("admin.panel.search")}
           pending={runSearch.isPending}
           onSubmit={() => runSearch.mutate(undefined)}
         >
           <Field
             id="panel-search"
-            label="Query"
+            label={t("admin.panel.query")}
             value={searchQuery}
             onChange={setSearchQuery}
           />
@@ -488,24 +528,29 @@ function PanelScreen() {
           rows={hits}
           rowKey={(row) => `${row.kind}-${row.id}`}
           columns={[
-            { header: "Kind", render: (row) => row.kind },
-            { header: "Label", render: (row) => row.label },
+            { header: t("common.kind"), render: (row) => row.kind },
+            { header: t("admin.panel.label"), render: (row) => row.label },
           ]}
         />
       </Section>
 
-      <Section title="License" error={license.error ?? saveLicenseAction.error}>
+      <Section
+        title={t("admin.panel.license")}
+        error={license.error ?? saveLicenseAction.error}
+      >
         {licenseRecord ? (
           <p className="text-sm text-muted-foreground">
-            {licenseRecord.valid ? "Valid" : "Invalid"}
+            {licenseRecord.valid
+              ? t("admin.panel.valid")
+              : t("admin.panel.invalid")}
             {licenseRecord.expires_at
-              ? ` · expires ${licenseRecord.expires_at}`
+              ? ` · ${t("admin.panel.expires", { time: licenseRecord.expires_at })}`
               : ""}
             {licenseRecord.warning ? ` · ${licenseRecord.warning}` : ""}
           </p>
         ) : null}
         <FormRow
-          submit="Save license"
+          submit={t("admin.panel.saveLicense")}
           pending={saveLicenseAction.isPending}
           onSubmit={() => saveLicenseAction.mutate(undefined)}
         >
@@ -515,40 +560,48 @@ function PanelScreen() {
               value={licenseValid}
               onChange={setLicenseValid}
             >
-              <SelectOption value="true">Valid</SelectOption>
-              <SelectOption value="false">Invalid</SelectOption>
+              <SelectOption value="true">{t("admin.panel.valid")}</SelectOption>
+              <SelectOption value="false">
+                {t("admin.panel.invalid")}
+              </SelectOption>
             </SelectInput>
           </div>
           <Field
             id="license-expiry"
-            label="Expiry (RFC 3339)"
+            label={t("admin.panel.expiry")}
             value={licenseExpiry}
             onChange={setLicenseExpiry}
           />
         </FormRow>
       </Section>
 
-      <Section title="Cloud setup" error={cloud.error ?? saveCloud.error}>
+      <Section
+        title={t("admin.panel.cloudSetup")}
+        error={cloud.error ?? saveCloud.error}
+      >
         {cloudRecord ? (
           <p className="text-sm text-muted-foreground">
-            Region {cloudRecord.region} · node group {cloudRecord.node_group}
+            {t("admin.panel.cloudRecord", {
+              region: cloudRecord.region,
+              group: cloudRecord.node_group,
+            })}
           </p>
         ) : null}
         <FormRow
-          submit="Save cloud setup"
+          submit={t("admin.panel.saveCloud")}
           pending={saveCloud.isPending}
           onSubmit={() => saveCloud.mutate(undefined)}
         >
           <Field
             id="cloud-region"
-            label="Region"
+            label={t("admin.panel.region")}
             value={cloudRegion}
             onChange={setCloudRegion}
             required
           />
           <Field
             id="cloud-node-group"
-            label="Node group"
+            label={t("admin.panel.nodeGroup")}
             value={cloudGroup}
             onChange={setCloudGroup}
             required

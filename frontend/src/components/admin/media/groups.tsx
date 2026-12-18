@@ -10,9 +10,11 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { useTranslation } from "@/lib/i18n"
 
 /// Media groups used for plan visibility.
 export function AdminMediaGroupsScreen() {
+  const { t } = useTranslation()
   const groups = useList(["media", "groups"], async () => {
     const { data } = await listMediaGroups({ throwOnError: true })
 
@@ -34,23 +36,23 @@ export function AdminMediaGroupsScreen() {
   return (
     <div className="flex flex-col gap-6">
       <AdminPageHeader
-        title="Media Groups"
-        description="Templates and ISOs grouped for plan visibility."
+        title={t("admin.media.groupsTitle")}
+        description={t("admin.media.groupsDesc")}
       />
 
       <Section
-        title="Groups"
-        description="Templates and ISOs grouped for plan visibility."
+        title={t("admin.media.groups")}
+        description={t("admin.media.groupsDesc")}
         error={groups.error ?? createGroup.error ?? removeGroup.error}
       >
         <FormRow
-          submit="Add group"
+          submit={t("admin.media.addGroup")}
           pending={createGroup.isPending}
           onSubmit={() => createGroup.mutate(undefined)}
         >
           <Field
             id="group-name"
-            label="Name"
+            label={t("common.name")}
             value={groupName}
             onChange={setGroupName}
             required
@@ -60,8 +62,8 @@ export function AdminMediaGroupsScreen() {
           rows={groups.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Members", render: (row) => row.member_count },
+            { header: t("common.name"), render: (row) => row.name },
+            { header: t("common.members"), render: (row) => row.member_count },
             {
               header: "",
               render: (row) => (
@@ -71,7 +73,7 @@ export function AdminMediaGroupsScreen() {
                   disabled={removeGroup.isPending}
                   onClick={() => removeGroup.mutate(row.id)}
                 >
-                  Delete
+                  {t("common.delete")}
                 </Button>
               ),
             },

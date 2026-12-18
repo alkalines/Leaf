@@ -4,6 +4,7 @@ import { ShieldCheck, User2 } from "lucide-react"
 import { useEffect, useMemo } from "react"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useOrganizations } from "@/features/settings/hooks"
+import { useTranslation } from "@/lib/i18n"
 import { OrganizationPeople } from "./organization-people"
 import { OrganizationRoles } from "./organization-roles"
 import { OrganizationSettings } from "./organization-settings"
@@ -25,9 +26,9 @@ const VALID: Record<string, OrganizationView> = {
 }
 
 const navItems = [
-  { view: "settings", label: "Settings" },
-  { view: "people", label: "People", icon: User2 },
-  { view: "roles", label: "Roles", icon: ShieldCheck },
+  { view: "settings", labelKey: "auth.organization.settings" },
+  { view: "people", labelKey: "auth.organization.people", icon: User2 },
+  { view: "roles", labelKey: "auth.organization.roles", icon: ShieldCheck },
 ] as const
 
 const navClass =
@@ -41,6 +42,7 @@ export function Organization({
   view,
   organizationSlug,
 }: OrganizationProps) {
+  const { t } = useTranslation()
   const navigate = useNavigate()
   const organizations = useOrganizations()
   const currentView = view ?? (path ? VALID[path] : undefined)
@@ -86,7 +88,7 @@ export function Organization({
     >
       {!hideNav ? (
         <nav
-          aria-label="Organization"
+          aria-label={t("auth.organization.label")}
           className="flex shrink-0 flex-col gap-1 md:w-40"
         >
           {navItems.map((item) => {
@@ -99,7 +101,7 @@ export function Organization({
                 className={navClass}
               >
                 {Icon ? <Icon className="size-4" /> : null}
-                {item.label}
+                {t(item.labelKey)}
               </Link>
             )
           })}

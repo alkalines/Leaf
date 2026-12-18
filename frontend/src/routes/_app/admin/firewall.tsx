@@ -22,6 +22,7 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { useTranslation } from "@/lib/i18n"
 
 export const Route = createFileRoute("/_app/admin/firewall")({
   beforeLoad: async ({ context }) => {
@@ -31,6 +32,7 @@ export const Route = createFileRoute("/_app/admin/firewall")({
 })
 
 function FirewallScreen() {
+  const { t } = useTranslation()
   const plans = useList(["firewall", "plans"], async () => {
     const { data } = await listFirewallPlans({ throwOnError: true })
 
@@ -101,29 +103,29 @@ function FirewallScreen() {
   return (
     <div className="flex flex-col gap-4">
       <AdminPageHeader
-        title="Firewall"
-        description="Firewall rules and policies."
+        title={t("admin.firewall.title")}
+        description={t("admin.firewall.description")}
       />
 
       <Section
-        title="Firewall plans"
+        title={t("admin.firewall.plans")}
         error={plans.error ?? createPlan.error ?? removePlan.error}
       >
         <FormRow
-          submit="Create plan"
+          submit={t("admin.firewall.createPlan")}
           pending={createPlan.isPending}
           onSubmit={() => createPlan.mutate(undefined)}
         >
           <Field
             id="firewall-plan-name"
-            label="Name"
+            label={t("common.name")}
             value={planName}
             onChange={setPlanName}
             required
           />
           <Field
             id="firewall-plan-scope"
-            label="Scope"
+            label={t("common.scope")}
             value={planScope}
             onChange={setPlanScope}
             required
@@ -133,17 +135,17 @@ function FirewallScreen() {
           rows={plans.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Scope", render: (row) => row.scope },
+            { header: t("common.name"), render: (row) => row.name },
+            { header: t("common.scope"), render: (row) => row.scope },
             {
-              header: "Rules",
+              header: t("admin.firewall.rules"),
               render: (row) =>
                 row.rules
                   .map(
                     (rule) =>
                       `${rule.action} ${rule.protocol} ${rule.source} -> ${rule.destination} ${rule.ports}`,
                   )
-                  .join("; ") || "none",
+                  .join("; ") || t("common.none"),
             },
             {
               header: "",
@@ -154,7 +156,7 @@ function FirewallScreen() {
                   disabled={removePlan.isPending}
                   onClick={() => removePlan.mutate(row.id)}
                 >
-                  Delete
+                  {t("common.delete")}
                 </Button>
               ),
             },
@@ -163,11 +165,11 @@ function FirewallScreen() {
       </Section>
 
       <Section
-        title="Apply a plan"
+        title={t("admin.firewall.applyPlan")}
         error={applyPlan.error ?? bulkApply.error ?? setRules.error}
       >
         <FormRow
-          submit="Apply to server"
+          submit={t("admin.firewall.applyToServer")}
           pending={applyPlan.isPending}
           onSubmit={() => applyPlan.mutate(undefined)}
         >
@@ -177,7 +179,9 @@ function FirewallScreen() {
               value={applyPlanId}
               onChange={setApplyPlanId}
             >
-              <SelectOption value="">Pick a plan</SelectOption>
+              <SelectOption value="">
+                {t("admin.firewall.pickPlan")}
+              </SelectOption>
               {(plans.data ?? []).map((plan) => (
                 <SelectOption key={plan.id} value={plan.id}>
                   {plan.name}
@@ -187,14 +191,14 @@ function FirewallScreen() {
           </div>
           <Field
             id="apply-server"
-            label="Server id"
+            label={t("admin.firewall.serverId")}
             value={applyServer}
             onChange={setApplyServer}
             required
           />
         </FormRow>
         <FormRow
-          submit="Bulk apply"
+          submit={t("admin.firewall.bulkApply")}
           pending={bulkApply.isPending}
           onSubmit={() => bulkApply.mutate(undefined)}
         >
@@ -204,7 +208,9 @@ function FirewallScreen() {
               value={bulkPlanId}
               onChange={setBulkPlanId}
             >
-              <SelectOption value="">Pick a plan</SelectOption>
+              <SelectOption value="">
+                {t("admin.firewall.pickPlan")}
+              </SelectOption>
               {(plans.data ?? []).map((plan) => (
                 <SelectOption key={plan.id} value={plan.id}>
                   {plan.name}
@@ -214,20 +220,22 @@ function FirewallScreen() {
           </div>
           <Field
             id="bulk-servers"
-            label="Server ids (comma separated)"
+            label={t("admin.firewall.serverIds")}
             value={bulkServers}
             onChange={setBulkServers}
             required
           />
         </FormRow>
         <FormRow
-          submit="Replace rules"
+          submit={t("admin.firewall.replaceRules")}
           pending={setRules.isPending}
           onSubmit={() => setRules.mutate(undefined)}
         >
           <div className="flex flex-col gap-1.5">
             <SelectInput id="rule-plan" value={rulePlan} onChange={setRulePlan}>
-              <SelectOption value="">Pick a plan</SelectOption>
+              <SelectOption value="">
+                {t("admin.firewall.pickPlan")}
+              </SelectOption>
               {(plans.data ?? []).map((plan) => (
                 <SelectOption key={plan.id} value={plan.id}>
                   {plan.name}
@@ -237,28 +245,28 @@ function FirewallScreen() {
           </div>
           <Field
             id="rule-source"
-            label="Source"
+            label={t("common.source")}
             value={ruleSource}
             onChange={setRuleSource}
             required
           />
           <Field
             id="rule-destination"
-            label="Destination"
+            label={t("common.destination")}
             value={ruleDestination}
             onChange={setRuleDestination}
             required
           />
           <Field
             id="rule-ports"
-            label="Ports"
+            label={t("common.ports")}
             value={rulePorts}
             onChange={setRulePorts}
             required
           />
           <Field
             id="rule-protocol"
-            label="Protocol"
+            label={t("common.protocol")}
             value={ruleProtocol}
             onChange={setRuleProtocol}
             required

@@ -233,6 +233,7 @@ describe("localization", () => {
       await screen.findByRole("heading", { name: "game-server" }, SLOW),
     ).toBeInTheDocument()
     expect(screen.getByRole("tab", { name: "Visão geral" })).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: "Arquivos" })).toBeInTheDocument()
     expect(screen.getByText("Especificação")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "iniciar" })).toBeInTheDocument()
   })
@@ -276,5 +277,139 @@ describe("localization", () => {
     expect(
       screen.getByRole("heading", { name: "Verificações" }),
     ).toBeInTheDocument()
+  })
+  it("translates the admin access screen for a pt-BR user", {
+    timeout: 60_000,
+  }, async () => {
+    panel.on("GET /api/v1/users/me", () =>
+      json(
+        account({
+          language: "pt-BR",
+          is_admin: true,
+          roles: ["Root Admin"],
+          permissions: ["root admin"],
+        }),
+      ),
+    )
+    panel.on("GET /api/v1/permissions", () =>
+      json({ groups: [{ resource: "node", permissions: ["node list"] }] }),
+    )
+    panel.on("GET /api/v1/roles", () => json(page([])))
+    panel.on("GET /api/v1/users", () => json(page([])))
+
+    renderApp("/admin/access")
+
+    expect(
+      await screen.findByRole("heading", { name: "Controle de acesso" }, SLOW),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("heading", { name: "Catálogo de permissões" }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Novo papel" }),
+    ).toBeInTheDocument()
+  })
+
+  it("translates the admin users screen for a pt-BR user", {
+    timeout: 60_000,
+  }, async () => {
+    panel.on("GET /api/v1/users/me", () =>
+      json(
+        account({
+          language: "pt-BR",
+          is_admin: true,
+          roles: ["Root Admin"],
+          permissions: ["root admin"],
+        }),
+      ),
+    )
+    panel.on("GET /api/v1/users", () => json(page([])))
+    panel.on("GET /api/v1/roles", () => json(page([])))
+
+    renderApp("/admin/users")
+
+    expect(
+      await screen.findByRole("heading", { name: "Usuários" }, SLOW),
+    ).toBeInTheDocument()
+    expect(screen.getByText("Contas")).toBeInTheDocument()
+  })
+
+  it("translates the forgot password screen for an anonymous visitor", {
+    timeout: 60_000,
+  }, async () => {
+    panel.on("GET /api/v1/branding", () =>
+      json({ ...branding, default_language: "pt-BR" }),
+    )
+    panel.on("GET /api/v1/users/me", () => problem(401, "no session"))
+    panel.on("GET /api/v1/sso/sign-in-providers", () => json([]))
+
+    renderApp("/auth/forgot-password")
+
+    expect(
+      await screen.findByRole("heading", { name: "Esqueceu a senha" }, SLOW),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Enviar link de redefinição" }),
+    ).toBeInTheDocument()
+  })
+
+  it("translates the installer wizard for an anonymous visitor", {
+    timeout: 60_000,
+  }, async () => {
+    panel.on("GET /api/v1/branding", () =>
+      json({ ...branding, default_language: "pt-BR" }),
+    )
+    panel.on("GET /api/v1/users/me", () => problem(401, "no session"))
+    panel.on("GET /api/v1/installer", () =>
+      json({
+        steps: [{ id: "requirements", title: "Requirements" }],
+        languages: ["pt-BR"],
+        requirements: { passed: true, missing: [], requirements: [] },
+      }),
+    )
+    panel.on("GET /api/v1/installer/eggs", () => json({ categories: [] }))
+
+    renderApp("/installer")
+
+    expect(
+      await screen.findByRole("heading", { name: "Requisitos" }, SLOW),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Continuar" }),
+    ).toBeInTheDocument()
+  })
+  it("translates the organization page for a pt-BR user", {
+    timeout: 60_000,
+  }, async () => {
+    const organization = {
+      id: "6a1c1f1e-0000-4000-8000-0000000000d1",
+      name: "Acme",
+      slug: "acme",
+      logo: null,
+    }
+    panel.on("GET /api/v1/users/me", () => json(account({ language: "pt-BR" })))
+    panel.on("GET /api/v1/organizations", () => json(page([organization])))
+    panel.on("GET /api/v1/organizations/active", () =>
+      json({ organization_id: organization.id }),
+    )
+    panel.on(`GET /api/v1/organizations/${organization.id}/members`, () =>
+      json(page([])),
+    )
+    panel.on(`GET /api/v1/organizations/${organization.id}/invitations`, () =>
+      json(page([])),
+    )
+
+    renderApp("/organization/acme/people")
+
+    expect(
+      await screen.findByRole("heading", { name: "Membros" }, SLOW),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("heading", { name: "Convites" }),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByText("Nenhum convite pendente."),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText("Papel")).toBeInTheDocument()
   })
 })

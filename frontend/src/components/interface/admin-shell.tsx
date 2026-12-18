@@ -38,6 +38,7 @@ import { buttonVariants } from "@/components/ui/button"
 import { useSession } from "@/features/sessions/hooks"
 import { BrandingFooter, Brandmark } from "@/lib/branding"
 import { useExtensionPoints } from "@/lib/extensions"
+import { useTranslation } from "@/lib/i18n"
 import { RenderHook } from "@/lib/render-hooks"
 
 const sectionIcons: Record<AdminSection["key"], typeof Shield> = {
@@ -86,6 +87,7 @@ const subnavClass =
 /// normal dashboard.
 export function AdminShell({ children }: { children: ReactNode }) {
   const session = useSession()
+  const { t } = useTranslation()
   const { adminScreens } = useExtensionPoints()
   const categories = session.data ? visibleCategories(session.data) : []
   const screens = adminScreens.filter(
@@ -136,12 +138,12 @@ export function AdminShell({ children }: { children: ReactNode }) {
         >
           <Brandmark className="truncate" />
           <span className="ml-auto rounded-md bg-muted px-1.5 py-0.5 text-[0.65rem] font-medium tracking-wide text-muted-foreground uppercase">
-            Admin
+            {t("shell.admin.badge")}
           </span>
         </Link>
 
         <nav
-          aria-label="Administration"
+          aria-label={t("shell.admin.title")}
           className="no-scrollbar flex items-center gap-1 overflow-x-auto md:flex-col md:items-stretch md:overflow-visible"
         >
           {categories.map((category) => {
@@ -159,7 +161,9 @@ export function AdminShell({ children }: { children: ReactNode }) {
                   className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                 >
                   <CategoryIcon className="size-4" />
-                  <span className="whitespace-nowrap">{category.label}</span>
+                  <span className="whitespace-nowrap">
+                    {t(category.labelKey)}
+                  </span>
                   <ChevronDown
                     className={cn(
                       "ml-auto size-3.5 transition-transform",
@@ -181,7 +185,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
                           className={subnavClass}
                         >
                           <SectionIcon className="size-4" />
-                          {section.label}
+                          {t(section.labelKey)}
                         </Link>
                       )
                     })}
@@ -212,7 +216,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
             )}
           >
             <ArrowLeft />
-            Back to dashboard
+            {t("shell.admin.back")}
           </Link>
         </div>
       </aside>
@@ -221,7 +225,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
         <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between gap-3 border-b bg-background/95 px-4 backdrop-blur">
           <div className="flex min-w-0 items-center gap-3">
             <span className="truncate text-sm text-muted-foreground">
-              Administration
+              {t("shell.admin.title")}
             </span>
             <RenderHook position="header-widgets" />
           </div>

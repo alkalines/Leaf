@@ -20,6 +20,7 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { useTranslation } from "@/lib/i18n"
 
 export const Route = createFileRoute("/_app/admin/operations")({
   beforeLoad: async ({ context }) => {
@@ -32,6 +33,7 @@ export const Route = createFileRoute("/_app/admin/operations")({
 })
 
 function OperationsScreen() {
+  const { t } = useTranslation()
   const tasks = useList(["operations", "tasks"], async () => {
     const { data } = await listTasks({ throwOnError: true })
 
@@ -70,19 +72,22 @@ function OperationsScreen() {
   return (
     <div className="flex flex-col gap-4">
       <AdminPageHeader
-        title="Operations"
-        description="Tasks, alerts, and audit logs."
+        title={t("admin.operations.title")}
+        description={t("admin.operations.description")}
       />
 
-      <Section title="Tasks" error={tasks.error ?? cancel.error}>
+      <Section
+        title={t("admin.operations.tasks")}
+        error={tasks.error ?? cancel.error}
+      >
         <DataTable
           rows={tasks.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Type", render: (row) => row.task_type },
-            { header: "Subject", render: (row) => row.subject },
+            { header: t("common.type"), render: (row) => row.task_type },
+            { header: t("common.subject"), render: (row) => row.subject },
             {
-              header: "Status",
+              header: t("common.status"),
               render: (row) => (
                 <Badge
                   variant={row.status === "failed" ? "destructive" : "default"}
@@ -91,8 +96,11 @@ function OperationsScreen() {
                 </Badge>
               ),
             },
-            { header: "Progress", render: (row) => `${row.progress}%` },
-            { header: "Error", render: (row) => row.error ?? "" },
+            {
+              header: t("admin.operations.progress"),
+              render: (row) => `${row.progress}%`,
+            },
+            { header: t("common.error"), render: (row) => row.error ?? "" },
             {
               header: "",
               render: (row) => (
@@ -102,7 +110,7 @@ function OperationsScreen() {
                   disabled={cancel.isPending}
                   onClick={() => cancel.mutate(row.id)}
                 >
-                  Cancel
+                  {t("common.cancel")}
                 </Button>
               ),
             },
@@ -110,14 +118,17 @@ function OperationsScreen() {
         />
       </Section>
 
-      <Section title="Alerts" error={alerts.error ?? acknowledge.error}>
+      <Section
+        title={t("admin.operations.alerts")}
+        error={alerts.error ?? acknowledge.error}
+      >
         <DataTable
           rows={alerts.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Kind", render: (row) => row.kind },
+            { header: t("common.kind"), render: (row) => row.kind },
             {
-              header: "Severity",
+              header: t("admin.operations.severity"),
               render: (row) => (
                 <Badge
                   variant={
@@ -128,8 +139,11 @@ function OperationsScreen() {
                 </Badge>
               ),
             },
-            { header: "Message", render: (row) => row.message },
-            { header: "Active", render: (row) => (row.active ? "yes" : "no") },
+            { header: t("common.message"), render: (row) => row.message },
+            {
+              header: t("admin.operations.active"),
+              render: (row) => (row.active ? t("common.yes") : t("common.no")),
+            },
             {
               header: "",
               render: (row) => (
@@ -139,7 +153,7 @@ function OperationsScreen() {
                   disabled={acknowledge.isPending || !row.active}
                   onClick={() => acknowledge.mutate(row.id)}
                 >
-                  Acknowledge
+                  {t("admin.operations.acknowledge")}
                 </Button>
               ),
             },
@@ -147,15 +161,18 @@ function OperationsScreen() {
         />
       </Section>
 
-      <Section title="Audit logs" error={logs.error ?? prune.error}>
+      <Section
+        title={t("admin.operations.auditLogs")}
+        error={logs.error ?? prune.error}
+      >
         <FormRow
-          submit="Prune before"
+          submit={t("admin.operations.pruneBefore")}
           pending={prune.isPending}
           onSubmit={() => prune.mutate(undefined)}
         >
           <Field
             id="prune-before"
-            label="Before (ISO timestamp)"
+            label={t("admin.operations.beforeIso")}
             value={before}
             onChange={setBefore}
             required
@@ -165,14 +182,14 @@ function OperationsScreen() {
           rows={logs.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Action", render: (row) => row.action },
-            { header: "Kind", render: (row) => row.kind },
-            { header: "Result", render: (row) => row.result },
+            { header: t("common.action"), render: (row) => row.action },
+            { header: t("common.kind"), render: (row) => row.kind },
+            { header: t("common.result"), render: (row) => row.result },
             {
-              header: "Success",
-              render: (row) => (row.success ? "yes" : "no"),
+              header: t("admin.operations.success"),
+              render: (row) => (row.success ? t("common.yes") : t("common.no")),
             },
-            { header: "At", render: (row) => row.at },
+            { header: t("admin.operations.at"), render: (row) => row.at },
           ]}
         />
       </Section>

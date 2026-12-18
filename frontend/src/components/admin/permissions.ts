@@ -1,4 +1,5 @@
 import type { UserView } from "@/client"
+import type { MessageKey } from "@/lib/i18n"
 
 /// The subset of the session response the admin shell needs to authorize
 /// navigation and routes.
@@ -97,7 +98,7 @@ export type AdminSection = {
     | "platform"
     | "panel"
     | "extensions"
-  label: string
+  labelKey: MessageKey
   to:
     | "/admin/nodes"
     | "/admin/users"
@@ -131,7 +132,7 @@ export type AdminSection = {
 /// A collapsible group of administration sections.
 export type AdminCategory = {
   key: "infrastructure" | "access" | "operations" | "media" | "system"
-  label: string
+  labelKey: MessageKey
   sections: readonly AdminSection[]
 }
 
@@ -140,139 +141,139 @@ export type AdminCategory = {
 export const ADMIN_SECTIONS: readonly AdminSection[] = [
   {
     key: "nodes",
-    label: "Nodes",
+    labelKey: "admin.nav.section.nodes",
     to: "/admin/nodes",
     permissions: ["node list"],
   },
   {
     key: "users",
-    label: "Users",
+    labelKey: "admin.nav.section.users",
     to: "/admin/users",
     permissions: ["user list"],
   },
   {
     key: "access",
-    label: "Access Control",
+    labelKey: "admin.nav.section.access",
     to: "/admin/access",
     permissions: ["role list"],
   },
   {
     key: "organizations",
-    label: "Organizations",
+    labelKey: "admin.nav.section.organizations",
     to: "/admin/organizations",
     permissions: ["organization list"],
   },
   {
     key: "servers",
-    label: "Servers",
+    labelKey: "admin.nav.section.servers",
     to: "/admin/servers",
     permissions: ["server list"],
   },
   {
     key: "settings",
-    label: "General Settings",
+    labelKey: "admin.nav.section.settings",
     to: "/admin/settings",
     permissions: ["settings view", "settings list"],
   },
   {
     key: "media-templates",
-    label: "OS Templates",
+    labelKey: "admin.nav.section.mediaTemplates",
     to: "/admin/media/templates",
     permissions: ["media list"],
   },
   {
     key: "media-isos",
-    label: "ISOs",
+    labelKey: "admin.nav.section.mediaIsos",
     to: "/admin/media/isos",
     permissions: ["media list"],
   },
   {
     key: "media-groups",
-    label: "Media Groups",
+    labelKey: "admin.nav.section.mediaGroups",
     to: "/admin/media/groups",
     permissions: ["media list"],
   },
   {
     key: "storage",
-    label: "Storage",
+    labelKey: "admin.nav.section.storage",
     to: "/admin/storage",
     permissions: ["storage list", "volume list"],
   },
   {
     key: "network",
-    label: "Network",
+    labelKey: "admin.nav.section.network",
     to: "/admin/network",
     permissions: ["network list", "ip-pool list"],
   },
   {
     key: "dns",
-    label: "DNS",
+    labelKey: "admin.nav.section.dns",
     to: "/admin/dns",
     permissions: ["dns list"],
   },
   {
     key: "firewall",
-    label: "Firewall",
+    labelKey: "admin.nav.section.firewall",
     to: "/admin/firewall",
     permissions: ["firewall list"],
   },
   {
     key: "backups",
-    label: "Backups",
+    labelKey: "admin.nav.section.backups",
     to: "/admin/backups",
     permissions: ["backup list"],
   },
   {
     key: "eggs",
-    label: "Eggs",
+    labelKey: "admin.nav.section.eggs",
     to: "/admin/eggs",
     permissions: ["egg list", "egg view"],
   },
   {
     key: "mounts",
-    label: "Mounts",
+    labelKey: "admin.nav.section.mounts",
     to: "/admin/mounts",
     permissions: ["mount list", "mount view"],
   },
   {
     key: "databases",
-    label: "Databases",
+    labelKey: "admin.nav.section.databases",
     to: "/admin/databases",
     permissions: ["database list", "database view"],
   },
   {
     key: "operations",
-    label: "Operations",
+    labelKey: "admin.nav.section.operations",
     to: "/admin/operations",
     permissions: ["monitoring view", "log list"],
   },
   {
     key: "activity",
-    label: "Activity",
+    labelKey: "admin.nav.section.activity",
     to: "/admin/activity",
     permissions: ["log list"],
   },
   {
     key: "webhooks",
-    label: "Webhooks",
+    labelKey: "admin.nav.section.webhooks",
     to: "/admin/webhooks",
     permissions: ["log list"],
   },
   {
     key: "logs",
-    label: "Logs",
+    labelKey: "admin.nav.section.logs",
     to: "/admin/logs",
     permissions: ["log list", "log view"],
   },
   {
     key: "health",
-    label: "Health",
+    labelKey: "admin.nav.section.health",
     to: "/admin/health",
     permissions: ["health view"],
   },
   {
     key: "clustering",
-    label: "Clustering",
+    labelKey: "admin.nav.section.clustering",
     to: "/admin/clustering",
     permissions: [
       "clustering list",
@@ -285,7 +286,7 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
   },
   {
     key: "platform",
-    label: "Platform",
+    labelKey: "admin.nav.section.platform",
     to: "/admin/platform",
     permissions: [
       "plan list",
@@ -297,7 +298,7 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
   },
   {
     key: "panel",
-    label: "Panel",
+    labelKey: "admin.nav.section.panel",
     to: "/admin/panel",
     permissions: [
       "panel view",
@@ -308,7 +309,7 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
   },
   {
     key: "extensions",
-    label: "Extensions",
+    labelKey: "admin.nav.section.extensions",
     to: "/admin/extensions",
     permissions: ["settings view", "settings list"],
   },
@@ -329,7 +330,7 @@ function section(key: AdminSection["key"]): AdminSection {
 export const ADMIN_CATEGORIES: readonly AdminCategory[] = [
   {
     key: "infrastructure",
-    label: "Infrastructure",
+    labelKey: "admin.nav.category.infrastructure",
     sections: [
       section("nodes"),
       section("servers"),
@@ -345,12 +346,12 @@ export const ADMIN_CATEGORIES: readonly AdminCategory[] = [
   },
   {
     key: "access",
-    label: "Access",
+    labelKey: "admin.nav.category.access",
     sections: [section("users"), section("access"), section("organizations")],
   },
   {
     key: "operations",
-    label: "Operations",
+    labelKey: "admin.nav.category.operations",
     sections: [
       section("operations"),
       section("activity"),
@@ -361,7 +362,7 @@ export const ADMIN_CATEGORIES: readonly AdminCategory[] = [
   },
   {
     key: "media",
-    label: "Media",
+    labelKey: "admin.nav.category.media",
     sections: [
       section("media-templates"),
       section("media-isos"),
@@ -370,7 +371,7 @@ export const ADMIN_CATEGORIES: readonly AdminCategory[] = [
   },
   {
     key: "system",
-    label: "System",
+    labelKey: "admin.nav.category.system",
     sections: [
       section("settings"),
       section("platform"),

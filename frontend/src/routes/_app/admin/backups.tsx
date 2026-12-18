@@ -28,6 +28,7 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { useTranslation } from "@/lib/i18n"
 
 export const Route = createFileRoute("/_app/admin/backups")({
   beforeLoad: async ({ context }) => {
@@ -37,6 +38,7 @@ export const Route = createFileRoute("/_app/admin/backups")({
 })
 
 function BackupsScreen() {
+  const { t } = useTranslation()
   const destinations = useList(["backups", "destinations"], async () => {
     const { data } = await listBackupDestinations({ throwOnError: true })
 
@@ -130,12 +132,12 @@ function BackupsScreen() {
   return (
     <div className="flex flex-col gap-4">
       <AdminPageHeader
-        title="Backups"
-        description="Backup hosts, destinations, plans, settings, history, orphaned backups, and panel backups."
+        title={t("admin.backups.title")}
+        description={t("admin.backups.description")}
       />
 
       <Section
-        title="Destinations"
+        title={t("admin.backups.destinations")}
         error={
           destinations.error ??
           createDestination.error ??
@@ -144,34 +146,34 @@ function BackupsScreen() {
         }
       >
         <FormRow
-          submit="Add destination"
+          submit={t("admin.backups.addDestination")}
           pending={createDestination.isPending}
           onSubmit={() => createDestination.mutate(undefined)}
         >
           <Field
             id="dest-name"
-            label="Name"
+            label={t("common.name")}
             value={destName}
             onChange={setDestName}
             required
           />
           <Field
             id="dest-kind"
-            label="Kind"
+            label={t("common.kind")}
             value={destKind}
             onChange={setDestKind}
             required
           />
           <Field
             id="dest-directory"
-            label="Directory"
+            label={t("admin.backups.directory")}
             value={destDirectory}
             onChange={setDestDirectory}
             required
           />
           <Field
             id="dest-bucket"
-            label="Bucket"
+            label={t("admin.backups.bucket")}
             value={destBucket}
             onChange={setDestBucket}
           />
@@ -180,13 +182,19 @@ function BackupsScreen() {
           rows={destinations.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Kind", render: (row) => row.kind },
-            { header: "Directory", render: (row) => row.directory },
-            { header: "Bucket", render: (row) => row.bucket },
+            { header: t("common.name"), render: (row) => row.name },
+            { header: t("common.kind"), render: (row) => row.kind },
             {
-              header: "Credentials",
-              render: (row) => (row.has_credentials ? "stored" : "none"),
+              header: t("admin.backups.directory"),
+              render: (row) => row.directory,
+            },
+            { header: t("admin.backups.bucket"), render: (row) => row.bucket },
+            {
+              header: t("admin.backups.credentials"),
+              render: (row) =>
+                row.has_credentials
+                  ? t("admin.backups.stored")
+                  : t("common.none"),
             },
             {
               header: "",
@@ -198,7 +206,7 @@ function BackupsScreen() {
                     disabled={testDestination.isPending}
                     onClick={() => testDestination.mutate(row.id)}
                   >
-                    Test
+                    {t("common.test")}
                   </Button>
                   <Button
                     variant="destructive"
@@ -206,7 +214,7 @@ function BackupsScreen() {
                     disabled={removeDestination.isPending}
                     onClick={() => removeDestination.mutate(row.id)}
                   >
-                    Delete
+                    {t("common.delete")}
                   </Button>
                 </span>
               ),
@@ -216,52 +224,52 @@ function BackupsScreen() {
       </Section>
 
       <Section
-        title="Backup plans"
+        title={t("admin.backups.plans")}
         error={plans.error ?? createPlan.error ?? removePlan.error}
       >
         <FormRow
-          submit="Create plan"
+          submit={t("admin.backups.createPlan")}
           pending={createPlan.isPending}
           onSubmit={() => createPlan.mutate(undefined)}
         >
           <Field
             id="backup-plan-name"
-            label="Name"
+            label={t("common.name")}
             value={planName}
             onChange={setPlanName}
             required
           />
           <Field
             id="backup-plan-type"
-            label="Type"
+            label={t("common.type")}
             value={planType}
             onChange={setPlanType}
             required
           />
           <Field
             id="backup-plan-target"
-            label="Target"
+            label={t("common.target")}
             value={planTarget}
             onChange={setPlanTarget}
             required
           />
           <Field
             id="backup-plan-cron"
-            label="Frequency cron"
+            label={t("admin.backups.frequencyCron")}
             value={planCron}
             onChange={setPlanCron}
             required
           />
           <Field
             id="backup-plan-time"
-            label="Run time"
+            label={t("admin.backups.runTime")}
             value={planTime}
             onChange={setPlanTime}
             required
           />
           <Field
             id="backup-plan-rotation"
-            label="Rotation"
+            label={t("admin.backups.rotation")}
             type="number"
             value={planRotation}
             onChange={setPlanRotation}
@@ -272,12 +280,21 @@ function BackupsScreen() {
           rows={plans.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Type", render: (row) => row.backup_type },
-            { header: "Target", render: (row) => row.target },
-            { header: "Cron", render: (row) => row.frequency_cron },
-            { header: "Run time", render: (row) => row.run_time },
-            { header: "Rotation", render: (row) => row.rotation },
+            { header: t("common.name"), render: (row) => row.name },
+            { header: t("common.type"), render: (row) => row.backup_type },
+            { header: t("common.target"), render: (row) => row.target },
+            {
+              header: t("admin.backups.cron"),
+              render: (row) => row.frequency_cron,
+            },
+            {
+              header: t("admin.backups.runTime"),
+              render: (row) => row.run_time,
+            },
+            {
+              header: t("admin.backups.rotation"),
+              render: (row) => row.rotation,
+            },
             {
               header: "",
               render: (row) => (
@@ -287,7 +304,7 @@ function BackupsScreen() {
                   disabled={removePlan.isPending}
                   onClick={() => removePlan.mutate(row.id)}
                 >
-                  Delete
+                  {t("common.delete")}
                 </Button>
               ),
             },
@@ -295,39 +312,51 @@ function BackupsScreen() {
         />
       </Section>
 
-      <Section title="Backup history" error={history.error}>
+      <Section title={t("admin.backups.history")} error={history.error}>
         <DataTable
           rows={history.data ?? []}
           rowKey={(row, index) => `${row.backup.id}-${index}`}
           columns={[
-            { header: "Server", render: (row) => row.server_name },
-            { header: "Type", render: (row) => row.backup.backup_type },
-            { header: "Status", render: (row) => row.backup.status },
-            { header: "Created", render: (row) => row.backup.created_at },
-            { header: "Size", render: (row) => row.backup.size_bytes },
+            {
+              header: t("admin.backups.server"),
+              render: (row) => row.server_name,
+            },
+            {
+              header: t("common.type"),
+              render: (row) => row.backup.backup_type,
+            },
+            { header: t("common.status"), render: (row) => row.backup.status },
+            {
+              header: t("common.created"),
+              render: (row) => row.backup.created_at,
+            },
+            {
+              header: t("common.size"),
+              render: (row) => row.backup.size_bytes,
+            },
           ]}
         />
       </Section>
 
       <Section
-        title="Panel backups"
+        title={t("admin.backups.panelBackups")}
         error={panelBackups.error ?? recordPanel.error}
       >
         <FormRow
-          submit="Record backup"
+          submit={t("admin.backups.recordBackup")}
           pending={recordPanel.isPending}
           onSubmit={() => recordPanel.mutate(undefined)}
         >
           <Field
             id="panel-backup-location"
-            label="Location"
+            label={t("admin.backups.location")}
             value={backupLocation}
             onChange={setBackupLocation}
             required
           />
           <Field
             id="panel-backup-size"
-            label="Size bytes"
+            label={t("common.sizeBytes")}
             type="number"
             value={backupSize}
             onChange={setBackupSize}
@@ -338,9 +367,12 @@ function BackupsScreen() {
           rows={panelBackups.data ?? []}
           rowKey={(row, index) => `${row.created_at}-${index}`}
           columns={[
-            { header: "Created", render: (row) => row.created_at },
-            { header: "Location", render: (row) => row.location },
-            { header: "Size", render: (row) => row.size_bytes },
+            { header: t("common.created"), render: (row) => row.created_at },
+            {
+              header: t("admin.backups.location"),
+              render: (row) => row.location,
+            },
+            { header: t("common.size"), render: (row) => row.size_bytes },
           ]}
         />
       </Section>

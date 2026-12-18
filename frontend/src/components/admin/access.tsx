@@ -36,6 +36,7 @@ import {
 } from "@/components/ui/select"
 import { useSession } from "@/features/sessions/hooks"
 import { keys, toApiError } from "@/lib/api"
+import { useTranslation } from "@/lib/i18n"
 import { AdminPageHeader, ErrorAlert } from "./common"
 import { hasPermission } from "./permissions"
 import { adminKeys } from "./query-keys"
@@ -58,6 +59,7 @@ function roleDraft(role: RoleView | null): RoleDraft {
 export function AdminAccessScreen() {
   const queryClient = useQueryClient()
   const session = useSession()
+  const { t } = useTranslation()
   const account = session.data
   const canCreate = account ? hasPermission(account, "role create") : false
   const canUpdate = account ? hasPermission(account, "role update") : false
@@ -130,7 +132,7 @@ export function AdminAccessScreen() {
     },
     onSuccess: () => {
       setEditor(null)
-      toast.success("Role saved.")
+      toast.success(t("admin.access.saved"))
       void queryClient.invalidateQueries({ queryKey: adminKeys.roles })
       void queryClient.invalidateQueries({ queryKey: keys.users })
     },
@@ -141,7 +143,7 @@ export function AdminAccessScreen() {
       await deleteRoleById(id)
     },
     onSuccess: () => {
-      toast.success("Role deleted.")
+      toast.success(t("admin.access.deleted"))
       void queryClient.invalidateQueries({ queryKey: adminKeys.roles })
     },
   })
@@ -153,7 +155,7 @@ export function AdminAccessScreen() {
     onSuccess: () => {
       setAssignTarget(null)
       setAssignRoleId("")
-      toast.success("Role assigned.")
+      toast.success(t("admin.access.assigned"))
       void queryClient.invalidateQueries({ queryKey: keys.users })
     },
   })
@@ -181,13 +183,17 @@ export function AdminAccessScreen() {
       accessorKey: "name",
       id: "name",
       header: ({ column }) => (
-        <DataGridColumnHeader title="Role" column={column} visibility />
+        <DataGridColumnHeader
+          title={t("common.role")}
+          column={column}
+          visibility
+        />
       ),
       cell: ({ row }) => (
         <div className="flex items-center gap-2">
           <span className="font-medium">{row.original.name}</span>
           {row.original.built_in ? (
-            <Badge variant="secondary">built-in</Badge>
+            <Badge variant="secondary">{t("admin.access.builtIn")}</Badge>
           ) : null}
         </div>
       ),
@@ -198,11 +204,17 @@ export function AdminAccessScreen() {
     {
       id: "permissions",
       header: ({ column }) => (
-        <DataGridColumnHeader title="Permissions" column={column} visibility />
+        <DataGridColumnHeader
+          title={t("common.permissions")}
+          column={column}
+          visibility
+        />
       ),
       cell: ({ row }) => (
         <span className="text-xs text-muted-foreground">
-          {row.original.permissions.length} granted
+          {t("admin.access.granted", {
+            count: row.original.permissions.length,
+          })}
         </span>
       ),
       enableSorting: false,
@@ -213,7 +225,7 @@ export function AdminAccessScreen() {
       id: "nodes",
       header: ({ column }) => (
         <DataGridColumnHeader
-          title="Node restriction"
+          title={t("admin.access.nodeRestriction")}
           column={column}
           visibility
         />
@@ -221,7 +233,7 @@ export function AdminAccessScreen() {
       cell: ({ row }) =>
         row.original.node_ids && row.original.node_ids.length > 0
           ? row.original.node_ids.join(", ")
-          : "unrestricted",
+          : t("admin.access.unrestricted"),
       enableSorting: false,
       enableHiding: true,
       enableResizing: false,
@@ -240,7 +252,7 @@ export function AdminAccessScreen() {
                 setDraft(roleDraft(row.original))
               }}
             >
-              Edit
+              {t("common.edit")}
             </Button>
           ) : null}
           {canDelete && !row.original.built_in ? (
@@ -252,7 +264,7 @@ export function AdminAccessScreen() {
                 remove.mutate(row.original.id)
               }}
             >
-              Delete
+              {t("common.delete")}
             </Button>
           ) : null}
         </div>
@@ -269,7 +281,11 @@ export function AdminAccessScreen() {
       accessorKey: "email",
       id: "account",
       header: ({ column }) => (
-        <DataGridColumnHeader title="Account" column={column} visibility />
+        <DataGridColumnHeader
+          title={t("common.account")}
+          column={column}
+          visibility
+        />
       ),
       cell: ({ row }) => (
         <div className="flex items-center gap-2.5">
@@ -284,9 +300,13 @@ export function AdminAccessScreen() {
     {
       id: "roles",
       header: ({ column }) => (
-        <DataGridColumnHeader title="Roles" column={column} visibility />
+        <DataGridColumnHeader
+          title={t("common.roles")}
+          column={column}
+          visibility
+        />
       ),
-      cell: ({ row }) => row.original.roles.join(", ") || "none",
+      cell: ({ row }) => row.original.roles.join(", ") || t("common.none"),
       enableSorting: false,
       enableHiding: true,
       enableResizing: false,
@@ -303,7 +323,7 @@ export function AdminAccessScreen() {
             setAssignRoleId("")
           }}
         >
-          Assign role
+          {t("admin.access.assignRole")}
         </Button>
       ),
       size: 140,
@@ -316,8 +336,8 @@ export function AdminAccessScreen() {
   return (
     <div className="flex flex-col gap-4">
       <AdminPageHeader
-        title="Access Control"
-        description="Roles, permissions, and assignments."
+        title={t("admin.access.title")}
+        description={t("admin.access.description")}
         actions={
           canCreate ? (
             <Button
@@ -326,7 +346,7 @@ export function AdminAccessScreen() {
                 setDraft(roleDraft(null))
               }}
             >
-              New role
+              {t("admin.access.newRole")}
             </Button>
           ) : null
         }
@@ -335,15 +355,17 @@ export function AdminAccessScreen() {
       <ErrorAlert error={failure} />
 
       <DataGridCard
-        title="Roles"
-        description="Permission sets assignable to accounts."
+        title={t("admin.access.roles")}
+        description={t("admin.access.rolesDesc")}
         columns={roleColumns}
         data={roles.data ?? []}
         getRowId={(role) => role.id}
       />
 
       <section className="flex flex-col gap-2">
-        <h2 className="text-sm font-semibold">Permission catalog</h2>
+        <h2 className="text-sm font-semibold">
+          {t("admin.access.permissionCatalog")}
+        </h2>
         <div className="grid gap-2 sm:grid-cols-2">
           {(permissions.data?.groups ?? []).map((group) => (
             <div key={group.resource} className="rounded-lg border p-3">
@@ -362,8 +384,8 @@ export function AdminAccessScreen() {
 
       {canAssign ? (
         <DataGridCard
-          title="Assignments"
-          description="Accounts and the roles they currently hold."
+          title={t("admin.access.assignments")}
+          description={t("admin.access.assignmentsDesc")}
           columns={assignmentColumns}
           data={users.data ?? []}
           getRowId={(user) => user.id}
@@ -375,11 +397,12 @@ export function AdminAccessScreen() {
           <DialogContent>
             <DialogHeader>
               <DialogTitle>
-                {editor.role ? "Edit role" : "New role"}
+                {editor.role
+                  ? t("admin.access.editRole")
+                  : t("admin.access.newRole")}
               </DialogTitle>
               <DialogDescription>
-                Choose the permissions this role grants and optionally limit it
-                to nodes.
+                {t("admin.access.roleDialogDesc")}
               </DialogDescription>
             </DialogHeader>
             <form
@@ -393,7 +416,7 @@ export function AdminAccessScreen() {
               }}
             >
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="role-name">Name</Label>
+                <Label htmlFor="role-name">{t("common.name")}</Label>
                 <Input
                   id="role-name"
                   required
@@ -405,7 +428,7 @@ export function AdminAccessScreen() {
               </div>
 
               <div className="flex flex-col gap-1.5">
-                <Label>Permissions</Label>
+                <Label>{t("common.permissions")}</Label>
                 <div className="max-h-56 overflow-y-auto rounded-lg border p-2">
                   {(permissions.data?.groups ?? []).map((group) => (
                     <div key={group.resource} className="mb-2">
@@ -441,7 +464,7 @@ export function AdminAccessScreen() {
 
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="role-nodes">
-                  Node restriction (comma-separated ids, blank for unrestricted)
+                  {t("admin.access.nodeRestrictionLabel")}
                 </Label>
                 <Input
                   id="role-nodes"
@@ -460,7 +483,7 @@ export function AdminAccessScreen() {
 
               <DialogFooter>
                 <Button type="submit" disabled={save.isPending}>
-                  {save.isPending ? "Saving" : "Save"}
+                  {save.isPending ? t("common.saving") : t("common.save")}
                 </Button>
               </DialogFooter>
             </form>
@@ -472,9 +495,11 @@ export function AdminAccessScreen() {
         <Dialog open onOpenChange={(open) => !open && setAssignTarget(null)}>
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>Assign role</DialogTitle>
+              <DialogTitle>{t("admin.access.assignRole")}</DialogTitle>
               <DialogDescription>
-                Choose a role for {assignTarget.email}.
+                {t("admin.access.assignRoleDesc", {
+                  email: assignTarget.email,
+                })}
               </DialogDescription>
             </DialogHeader>
             <form
@@ -490,10 +515,10 @@ export function AdminAccessScreen() {
               }}
             >
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="access-assign-role">Role</Label>
+                <Label htmlFor="access-assign-role">{t("common.role")}</Label>
                 <Select value={assignRoleId} onValueChange={setAssignRoleId}>
                   <SelectTrigger id="access-assign-role" className="w-full">
-                    <SelectValue placeholder="Pick a role" />
+                    <SelectValue placeholder={t("admin.access.pickRole")} />
                   </SelectTrigger>
                   <SelectContent>
                     {assignableRoles.map((role: RoleView) => (
@@ -509,7 +534,9 @@ export function AdminAccessScreen() {
                   type="submit"
                   disabled={assign.isPending || assignRoleId === ""}
                 >
-                  {assign.isPending ? "Assigning" : "Assign"}
+                  {assign.isPending
+                    ? t("admin.access.assigning")
+                    : t("admin.access.assign")}
                 </Button>
               </DialogFooter>
             </form>

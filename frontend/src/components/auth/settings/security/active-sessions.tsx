@@ -19,6 +19,7 @@ import {
   useRevokeOtherSessions,
   useRevokeSession,
 } from "@/features/sessions/hooks"
+import { useTranslation } from "@/lib/i18n"
 
 export type ActiveSessionsProps = {
   className?: string
@@ -31,6 +32,7 @@ function isMobile(userAgent: string | null | undefined) {
 
 /// The caller's device sessions with revoke controls.
 export function ActiveSessions({ className }: ActiveSessionsProps) {
+  const { t } = useTranslation()
   const sessions = useDeviceSessions()
   const revoke = useRevokeSession()
   const revokeOthers = useRevokeOtherSessions()
@@ -40,7 +42,7 @@ export function ActiveSessions({ className }: ActiveSessionsProps) {
   async function revokeOne(id: string) {
     try {
       await revoke.mutateAsync(id)
-      toast.success("Session revoked.")
+      toast.success(t("auth.security.sessionRevoked"))
     } catch (error) {
       toast.error(errorMessage(error))
     }
@@ -49,7 +51,7 @@ export function ActiveSessions({ className }: ActiveSessionsProps) {
   async function revokeAllOthers() {
     try {
       await revokeOthers.mutateAsync()
-      toast.success("Other sessions revoked.")
+      toast.success(t("auth.security.otherSessionsRevoked"))
     } catch (error) {
       toast.error(errorMessage(error))
     }
@@ -57,7 +59,9 @@ export function ActiveSessions({ className }: ActiveSessionsProps) {
 
   return (
     <div>
-      <h2 className="mb-3 text-sm font-semibold">Active sessions</h2>
+      <h2 className="mb-3 text-sm font-semibold">
+        {t("auth.security.sessions")}
+      </h2>
       <Card className={cn("gap-0 p-0", className)}>
         <CardContent className="p-0">
           {sessions.isPending ? (
@@ -70,7 +74,7 @@ export function ActiveSessions({ className }: ActiveSessionsProps) {
             </div>
           ) : list.length === 0 ? (
             <p className="p-4 text-sm text-muted-foreground">
-              No active sessions.
+              {t("auth.security.noSessions")}
             </p>
           ) : (
             <div className="divide-y">
@@ -87,7 +91,9 @@ export function ActiveSessions({ className }: ActiveSessionsProps) {
                     <ItemTitle>
                       {session.name}
                       {session.current && (
-                        <Badge variant="secondary">Current</Badge>
+                        <Badge variant="secondary">
+                          {t("auth.security.current")}
+                        </Badge>
                       )}
                     </ItemTitle>
                     <ItemDescription>
@@ -102,7 +108,9 @@ export function ActiveSessions({ className }: ActiveSessionsProps) {
                         type="button"
                         variant="ghost"
                         size="icon-sm"
-                        aria-label={`Revoke ${session.name}`}
+                        aria-label={t("auth.security.revokeSession", {
+                          name: session.name,
+                        })}
                         disabled={revoke.isPending}
                         onClick={() => void revokeOne(session.id)}
                       >
@@ -124,7 +132,7 @@ export function ActiveSessions({ className }: ActiveSessionsProps) {
               disabled={revokeOthers.isPending}
               onClick={() => void revokeAllOthers()}
             >
-              Revoke other sessions
+              {t("auth.security.revokeOthers")}
             </Button>
           </div>
         )}

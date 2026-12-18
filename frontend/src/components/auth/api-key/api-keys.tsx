@@ -31,6 +31,7 @@ import {
   useCreateApiKey,
   useRevokeApiKey,
 } from "@/features/settings/hooks"
+import { useTranslation } from "@/lib/i18n"
 
 export type ApiKeysProps = {
   className?: string
@@ -46,6 +47,7 @@ export function ApiKeys({
   hideCreate,
   hideDelete,
 }: ApiKeysProps) {
+  const { t } = useTranslation()
   const keys = useApiKeys(organizationId)
   const create = useCreateApiKey(organizationId)
   const revoke = useRevokeApiKey(organizationId)
@@ -72,7 +74,7 @@ export function ApiKeys({
       setName("")
       setScope("")
       setCopied(false)
-      toast.success("API key created.")
+      toast.success(t("auth.apiKeys.created"))
     } catch (error) {
       toast.error(errorMessage(error))
     }
@@ -84,14 +86,14 @@ export function ApiKeys({
       await navigator.clipboard.writeText(secret)
       setCopied(true)
     } catch {
-      toast.error("Could not copy the secret.")
+      toast.error(t("auth.apiKeys.copyError"))
     }
   }
 
   async function revokeOne(id: string) {
     try {
       await revoke.mutateAsync(id)
-      toast.success("API key revoked.")
+      toast.success(t("auth.apiKeys.revoked"))
     } catch (error) {
       toast.error(errorMessage(error))
     }
@@ -110,11 +112,13 @@ export function ApiKeys({
   return (
     <div className={className}>
       <div className="mb-3 flex items-end justify-between gap-3">
-        <h2 className="truncate text-sm font-semibold">API keys</h2>
+        <h2 className="truncate text-sm font-semibold">
+          {t("auth.apiKeys.title")}
+        </h2>
         {!hideCreate && (
           <Button size="sm" onClick={() => setCreateOpen(true)}>
             <Plus className="size-4" />
-            Create API key
+            {t("auth.apiKeys.create")}
           </Button>
         )}
       </div>
@@ -130,7 +134,7 @@ export function ApiKeys({
             </p>
           ) : list.length === 0 ? (
             <p className="p-4 text-sm text-muted-foreground">
-              No API keys yet.
+              {t("auth.apiKeys.empty")}
             </p>
           ) : (
             <div className="divide-y">
@@ -147,12 +151,14 @@ export function ApiKeys({
                     <ItemDescription>
                       {key.scope.length > 0
                         ? key.scope.join(", ")
-                        : "No scope restrictions"}
-                      {key.expires_at ? ` · Expires ${key.expires_at}` : ""}
+                        : t("auth.apiKeys.noScope")}
+                      {key.expires_at
+                        ? t("auth.apiKeys.expires", { time: key.expires_at })
+                        : ""}
                       {key.last_used_at
-                        ? ` · Last used ${key.last_used_at}`
-                        : " · Never used"}
-                      {key.revoked_at ? " · Revoked" : ""}
+                        ? t("auth.apiKeys.lastUsed", { time: key.last_used_at })
+                        : t("auth.apiKeys.neverUsed")}
+                      {key.revoked_at ? t("auth.apiKeys.revokedTag") : ""}
                     </ItemDescription>
                   </ItemContent>
                   {!hideDelete && !key.revoked_at && (
@@ -161,7 +167,9 @@ export function ApiKeys({
                         type="button"
                         variant="ghost"
                         size="icon-sm"
-                        aria-label={`Revoke ${key.name}`}
+                        aria-label={t("auth.apiKeys.revoke", {
+                          name: key.name,
+                        })}
                         disabled={revoke.isPending}
                         onClick={() => void revokeOne(key.id)}
                       >
@@ -181,37 +189,43 @@ export function ApiKeys({
           {secret ? (
             <div className="flex flex-col gap-4">
               <DialogHeader>
-                <DialogTitle>API key created</DialogTitle>
+                <DialogTitle>{t("auth.apiKeys.secretTitle")}</DialogTitle>
                 <DialogDescription>
-                  Copy this secret now. It will not be shown again.
+                  {t("auth.apiKeys.secretDesc")}
                 </DialogDescription>
               </DialogHeader>
               <div className="flex gap-2">
-                <Input readOnly value={secret} aria-label="API key secret" />
+                <Input
+                  readOnly
+                  value={secret}
+                  aria-label={t("auth.apiKeys.secretLabel")}
+                />
                 <Button
                   type="button"
                   variant="outline"
                   onClick={() => void copySecret()}
                 >
-                  {copied ? "Copied" : "Copy"}
+                  {copied ? t("auth.apiKeys.copied") : t("common.copy")}
                 </Button>
               </div>
               <DialogFooter>
                 <Button type="button" onClick={() => closeCreate(false)}>
-                  Done
+                  {t("common.done")}
                 </Button>
               </DialogFooter>
             </div>
           ) : (
             <form onSubmit={submit} className="flex flex-col gap-4">
               <DialogHeader>
-                <DialogTitle>Create API key</DialogTitle>
+                <DialogTitle>{t("auth.apiKeys.create")}</DialogTitle>
                 <DialogDescription>
-                  Name the key and optionally limit its permissions.
+                  {t("auth.apiKeys.createDesc")}
                 </DialogDescription>
               </DialogHeader>
               <Field>
-                <FieldLabel htmlFor="api-key-name">Name</FieldLabel>
+                <FieldLabel htmlFor="api-key-name">
+                  {t("common.name")}
+                </FieldLabel>
                 <Input
                   id="api-key-name"
                   value={name}
@@ -222,7 +236,7 @@ export function ApiKeys({
               </Field>
               <Field>
                 <FieldLabel htmlFor="api-key-scope">
-                  Permissions (comma separated)
+                  {t("auth.apiKeys.permissions")}
                 </FieldLabel>
                 <Input
                   id="api-key-scope"
@@ -235,11 +249,11 @@ export function ApiKeys({
               <DialogFooter>
                 <DialogClose asChild>
                   <Button type="button" variant="outline">
-                    Cancel
+                    {t("common.cancel")}
                   </Button>
                 </DialogClose>
                 <Button type="submit" disabled={create.isPending}>
-                  Create API key
+                  {t("auth.apiKeys.create")}
                 </Button>
               </DialogFooter>
             </form>

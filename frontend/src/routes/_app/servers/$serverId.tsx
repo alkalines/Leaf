@@ -295,7 +295,9 @@ function ServerDetail() {
               </TabsTrigger>
             ) : null}
             {tabs.has("files") ? (
-              <TabsTrigger value="files">Files</TabsTrigger>
+              <TabsTrigger value="files">
+                {t("servers.detail.tab.files")}
+              </TabsTrigger>
             ) : null}
             {tabs.has("lifecycle") ? (
               <TabsTrigger value="lifecycle">

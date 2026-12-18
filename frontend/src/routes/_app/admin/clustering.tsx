@@ -30,6 +30,7 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { useTranslation } from "@/lib/i18n"
 
 export const Route = createFileRoute("/_app/admin/clustering")({
   beforeLoad: async ({ context }) => {
@@ -46,6 +47,7 @@ export const Route = createFileRoute("/_app/admin/clustering")({
 })
 
 function ClusteringScreen() {
+  const { t } = useTranslation()
   const nodeGroups = useList(["clustering", "node-groups"], async () => {
     const { data } = await listNodeGroups({ throwOnError: true })
 
@@ -150,12 +152,12 @@ function ClusteringScreen() {
   return (
     <div className="flex flex-col gap-4">
       <AdminPageHeader
-        title="Clustering"
-        description="Node groups, server groups, imports, baremetal, load balancers, and passthrough devices."
+        title={t("admin.clustering.title")}
+        description={t("admin.clustering.description")}
       />
 
       <Section
-        title="Node groups"
+        title={t("admin.clustering.nodeGroups")}
         error={
           nodeGroups.error ??
           createNodeGroupAction.error ??
@@ -164,20 +166,20 @@ function ClusteringScreen() {
         }
       >
         <FormRow
-          submit="Create node group"
+          submit={t("admin.clustering.createNodeGroup")}
           pending={createNodeGroupAction.isPending}
           onSubmit={() => createNodeGroupAction.mutate(undefined)}
         >
           <Field
             id="node-group-name"
-            label="Name"
+            label={t("common.name")}
             value={nodeGroupName}
             onChange={setNodeGroupName}
             required
           />
         </FormRow>
         <FormRow
-          submit="Add node"
+          submit={t("admin.clustering.addNode")}
           pending={addNode.isPending}
           onSubmit={() => addNode.mutate(undefined)}
         >
@@ -187,7 +189,9 @@ function ClusteringScreen() {
               value={nodeGroupPick}
               onChange={setNodeGroupPick}
             >
-              <SelectOption value="">Pick a group</SelectOption>
+              <SelectOption value="">
+                {t("admin.clustering.pickGroup")}
+              </SelectOption>
               {(nodeGroups.data ?? []).map((group) => (
                 <SelectOption key={group.id} value={group.id}>
                   {group.name}
@@ -197,7 +201,7 @@ function ClusteringScreen() {
           </div>
           <Field
             id="node-group-node"
-            label="Node id"
+            label={t("admin.clustering.nodeId")}
             value={nodeId}
             onChange={setNodeId}
             required
@@ -207,8 +211,11 @@ function ClusteringScreen() {
           rows={nodeGroups.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Nodes", render: (row) => row.nodes.join(", ") },
+            { header: t("common.name"), render: (row) => row.name },
+            {
+              header: t("admin.nav.section.nodes"),
+              render: (row) => row.nodes.join(", "),
+            },
             {
               header: "",
               render: (row) => (
@@ -218,7 +225,7 @@ function ClusteringScreen() {
                   disabled={removeNodeGroup.isPending}
                   onClick={() => removeNodeGroup.mutate(row.id)}
                 >
-                  Delete
+                  {t("common.delete")}
                 </Button>
               ),
             },
@@ -227,7 +234,7 @@ function ClusteringScreen() {
       </Section>
 
       <Section
-        title="Server groups"
+        title={t("admin.clustering.serverGroups")}
         error={
           serverGroups.error ??
           createServerGroupAction.error ??
@@ -236,20 +243,20 @@ function ClusteringScreen() {
         }
       >
         <FormRow
-          submit="Create server group"
+          submit={t("admin.clustering.createServerGroup")}
           pending={createServerGroupAction.isPending}
           onSubmit={() => createServerGroupAction.mutate(undefined)}
         >
           <Field
             id="server-group-name"
-            label="Name"
+            label={t("common.name")}
             value={serverGroupName}
             onChange={setServerGroupName}
             required
           />
         </FormRow>
         <FormRow
-          submit="Add server"
+          submit={t("admin.clustering.addServer")}
           pending={addServer.isPending}
           onSubmit={() => addServer.mutate(undefined)}
         >
@@ -259,7 +266,9 @@ function ClusteringScreen() {
               value={serverGroupPick}
               onChange={setServerGroupPick}
             >
-              <SelectOption value="">Pick a group</SelectOption>
+              <SelectOption value="">
+                {t("admin.clustering.pickGroup")}
+              </SelectOption>
               {(serverGroups.data ?? []).map((group) => (
                 <SelectOption key={group.id} value={group.id}>
                   {group.name}
@@ -269,7 +278,7 @@ function ClusteringScreen() {
           </div>
           <Field
             id="server-group-server"
-            label="Server id"
+            label={t("admin.clustering.serverId")}
             value={serverId}
             onChange={setServerId}
             required
@@ -279,8 +288,11 @@ function ClusteringScreen() {
           rows={serverGroups.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Members", render: (row) => row.members.join(", ") },
+            { header: t("common.name"), render: (row) => row.name },
+            {
+              header: t("common.members"),
+              render: (row) => row.members.join(", "),
+            },
             {
               header: "",
               render: (row) => (
@@ -290,7 +302,7 @@ function ClusteringScreen() {
                   disabled={removeServerGroup.isPending}
                   onClick={() => removeServerGroup.mutate(row.id)}
                 >
-                  Delete
+                  {t("common.delete")}
                 </Button>
               ),
             },
@@ -299,11 +311,11 @@ function ClusteringScreen() {
       </Section>
 
       <Section
-        title="Import sources"
+        title={t("admin.clustering.importSources")}
         error={imports.error ?? setDiscovered.error}
       >
         <FormRow
-          submit="Mark discovered empty"
+          submit={t("admin.clustering.markDiscovered")}
           pending={setDiscovered.isPending}
           onSubmit={() => setDiscovered.mutate(undefined)}
         >
@@ -313,7 +325,9 @@ function ClusteringScreen() {
               value={importSourceId}
               onChange={setImportSourceId}
             >
-              <SelectOption value="">Pick a source</SelectOption>
+              <SelectOption value="">
+                {t("admin.clustering.pickSource")}
+              </SelectOption>
               {(imports.data ?? []).map((source) => (
                 <SelectOption key={source.id} value={source.id}>
                   {source.platform} {source.address}
@@ -326,53 +340,83 @@ function ClusteringScreen() {
           rows={imports.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Platform", render: (row) => row.platform },
-            { header: "Address", render: (row) => row.address },
             {
-              header: "Credentials",
-              render: (row) => (row.has_credentials ? "stored" : "none"),
+              header: t("admin.clustering.platform"),
+              render: (row) => row.platform,
+            },
+            { header: t("common.address"), render: (row) => row.address },
+            {
+              header: t("admin.clustering.credentials"),
+              render: (row) =>
+                row.has_credentials
+                  ? t("admin.clustering.stored")
+                  : t("common.none"),
             },
             {
-              header: "Discovered",
+              header: t("admin.clustering.discovered"),
               render: (row) => row.discovered.length,
             },
           ]}
         />
       </Section>
 
-      <Section title="Baremetal" error={baremetal.error}>
+      <Section title={t("admin.clustering.baremetal")} error={baremetal.error}>
         <DataTable
           rows={baremetal.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Controller", render: (row) => row.controller },
-            { header: "Address", render: (row) => row.management_address },
-            { header: "Hardware", render: (row) => row.hardware },
-            { header: "Health", render: (row) => row.health },
+            { header: t("common.name"), render: (row) => row.name },
             {
-              header: "Power",
-              render: (row) => (row.powered_on ? "on" : "off"),
+              header: t("admin.clustering.controller"),
+              render: (row) => row.controller,
+            },
+            {
+              header: t("common.address"),
+              render: (row) => row.management_address,
+            },
+            {
+              header: t("admin.clustering.hardware"),
+              render: (row) => row.hardware,
+            },
+            {
+              header: t("admin.clustering.health"),
+              render: (row) => row.health,
+            },
+            {
+              header: t("admin.clustering.power"),
+              render: (row) =>
+                row.powered_on
+                  ? t("admin.clustering.on")
+                  : t("admin.clustering.off"),
             },
           ]}
         />
       </Section>
 
-      <Section title="Load balancers" error={balancers.error}>
+      <Section
+        title={t("admin.clustering.loadBalancers")}
+        error={balancers.error}
+      >
         <DataTable
           rows={balancers.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Name", render: (row) => row.name },
+            { header: t("common.name"), render: (row) => row.name },
             {
-              header: "Address",
+              header: t("common.address"),
               render: (row) => `${row.address}:${row.port}`,
             },
-            { header: "Algorithm", render: (row) => row.algorithm },
-            { header: "Mode", render: (row) => row.mode },
-            { header: "Members", render: (row) => row.members.length },
             {
-              header: "Requests/s",
+              header: t("admin.clustering.algorithm"),
+              render: (row) => row.algorithm,
+            },
+            { header: t("admin.clustering.mode"), render: (row) => row.mode },
+            {
+              header: t("common.members"),
+              render: (row) => row.members.length,
+            },
+            {
+              header: t("admin.clustering.requests"),
               render: (row) => row.requests_per_second,
             },
           ]}
@@ -380,17 +424,17 @@ function ClusteringScreen() {
       </Section>
 
       <Section
-        title="Passthrough devices"
+        title={t("admin.clustering.passthrough")}
         error={passthrough.error ?? refreshPassthrough.error}
       >
         <FormRow
-          submit="Refresh node devices"
+          submit={t("admin.clustering.refreshDevices")}
           pending={refreshPassthrough.isPending}
           onSubmit={() => refreshPassthrough.mutate(refreshTarget)}
         >
           <Field
             id="passthrough-node"
-            label="Node id"
+            label={t("admin.clustering.nodeId")}
             value={refreshTarget}
             onChange={setRefreshTarget}
             required
@@ -400,16 +444,23 @@ function ClusteringScreen() {
           rows={passthrough.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Kind", render: (row) => row.kind },
+            { header: t("admin.clustering.kind"), render: (row) => row.kind },
             {
-              header: "Device",
+              header: t("admin.clustering.device"),
               render: (row) => `${row.vendor_id}:${row.product_id}`,
             },
-            { header: "Node", render: (row) => row.node_id },
-            { header: "Assigned", render: (row) => row.assigned_to ?? "" },
             {
-              header: "VGA",
-              render: (row) => (row.vga_controller ? "yes" : "no"),
+              header: t("admin.clustering.node"),
+              render: (row) => row.node_id,
+            },
+            {
+              header: t("admin.clustering.assigned"),
+              render: (row) => row.assigned_to ?? "",
+            },
+            {
+              header: t("admin.clustering.vga"),
+              render: (row) =>
+                row.vga_controller ? t("common.yes") : t("common.no"),
             },
           ]}
         />

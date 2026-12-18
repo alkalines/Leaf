@@ -30,6 +30,7 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { useTranslation } from "@/lib/i18n"
 
 export const Route = createFileRoute("/_app/admin/storage")({
   beforeLoad: async ({ context }) => {
@@ -42,6 +43,7 @@ export const Route = createFileRoute("/_app/admin/storage")({
 })
 
 function StorageScreen() {
+  const { t } = useTranslation()
   const pools = useList(["storage", "pools"], async () => {
     const { data } = await listStoragePools({ throwOnError: true })
 
@@ -157,36 +159,36 @@ function StorageScreen() {
   return (
     <div className="flex flex-col gap-4">
       <AdminPageHeader
-        title="Storage"
-        description="Storage pools, servers, volumes, and orphaned disks."
+        title={t("admin.storage.title")}
+        description={t("admin.storage.description")}
       />
 
       <Section
-        title="Storage pools"
+        title={t("admin.storage.pools")}
         error={pools.error ?? createPool.error ?? removePool.error}
       >
         <FormRow
-          submit="Create pool"
+          submit={t("admin.storage.createPool")}
           pending={createPool.isPending}
           onSubmit={() => createPool.mutate(undefined)}
         >
           <Field
             id="pool-name"
-            label="Name"
+            label={t("common.name")}
             value={poolName}
             onChange={setPoolName}
             required
           />
           <Field
             id="pool-kind"
-            label="Kind"
+            label={t("common.kind")}
             value={poolKind}
             onChange={setPoolKind}
             required
           />
           <Field
             id="pool-path"
-            label="Path"
+            label={t("common.path")}
             value={poolPath}
             onChange={setPoolPath}
             required
@@ -196,18 +198,18 @@ function StorageScreen() {
           rows={pools.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Kind", render: (row) => row.kind },
-            { header: "Path", render: (row) => row.path },
+            { header: t("common.name"), render: (row) => row.name },
+            { header: t("common.kind"), render: (row) => row.kind },
+            { header: t("common.path"), render: (row) => row.path },
             {
-              header: "Used",
+              header: t("admin.storage.used"),
               render: (row) =>
-                row.used_bytes == null ? "unknown" : row.used_bytes,
+                row.used_bytes == null ? t("common.unknown") : row.used_bytes,
             },
             {
-              header: "Total",
+              header: t("admin.storage.total"),
               render: (row) =>
-                row.total_bytes == null ? "unknown" : row.total_bytes,
+                row.total_bytes == null ? t("common.unknown") : row.total_bytes,
             },
             {
               header: "",
@@ -218,7 +220,7 @@ function StorageScreen() {
                   disabled={removePool.isPending}
                   onClick={() => removePool.mutate(row.id)}
                 >
-                  Delete
+                  {t("common.delete")}
                 </Button>
               ),
             },
@@ -227,31 +229,31 @@ function StorageScreen() {
       </Section>
 
       <Section
-        title="Storage servers"
+        title={t("admin.storage.servers")}
         error={servers.error ?? createServer.error}
       >
         <FormRow
-          submit="Add storage server"
+          submit={t("admin.storage.addServer")}
           pending={createServer.isPending}
           onSubmit={() => createServer.mutate(undefined)}
         >
           <Field
             id="storage-server-name"
-            label="Name"
+            label={t("common.name")}
             value={serverName}
             onChange={setServerName}
             required
           />
           <Field
             id="storage-server-kind"
-            label="Kind"
+            label={t("common.kind")}
             value={serverKind}
             onChange={setServerKind}
             required
           />
           <Field
             id="storage-server-address"
-            label="Address"
+            label={t("common.address")}
             value={serverAddress}
             onChange={setServerAddress}
             required
@@ -261,19 +263,22 @@ function StorageScreen() {
           rows={servers.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Kind", render: (row) => row.kind },
-            { header: "Address", render: (row) => row.address },
+            { header: t("common.name"), render: (row) => row.name },
+            { header: t("common.kind"), render: (row) => row.kind },
+            { header: t("common.address"), render: (row) => row.address },
             {
-              header: "Credentials",
-              render: (row) => (row.has_credentials ? "stored" : "none"),
+              header: t("admin.storage.credentials"),
+              render: (row) =>
+                row.has_credentials
+                  ? t("admin.storage.stored")
+                  : t("common.none"),
             },
           ]}
         />
       </Section>
 
       <Section
-        title="Volumes"
+        title={t("admin.storage.volumes")}
         error={
           volumes.error ??
           createVolumeAction.error ??
@@ -284,13 +289,13 @@ function StorageScreen() {
         }
       >
         <FormRow
-          submit="Create volume"
+          submit={t("admin.storage.createVolume")}
           pending={createVolumeAction.isPending}
           onSubmit={() => createVolumeAction.mutate(undefined)}
         >
           <Field
             id="volume-name"
-            label="Name"
+            label={t("common.name")}
             value={volumeName}
             onChange={setVolumeName}
             required
@@ -301,7 +306,9 @@ function StorageScreen() {
               value={volumePool}
               onChange={setVolumePool}
             >
-              <SelectOption value="">Pick a pool</SelectOption>
+              <SelectOption value="">
+                {t("admin.storage.pickPool")}
+              </SelectOption>
               {(pools.data ?? []).map((pool) => (
                 <SelectOption key={pool.id} value={pool.id}>
                   {pool.name}
@@ -311,7 +318,7 @@ function StorageScreen() {
           </div>
           <Field
             id="volume-size"
-            label="Size GB"
+            label={t("admin.storage.sizeGb")}
             type="number"
             value={volumeSize}
             onChange={setVolumeSize}
@@ -319,7 +326,7 @@ function StorageScreen() {
           />
           <Field
             id="volume-format"
-            label="Format"
+            label={t("common.format")}
             value={volumeFormat}
             onChange={setVolumeFormat}
             required
@@ -329,12 +336,12 @@ function StorageScreen() {
           rows={volumes.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Pool", render: (row) => row.pool_id },
-            { header: "Size GB", render: (row) => row.size_gb },
-            { header: "Format", render: (row) => row.format },
+            { header: t("common.name"), render: (row) => row.name },
+            { header: t("admin.storage.pool"), render: (row) => row.pool_id },
+            { header: t("admin.storage.sizeGb"), render: (row) => row.size_gb },
+            { header: t("common.format"), render: (row) => row.format },
             {
-              header: "Server",
+              header: t("admin.storage.server"),
               render: (row) =>
                 row.server_id ? (
                   <span className="flex items-center gap-2">
@@ -345,14 +352,16 @@ function StorageScreen() {
                       disabled={detach.isPending}
                       onClick={() => detach.mutate(row.id)}
                     >
-                      Detach
+                      {t("admin.storage.detach")}
                     </Button>
                   </span>
                 ) : (
                   <span className="flex items-center gap-2">
                     <Input
-                      aria-label={`Server for ${row.name}`}
-                      placeholder="Server id"
+                      aria-label={t("admin.storage.serverFor", {
+                        name: row.name,
+                      })}
+                      placeholder={t("admin.storage.serverId")}
                       value={attachTarget[row.id] ?? ""}
                       onChange={(event) =>
                         setAttachTarget((previous) => ({
@@ -374,17 +383,19 @@ function StorageScreen() {
                         })
                       }
                     >
-                      Attach
+                      {t("admin.storage.attach")}
                     </Button>
                   </span>
                 ),
             },
             {
-              header: "Resize",
+              header: t("admin.storage.resize"),
               render: (row) => (
                 <span className="flex items-center gap-2">
                   <Input
-                    aria-label={`New size for ${row.name}`}
+                    aria-label={t("admin.storage.newSizeFor", {
+                      name: row.name,
+                    })}
                     type="number"
                     placeholder="GB"
                     value={resizeTarget[row.id] ?? ""}
@@ -408,7 +419,7 @@ function StorageScreen() {
                       })
                     }
                   >
-                    Resize
+                    {t("admin.storage.resize")}
                   </Button>
                 </span>
               ),
@@ -422,7 +433,7 @@ function StorageScreen() {
                   disabled={removeVolume.isPending}
                   onClick={() => removeVolume.mutate(row.id)}
                 >
-                  Delete
+                  {t("common.delete")}
                 </Button>
               ),
             },
@@ -431,18 +442,18 @@ function StorageScreen() {
       </Section>
 
       <Section
-        title="Orphaned disks"
+        title={t("admin.storage.orphanedDisks")}
         error={orphans.error ?? removeOrphan.error}
       >
         <DataTable
           rows={orphans.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Node", render: (row) => row.node_id },
-            { header: "Pool", render: (row) => row.pool_id },
-            { header: "Size GB", render: (row) => row.size_gb },
-            { header: "Format", render: (row) => row.format },
+            { header: t("common.name"), render: (row) => row.name },
+            { header: t("common.node"), render: (row) => row.node_id },
+            { header: t("admin.storage.pool"), render: (row) => row.pool_id },
+            { header: t("admin.storage.sizeGb"), render: (row) => row.size_gb },
+            { header: t("common.format"), render: (row) => row.format },
             {
               header: "",
               render: (row) => (
@@ -452,7 +463,7 @@ function StorageScreen() {
                   disabled={removeOrphan.isPending}
                   onClick={() => removeOrphan.mutate(row.id)}
                 >
-                  Remove
+                  {t("common.remove")}
                 </Button>
               ),
             },

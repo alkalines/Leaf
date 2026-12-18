@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/item"
 import { errorMessage } from "@/features/sessions/hooks"
 import { usePasskeys, useRemovePasskey } from "@/features/settings/hooks"
+import { useTranslation } from "@/lib/i18n"
 import { registerPasskey } from "@/lib/passkeys"
 
 export type PasskeysProps = {
@@ -24,6 +25,7 @@ export type PasskeysProps = {
 
 /// Registered passkeys with registration and removal controls.
 export function Passkeys({ className }: PasskeysProps) {
+  const { t } = useTranslation()
   const passkeys = usePasskeys()
   const remove = useRemovePasskey()
   const [name, setName] = useState("")
@@ -37,7 +39,7 @@ export function Passkeys({ className }: PasskeysProps) {
     try {
       await registerPasskey(name.trim())
       setName("")
-      toast.success("Passkey registered.")
+      toast.success(t("auth.security.passkeyRegistered"))
     } catch (error) {
       toast.error(error instanceof Error ? error.message : errorMessage(error))
     } finally {
@@ -48,7 +50,7 @@ export function Passkeys({ className }: PasskeysProps) {
   async function removeOne(id: string) {
     try {
       await remove.mutateAsync(id)
-      toast.success("Passkey removed.")
+      toast.success(t("auth.security.passkeyRemoved"))
     } catch (error) {
       toast.error(errorMessage(error))
     }
@@ -56,11 +58,15 @@ export function Passkeys({ className }: PasskeysProps) {
 
   return (
     <div>
-      <h2 className="mb-3 text-sm font-semibold">Passkeys</h2>
+      <h2 className="mb-3 text-sm font-semibold">
+        {t("auth.security.passkeys")}
+      </h2>
       <Card className={cn(className)}>
         <CardContent className="flex flex-col gap-4">
           {list.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No passkeys yet.</p>
+            <p className="text-sm text-muted-foreground">
+              {t("auth.security.noPasskeys")}
+            </p>
           ) : (
             <div className="flex flex-col gap-2">
               {list.map((passkey) => (
@@ -81,7 +87,7 @@ export function Passkeys({ className }: PasskeysProps) {
                       onClick={() => void removeOne(passkey.id)}
                     >
                       <Trash2 className="size-4" />
-                      Remove
+                      {t("common.remove")}
                     </Button>
                   </ItemActions>
                 </Item>
@@ -95,18 +101,20 @@ export function Passkeys({ className }: PasskeysProps) {
             className="flex w-full flex-wrap items-end gap-2"
           >
             <Field className="min-w-48 flex-1">
-              <FieldLabel htmlFor="passkey-name">Passkey name</FieldLabel>
+              <FieldLabel htmlFor="passkey-name">
+                {t("auth.security.passkeyName")}
+              </FieldLabel>
               <Input
                 id="passkey-name"
                 value={name}
                 onChange={(event) => setName(event.target.value)}
-                placeholder="Laptop"
+                placeholder={t("auth.security.passkeyPlaceholder")}
                 disabled={registering}
                 required
               />
             </Field>
             <Button type="submit" size="sm" disabled={registering}>
-              Add passkey
+              {t("auth.security.addPasskey")}
             </Button>
           </form>
         </CardFooter>

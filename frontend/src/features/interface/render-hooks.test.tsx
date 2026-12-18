@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import type { PublicBrandingView, ServerView, UserView } from "@/client"
 import { EnableTwoFactorDialog } from "@/components/auth/two-factor/enable-two-factor-dialog"
+import { LanguageProvider } from "@/lib/i18n"
 import {
   RenderHook,
   type RenderHookPosition,
@@ -267,9 +268,11 @@ describe("render hooks", () => {
 
     render(
       <QueryClientProvider client={queryClient}>
-        <RenderHookProvider>
-          <EnableTwoFactorDialog open onOpenChange={() => {}} />
-        </RenderHookProvider>
+        <LanguageProvider>
+          <RenderHookProvider>
+            <EnableTwoFactorDialog open onOpenChange={() => {}} />
+          </RenderHookProvider>
+        </LanguageProvider>
       </QueryClientProvider>,
     )
 

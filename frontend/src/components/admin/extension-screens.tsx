@@ -1,10 +1,12 @@
 import type { AdminScreenView } from "@/client"
 import { PageHeader, Surface } from "@/components/interface/primitives"
 import { useSession } from "@/features/sessions/hooks"
+import { useTranslation } from "@/lib/i18n"
 import { hasPermission } from "./permissions"
 
 /// One administrative screen contributed by an extension.
 export function ExtensionAdminScreen({ screen }: { screen: AdminScreenView }) {
+  const { t } = useTranslation()
   const account = useSession().data
   const allowed =
     !screen.required_permission ||
@@ -13,7 +15,7 @@ export function ExtensionAdminScreen({ screen }: { screen: AdminScreenView }) {
   if (!allowed) {
     return (
       <p role="alert" className="text-sm text-destructive">
-        You do not have permission to view this screen.
+        {t("admin.platform.extensionScreenDenied")}
       </p>
     )
   }
@@ -23,8 +25,10 @@ export function ExtensionAdminScreen({ screen }: { screen: AdminScreenView }) {
       <PageHeader title={screen.title} description={screen.route} />
       <Surface className="p-4 text-sm text-muted-foreground">
         {screen.asset_bundle
-          ? `Provided by the extension bundle ${screen.asset_bundle}.`
-          : "Provided by an extension."}
+          ? t("admin.platform.extensionProvidedBy", {
+              bundle: screen.asset_bundle,
+            })
+          : t("admin.platform.extensionProvided")}
       </Surface>
     </div>
   )

@@ -18,9 +18,11 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { useTranslation } from "@/lib/i18n"
 
 /// Administrator API credentials: create, update the memo, and revoke.
 export function ApiCredentialsSettings() {
+  const { t } = useTranslation()
   const credentials = useList(["platform", "credentials"], async () => {
     const { data } = await listApiCredentials({ throwOnError: true })
 
@@ -56,7 +58,7 @@ export function ApiCredentialsSettings() {
 
   return (
     <Section
-      title="API credentials"
+      title={t("admin.platform.credentials")}
       error={
         credentials.error ??
         createCredentialAction.error ??
@@ -65,7 +67,7 @@ export function ApiCredentialsSettings() {
       }
     >
       <FormRow
-        submit="Create credential"
+        submit={t("admin.platform.createCredential")}
         pending={createCredentialAction.isPending}
         onSubmit={() => createCredentialAction.mutate(undefined)}
       >
@@ -74,21 +76,25 @@ export function ApiCredentialsSettings() {
             id="credential-scope"
             value={credentialScope}
             onChange={setCredentialScope}
-            ariaLabel="Scope"
+            ariaLabel={t("admin.platform.scope")}
           >
-            <SelectOption value="end_user">End user</SelectOption>
-            <SelectOption value="admin">Administrator</SelectOption>
+            <SelectOption value="end_user">
+              {t("admin.platform.endUser")}
+            </SelectOption>
+            <SelectOption value="admin">
+              {t("admin.platform.administrator")}
+            </SelectOption>
           </SelectInput>
         </div>
         <Field
           id="credential-memo"
-          label="Memo"
+          label={t("admin.platform.memo")}
           value={credentialMemo}
           onChange={setCredentialMemo}
         />
       </FormRow>
       <FormRow
-        submit="Update memo"
+        submit={t("admin.platform.updateMemo")}
         pending={updateCredentialMeta.isPending}
         onSubmit={() => updateCredentialMeta.mutate(undefined)}
       >
@@ -97,9 +103,11 @@ export function ApiCredentialsSettings() {
             id="credential-target"
             value={credentialTarget}
             onChange={setCredentialTarget}
-            ariaLabel="Credential"
+            ariaLabel={t("admin.platform.credential")}
           >
-            <SelectOption value="">Pick a credential</SelectOption>
+            <SelectOption value="">
+              {t("admin.platform.pickCredential")}
+            </SelectOption>
             {(credentials.data ?? []).map((credential) => (
               <SelectOption key={credential.id} value={credential.id}>
                 {credential.key_id}
@@ -109,7 +117,7 @@ export function ApiCredentialsSettings() {
         </div>
         <Field
           id="credential-target-memo"
-          label="Memo"
+          label={t("admin.platform.memo")}
           value={credentialTargetMemo}
           onChange={setCredentialTargetMemo}
         />
@@ -118,14 +126,16 @@ export function ApiCredentialsSettings() {
         rows={credentials.data ?? []}
         rowKey={(row) => row.id}
         columns={[
-          { header: "Key id", render: (row) => row.key_id },
-          { header: "Scope", render: (row) => row.scope },
-          { header: "Memo", render: (row) => row.memo },
+          { header: t("common.keyId"), render: (row) => row.key_id },
+          { header: t("admin.platform.scope"), render: (row) => row.scope },
+          { header: t("admin.platform.memo"), render: (row) => row.memo },
           {
-            header: "Status",
+            header: t("common.status"),
             render: (row) => (
               <Badge variant={row.revoked ? "outline" : "default"}>
-                {row.revoked ? "revoked" : "active"}
+                {row.revoked
+                  ? t("admin.platform.revoked")
+                  : t("admin.platform.active")}
               </Badge>
             ),
           },
@@ -138,7 +148,7 @@ export function ApiCredentialsSettings() {
                 disabled={revokeCredential.isPending}
                 onClick={() => revokeCredential.mutate(row.id)}
               >
-                Revoke
+                {t("common.revoke")}
               </Button>
             ),
           },

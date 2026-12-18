@@ -8,6 +8,7 @@ import { NoticesSettings } from "@/components/admin/platform/notices"
 import { PlansSettings } from "@/components/admin/platform/plans"
 import { RecipesSettings } from "@/components/admin/platform/recipes"
 import { VirtAiSettings } from "@/components/admin/platform/virtai"
+import { useTranslation } from "@/lib/i18n"
 
 export const Route = createFileRoute("/_app/admin/platform")({
   beforeLoad: async ({ context }) => {
@@ -23,11 +24,12 @@ export const Route = createFileRoute("/_app/admin/platform")({
 })
 
 function PlatformScreen() {
+  const { t } = useTranslation()
   return (
     <div className="flex flex-col gap-8">
       <AdminPageHeader
-        title="Platform"
-        description="Plans, API credentials, notices, email, VirtAI, recipes, and hooks, grouped on one page."
+        title={t("admin.platform.title")}
+        description={t("admin.platform.description")}
       />
 
       <PlansSettings />

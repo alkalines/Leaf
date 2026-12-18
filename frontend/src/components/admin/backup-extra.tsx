@@ -28,6 +28,7 @@ import {
 } from "@/features/admin/kit"
 import { useSession } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
+import { useTranslation } from "@/lib/i18n"
 import { hasPermission } from "./permissions"
 
 function parseConfiguration(value: string): Record<string, string> {
@@ -46,6 +47,7 @@ function parseConfiguration(value: string): Record<string, string> {
 /// Backup hosts with their storage schema, node associations, and
 /// configuration.
 export function BackupHostsSection() {
+  const { t } = useTranslation()
   const account = useSession().data
   const canCreate = account ? hasPermission(account, "backup create") : false
   const canDelete = account ? hasPermission(account, "backup delete") : false
@@ -89,32 +91,32 @@ export function BackupHostsSection() {
 
   return (
     <Section
-      title="Backup hosts"
-      description="Storage hosts for node-local and S3-compatible backups."
+      title={t("admin.backups.hosts")}
+      description={t("admin.backups.hostsDesc")}
       error={failure}
     >
       {canCreate ? (
         <FormRow
-          submit="Create host"
+          submit={t("admin.backups.createHost")}
           pending={create.isPending}
           onSubmit={() => create.mutate(undefined)}
         >
           <Field
             id="backup-host-name"
-            label="Name"
+            label={t("common.name")}
             value={name}
             onChange={setName}
             required
           />
           <Field
             id="backup-host-nodes"
-            label="Node ids (comma-separated, empty = global)"
+            label={t("admin.backups.nodeIds")}
             value={nodes}
             onChange={setNodes}
           />
           <div className="flex flex-col gap-1.5">
             <label htmlFor="backup-host-schema" className="text-sm font-medium">
-              Schema
+              {t("admin.backups.schema")}
             </label>
             <SelectInput
               id="backup-host-schema"
@@ -138,7 +140,7 @@ export function BackupHostsSection() {
               htmlFor="backup-host-configuration"
               className="text-sm font-medium"
             >
-              Configuration (Key = Value per line)
+              {t("admin.backups.configuration")}
             </label>
             <Input
               id="backup-host-configuration"
@@ -152,15 +154,17 @@ export function BackupHostsSection() {
         rows={hosts.data ?? []}
         rowKey={(row) => row.id}
         columns={[
-          { header: "Name", render: (row) => row.name },
-          { header: "Schema", render: (row) => row.schema },
+          { header: t("common.name"), render: (row) => row.name },
+          { header: t("admin.backups.schema"), render: (row) => row.schema },
           {
-            header: "Scope",
-            render: (row) => (row.global ? "global" : "nodes"),
+            header: t("admin.backups.scope"),
+            render: (row) =>
+              row.global ? t("admin.backups.global") : t("admin.backups.nodes"),
           },
           {
-            header: "Nodes",
-            render: (row) => row.nodes.join(", ") || "all",
+            header: t("admin.nav.section.nodes"),
+            render: (row) =>
+              row.nodes.join(", ") || t("admin.backups.nodesAll"),
           },
           {
             header: "",
@@ -172,7 +176,7 @@ export function BackupHostsSection() {
                   disabled={remove.isPending}
                   onClick={() => remove.mutate(row.id)}
                 >
-                  Delete
+                  {t("common.delete")}
                 </Button>
               ) : null,
           },
@@ -184,6 +188,7 @@ export function BackupHostsSection() {
 
 /// Backup selection, throttle, and pruning settings.
 export function BackupSettingsSection() {
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const account = useSession().data
   const canUpdate = account ? hasPermission(account, "backup update") : false
@@ -231,18 +236,18 @@ export function BackupSettingsSection() {
     },
     onSuccess: (data) => {
       queryClient.setQueryData(["backups", "settings"], data)
-      toast.success("Backup settings saved.")
+      toast.success(t("admin.backups.saved"))
     },
   })
 
   const failure = settings.error ?? save.error
 
   return (
-    <Section title="Backup settings" error={failure}>
-      <SettingsGroup title="Selection and pruning">
+    <Section title={t("admin.backups.settings")} error={failure}>
+      <SettingsGroup title={t("admin.backups.selectionPruning")}>
         <SettingsRow
-          title="Prune age"
-          description="Seconds an in-progress backup may run before it is marked failed."
+          title={t("admin.backups.pruneAge")}
+          description={t("admin.backups.pruneAgeDesc")}
           htmlFor="backup-prune-age"
         >
           <Input
@@ -255,8 +260,8 @@ export function BackupSettingsSection() {
           />
         </SettingsRow>
         <SettingsRow
-          title="Random host selection"
-          description="Allow a node without an associated host to use a global host."
+          title={t("admin.backups.randomHost")}
+          description={t("admin.backups.randomHostDesc")}
           htmlFor="backup-random-host"
         >
           <Switch
@@ -267,8 +272,8 @@ export function BackupSettingsSection() {
           />
         </SettingsRow>
         <SettingsRow
-          title="Throttle limit"
-          description="Backup creations allowed in the period; zero disables the throttle."
+          title={t("admin.backups.throttleLimit")}
+          description={t("admin.backups.throttleLimitDesc")}
           htmlFor="backup-throttle-limit"
         >
           <Input
@@ -281,8 +286,8 @@ export function BackupSettingsSection() {
           />
         </SettingsRow>
         <SettingsRow
-          title="Throttle period"
-          description="Throttle window in seconds."
+          title={t("admin.backups.throttlePeriod")}
+          description={t("admin.backups.throttlePeriodDesc")}
           htmlFor="backup-throttle-period"
         >
           <Input
@@ -301,7 +306,9 @@ export function BackupSettingsSection() {
           disabled={!canUpdate || save.isPending}
           onClick={() => save.mutate(undefined)}
         >
-          {save.isPending ? "Saving..." : "Save backup settings"}
+          {save.isPending
+            ? t("common.savingDots")
+            : t("admin.backups.saveSettings")}
         </Button>
       </div>
     </Section>
@@ -310,6 +317,7 @@ export function BackupSettingsSection() {
 
 /// Backups whose server was deleted with keep-backups requested.
 export function OrphanedBackupsSection() {
+  const { t } = useTranslation()
   const account = useSession().data
   const canCreateServer = account
     ? hasPermission(account, "server create")
@@ -335,14 +343,14 @@ export function OrphanedBackupsSection() {
 
   return (
     <Section
-      title="Orphaned backups"
-      description="Successful backups kept after their server was deleted."
+      title={t("admin.backups.orphaned")}
+      description={t("admin.backups.orphanedDesc")}
       error={orphans.error ?? createServer.error}
     >
       {canCreateServer ? (
         <Field
           id="orphan-node-id"
-          label="Target node id for restored servers"
+          label={t("admin.backups.targetNodeId")}
           value={nodeId}
           onChange={setNodeId}
         />
@@ -351,9 +359,9 @@ export function OrphanedBackupsSection() {
         rows={orphans.data ?? []}
         rowKey={(row) => row.id}
         columns={[
-          { header: "Name", render: (row) => row.name },
-          { header: "Status", render: (row) => row.status },
-          { header: "Size", render: (row) => row.size_bytes },
+          { header: t("common.name"), render: (row) => row.name },
+          { header: t("common.status"), render: (row) => row.status },
+          { header: t("common.size"), render: (row) => row.size_bytes },
           {
             header: "",
             render: (row) =>
@@ -364,7 +372,7 @@ export function OrphanedBackupsSection() {
                   disabled={createServer.isPending || nodeId.trim() === ""}
                   onClick={() => createServer.mutate(row.id)}
                 >
-                  Create server
+                  {t("admin.backups.createServer")}
                 </Button>
               ) : null,
           },

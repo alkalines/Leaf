@@ -27,6 +27,7 @@ import {
   useInviteOrganizationMember,
   useOrganizationInvitations,
 } from "@/features/settings/hooks"
+import { useTranslation } from "@/lib/i18n"
 
 const ROLES = ["admin", "member"] as const
 
@@ -40,6 +41,7 @@ export function OrganizationInvitations({
   className,
   organizationId,
 }: OrganizationInvitationsProps) {
+  const { t } = useTranslation()
   const invitations = useOrganizationInvitations(organizationId)
   const invite = useInviteOrganizationMember(organizationId)
   const [email, setEmail] = useState("")
@@ -52,7 +54,7 @@ export function OrganizationInvitations({
     try {
       await invite.mutateAsync({ email: email.trim(), role })
       setEmail("")
-      toast.success("Invitation sent.")
+      toast.success(t("auth.organization.invitationSent"))
     } catch (error) {
       toast.error(errorMessage(error))
     }
@@ -60,7 +62,9 @@ export function OrganizationInvitations({
 
   return (
     <div className={className}>
-      <h2 className="mb-3 text-sm font-semibold">Invitations</h2>
+      <h2 className="mb-3 text-sm font-semibold">
+        {t("auth.organization.invitations")}
+      </h2>
       <Card className="p-0">
         <CardContent className="p-0">
           {invitations.isPending ? (
@@ -69,7 +73,7 @@ export function OrganizationInvitations({
             </div>
           ) : list.length === 0 ? (
             <p className="p-4 text-sm text-muted-foreground">
-              No pending invitations.
+              {t("auth.organization.noPending")}
             </p>
           ) : (
             <div className="divide-y">
@@ -84,7 +88,7 @@ export function OrganizationInvitations({
                       <Badge variant="secondary">{invitation.role}</Badge>
                     </ItemTitle>
                     <ItemDescription>
-                      Expires{" "}
+                      {t("auth.organization.expires")}{" "}
                       {new Date(invitation.expires_at).toLocaleDateString(
                         undefined,
                         { dateStyle: "medium" },
@@ -102,7 +106,9 @@ export function OrganizationInvitations({
             className="flex w-full flex-wrap items-end gap-2"
           >
             <Field className="min-w-48 flex-1">
-              <FieldLabel htmlFor="invite-email">Email</FieldLabel>
+              <FieldLabel htmlFor="invite-email">
+                {t("common.email")}
+              </FieldLabel>
               <Input
                 id="invite-email"
                 type="email"
@@ -113,7 +119,7 @@ export function OrganizationInvitations({
               />
             </Field>
             <Field className="w-32">
-              <FieldLabel htmlFor="invite-role">Role</FieldLabel>
+              <FieldLabel htmlFor="invite-role">{t("common.role")}</FieldLabel>
               <Select
                 value={role}
                 onValueChange={setRole}
@@ -132,7 +138,7 @@ export function OrganizationInvitations({
               </Select>
             </Field>
             <Button type="submit" size="sm" disabled={invite.isPending}>
-              Invite
+              {t("auth.organization.invite")}
             </Button>
           </form>
         </CardFooter>

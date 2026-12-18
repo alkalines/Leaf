@@ -10,9 +10,11 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { useTranslation } from "@/lib/i18n"
 
 /// VirtAI assistant settings.
 export function VirtAiSettings() {
+  const { t } = useTranslation()
   const virtai = useList(["platform", "virtai"], async () => {
     const { data } = await getVirtAiSettings({ throwOnError: true })
 
@@ -43,15 +45,23 @@ export function VirtAiSettings() {
   const ai = virtai.data?.[0]
 
   return (
-    <Section title="VirtAI" error={virtai.error ?? saveAi.error}>
+    <Section
+      title={t("admin.platform.virtai")}
+      error={virtai.error ?? saveAi.error}
+    >
       {ai ? (
         <p className="text-sm text-muted-foreground">
-          Current: {ai.provider} {ai.model}{" "}
-          {ai.has_api_key ? "(key stored)" : "(no key)"}
+          {t("admin.platform.virtaiCurrent", {
+            provider: ai.provider,
+            model: ai.model,
+            keyState: ai.has_api_key
+              ? t("admin.platform.virtaiKeyStored")
+              : t("admin.platform.virtaiNoKey"),
+          })}
         </p>
       ) : null}
       <FormRow
-        submit="Save VirtAI"
+        submit={t("admin.platform.saveVirtai")}
         pending={saveAi.isPending}
         onSubmit={() => saveAi.mutate(undefined)}
       >
@@ -60,41 +70,41 @@ export function VirtAiSettings() {
             id="ai-enabled"
             value={aiEnabled}
             onChange={setAiEnabled}
-            ariaLabel="VirtAI enabled"
+            ariaLabel={t("admin.platform.virtaiEnabled")}
           >
-            <SelectOption value="false">Disabled</SelectOption>
-            <SelectOption value="true">Enabled</SelectOption>
+            <SelectOption value="false">{t("common.disabled")}</SelectOption>
+            <SelectOption value="true">{t("common.enabled")}</SelectOption>
           </SelectInput>
         </div>
         <Field
           id="ai-provider"
-          label="Provider"
+          label={t("admin.platform.provider")}
           value={aiProvider}
           onChange={setAiProvider}
           required
         />
         <Field
           id="ai-model"
-          label="Model"
+          label={t("admin.platform.model")}
           value={aiModel}
           onChange={setAiModel}
         />
         <Field
           id="ai-key"
-          label="API key"
+          label={t("admin.platform.apiKey")}
           type="password"
           value={aiKey}
           onChange={setAiKey}
         />
         <Field
           id="ai-endpoint"
-          label="Endpoint"
+          label={t("admin.platform.endpoint")}
           value={aiEndpoint}
           onChange={setAiEndpoint}
         />
         <Field
           id="ai-bot-name"
-          label="Bot name"
+          label={t("admin.platform.botName")}
           value={aiBotName}
           onChange={setAiBotName}
         />
@@ -103,10 +113,14 @@ export function VirtAiSettings() {
             id="ai-byok"
             value={aiByok}
             onChange={setAiByok}
-            ariaLabel="BYOK"
+            ariaLabel={t("admin.platform.byok")}
           >
-            <SelectOption value="false">BYOK disabled</SelectOption>
-            <SelectOption value="true">BYOK enabled</SelectOption>
+            <SelectOption value="false">
+              {t("admin.platform.byokDisabled")}
+            </SelectOption>
+            <SelectOption value="true">
+              {t("admin.platform.byokEnabled")}
+            </SelectOption>
           </SelectInput>
         </div>
       </FormRow>

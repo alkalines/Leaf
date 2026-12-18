@@ -10,9 +10,11 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { useTranslation } from "@/lib/i18n"
 
 /// User notices shown in the panel.
 export function NoticesSettings() {
+  const { t } = useTranslation()
   const notices = useList(["platform", "notices"], async () => {
     const { data } = await listNotices({ throwOnError: true })
 
@@ -34,24 +36,24 @@ export function NoticesSettings() {
 
   return (
     <Section
-      title="Notices"
+      title={t("admin.platform.notices")}
       error={notices.error ?? createNoticeAction.error ?? removeNotice.error}
     >
       <FormRow
-        submit="Create notice"
+        submit={t("admin.platform.createNotice")}
         pending={createNoticeAction.isPending}
         onSubmit={() => createNoticeAction.mutate(undefined)}
       >
         <Field
           id="notice-title"
-          label="Title"
+          label={t("admin.platform.noticeTitle")}
           value={noticeTitle}
           onChange={setNoticeTitle}
           required
         />
         <Field
           id="notice-body"
-          label="Body"
+          label={t("admin.platform.noticeBody")}
           value={noticeBody}
           onChange={setNoticeBody}
           required
@@ -61,13 +63,16 @@ export function NoticesSettings() {
         rows={notices.data ?? []}
         rowKey={(row) => row.id}
         columns={[
-          { header: "Title", render: (row) => row.title },
-          { header: "Body", render: (row) => row.body },
           {
-            header: "Active",
+            header: t("admin.platform.noticeTitle"),
+            render: (row) => row.title,
+          },
+          { header: t("admin.platform.noticeBody"), render: (row) => row.body },
+          {
+            header: t("admin.platform.noticesActive"),
             render: (row) => (
               <Badge variant={row.active ? "default" : "outline"}>
-                {row.active ? "yes" : "no"}
+                {row.active ? t("common.yes") : t("common.no")}
               </Badge>
             ),
           },
@@ -80,7 +85,7 @@ export function NoticesSettings() {
                 disabled={removeNotice.isPending}
                 onClick={() => removeNotice.mutate(row.id)}
               >
-                Delete
+                {t("common.delete")}
               </Button>
             ),
           },

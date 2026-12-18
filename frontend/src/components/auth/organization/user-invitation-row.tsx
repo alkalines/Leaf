@@ -16,6 +16,7 @@ import {
   useAcceptInvitation,
   useRejectInvitation,
 } from "@/features/settings/hooks"
+import { useTranslation } from "@/lib/i18n"
 
 export type UserInvitation = {
   id: string
@@ -30,6 +31,7 @@ export type UserInvitationRowProps = {
 
 /// Single invitation row with accept/reject actions for the current user.
 export function UserInvitationRow({ invitation }: UserInvitationRowProps) {
+  const { t } = useTranslation()
   const accept = useAcceptInvitation()
   const reject = useRejectInvitation()
   const pending = accept.isPending || reject.isPending
@@ -37,7 +39,7 @@ export function UserInvitationRow({ invitation }: UserInvitationRowProps) {
   async function acceptOne() {
     try {
       await accept.mutateAsync(invitation.id)
-      toast.success("Invitation accepted.")
+      toast.success(t("auth.organization.accepted"))
     } catch (error) {
       toast.error(errorMessage(error))
     }
@@ -46,7 +48,7 @@ export function UserInvitationRow({ invitation }: UserInvitationRowProps) {
   async function rejectOne() {
     try {
       await reject.mutateAsync(invitation.id)
-      toast.success("Invitation rejected.")
+      toast.success(t("auth.organization.rejected"))
     } catch (error) {
       toast.error(errorMessage(error))
     }
@@ -63,7 +65,7 @@ export function UserInvitationRow({ invitation }: UserInvitationRowProps) {
           <Badge variant="secondary">{invitation.role}</Badge>
         </ItemTitle>
         <ItemDescription>
-          Expires{" "}
+          {t("auth.organization.expires")}{" "}
           {new Date(invitation.expires_at).toLocaleString(undefined, {
             dateStyle: "medium",
             timeStyle: "short",
@@ -78,7 +80,7 @@ export function UserInvitationRow({ invitation }: UserInvitationRowProps) {
           onClick={() => void acceptOne()}
         >
           <Check />
-          Accept
+          {t("auth.organization.accept")}
         </Button>
         <Button
           variant="outline"
@@ -86,7 +88,7 @@ export function UserInvitationRow({ invitation }: UserInvitationRowProps) {
           className="size-8 text-destructive"
           disabled={pending}
           onClick={() => void rejectOne()}
-          aria-label="Reject invitation"
+          aria-label={t("auth.organization.rejectInvitation")}
         >
           <X />
         </Button>

@@ -8,6 +8,7 @@ import { hasPermission } from "@/components/admin/permissions"
 import { StatCard } from "@/components/interface/primitives"
 import { useSession } from "@/features/sessions/hooks"
 import { keys, toApiError } from "@/lib/api"
+import { useTranslation } from "@/lib/i18n"
 
 export const Route = createFileRoute("/_app/admin/")({
   beforeLoad: async ({ context }) => {
@@ -17,6 +18,7 @@ export const Route = createFileRoute("/_app/admin/")({
 })
 
 function AdminOverview() {
+  const { t } = useTranslation()
   const session = useSession()
   const account = session.data
   const canListServers = account ? hasPermission(account, "server list") : false
@@ -97,24 +99,24 @@ function AdminOverview() {
   return (
     <div className="flex flex-col gap-6">
       <AdminPageHeader
-        title="Administration"
-        description="Operational metrics for this installation."
+        title={t("admin.overview.title")}
+        description={t("admin.overview.description")}
       />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {canListServers ? (
           <>
             <StatCard
-              label="Servers up"
+              label={t("dashboard.serversUp")}
               value={serverUp}
-              hint={`${serverList.length} total`}
+              hint={t("dashboard.total", { count: serverList.length })}
               icon={Server}
               tone="success"
             />
             <StatCard
-              label="Errors"
+              label={t("dashboard.errors")}
               value={serverErrors}
-              hint="Servers reporting errors"
+              hint={t("dashboard.errorHint")}
               icon={TriangleAlert}
               tone="destructive"
             />
@@ -122,26 +124,26 @@ function AdminOverview() {
         ) : null}
         {canListNodes ? (
           <StatCard
-            label="Nodes online"
+            label={t("admin.overview.nodesOnline")}
             value={nodesOnline}
-            hint={`${nodeList.length} total`}
+            hint={t("dashboard.total", { count: nodeList.length })}
             icon={Cpu}
             tone="info"
           />
         ) : null}
         {canViewMonitoring ? (
           <StatCard
-            label="Active alerts"
+            label={t("admin.overview.activeAlerts")}
             value={activeAlerts}
-            hint={`${alertList.length} total`}
+            hint={t("dashboard.total", { count: alertList.length })}
             icon={BellRing}
             tone="warning"
           />
         ) : null}
         <StatCard
-          label="Notifications"
+          label={t("dashboard.notifications")}
           value={activeNotices}
-          hint={`${noticeList.length} notices`}
+          hint={t("dashboard.notices", { count: noticeList.length })}
           icon={Bell}
           tone="accent"
         />

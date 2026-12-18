@@ -5,6 +5,7 @@ import { Card, CardContent, CardFooter } from "@/components/ui/card"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { errorMessage, useChangePassword } from "@/features/sessions/hooks"
+import { useTranslation } from "@/lib/i18n"
 
 export type ChangePasswordProps = {
   className?: string
@@ -12,6 +13,7 @@ export type ChangePasswordProps = {
 
 /// Change the current account's password.
 export function ChangePassword({ className }: ChangePasswordProps) {
+  const { t } = useTranslation()
   const change = useChangePassword()
   const [currentPassword, setCurrentPassword] = useState("")
   const [newPassword, setNewPassword] = useState("")
@@ -25,7 +27,7 @@ export function ChangePassword({ className }: ChangePasswordProps) {
     setError(null)
 
     if (newPassword !== confirmPassword) {
-      setError("The passwords do not match.")
+      setError(t("auth.security.passwordMismatch"))
       return
     }
 
@@ -34,7 +36,7 @@ export function ChangePassword({ className }: ChangePasswordProps) {
       setCurrentPassword("")
       setNewPassword("")
       setConfirmPassword("")
-      setStatus("Password changed.")
+      setStatus(t("auth.security.passwordChanged"))
     } catch (cause) {
       setError(errorMessage(cause))
     }
@@ -42,13 +44,15 @@ export function ChangePassword({ className }: ChangePasswordProps) {
 
   return (
     <div>
-      <h2 className="mb-3 text-sm font-semibold">Change password</h2>
+      <h2 className="mb-3 text-sm font-semibold">
+        {t("auth.security.changePassword")}
+      </h2>
       <Card className={cn(className)}>
         <form onSubmit={submit}>
           <CardContent className="flex flex-col gap-4">
             <Field>
               <FieldLabel htmlFor="current-password">
-                Current password
+                {t("settings.changeEmail.currentPassword")}
               </FieldLabel>
               <Input
                 id="current-password"
@@ -61,7 +65,9 @@ export function ChangePassword({ className }: ChangePasswordProps) {
               />
             </Field>
             <Field>
-              <FieldLabel htmlFor="new-password">New password</FieldLabel>
+              <FieldLabel htmlFor="new-password">
+                {t("auth.security.newPassword")}
+              </FieldLabel>
               <Input
                 id="new-password"
                 type="password"
@@ -74,7 +80,7 @@ export function ChangePassword({ className }: ChangePasswordProps) {
             </Field>
             <Field>
               <FieldLabel htmlFor="confirm-password">
-                Confirm password
+                {t("auth.security.confirmPassword")}
               </FieldLabel>
               <Input
                 id="confirm-password"
@@ -99,7 +105,7 @@ export function ChangePassword({ className }: ChangePasswordProps) {
           </CardContent>
           <CardFooter>
             <Button type="submit" size="sm" disabled={change.isPending}>
-              Change password
+              {t("auth.security.changePassword")}
             </Button>
           </CardFooter>
         </form>

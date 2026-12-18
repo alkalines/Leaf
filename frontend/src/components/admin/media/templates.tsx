@@ -19,9 +19,11 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { useTranslation } from "@/lib/i18n"
 
 /// OS templates and their distributions.
 export function AdminMediaTemplatesScreen() {
+  const { t } = useTranslation()
   const templates = useList(["media", "templates"], async () => {
     const { data } = await listTemplates({ throwOnError: true })
 
@@ -88,60 +90,60 @@ export function AdminMediaTemplatesScreen() {
   return (
     <div className="flex flex-col gap-6">
       <AdminPageHeader
-        title="OS Templates"
-        description="Templates and distributions used to create and rebuild servers."
+        title={t("admin.media.templatesTitle")}
+        description={t("admin.media.templatesDesc")}
       />
 
       <Section
-        title="Templates"
-        description="OS templates used to create and rebuild servers."
+        title={t("admin.media.templates")}
+        description={t("admin.media.templatesSectionDesc")}
         error={
           templates.error ?? createTemplateAction.error ?? removeTemplate.error
         }
       >
         <FormRow
-          submit="Add template"
+          submit={t("admin.media.addTemplate")}
           pending={createTemplateAction.isPending}
           onSubmit={() => createTemplateAction.mutate(undefined)}
         >
           <Field
             id="template-name"
-            label="Name"
+            label={t("common.name")}
             value={templateName}
             onChange={setTemplateName}
             required
           />
           <Field
             id="template-distribution"
-            label="Distribution"
+            label={t("common.distribution")}
             value={templateDist}
             onChange={setTemplateDist}
             required
           />
           <Field
             id="template-version"
-            label="Version"
+            label={t("common.version")}
             value={templateVersion}
             onChange={setTemplateVersion}
             required
           />
           <Field
             id="template-architecture"
-            label="Architecture"
+            label={t("common.architecture")}
             value={templateArch}
             onChange={setTemplateArch}
             required
           />
           <Field
             id="template-format"
-            label="Format"
+            label={t("common.format")}
             value={templateFormat}
             onChange={setTemplateFormat}
             required
           />
           <Field
             id="template-source"
-            label="Source"
+            label={t("common.source")}
             value={templateSource}
             onChange={setTemplateSource}
             required
@@ -151,13 +153,19 @@ export function AdminMediaTemplatesScreen() {
           rows={templates.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Distribution", render: (row) => row.distribution },
-            { header: "Version", render: (row) => row.version },
-            { header: "Architecture", render: (row) => row.architecture },
-            { header: "Format", render: (row) => row.format },
+            { header: t("common.name"), render: (row) => row.name },
             {
-              header: "Status",
+              header: t("common.distribution"),
+              render: (row) => row.distribution,
+            },
+            { header: t("common.version"), render: (row) => row.version },
+            {
+              header: t("common.architecture"),
+              render: (row) => row.architecture,
+            },
+            { header: t("common.format"), render: (row) => row.format },
+            {
+              header: t("common.status"),
               render: (row) => (
                 <Badge variant={row.enabled ? "default" : "outline"}>
                   {row.status}
@@ -173,7 +181,7 @@ export function AdminMediaTemplatesScreen() {
                   disabled={removeTemplate.isPending}
                   onClick={() => removeTemplate.mutate(row.id)}
                 >
-                  Delete
+                  {t("common.delete")}
                 </Button>
               ),
             },
@@ -182,41 +190,41 @@ export function AdminMediaTemplatesScreen() {
       </Section>
 
       <Section
-        title="Distributions"
-        description="Distribution metadata attached to templates."
+        title={t("admin.media.distributions")}
+        description={t("admin.media.distributionsDesc")}
         error={
           distributions.error ?? createDist.error ?? removeDistribution.error
         }
       >
         <FormRow
-          submit="Add distribution"
+          submit={t("admin.media.addDistribution")}
           pending={createDist.isPending}
           onSubmit={() => createDist.mutate(undefined)}
         >
           <Field
             id="dist-name"
-            label="Name"
+            label={t("common.name")}
             value={distName}
             onChange={setDistName}
             required
           />
           <Field
             id="dist-family"
-            label="Family"
+            label={t("common.family")}
             value={distFamily}
             onChange={setDistFamily}
             required
           />
           <Field
             id="dist-version"
-            label="Version"
+            label={t("common.version")}
             value={distVersion}
             onChange={setDistVersion}
             required
           />
           <Field
             id="dist-architecture"
-            label="Architecture"
+            label={t("common.architecture")}
             value={distArch}
             onChange={setDistArch}
             required
@@ -226,10 +234,13 @@ export function AdminMediaTemplatesScreen() {
           rows={distributions.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Family", render: (row) => row.family },
-            { header: "Version", render: (row) => row.version },
-            { header: "Architecture", render: (row) => row.architecture },
+            { header: t("common.name"), render: (row) => row.name },
+            { header: t("common.family"), render: (row) => row.family },
+            { header: t("common.version"), render: (row) => row.version },
+            {
+              header: t("common.architecture"),
+              render: (row) => row.architecture,
+            },
             {
               header: "",
               render: (row) => (
@@ -239,7 +250,7 @@ export function AdminMediaTemplatesScreen() {
                   disabled={removeDistribution.isPending}
                   onClick={() => removeDistribution.mutate(row.id)}
                 >
-                  Delete
+                  {t("common.delete")}
                 </Button>
               ),
             },

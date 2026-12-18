@@ -16,6 +16,7 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Separator } from "@/components/ui/separator"
 import { errorMessage } from "@/features/sessions/hooks"
 import { useDeleteOrganization } from "@/features/settings/hooks"
+import { useTranslation } from "@/lib/i18n"
 
 export type OrganizationDangerZoneProps = {
   className?: string
@@ -28,6 +29,7 @@ export function OrganizationDangerZone({
   className,
   organizationId,
 }: OrganizationDangerZoneProps) {
+  const { t } = useTranslation()
   const navigate = useNavigate()
   const remove = useDeleteOrganization()
   const [confirmOpen, setConfirmOpen] = useState(false)
@@ -36,7 +38,7 @@ export function OrganizationDangerZone({
     try {
       await remove.mutateAsync(organizationId)
       setConfirmOpen(false)
-      toast.success("Organization deleted.")
+      toast.success(t("auth.organization.deleted"))
       await navigate({ to: "/settings/organizations" })
     } catch (error) {
       toast.error(errorMessage(error))
@@ -46,14 +48,16 @@ export function OrganizationDangerZone({
   return (
     <div className={className}>
       <h2 className="mb-3 text-sm font-semibold text-destructive">
-        Danger zone
+        {t("auth.organization.dangerZone")}
       </h2>
       <Card>
         <CardContent className="flex items-center justify-between gap-4">
           <div>
-            <p className="text-sm font-medium">Delete organization</p>
+            <p className="text-sm font-medium">
+              {t("auth.organization.delete")}
+            </p>
             <p className="text-sm text-muted-foreground">
-              Permanently remove this organization. It must own no servers.
+              {t("auth.organization.deleteDesc")}
             </p>
           </div>
           <Button
@@ -63,7 +67,7 @@ export function OrganizationDangerZone({
             disabled={remove.isPending}
             onClick={() => setConfirmOpen(true)}
           >
-            Delete organization
+            {t("auth.organization.delete")}
           </Button>
         </CardContent>
         <Separator />
@@ -72,16 +76,15 @@ export function OrganizationDangerZone({
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete organization</AlertDialogTitle>
+            <AlertDialogTitle>{t("auth.organization.delete")}</AlertDialogTitle>
             <AlertDialogDescription>
-              This cannot be undone. Servers still owned by the organization
-              must be moved first.
+              {t("auth.organization.deleteConfirm")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel asChild>
               <Button type="button" variant="outline">
-                Cancel
+                {t("common.cancel")}
               </Button>
             </AlertDialogCancel>
             <Button
@@ -90,7 +93,7 @@ export function OrganizationDangerZone({
               disabled={remove.isPending}
               onClick={() => void confirmDelete()}
             >
-              Delete
+              {t("common.delete")}
             </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
