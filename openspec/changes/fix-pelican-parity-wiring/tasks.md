@@ -77,7 +77,7 @@
 
 ## 9. Audit round 3
 
-- [ ] 9.1 Check extension update sources, report available updates, and update an extension from its update source
+- [x] 9.1 Check extension update sources, report available updates, and update an extension from its update source
 - [x] 9.2 List registered task types in the schedule task UI and list server permissions in the subuser permission UI
 - [x] 9.3 Validate schedule imports through the task type registry and enforce the task limit, task permissions, and backup limits
 - [x] 9.4 Import the eggs chosen in the installer into the panel egg library on completion

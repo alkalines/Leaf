@@ -18,19 +18,32 @@ pub struct FetchedArchive {
     pub checksum: Option<String>,
 }
 
-/// Resolves the latest published version for an extension update source URL.
+/// An update advertised by an extension's update source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtensionUpdate {
+    /// Newer version advertised by the source.
+    pub version: Version,
+    /// Absolute HTTP(S) URL of the advertised archive.
+    pub archive_url: String,
+    /// Expected SHA-256 hex digest of the archive, when published.
+    pub checksum: Option<String>,
+}
+
+/// Resolves the latest update advertised at an extension's update source URL.
+#[async_trait::async_trait]
 pub trait ExtensionUpdateSource: Send + Sync {
-    /// Return the latest version advertised at `source`, or `None` when the
-    /// source advertises nothing.
+    /// Return the update advertised at `source`, or `None` when the source
+    /// advertises nothing.
     ///
     /// # Errors
     ///
     /// Returns an error when the source cannot be reached or its response is
     /// malformed.
-    fn latest_version(&self, source: &str) -> Result<Option<Version>, ExtensionError>;
+    async fn latest_update(&self, source: &str) -> Result<Option<ExtensionUpdate>, ExtensionError>;
 }
 
-/// Downloads extension archives for URL imports.
+/// Downloads extension archives for URL imports and update-source updates.
+#[async_trait::async_trait]
 pub trait ExtensionArchiveFetcher: Send + Sync {
     /// Download the archive at `url`.
     ///
@@ -38,7 +51,7 @@ pub trait ExtensionArchiveFetcher: Send + Sync {
     ///
     /// Returns an error when the URL cannot be reached or the response is
     /// malformed.
-    fn fetch(&self, url: &str) -> Result<FetchedArchive, ExtensionError>;
+    async fn fetch(&self, url: &str) -> Result<FetchedArchive, ExtensionError>;
 }
 
 /// Performs HTTP requests on behalf of a sandboxed extension after the host
@@ -67,8 +80,12 @@ pub trait ExtensionRegistrationHook: Send + Sync {
 #[derive(Debug, Default)]
 pub struct NoUpdateSource;
 
+#[async_trait::async_trait]
 impl ExtensionUpdateSource for NoUpdateSource {
-    fn latest_version(&self, _source: &str) -> Result<Option<Version>, ExtensionError> {
+    async fn latest_update(
+        &self,
+        _source: &str,
+    ) -> Result<Option<ExtensionUpdate>, ExtensionError> {
         Ok(None)
     }
 }
@@ -77,8 +94,9 @@ impl ExtensionUpdateSource for NoUpdateSource {
 #[derive(Debug, Default)]
 pub struct NoArchiveFetcher;
 
+#[async_trait::async_trait]
 impl ExtensionArchiveFetcher for NoArchiveFetcher {
-    fn fetch(&self, _url: &str) -> Result<FetchedArchive, ExtensionError> {
+    async fn fetch(&self, _url: &str) -> Result<FetchedArchive, ExtensionError> {
         Err(ExtensionError::Unavailable(
             "archive downloads are not configured".into(),
         ))

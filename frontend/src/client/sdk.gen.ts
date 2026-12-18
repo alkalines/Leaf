@@ -1582,6 +1582,9 @@ import type {
   UpdateEmailTemplateResponses,
   UpdateExtensionData,
   UpdateExtensionErrors,
+  UpdateExtensionFromSourceData,
+  UpdateExtensionFromSourceErrors,
+  UpdateExtensionFromSourceResponses,
   UpdateExtensionResponses,
   UpdateHubExtensionData,
   UpdateHubExtensionErrors,
@@ -4166,7 +4169,7 @@ export const testMailTransport = <ThrowOnError extends boolean = false>(
 
 /**
  * `GET /extensions`: every discovered extension, optionally filtered by
- * category.
+ * category, with available updates refreshed from each update source.
  *
  * # Errors
  *
@@ -4399,7 +4402,8 @@ export const uninstallExtension = <ThrowOnError extends boolean = false>(
   >({ url: "/api/v1/extensions/{id}", ...options });
 
 /**
- * `GET /extensions/{id}`: one installed extension.
+ * `GET /extensions/{id}`: one installed extension with its available update
+ * refreshed from its update source.
  *
  * # Errors
  *
@@ -4537,6 +4541,30 @@ export const updateExtension = <ThrowOnError extends boolean = false>(
       ...options.headers,
     },
   });
+
+/**
+ * `POST /extensions/{id}/update-from-source`: download and apply the newer
+ * version advertised by the extension's update source.
+ *
+ * # Errors
+ *
+ * Returns `403` without `settings update`, `404` for an unknown extension,
+ * `422` when the extension has no update source, the source advertises no
+ * newer version, or the archive is rejected, and `503` when the source or
+ * archive download fails.
+ */
+export const updateExtensionFromSource = <ThrowOnError extends boolean = false>(
+  options: Options<UpdateExtensionFromSourceData, ThrowOnError>,
+): RequestResult<
+  UpdateExtensionFromSourceResponses,
+  UpdateExtensionFromSourceErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    UpdateExtensionFromSourceResponses,
+    UpdateExtensionFromSourceErrors,
+    ThrowOnError
+  >({ url: "/api/v1/extensions/{id}/update-from-source", ...options });
 
 /**
  * `GET /firewall/plans`: every firewall plan.

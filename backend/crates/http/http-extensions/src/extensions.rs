@@ -186,7 +186,7 @@ fn parse_category(raw: Option<&str>) -> Result<Option<ExtensionCategory>, ApiErr
 }
 
 /// `GET /extensions`: every discovered extension, optionally filtered by
-/// category.
+/// category, with available updates refreshed from each update source.
 ///
 /// # Errors
 ///
@@ -211,6 +211,7 @@ pub async fn list_extensions(
 ) -> Result<Json<Vec<ExtensionView>>, ApiError> {
     crate::require_read(&actor)?;
     let category = parse_category(query.category.as_deref())?;
+    let _ = state.extension_service.check_updates().await;
     let extensions = state
         .extension_service
         .list(category)
@@ -218,7 +219,8 @@ pub async fn list_extensions(
     Ok(Json(extensions.iter().map(extension_view).collect()))
 }
 
-/// `GET /extensions/{id}`: one installed extension.
+/// `GET /extensions/{id}`: one installed extension with its available update
+/// refreshed from its update source.
 ///
 /// # Errors
 ///
@@ -243,7 +245,12 @@ pub async fn get_extension(
     Path(id): Path<String>,
 ) -> Result<Json<ExtensionView>, ApiError> {
     crate::require_read(&actor)?;
-    let extension = state.extension_service.get(&id).map_err(ApiError::from)?;
+    let extension = state
+        .extension_service
+        .check_update(&id)
+        .await
+        .or_else(|_| state.extension_service.get(&id))
+        .map_err(ApiError::from)?;
     Ok(Json(extension_view(&extension)))
 }
 
@@ -447,6 +454,53 @@ pub async fn update_extension(
     let extension = state
         .extension_service
         .update(&id, body.to_vec(), query.checksum)
+        .map_err(ApiError::from)?;
+    crate::record_activity(
+        &state,
+        &actor,
+        "admin:extension.update",
+        &extension.id,
+        serde_json::json!({
+            "version": extension.manifest.as_ref().map(|manifest| manifest.version.to_string()),
+        }),
+    )
+    .await?;
+    Ok(Json(extension_view(&extension)))
+}
+
+/// `POST /extensions/{id}/update-from-source`: download and apply the newer
+/// version advertised by the extension's update source.
+///
+/// # Errors
+///
+/// Returns `403` without `settings update`, `404` for an unknown extension,
+/// `422` when the extension has no update source, the source advertises no
+/// newer version, or the archive is rejected, and `503` when the source or
+/// archive download fails.
+#[utoipa::path(
+    post,
+    path = "/api/v1/extensions/{id}/update-from-source",
+    operation_id = "updateExtensionFromSource",
+    params(("id" = String, description = "The extension identifier")),
+    responses(
+        (status = 200, body = ExtensionView),
+        (status = 401, description = "no session"),
+        (status = 403, description = "refused"),
+        (status = 404, description = "not found"),
+        (status = 422, description = "validation"),
+        (status = 503, description = "update source unavailable")
+    )
+)]
+pub async fn update_extension_from_source(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<ExtensionView>, ApiError> {
+    actor.require(Permission::ExtensionUpdate)?;
+    let extension = state
+        .extension_service
+        .update_from_source(&id)
+        .await
         .map_err(ApiError::from)?;
     crate::record_activity(
         &state,

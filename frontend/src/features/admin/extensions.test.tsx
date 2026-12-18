@@ -155,7 +155,7 @@ describe("the admin extensions screen", () => {
         status: { state: "enabled", message: null },
       }),
     )
-    panel.on("POST /api/v1/extensions/hub/alpha/update", () =>
+    panel.on("POST /api/v1/extensions/alpha/update-from-source", () =>
       json({ ...updatable, version: "1.1.0", update_available: null }),
     )
     panel.on(
@@ -198,7 +198,9 @@ describe("the admin extensions screen", () => {
     )
     await user.click(screen.getByRole("button", { name: "Update Alpha" }))
     await waitFor(() =>
-      expect(called("POST", "/api/v1/extensions/hub/alpha/update")).toBe(true),
+      expect(
+        called("POST", "/api/v1/extensions/alpha/update-from-source"),
+      ).toBe(true),
     )
 
     await waitFor(() =>

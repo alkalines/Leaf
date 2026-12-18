@@ -13,7 +13,7 @@ import {
   saveExtensionSettings,
   uninstallExtension,
   updateExtension,
-  updateHubExtension,
+  updateExtensionFromSource,
 } from "@/client"
 import { Badge, extensionStatusTone } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -257,8 +257,8 @@ export function ExtensionManagement({ canUpdate }: { canUpdate: boolean }) {
       )
     }
   }, invalidate)
-  const updateFromHub = useAction(async (id: string) => {
-    const { data } = await updateHubExtension({
+  const updateFromSource = useAction(async (id: string) => {
+    const { data } = await updateExtensionFromSource({
       path: { id },
       throwOnError: true,
     })
@@ -321,7 +321,7 @@ export function ExtensionManagement({ canUpdate }: { canUpdate: boolean }) {
     extensions.error ??
     allExtensions.error ??
     toggleEnabled.error ??
-    updateFromHub.error ??
+    updateFromSource.error ??
     updateArchive.error ??
     uninstall.error ??
     reorder.error
@@ -413,7 +413,7 @@ export function ExtensionManagement({ canUpdate }: { canUpdate: boolean }) {
                 )
                 const busy =
                   toggleEnabled.isPending ||
-                  updateFromHub.isPending ||
+                  updateFromSource.isPending ||
                   updateArchive.isPending ||
                   uninstall.isPending ||
                   reorder.isPending
@@ -448,7 +448,7 @@ export function ExtensionManagement({ canUpdate }: { canUpdate: boolean }) {
                               name,
                             })}
                             disabled={busy}
-                            onClick={() => updateFromHub.mutate(row.id)}
+                            onClick={() => updateFromSource.mutate(row.id)}
                           >
                             {t("admin.extensions.update")}
                           </Button>

@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use plugin_host::archive::sha256_hex;
 use plugin_host::{
     ExtensionArchiveFetcher, ExtensionCategory, ExtensionError, ExtensionHost, ExtensionHttpClient,
-    ExtensionId, ExtensionRegistrationHook, ExtensionStatus, ExtensionUpdateSource, FetchedArchive,
-    HostConfig, HostPorts,
+    ExtensionId, ExtensionRegistrationHook, ExtensionStatus, ExtensionUpdate,
+    ExtensionUpdateSource, FetchedArchive, HostConfig, HostPorts,
 };
 use semver::Version;
 use serde_json::{Value, json};
@@ -183,22 +183,27 @@ impl ExtensionHttpClient for RecordingHttpClient {
 
 #[derive(Default)]
 struct FakeUpdateSource {
-    versions: Mutex<BTreeMap<String, Version>>,
+    updates: Mutex<BTreeMap<String, ExtensionUpdate>>,
 }
 
 impl FakeUpdateSource {
-    fn advertise(&self, source: &str, version: &str) {
-        self.versions.lock().expect("update lock").insert(
+    fn advertise(&self, source: &str, version: &str, archive_url: &str) {
+        self.updates.lock().expect("update lock").insert(
             source.to_owned(),
-            Version::parse(version).expect("valid version"),
+            ExtensionUpdate {
+                version: Version::parse(version).expect("valid version"),
+                archive_url: archive_url.to_owned(),
+                checksum: None,
+            },
         );
     }
 }
 
+#[async_trait::async_trait]
 impl ExtensionUpdateSource for FakeUpdateSource {
-    fn latest_version(&self, source: &str) -> Result<Option<Version>, ExtensionError> {
+    async fn latest_update(&self, source: &str) -> Result<Option<ExtensionUpdate>, ExtensionError> {
         Ok(self
-            .versions
+            .updates
             .lock()
             .expect("update lock")
             .get(source)
@@ -225,8 +230,9 @@ struct FakeArchiveFetcher {
     archives: Mutex<BTreeMap<String, FetchedArchive>>,
 }
 
+#[async_trait::async_trait]
 impl ExtensionArchiveFetcher for FakeArchiveFetcher {
-    fn fetch(&self, url: &str) -> Result<FetchedArchive, ExtensionError> {
+    async fn fetch(&self, url: &str) -> Result<FetchedArchive, ExtensionError> {
         self.archives
             .lock()
             .expect("fetch lock")
@@ -905,13 +911,17 @@ fn load_order_and_reorder_control_start_order() {
     assert_eq!(host.get(&first).expect("first").load_order, 0);
 }
 
-#[test]
-fn update_available_is_reported_and_applied() {
+#[tokio::test]
+async fn update_available_is_reported_and_applied() {
     let temp = TempDir::new().expect("temp dir");
     let root = temp.path().join("extensions");
     let fake_updates = Arc::new(FakeUpdateSource::default());
     let source = "https://updates.example.com/alpha.json";
-    fake_updates.advertise(source, "1.1.0");
+    fake_updates.advertise(
+        source,
+        "1.1.0",
+        "https://updates.example.com/alpha-1.1.0.zip",
+    );
     let ports = HostPorts {
         update_source: fake_updates.clone(),
         ..HostPorts::default()
@@ -931,7 +941,7 @@ fn update_available_is_reported_and_applied() {
     )
     .expect("save");
 
-    let available = host.check_update(&id).expect("check update");
+    let available = host.check_update(&id).await.expect("check update");
     assert_eq!(available, Some(Version::new(1, 1, 0)));
     assert_eq!(
         host.get(&id).expect("record").update_available,
@@ -966,8 +976,8 @@ fn update_available_is_reported_and_applied() {
     assert!(matches!(same, ExtensionError::Validation(_)));
 }
 
-#[test]
-fn import_from_url_installs_fetched_archive() {
+#[tokio::test]
+async fn import_from_url_installs_fetched_archive() {
     let temp = TempDir::new().expect("temp dir");
     let root = temp.path().join("extensions");
     let archive = extension_archive(&base_manifest("alpha"), OK_WAT.as_bytes());
@@ -987,6 +997,7 @@ fn import_from_url_installs_fetched_archive() {
 
     let id = host
         .import_from_url("https://extensions.example.com/alpha.zip")
+        .await
         .expect("URL import");
     assert_eq!(id.as_str(), "alpha");
     assert!(host.get(&id).is_some());

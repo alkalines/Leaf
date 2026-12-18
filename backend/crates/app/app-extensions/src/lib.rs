@@ -108,6 +108,40 @@ impl ExtensionService {
         self.host.update(id, archive, checksum)
     }
 
+    /// Check every installed extension's update source and return refreshed
+    /// summaries.
+    ///
+    /// # Errors
+    ///
+    /// Propagates host failures.
+    pub async fn check_updates(&self) -> Result<Vec<ExtensionSummary>, DomainError> {
+        self.host.check_updates().await
+    }
+
+    /// Check one extension's update source and return its refreshed summary.
+    ///
+    /// # Errors
+    ///
+    /// Returns not-found for an unknown identifier, validation for a malformed
+    /// identifier or unreadable manifest, and unavailable when the update
+    /// source fails.
+    pub async fn check_update(&self, id: &str) -> Result<ExtensionSummary, DomainError> {
+        self.host.check_update(id).await
+    }
+
+    /// Download and apply the newer version advertised by the extension's
+    /// update source.
+    ///
+    /// # Errors
+    ///
+    /// Returns not-found for an unknown identifier, validation when the
+    /// extension has no update source, the source advertises no newer version,
+    /// or the archive is rejected, and unavailable when the source or archive
+    /// download fails.
+    pub async fn update_from_source(&self, id: &str) -> Result<ExtensionSummary, DomainError> {
+        self.host.update_from_source(id).await
+    }
+
     /// Remove an installed extension and its contributions.
     ///
     /// # Errors

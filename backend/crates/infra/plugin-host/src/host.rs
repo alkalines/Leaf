@@ -224,9 +224,9 @@ impl ExtensionHost {
     ///
     /// Returns an [`ExtensionError`] when the URL is invalid, the download
     /// fails, or the archive is rejected.
-    pub fn import_from_url(&mut self, url: &str) -> Result<ExtensionId, ExtensionError> {
+    pub async fn import_from_url(&mut self, url: &str) -> Result<ExtensionId, ExtensionError> {
         validate_http_url(url)?;
-        let fetched = self.ports.archive_fetcher.fetch(url)?;
+        let fetched = self.ports.archive_fetcher.fetch(url).await?;
         self.import_archive(&fetched.bytes, fetched.checksum.as_deref())
     }
 
@@ -418,14 +418,13 @@ impl ExtensionHost {
         })
     }
 
-    /// Ask the update source for a newer version. Updates the reported
-    /// `update_available` and returns the newer version when one exists.
+    /// The update source URL declared by an installed extension, when any.
     ///
     /// # Errors
     ///
-    /// Returns [`ExtensionError::NotFound`] for an unknown identifier or
-    /// [`ExtensionError::Unavailable`] when the update source fails.
-    pub fn check_update(&mut self, id: &ExtensionId) -> Result<Option<Version>, ExtensionError> {
+    /// Returns [`ExtensionError::NotFound`] for an unknown identifier and
+    /// [`ExtensionError::Validation`] when the manifest is unreadable.
+    pub fn update_source(&self, id: &ExtensionId) -> Result<Option<String>, ExtensionError> {
         let Some(extension) = self.extensions.get(id) else {
             return Err(ExtensionError::NotFound(id.clone()));
         };
@@ -434,22 +433,63 @@ impl ExtensionHost {
                 "extension `{id}` has no valid manifest"
             )));
         };
-        let Some(source) = manifest.update_source.clone() else {
-            if let Some(extension) = self.extensions.get_mut(id) {
-                extension.update_available = None;
-            }
-            return Ok(None);
+        Ok(manifest.update_source.clone())
+    }
+
+    /// Record the version advertised by the update source, keeping it only
+    /// when it is newer than the installed version. Returns the recorded
+    /// newer version, or `None` when no update is available.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ExtensionError::NotFound`] for an unknown identifier and
+    /// [`ExtensionError::Validation`] when the manifest is unreadable.
+    pub fn record_update_available(
+        &mut self,
+        id: &ExtensionId,
+        advertised: Option<Version>,
+    ) -> Result<Option<Version>, ExtensionError> {
+        let Some(extension) = self.extensions.get(id) else {
+            return Err(ExtensionError::NotFound(id.clone()));
         };
-        let current = manifest.version.clone();
-        let available = self
-            .ports
-            .update_source
-            .latest_version(&source)?
-            .filter(|version| *version > current);
+        let Some(current) = extension
+            .manifest
+            .as_ref()
+            .map(|manifest| manifest.version.clone())
+        else {
+            return Err(ExtensionError::Validation(format!(
+                "extension `{id}` has no valid manifest"
+            )));
+        };
+        let available = advertised.filter(|version| *version > current);
         if let Some(extension) = self.extensions.get_mut(id) {
             extension.update_available.clone_from(&available);
         }
         Ok(available)
+    }
+
+    /// Ask the update source for a newer version. Updates the reported
+    /// `update_available` and returns the newer version when one exists.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ExtensionError::NotFound`] for an unknown identifier,
+    /// [`ExtensionError::Validation`] when the manifest is unreadable, or
+    /// [`ExtensionError::Unavailable`] when the update source fails.
+    pub async fn check_update(
+        &mut self,
+        id: &ExtensionId,
+    ) -> Result<Option<Version>, ExtensionError> {
+        let advertised = match self.update_source(id)? {
+            Some(source) => self
+                .ports
+                .update_source
+                .latest_update(&source)
+                .await?
+                .map(|update| update.version),
+            None => None,
+        };
+        self.record_update_available(id, advertised)
     }
 
     /// Replace an installed extension with a newer archive, keeping its

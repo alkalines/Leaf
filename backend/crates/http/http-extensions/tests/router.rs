@@ -18,7 +18,10 @@ use domain_extensions::{
 use http_core::testing::Harness;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
-use plugin_host::{ExtensionHostAdapter, HostConfig};
+use plugin_host::{
+    ExtensionArchiveFetcher, ExtensionError, ExtensionHostAdapter, ExtensionUpdate,
+    ExtensionUpdateSource, FetchedArchive, HostConfig, HostPorts,
+};
 use tower::ServiceExt;
 use tower_sessions::SessionManagerLayer;
 use zip::write::SimpleFileOptions;
@@ -92,6 +95,87 @@ fn real_extension_service(harness: &mut Harness, directory: &std::path::Path, sa
     let registry = Arc::clone(&harness.state.extensions);
     let config = HostConfig::new(directory).with_safe_mode(safe_mode);
     let host = ExtensionHostAdapter::open(config, registry).expect("host opens");
+    harness.state.extension_service = Arc::new(ExtensionService::new(Arc::new(host)));
+}
+
+fn source_archive(id: &str, version: &str, update_source: Option<&str>) -> Vec<u8> {
+    let mut manifest = base_manifest(id, version);
+    if let Some(source) = update_source {
+        manifest["update_source"] = serde_json::json!(source);
+    }
+    archive(&manifest, &[])
+}
+
+#[derive(Default)]
+struct FakeUpdateSource {
+    updates: Mutex<BTreeMap<String, ExtensionUpdate>>,
+    failures: Mutex<BTreeMap<String, String>>,
+}
+
+impl FakeUpdateSource {
+    fn advertise(&self, source: &str, version: &str, archive_url: &str, checksum: Option<&str>) {
+        self.updates.lock().expect("lock").insert(
+            source.to_owned(),
+            ExtensionUpdate {
+                version: semver::Version::parse(version).expect("version"),
+                archive_url: archive_url.to_owned(),
+                checksum: checksum.map(ToOwned::to_owned),
+            },
+        );
+    }
+
+    fn fail(&self, source: &str, message: &str) {
+        self.failures
+            .lock()
+            .expect("lock")
+            .insert(source.to_owned(), message.to_owned());
+    }
+}
+
+#[async_trait]
+impl ExtensionUpdateSource for FakeUpdateSource {
+    async fn latest_update(&self, source: &str) -> Result<Option<ExtensionUpdate>, ExtensionError> {
+        if let Some(message) = self.failures.lock().expect("lock").get(source).cloned() {
+            return Err(ExtensionError::Unavailable(message));
+        }
+        Ok(self.updates.lock().expect("lock").get(source).cloned())
+    }
+}
+
+#[derive(Default)]
+struct FakeArchiveFetcher {
+    archives: Mutex<BTreeMap<String, FetchedArchive>>,
+}
+
+impl FakeArchiveFetcher {
+    fn serve(&self, url: &str, bytes: Vec<u8>, checksum: Option<String>) {
+        self.archives
+            .lock()
+            .expect("lock")
+            .insert(url.to_owned(), FetchedArchive { bytes, checksum });
+    }
+}
+
+#[async_trait]
+impl ExtensionArchiveFetcher for FakeArchiveFetcher {
+    async fn fetch(&self, url: &str) -> Result<FetchedArchive, ExtensionError> {
+        self.archives
+            .lock()
+            .expect("lock")
+            .get(url)
+            .cloned()
+            .ok_or_else(|| ExtensionError::Unavailable(format!("no archive for `{url}`")))
+    }
+}
+
+fn real_extension_service_with_ports(
+    harness: &mut Harness,
+    directory: &std::path::Path,
+    ports: HostPorts,
+) {
+    let registry = Arc::clone(&harness.state.extensions);
+    let host = ExtensionHostAdapter::open_with_ports(HostConfig::new(directory), ports, registry)
+        .expect("host opens");
     harness.state.extension_service = Arc::new(ExtensionService::new(Arc::new(host)));
 }
 
@@ -785,6 +869,18 @@ impl ExtensionHostPort for FakeHost {
         Ok(summary(id, "1.1.0"))
     }
 
+    async fn check_updates(&self) -> Result<Vec<ExtensionSummary>, DomainError> {
+        Ok(Vec::new())
+    }
+
+    async fn check_update(&self, _id: &str) -> Result<ExtensionSummary, DomainError> {
+        Err(DomainError::not_found("extension"))
+    }
+
+    async fn update_from_source(&self, _id: &str) -> Result<ExtensionSummary, DomainError> {
+        Err(DomainError::not_found("extension"))
+    }
+
     fn apply_settings(
         &self,
         _safe_mode: bool,
@@ -952,4 +1048,153 @@ async fn url_install_and_hub_routes_use_configured_hub_and_credentials() {
             .expect("lists activity");
         assert!(!records.is_empty(), "missing {event}");
     }
+}
+
+#[tokio::test]
+async fn update_source_reports_available_updates_and_updates_without_upload() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let mut harness = seeded_harness().await;
+    let source = "https://updates.example.test/audit.json";
+    let archive_url = "https://updates.example.test/audit-1.1.0.zip";
+    let newer = source_archive("audit", "1.1.0", Some(source));
+    let checksum = format!("sha256:{}", plugin_host::archive::sha256_hex(&newer));
+    let feed = Arc::new(FakeUpdateSource::default());
+    feed.advertise(source, "1.1.0", archive_url, Some(&checksum));
+    let fetcher = Arc::new(FakeArchiveFetcher::default());
+    fetcher.serve(archive_url, newer, None);
+    real_extension_service_with_ports(
+        &mut harness,
+        temp.path(),
+        HostPorts {
+            update_source: feed,
+            archive_fetcher: fetcher,
+            ..HostPorts::default()
+        },
+    );
+    let app = app(&harness);
+    let cookie = login(&app, "admin@example.com", "pw").await;
+
+    let imported = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/extensions/import")
+            .header("cookie", &cookie)
+            .header("content-type", "application/octet-stream")
+            .body(Body::from(source_archive("audit", "1.0.0", Some(source))))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(imported.status(), StatusCode::CREATED);
+
+    let listed = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/extensions")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    let listed = json(listed).await;
+    assert_eq!(listed[0]["update_available"], "1.1.0");
+
+    let shown = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/extensions/audit")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(shown.status(), StatusCode::OK);
+    assert_eq!(json(shown).await["update_available"], "1.1.0");
+
+    let applied = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/extensions/audit/update-from-source")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(applied.status(), StatusCode::OK);
+    let applied = json(applied).await;
+    assert_eq!(applied["version"], "1.1.0");
+    assert!(applied["update_available"].is_null());
+
+    let activity = harness
+        .state
+        .activity
+        .list(&domain_operations::ActivityFilter {
+            event: Some("admin:extension.update".to_owned()),
+            ..domain_operations::ActivityFilter::default()
+        })
+        .await
+        .expect("lists activity");
+    assert!(!activity.is_empty(), "update activity recorded");
+}
+
+#[tokio::test]
+async fn extension_list_survives_an_unreachable_update_source() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let mut harness = seeded_harness().await;
+    let source = "https://updates.example.test/offline.json";
+    let updates = Arc::new(FakeUpdateSource::default());
+    updates.fail(source, "connection refused");
+    let fetcher = Arc::new(FakeArchiveFetcher::default());
+    real_extension_service_with_ports(
+        &mut harness,
+        temp.path(),
+        HostPorts {
+            update_source: updates,
+            archive_fetcher: fetcher,
+            ..HostPorts::default()
+        },
+    );
+    let app = app(&harness);
+    let cookie = login(&app, "admin@example.com", "pw").await;
+
+    let imported = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/extensions/import")
+            .header("cookie", &cookie)
+            .header("content-type", "application/octet-stream")
+            .body(Body::from(source_archive("audit", "1.0.0", Some(source))))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(imported.status(), StatusCode::CREATED);
+
+    let listed = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/extensions")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    let listed = json(listed).await;
+    assert_eq_array(&listed, 1);
+    assert!(listed[0]["update_available"].is_null());
+
+    let shown = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/extensions/audit")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(shown.status(), StatusCode::OK);
+    assert!(json(shown).await["update_available"].is_null());
 }

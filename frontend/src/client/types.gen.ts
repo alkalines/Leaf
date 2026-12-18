@@ -17949,6 +17949,48 @@ export type UpdateExtensionResponses = {
 export type UpdateExtensionResponse =
   UpdateExtensionResponses[keyof UpdateExtensionResponses];
 
+export type UpdateExtensionFromSourceData = {
+  body?: never;
+  path: {
+    /**
+     * The extension identifier
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/extensions/{id}/update-from-source";
+};
+
+export type UpdateExtensionFromSourceErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+  /**
+   * update source unavailable
+   */
+  503: unknown;
+};
+
+export type UpdateExtensionFromSourceResponses = {
+  200: ExtensionView;
+};
+
+export type UpdateExtensionFromSourceResponse =
+  UpdateExtensionFromSourceResponses[keyof UpdateExtensionFromSourceResponses];
+
 export type ListFirewallPlansData = {
   body?: never;
   path?: never;

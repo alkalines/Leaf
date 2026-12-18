@@ -12,6 +12,7 @@ pub mod ports;
 pub mod sandbox;
 pub mod state;
 pub mod status;
+pub mod updates;
 
 pub use error::ExtensionError;
 pub use host::{ExtensionHost, HostConfig};
@@ -23,9 +24,10 @@ pub use manifest::{
     validate_http_host, validate_http_url, validate_update_source,
 };
 pub use ports::{
-    ExtensionArchiveFetcher, ExtensionHttpClient, ExtensionRegistrationHook, ExtensionUpdateSource,
-    FetchedArchive, HostPorts, NoArchiveFetcher, NoHttpClient, NoRegistrationHook, NoUpdateSource,
-    RegistryRegistrationHook,
+    ExtensionArchiveFetcher, ExtensionHttpClient, ExtensionRegistrationHook, ExtensionUpdate,
+    ExtensionUpdateSource, FetchedArchive, HostPorts, NoArchiveFetcher, NoHttpClient,
+    NoRegistrationHook, NoUpdateSource, RegistryRegistrationHook,
 };
 pub use sandbox::ExecutionOutput;
 pub use status::{Extension, ExtensionStatus, LoadError, LoadReport, LoadedExtension};
+pub use updates::{HttpExtensionArchiveFetcher, HttpExtensionUpdateSource};

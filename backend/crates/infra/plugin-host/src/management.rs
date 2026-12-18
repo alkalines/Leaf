@@ -17,6 +17,7 @@ use crate::hub::{ExtensionHub, HttpExtensionHubClient};
 use crate::manifest::{ExtensionId, validate_http_url};
 use crate::ports::{HostPorts, RegistryRegistrationHook};
 use crate::status::{Extension, LoadReport};
+use crate::updates::{HttpExtensionArchiveFetcher, HttpExtensionUpdateSource};
 
 /// State guarded together so a configuration change can reopen the host.
 struct HostState {
@@ -30,7 +31,6 @@ pub struct ExtensionHostAdapter {
     ports: HostPorts,
     registry: Arc<ExtensionPointRegistry>,
     hub_client: Arc<dyn ExtensionHubClient>,
-    http: reqwest::Client,
 }
 
 impl ExtensionHostAdapter {
@@ -46,6 +46,8 @@ impl ExtensionHostAdapter {
         registry: Arc<ExtensionPointRegistry>,
     ) -> Result<Self, ExtensionError> {
         let ports = HostPorts {
+            update_source: Arc::new(HttpExtensionUpdateSource::new()),
+            archive_fetcher: Arc::new(HttpExtensionArchiveFetcher::new()),
             registration_hook: Arc::new(RegistryRegistrationHook::new(Arc::clone(&registry))),
             ..HostPorts::default()
         };
@@ -70,7 +72,6 @@ impl ExtensionHostAdapter {
             ports,
             registry,
             hub_client: Arc::new(HttpExtensionHubClient::new()),
-            http: reqwest::Client::new(),
         })
     }
 
@@ -132,23 +133,11 @@ impl ExtensionHostPort for ExtensionHostAdapter {
         checksum: Option<String>,
     ) -> Result<ExtensionSummary, DomainError> {
         validate_http_url(url)?;
-        let response =
-            self.http.get(url).send().await.map_err(|error| {
-                DomainError::unavailable(format!("extension download: {error}"))
-            })?;
-        if !response.status().is_success() {
-            return Err(DomainError::unavailable(format!(
-                "extension download answered {}",
-                response.status()
-            )));
-        }
-        let archive = response
-            .bytes()
-            .await
-            .map_err(|error| DomainError::unavailable(format!("extension download: {error}")))?
-            .to_vec();
+        let fetched = self.ports.archive_fetcher.fetch(url).await?;
         let mut guard = self.lock();
-        let id = guard.host.import_archive(&archive, checksum.as_deref())?;
+        let id = guard
+            .host
+            .import_archive(&fetched.bytes, checksum.as_deref())?;
         start_and_log(&mut guard.host);
         summary_for(&guard.host, &id)
     }
@@ -216,6 +205,118 @@ impl ExtensionHostPort for ExtensionHostAdapter {
         guard.host.settings_form(&id).map_err(DomainError::from)
     }
 
+    async fn check_updates(&self) -> Result<Vec<ExtensionSummary>, DomainError> {
+        let entries: Vec<(ExtensionId, Option<String>)> = {
+            let guard = self.lock();
+            guard
+                .host
+                .list()
+                .into_iter()
+                .filter_map(|extension| {
+                    let manifest = extension.manifest.as_ref()?;
+                    Some((extension.id, manifest.update_source.clone()))
+                })
+                .collect()
+        };
+        for (id, source) in entries {
+            let advertised = match source {
+                Some(source) => match self.ports.update_source.latest_update(&source).await {
+                    Ok(update) => update.map(|update| update.version),
+                    Err(error) => {
+                        tracing::warn!(
+                            extension = %id,
+                            %error,
+                            "cannot check extension update source"
+                        );
+                        continue;
+                    }
+                },
+                None => None,
+            };
+            let mut guard = self.lock();
+            if let Err(error) = guard.host.record_update_available(&id, advertised) {
+                tracing::warn!(extension = %id, %error, "cannot record extension update");
+            }
+        }
+        let guard = self.lock();
+        Ok(guard.host.list().iter().map(extension_summary).collect())
+    }
+
+    async fn check_update(&self, id: &str) -> Result<ExtensionSummary, DomainError> {
+        let id = parse_id(id)?;
+        let source = {
+            let guard = self.lock();
+            guard.host.update_source(&id)?
+        };
+        let advertised = match source {
+            Some(source) => self
+                .ports
+                .update_source
+                .latest_update(&source)
+                .await?
+                .map(|update| update.version),
+            None => None,
+        };
+        let mut guard = self.lock();
+        guard.host.record_update_available(&id, advertised)?;
+        summary_for(&guard.host, &id)
+    }
+
+    async fn update_from_source(&self, id: &str) -> Result<ExtensionSummary, DomainError> {
+        let id = parse_id(id)?;
+        let (source, current) = {
+            let guard = self.lock();
+            let source = guard.host.update_source(&id)?;
+            let current = guard
+                .host
+                .get(&id)
+                .and_then(|extension| extension.manifest.as_ref())
+                .map(|manifest| manifest.version.clone())
+                .ok_or_else(|| {
+                    DomainError::validation(
+                        "extension",
+                        format!("extension `{id}` has no valid manifest"),
+                    )
+                })?;
+            (source, current)
+        };
+        let Some(source) = source else {
+            return Err(DomainError::validation(
+                "update_source",
+                format!("extension `{id}` declares no update source"),
+            ));
+        };
+        let update = self
+            .ports
+            .update_source
+            .latest_update(&source)
+            .await?
+            .ok_or_else(|| {
+                DomainError::validation("update_source", "the update source advertises no update")
+            })?;
+        if update.version <= current {
+            return Err(DomainError::validation(
+                "update_source",
+                format!(
+                    "advertised version `{}` is not newer than installed `{current}`",
+                    update.version
+                ),
+            ));
+        }
+        validate_http_url(&update.archive_url)?;
+        let fetched = self
+            .ports
+            .archive_fetcher
+            .fetch(&update.archive_url)
+            .await?;
+        let checksum = update.checksum.or(fetched.checksum);
+        let mut guard = self.lock();
+        guard
+            .host
+            .update(&id, &fetched.bytes, checksum.as_deref())?;
+        start_and_log(&mut guard.host);
+        summary_for(&guard.host, &id)
+    }
     async fn browse_hub(
         &self,
         config: &ExtensionHubConfig,

@@ -1105,6 +1105,24 @@ impl domain_extensions::ExtensionHostPort for StubExtensionHost {
         Err(DomainError::not_found("extension"))
     }
 
+    async fn check_updates(&self) -> Result<Vec<domain_extensions::ExtensionSummary>, DomainError> {
+        Ok(Vec::new())
+    }
+
+    async fn check_update(
+        &self,
+        _id: &str,
+    ) -> Result<domain_extensions::ExtensionSummary, DomainError> {
+        Err(DomainError::not_found("extension"))
+    }
+
+    async fn update_from_source(
+        &self,
+        _id: &str,
+    ) -> Result<domain_extensions::ExtensionSummary, DomainError> {
+        Err(DomainError::not_found("extension"))
+    }
+
     fn uninstall(&self, _id: &str) -> Result<(), DomainError> {
         Err(DomainError::not_found("extension"))
     }

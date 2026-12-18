@@ -121,6 +121,10 @@ pub fn router() -> Router<AppState> {
             route_post(extensions::update_extension),
         )
         .route(
+            "/api/v1/extensions/{id}/update-from-source",
+            route_post(extensions::update_extension_from_source),
+        )
+        .route(
             "/api/v1/extensions/{id}/settings",
             route_get(extensions::get_extension_settings).put(extensions::save_extension_settings),
         )
@@ -140,6 +144,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             extensions::disable_extension,
             extensions::update_extension,
             extensions::uninstall_extension,
+            extensions::update_extension_from_source,
             extensions::reorder_extensions,
             extensions::get_extension_settings,
             extensions::save_extension_settings,
