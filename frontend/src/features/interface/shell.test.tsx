@@ -189,6 +189,55 @@ describe("the normal application shell", () => {
     expect(screen.getByText("Notifications")).toBeInTheDocument()
   })
 
+  it("shows an active notice and hides it after dismissal", async () => {
+    panel.on("GET /api/v1/users/me", () => json(member))
+    let dismissed = false
+    panel.on("GET /api/v1/notices", () =>
+      json(
+        dismissed
+          ? []
+          : [
+              {
+                id: "n1",
+                title: "Maintenance",
+                body: "Saturday 02:00 UTC",
+                active: true,
+              },
+            ],
+      ),
+    )
+    panel.on("POST /api/v1/notices/n1/dismiss", () => {
+      dismissed = true
+
+      return json({
+        id: "n1",
+        title: "Maintenance",
+        body: "Saturday 02:00 UTC",
+        active: true,
+      })
+    })
+
+    renderApp("/")
+
+    expect(
+      await screen.findByText("Maintenance", {}, { timeout: 30_000 }),
+    ).toBeInTheDocument()
+    expect(screen.getByText("Saturday 02:00 UTC")).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }))
+
+    await waitFor(() => {
+      expect(screen.queryByText("Maintenance")).not.toBeInTheDocument()
+    })
+    expect(
+      panel.calls.some(
+        (call) =>
+          call.method === "POST" &&
+          new URL(call.url).pathname === "/api/v1/notices/n1/dismiss",
+      ),
+    ).toBe(true)
+  })
+
   it("does not offer the administration entry to a regular member", async () => {
     panel.on("GET /api/v1/users/me", () => json(member))
 

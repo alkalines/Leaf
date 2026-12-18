@@ -191,7 +191,9 @@ describe("the admin node screen", () => {
     expect(
       await screen.findByText("agent", {}, { timeout: 30_000 }),
     ).toBeInTheDocument()
-    expect(screen.getByText("online")).toBeInTheDocument()
+    expect(
+      within(screen.getByRole("table")).getByText("online"),
+    ).toBeInTheDocument()
     // The last-seen column reads as an age, not as the raw timestamp.
     expect(screen.getByText(/ago|never/)).toBeInTheDocument()
   })
@@ -778,6 +780,68 @@ describe("the admin platform screen", () => {
     ]) {
       expect(screen.getByRole("heading", { name: heading })).toBeInTheDocument()
     }
+  })
+
+  it("creates a notice addressed to selected users", async () => {
+    let createdBody: Record<string, unknown> | undefined
+
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/users", () => json(page([admin, plain])))
+    panel.on("GET /api/v1/plans/vps", () => json(page([])))
+    panel.on("GET /api/v1/plans/user", () => json(page([])))
+    panel.on("GET /api/v1/api-credentials", () => json([]))
+    panel.on("GET /api/v1/notices", () => json([]))
+    panel.on("GET /api/v1/email/templates", () => json([]))
+    panel.on("GET /api/v1/email/settings", () => json(null))
+    panel.on("GET /api/v1/virtai/settings", () => json(null))
+    panel.on("GET /api/v1/recipes", () => json(page([])))
+    panel.on("GET /api/v1/hooks", () => json([]))
+    panel.on("POST /api/v1/notices", async (request) => {
+      createdBody = (await request.json()) as Record<string, unknown>
+
+      return json(
+        {
+          id: "notice-1",
+          title: "Heads up",
+          body: "Read me",
+          active: true,
+        },
+        201,
+      )
+    })
+
+    renderApp("/admin/platform")
+
+    await screen.findByRole(
+      "heading",
+      { name: "Platform" },
+      { timeout: 30_000 },
+    )
+    const noticesSection = screen
+      .getByRole("heading", { name: "Notices" })
+      .closest("section")
+    expect(noticesSection).not.toBeNull()
+    const noticeForm = within(noticesSection as HTMLElement)
+    await userEvent.type(noticeForm.getByLabelText("Title"), "Heads up")
+    await userEvent.type(noticeForm.getByLabelText("Body"), "Read me")
+    await userEvent.click(noticeForm.getByLabelText("Audience"))
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Selected users" }),
+    )
+    await userEvent.click(await noticeForm.findByLabelText("user@example.com"))
+    await userEvent.click(
+      noticeForm.getByRole("button", { name: "Create notice" }),
+    )
+
+    await waitFor(() => {
+      expect(createdBody).toBeDefined()
+    })
+    expect(createdBody).toMatchObject({
+      title: "Heads up",
+      body: "Read me",
+      audience: "users",
+      users: [plain.id],
+    })
   })
 })
 

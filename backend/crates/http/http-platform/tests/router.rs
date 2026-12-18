@@ -414,3 +414,122 @@ async fn a_running_update_refuses_configuration_writes_with_409() {
     .await;
     assert_eq!(admin_write.status(), StatusCode::CONFLICT);
 }
+
+async fn notice_titles(app: &Router, cookie: &str) -> Vec<String> {
+    let response = call(app, "GET", "/api/v1/notices", ("cookie", cookie), None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    json(response)
+        .await
+        .as_array()
+        .expect("an array")
+        .iter()
+        .map(|notice| notice["title"].as_str().expect("a title").to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn notices_reach_addressed_users_and_dismissal_is_per_user() {
+    let harness = Harness::new(NodeId::new());
+    let app = app(&harness);
+    let root_account = harness
+        .state
+        .auth
+        .register("root@example.com", "pw")
+        .await
+        .expect("registers");
+    harness.grant_root_admin(root_account.id()).await;
+    let first = harness
+        .state
+        .auth
+        .register("first@example.com", "pw")
+        .await
+        .expect("registers");
+    let second = harness
+        .state
+        .auth
+        .register("second@example.com", "pw")
+        .await
+        .expect("registers");
+    harness
+        .state
+        .auth
+        .register("other@example.com", "pw")
+        .await
+        .expect("registers");
+    let root = login(&app, "root@example.com", "pw").await;
+    let first_cookie = login(&app, "first@example.com", "pw").await;
+    let second_cookie = login(&app, "second@example.com", "pw").await;
+    let other_cookie = login(&app, "other@example.com", "pw").await;
+
+    let created = call(
+        &app,
+        "POST",
+        "/api/v1/notices",
+        ("cookie", &root),
+        Some(serde_json::json!({
+            "title": "Selected",
+            "body": "Only for two",
+            "audience": "users",
+            "users": [first.id().to_string(), second.id().to_string()]
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let id = json(created).await["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+
+    assert_eq!(notice_titles(&app, &first_cookie).await, ["Selected"]);
+    assert_eq!(notice_titles(&app, &second_cookie).await, ["Selected"]);
+    assert_eq!(
+        notice_titles(&app, &other_cookie).await,
+        Vec::<String>::new()
+    );
+    assert_eq!(notice_titles(&app, &root).await, Vec::<String>::new());
+
+    let admins = call(
+        &app,
+        "POST",
+        "/api/v1/notices",
+        ("cookie", &root),
+        Some(serde_json::json!({
+            "title": "Admins only",
+            "body": "Staff update",
+            "audience": "admins"
+        })),
+    )
+    .await;
+    assert_eq!(admins.status(), StatusCode::CREATED);
+    assert_eq!(notice_titles(&app, &root).await, ["Admins only"]);
+    assert_eq!(notice_titles(&app, &first_cookie).await, ["Selected"]);
+
+    let dismissed = call(
+        &app,
+        "POST",
+        &format!("/api/v1/notices/{id}/dismiss"),
+        ("cookie", &first_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(dismissed.status(), StatusCode::OK);
+    assert_eq!(
+        notice_titles(&app, &first_cookie).await,
+        Vec::<String>::new()
+    );
+    assert_eq!(notice_titles(&app, &second_cookie).await, ["Selected"]);
+
+    let deleted = call(
+        &app,
+        "DELETE",
+        &format!("/api/v1/notices/{id}"),
+        ("cookie", &root),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        notice_titles(&app, &second_cookie).await,
+        Vec::<String>::new()
+    );
+}

@@ -1,7 +1,7 @@
-import { useQuery } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { createFileRoute, Link } from "@tanstack/react-router"
 import { Bell, CirclePlay, Server, Square, TriangleAlert } from "lucide-react"
-import { listNotices, listServers } from "@/client"
+import { dismissNotice, listNotices, listServers } from "@/client"
 import {
   EmptyState,
   PageHeader,
@@ -19,6 +19,15 @@ export const Route = createFileRoute("/_app/")({
 
 function Dashboard() {
   const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const dismiss = useMutation({
+    mutationFn: async (id: string) => {
+      await dismissNotice({ path: { id }, throwOnError: true })
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: keys.resource("notices") })
+    },
+  })
   const servers = useQuery({
     queryKey: keys.servers,
     queryFn: async () => {
@@ -49,9 +58,10 @@ function Dashboard() {
   const running = items.filter((server) => server.status === "running").length
   const failing = items.filter((server) => server.status === "error").length
   const stopped = items.filter((server) => server.status === "stopped").length
-  const activeNotices = (notices.data ?? []).filter(
+  const activeNoticeItems = (notices.data ?? []).filter(
     (notice) => notice.active,
-  ).length
+  )
+  const activeNotices = activeNoticeItems.length
 
   return (
     <div className="flex flex-col gap-6">
@@ -90,6 +100,33 @@ function Dashboard() {
           tone="info"
         />
       </div>
+
+      {activeNoticeItems.length > 0 ? (
+        <Surface className="flex flex-col gap-3 p-4">
+          <h2 className="text-sm font-medium">{t("dashboard.noticesTitle")}</h2>
+          <div className="flex flex-col divide-y rounded-lg border">
+            {activeNoticeItems.map((notice) => (
+              <div
+                key={notice.id}
+                className="flex flex-wrap items-start justify-between gap-3 px-3 py-2.5"
+              >
+                <div className="flex min-w-0 flex-col gap-1">
+                  <p className="font-medium">{notice.title}</p>
+                  <p className="text-sm text-muted-foreground">{notice.body}</p>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={dismiss.isPending}
+                  onClick={() => dismiss.mutate(notice.id)}
+                >
+                  {t("dashboard.noticeDismiss")}
+                </Button>
+              </div>
+            ))}
+          </div>
+        </Surface>
+      ) : null}
 
       <Surface className="flex flex-col gap-4 p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
