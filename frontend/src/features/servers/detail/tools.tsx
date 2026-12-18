@@ -273,8 +273,8 @@ export function ContainersTab({ server }: { server: ServerView }) {
   )
 }
 
-/// The file manager, web terminal, SFTP credentials, and installers.
-export function ToolsTab({ server }: { server: ServerView }) {
+/// The file browser and file tools of a server.
+export function FilesTab({ server }: { server: ServerView }) {
   const access = useServerAccess()
   const files = useList(
     ["server", server.id, "files"],
@@ -288,34 +288,8 @@ export function ToolsTab({ server }: { server: ServerView }) {
     },
     access.can("file.read"),
   )
-  const installers = useList(
-    ["resource", "installers"],
-    async () => {
-      const { data } = await listInstallers({ throwOnError: true })
 
-      return data ?? []
-    },
-    access.can("control.start"),
-  )
-  const installed = useList(
-    ["server", server.id, "applications"],
-    async () => {
-      const { data } = await listInstalledApplications({
-        path: { id: server.id },
-        throwOnError: true,
-      })
-
-      return data ?? []
-    },
-    access.can("control.start"),
-  )
-
-  const invalidate = [
-    ["server", server.id, "files"],
-    ["server", server.id, "applications"],
-    keys.server(server.id),
-  ]
-
+  const invalidate = [["server", server.id, "files"]]
   const [path, setPath] = useText()
   const [content, setContent] = useText()
   const [permissions, setPermissions] = useText("0644")
@@ -349,40 +323,6 @@ export function ToolsTab({ server }: { server: ServerView }) {
     await chmodServerFile({
       path: { id: server.id },
       body: { path: chmodPath, permissions: chmodMode },
-      throwOnError: true,
-    })
-  }, invalidate)
-
-  const [terminalRuntime, setTerminalRuntime] = useText("shell")
-  const [terminalSession, setTerminalSession] = useState("")
-  const openTerm = useAction(async () => {
-    const { data } = await openTerminal({
-      path: { id: server.id },
-      body: { runtime: terminalRuntime },
-      throwOnError: true,
-    })
-    setTerminalSession(data?.id ?? "")
-  }, invalidate)
-
-  const [sftp, setSftp] = useState("")
-  const generateSftp = useAction(async () => {
-    const { data } = await generateSftpCredentials({
-      path: { id: server.id },
-      throwOnError: true,
-    })
-    setSftp(
-      data
-        ? `${data.username}@${server.id} password=${data.password} fingerprint=${data.fingerprint}`
-        : "",
-    )
-  }, invalidate)
-
-  const [installer, setInstaller] = useState("")
-  const [os, setOs] = useText()
-  const install = useAction(async () => {
-    await installApplication({
-      path: { id: server.id },
-      body: { installer, os },
       throwOnError: true,
     })
   }, invalidate)
@@ -503,7 +443,76 @@ export function ToolsTab({ server }: { server: ServerView }) {
       ) : null}
 
       {access.can("file.read") ? <ServerFileTools server={server} /> : null}
+    </div>
+  )
+}
 
+/// The web terminal, SFTP credentials, and installers.
+export function ToolsTab({ server }: { server: ServerView }) {
+  const access = useServerAccess()
+  const installers = useList(
+    ["resource", "installers"],
+    async () => {
+      const { data } = await listInstallers({ throwOnError: true })
+
+      return data ?? []
+    },
+    access.can("control.start"),
+  )
+  const installed = useList(
+    ["server", server.id, "applications"],
+    async () => {
+      const { data } = await listInstalledApplications({
+        path: { id: server.id },
+        throwOnError: true,
+      })
+
+      return data ?? []
+    },
+    access.can("control.start"),
+  )
+
+  const invalidate = [
+    ["server", server.id, "applications"],
+    keys.server(server.id),
+  ]
+
+  const [terminalRuntime, setTerminalRuntime] = useText("shell")
+  const [terminalSession, setTerminalSession] = useState("")
+  const openTerm = useAction(async () => {
+    const { data } = await openTerminal({
+      path: { id: server.id },
+      body: { runtime: terminalRuntime },
+      throwOnError: true,
+    })
+    setTerminalSession(data?.id ?? "")
+  }, invalidate)
+
+  const [sftp, setSftp] = useState("")
+  const generateSftp = useAction(async () => {
+    const { data } = await generateSftpCredentials({
+      path: { id: server.id },
+      throwOnError: true,
+    })
+    setSftp(
+      data
+        ? `${data.username}@${server.id} password=${data.password} fingerprint=${data.fingerprint}`
+        : "",
+    )
+  }, invalidate)
+
+  const [installer, setInstaller] = useState("")
+  const [os, setOs] = useText()
+  const install = useAction(async () => {
+    await installApplication({
+      path: { id: server.id },
+      body: { installer, os },
+      throwOnError: true,
+    })
+  }, invalidate)
+
+  return (
+    <div className="flex flex-col gap-4">
       {access.can("control.console") ? (
         <Section title="Web terminal" error={openTerm.error}>
           <FormRow

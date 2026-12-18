@@ -21,6 +21,17 @@ export type RenderHookPosition = (typeof RENDER_HOOK_POSITIONS)[number]
 
 const KNOWN_POSITIONS: ReadonlySet<string> = new Set(RENDER_HOOK_POSITIONS)
 
+/// Resolve a wire position such as `footer_start` to its interface name.
+export function normalizeRenderHookPosition(
+  position: string,
+): RenderHookPosition | null {
+  const normalized = position.replaceAll("_", "-")
+
+  return KNOWN_POSITIONS.has(normalized)
+    ? (normalized as RenderHookPosition)
+    : null
+}
+
 /// Context passed to hook content for the screen it renders in.
 export type RenderHookContext = {
   /// The server the position belongs to, on server screens.

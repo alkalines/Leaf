@@ -30,12 +30,14 @@ import { type ReactNode, useEffect, useState } from "react"
 import {
   type AdminCategory,
   type AdminSection,
+  hasPermission,
   visibleCategories,
 } from "@/components/admin/permissions"
 import { UserButton } from "@/components/auth/user/user-button"
 import { buttonVariants } from "@/components/ui/button"
 import { useSession } from "@/features/sessions/hooks"
 import { BrandingFooter, Brandmark } from "@/lib/branding"
+import { useExtensionPoints } from "@/lib/extensions"
 import { RenderHook } from "@/lib/render-hooks"
 
 const sectionIcons: Record<AdminSection["key"], typeof Shield> = {
@@ -84,7 +86,15 @@ const subnavClass =
 /// normal dashboard.
 export function AdminShell({ children }: { children: ReactNode }) {
   const session = useSession()
+  const { adminScreens } = useExtensionPoints()
   const categories = session.data ? visibleCategories(session.data) : []
+  const screens = adminScreens.filter(
+    (screen) =>
+      !screen.required_permission ||
+      (session.data
+        ? hasPermission(session.data, screen.required_permission)
+        : false),
+  )
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   })
@@ -180,6 +190,17 @@ export function AdminShell({ children }: { children: ReactNode }) {
               </div>
             )
           })}
+
+          {screens.length > 0 ? (
+            <div className="flex flex-col gap-0.5">
+              {screens.map((screen) => (
+                <Link key={screen.id} to={screen.route} className={subnavClass}>
+                  <Puzzle className="size-4" />
+                  {screen.title}
+                </Link>
+              ))}
+            </div>
+          ) : null}
         </nav>
 
         <div className="mt-auto border-t pt-2">

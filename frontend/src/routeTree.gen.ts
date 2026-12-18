@@ -15,6 +15,7 @@ import { Route as InstallerRouteImport } from './routes/installer'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as RegisterRouteImport } from './routes/register'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
+import { Route as AppSplatRouteImport } from './routes/_app/$'
 import { Route as AppAccountRouteImport } from './routes/_app/account'
 import { Route as AppAdminRouteImport } from './routes/_app/admin'
 import { Route as AppOrganizationRouteImport } from './routes/_app/organization'
@@ -105,6 +106,11 @@ const RegisterRoute = RegisterRouteImport.update({
 const AppIndexRoute = AppIndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppSplatRoute = AppSplatRouteImport.update({
+  id: '/$',
+  path: '/$',
   getParentRoute: () => AppRoute,
 } as any)
 const AppAccountRoute = AppAccountRouteImport.update({
@@ -425,6 +431,7 @@ export interface FileRoutesByFullPath {
   '/installer': typeof InstallerRoute
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
+  '/$': typeof AppSplatRoute
   '/account': typeof AppAccountRoute
   '/admin': typeof AppAdminRouteWithChildren
   '/organization': typeof AppOrganizationRouteWithChildren
@@ -492,6 +499,7 @@ export interface FileRoutesByTo {
   '/installer': typeof InstallerRoute
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
+  '/$': typeof AppSplatRoute
   '/account': typeof AppAccountRoute
   '/auth/accept-invitation': typeof AuthAcceptInvitationRoute
   '/auth/callback': typeof AuthCallbackRoute
@@ -560,6 +568,7 @@ export interface FileRoutesById {
   '/installer': typeof InstallerRoute
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
+  '/_app/$': typeof AppSplatRoute
   '/_app/account': typeof AppAccountRoute
   '/_app/admin': typeof AppAdminRouteWithChildren
   '/_app/organization': typeof AppOrganizationRouteWithChildren
@@ -632,6 +641,7 @@ export interface FileRouteTypes {
     | '/installer'
     | '/login'
     | '/register'
+    | '/$'
     | '/account'
     | '/admin'
     | '/organization'
@@ -699,6 +709,7 @@ export interface FileRouteTypes {
     | '/installer'
     | '/login'
     | '/register'
+    | '/$'
     | '/account'
     | '/auth/accept-invitation'
     | '/auth/callback'
@@ -766,6 +777,7 @@ export interface FileRouteTypes {
     | '/installer'
     | '/login'
     | '/register'
+    | '/_app/$'
     | '/_app/account'
     | '/_app/admin'
     | '/_app/organization'
@@ -881,6 +893,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof AppIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/$': {
+      id: '/_app/$'
+      path: '/$'
+      fullPath: '/$'
+      preLoaderRoute: typeof AppSplatRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/account': {
@@ -1437,6 +1456,7 @@ const AppSettingsRouteWithChildren = AppSettingsRoute._addFileChildren(
 )
 
 interface AppRouteChildren {
+  AppSplatRoute: typeof AppSplatRoute
   AppAccountRoute: typeof AppAccountRoute
   AppAdminRoute: typeof AppAdminRouteWithChildren
   AppOrganizationRoute: typeof AppOrganizationRouteWithChildren
@@ -1447,6 +1467,7 @@ interface AppRouteChildren {
 }
 
 const AppRouteChildren: AppRouteChildren = {
+  AppSplatRoute: AppSplatRoute,
   AppAccountRoute: AppAccountRoute,
   AppAdminRoute: AppAdminRouteWithChildren,
   AppOrganizationRoute: AppOrganizationRouteWithChildren,

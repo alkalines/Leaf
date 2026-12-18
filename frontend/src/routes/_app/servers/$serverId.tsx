@@ -38,6 +38,7 @@ import { visibleServerTabs } from "@/features/servers/detail/tabs"
 import {
   ConsoleSettingsTab,
   ContainersTab,
+  FilesTab,
   ToolsTab,
 } from "@/features/servers/detail/tools"
 import { TransfersTab } from "@/features/servers/detail/transfers"
@@ -281,6 +282,9 @@ function ServerDetail() {
             {tabs.has("console") ? (
               <TabsTrigger value="console">Console</TabsTrigger>
             ) : null}
+            {tabs.has("files") ? (
+              <TabsTrigger value="files">Files</TabsTrigger>
+            ) : null}
             {tabs.has("lifecycle") ? (
               <TabsTrigger value="lifecycle">Lifecycle</TabsTrigger>
             ) : null}
@@ -461,6 +465,10 @@ function ServerDetail() {
 
           <TabsContent value="containers">
             <ContainersTab server={detail} />
+          </TabsContent>
+
+          <TabsContent value="files">
+            <FilesTab server={detail} />
           </TabsContent>
 
           <TabsContent value="tools">

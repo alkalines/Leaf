@@ -7,6 +7,7 @@ import {
 import type { ReactNode } from "react"
 import { Toaster } from "@/components/ui/sonner"
 import { BrandingProvider, useBranding } from "@/lib/branding"
+import { ExtensionPointsProvider } from "@/lib/extensions"
 import { LanguageProvider, useTranslation } from "@/lib/i18n"
 import { RenderHookProvider } from "@/lib/render-hooks"
 import { PanelThemeProvider } from "@/lib/theme"
@@ -26,12 +27,14 @@ function RootLayout() {
   return (
     <BrandingProvider>
       <LanguageProvider>
-        <RenderHookProvider>
-          <ThemedShell>
-            <Outlet />
-            <Toaster />
-          </ThemedShell>
-        </RenderHookProvider>
+        <ExtensionPointsProvider>
+          <RenderHookProvider>
+            <ThemedShell>
+              <Outlet />
+              <Toaster />
+            </ThemedShell>
+          </RenderHookProvider>
+        </ExtensionPointsProvider>
       </LanguageProvider>
     </BrandingProvider>
   )

@@ -70,6 +70,8 @@ function interpolate(
 export class LanguageRegistry {
   private readonly catalogs = new Map<string, PartialMessageCatalog>()
   private readonly labels = new Map<string, string>()
+  private readonly listeners = new Set<() => void>()
+  private revision = 0
 
   constructor(packs: readonly LanguagePack[] = []) {
     this.reset()
@@ -94,6 +96,7 @@ export class LanguageRegistry {
     if (!this.labels.has(pack.code)) {
       this.labels.set(pack.code, pack.name ?? pack.code)
     }
+    this.bump()
 
     return true
   }
@@ -105,6 +108,28 @@ export class LanguageRegistry {
     for (const language of CORE_LANGUAGES) {
       this.catalogs.set(language.code, language.catalog)
       this.labels.set(language.code, language.label)
+    }
+    this.bump()
+  }
+
+  /// Monotonic version of the registry, used as the React store snapshot.
+  version(): number {
+    return this.revision
+  }
+
+  /// Listen for catalog changes so mounted selectors re-render.
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener)
+
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  private bump(): void {
+    this.revision += 1
+    for (const listener of this.listeners) {
+      listener()
     }
   }
 

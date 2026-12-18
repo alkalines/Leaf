@@ -4,6 +4,7 @@ import type { ServerAccess } from "@/features/servers/access"
 export type ServerTab =
   | "overview"
   | "console"
+  | "files"
   | "lifecycle"
   | "volumes"
   | "backups"
@@ -59,16 +60,8 @@ export function visibleServerTabs(
   add("backups", access.can("backup.read") || admin.canManageBackups)
   add("firewall", access.fullAccess)
   add("configuration", access.fullAccess)
-  add("containers", access.can("control.start"))
-  add(
-    "tools",
-    access.canAny([
-      "file.read",
-      "file.sftp",
-      "control.console",
-      "control.start",
-    ]),
-  )
+  add("files", access.can("file.read"))
+  add("tools", access.canAny(["file.sftp", "control.console", "control.start"]))
   add("console-settings", access.fullAccess)
   add("subusers", access.can("user.read"))
   add("schedules", access.can("schedule.read"))

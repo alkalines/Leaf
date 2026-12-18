@@ -10,6 +10,7 @@ import {
   useEffect,
   useMemo,
   useState,
+  useSyncExternalStore,
 } from "react"
 import { useSession, useUpdateMe } from "@/features/sessions/hooks"
 import { useOptionalBranding } from "@/lib/branding"
@@ -50,6 +51,15 @@ export function LanguageProvider({
   const session = useSession()
   const update = useUpdateMe()
   const branding = useOptionalBranding()?.branding
+  const subscribe = useCallback(
+    (listener: () => void) => registry.subscribe(listener),
+    [registry],
+  )
+  useSyncExternalStore(
+    subscribe,
+    () => registry.version(),
+    () => registry.version(),
+  )
   const [override, setOverride] = useState<string | null>(null)
   const accountLanguage = session.data?.language ?? undefined
   const installationDefault = branding?.default_language || defaultLocale

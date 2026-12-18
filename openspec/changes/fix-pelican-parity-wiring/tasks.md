@@ -50,7 +50,7 @@
 
 ## 8. Audit round 2
 
-- [ ] 8.1 Consume extension points at runtime in the frontend (language packs, render hooks, admin screens) and expose extension task types in the schedule UI
+- [x] 8.1 Consume extension points at runtime in the frontend (language packs, render hooks, admin screens) and expose extension task types in the schedule UI
 - [ ] 8.2 Expose registered extension task types, execute them in the worker, make extension permissions grantable, and run extension background tasks
 - [ ] 8.3 Align the webhook event catalog with emitted event names and dispatch daemon activity webhooks asynchronously
 - [ ] 8.4 Filter administrative audit records out of server feeds and keep subuser records when hiding administrator activity
@@ -72,5 +72,5 @@
 - [ ] 8.20 Write the scheduler heartbeat file and use the configured installer marker path in the health probe
 - [ ] 8.21 Use the override-aware mailer for notifications in the API and worker
 - [x] 8.22 Honor the update entry setting and show update progress on the admin panel screen
-- [ ] 8.23 Add the files tab to server detail
+- [x] 8.23 Add the files tab to server detail
 - [ ] 8.24 Load remaining interface strings from the language catalogs

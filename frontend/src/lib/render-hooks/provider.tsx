@@ -8,6 +8,8 @@ import {
   useContext,
   useSyncExternalStore,
 } from "react"
+import { useExtensionPoints } from "@/lib/extensions/provider"
+import { ExtensionHookContent } from "./content"
 import {
   type RenderHookContext,
   type RenderHookPosition,
@@ -50,6 +52,7 @@ export type RenderHookProps = RenderHookContext & {
 /// Render every extension contribution registered at a named hook position.
 export function RenderHook({ position, serverId, formStep }: RenderHookProps) {
   const registry = useRenderHookRegistry()
+  const extensions = useExtensionPoints()
   const subscribe = useCallback(
     (listener: () => void) => registry.subscribe(listener),
     [registry],
@@ -71,6 +74,13 @@ export function RenderHook({ position, serverId, formStep }: RenderHookProps) {
 
         return <Content key={entry.key} {...context} />
       })}
+      {extensions.renderHooks
+        .filter((entry) => entry.position === position)
+        .map((entry) => (
+          <span key={entry.key} className="contents">
+            <ExtensionHookContent html={entry.content} />
+          </span>
+        ))}
     </>
   )
 }
