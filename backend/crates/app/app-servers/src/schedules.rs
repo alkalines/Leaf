@@ -5,13 +5,19 @@ use std::sync::Arc;
 use app_operations::{ActivityDraft, ActivitySink};
 use domain_access::ServerPermission;
 use domain_servers::{
-    NewSchedule, Schedule, ScheduleChanges, ScheduleRepository, ScheduleTask, ServerRepository,
+    NewSchedule, NewScheduleTask, Schedule, ScheduleChanges, ScheduleRepository, ScheduleTask,
+    ScheduleTaskChanges, Server, ServerRepository,
 };
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{ScheduleId, ServerId};
+use leaf_kernel::id::{ScheduleId, ScheduleTaskId, ServerId};
 
 use crate::Actor;
+use crate::task_types::TaskTypeRegistry;
+
+/// The number of tasks a schedule holds when the panel does not configure a
+/// different limit.
+pub const DEFAULT_TASK_LIMIT: u32 = 10;
 
 /// One schedule together with its ordered tasks.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,12 +28,32 @@ pub struct ScheduleEntry {
     pub tasks: Vec<ScheduleTask>,
 }
 
+/// The fields a caller supplies to add a task to a schedule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewTask {
+    /// The task action, such as `power`, `command`, `delete_files`, or
+    /// `backup`.
+    pub action: String,
+    /// The action payload.
+    pub payload: String,
+    /// The 1-based position, or `None` to append after the last task.
+    pub sequence: Option<u32>,
+    /// Seconds to wait after the schedule starts, from 0 to 900.
+    pub offset_seconds: u32,
+    /// Whether the task waits for the server's queue.
+    pub queued: bool,
+    /// Whether a failure lets the next task run.
+    pub continue_on_failure: bool,
+}
+
 /// Schedule CRUD use cases.
 pub struct ScheduleService {
     schedules: Arc<dyn ScheduleRepository>,
     servers: Arc<dyn ServerRepository>,
     activity: Arc<dyn ActivitySink>,
     clock: Arc<dyn Clock>,
+    task_limit: u32,
+    task_types: TaskTypeRegistry,
 }
 
 impl ScheduleService {
@@ -44,7 +70,23 @@ impl ScheduleService {
             servers,
             activity,
             clock,
+            task_limit: DEFAULT_TASK_LIMIT,
+            task_types: TaskTypeRegistry::builtin(),
         }
+    }
+
+    /// Replace the per-schedule task limit.
+    #[must_use]
+    pub fn with_task_limit(mut self, limit: u32) -> Self {
+        self.task_limit = limit;
+        self
+    }
+
+    /// Replace the registered task actions.
+    #[must_use]
+    pub fn with_task_types(mut self, task_types: TaskTypeRegistry) -> Self {
+        self.task_types = task_types;
+        self
     }
 
     /// The schedule repository behind this service.
@@ -170,23 +212,233 @@ impl ScheduleService {
         Ok(())
     }
 
+    /// Add a task to a schedule, shifting later tasks up when the requested
+    /// sequence lands before them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an invisible server or a schedule
+    /// that does not belong to it, [`DomainError::Forbidden`] without schedule
+    /// update permission or the permission the action requires, and
+    /// [`DomainError::Validation`] for an unregistered action, an invalid
+    /// payload or offset, a full schedule, or a backup task when the server's
+    /// backup limit is zero.
+    pub async fn create_task(
+        &self,
+        actor: &Actor,
+        server_id: ServerId,
+        schedule_id: ScheduleId,
+        new: NewTask,
+    ) -> Result<ScheduleTask, DomainError> {
+        let server = self
+            .authorize(actor, server_id, ServerPermission::ScheduleUpdate)
+            .await?;
+        let entry = self.entry(server_id, schedule_id).await?;
+        self.validate_task(actor, &server, &new.action, &new.payload)?;
+        if u32::try_from(entry.tasks.len()).unwrap_or(u32::MAX) >= self.task_limit {
+            return Err(DomainError::validation(
+                "tasks",
+                format!("a schedule may hold at most {} tasks", self.task_limit),
+            ));
+        }
+
+        let next = u32::try_from(entry.tasks.len() + 1).unwrap_or(u32::MAX);
+        let sequence = new.sequence.unwrap_or(next).clamp(1, next);
+        let task = ScheduleTask::new(
+            ScheduleTaskId::new(),
+            NewScheduleTask {
+                schedule_id,
+                action: new.action,
+                payload: new.payload,
+                sequence,
+                offset_seconds: new.offset_seconds,
+                queued: new.queued,
+                continue_on_failure: new.continue_on_failure,
+            },
+        )?;
+
+        for existing in entry
+            .tasks
+            .iter()
+            .filter(|task| task.sequence() >= sequence)
+        {
+            let shifted = moved_to(existing, existing.sequence() + 1)?;
+            self.schedules.update_task(&shifted).await?;
+        }
+        self.schedules.create_task(&task).await?;
+        self.record_task(
+            actor,
+            "server:schedule.task.create",
+            server_id,
+            &entry.schedule,
+            &task,
+        )
+        .await?;
+
+        Ok(task)
+    }
+
+    /// Change a task and reorder the schedule when its sequence moves.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an invisible server, a schedule
+    /// that does not belong to it, or an unknown task; [`DomainError::Forbidden`]
+    /// without schedule update permission or the permission the action
+    /// requires; and [`DomainError::Validation`] for an unregistered action, an
+    /// invalid payload or offset, or a backup task when the server's backup
+    /// limit is zero.
+    pub async fn update_task(
+        &self,
+        actor: &Actor,
+        server_id: ServerId,
+        schedule_id: ScheduleId,
+        task_id: ScheduleTaskId,
+        changes: ScheduleTaskChanges,
+    ) -> Result<ScheduleTask, DomainError> {
+        let server = self
+            .authorize(actor, server_id, ServerPermission::ScheduleUpdate)
+            .await?;
+        let entry = self.entry(server_id, schedule_id).await?;
+        let current = entry
+            .tasks
+            .iter()
+            .find(|task| task.id() == task_id)
+            .cloned()
+            .ok_or_else(|| DomainError::not_found("task"))?;
+
+        let ScheduleTaskChanges {
+            action,
+            payload,
+            sequence: requested_sequence,
+            offset_seconds,
+            queued,
+            continue_on_failure,
+        } = changes;
+        let action = action.unwrap_or_else(|| current.action().to_owned());
+        let payload = payload.unwrap_or_else(|| current.payload().to_owned());
+        self.validate_task(actor, &server, &action, &payload)?;
+
+        let count = u32::try_from(entry.tasks.len()).unwrap_or(u32::MAX).max(1);
+        let sequence = requested_sequence
+            .unwrap_or(current.sequence())
+            .clamp(1, count);
+        let mut updated = current.clone();
+        updated.update(ScheduleTaskChanges {
+            action: Some(action),
+            payload: Some(payload),
+            sequence: Some(sequence),
+            offset_seconds,
+            queued,
+            continue_on_failure,
+        })?;
+
+        if sequence < current.sequence() {
+            for other in entry.tasks.iter().filter(|task| {
+                task.id() != task_id
+                    && task.sequence() >= sequence
+                    && task.sequence() < current.sequence()
+            }) {
+                let shifted = moved_to(other, other.sequence() + 1)?;
+                self.schedules.update_task(&shifted).await?;
+            }
+        } else if sequence > current.sequence() {
+            for other in entry.tasks.iter().filter(|task| {
+                task.id() != task_id
+                    && task.sequence() > current.sequence()
+                    && task.sequence() <= sequence
+            }) {
+                let shifted = moved_to(other, other.sequence() - 1)?;
+                self.schedules.update_task(&shifted).await?;
+            }
+        }
+        self.schedules.update_task(&updated).await?;
+        self.record_task(
+            actor,
+            "server:schedule.task.update",
+            server_id,
+            &entry.schedule,
+            &updated,
+        )
+        .await?;
+
+        Ok(updated)
+    }
+
+    /// Delete a task, shifting later tasks down to close the gap.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an invisible server, a schedule
+    /// that does not belong to it, or an unknown task, and
+    /// [`DomainError::Forbidden`] without schedule update permission.
+    pub async fn delete_task(
+        &self,
+        actor: &Actor,
+        server_id: ServerId,
+        schedule_id: ScheduleId,
+        task_id: ScheduleTaskId,
+    ) -> Result<(), DomainError> {
+        self.authorize(actor, server_id, ServerPermission::ScheduleUpdate)
+            .await?;
+        let entry = self.entry(server_id, schedule_id).await?;
+        let current = entry
+            .tasks
+            .iter()
+            .find(|task| task.id() == task_id)
+            .cloned()
+            .ok_or_else(|| DomainError::not_found("task"))?;
+
+        for other in entry
+            .tasks
+            .iter()
+            .filter(|task| task.sequence() > current.sequence())
+        {
+            let shifted = moved_to(other, other.sequence() - 1)?;
+            self.schedules.update_task(&shifted).await?;
+        }
+        self.schedules.delete_task(task_id).await?;
+        self.record_task(
+            actor,
+            "server:schedule.task.delete",
+            server_id,
+            &entry.schedule,
+            &current,
+        )
+        .await?;
+        Ok(())
+    }
+
     async fn authorize(
         &self,
         actor: &Actor,
         server_id: ServerId,
         permission: ServerPermission,
-    ) -> Result<(), DomainError> {
+    ) -> Result<Server, DomainError> {
         let server = self
             .servers
             .find_by_id(server_id)
             .await?
             .ok_or_else(|| DomainError::not_found("server"))?;
+        require_permission(actor, &server, permission)?;
+        Ok(server)
+    }
 
-        match &actor.server_access {
-            Some(access) => access.require(permission),
-            None if actor.is_admin || actor.may_act_on(server.owner()) => Ok(()),
-            None => Err(DomainError::not_found("server")),
+    fn validate_task(
+        &self,
+        actor: &Actor,
+        server: &Server,
+        action: &str,
+        payload: &str,
+    ) -> Result<(), DomainError> {
+        let permission = self.task_types.required_permission(action, payload)?;
+        if action.trim() == "backup" && server.feature_limits().backups() == 0 {
+            return Err(DomainError::validation(
+                "action",
+                "the server backup limit is zero",
+            ));
         }
+        require_permission(actor, server, permission)
     }
 
     async fn entry(
@@ -226,4 +478,50 @@ impl ScheduleService {
             )
             .await
     }
+
+    async fn record_task(
+        &self,
+        actor: &Actor,
+        event: &str,
+        server_id: ServerId,
+        schedule: &Schedule,
+        task: &ScheduleTask,
+    ) -> Result<(), DomainError> {
+        self.activity
+            .record(
+                ActivityDraft::new(
+                    event,
+                    vec![app_operations::ActivitySubject::server(server_id)],
+                )
+                .with_actor(actor.user_id)
+                .with_properties(serde_json::json!({
+                    "schedule": schedule.id().to_string(),
+                    "task": task.id().to_string(),
+                    "name": schedule.name(),
+                    "action": task.action(),
+                })),
+            )
+            .await
+    }
+}
+
+fn require_permission(
+    actor: &Actor,
+    server: &Server,
+    permission: ServerPermission,
+) -> Result<(), DomainError> {
+    match &actor.server_access {
+        Some(access) => access.require(permission),
+        None if actor.is_admin || actor.may_act_on(server.owner()) => Ok(()),
+        None => Err(DomainError::not_found("server")),
+    }
+}
+
+fn moved_to(task: &ScheduleTask, sequence: u32) -> Result<ScheduleTask, DomainError> {
+    let mut moved = task.clone();
+    moved.update(ScheduleTaskChanges {
+        sequence: Some(sequence),
+        ..ScheduleTaskChanges::default()
+    })?;
+    Ok(moved)
 }

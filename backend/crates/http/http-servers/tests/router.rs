@@ -3038,3 +3038,355 @@ async fn demo_mode_restricts_accounts_to_read_only_server_permissions() {
     .await;
     assert_eq!(power.status(), StatusCode::FORBIDDEN);
 }
+async fn create_schedule(app: &Router, cookie: &str, server: ServerId, name: &str) -> String {
+    let base = format!("/api/v1/servers/{server}/schedules");
+    let response = schedule_call(
+        app,
+        "POST",
+        cookie,
+        &base,
+        Some(serde_json::json!({
+            "name": name,
+            "minute": "0",
+            "hour": "4",
+            "day_of_month": "*",
+            "month": "*",
+            "day_of_week": "*"
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    schedule_json(response).await["id"]
+        .as_str()
+        .expect("the schedule id")
+        .to_owned()
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the task scenario covers creation, offset bounds, reordering, deletion, limits, and activity"
+)]
+async fn schedule_tasks_crud_reorder_and_validate() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let schedule_id = create_schedule(&app, &fixture.owner, fixture.server, "daily").await;
+    let tasks = format!(
+        "/api/v1/servers/{}/schedules/{schedule_id}/tasks",
+        fixture.server
+    );
+    let one = format!("/api/v1/servers/{}/schedules/{schedule_id}", fixture.server);
+
+    let created = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &tasks,
+        Some(serde_json::json!({
+            "action": "power",
+            "payload": "restart",
+            "offset": 60
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let first = schedule_json(created).await;
+    assert_eq!(first["action"], "power");
+    assert_eq!(first["payload"], "restart");
+    assert_eq!(first["sequence"], 1);
+    assert_eq!(first["offset"], 60);
+    let first_id = first["id"].as_str().expect("the task id").to_owned();
+
+    let out_of_range = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &tasks,
+        Some(serde_json::json!({
+            "action": "power",
+            "payload": "start",
+            "offset": 901
+        })),
+    )
+    .await;
+    assert_eq!(out_of_range.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let unknown = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &tasks,
+        Some(serde_json::json!({
+            "action": "explode",
+            "payload": "x",
+            "offset": 0
+        })),
+    )
+    .await;
+    assert_eq!(unknown.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let backup_at_zero = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &tasks,
+        Some(serde_json::json!({
+            "action": "backup",
+            "payload": "",
+            "offset": 0
+        })),
+    )
+    .await;
+    assert_eq!(backup_at_zero.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let mut server = fixture
+        .harness
+        .servers
+        .find_by_id(fixture.server)
+        .await
+        .expect("reads")
+        .expect("the server exists");
+    server.set_feature_limits(domain_servers::FeatureLimits::new(0, 0, 1));
+    fixture
+        .harness
+        .servers
+        .update(&server)
+        .await
+        .expect("updates");
+
+    let backup = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &tasks,
+        Some(serde_json::json!({
+            "action": "backup",
+            "payload": "",
+            "offset": 30
+        })),
+    )
+    .await;
+    assert_eq!(backup.status(), StatusCode::CREATED);
+    let backup = schedule_json(backup).await;
+    assert_eq!(backup["sequence"], 2);
+    let backup_id = backup["id"]
+        .as_str()
+        .expect("the backup task id")
+        .to_owned();
+
+    let command = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &tasks,
+        Some(serde_json::json!({
+            "action": "command",
+            "payload": "say hi",
+            "offset": 0
+        })),
+    )
+    .await;
+    assert_eq!(command.status(), StatusCode::CREATED);
+    let command = schedule_json(command).await;
+    assert_eq!(command["sequence"], 3);
+    let command_id = command["id"]
+        .as_str()
+        .expect("the command task id")
+        .to_owned();
+
+    let removed = schedule_call(
+        &app,
+        "DELETE",
+        &fixture.owner,
+        &format!("{tasks}/{backup_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(removed.status(), StatusCode::NO_CONTENT);
+    let fetched = schedule_call(&app, "GET", &fixture.owner, &one, None).await;
+    assert_eq!(fetched.status(), StatusCode::OK);
+    let schedule = schedule_json(fetched).await;
+    let listed = schedule["tasks"].as_array().expect("tasks");
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0]["id"], first_id);
+    assert_eq!(listed[0]["sequence"], 1);
+    assert_eq!(listed[1]["id"], command_id);
+    assert_eq!(listed[1]["sequence"], 2);
+
+    let updated = schedule_call(
+        &app,
+        "PATCH",
+        &fixture.owner,
+        &format!("{tasks}/{command_id}"),
+        Some(serde_json::json!({
+            "sequence": 1,
+            "payload": "say bye",
+            "offset": 900,
+            "queued": true,
+            "continue_on_failure": true
+        })),
+    )
+    .await;
+    assert_eq!(updated.status(), StatusCode::OK);
+    let updated = schedule_json(updated).await;
+    assert_eq!(updated["sequence"], 1);
+    assert_eq!(updated["payload"], "say bye");
+    assert_eq!(updated["offset"], 900);
+    assert_eq!(updated["queued"], true);
+    assert_eq!(updated["continue_on_failure"], true);
+
+    let fetched = schedule_call(&app, "GET", &fixture.owner, &one, None).await;
+    let schedule = schedule_json(fetched).await;
+    let listed = schedule["tasks"].as_array().expect("tasks");
+    assert_eq!(listed[0]["id"], command_id);
+    assert_eq!(listed[0]["sequence"], 1);
+    assert_eq!(listed[1]["id"], first_id);
+    assert_eq!(listed[1]["sequence"], 2);
+
+    for _ in 0..8 {
+        let added = schedule_call(
+            &app,
+            "POST",
+            &fixture.owner,
+            &tasks,
+            Some(serde_json::json!({
+                "action": "power",
+                "payload": "start",
+                "offset": 0
+            })),
+        )
+        .await;
+        assert_eq!(added.status(), StatusCode::CREATED);
+    }
+    let over_limit = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &tasks,
+        Some(serde_json::json!({
+            "action": "power",
+            "payload": "start",
+            "offset": 0
+        })),
+    )
+    .await;
+    assert_eq!(over_limit.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let records = fixture
+        .harness
+        .state
+        .activity
+        .list(&domain_operations::ActivityFilter {
+            subject: Some(domain_operations::ActivitySubject::server(fixture.server)),
+            ..domain_operations::ActivityFilter::default()
+        })
+        .await
+        .expect("activity lists");
+    for event in [
+        "server:schedule.task.create",
+        "server:schedule.task.update",
+        "server:schedule.task.delete",
+    ] {
+        assert!(
+            records.iter().any(|record| record.event() == event),
+            "a {event} activity record exists"
+        );
+    }
+}
+
+#[tokio::test]
+async fn schedule_task_action_permissions_and_scoping_are_enforced() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let schedule_id = create_schedule(&app, &fixture.owner, fixture.server, "daily").await;
+    let tasks = format!(
+        "/api/v1/servers/{}/schedules/{schedule_id}/tasks",
+        fixture.server
+    );
+
+    let stranger = schedule_call(
+        &app,
+        "POST",
+        &fixture.stranger,
+        &tasks,
+        Some(serde_json::json!({
+            "action": "power",
+            "payload": "start",
+            "offset": 0
+        })),
+    )
+    .await;
+    assert_eq!(stranger.status(), StatusCode::NOT_FOUND);
+
+    let reader = subuser_cookie(&fixture, "task-reader@example.com", &["schedule.read"]).await;
+    let reader_create = schedule_call(
+        &app,
+        "POST",
+        &reader,
+        &tasks,
+        Some(serde_json::json!({
+            "action": "power",
+            "payload": "start",
+            "offset": 0
+        })),
+    )
+    .await;
+    assert_eq!(reader_create.status(), StatusCode::FORBIDDEN);
+
+    let updater = subuser_cookie(&fixture, "task-updater@example.com", &["schedule.update"]).await;
+    let denied = schedule_call(
+        &app,
+        "POST",
+        &updater,
+        &tasks,
+        Some(serde_json::json!({
+            "action": "command",
+            "payload": "say hi",
+            "offset": 0
+        })),
+    )
+    .await;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+
+    let operator = subuser_cookie(
+        &fixture,
+        "task-operator@example.com",
+        &["schedule.update", "control.console"],
+    )
+    .await;
+    let allowed = schedule_call(
+        &app,
+        "POST",
+        &operator,
+        &tasks,
+        Some(serde_json::json!({
+            "action": "command",
+            "payload": "say hi",
+            "offset": 0
+        })),
+    )
+    .await;
+    assert_eq!(allowed.status(), StatusCode::CREATED);
+    let allowed = schedule_json(allowed).await;
+    let task_id = allowed["id"].as_str().expect("the task id").to_owned();
+
+    let denied_update = schedule_call(
+        &app,
+        "PATCH",
+        &updater,
+        &format!("{tasks}/{task_id}"),
+        Some(serde_json::json!({ "payload": "say bye" })),
+    )
+    .await;
+    assert_eq!(denied_update.status(), StatusCode::FORBIDDEN);
+
+    let deleted = schedule_call(
+        &app,
+        "DELETE",
+        &updater,
+        &format!("{tasks}/{task_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+}

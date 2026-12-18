@@ -40,7 +40,7 @@ pub use power::{PowerAction, PowerActionRecord, PowerActionStatus};
 pub use repository::ServerRepository;
 pub use schedule::{
     MAX_TASK_OFFSET_SECONDS, NewSchedule, NewScheduleTask, Schedule, ScheduleChanges,
-    ScheduleRepository, ScheduleTask, StoredSchedule,
+    ScheduleRepository, ScheduleTask, ScheduleTaskChanges, StoredSchedule,
 };
 pub use server::{Server, validate_rebuild_password};
 pub use shutdown::SelfShutdown;

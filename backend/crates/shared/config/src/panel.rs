@@ -58,6 +58,8 @@ pub struct ApiConfig {
     pub installer_environment_file: String,
     /// The egg catalog document the installer's content step offers.
     pub installer_egg_catalog_file: String,
+    /// The maximum number of tasks one schedule may hold.
+    pub schedule_task_limit: u32,
     /// Outbound mail settings.
     pub mail: MailConfig,
 }
@@ -104,6 +106,7 @@ impl Default for ApiConfig {
             installer_marker_path: "./data/installed".to_owned(),
             installer_environment_file: "./.env".to_owned(),
             installer_egg_catalog_file: "./data/egg-catalog.json".to_owned(),
+            schedule_task_limit: 10,
             mail: MailConfig::default(),
         }
     }
@@ -213,6 +216,7 @@ mod tests {
         assert_eq!(config.cors_origins, ["http://localhost:5173"]);
         assert!(config.stats_interval_ms > 0);
         assert!(config.session_inactivity_seconds > 0);
+        assert_eq!(config.schedule_task_limit, 10);
         assert!(config.session_remember_me_seconds > config.session_inactivity_seconds);
         assert_eq!(config.two_factor_requirement, "none");
         assert_ne!(config.handoff_secret, "");

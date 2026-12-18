@@ -821,12 +821,15 @@ async fn build_state(
         )
         .with_notifier(notifications.clone()),
     );
-    let schedules = Arc::new(ScheduleService::new(
-        Arc::new(PgScheduleRepository::new(connection.clone())),
-        servers.clone(),
-        activity_service.clone(),
-        Arc::clone(&clock),
-    ));
+    let schedules = Arc::new(
+        ScheduleService::new(
+            Arc::new(PgScheduleRepository::new(connection.clone())),
+            servers.clone(),
+            activity_service.clone(),
+            Arc::clone(&clock),
+        )
+        .with_task_limit(config.schedule_task_limit),
+    );
     let databases = Arc::new(DatabaseService::new(
         Arc::new(PgDatabaseHostRepository::new(connection.clone())),
         Arc::new(PgServerDatabaseRepository::new(connection.clone())),

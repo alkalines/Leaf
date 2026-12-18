@@ -138,6 +138,37 @@ impl ScheduleRepository for PgScheduleRepository {
 
         rows.into_iter().map(row_to_task).collect()
     }
+
+    async fn update_task(&self, task: &ScheduleTask) -> Result<(), DomainError> {
+        let existing = schedule_task::Entity::find_by_id(task.id().as_uuid())
+            .one(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?
+            .ok_or_else(|| DomainError::not_found("task"))?;
+
+        let mut active: schedule_task::ActiveModel = existing.into();
+        active.action = Set(task.action().to_owned());
+        active.payload = Set(task.payload().to_owned());
+        active.sequence = Set(i32::try_from(task.sequence()).unwrap_or(i32::MAX));
+        active.offset_seconds = Set(i32::try_from(task.offset_seconds()).unwrap_or(i32::MAX));
+        active.queued = Set(task.is_queued());
+        active.continue_on_failure = Set(task.continue_on_failure());
+        active
+            .update(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+
+        Ok(())
+    }
+
+    async fn delete_task(&self, id: ScheduleTaskId) -> Result<(), DomainError> {
+        schedule_task::Entity::delete_by_id(id.as_uuid())
+            .exec(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+
+        Ok(())
+    }
 }
 
 fn row_to_schedule(row: schedule::Model) -> Result<Schedule, DomainError> {

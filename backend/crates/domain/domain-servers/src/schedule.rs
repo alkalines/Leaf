@@ -383,6 +383,24 @@ pub struct NewScheduleTask {
     pub continue_on_failure: bool,
 }
 
+/// The fields a caller may change on a schedule task; `None` keeps the
+/// current value.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScheduleTaskChanges {
+    /// The replacement action.
+    pub action: Option<String>,
+    /// The replacement payload.
+    pub payload: Option<String>,
+    /// The replacement 1-based sequence position.
+    pub sequence: Option<u32>,
+    /// The replacement offset from 0 to 900 seconds.
+    pub offset_seconds: Option<u32>,
+    /// The replacement queued flag.
+    pub queued: Option<bool>,
+    /// The replacement continue-on-failure flag.
+    pub continue_on_failure: Option<bool>,
+}
+
 /// One task in a schedule.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScheduleTask {
@@ -428,6 +446,54 @@ impl ScheduleTask {
             queued: new.queued,
             continue_on_failure: new.continue_on_failure,
         })
+    }
+
+    /// Apply changes to the task.
+    ///
+    /// Validation happens before any field changes, so a rejected update
+    /// leaves the task untouched.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for a blank action, a sequence
+    /// below 1, or an offset above 900 seconds.
+    pub fn update(&mut self, changes: ScheduleTaskChanges) -> Result<(), DomainError> {
+        let action = match changes.action {
+            Some(action) => {
+                let trimmed = action.trim();
+                if trimmed.is_empty() {
+                    return Err(DomainError::validation("action", "blank"));
+                }
+                trimmed.to_owned()
+            }
+            None => self.action.clone(),
+        };
+        let sequence = changes.sequence.unwrap_or(self.sequence);
+        if sequence == 0 {
+            return Err(DomainError::validation("sequence", "must be at least 1"));
+        }
+        let offset_seconds = changes.offset_seconds.unwrap_or(self.offset_seconds);
+        if offset_seconds > MAX_TASK_OFFSET_SECONDS {
+            return Err(DomainError::validation(
+                "offset",
+                format!("must be between 0 and {MAX_TASK_OFFSET_SECONDS}"),
+            ));
+        }
+
+        self.action = action;
+        if let Some(payload) = changes.payload {
+            self.payload = payload;
+        }
+        self.sequence = sequence;
+        self.offset_seconds = offset_seconds;
+        if let Some(queued) = changes.queued {
+            self.queued = queued;
+        }
+        if let Some(continue_on_failure) = changes.continue_on_failure {
+            self.continue_on_failure = continue_on_failure;
+        }
+
+        Ok(())
     }
 
     /// The task id.
@@ -491,6 +557,10 @@ pub trait ScheduleRepository: Send + Sync {
     async fn create_task(&self, task: &ScheduleTask) -> Result<(), DomainError>;
     /// List a schedule's tasks in sequence order.
     async fn list_tasks(&self, schedule_id: ScheduleId) -> Result<Vec<ScheduleTask>, DomainError>;
+    /// Replace an existing task.
+    async fn update_task(&self, task: &ScheduleTask) -> Result<(), DomainError>;
+    /// Delete a task.
+    async fn delete_task(&self, id: ScheduleTaskId) -> Result<(), DomainError>;
 }
 
 fn validate_name(name: &str) -> Result<String, DomainError> {
@@ -539,6 +609,7 @@ where
     updates_an_existing_schedule(build().await).await;
     lists_by_server(build().await).await;
     stores_and_lists_tasks_in_sequence(build().await).await;
+    updates_and_deletes_tasks(build().await).await;
     deletes_a_schedule_and_its_tasks(build().await).await;
     reports_a_missing_schedule_as_absent(build().await).await;
 }
@@ -677,6 +748,52 @@ async fn stores_and_lists_tasks_in_sequence(
     assert_eq!(sequences, vec![1, 2]);
     assert_eq!(listed[0].action(), "power");
     assert_eq!(listed[1].action(), "command");
+}
+
+async fn updates_and_deletes_tasks((repository, seed): (Arc<dyn ScheduleRepository>, Seed)) {
+    let stored = schedule(seed, "daily");
+    repository.create(&stored).await.expect("create succeeds");
+    let first = task(&stored, 1, "power");
+    let second = task(&stored, 2, "command");
+    repository.create_task(&first).await.expect("task stores");
+    repository.create_task(&second).await.expect("task stores");
+
+    let mut moved = first.clone();
+    moved
+        .update(ScheduleTaskChanges {
+            sequence: Some(2),
+            ..ScheduleTaskChanges::default()
+        })
+        .expect("a valid task update");
+    repository.update_task(&moved).await.expect("task updates");
+
+    let mut last = second.clone();
+    last.update(ScheduleTaskChanges {
+        sequence: Some(1),
+        ..ScheduleTaskChanges::default()
+    })
+    .expect("a valid task update");
+    repository.update_task(&last).await.expect("task updates");
+
+    let listed = repository
+        .list_tasks(stored.id())
+        .await
+        .expect("listing succeeds");
+    let sequences: Vec<u32> = listed.iter().map(ScheduleTask::sequence).collect();
+    assert_eq!(sequences, vec![1, 2]);
+    assert_eq!(listed[0].action(), "command");
+    assert_eq!(listed[1].action(), "power");
+
+    repository
+        .delete_task(first.id())
+        .await
+        .expect("task deletes");
+    let listed = repository
+        .list_tasks(stored.id())
+        .await
+        .expect("listing succeeds");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id(), second.id());
 }
 
 async fn deletes_a_schedule_and_its_tasks((repository, seed): (Arc<dyn ScheduleRepository>, Seed)) {
@@ -953,6 +1070,74 @@ mod tests {
                 "expected `{expected}` to be named, got {error:?}"
             );
         }
+    }
+
+    #[test]
+    fn task_update_validates_before_changing_anything() {
+        let schedule_id = ScheduleId::new();
+        let mut task = ScheduleTask::new(
+            ScheduleTaskId::new(),
+            NewScheduleTask {
+                schedule_id,
+                action: "power".to_owned(),
+                payload: "restart".to_owned(),
+                sequence: 1,
+                offset_seconds: 60,
+                queued: false,
+                continue_on_failure: false,
+            },
+        )
+        .expect("a valid task");
+        let before = task.clone();
+
+        for (changes, expected) in [
+            (
+                ScheduleTaskChanges {
+                    action: Some("  ".to_owned()),
+                    ..ScheduleTaskChanges::default()
+                },
+                "action",
+            ),
+            (
+                ScheduleTaskChanges {
+                    sequence: Some(0),
+                    ..ScheduleTaskChanges::default()
+                },
+                "sequence",
+            ),
+            (
+                ScheduleTaskChanges {
+                    offset_seconds: Some(901),
+                    ..ScheduleTaskChanges::default()
+                },
+                "offset",
+            ),
+        ] {
+            let error = task
+                .update(changes)
+                .expect_err("an invalid update is rejected");
+            assert!(
+                matches!(error, DomainError::Validation { field, .. } if field == expected),
+                "expected `{expected}` to be named, got {error:?}"
+            );
+            assert_eq!(task, before, "a rejected update leaves the task untouched");
+        }
+
+        task.update(ScheduleTaskChanges {
+            action: Some("command".to_owned()),
+            payload: Some("say hello".to_owned()),
+            sequence: Some(2),
+            offset_seconds: Some(900),
+            queued: Some(true),
+            continue_on_failure: Some(true),
+        })
+        .expect("a valid update");
+        assert_eq!(task.action(), "command");
+        assert_eq!(task.payload(), "say hello");
+        assert_eq!(task.sequence(), 2);
+        assert_eq!(task.offset_seconds(), 900);
+        assert!(task.is_queued());
+        assert!(task.continue_on_failure());
     }
 }
 

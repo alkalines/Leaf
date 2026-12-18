@@ -5,7 +5,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{
-    AllocationId, NodeId, OrganizationId, ScheduleId, ServerId, TransferId, UserId,
+    AllocationId, NodeId, OrganizationId, ScheduleId, ScheduleTaskId, ServerId, TransferId, UserId,
 };
 use uuid::Uuid;
 
@@ -466,5 +466,25 @@ impl ScheduleRepository for InMemoryScheduleRepository {
             .collect();
         tasks.sort_by_key(ScheduleTask::sequence);
         Ok(tasks)
+    }
+
+    async fn update_task(&self, task: &ScheduleTask) -> Result<(), DomainError> {
+        let mut store = self.store.lock().unwrap_or_else(PoisonError::into_inner);
+        let existing = store
+            .tasks
+            .iter_mut()
+            .find(|item| item.id() == task.id())
+            .ok_or_else(|| DomainError::not_found("task"))?;
+        *existing = task.clone();
+        Ok(())
+    }
+
+    async fn delete_task(&self, id: ScheduleTaskId) -> Result<(), DomainError> {
+        self.store
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .tasks
+            .retain(|task| task.id() != id);
+        Ok(())
     }
 }

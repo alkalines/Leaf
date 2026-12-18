@@ -1,13 +1,13 @@
 //! `/servers/{id}/schedules`: per-server cron schedules and their tasks.
 
-use app_servers::ScheduleEntry;
+use app_servers::{NewTask, ScheduleEntry};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::{Json, Router};
 use domain_access::ServerPermission;
-use domain_servers::{NewSchedule, Schedule, ScheduleChanges, ScheduleTask};
+use domain_servers::{NewSchedule, Schedule, ScheduleChanges, ScheduleTask, ScheduleTaskChanges};
 use http_core::{ApiError, AppState, CurrentUser};
-use leaf_kernel::id::{ScheduleId, ServerId};
+use leaf_kernel::id::{ScheduleId, ScheduleTaskId, ServerId};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -66,6 +66,48 @@ pub struct UpdateSchedule {
     pub active: Option<bool>,
     /// The replacement online-only flag.
     pub online_only: Option<bool>,
+}
+
+/// What a caller posts to add a task to a schedule.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct CreateTask {
+    /// The task action, such as `power`, `command`, `delete_files`, or
+    /// `backup`.
+    pub action: String,
+    /// The action payload.
+    #[serde(default)]
+    pub payload: String,
+    /// The 1-based position; absent appends after the last task.
+    #[serde(default, alias = "sequence_id")]
+    pub sequence: Option<u32>,
+    /// Seconds to wait after the schedule starts, from 0 to 900.
+    #[serde(default, alias = "time_offset")]
+    pub offset: u32,
+    /// Whether the task waits for the server's queue.
+    #[serde(default)]
+    pub queued: bool,
+    /// Whether a failure lets the next task run.
+    #[serde(default)]
+    pub continue_on_failure: bool,
+}
+
+/// What a caller changes on a schedule task; absent fields keep their value.
+#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
+pub struct UpdateTask {
+    /// The replacement action.
+    pub action: Option<String>,
+    /// The replacement payload.
+    pub payload: Option<String>,
+    /// The replacement 1-based position.
+    #[serde(alias = "sequence_id")]
+    pub sequence: Option<u32>,
+    /// The replacement offset from 0 to 900 seconds.
+    #[serde(alias = "time_offset")]
+    pub offset: Option<u32>,
+    /// The replacement queued flag.
+    pub queued: Option<bool>,
+    /// The replacement continue-on-failure flag.
+    pub continue_on_failure: Option<bool>,
 }
 
 /// One schedule task as the API renders it.
@@ -332,6 +374,156 @@ pub async fn remove(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// `POST /servers/{id}/schedules/{schedule}/tasks`: add a task.
+///
+/// # Errors
+///
+/// Returns `404` for an invisible server or an unknown schedule, `403` without
+/// schedule update permission or the permission the action requires, and
+/// `422` for an unregistered action, an invalid payload or offset, a full
+/// schedule, or a backup task when the server's backup limit is zero.
+#[utoipa::path(
+    post,
+    path = "/api/v1/servers/{id}/schedules/{schedule}/tasks",
+    operation_id = "createServerScheduleTask",
+    request_body = CreateTask,
+    params(
+        ("id" = String, description = "The server id"),
+        ("schedule" = String, description = "The schedule id")
+    ),
+    responses((status = 201, body = ScheduleTaskView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation"))
+)]
+pub async fn create_task(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path((id, schedule)): Path<(String, String)>,
+    Json(request): Json<CreateTask>,
+) -> Result<(StatusCode, Json<ScheduleTaskView>), ApiError> {
+    let server_id = parse_server(&id)?;
+    let (server, actor) = crate::actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        server_id,
+        &[ServerPermission::ScheduleUpdate],
+    )
+    .await?;
+
+    let task = state
+        .schedules
+        .create_task(
+            &actor,
+            server.id(),
+            parse_schedule(&schedule)?,
+            request.into(),
+        )
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok((StatusCode::CREATED, Json(task_view(&task))))
+}
+
+/// `PATCH /servers/{id}/schedules/{schedule}/tasks/{task}`: change a task.
+///
+/// # Errors
+///
+/// Returns `404` for an invisible server, an unknown schedule, or an unknown
+/// task; `403` without schedule update permission or the permission the action
+/// requires; and `422` for an unregistered action, an invalid payload or
+/// offset, or a backup task when the server's backup limit is zero.
+#[utoipa::path(
+    patch,
+    path = "/api/v1/servers/{id}/schedules/{schedule}/tasks/{task}",
+    operation_id = "updateServerScheduleTask",
+    request_body = UpdateTask,
+    params(
+        ("id" = String, description = "The server id"),
+        ("schedule" = String, description = "The schedule id"),
+        ("task" = String, description = "The task id")
+    ),
+    responses((status = 200, body = ScheduleTaskView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation"))
+)]
+pub async fn update_task(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path((id, schedule, task)): Path<(String, String, String)>,
+    Json(request): Json<UpdateTask>,
+) -> Result<Json<ScheduleTaskView>, ApiError> {
+    let server_id = parse_server(&id)?;
+    let (server, actor) = crate::actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        server_id,
+        &[ServerPermission::ScheduleUpdate],
+    )
+    .await?;
+
+    let updated = state
+        .schedules
+        .update_task(
+            &actor,
+            server.id(),
+            parse_schedule(&schedule)?,
+            parse_task(&task)?,
+            request.into(),
+        )
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(Json(task_view(&updated)))
+}
+
+/// `DELETE /servers/{id}/schedules/{schedule}/tasks/{task}`: delete a task and
+/// shift later tasks down.
+///
+/// # Errors
+///
+/// Returns `404` for an invisible server, an unknown schedule, or an unknown
+/// task, and `403` without schedule update permission.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/servers/{id}/schedules/{schedule}/tasks/{task}",
+    operation_id = "deleteServerScheduleTask",
+    params(
+        ("id" = String, description = "The server id"),
+        ("schedule" = String, description = "The schedule id"),
+        ("task" = String, description = "The task id")
+    ),
+    responses((status = 204, description = "deleted"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
+)]
+pub async fn remove_task(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path((id, schedule, task)): Path<(String, String, String)>,
+) -> Result<StatusCode, ApiError> {
+    let server_id = parse_server(&id)?;
+    let (server, actor) = crate::actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        server_id,
+        &[ServerPermission::ScheduleUpdate],
+    )
+    .await?;
+
+    state
+        .schedules
+        .delete_task(
+            &actor,
+            server.id(),
+            parse_schedule(&schedule)?,
+            parse_task(&task)?,
+        )
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Build the schedule router.
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -343,6 +535,14 @@ pub fn router() -> Router<AppState> {
             "/api/v1/servers/{id}/schedules/{schedule}",
             axum::routing::get(get).patch(update).delete(remove),
         )
+        .route(
+            "/api/v1/servers/{id}/schedules/{schedule}/tasks",
+            axum::routing::post(create_task),
+        )
+        .route(
+            "/api/v1/servers/{id}/schedules/{schedule}/tasks/{task}",
+            axum::routing::patch(update_task).delete(remove_task),
+        )
 }
 
 fn parse_server(text: &str) -> Result<ServerId, ApiError> {
@@ -353,6 +553,11 @@ fn parse_server(text: &str) -> Result<ServerId, ApiError> {
 fn parse_schedule(text: &str) -> Result<ScheduleId, ApiError> {
     text.parse()
         .map_err(|_| ApiError::bad_request("malformed schedule id"))
+}
+
+fn parse_task(text: &str) -> Result<ScheduleTaskId, ApiError> {
+    text.parse()
+        .map_err(|_| ApiError::bad_request("malformed task id"))
 }
 
 impl From<CreateSchedule> for NewSchedule {
@@ -383,6 +588,32 @@ impl From<UpdateSchedule> for ScheduleChanges {
             timezone: request.timezone,
             active: request.active,
             online_only: request.online_only,
+        }
+    }
+}
+
+impl From<CreateTask> for NewTask {
+    fn from(request: CreateTask) -> Self {
+        Self {
+            action: request.action,
+            payload: request.payload,
+            sequence: request.sequence,
+            offset_seconds: request.offset,
+            queued: request.queued,
+            continue_on_failure: request.continue_on_failure,
+        }
+    }
+}
+
+impl From<UpdateTask> for ScheduleTaskChanges {
+    fn from(request: UpdateTask) -> Self {
+        Self {
+            action: request.action,
+            payload: request.payload,
+            sequence: request.sequence,
+            offset_seconds: request.offset,
+            queued: request.queued,
+            continue_on_failure: request.continue_on_failure,
         }
     }
 }

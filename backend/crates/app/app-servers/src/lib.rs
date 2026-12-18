@@ -5,8 +5,10 @@ pub mod lifecycle;
 pub mod provisioning;
 pub mod schedules;
 pub mod service;
+pub mod task_types;
+pub mod transfer;
 
 pub use provisioning::ProvisioningService;
-pub mod transfer;
-pub use schedules::{ScheduleEntry, ScheduleService};
+pub use schedules::{NewTask, ScheduleEntry, ScheduleService};
 pub use service::{Actor, NewServer, ServerService};
+pub use task_types::TaskTypeRegistry;
