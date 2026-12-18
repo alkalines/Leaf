@@ -2630,7 +2630,8 @@ export const failBackup = <ThrowOnError extends boolean = false>(
  *
  * # Errors
  *
- * Returns `404` for an unknown backup and `409` when it did not succeed.
+ * Returns `404` for an unknown backup, `409` when it did not succeed, and
+ * `429` when the server exceeds its backup restore allowance.
  */
 export const restoreBackup = <ThrowOnError extends boolean = false>(
   options: Options<RestoreBackupData, ThrowOnError>,
@@ -5867,7 +5868,8 @@ export const listAllocations = <ThrowOnError extends boolean = false>(
  *
  * # Errors
  *
- * Returns `404` for an unknown node and `422` for a malformed address.
+ * Returns `404` for an unknown node, `422` for a malformed address, and `429`
+ * when the caller exceeds the allocation creation allowance.
  */
 export const createAllocation = <ThrowOnError extends boolean = false>(
   options: Options<CreateAllocationData, ThrowOnError>,
@@ -5894,8 +5896,8 @@ export const createAllocation = <ThrowOnError extends boolean = false>(
  *
  * # Errors
  *
- * Returns `403` without allocation create and `422` for an invalid range or
- * block.
+ * Returns `403` without allocation create, `422` for an invalid range or
+ * block, and `429` when the caller exceeds the allocation creation allowance.
  */
 export const createBulkAllocations = <ThrowOnError extends boolean = false>(
   options: Options<CreateBulkAllocationsData, ThrowOnError>,
@@ -8468,7 +8470,8 @@ export const listServerAllocations = <ThrowOnError extends boolean = false>(
  * # Errors
  *
  * Returns `403` when client allocations are disabled, `409` at the limit or
- * when no free allocation exists, and `404` for an invisible server.
+ * when no free allocation exists, `404` for an invisible server, and `429`
+ * when the server exceeds its allocation creation allowance.
  */
 export const addServerAllocation = <ThrowOnError extends boolean = false>(
   options: Options<AddServerAllocationData, ThrowOnError>,
@@ -8609,8 +8612,9 @@ export const createServerBackup = <ThrowOnError extends boolean = false>(
  * # Errors
  *
  * Returns `403` for a non-administrator, `404` for an invisible server or
- * host, `409` when the server cannot be restored, and `422` for a blank key
- * or a host that is not an S3 host.
+ * host, `409` when the server cannot be restored, `422` for a blank key or a
+ * host that is not an S3 host, and `429` when the server exceeds its backup
+ * restore allowance.
  */
 export const restoreServerFromS3Key = <ThrowOnError extends boolean = false>(
   options: Options<RestoreServerFromS3KeyData, ThrowOnError>,
@@ -8639,8 +8643,9 @@ export const restoreServerFromS3Key = <ThrowOnError extends boolean = false>(
  * # Errors
  *
  * Returns `403` for a non-administrator, `404` for an invisible server,
- * `409` when the server cannot be restored, and `422` for a malformed or
- * non-public URL.
+ * `409` when the server cannot be restored, `422` for a malformed or
+ * non-public URL, and `429` when the server exceeds its backup restore
+ * allowance.
  */
 export const restoreServerFromUrl = <ThrowOnError extends boolean = false>(
   options: Options<RestoreServerFromUrlData, ThrowOnError>,
@@ -9163,7 +9168,8 @@ export const listServerDatabases = <ThrowOnError extends boolean = false>(
  *
  * Returns `403` without database create or when the client database feature
  * is disabled, `404` for an invisible server, `409` for a limit or missing
- * host, and `422` for an invalid name or remote.
+ * host, `422` for an invalid name or remote, and `429` when the server
+ * exceeds its database creation allowance.
  */
 export const createServerDatabase = <ThrowOnError extends boolean = false>(
   options: Options<CreateServerDatabaseData, ThrowOnError>,
@@ -10522,7 +10528,8 @@ export const listServerSchedules = <ThrowOnError extends boolean = false>(
  * # Errors
  *
  * Returns `404` for an invisible server, `403` without schedule create
- * permission, and `422` for an invalid name, cron field, or time zone.
+ * permission, `422` for an invalid name, cron field, or time zone, and `429`
+ * when the server exceeds its schedule creation allowance.
  */
 export const createServerSchedule = <ThrowOnError extends boolean = false>(
   options: Options<CreateServerScheduleData, ThrowOnError>,

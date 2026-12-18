@@ -482,6 +482,61 @@ async fn creating_and_listing_a_database_respects_password_visibility() {
 }
 
 #[tokio::test]
+async fn database_creation_is_rate_limited_per_server() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let host = create_host(&app, &fixture.admin, vec![fixture.node], 10).await;
+    let host_id = host["id"].as_str().expect("an id");
+    let mut limits = std::collections::BTreeMap::new();
+    limits.insert(
+        domain_settings::RateLimitActionSetting::DatabaseCreate,
+        domain_settings::RateLimitSetting::new(1, 60).expect("valid"),
+    );
+    fixture
+        .harness
+        .state
+        .settings
+        .set_panel_settings(domain_settings::PanelSettingsUpdate {
+            rate_limits: Some(limits),
+            ..domain_settings::PanelSettingsUpdate::default()
+        })
+        .await
+        .expect("settings saved");
+    fixture
+        .harness
+        .state
+        .apply_panel_settings(&fixture.harness.state.settings.current_panel_settings())
+        .expect("applied");
+
+    let path = format!("/api/v1/servers/{}/databases", fixture.server_id);
+    let body = |name: &str| serde_json::json!({ "host": host_id, "name": name, "remote": "%" });
+    let refused = subuser_cookie(
+        &fixture.harness,
+        fixture.server_id,
+        "no-db@example.com",
+        &["file.read"],
+    )
+    .await;
+    let denied = call(&app, "POST", &refused, &path, Some(body("denied"))).await;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    let throttled = call(&app, "POST", &refused, &path, Some(body("again"))).await;
+    assert_eq!(throttled.status(), StatusCode::TOO_MANY_REQUESTS);
+    let problem = json(throttled).await;
+    assert!(
+        problem["detail"]
+            .as_str()
+            .expect("a detail")
+            .contains("retry in"),
+        "{problem}"
+    );
+
+    let created = call(&app, "POST", &fixture.owner, &path, Some(body("app"))).await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let limited = call(&app, "POST", &fixture.owner, &path, Some(body("other"))).await;
+    assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
 async fn a_database_connection_limit_is_applied_on_the_host() {
     let fixture = fixture().await;
     let app = app(&fixture.harness);

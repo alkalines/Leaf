@@ -4044,6 +4044,7 @@ dependencies = [
  "domain-operations",
  "domain-platform",
  "domain-servers",
+ "domain-settings",
  "futures",
  "http-core",
  "http-servers",

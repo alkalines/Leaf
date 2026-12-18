@@ -922,7 +922,8 @@ pub async fn list_allocations(
 ///
 /// # Errors
 ///
-/// Returns `404` for an unknown node and `422` for a malformed address.
+/// Returns `404` for an unknown node, `422` for a malformed address, and `429`
+/// when the caller exceeds the allocation creation allowance.
 #[utoipa::path(
     post,
     path = "/api/v1/nodes/{id}/allocations",
@@ -931,7 +932,7 @@ pub async fn list_allocations(
     params(
         ("id" = String, description = "The resource id")
     ),
-    responses((status = 201, body = AllocationView), (status = 401, description = "no session"), (status = 404, description = "refused"))
+    responses((status = 201, body = AllocationView), (status = 401, description = "no session"), (status = 404, description = "refused"), (status = 429, description = "rate limited"))
 )]
 pub async fn create_allocation(
     actor: Actor,
@@ -939,6 +940,13 @@ pub async fn create_allocation(
     Path(id): Path<String>,
     Json(request): Json<CreateAllocation>,
 ) -> Result<(StatusCode, Json<AllocationView>), ApiError> {
+    let authorized = actor.allows(Permission::AllocationCreate);
+    state.check_rate_limit(
+        http_core::RateLimitAction::AllocationCreate,
+        http_core::RateLimitSubject::User(actor.user_id),
+        actor.user_id,
+        authorized,
+    )?;
     actor.require(Permission::AllocationCreate)?;
     let node = parse_node(&id)?;
     require_visible(&state, &actor, node).await?;
@@ -1008,15 +1016,22 @@ pub struct BulkAllocationRequest {
 ///
 /// # Errors
 ///
-/// Returns `403` without allocation create and `422` for an invalid range or
-/// block.
-#[utoipa::path(post, path = "/api/v1/nodes/{id}/allocations/bulk", operation_id = "createBulkAllocations", request_body = BulkAllocationRequest, params(("id" = String, description = "The node id")), responses((status = 201, body = Vec<AllocationView>), (status = 403, description = "refused"), (status = 422, description = "validation")))]
+/// Returns `403` without allocation create, `422` for an invalid range or
+/// block, and `429` when the caller exceeds the allocation creation allowance.
+#[utoipa::path(post, path = "/api/v1/nodes/{id}/allocations/bulk", operation_id = "createBulkAllocations", request_body = BulkAllocationRequest, params(("id" = String, description = "The node id")), responses((status = 201, body = Vec<AllocationView>), (status = 403, description = "refused"), (status = 422, description = "validation"), (status = 429, description = "rate limited")))]
 pub async fn create_bulk_allocations(
     actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<BulkAllocationRequest>,
 ) -> Result<(StatusCode, Json<Vec<AllocationView>>), ApiError> {
+    let authorized = actor.allows(Permission::AllocationCreate);
+    state.check_rate_limit(
+        http_core::RateLimitAction::AllocationCreate,
+        http_core::RateLimitSubject::User(actor.user_id),
+        actor.user_id,
+        authorized,
+    )?;
     actor.require(Permission::AllocationCreate)?;
     let node = parse_node(&id)?;
     require_visible(&state, &actor, node).await?;

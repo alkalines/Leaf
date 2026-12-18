@@ -262,14 +262,15 @@ pub async fn list(
 /// # Errors
 ///
 /// Returns `404` for an invisible server, `403` without schedule create
-/// permission, and `422` for an invalid name, cron field, or time zone.
+/// permission, `422` for an invalid name, cron field, or time zone, and `429`
+/// when the server exceeds its schedule creation allowance.
 #[utoipa::path(
     post,
     path = "/api/v1/servers/{id}/schedules",
     operation_id = "createServerSchedule",
     request_body = CreateSchedule,
     params(("id" = String, description = "The server id")),
-    responses((status = 201, body = ScheduleView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation"))
+    responses((status = 201, body = ScheduleView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation"), (status = 429, description = "rate limited"))
 )]
 pub async fn create(
     user: CurrentUser,
@@ -278,15 +279,22 @@ pub async fn create(
     Json(request): Json<CreateSchedule>,
 ) -> Result<(StatusCode, Json<ScheduleView>), ApiError> {
     let server_id = parse_server(&id)?;
-    let (server, actor) = crate::actor_for_server(
-        &state,
+    let (server, access) = state
+        .server_access(user.id, &user.permissions, server_id)
+        .await?;
+    let authorized = access.allows(ServerPermission::ScheduleCreate);
+    state.check_rate_limit(
+        http_core::RateLimitAction::ScheduleCreate,
+        http_core::RateLimitSubject::Server(server.id()),
         user.id,
-        user.permissions,
-        user.is_admin,
-        server_id,
-        &[ServerPermission::ScheduleCreate],
-    )
-    .await?;
+        authorized,
+    )?;
+    access
+        .require(ServerPermission::ScheduleCreate)
+        .map_err(ApiError::from)?;
+    let actor = crate::actor_for(&state, user.id, user.is_admin)
+        .await?
+        .with_server_access(access);
 
     let entry = state
         .schedules

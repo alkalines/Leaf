@@ -1001,13 +1001,14 @@ pub async fn fail_backup(
 ///
 /// # Errors
 ///
-/// Returns `404` for an unknown backup and `409` when it did not succeed.
+/// Returns `404` for an unknown backup, `409` when it did not succeed, and
+/// `429` when the server exceeds its backup restore allowance.
 #[utoipa::path(
     post,
     path = "/api/v1/backups/{id}/restore",
     operation_id = "restoreBackup",
     params(("id" = String, description = "The backup id")),
-    responses((status = 200, body = BackupView), (status = 401, description = "no session"), (status = 404, description = "not found"), (status = 409, description = "conflict"))
+    responses((status = 200, body = BackupView), (status = 401, description = "no session"), (status = 404, description = "not found"), (status = 409, description = "conflict"), (status = 429, description = "rate limited"))
 )]
 pub async fn restore_backup(
     actor: Actor,
@@ -1021,6 +1022,35 @@ pub async fn restore_backup(
         .backup_record(id)
         .await
         .map_err(ApiError::from)?;
+    let authorized = if record.host_id().is_some() {
+        actor.is_admin()
+            || state
+                .server_access(actor.user_id, &actor.permissions, record.server_id())
+                .await
+                .is_ok_and(|(_, access)| {
+                    access.allows(domain_access::ServerPermission::BackupRestore)
+                })
+    } else {
+        match state
+            .servers
+            .servers()
+            .find_by_id(record.server_id())
+            .await
+            .map_err(ApiError::from)?
+        {
+            Some(server) => {
+                server.owner() == domain_servers::ServerOwner::User(actor.user_id)
+                    || actor.allows(Permission::BackupUpdate)
+            }
+            None => false,
+        }
+    };
+    state.check_rate_limit(
+        http_core::RateLimitAction::BackupRestore,
+        http_core::RateLimitSubject::Server(record.server_id()),
+        actor.user_id,
+        authorized,
+    )?;
     if record.host_id().is_some() {
         let request: RestoreHostedBackup = if body.is_empty() {
             RestoreHostedBackup::default()
@@ -1071,15 +1101,16 @@ pub async fn restore_backup(
 /// # Errors
 ///
 /// Returns `403` for a non-administrator, `404` for an invisible server,
-/// `409` when the server cannot be restored, and `422` for a malformed or
-/// non-public URL.
+/// `409` when the server cannot be restored, `422` for a malformed or
+/// non-public URL, and `429` when the server exceeds its backup restore
+/// allowance.
 #[utoipa::path(
     post,
     path = "/api/v1/servers/{id}/backups/restore-url",
     operation_id = "restoreServerFromUrl",
     request_body = RestoreFromUrl,
     params(("id" = String, description = "The server id")),
-    responses((status = 200, body = RestoreView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"), (status = 422, description = "validation"))
+    responses((status = 200, body = RestoreView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"), (status = 422, description = "validation"), (status = 429, description = "rate limited"))
 )]
 pub async fn restore_server_from_url(
     user: CurrentUser,
@@ -1090,6 +1121,12 @@ pub async fn restore_server_from_url(
     let server_id: ServerId = id
         .parse()
         .map_err(|_| ApiError::bad_request("malformed server id"))?;
+    state.check_rate_limit(
+        http_core::RateLimitAction::BackupRestore,
+        http_core::RateLimitSubject::Server(server_id),
+        user.id,
+        user.is_admin,
+    )?;
     let backup_actor =
         backup_actor_for(&state, user.id, user.is_admin, &user.permissions, server_id).await?;
     let record = state
@@ -1106,15 +1143,16 @@ pub async fn restore_server_from_url(
 /// # Errors
 ///
 /// Returns `403` for a non-administrator, `404` for an invisible server or
-/// host, `409` when the server cannot be restored, and `422` for a blank key
-/// or a host that is not an S3 host.
+/// host, `409` when the server cannot be restored, `422` for a blank key or a
+/// host that is not an S3 host, and `429` when the server exceeds its backup
+/// restore allowance.
 #[utoipa::path(
     post,
     path = "/api/v1/servers/{id}/backups/restore-s3",
     operation_id = "restoreServerFromS3Key",
     request_body = RestoreFromS3Key,
     params(("id" = String, description = "The server id")),
-    responses((status = 200, body = RestoreView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"), (status = 422, description = "validation"))
+    responses((status = 200, body = RestoreView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"), (status = 422, description = "validation"), (status = 429, description = "rate limited"))
 )]
 pub async fn restore_server_from_s3_key(
     user: CurrentUser,
@@ -1129,6 +1167,12 @@ pub async fn restore_server_from_s3_key(
         .host_id
         .parse()
         .map_err(|_| ApiError::bad_request("malformed host id"))?;
+    state.check_rate_limit(
+        http_core::RateLimitAction::BackupRestore,
+        http_core::RateLimitSubject::Server(server_id),
+        user.id,
+        user.is_admin,
+    )?;
     let backup_actor =
         backup_actor_for(&state, user.id, user.is_admin, &user.permissions, server_id).await?;
     let record = state

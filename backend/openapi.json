@@ -1582,7 +1582,7 @@
       "post": {
         "tags": [],
         "summary": "`POST /backups/{id}/restore`: restore a backup.",
-        "description": "# Errors\n\nReturns `404` for an unknown backup and `409` when it did not succeed.",
+        "description": "# Errors\n\nReturns `404` for an unknown backup, `409` when it did not succeed, and\n`429` when the server exceeds its backup restore allowance.",
         "operationId": "restoreBackup",
         "parameters": [
           {
@@ -1613,6 +1613,9 @@
           },
           "409": {
             "description": "conflict"
+          },
+          "429": {
+            "description": "rate limited"
           }
         }
       }
@@ -7206,7 +7209,7 @@
       "post": {
         "tags": [],
         "summary": "`POST /nodes/{id}/allocations`: add a port to a node.",
-        "description": "# Errors\n\nReturns `404` for an unknown node and `422` for a malformed address.",
+        "description": "# Errors\n\nReturns `404` for an unknown node, `422` for a malformed address, and `429`\nwhen the caller exceeds the allocation creation allowance.",
         "operationId": "createAllocation",
         "parameters": [
           {
@@ -7244,6 +7247,9 @@
           },
           "404": {
             "description": "refused"
+          },
+          "429": {
+            "description": "rate limited"
           }
         }
       }
@@ -7252,7 +7258,7 @@
       "post": {
         "tags": [],
         "summary": "`POST /nodes/{id}/allocations/bulk`: add allocations from a range or block.",
-        "description": "# Errors\n\nReturns `403` without allocation create and `422` for an invalid range or\nblock.",
+        "description": "# Errors\n\nReturns `403` without allocation create, `422` for an invalid range or\nblock, and `429` when the caller exceeds the allocation creation allowance.",
         "operationId": "createBulkAllocations",
         "parameters": [
           {
@@ -7293,6 +7299,9 @@
           },
           "422": {
             "description": "validation"
+          },
+          "429": {
+            "description": "rate limited"
           }
         }
       }
@@ -11395,7 +11404,7 @@
       "post": {
         "tags": [],
         "summary": "`POST /servers/{id}/allocations`: claim a free allocation.",
-        "description": "# Errors\n\nReturns `403` when client allocations are disabled, `409` at the limit or\nwhen no free allocation exists, and `404` for an invisible server.",
+        "description": "# Errors\n\nReturns `403` when client allocations are disabled, `409` at the limit or\nwhen no free allocation exists, `404` for an invisible server, and `429`\nwhen the server exceeds its allocation creation allowance.",
         "operationId": "addServerAllocation",
         "parameters": [
           {
@@ -11423,6 +11432,9 @@
           },
           "409": {
             "description": "conflict"
+          },
+          "429": {
+            "description": "rate limited"
           }
         }
       }
@@ -11656,7 +11668,7 @@
       "post": {
         "tags": [],
         "summary": "`POST /servers/{id}/backups/restore-s3`: restore a server from an S3 object\nkey on a configured host.",
-        "description": "# Errors\n\nReturns `403` for a non-administrator, `404` for an invisible server or\nhost, `409` when the server cannot be restored, and `422` for a blank key\nor a host that is not an S3 host.",
+        "description": "# Errors\n\nReturns `403` for a non-administrator, `404` for an invisible server or\nhost, `409` when the server cannot be restored, `422` for a blank key or a\nhost that is not an S3 host, and `429` when the server exceeds its backup\nrestore allowance.",
         "operationId": "restoreServerFromS3Key",
         "parameters": [
           {
@@ -11703,6 +11715,9 @@
           },
           "422": {
             "description": "validation"
+          },
+          "429": {
+            "description": "rate limited"
           }
         }
       }
@@ -11711,7 +11726,7 @@
       "post": {
         "tags": [],
         "summary": "`POST /servers/{id}/backups/restore-url`: restore a server from a public\narchive URL.",
-        "description": "# Errors\n\nReturns `403` for a non-administrator, `404` for an invisible server,\n`409` when the server cannot be restored, and `422` for a malformed or\nnon-public URL.",
+        "description": "# Errors\n\nReturns `403` for a non-administrator, `404` for an invisible server,\n`409` when the server cannot be restored, `422` for a malformed or\nnon-public URL, and `429` when the server exceeds its backup restore\nallowance.",
         "operationId": "restoreServerFromUrl",
         "parameters": [
           {
@@ -11758,6 +11773,9 @@
           },
           "422": {
             "description": "validation"
+          },
+          "429": {
+            "description": "rate limited"
           }
         }
       }
@@ -12807,7 +12825,7 @@
       "post": {
         "tags": [],
         "summary": "`POST /servers/{id}/databases`: provision a database on a linked host.",
-        "description": "# Errors\n\nReturns `403` without database create or when the client database feature\nis disabled, `404` for an invisible server, `409` for a limit or missing\nhost, and `422` for an invalid name or remote.",
+        "description": "# Errors\n\nReturns `403` without database create or when the client database feature\nis disabled, `404` for an invisible server, `409` for a limit or missing\nhost, `422` for an invalid name or remote, and `429` when the server\nexceeds its database creation allowance.",
         "operationId": "createServerDatabase",
         "parameters": [
           {
@@ -12854,6 +12872,9 @@
           },
           "422": {
             "description": "validation"
+          },
+          "429": {
+            "description": "rate limited"
           }
         }
       }
@@ -15468,7 +15489,7 @@
           "schedules"
         ],
         "summary": "`POST /servers/{id}/schedules`: create a schedule.",
-        "description": "# Errors\n\nReturns `404` for an invisible server, `403` without schedule create\npermission, and `422` for an invalid name, cron field, or time zone.",
+        "description": "# Errors\n\nReturns `404` for an invisible server, `403` without schedule create\npermission, `422` for an invalid name, cron field, or time zone, and `429`\nwhen the server exceeds its schedule creation allowance.",
         "operationId": "createServerSchedule",
         "parameters": [
           {
@@ -15512,6 +15533,9 @@
           },
           "422": {
             "description": "validation"
+          },
+          "429": {
+            "description": "rate limited"
           }
         }
       }

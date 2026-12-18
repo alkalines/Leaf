@@ -356,14 +356,15 @@ pub async fn list_server_databases(
 ///
 /// Returns `403` without database create or when the client database feature
 /// is disabled, `404` for an invisible server, `409` for a limit or missing
-/// host, and `422` for an invalid name or remote.
+/// host, `422` for an invalid name or remote, and `429` when the server
+/// exceeds its database creation allowance.
 #[utoipa::path(
     post,
     path = "/api/v1/servers/{id}/databases",
     operation_id = "createServerDatabase",
     params(("id" = String, description = "The server id")),
     request_body = CreateServerDatabase,
-    responses((status = 201, body = ServerDatabaseView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"), (status = 422, description = "validation"))
+    responses((status = 201, body = ServerDatabaseView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"), (status = 422, description = "validation"), (status = 429, description = "rate limited"))
 )]
 pub async fn create_server_database(
     user: CurrentUser,
@@ -373,6 +374,13 @@ pub async fn create_server_database(
 ) -> Result<(StatusCode, Json<ServerDatabaseView>), ApiError> {
     let server = parse_server(&id)?;
     let (_, access) = user.server_access(&state, server).await?;
+    let authorized = access.allows(ServerPermission::DatabaseCreate);
+    state.check_rate_limit(
+        http_core::RateLimitAction::DatabaseCreate,
+        http_core::RateLimitSubject::Server(server),
+        user.id,
+        authorized,
+    )?;
     access
         .require(ServerPermission::DatabaseCreate)
         .map_err(ApiError::from)?;

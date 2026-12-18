@@ -676,9 +676,10 @@ pub struct TerminalQuery {
 ///
 /// # Errors
 ///
-/// Returns `403` without permission, `404` for an invisible server, `422` for
-/// an unknown runtime or a Podman terminal without Podman, and `400` for a
-/// request that is not a WebSocket upgrade.
+/// Returns `403` without permission, `404` for an invisible server, `429` when
+/// the server exceeds its websocket allowance, `422` for an unknown runtime or
+/// a Podman terminal without Podman, and `400` for a request that is not a
+/// WebSocket upgrade.
 pub async fn terminal_socket(
     actor: Actor,
     State(state): State<AppState>,
@@ -688,15 +689,16 @@ pub async fn terminal_socket(
 ) -> Result<Response, ApiError> {
     let server = load_server(&state, &actor, &id).await?;
     let access = server_access(&state, &actor, &server).await?;
-    access
-        .require(ServerPermission::ControlConsole)
-        .map_err(ApiError::from)?;
+    let authorized = access.allows(ServerPermission::ControlConsole);
     state.check_rate_limit(
         RateLimitAction::WebsocketConnect,
         RateLimitSubject::Server(server.id()),
         actor.user_id,
-        true,
+        authorized,
     )?;
+    access
+        .require(ServerPermission::ControlConsole)
+        .map_err(ApiError::from)?;
     let runtime = query.runtime.unwrap_or_else(|| "shell".to_owned());
     state
         .tools

@@ -15082,6 +15082,10 @@ export type RestoreBackupErrors = {
    * conflict
    */
   409: unknown;
+  /**
+   * rate limited
+   */
+  429: unknown;
 };
 
 export type RestoreBackupResponses = {
@@ -19742,6 +19746,10 @@ export type CreateAllocationErrors = {
    * refused
    */
   404: unknown;
+  /**
+   * rate limited
+   */
+  429: unknown;
 };
 
 export type CreateAllocationResponses = {
@@ -19772,6 +19780,10 @@ export type CreateBulkAllocationsErrors = {
    * validation
    */
   422: unknown;
+  /**
+   * rate limited
+   */
+  429: unknown;
 };
 
 export type CreateBulkAllocationsResponses = {
@@ -23186,6 +23198,10 @@ export type AddServerAllocationErrors = {
    * conflict
    */
   409: unknown;
+  /**
+   * rate limited
+   */
+  429: unknown;
 };
 
 export type AddServerAllocationResponses = {
@@ -23401,6 +23417,10 @@ export type RestoreServerFromS3KeyErrors = {
    * validation
    */
   422: unknown;
+  /**
+   * rate limited
+   */
+  429: unknown;
 };
 
 export type RestoreServerFromS3KeyResponses = {
@@ -23443,6 +23463,10 @@ export type RestoreServerFromUrlErrors = {
    * validation
    */
   422: unknown;
+  /**
+   * rate limited
+   */
+  429: unknown;
 };
 
 export type RestoreServerFromUrlResponses = {
@@ -24268,6 +24292,10 @@ export type CreateServerDatabaseErrors = {
    * validation
    */
   422: unknown;
+  /**
+   * rate limited
+   */
+  429: unknown;
 };
 
 export type CreateServerDatabaseResponses = {
@@ -26270,6 +26298,10 @@ export type CreateServerScheduleErrors = {
    * validation
    */
   422: unknown;
+  /**
+   * rate limited
+   */
+  429: unknown;
 };
 
 export type CreateServerScheduleResponses = {

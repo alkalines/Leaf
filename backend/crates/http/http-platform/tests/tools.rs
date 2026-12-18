@@ -843,6 +843,71 @@ async fn terminal_socket_runs_commands_on_the_node() {
     server.abort();
 }
 
+#[tokio::test]
+async fn terminal_socket_throttles_unauthorized_callers_separately() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let subuser = Subuser::new(
+        SubuserId::new(),
+        fixture.server,
+        fixture.other_id,
+        ServerPermissionSet::new([ServerPermission::FileRead]),
+    );
+    fixture
+        .harness
+        .subusers
+        .create(&subuser)
+        .await
+        .expect("subuser stored");
+    let mut limits = std::collections::BTreeMap::new();
+    limits.insert(
+        domain_settings::RateLimitActionSetting::Websocket,
+        domain_settings::RateLimitSetting::new(1, 60).expect("valid"),
+    );
+    fixture
+        .harness
+        .state
+        .settings
+        .set_panel_settings(domain_settings::PanelSettingsUpdate {
+            rate_limits: Some(limits),
+            ..domain_settings::PanelSettingsUpdate::default()
+        })
+        .await
+        .expect("settings saved");
+    fixture
+        .harness
+        .state
+        .apply_panel_settings(&fixture.harness.state.settings.current_panel_settings())
+        .expect("applied");
+
+    let request = || {
+        Request::builder()
+            .uri(format!(
+                "/api/v1/servers/{}/terminal/ws?runtime=shell",
+                fixture.server
+            ))
+            .header("cookie", &fixture.other)
+            .header("connection", "upgrade")
+            .header("upgrade", "websocket")
+            .header("sec-websocket-version", "13")
+            .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .body(Body::empty())
+            .expect("a valid request")
+    };
+    let first = send(&app, request()).await;
+    assert_eq!(first.status(), StatusCode::FORBIDDEN);
+    let throttled = send(&app, request()).await;
+    assert_eq!(throttled.status(), StatusCode::TOO_MANY_REQUESTS);
+    let problem = json(throttled).await;
+    assert!(
+        problem["detail"]
+            .as_str()
+            .expect("a detail")
+            .contains("retry in"),
+        "{problem}"
+    );
+}
+
 fn assert_eq_password(password: &str) {
     assert!(password.len() >= 8, "the generated password is too short");
 }

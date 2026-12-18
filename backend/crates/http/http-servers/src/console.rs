@@ -261,9 +261,9 @@ fn session_view(session: &ConsoleSession, now: jiff::Timestamp) -> ConsoleSessio
 /// between the browser's noVNC client and the node.
 ///
 /// # Errors
-///
-/// Returns `404` for a server the caller may not see, `409` when the VM is
-/// not running, `422` for a non-VM, and `400` for a non-websocket request.
+/// Returns `404` for a server the caller may not see, `429` when the server
+/// exceeds its websocket allowance, `409` when the VM is not running, `422`
+/// for a non-VM, and `400` for a non-websocket request.
 pub async fn vnc_proxy(
     user: CurrentUser,
     State(state): State<AppState>,
@@ -271,25 +271,24 @@ pub async fn vnc_proxy(
     upgrade: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
 ) -> Result<Response, ApiError> {
     let id = parse_server(&id)?;
-    let user_id = user.id;
-    let (server, actor) = crate::actor_for_server(
-        &state,
-        user.id,
-        user.permissions,
-        user.is_admin,
-        id,
-        &[
-            domain_access::ServerPermission::WebsocketConnect,
-            domain_access::ServerPermission::ControlConsole,
-        ],
-    )
-    .await?;
+    let (server, access) = state.server_access(user.id, &user.permissions, id).await?;
+    let authorized = access.allows(domain_access::ServerPermission::WebsocketConnect)
+        && access.allows(domain_access::ServerPermission::ControlConsole);
     state.check_rate_limit(
         http_core::RateLimitAction::WebsocketConnect,
         http_core::RateLimitSubject::Server(id),
-        user_id,
-        true,
+        user.id,
+        authorized,
     )?;
+    access
+        .require_all(&[
+            domain_access::ServerPermission::WebsocketConnect,
+            domain_access::ServerPermission::ControlConsole,
+        ])
+        .map_err(ApiError::from)?;
+    let actor = crate::actor_for(&state, user.id, user.is_admin)
+        .await?
+        .with_server_access(access);
     if server.kind() != ServerKind::Vm {
         return Err(DomainError::validation(
             "kind",

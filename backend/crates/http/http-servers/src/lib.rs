@@ -1165,8 +1165,9 @@ pub async fn power_history(
 ///
 /// # Errors
 ///
-/// Returns `404` for a server the caller may not see, and `400` for a request
-/// that is not a WebSocket upgrade.
+/// Returns `404` for a server the caller may not see, `429` when the server
+/// exceeds its websocket allowance, and `400` for a request that is not a
+/// WebSocket upgrade.
 pub async fn stats_stream(
     user: CurrentUser,
     State(state): State<AppState>,
@@ -1174,22 +1175,17 @@ pub async fn stats_stream(
     upgrade: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
 ) -> Result<Response, ApiError> {
     let id = parse_server(&id)?;
-    let user_id = user.id;
-    let (server, _) = actor_for_server(
-        &state,
-        user.id,
-        user.permissions,
-        user.is_admin,
-        id,
-        &[ServerPermission::WebsocketConnect],
-    )
-    .await?;
+    let (server, access) = state.server_access(user.id, &user.permissions, id).await?;
+    let authorized = access.allows(ServerPermission::WebsocketConnect);
     state.check_rate_limit(
         http_core::RateLimitAction::WebsocketConnect,
         http_core::RateLimitSubject::Server(id),
-        user_id,
-        true,
+        user.id,
+        authorized,
     )?;
+    access
+        .require(ServerPermission::WebsocketConnect)
+        .map_err(ApiError::from)?;
     let upgrade = upgrade.map_err(|_| ApiError::bad_request("expected a websocket upgrade"))?;
 
     Ok(upgrade.on_upgrade(move |socket| stream_stats(socket, state, server)))
@@ -1248,8 +1244,9 @@ async fn stream_stats(mut socket: WebSocket, state: AppState, server: Server) {
 ///
 /// # Errors
 ///
-/// Returns `404` for a server the caller may not see, and `400` for a request
-/// that is not a WebSocket upgrade.
+/// Returns `404` for a server the caller may not see, `429` when the server
+/// exceeds its websocket allowance, and `400` for a request that is not a
+/// WebSocket upgrade.
 pub async fn console(
     user: CurrentUser,
     State(state): State<AppState>,
@@ -1257,25 +1254,21 @@ pub async fn console(
     upgrade: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
 ) -> Result<Response, ApiError> {
     let id = parse_server(&id)?;
-    let user_id = user.id;
-    let (server, _) = actor_for_server(
-        &state,
-        user.id,
-        user.permissions,
-        user.is_admin,
-        id,
-        &[
-            ServerPermission::WebsocketConnect,
-            ServerPermission::ControlConsole,
-        ],
-    )
-    .await?;
+    let (server, access) = state.server_access(user.id, &user.permissions, id).await?;
+    let authorized = access.allows(ServerPermission::WebsocketConnect)
+        && access.allows(ServerPermission::ControlConsole);
     state.check_rate_limit(
         http_core::RateLimitAction::WebsocketConnect,
         http_core::RateLimitSubject::Server(id),
-        user_id,
-        true,
+        user.id,
+        authorized,
     )?;
+    access
+        .require_all(&[
+            ServerPermission::WebsocketConnect,
+            ServerPermission::ControlConsole,
+        ])
+        .map_err(ApiError::from)?;
     let upgrade = upgrade.map_err(|_| ApiError::bad_request("expected a websocket upgrade"))?;
 
     Ok(upgrade.on_upgrade(move |socket| bridge_console(socket, state, server)))
@@ -1826,12 +1819,13 @@ pub async fn list_allocations(
 /// # Errors
 ///
 /// Returns `403` when client allocations are disabled, `409` at the limit or
-/// when no free allocation exists, and `404` for an invisible server.
+/// when no free allocation exists, `404` for an invisible server, and `429`
+/// when the server exceeds its allocation creation allowance.
 #[expect(
     clippy::too_many_lines,
     reason = "the handler validates limits, filters or creates an allocation, and binds it in one flow"
 )]
-#[utoipa::path(post, path = "/api/v1/servers/{id}/allocations", operation_id = "addServerAllocation", params(("id" = String, description = "The server id")), responses((status = 201, body = AllocationView), (status = 403, description = "refused"), (status = 409, description = "conflict")))]
+#[utoipa::path(post, path = "/api/v1/servers/{id}/allocations", operation_id = "addServerAllocation", params(("id" = String, description = "The server id")), responses((status = 201, body = AllocationView), (status = 403, description = "refused"), (status = 409, description = "conflict"), (status = 429, description = "rate limited")))]
 pub async fn add_allocation(
     user: CurrentUser,
     State(state): State<AppState>,
@@ -1842,15 +1836,17 @@ pub async fn add_allocation(
         .require_allocations()
         .map_err(ApiError::from)?;
     let id = parse_server(&id)?;
-    let (server, actor) = actor_for_server(
-        &state,
+    let (server, access) = state.server_access(user.id, &user.permissions, id).await?;
+    let authorized = access.allows(ServerPermission::AllocationCreate);
+    state.check_rate_limit(
+        http_core::RateLimitAction::AllocationCreate,
+        http_core::RateLimitSubject::Server(server.id()),
         user.id,
-        user.permissions,
-        user.is_admin,
-        id,
-        &[ServerPermission::AllocationCreate],
-    )
-    .await?;
+        authorized,
+    )?;
+    access
+        .require(ServerPermission::AllocationCreate)
+        .map_err(ApiError::from)?;
     let all = state
         .servers
         .servers()
@@ -1935,7 +1931,7 @@ pub async fn add_allocation(
                 "server:allocation.create",
                 vec![app_operations::ActivitySubject::server(server.id())],
             )
-            .with_actor(actor.user_id)
+            .with_actor(user.id)
             .with_properties(serde_json::json!({ "allocation": bound.id().to_string() })),
         ))
         .await

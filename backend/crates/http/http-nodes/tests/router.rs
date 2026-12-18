@@ -454,6 +454,107 @@ async fn the_allocation_routes_are_under_the_api_prefix() {
 }
 
 #[tokio::test]
+async fn allocation_creation_is_rate_limited_per_user() {
+    let harness = Harness::new(NodeId::new());
+    let (app, cookie) = admin_cookie(&harness).await;
+    let mut limits = std::collections::BTreeMap::new();
+    limits.insert(
+        domain_settings::RateLimitActionSetting::AllocationCreate,
+        domain_settings::RateLimitSetting::new(1, 60).expect("valid"),
+    );
+    harness
+        .state
+        .settings
+        .set_panel_settings(domain_settings::PanelSettingsUpdate {
+            rate_limits: Some(limits),
+            ..domain_settings::PanelSettingsUpdate::default()
+        })
+        .await
+        .expect("settings saved");
+    harness
+        .state
+        .apply_panel_settings(&harness.state.settings.current_panel_settings())
+        .expect("applied");
+
+    let created = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/nodes")
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"name":"node-a","hostname":"10.0.0.5","port":7171,"location":"rack-a"}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let node = node_json(created).await;
+    let node_id = node["id"].as_str().expect("id").to_owned();
+
+    let first = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/nodes/{node_id}/allocations"))
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"ip":"10.0.0.5","port":25565}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(first.status(), StatusCode::CREATED);
+
+    let limited = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/nodes/{node_id}/allocations"))
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"ip":"10.0.0.5","port":25566}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
+    let problem = node_json(limited).await;
+    assert!(
+        problem["detail"]
+            .as_str()
+            .expect("a detail")
+            .contains("retry in"),
+        "{problem}"
+    );
+
+    harness.fixed_clock.advance(61);
+    let bulk = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/nodes/{node_id}/allocations/bulk"))
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"address":"203.0.113.10:27015-27016"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(bulk.status(), StatusCode::CREATED);
+    let bulk_limited = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/nodes/{node_id}/allocations/bulk"))
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"address":"203.0.113.10:27017"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(bulk_limited.status(), StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
 async fn allocation_admin_fields_are_stored_and_returned() {
     let harness = Harness::new(NodeId::new());
     let admin = harness

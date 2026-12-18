@@ -33,6 +33,7 @@ tower.workspace = true
 tower-sessions.workspace = true
 domain-operations.workspace = true
 domain-api-keys.workspace = true
+domain-settings.workspace = true
 tokio.workspace = true
 serde_json.workspace = true
 

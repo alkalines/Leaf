@@ -101,6 +101,31 @@ async fn call(
     send(app, builder.body(body).expect("a valid request")).await
 }
 
+async fn set_rate_limit(
+    harness: &Harness,
+    action: domain_settings::RateLimitActionSetting,
+    limit: u32,
+) {
+    let mut limits = std::collections::BTreeMap::new();
+    limits.insert(
+        action,
+        domain_settings::RateLimitSetting::new(limit, 60).expect("valid"),
+    );
+    harness
+        .state
+        .settings
+        .set_panel_settings(domain_settings::PanelSettingsUpdate {
+            rate_limits: Some(limits),
+            ..domain_settings::PanelSettingsUpdate::default()
+        })
+        .await
+        .expect("settings saved");
+    harness
+        .state
+        .apply_panel_settings(&harness.state.settings.current_panel_settings())
+        .expect("applied");
+}
+
 fn spec() -> ServerSpec {
     ServerSpec::builder()
         .cores(1)
@@ -742,6 +767,110 @@ async fn restore_refusals_and_orphaned_listing() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0]["server_name"], "web");
     assert_eq!(entries[0]["orphaned"], true);
+}
+
+#[tokio::test]
+async fn backup_restore_is_rate_limited_per_server() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let record = server(fixture.owner_id, fixture.node, "web", 5);
+    let server_id = record.id().to_string();
+    fixture
+        .harness
+        .servers
+        .create(&record)
+        .await
+        .expect("stored");
+    let _host = create_host(&app, &fixture.admin, &[fixture.node]).await;
+    let created = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &format!("/api/v1/servers/{server_id}/backups"),
+        Some(serde_json::json!({ "name": "nightly" })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let backup_id = json(created).await["id"].as_str().expect("id").to_owned();
+    run_jobs(&fixture.harness).await;
+    set_rate_limit(
+        &fixture.harness,
+        domain_settings::RateLimitActionSetting::BackupRestore,
+        1,
+    )
+    .await;
+
+    let path = format!("/api/v1/backups/{backup_id}/restore");
+    let body = Some(serde_json::json!({ "truncate": false }));
+    let first = call(&app, "POST", &fixture.owner, &path, body.clone()).await;
+    assert_eq!(first.status(), StatusCode::OK);
+    let limited = call(&app, "POST", &fixture.owner, &path, body.clone()).await;
+    assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
+    let problem = json(limited).await;
+    assert!(
+        problem["detail"]
+            .as_str()
+            .expect("a detail")
+            .contains("retry in"),
+        "{problem}"
+    );
+
+    run_jobs(&fixture.harness).await;
+    fixture.harness.fixed_clock.advance(61);
+    let again = call(&app, "POST", &fixture.owner, &path, body).await;
+    assert_eq!(again.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn server_restore_from_url_and_s3_are_rate_limited() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let host = create_host(&app, &fixture.admin, &[fixture.node]).await;
+    let host_id = host["id"].as_str().expect("a host id");
+    let record = server(fixture.owner_id, fixture.node, "web", 5);
+    let server_id = record.id().to_string();
+    fixture
+        .harness
+        .servers
+        .create(&record)
+        .await
+        .expect("stored");
+    set_rate_limit(
+        &fixture.harness,
+        domain_settings::RateLimitActionSetting::BackupRestore,
+        1,
+    )
+    .await;
+
+    let url = Some(serde_json::json!({
+        "url": "https://93.184.216.34/a.tar.gz",
+        "truncate": false
+    }));
+    let url_path = format!("/api/v1/servers/{server_id}/backups/restore-url");
+    let first = call(&app, "POST", &fixture.admin, &url_path, url.clone()).await;
+    assert_eq!(first.status(), StatusCode::OK);
+    let limited = call(&app, "POST", &fixture.admin, &url_path, url).await;
+    assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
+    let problem = json(limited).await;
+    assert!(
+        problem["detail"]
+            .as_str()
+            .expect("a detail")
+            .contains("retry in"),
+        "{problem}"
+    );
+
+    fixture.harness.fixed_clock.advance(61);
+    let key = Some(serde_json::json!({
+        "host_id": host_id,
+        "key": "keys/nightly.tar.gz",
+        "truncate": false
+    }));
+    let s3_path = format!("/api/v1/servers/{server_id}/backups/restore-s3");
+    let allowed = call(&app, "POST", &fixture.admin, &s3_path, key.clone()).await;
+    assert_eq!(allowed.status(), StatusCode::OK);
+    let limited_s3 = call(&app, "POST", &fixture.admin, &s3_path, key).await;
+    assert_eq!(limited_s3.status(), StatusCode::TOO_MANY_REQUESTS);
 }
 
 #[expect(

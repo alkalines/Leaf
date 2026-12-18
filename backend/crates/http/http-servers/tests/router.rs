@@ -38,6 +38,31 @@ async fn send(app: &Router, request: Request<Body>) -> Response {
         .expect("the router answers")
 }
 
+async fn set_rate_limit(
+    harness: &Harness,
+    action: domain_settings::RateLimitActionSetting,
+    limit: u32,
+) {
+    let mut limits = std::collections::BTreeMap::new();
+    limits.insert(
+        action,
+        domain_settings::RateLimitSetting::new(limit, 60).expect("valid"),
+    );
+    harness
+        .state
+        .settings
+        .set_panel_settings(domain_settings::PanelSettingsUpdate {
+            rate_limits: Some(limits),
+            ..domain_settings::PanelSettingsUpdate::default()
+        })
+        .await
+        .expect("settings saved");
+    harness
+        .state
+        .apply_panel_settings(&harness.state.settings.current_panel_settings())
+        .expect("applied");
+}
+
 async fn login(app: &Router, email: &str, password: &str) -> String {
     let body = format!(r#"{{"identifier":"{email}","password":"{password}"}}"#);
     let response = send(
@@ -1590,6 +1615,51 @@ async fn a_subuser_without_console_permission_cannot_open_the_console() {
 }
 
 #[tokio::test]
+async fn console_websocket_throttles_unauthorized_callers_separately() {
+    let fixture = fixture().await;
+    set_rate_limit(
+        &fixture.harness,
+        domain_settings::RateLimitActionSetting::Websocket,
+        1,
+    )
+    .await;
+    let app = app(&fixture.harness);
+    let refused = subuser_cookie(&fixture, "no-console-limit@example.com", &["file.read"]).await;
+    let request = || {
+        Request::builder()
+            .uri(format!("/api/v1/servers/{}/console", fixture.server))
+            .header("cookie", &refused)
+            .header("connection", "upgrade")
+            .header("upgrade", "websocket")
+            .header("sec-websocket-version", "13")
+            .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .body(Body::empty())
+            .expect("a valid request")
+    };
+    let first = send(&app, request()).await;
+    assert_eq!(first.status(), StatusCode::FORBIDDEN);
+    let throttled = send(&app, request()).await;
+    assert_eq!(throttled.status(), StatusCode::TOO_MANY_REQUESTS);
+    let problem = response_json(throttled).await;
+    assert!(
+        problem["detail"]
+            .as_str()
+            .expect("a detail")
+            .contains("retry in"),
+        "{problem}"
+    );
+
+    let address = serve(&fixture.harness).await;
+    let socket = connect(
+        address,
+        &format!("/api/v1/servers/{}/console", fixture.server),
+        &fixture.owner,
+    )
+    .await;
+    drop(socket);
+}
+
+#[tokio::test]
 async fn a_subuser_with_console_permission_opens_the_console() {
     let fixture = fixture().await;
     let cookie = subuser_cookie(&fixture, "console@example.com", &["control.console"]).await;
@@ -2076,6 +2146,85 @@ async fn owner_allocations_add_update_release_and_keep_one() {
     )
     .await;
     assert_eq!(last.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn client_allocation_creation_is_rate_limited_per_server() {
+    use domain_servers::{Allocation, FeatureLimits};
+    use leaf_kernel::id::AllocationId as Id;
+
+    let mut fixture = fixture().await;
+    fixture.harness.state.features = http_core::ClientFeatures::new(true, true);
+    let mut server = fixture
+        .harness
+        .servers
+        .find_by_id(fixture.server)
+        .await
+        .expect("reads")
+        .expect("exists");
+    server.set_feature_limits(FeatureLimits::new(0, 3, 0));
+    fixture
+        .harness
+        .servers
+        .update(&server)
+        .await
+        .expect("updated");
+    for port in [25565, 25566, 25567] {
+        let allocation = Allocation::new(
+            Id::new(),
+            fixture.node,
+            "10.0.0.5".parse().expect("ip"),
+            port,
+        );
+        fixture
+            .harness
+            .servers
+            .create_allocation(&allocation)
+            .await
+            .expect("stored");
+    }
+    set_rate_limit(
+        &fixture.harness,
+        domain_settings::RateLimitActionSetting::AllocationCreate,
+        1,
+    )
+    .await;
+    let app = app(&fixture.harness);
+    let refused = subuser_cookie(&fixture, "no-alloc@example.com", &["file.read"]).await;
+    let add = |cookie: String| {
+        let app = app.clone();
+        let server = fixture.server;
+        async move {
+            send(
+                &app,
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/v1/servers/{server}/allocations"))
+                    .header("cookie", cookie)
+                    .body(Body::empty())
+                    .expect("a valid request"),
+            )
+            .await
+        }
+    };
+    assert_eq!(add(refused.clone()).await.status(), StatusCode::FORBIDDEN);
+    let throttled = add(refused).await;
+    assert_eq!(throttled.status(), StatusCode::TOO_MANY_REQUESTS);
+    let problem = response_json(throttled).await;
+    assert!(
+        problem["detail"]
+            .as_str()
+            .expect("a detail")
+            .contains("retry in"),
+        "{problem}"
+    );
+
+    assert_eq!(
+        add(fixture.owner.clone()).await.status(),
+        StatusCode::CREATED
+    );
+    let limited = add(fixture.owner.clone()).await;
+    assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
 }
 
 #[expect(
@@ -2959,6 +3108,50 @@ async fn schedule_endpoints_enforce_server_permissions() {
     assert_eq!(updated.status(), StatusCode::OK);
     let removed = schedule_call(&app, "DELETE", &manager, &one, None).await;
     assert_eq!(removed.status(), StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn schedule_creation_is_rate_limited_per_server() {
+    let fixture = fixture().await;
+    set_rate_limit(
+        &fixture.harness,
+        domain_settings::RateLimitActionSetting::ScheduleCreate,
+        1,
+    )
+    .await;
+    let app = app(&fixture.harness);
+    let base = format!("/api/v1/servers/{}/schedules", fixture.server);
+    let body = |name: &str| {
+        serde_json::json!({
+            "name": name,
+            "minute": "0",
+            "hour": "4",
+            "day_of_month": "*",
+            "month": "*",
+            "day_of_week": "*",
+            "timezone": "UTC",
+            "active": true,
+            "online_only": false
+        })
+    };
+    let refused = subuser_cookie(&fixture, "no-schedule@example.com", &["file.read"]).await;
+    let denied = schedule_call(&app, "POST", &refused, &base, Some(body("denied"))).await;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    let throttled = schedule_call(&app, "POST", &refused, &base, Some(body("again"))).await;
+    assert_eq!(throttled.status(), StatusCode::TOO_MANY_REQUESTS);
+    let problem = schedule_json(throttled).await;
+    assert!(
+        problem["detail"]
+            .as_str()
+            .expect("a detail")
+            .contains("retry in"),
+        "{problem}"
+    );
+
+    let created = schedule_call(&app, "POST", &fixture.owner, &base, Some(body("daily"))).await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let limited = schedule_call(&app, "POST", &fixture.owner, &base, Some(body("hourly"))).await;
+    assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
 }
 async fn response_json(response: Response) -> serde_json::Value {
     let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
