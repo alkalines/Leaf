@@ -77,6 +77,49 @@ impl ServerService {
         Ok(server)
     }
 
+    /// Reinstall a game server by rerunning its egg's install script.
+    ///
+    /// The server enters `installing`; the worker reruns the install script
+    /// and returns the server to its prior state or `reinstall_failed`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for a server the actor may not see,
+    /// [`DomainError::Validation`] when the server is not a game server, and
+    /// [`DomainError::Conflict`] when the reinstall is refused (locked, busy,
+    /// in rescue, or past the reinstall limit).
+    pub async fn reinstall(&self, actor: Actor, id: ServerId) -> Result<Server, DomainError> {
+        let is_admin = actor.is_admin;
+        let mut server = self.get(actor.clone(), id).await?;
+        actor.require_server_permission(ServerPermission::SettingsReinstall)?;
+        if server.kind() != ServerKind::Game {
+            return Err(DomainError::validation(
+                "kind",
+                "reinstall applies to game servers",
+            ));
+        }
+        server.begin_reinstall(is_admin)?;
+        self.servers.update(&server).await?;
+        self.jobs
+            .enqueue(Job::Rebuild {
+                server_id: id,
+                template: String::new(),
+                root_password: String::new(),
+                hostname: None,
+            })
+            .await?;
+        self.record_activity(actor.user_id, "server:reinstall", id, serde_json::json!({}))
+            .await?;
+        self.audit(
+            "reinstall server",
+            &id.to_string(),
+            serde_json::json!({}),
+            true,
+        )
+        .await?;
+        Ok(server)
+    }
+
     /// Clone a server into a new one.
     ///
     /// The source enters `cloning` while the node copies it. On success the

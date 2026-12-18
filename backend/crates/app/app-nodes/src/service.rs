@@ -1,5 +1,6 @@
 //! `NodeService`: node administration, liveness, configuration, and deployment.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use base64::Engine;
@@ -572,6 +573,27 @@ impl NodeService {
             .ok_or_else(|| DomainError::not_found("node"))?;
 
         self.gateway.info(id).await
+    }
+
+    /// The software versions the node's agent reports, empty when unreachable.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn software_versions(
+        &self,
+        id: NodeId,
+    ) -> Result<BTreeMap<String, String>, DomainError> {
+        self.nodes
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("node"))?;
+
+        Ok(self
+            .gateway
+            .info(id)
+            .await
+            .map_or_default(|info| info.software_versions))
     }
 
     /// Read a node's version, system information, utilization, and addresses.

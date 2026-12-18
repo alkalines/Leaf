@@ -57,6 +57,10 @@ const node = {
   memory_overallocate_percent: -1,
   disk_total_gb: 500,
   disk_overallocate_percent: 10,
+  allocated_cpu_cores: 2,
+  allocated_memory_mb: 1024,
+  allocated_disk_gb: 10,
+  software_versions: { agent: "1.4.0" },
 } satisfies NodeView
 
 const hostedServer = {
@@ -218,5 +222,34 @@ describe("the node detail screen", () => {
     expect(
       screen.getByRole("button", { name: "Collect diagnostics" }),
     ).toBeInTheDocument()
+  })
+
+  it("hides the port on an allocation whose port display is disabled", {
+    timeout: 90_000,
+  }, async () => {
+    panel.on("GET /api/v1/users/me", () => json(rootAdmin))
+    panel.on(`GET /api/v1/nodes/${node.id}/allocations`, () =>
+      json(
+        page([
+          {
+            id: "allocation-1",
+            node_id: node.id,
+            ip: "203.0.113.10",
+            port: 27015,
+            alias: null,
+            server_id: null,
+            show_port: false,
+          },
+        ]),
+      ),
+    )
+
+    renderApp(`/admin/nodes/${node.id}`)
+
+    expect(
+      await screen.findByRole("heading", { name: "alpha" }, SLOW),
+    ).toBeInTheDocument()
+    expect(await screen.findByText("203.0.113.10")).toBeInTheDocument()
+    expect(screen.queryByText("203.0.113.10:27015")).toBeNull()
   })
 })

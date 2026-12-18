@@ -7,7 +7,9 @@ use axum::response::Response;
 use domain_access::RoleRepository as _;
 use domain_nodes::NodeRepository as _;
 use domain_servers::ServerRepository;
-use domain_servers::{BatchItem, BatchItemStatus, TransferBatch, TransferBatchRepository as _};
+use domain_servers::{
+    BatchItem, BatchItemStatus, BatchStatus, TransferBatch, TransferBatchRepository as _,
+};
 use http_core::testing::Harness;
 use leaf_kernel::id::NodeId;
 use leaf_kernel::id::ServerId;
@@ -625,6 +627,7 @@ async fn allocation_admin_fields_are_stored_and_returned() {
     assert_eq!(allocation["notes"], "reserved for lobby");
     assert_eq!(allocation["locked"], true);
     assert_eq!(allocation["show_port"], false);
+    assert_eq!(allocation["address"], "10.0.0.5");
 }
 
 /// A regular user creates servers, so they need to know where one can go. The
@@ -2162,4 +2165,371 @@ async fn an_action_performed_with_an_api_key_records_the_token_in_activity() {
         .expect("lists activity");
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].access_token(), Some(key.id()));
+}
+
+#[tokio::test]
+async fn a_node_with_only_finished_transfer_batches_can_be_deleted() {
+    let harness = Harness::new(NodeId::new());
+    let admin = harness
+        .state
+        .auth
+        .register("admin@example.com", "pw")
+        .await
+        .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
+    let app = app(&harness);
+    let cookie = login(&app, "admin@example.com", "pw").await;
+    let node = domain_nodes::Node::new(
+        NodeId::new(),
+        "node-a".to_owned(),
+        "10.0.0.5".to_owned(),
+        7171,
+        "rack-a".to_owned(),
+        domain_nodes::NodeStatus::Online,
+    )
+    .expect("a valid node");
+    harness.nodes.create(&node).await.expect("stored");
+    let created = "2026-12-17T12:00:00Z".parse().expect("a valid instant");
+    let finished = "2026-12-17T12:05:00Z".parse().expect("a valid instant");
+    let batch = TransferBatch::restore(
+        leaf_kernel::id::TransferBatchId::new(),
+        NodeId::new(),
+        node.id(),
+        vec![BatchItem {
+            server_id: ServerId::new(),
+            status: BatchItemStatus::Successful,
+            was_running: false,
+            error: None,
+            started_at: None,
+        }],
+        BatchStatus::Completed,
+        created,
+        Some(finished),
+    )
+    .expect("a finished batch");
+    harness
+        .transfer_batches
+        .create(&batch)
+        .await
+        .expect("stored");
+
+    let response = send(
+        &app,
+        Request::builder()
+            .method("DELETE")
+            .uri(format!("/api/v1/nodes/{}", node.id()))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn node_view_reports_allocated_resources_and_software_versions() {
+    let known = NodeId::new();
+    let harness = Harness::new(known);
+    let admin = harness
+        .state
+        .auth
+        .register("admin@example.com", "pw")
+        .await
+        .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
+    let node = domain_nodes::Node::new(
+        known,
+        "node-a".to_owned(),
+        "10.0.0.5".to_owned(),
+        7171,
+        "rack-a".to_owned(),
+        domain_nodes::NodeStatus::Online,
+    )
+    .expect("a valid node");
+    harness.nodes.create(&node).await.expect("stored");
+    let owner = harness
+        .state
+        .auth
+        .register("owner@example.com", "pw")
+        .await
+        .expect("registers")
+        .id();
+    let mut server = domain_servers::Server::new(
+        ServerId::new(),
+        domain_servers::ServerOwner::User(owner),
+        known,
+        "mine".to_owned(),
+        domain_servers::ServerKind::Container,
+        domain_servers::ServerSpec::builder()
+            .cores(2)
+            .memory_mb(1024)
+            .disk_gb(10)
+            .image("images:alpine/3.22")
+            .build()
+            .expect("a valid spec"),
+    )
+    .expect("a valid server");
+    server.mark_running().expect("running");
+    harness.servers.create(&server).await.expect("stored");
+    let app = app(&harness);
+    let cookie = login(&app, "admin@example.com", "pw").await;
+
+    let response = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/nodes/{known}"))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let node: serde_json::Value = serde_json::from_slice(&body).expect("a node document");
+    assert_eq!(node["allocated_cpu_cores"], 2);
+    assert_eq!(node["allocated_memory_mb"], 1024);
+    assert_eq!(node["allocated_disk_gb"], 10);
+    assert_eq!(node["software_versions"]["agent"], "fake-agent/0.1.0");
+}
+
+#[tokio::test]
+async fn dhcp_rebuild_reaches_the_node_and_requires_its_permission() {
+    let known = NodeId::new();
+    let harness = Harness::new(known);
+    let admin = harness
+        .state
+        .auth
+        .register("admin@example.com", "pw")
+        .await
+        .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
+    harness
+        .state
+        .auth
+        .register("plain@example.com", "pw")
+        .await
+        .expect("registers");
+    let node = domain_nodes::Node::new(
+        known,
+        "node-a".to_owned(),
+        "10.0.0.5".to_owned(),
+        7171,
+        "rack-a".to_owned(),
+        domain_nodes::NodeStatus::Online,
+    )
+    .expect("a valid node");
+    harness.nodes.create(&node).await.expect("stored");
+    let app = app(&harness);
+    let admin = login(&app, "admin@example.com", "pw").await;
+    let plain = login(&app, "plain@example.com", "pw").await;
+
+    let refused = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/nodes/{known}/dhcp/rebuild"))
+            .header("cookie", &plain)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"network":"lan"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+
+    let rebuilt = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/nodes/{known}/dhcp/rebuild"))
+            .header("cookie", &admin)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"network":"lan"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(rebuilt.status(), StatusCode::NO_CONTENT);
+    assert!(
+        harness
+            .gateway
+            .calls()
+            .iter()
+            .any(|call| call == "rebuild_dhcp lan"),
+        "{:?}",
+        harness.gateway.calls()
+    );
+}
+
+async fn node_terminal_fixture() -> (Harness, Router, String, NodeId, ServerId) {
+    let known = NodeId::new();
+    let harness = Harness::new(known);
+    let admin = harness
+        .state
+        .auth
+        .register("admin@example.com", "pw")
+        .await
+        .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
+    let node = domain_nodes::Node::new(
+        known,
+        "node-a".to_owned(),
+        "10.0.0.5".to_owned(),
+        7171,
+        "rack-a".to_owned(),
+        domain_nodes::NodeStatus::Online,
+    )
+    .expect("a valid node");
+    harness.nodes.create(&node).await.expect("stored");
+    let owner = harness
+        .state
+        .auth
+        .register("owner@example.com", "pw")
+        .await
+        .expect("registers")
+        .id();
+    let mut server = domain_servers::Server::new(
+        ServerId::new(),
+        domain_servers::ServerOwner::User(owner),
+        known,
+        "mine".to_owned(),
+        domain_servers::ServerKind::Container,
+        domain_servers::ServerSpec::builder()
+            .cores(1)
+            .memory_mb(512)
+            .disk_gb(5)
+            .image("images:alpine/3.22")
+            .build()
+            .expect("a valid spec"),
+    )
+    .expect("a valid server");
+    server.set_provider_id(Some("fake-1".to_owned()));
+    server.mark_running().expect("running");
+    harness.servers.create(&server).await.expect("stored");
+    let app = app(&harness);
+    let cookie = login(&app, "admin@example.com", "pw").await;
+    (harness, app, cookie, known, server.id())
+}
+
+#[tokio::test]
+async fn node_terminal_opens_a_recorded_session() {
+    let (harness, app, cookie, node, server) = node_terminal_fixture().await;
+
+    let opened = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/nodes/{node}/terminal"))
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(format!(r#"{{"server_id":"{server}"}}"#)))
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(opened.status(), StatusCode::CREATED);
+    let body = axum::body::to_bytes(opened.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let session: serde_json::Value = serde_json::from_slice(&body).expect("a session");
+    assert_eq!(session["node_id"], node.to_string());
+    assert_eq!(session["server_id"], server.to_string());
+    assert!(
+        session["websocket_path"]
+            .as_str()
+            .expect("a websocket path")
+            .starts_with(&format!("/api/v1/nodes/{node}/terminal/ws"))
+    );
+    let records = harness
+        .state
+        .activity
+        .list(&domain_operations::ActivityFilter {
+            event: Some("admin:node.terminal.open".to_owned()),
+            ..domain_operations::ActivityFilter::default()
+        })
+        .await
+        .expect("lists activity");
+    assert_eq!(records.len(), 1);
+    assert!(records[0].actor().is_some());
+}
+
+#[tokio::test]
+async fn node_terminal_socket_runs_commands_and_logs_the_duration() {
+    use futures::{SinkExt as _, StreamExt as _};
+    use tokio_tungstenite::tungstenite::Message as WsMessage;
+
+    let (harness, app, cookie, node, server) = node_terminal_fixture().await;
+    harness.gateway.set_exec_stdout("hello\n");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let address = listener.local_addr().expect("address");
+    let task = tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("serve");
+    });
+
+    let mut request =
+        tokio_tungstenite::tungstenite::client::IntoClientRequest::into_client_request(format!(
+            "ws://{address}/api/v1/nodes/{node}/terminal/ws?server={server}"
+        ))
+        .expect("a websocket request");
+    request
+        .headers_mut()
+        .insert("cookie", cookie.parse().expect("a cookie header value"));
+    let (mut socket, _) = tokio_tungstenite::connect_async(request)
+        .await
+        .expect("the terminal socket connects");
+    socket
+        .send(WsMessage::Text("echo hello".into()))
+        .await
+        .expect("the command is sent");
+    let reply = socket.next().await.expect("a reply").expect("a frame");
+    let text = reply.into_text().expect("a text frame");
+    let payload: serde_json::Value = serde_json::from_str(text.as_str()).expect("json");
+    assert_eq!(payload["type"], "output");
+    assert_eq!(payload["output"], "hello\n");
+    assert_eq!(payload["exit_code"], 0);
+    assert!(
+        harness
+            .gateway
+            .calls()
+            .iter()
+            .any(|call| call == "exec fake-1 sh -c echo hello"),
+        "{:?}",
+        harness.gateway.calls()
+    );
+    socket.close(None).await.expect("closes");
+    drop(socket);
+    let mut records = Vec::new();
+    for _ in 0..50 {
+        records = harness
+            .state
+            .activity
+            .list(&domain_operations::ActivityFilter {
+                event: Some("admin:node.terminal".to_owned()),
+                ..domain_operations::ActivityFilter::default()
+            })
+            .await
+            .expect("lists activity");
+        if !records.is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(records.len(), 1);
+    assert!(records[0].actor().is_some());
+    assert!(records[0].properties()["duration_ms"].is_u64());
+    task.abort();
+}
+
+#[tokio::test]
+async fn the_openapi_document_lists_the_node_terminal_and_dhcp_routes() {
+    let document = http_nodes::document().to_json().expect("serializes");
+    let document: serde_json::Value = serde_json::from_str(&document).expect("JSON");
+    let paths = document["paths"].as_object().expect("paths");
+
+    assert!(paths.contains_key("/api/v1/nodes/{id}/terminal"));
+    assert!(paths.contains_key("/api/v1/nodes/{id}/dhcp/rebuild"));
 }

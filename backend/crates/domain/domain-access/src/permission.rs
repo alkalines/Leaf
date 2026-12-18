@@ -25,6 +25,10 @@ pub enum Permission {
     NodeUpdate,
     /// Remove a node.
     NodeDelete,
+    /// Open a terminal session on a node.
+    NodeTerminal,
+    /// Rebuild a node's DHCP configuration.
+    DhcpRebuild,
     /// Read allocations.
     AllocationList,
     /// Read one allocation.
@@ -369,6 +373,8 @@ impl Permission {
         Self::NodeCreate,
         Self::NodeUpdate,
         Self::NodeDelete,
+        Self::NodeTerminal,
+        Self::DhcpRebuild,
         Self::AllocationList,
         Self::AllocationView,
         Self::AllocationCreate,
@@ -551,6 +557,8 @@ impl Permission {
             Self::NodeCreate => "node create",
             Self::NodeUpdate => "node update",
             Self::NodeDelete => "node delete",
+            Self::NodeTerminal => "node terminal",
+            Self::DhcpRebuild => "dhcp rebuild",
             Self::AllocationList => "allocation list",
             Self::AllocationView => "allocation view",
             Self::AllocationCreate => "allocation create",
@@ -809,5 +817,17 @@ mod tests {
     #[test]
     fn an_unknown_permission_is_rejected() {
         assert!("node dance".parse::<Permission>().is_err());
+    }
+
+    #[test]
+    fn node_terminal_and_dhcp_rebuild_are_grantable_permissions() {
+        assert_eq!(
+            "node terminal".parse::<Permission>().expect("parses"),
+            Permission::NodeTerminal
+        );
+        assert_eq!(
+            "dhcp rebuild".parse::<Permission>().expect("parses"),
+            Permission::DhcpRebuild
+        );
     }
 }

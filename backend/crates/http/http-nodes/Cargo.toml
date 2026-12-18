@@ -22,6 +22,7 @@ tokio.workspace = true
 futures.workspace = true
 utoipa.workspace = true
 thiserror.workspace = true
+uuid.workspace = true
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 [dev-dependencies]
@@ -35,6 +36,7 @@ domain-operations.workspace = true
 domain-api-keys.workspace = true
 domain-settings.workspace = true
 tokio.workspace = true
+tokio-tungstenite.workspace = true
 serde_json.workspace = true
 
 [lints]

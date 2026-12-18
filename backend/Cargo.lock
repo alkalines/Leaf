@@ -4059,9 +4059,11 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-tungstenite 0.30.0",
  "tower",
  "tower-sessions",
  "utoipa",
+ "uuid",
  "workspace-hack",
 ]
 

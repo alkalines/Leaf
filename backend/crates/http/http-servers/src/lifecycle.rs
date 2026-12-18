@@ -246,6 +246,43 @@ pub async fn rebuild(
     Ok((StatusCode::ACCEPTED, Json(view(&server))))
 }
 
+/// `POST /servers/{id}/reinstall`: rerun a game server's install script.
+///
+/// # Errors
+///
+/// Returns `404` for an invisible server, `409` when refused, and `422` for a
+/// server that is not a game server.
+#[utoipa::path(
+    post,
+    path = "/api/v1/servers/{id}/reinstall",
+    operation_id = "reinstallServer",
+    params(("id" = String, description = "The server id")),
+    responses((status = 202, body = ServerView), (status = 401, description = "no session"), (status = 404, description = "not found"), (status = 409, description = "conflict"), (status = 422, description = "validation"))
+)]
+pub async fn reinstall(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<(StatusCode, Json<ServerView>), ApiError> {
+    let id = parse_server(&id)?;
+    let (_, actor) = crate::actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        id,
+        &[domain_access::ServerPermission::SettingsReinstall],
+    )
+    .await?;
+    let server = state
+        .servers
+        .reinstall(actor, id)
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok((StatusCode::ACCEPTED, Json(view(&server))))
+}
+
 /// `POST /servers/{id}/clone`: clone the server into a new one.
 ///
 /// # Errors
@@ -893,6 +930,7 @@ pub async fn detach_iso(
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/servers/{id}/rebuild", route_post(rebuild))
+        .route("/api/v1/servers/{id}/reinstall", route_post(reinstall))
         .route("/api/v1/servers/{id}/clone", route_post(clone))
         .route(
             "/api/v1/servers/{id}/rescue",

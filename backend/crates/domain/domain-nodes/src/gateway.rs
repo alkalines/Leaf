@@ -20,6 +20,8 @@ pub struct NodeInfo {
     pub version: String,
     /// Instance kinds the node can host (`container`, `vm`, `game`).
     pub supported_kinds: Vec<String>,
+    /// Software the node runs, keyed by name (`incus`, `wings`, `agent`).
+    pub software_versions: BTreeMap<String, String>,
 }
 
 /// Resource usage the agent reports for its node.

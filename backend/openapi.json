@@ -7925,6 +7925,52 @@
         }
       }
     },
+    "/api/v1/nodes/{id}/dhcp/rebuild": {
+      "post": {
+        "tags": [],
+        "summary": "`POST /nodes/{id}/dhcp/rebuild`: rebuild the node's DHCP configuration.",
+        "description": "# Errors\n\nReturns `403` without the DHCP rebuild permission, `404` for an unknown or\ninvisible node, and `503` when the node is unreachable.",
+        "operationId": "rebuildNodeDhcp",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The node id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RebuildDhcpRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "rebuilt"
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          },
+          "503": {
+            "description": "node unreachable"
+          }
+        }
+      }
+    },
     "/api/v1/nodes/{id}/diagnostics": {
       "get": {
         "tags": [],
@@ -8388,6 +8434,58 @@
           },
           "422": {
             "description": "validation"
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/{id}/terminal": {
+      "post": {
+        "tags": [],
+        "summary": "`POST /nodes/{id}/terminal`: open and record a node terminal session.",
+        "description": "# Errors\n\nReturns `403` without node terminal permission, `404` for an unknown node\nor a server outside it, and `502` when the server has no instance.",
+        "operationId": "openNodeTerminal",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The node id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenNodeTerminal"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeTerminalSessionView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          },
+          "502": {
+            "description": "bad gateway"
           }
         }
       }
@@ -15571,6 +15669,50 @@
         }
       }
     },
+    "/api/v1/servers/{id}/reinstall": {
+      "post": {
+        "tags": [
+          "lifecycle"
+        ],
+        "summary": "`POST /servers/{id}/reinstall`: rerun a game server's install script.",
+        "description": "# Errors\n\nReturns `404` for an invisible server, `409` when refused, and `422` for a\nserver that is not a game server.",
+        "operationId": "reinstallServer",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The server id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "404": {
+            "description": "not found"
+          },
+          "409": {
+            "description": "conflict"
+          },
+          "422": {
+            "description": "validation"
+          }
+        }
+      }
+    },
     "/api/v1/servers/{id}/rescue": {
       "post": {
         "tags": [
@@ -22024,12 +22166,17 @@
           "id",
           "node_id",
           "ip",
+          "address",
           "port",
           "notes",
           "locked",
           "show_port"
         ],
         "properties": {
+          "address": {
+            "type": "string",
+            "description": "The displayed address, omitting the port when its display is disabled."
+          },
           "alias": {
             "type": [
               "string",
@@ -30400,6 +30547,44 @@
           }
         }
       },
+      "NodeTerminalSessionView": {
+        "type": "object",
+        "description": "A recorded node terminal session.",
+        "required": [
+          "id",
+          "node_id",
+          "server_id",
+          "user_id",
+          "opened_at",
+          "websocket_path"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The session id."
+          },
+          "node_id": {
+            "type": "string",
+            "description": "The node the session runs on."
+          },
+          "opened_at": {
+            "type": "string",
+            "description": "When it opened, RFC 3339."
+          },
+          "server_id": {
+            "type": "string",
+            "description": "The server the terminal is attached to."
+          },
+          "user_id": {
+            "type": "string",
+            "description": "The administrator that opened it."
+          },
+          "websocket_path": {
+            "type": "string",
+            "description": "The WebSocket path that drives the session."
+          }
+        }
+      },
       "NodeView": {
         "type": "object",
         "description": "One node as the API renders it.",
@@ -30414,6 +30599,10 @@
           "memory_total_mb",
           "disk_total_gb",
           "cpu_cores",
+          "allocated_cpu_cores",
+          "allocated_memory_mb",
+          "allocated_disk_gb",
+          "software_versions",
           "cpu_overallocate_percent",
           "memory_overallocate_percent",
           "disk_overallocate_percent",
@@ -30428,6 +30617,24 @@
           "tags"
         ],
         "properties": {
+          "allocated_cpu_cores": {
+            "type": "integer",
+            "format": "int32",
+            "description": "CPU cores allocated to the node's servers.",
+            "minimum": 0
+          },
+          "allocated_disk_gb": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Disk in gigabytes allocated to the node's servers.",
+            "minimum": 0
+          },
+          "allocated_memory_mb": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Memory in megabytes allocated to the node's servers.",
+            "minimum": 0
+          },
           "base_directory": {
             "type": "string",
             "description": "Directory holding server volumes."
@@ -30556,6 +30763,16 @@
             ],
             "description": "Optional hostname advertised for SFTP."
           },
+          "software_versions": {
+            "type": "object",
+            "description": "Software the node reports, keyed by name.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
           "status": {
             "type": "string",
             "description": "The derived connection status."
@@ -30659,6 +30876,19 @@
           "name": {
             "type": "string",
             "description": "The provider slug."
+          }
+        }
+      },
+      "OpenNodeTerminal": {
+        "type": "object",
+        "description": "What an administrator posts to open a node terminal session.",
+        "required": [
+          "server_id"
+        ],
+        "properties": {
+          "server_id": {
+            "type": "string",
+            "description": "The server on the node the terminal runs commands in."
           }
         }
       },
@@ -30865,12 +31095,17 @@
                 "id",
                 "node_id",
                 "ip",
+                "address",
                 "port",
                 "notes",
                 "locked",
                 "show_port"
               ],
               "properties": {
+                "address": {
+                  "type": "string",
+                  "description": "The displayed address, omitting the port when its display is disabled."
+                },
                 "alias": {
                   "type": [
                     "string",
@@ -32795,6 +33030,10 @@
                 "memory_total_mb",
                 "disk_total_gb",
                 "cpu_cores",
+                "allocated_cpu_cores",
+                "allocated_memory_mb",
+                "allocated_disk_gb",
+                "software_versions",
                 "cpu_overallocate_percent",
                 "memory_overallocate_percent",
                 "disk_overallocate_percent",
@@ -32809,6 +33048,24 @@
                 "tags"
               ],
               "properties": {
+                "allocated_cpu_cores": {
+                  "type": "integer",
+                  "format": "int32",
+                  "description": "CPU cores allocated to the node's servers.",
+                  "minimum": 0
+                },
+                "allocated_disk_gb": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Disk in gigabytes allocated to the node's servers.",
+                  "minimum": 0
+                },
+                "allocated_memory_mb": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Memory in megabytes allocated to the node's servers.",
+                  "minimum": 0
+                },
                 "base_directory": {
                   "type": "string",
                   "description": "Directory holding server volumes."
@@ -32936,6 +33193,16 @@
                     "null"
                   ],
                   "description": "Optional hostname advertised for SFTP."
+                },
+                "software_versions": {
+                  "type": "object",
+                  "description": "Software the node reports, keyed by name.",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "propertyNames": {
+                    "type": "string"
+                  }
                 },
                 "status": {
                   "type": "string",
@@ -35456,6 +35723,16 @@
             "format": "int64",
             "description": "The rolling window, in seconds.",
             "minimum": 0
+          }
+        }
+      },
+      "RebuildDhcpRequest": {
+        "type": "object",
+        "description": "What an administrator posts to rebuild a node's DHCP configuration.",
+        "properties": {
+          "network": {
+            "type": "string",
+            "description": "The network to rebuild; blank uses `default`."
           }
         }
       },

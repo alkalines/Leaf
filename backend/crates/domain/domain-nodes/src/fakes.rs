@@ -111,6 +111,10 @@ impl FakeNodeGateway {
             info: NodeInfo {
                 version: "fake-agent/0.1.0".to_owned(),
                 supported_kinds: vec!["container".to_owned(), "vm".to_owned()],
+                software_versions: BTreeMap::from([
+                    ("agent".to_owned(), "fake-agent/0.1.0".to_owned()),
+                    ("incus".to_owned(), "6.0.0".to_owned()),
+                ]),
             },
             stats: NodeStats {
                 load_centi: 12,
@@ -212,7 +216,11 @@ impl FakeNodeGateway {
     /// Set the agent version this gateway reports.
     #[must_use]
     pub fn with_version(mut self, version: impl Into<String>) -> Self {
-        self.info.version = version.into();
+        let version = version.into();
+        self.info.version.clone_from(&version);
+        self.info
+            .software_versions
+            .insert("agent".to_owned(), version);
         self
     }
 
@@ -831,6 +839,18 @@ impl NodeGatewayParity for FakeNodeGateway {
         {
             return Err(DomainError::unavailable(reason));
         }
+        Ok(())
+    }
+
+    async fn rebuild_dhcp(&self, node: NodeId, network: &str) -> Result<(), DomainError> {
+        self.ensure_known(node)?;
+
+        if let Some(reason) = self.refusal() {
+            return Err(DomainError::unavailable(reason));
+        }
+
+        self.record(format!("rebuild_dhcp {network}"));
+
         Ok(())
     }
 

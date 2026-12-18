@@ -1735,6 +1735,8 @@ pub struct AllocationView {
     pub id: String,
     /// The bound address.
     pub ip: String,
+    /// The displayed address, omitting the port when its display is disabled.
+    pub address: String,
     /// The bound port.
     pub port: u16,
     /// The server holding it, when bound.
@@ -1756,6 +1758,7 @@ impl From<domain_servers::Allocation> for AllocationView {
         Self {
             id: allocation.id().to_string(),
             ip: allocation.ip().to_string(),
+            address: allocation.display_address(),
             port: allocation.port(),
             server_id: allocation.server_id().map(|id| id.to_string()),
             alias: allocation.alias().map(str::to_owned),
@@ -3084,6 +3087,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             list_batches,
             cancel_batch,
             lifecycle::rebuild,
+            lifecycle::reinstall,
             lifecycle::clone,
             lifecycle::rescue,
             lifecycle::disable_rescue,

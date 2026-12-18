@@ -62,11 +62,11 @@
 - [ ] 8.10 Make worker retries idempotent for transfer, backup, and restore node requests
 - [x] 8.11 Fail server creation when no free allocation exists
 - [x] 8.12 Add the Suspended server state and transition the status on suspend and unsuspend
-- [ ] 8.13 Restrict the node deletion guard to running transfer batches and add node terminal and DHCP rebuild endpoints and node view allocation and version details
-- [ ] 8.14 Make allocation show_port hide the port in displayed addresses
+- [x] 8.13 Restrict the node deletion guard to running transfer batches and add node terminal and DHCP rebuild endpoints and node view allocation and version details
+- [x] 8.14 Make allocation show_port hide the port in displayed addresses
 - [x] 8.15 Complete provider transfer and configuration support: Wings transfer provider, Incus cancel_transfer and full update_config, and agent extension backup adapters
 - [x] 8.16 Persist S3 multipart upload state across panel restarts
-- [ ] 8.17 Add a game-server reinstall endpoint and flow
+- [x] 8.17 Add a game-server reinstall endpoint and flow
 - [x] 8.18 Wire the installer language choice to the installation default language
 - [x] 8.19 Add the daemon remote routes to OpenAPI
 - [x] 8.20 Write the scheduler heartbeat file and use the configured installer marker path in the health probe

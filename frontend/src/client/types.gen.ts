@@ -405,6 +405,10 @@ export type AllocateRequest = {
  */
 export type AllocationView = {
   /**
+   * The displayed address, omitting the port when its display is disabled.
+   */
+  address: string;
+  /**
    * The optional operator alias.
    */
   alias?: string | null;
@@ -6257,9 +6261,51 @@ export type NodeSystemInfoView = {
 };
 
 /**
+ * A recorded node terminal session.
+ */
+export type NodeTerminalSessionView = {
+  /**
+   * The session id.
+   */
+  id: string;
+  /**
+   * The node the session runs on.
+   */
+  node_id: string;
+  /**
+   * When it opened, RFC 3339.
+   */
+  opened_at: string;
+  /**
+   * The server the terminal is attached to.
+   */
+  server_id: string;
+  /**
+   * The administrator that opened it.
+   */
+  user_id: string;
+  /**
+   * The WebSocket path that drives the session.
+   */
+  websocket_path: string;
+};
+
+/**
  * One node as the API renders it.
  */
 export type NodeView = {
+  /**
+   * CPU cores allocated to the node's servers.
+   */
+  allocated_cpu_cores: number;
+  /**
+   * Disk in gigabytes allocated to the node's servers.
+   */
+  allocated_disk_gb: number;
+  /**
+   * Memory in megabytes allocated to the node's servers.
+   */
+  allocated_memory_mb: number;
   /**
    * Directory holding server volumes.
    */
@@ -6350,6 +6396,12 @@ export type NodeView = {
    */
   sftp_alias?: string | null;
   /**
+   * Software the node reports, keyed by name.
+   */
+  software_versions: {
+    [key: string]: string;
+  };
+  /**
    * The derived connection status.
    */
   status: string;
@@ -6425,6 +6477,16 @@ export type OAuthProviderView = {
    * The provider slug.
    */
   name: string;
+};
+
+/**
+ * What an administrator posts to open a node terminal session.
+ */
+export type OpenNodeTerminal = {
+  /**
+   * The server on the node the terminal runs commands in.
+   */
+  server_id: string;
 };
 
 /**
@@ -6569,6 +6631,10 @@ export type PageOfAllocationView = {
    * The items on this page.
    */
   data: Array<{
+    /**
+     * The displayed address, omitting the port when its display is disabled.
+     */
+    address: string;
     /**
      * The optional operator alias.
      */
@@ -7908,6 +7974,18 @@ export type PageOfNodeView = {
    */
   data: Array<{
     /**
+     * CPU cores allocated to the node's servers.
+     */
+    allocated_cpu_cores: number;
+    /**
+     * Disk in gigabytes allocated to the node's servers.
+     */
+    allocated_disk_gb: number;
+    /**
+     * Memory in megabytes allocated to the node's servers.
+     */
+    allocated_memory_mb: number;
+    /**
      * Directory holding server volumes.
      */
     base_directory: string;
@@ -7996,6 +8074,12 @@ export type PageOfNodeView = {
      * Optional hostname advertised for SFTP.
      */
     sftp_alias?: string | null;
+    /**
+     * Software the node reports, keyed by name.
+     */
+    software_versions: {
+      [key: string]: string;
+    };
     /**
      * The derived connection status.
      */
@@ -9754,6 +9838,16 @@ export type RateLimitUpdate = {
    * The rolling window, in seconds.
    */
   period_seconds: number;
+};
+
+/**
+ * What an administrator posts to rebuild a node's DHCP configuration.
+ */
+export type RebuildDhcpRequest = {
+  /**
+   * The network to rebuild; blank uses `default`.
+   */
+  network?: string;
 };
 
 /**
@@ -20321,6 +20415,47 @@ export type GetNodeDeploymentResponses = {
 export type GetNodeDeploymentResponse =
   GetNodeDeploymentResponses[keyof GetNodeDeploymentResponses];
 
+export type RebuildNodeDhcpData = {
+  body: RebuildDhcpRequest;
+  path: {
+    /**
+     * The node id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/nodes/{id}/dhcp/rebuild";
+};
+
+export type RebuildNodeDhcpErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * node unreachable
+   */
+  503: unknown;
+};
+
+export type RebuildNodeDhcpResponses = {
+  /**
+   * rebuilt
+   */
+  204: void;
+};
+
+export type RebuildNodeDhcpResponse =
+  RebuildNodeDhcpResponses[keyof RebuildNodeDhcpResponses];
+
 export type CollectNodeDiagnosticsData = {
   body?: never;
   path: {
@@ -20708,6 +20843,44 @@ export type RecordNodeSampleResponses = {
 
 export type RecordNodeSampleResponse =
   RecordNodeSampleResponses[keyof RecordNodeSampleResponses];
+
+export type OpenNodeTerminalData = {
+  body: OpenNodeTerminal;
+  path: {
+    /**
+     * The node id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/nodes/{id}/terminal";
+};
+
+export type OpenNodeTerminalErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * bad gateway
+   */
+  502: unknown;
+};
+
+export type OpenNodeTerminalResponses = {
+  201: NodeTerminalSessionView;
+};
+
+export type OpenNodeTerminalResponse =
+  OpenNodeTerminalResponses[keyof OpenNodeTerminalResponses];
 
 export type ListTransferBatchesData = {
   body?: never;
@@ -26392,6 +26565,44 @@ export type RebuildServerResponses = {
 
 export type RebuildServerResponse =
   RebuildServerResponses[keyof RebuildServerResponses];
+
+export type ReinstallServerData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/reinstall";
+};
+
+export type ReinstallServerErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * conflict
+   */
+  409: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type ReinstallServerResponses = {
+  202: ServerView;
+};
+
+export type ReinstallServerResponse =
+  ReinstallServerResponses[keyof ReinstallServerResponses];
 
 export type DisableRescueData = {
   body?: never;

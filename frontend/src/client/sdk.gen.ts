@@ -1090,6 +1090,9 @@ import type {
   NodeStorageHealthData,
   NodeStorageHealthErrors,
   NodeStorageHealthResponses,
+  OpenNodeTerminalData,
+  OpenNodeTerminalErrors,
+  OpenNodeTerminalResponses,
   OpenServerVncSessionData,
   OpenServerVncSessionErrors,
   OpenServerVncSessionResponses,
@@ -1111,6 +1114,9 @@ import type {
   QueueTaskData,
   QueueTaskErrors,
   QueueTaskResponses,
+  RebuildNodeDhcpData,
+  RebuildNodeDhcpErrors,
+  RebuildNodeDhcpResponses,
   RebuildServerData,
   RebuildServerErrors,
   RebuildServerResponses,
@@ -1162,6 +1168,9 @@ import type {
   RegisterUserData,
   RegisterUserErrors,
   RegisterUserResponses,
+  ReinstallServerData,
+  ReinstallServerErrors,
+  ReinstallServerResponses,
   RejectInvitationData,
   RejectInvitationResponses,
   ReleaseServerAllocationData,
@@ -6339,6 +6348,34 @@ export const getNodeDeployment = <ThrowOnError extends boolean = false>(
   >({ url: "/api/v1/nodes/{id}/deployment", ...options });
 
 /**
+ * `POST /nodes/{id}/dhcp/rebuild`: rebuild the node's DHCP configuration.
+ *
+ * # Errors
+ *
+ * Returns `403` without the DHCP rebuild permission, `404` for an unknown or
+ * invisible node, and `503` when the node is unreachable.
+ */
+export const rebuildNodeDhcp = <ThrowOnError extends boolean = false>(
+  options: Options<RebuildNodeDhcpData, ThrowOnError>,
+): RequestResult<
+  RebuildNodeDhcpResponses,
+  RebuildNodeDhcpErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    RebuildNodeDhcpResponses,
+    RebuildNodeDhcpErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/nodes/{id}/dhcp/rebuild",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
  * `GET /nodes/{id}/diagnostics`: recent redacted log lines and endpoint
  * information.
  *
@@ -6593,6 +6630,34 @@ export const recordNodeSample = <ThrowOnError extends boolean = false>(
     ThrowOnError
   >({
     url: "/api/v1/nodes/{id}/samples",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /nodes/{id}/terminal`: open and record a node terminal session.
+ *
+ * # Errors
+ *
+ * Returns `403` without node terminal permission, `404` for an unknown node
+ * or a server outside it, and `502` when the server has no instance.
+ */
+export const openNodeTerminal = <ThrowOnError extends boolean = false>(
+  options: Options<OpenNodeTerminalData, ThrowOnError>,
+): RequestResult<
+  OpenNodeTerminalResponses,
+  OpenNodeTerminalErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    OpenNodeTerminalResponses,
+    OpenNodeTerminalErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/nodes/{id}/terminal",
     ...options,
     headers: {
       "Content-Type": "application/json",
@@ -10672,6 +10737,27 @@ export const rebuildServer = <ThrowOnError extends boolean = false>(
       ...options.headers,
     },
   });
+
+/**
+ * `POST /servers/{id}/reinstall`: rerun a game server's install script.
+ *
+ * # Errors
+ *
+ * Returns `404` for an invisible server, `409` when refused, and `422` for a
+ * server that is not a game server.
+ */
+export const reinstallServer = <ThrowOnError extends boolean = false>(
+  options: Options<ReinstallServerData, ThrowOnError>,
+): RequestResult<
+  ReinstallServerResponses,
+  ReinstallServerErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    ReinstallServerResponses,
+    ReinstallServerErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/reinstall", ...options });
 
 /**
  * `DELETE /servers/{id}/rescue`: disable rescue mode.

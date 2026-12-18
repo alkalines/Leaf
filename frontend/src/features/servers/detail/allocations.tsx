@@ -82,10 +82,12 @@ export function AllocationsTab({ server }: { server: ServerView }) {
         columns={[
           {
             header: "Address",
-            render: (row) =>
-              row.alias
-                ? `${row.alias} (${row.ip}:${row.port})`
-                : `${row.ip}:${row.port}`,
+            render: (row) => {
+              const address =
+                row.show_port === false ? row.ip : `${row.ip}:${row.port}`
+
+              return row.alias ? `${row.alias} (${address})` : address
+            },
           },
           {
             header: "",

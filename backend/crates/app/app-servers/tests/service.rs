@@ -2225,6 +2225,74 @@ async fn a_rebuild_records_a_reinstall_entry() {
 }
 
 #[tokio::test]
+async fn game_server_reinstall_reruns_the_install_script() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let server = game_server(actor.user_id, node);
+    fixture.servers.create(&server).await.expect("stored");
+
+    let accepted = fixture
+        .service
+        .reinstall(actor.clone(), server.id())
+        .await
+        .expect("accepted");
+    assert_eq!(accepted.status(), ServerStatus::Installing);
+    assert_eq!(accepted.reinstall_count(), 1);
+
+    let jobs = fixture.jobs.take();
+    let job = jobs
+        .into_iter()
+        .find(|job| matches!(job, Job::Rebuild { server_id, .. } if *server_id == server.id()))
+        .expect("a rebuild job is enqueued");
+    assert!(
+        matches!(
+            &job,
+            Job::Rebuild {
+                template,
+                root_password,
+                ..
+            } if template.is_empty() && root_password.is_empty()
+        ),
+        "{job:?}"
+    );
+    fixture.provisioning.run(job).await.expect("the job runs");
+
+    let stored = fixture
+        .servers
+        .find_by_id(server.id())
+        .await
+        .expect("reads")
+        .expect("exists");
+    assert_eq!(stored.status(), ServerStatus::Running);
+    assert!(
+        fixture
+            .gateway
+            .calls()
+            .iter()
+            .any(|call| call == "run_install_script fake-game"),
+        "{:?}",
+        fixture.gateway.calls()
+    );
+}
+
+#[tokio::test]
+async fn reinstall_refuses_a_non_game_server() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let server = provisioned(actor.user_id, node);
+    fixture.servers.create(&server).await.expect("stored");
+
+    let error = fixture
+        .service
+        .reinstall(actor, server.id())
+        .await
+        .expect_err("refused");
+    assert!(matches!(error, DomainError::Validation { .. }), "{error}");
+}
+
+#[tokio::test]
 async fn organization_members_see_org_servers_alongside_personal_ones() {
     let fixture = fixture(NodeStatus::Online).await;
     let node = fixture.nodes.list().await.expect("lists")[0].id();

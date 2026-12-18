@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react"
+import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
 import type { AllocationView, ServerView, UserView } from "@/client"
@@ -89,6 +89,7 @@ const allocation = {
   node_id: server.node_id,
   server_id: server.id,
   ip: "203.0.113.10",
+  address: "203.0.113.10:25565",
   port: 25565,
   alias: null,
   locked: false,
@@ -278,5 +279,59 @@ describe("the server detail for each kind of caller", () => {
     expect(
       screen.queryByRole("button", { name: "Show install logs" }),
     ).toBeNull()
+  })
+
+  it("omits the port from an allocation whose port display is disabled", {
+    timeout: 60_000,
+  }, async () => {
+    panel.on(`GET /api/v1/servers/${server.id}/allocations`, () =>
+      json([{ ...allocation, show_port: false }]),
+    )
+    openServer(owner, { full_access: true, permissions: [] })
+
+    expect(
+      await screen.findByRole("heading", { name: "game-server" }, SLOW),
+    ).toBeInTheDocument()
+    await userEvent.click(screen.getByRole("tab", { name: "Allocations" }))
+
+    expect(await screen.findByText("203.0.113.10")).toBeInTheDocument()
+    expect(screen.queryByText("203.0.113.10:25565")).toBeNull()
+  })
+
+  it("reinstalls a game server without a template or root password", {
+    timeout: 90_000,
+  }, async () => {
+    let reinstalled = false
+    panel.on(`POST /api/v1/servers/${server.id}/reinstall`, () => {
+      reinstalled = true
+
+      return json({ ...server, status: "installing" }, 202)
+    })
+    panel.on("GET /api/v1/templates", () =>
+      json({ data: [], meta: { page: 1, per_page: 20, total: 0 } }),
+    )
+    panel.on("GET /api/v1/vps-plans", () =>
+      json({ data: [], meta: { page: 1, per_page: 20, total: 0 } }),
+    )
+    panel.on("GET /api/v1/nodes/placement", () => json([]))
+    openServer(owner, { full_access: true, permissions: [] })
+
+    expect(
+      await screen.findByRole("heading", { name: "game-server" }, SLOW),
+    ).toBeInTheDocument()
+    await userEvent.click(
+      await screen.findByRole("tab", { name: "Lifecycle" }, SLOW),
+    )
+
+    expect(
+      await screen.findByRole("button", { name: "Reinstall" }),
+    ).toBeInTheDocument()
+    expect(document.getElementById("rebuild-password")).toBeNull()
+    expect(screen.queryByText("Pick a template")).toBeNull()
+    await userEvent.click(screen.getByRole("button", { name: "Reinstall" }))
+
+    await waitFor(() => {
+      expect(reinstalled).toBe(true)
+    })
   })
 })

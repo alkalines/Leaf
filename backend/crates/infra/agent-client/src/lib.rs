@@ -230,18 +230,19 @@ impl NodeGateway for AgentPool {
                 .map(tonic::Response::into_inner)
         })
         .await
-        .map(|info| NodeInfo {
-            version: info
-                .software_versions
-                .get("agent")
-                .cloned()
-                .unwrap_or_default(),
-            supported_kinds: info
-                .kinds
-                .iter()
-                .filter_map(|kind| v1::InstanceKind::try_from(*kind).ok())
-                .map(kind_name)
-                .collect(),
+        .map(|info| {
+            let software_versions: std::collections::BTreeMap<String, String> =
+                info.software_versions.into_iter().collect();
+            NodeInfo {
+                version: software_versions.get("agent").cloned().unwrap_or_default(),
+                supported_kinds: info
+                    .kinds
+                    .iter()
+                    .filter_map(|kind| v1::InstanceKind::try_from(*kind).ok())
+                    .map(kind_name)
+                    .collect(),
+                software_versions,
+            }
         })
     }
 

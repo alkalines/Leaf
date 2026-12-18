@@ -182,17 +182,17 @@ function NodeOverview({ node }: { node: NodeView }) {
         <StatCard
           label="CPU cores"
           value={node.cpu_cores}
-          hint={`Overallocation ${percent(node.cpu_overallocate_percent)}`}
+          hint={`${node.allocated_cpu_cores} allocated · Overallocation ${percent(node.cpu_overallocate_percent)}`}
         />
         <StatCard
           label="Memory"
           value={`${node.memory_total_mb} MB`}
-          hint={`Overallocation ${percent(node.memory_overallocate_percent)}`}
+          hint={`${node.allocated_memory_mb} MB allocated · Overallocation ${percent(node.memory_overallocate_percent)}`}
         />
         <StatCard
           label="Disk"
           value={`${node.disk_total_gb} GB`}
-          hint={`Overallocation ${percent(node.disk_overallocate_percent)}`}
+          hint={`${node.allocated_disk_gb} GB allocated · Overallocation ${percent(node.disk_overallocate_percent)}`}
         />
       </div>
       <div className="flex flex-wrap gap-2 text-sm">
@@ -537,10 +537,12 @@ function NodeAllocations({
         columns={[
           {
             header: "Address",
-            render: (row) =>
-              row.alias
-                ? `${row.alias} (${row.ip}:${row.port})`
-                : `${row.ip}:${row.port}`,
+            render: (row) => {
+              const address =
+                row.show_port === false ? row.ip : `${row.ip}:${row.port}`
+
+              return row.alias ? `${row.alias} (${address})` : address
+            },
           },
           {
             header: "Server",

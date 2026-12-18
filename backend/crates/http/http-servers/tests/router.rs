@@ -1184,6 +1184,53 @@ async fn rebuild_resize_clone_and_rescue_enqueue_or_refuse_by_capability() {
 }
 
 #[tokio::test]
+async fn game_servers_reinstall_without_a_template_or_root_password() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let container_path = format!("/api/v1/servers/{}/reinstall", fixture.server);
+    let container = lifecycle_call(&app, "POST", &fixture.owner, &container_path, None).await;
+    assert_eq!(container.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let mut game = Server::new(
+        ServerId::new(),
+        ServerOwner::User(fixture.owner_id),
+        fixture.node,
+        "game".to_owned(),
+        ServerKind::Game,
+        spec(),
+    )
+    .expect("a valid server");
+    game.set_provider_id(Some("fake-game".to_owned()));
+    game.mark_running().expect("running");
+    fixture.harness.servers.create(&game).await.expect("stored");
+    let game_path = format!("/api/v1/servers/{}/reinstall", game.id());
+
+    let stranger = lifecycle_call(&app, "POST", &fixture.stranger, &game_path, None).await;
+    assert_eq!(stranger.status(), StatusCode::NOT_FOUND);
+
+    let reinstalled = lifecycle_call(&app, "POST", &fixture.owner, &game_path, None).await;
+    assert_eq!(reinstalled.status(), StatusCode::ACCEPTED);
+    let body = lifecycle_json(reinstalled).await;
+    assert_eq!(body["status"], "installing");
+    assert_eq!(body["reinstall_count"], 1);
+    assert!(
+        fixture.harness.jobs.enqueued().iter().any(|job| matches!(
+            job,
+            domain_servers::job::Job::Rebuild {
+                server_id,
+                template,
+                root_password,
+                ..
+            } if *server_id == game.id()
+                && template.is_empty()
+                && root_password.is_empty()
+        )),
+        "{:?}",
+        fixture.harness.jobs.enqueued()
+    );
+}
+
+#[tokio::test]
 async fn migrate_and_migrate_disk_enforce_authorization_and_destination() {
     let lifecycle = lifecycle_fixture().await;
     let app = &lifecycle.app;
@@ -2124,6 +2171,7 @@ async fn owner_allocations_add_update_release_and_keep_one() {
     let noted: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
     assert_eq!(noted["notes"], "primary port");
     assert_eq!(noted["show_port"], false);
+    assert_eq!(noted["address"], "10.0.0.5");
 
     let released = send(
         &app,
@@ -4082,4 +4130,12 @@ fn openapi_document_lists_schedule_import_and_export() {
     let paths = document["paths"].as_object().expect("paths");
     assert!(paths.contains_key("/api/v1/servers/{id}/schedules/import"));
     assert!(paths.contains_key("/api/v1/servers/{id}/schedules/{schedule}/export"));
+}
+
+#[test]
+fn openapi_document_lists_reinstall() {
+    let document = http_servers::document().to_json().expect("serializes");
+    let document: serde_json::Value = serde_json::from_str(&document).expect("JSON");
+    let paths = document["paths"].as_object().expect("paths");
+    assert!(paths.contains_key("/api/v1/servers/{id}/reinstall"));
 }

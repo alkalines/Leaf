@@ -9,6 +9,7 @@ import {
   listVpsPlans,
   migrateServer,
   rebuildServer,
+  reinstallServer,
   resizeServer,
   setSelfShutdown,
   setServerHostname,
@@ -92,6 +93,12 @@ export function LifecycleTab({
         root_password: rootPassword,
         hostname: hostname === "" ? null : hostname,
       },
+      throwOnError: true,
+    })
+  }, invalidate)
+  const reinstall = useAction(async () => {
+    await reinstallServer({
+      path: { id: server.id },
       throwOnError: true,
     })
   }, invalidate)
@@ -206,6 +213,7 @@ export function LifecycleTab({
 
   const failure =
     rebuild.error ??
+    reinstall.error ??
     clone.error ??
     rescue.error ??
     unrescue.error ??
@@ -230,47 +238,64 @@ export function LifecycleTab({
       ) : null}
 
       {access.can("settings.reinstall") ? (
-        <Section
-          title="Rebuild"
-          description="Reinstall the OS from a template."
-        >
-          <FormRow
-            submit="Rebuild"
-            pending={rebuild.isPending}
-            onSubmit={() => rebuild.mutate(undefined)}
+        server.kind === "game" ? (
+          <Section
+            title="Reinstall"
+            description="Rerun the install script for this game server."
           >
-            <div className="flex flex-col gap-1.5">
-              <SelectInput
-                id="rebuild-template"
-                value={templateName}
-                onChange={setTemplateName}
-              >
-                <SelectOption value="">Pick a template</SelectOption>
-                {(templates.data ?? [])
-                  .filter((template) => template.enabled)
-                  .map((template) => (
-                    <SelectOption key={template.id} value={template.name}>
-                      {template.name}
-                    </SelectOption>
-                  ))}
-              </SelectInput>
-            </div>
-            <Field
-              id="rebuild-password"
-              label="Root password"
-              type="password"
-              value={rootPassword}
-              onChange={setRootPassword}
-              required
-            />
-            <Field
-              id="rebuild-hostname"
-              label="Hostname"
-              value={hostname}
-              onChange={setHostname}
-            />
-          </FormRow>
-        </Section>
+            <FormRow
+              submit="Reinstall"
+              pending={reinstall.isPending}
+              onSubmit={() => reinstall.mutate(undefined)}
+            >
+              <p className="text-sm text-muted-foreground">
+                Reruns the egg install script on the node.
+              </p>
+            </FormRow>
+          </Section>
+        ) : (
+          <Section
+            title="Rebuild"
+            description="Reinstall the OS from a template."
+          >
+            <FormRow
+              submit="Rebuild"
+              pending={rebuild.isPending}
+              onSubmit={() => rebuild.mutate(undefined)}
+            >
+              <div className="flex flex-col gap-1.5">
+                <SelectInput
+                  id="rebuild-template"
+                  value={templateName}
+                  onChange={setTemplateName}
+                >
+                  <SelectOption value="">Pick a template</SelectOption>
+                  {(templates.data ?? [])
+                    .filter((template) => template.enabled)
+                    .map((template) => (
+                      <SelectOption key={template.id} value={template.name}>
+                        {template.name}
+                      </SelectOption>
+                    ))}
+                </SelectInput>
+              </div>
+              <Field
+                id="rebuild-password"
+                label="Root password"
+                type="password"
+                value={rootPassword}
+                onChange={setRootPassword}
+                required
+              />
+              <Field
+                id="rebuild-hostname"
+                label="Hostname"
+                value={hostname}
+                onChange={setHostname}
+              />
+            </FormRow>
+          </Section>
+        )
       ) : null}
 
       {access.fullAccess ? (

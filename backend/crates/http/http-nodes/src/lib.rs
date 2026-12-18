@@ -14,7 +14,7 @@ use domain_nodes::{NodeScheme, NodeStatus};
 use domain_servers::Allocation;
 use futures::SinkExt;
 use http_core::{Actor, ApiError, AppState, Page, PageQuery};
-use leaf_kernel::id::{AllocationId, NodeId};
+use leaf_kernel::id::{AllocationId, NodeId, ServerId};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -89,6 +89,14 @@ pub struct NodeView {
     pub disk_total_gb: u64,
     /// Total CPU cores; zero means unknown.
     pub cpu_cores: u32,
+    /// CPU cores allocated to the node's servers.
+    pub allocated_cpu_cores: u32,
+    /// Memory in megabytes allocated to the node's servers.
+    pub allocated_memory_mb: u64,
+    /// Disk in gigabytes allocated to the node's servers.
+    pub allocated_disk_gb: u64,
+    /// Software the node reports, keyed by name.
+    pub software_versions: BTreeMap<String, String>,
     /// CPU overallocation percentage; `-1` means unlimited.
     pub cpu_overallocate_percent: i32,
     /// Memory overallocation percentage; `-1` means unlimited.
@@ -299,6 +307,8 @@ pub struct AllocationView {
     pub node_id: String,
     /// The address the port is bound to.
     pub ip: String,
+    /// The displayed address, omitting the port when its display is disabled.
+    pub address: String,
     /// The port number.
     pub port: u16,
     /// The server holding it, or `null` while it is free.
@@ -354,11 +364,10 @@ pub async fn list(
         .visible_nodes(actor.user_id, &all)
         .await
         .map_err(ApiError::from)?;
-    let views: Vec<NodeView> = nodes
-        .iter()
-        .filter(|node| visible.contains(&node.id()))
-        .map(view)
-        .collect();
+    let mut views = Vec::with_capacity(nodes.len());
+    for node in nodes.iter().filter(|node| visible.contains(&node.id())) {
+        views.push(view_with_details(&state, node).await?);
+    }
 
     Ok(Json(query.0.paginate(views)))
 }
@@ -407,7 +416,10 @@ pub async fn register(
         .await
         .map_err(ApiError::from)?;
 
-    Ok((StatusCode::CREATED, Json(view(&node))))
+    Ok((
+        StatusCode::CREATED,
+        Json(view_with_details(&state, &node).await?),
+    ))
 }
 
 /// `GET /nodes/{id}`: one node.
@@ -434,7 +446,7 @@ pub async fn get(
     require_visible(&state, &actor, id).await?;
     let node = state.nodes.get(id).await.map_err(ApiError::from)?;
 
-    Ok(Json(view(&node)))
+    Ok(Json(view_with_details(&state, &node).await?))
 }
 
 /// `PATCH /nodes/{id}`: change a node.
@@ -519,7 +531,12 @@ pub async fn update(
         .await
         .map_err(ApiError::from)?;
 
-    Ok(Json(view_with_push(&node, outcome.push_error)))
+    let mut rendered = view_with_details(&state, &node).await?;
+    rendered.push = Some(NodePushView {
+        pushed: outcome.push_error.is_none(),
+        error: outcome.push_error,
+    });
+    Ok(Json(rendered))
 }
 
 /// `GET /nodes/{id}/configuration`: the node's configuration document.
@@ -793,7 +810,7 @@ pub async fn remove(
         .list_batches(Some(id))
         .await
         .map_err(ApiError::from)?;
-    if !batches.is_empty() {
+    if batches.iter().any(domain_servers::TransferBatch::is_active) {
         return Err(leaf_kernel::error::DomainError::conflict(
             "the node is part of a transfer batch",
         )
@@ -1332,6 +1349,10 @@ fn view(node: &domain_nodes::Node) -> NodeView {
         memory_total_mb: node.memory_total_mb(),
         disk_total_gb: node.disk_total_gb(),
         cpu_cores: node.cpu_cores(),
+        allocated_cpu_cores: 0,
+        allocated_memory_mb: 0,
+        allocated_disk_gb: 0,
+        software_versions: BTreeMap::new(),
         cpu_overallocate_percent: node.cpu_overallocate_percent(),
         memory_overallocate_percent: node.memory_overallocate_percent(),
         disk_overallocate_percent: node.disk_overallocate_percent(),
@@ -1350,13 +1371,27 @@ fn view(node: &domain_nodes::Node) -> NodeView {
     }
 }
 
-fn view_with_push(node: &domain_nodes::Node, push_error: Option<String>) -> NodeView {
+/// Render a node with its allocated resources and reported software versions.
+async fn view_with_details(
+    state: &AppState,
+    node: &domain_nodes::Node,
+) -> Result<NodeView, ApiError> {
+    let servers = state
+        .servers
+        .servers()
+        .list_by_node(node.id())
+        .await
+        .map_err(ApiError::from)?;
     let mut rendered = view(node);
-    rendered.push = Some(NodePushView {
-        pushed: push_error.is_none(),
-        error: push_error,
-    });
-    rendered
+    rendered.allocated_cpu_cores = servers.iter().map(|server| server.spec().cores()).sum();
+    rendered.allocated_memory_mb = servers.iter().map(|server| server.spec().memory_mb()).sum();
+    rendered.allocated_disk_gb = servers.iter().map(|server| server.spec().disk_gb()).sum();
+    rendered.software_versions = state
+        .nodes
+        .software_versions(node.id())
+        .await
+        .map_err(ApiError::from)?;
+    Ok(rendered)
 }
 
 fn configuration_view(document: app_nodes::NodeConfigDocument) -> NodeConfigurationView {
@@ -1393,6 +1428,7 @@ fn allocation_view(allocation: &Allocation) -> AllocationView {
         id: allocation.id().to_string(),
         node_id: allocation.node_id().to_string(),
         ip: allocation.ip().to_string(),
+        address: allocation.display_address(),
         port: allocation.port(),
         server_id: allocation.server_id().map(|id| id.to_string()),
         alias: allocation.alias().map(str::to_owned),
@@ -1450,7 +1486,11 @@ pub async fn deployable(
         )
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(nodes.iter().map(view).collect()))
+    let mut views = Vec::with_capacity(nodes.len());
+    for node in &nodes {
+        views.push(view_with_details(&state, node).await?);
+    }
+    Ok(Json(views))
 }
 
 /// A node connectivity probe result.
@@ -1758,6 +1798,341 @@ pub async fn bulk_power(
     }
     Ok(Json(outcomes))
 }
+/// What an administrator posts to open a node terminal session.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct OpenNodeTerminal {
+    /// The server on the node the terminal runs commands in.
+    pub server_id: String,
+}
+
+/// A recorded node terminal session.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct NodeTerminalSessionView {
+    /// The session id.
+    pub id: String,
+    /// The node the session runs on.
+    pub node_id: String,
+    /// The server the terminal is attached to.
+    pub server_id: String,
+    /// The administrator that opened it.
+    pub user_id: String,
+    /// When it opened, RFC 3339.
+    pub opened_at: String,
+    /// The WebSocket path that drives the session.
+    pub websocket_path: String,
+}
+
+/// What an administrator posts to rebuild a node's DHCP configuration.
+#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
+pub struct RebuildDhcpRequest {
+    /// The network to rebuild; blank uses `default`.
+    #[serde(default)]
+    pub network: String,
+}
+
+/// Query parameters for the node terminal socket.
+#[derive(Debug, Clone, Deserialize)]
+pub struct NodeTerminalQuery {
+    /// The server on the node the terminal runs commands in.
+    pub server: String,
+    /// The session opened before attaching, when any.
+    pub session: Option<String>,
+}
+
+/// `POST /nodes/{id}/terminal`: open and record a node terminal session.
+///
+/// # Errors
+///
+/// Returns `403` without node terminal permission, `404` for an unknown node
+/// or a server outside it, and `502` when the server has no instance.
+#[utoipa::path(
+    post,
+    path = "/api/v1/nodes/{id}/terminal",
+    operation_id = "openNodeTerminal",
+    request_body = OpenNodeTerminal,
+    params(("id" = String, description = "The node id")),
+    responses(
+        (status = 201, body = NodeTerminalSessionView),
+        (status = 401, description = "no session"),
+        (status = 403, description = "refused"),
+        (status = 404, description = "not found"),
+        (status = 502, description = "bad gateway")
+    )
+)]
+pub async fn open_terminal(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<OpenNodeTerminal>,
+) -> Result<(StatusCode, Json<NodeTerminalSessionView>), ApiError> {
+    actor.require(Permission::NodeTerminal)?;
+    let node = parse_node(&id)?;
+    require_visible(&state, &actor, node).await?;
+    state.nodes.get(node).await.map_err(ApiError::from)?;
+    let server = node_terminal_server(&state, node, &request.server_id).await?;
+    if server.provider_id().is_none() {
+        return Err(ApiError::bad_gateway("the server has no instance yet"));
+    }
+    let opened_at = state.clock.now();
+    let session = uuid::Uuid::now_v7();
+    state
+        .activity
+        .record(
+            actor.attach_token(
+                app_operations::ActivityDraft::new(
+                    "admin:node.terminal.open",
+                    vec![app_operations::ActivitySubject::node(node)],
+                )
+                .with_actor(actor.user_id)
+                .with_properties(serde_json::json!({
+                    "session": session.to_string(),
+                    "server_id": server.id().to_string(),
+                })),
+            ),
+        )
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok((
+        StatusCode::CREATED,
+        Json(NodeTerminalSessionView {
+            id: session.to_string(),
+            node_id: node.to_string(),
+            server_id: server.id().to_string(),
+            user_id: actor.user_id.to_string(),
+            opened_at: opened_at.to_string(),
+            websocket_path: format!(
+                "/api/v1/nodes/{node}/terminal/ws?server={}&session={session}",
+                server.id()
+            ),
+        }),
+    ))
+}
+
+/// `GET /nodes/{id}/terminal/ws`: an interactive terminal to a server on the
+/// node, driven through the node agent.
+///
+/// Each text frame is one command; the reply is a JSON frame with `output`
+/// and `exit_code`, or an `error`. Closing the socket records the session
+/// duration in the admin log.
+///
+/// # Errors
+///
+/// Returns `403` without node terminal permission, `404` for an unknown node
+/// or a server outside it, `502` when the server has no instance, and `400`
+/// for a request that is not a WebSocket upgrade.
+pub async fn terminal_socket(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<NodeTerminalQuery>,
+    upgrade: Result<WebSocketUpgrade, axum::extract::ws::rejection::WebSocketUpgradeRejection>,
+) -> Result<Response, ApiError> {
+    actor.require(Permission::NodeTerminal)?;
+    let node = parse_node(&id)?;
+    require_visible(&state, &actor, node).await?;
+    state.nodes.get(node).await.map_err(ApiError::from)?;
+    let server = node_terminal_server(&state, node, &query.server).await?;
+    let provider_id = server
+        .provider_id()
+        .map(str::to_owned)
+        .ok_or_else(|| ApiError::bad_gateway("the server has no instance yet"))?;
+    state.check_rate_limit(
+        http_core::RateLimitAction::WebsocketConnect,
+        http_core::RateLimitSubject::Server(server.id()),
+        actor.user_id,
+        true,
+    )?;
+    let upgrade = upgrade.map_err(|_| ApiError::bad_request("expected a websocket upgrade"))?;
+    let session = query.session.unwrap_or_default();
+    let started = state.clock.now().as_millisecond();
+    Ok(upgrade.on_upgrade(move |socket| {
+        bridge_node_terminal(
+            socket,
+            state,
+            node,
+            server.id(),
+            provider_id,
+            actor,
+            session,
+            started,
+        )
+    }))
+}
+
+async fn node_terminal_server(
+    state: &AppState,
+    node: NodeId,
+    server_text: &str,
+) -> Result<domain_servers::Server, ApiError> {
+    let server_id: ServerId = server_text
+        .parse()
+        .map_err(|_| ApiError::bad_request("malformed server id"))?;
+    let server = state
+        .servers
+        .servers()
+        .find_by_id(server_id)
+        .await
+        .map_err(ApiError::from)?
+        .ok_or_else(|| leaf_kernel::error::DomainError::not_found("server"))?;
+    if server.node_id() != node {
+        return Err(leaf_kernel::error::DomainError::not_found("server").into());
+    }
+    Ok(server)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the bridge owns the socket, target, actor, and session timing"
+)]
+async fn bridge_node_terminal(
+    mut socket: WebSocket,
+    state: AppState,
+    node: NodeId,
+    server_id: ServerId,
+    provider_id: String,
+    actor: Actor,
+    session: String,
+    started_ms: i64,
+) {
+    while let Some(message) = socket.recv().await {
+        let command = match message {
+            Ok(Message::Text(text)) => text.to_string(),
+            Ok(Message::Binary(bytes)) => String::from_utf8_lossy(&bytes).into_owned(),
+            Ok(Message::Close(_)) | Err(_) => break,
+            Ok(Message::Ping(_) | Message::Pong(_)) => continue,
+        };
+        if command.trim().is_empty() {
+            continue;
+        }
+        let gateway = state.servers.gateway();
+        let parity: &dyn domain_nodes::gateway::NodeGatewayParity = gateway.as_ref();
+        let program = ["sh".to_owned(), "-c".to_owned(), command];
+        let payload = match tokio::time::timeout(
+            NODE_TERMINAL_COMMAND_TIMEOUT,
+            parity.exec(node, &provider_id, &program),
+        )
+        .await
+        {
+            Ok(Ok(output)) => serde_json::json!({
+                "type": "output",
+                "output": truncate_node_terminal_output(combined_output(&output)),
+                "exit_code": output.exit_code,
+            }),
+            Ok(Err(error)) => serde_json::json!({
+                "type": "error",
+                "error": error.to_string(),
+            }),
+            Err(_) => serde_json::json!({
+                "type": "error",
+                "error": "the command timed out",
+            }),
+        };
+        if socket
+            .send(Message::Text(payload.to_string().into()))
+            .await
+            .is_err()
+        {
+            break;
+        }
+    }
+    let _ = socket.send(Message::Close(None)).await;
+    let duration_ms = (state.clock.now().as_millisecond() - started_ms).max(0);
+    let _ = state
+        .activity
+        .record(
+            actor.attach_token(
+                app_operations::ActivityDraft::new(
+                    "admin:node.terminal",
+                    vec![app_operations::ActivitySubject::node(node)],
+                )
+                .with_actor(actor.user_id)
+                .with_properties(serde_json::json!({
+                    "session": session,
+                    "server_id": server_id.to_string(),
+                    "duration_ms": duration_ms,
+                })),
+            ),
+        )
+        .await;
+}
+
+const NODE_TERMINAL_COMMAND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+const NODE_TERMINAL_OUTPUT_LIMIT: usize = 64 * 1024;
+
+fn combined_output(output: &domain_nodes::gateway::ExecOutput) -> String {
+    let mut combined = output.stdout.clone();
+    if !output.stderr.is_empty() {
+        if !combined.is_empty() && !combined.ends_with('\n') {
+            combined.push('\n');
+        }
+        combined.push_str(&output.stderr);
+    }
+    combined
+}
+
+fn truncate_node_terminal_output(mut output: String) -> String {
+    if output.len() > NODE_TERMINAL_OUTPUT_LIMIT {
+        output.truncate(NODE_TERMINAL_OUTPUT_LIMIT);
+    }
+    output
+}
+
+/// `POST /nodes/{id}/dhcp/rebuild`: rebuild the node's DHCP configuration.
+///
+/// # Errors
+///
+/// Returns `403` without the DHCP rebuild permission, `404` for an unknown or
+/// invisible node, and `503` when the node is unreachable.
+#[utoipa::path(
+    post,
+    path = "/api/v1/nodes/{id}/dhcp/rebuild",
+    operation_id = "rebuildNodeDhcp",
+    request_body = RebuildDhcpRequest,
+    params(("id" = String, description = "The node id")),
+    responses(
+        (status = 204, description = "rebuilt"),
+        (status = 401, description = "no session"),
+        (status = 403, description = "refused"),
+        (status = 404, description = "not found"),
+        (status = 503, description = "node unreachable")
+    )
+)]
+pub async fn rebuild_dhcp(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    body: Option<Json<RebuildDhcpRequest>>,
+) -> Result<StatusCode, ApiError> {
+    actor.require(Permission::DhcpRebuild)?;
+    let node = parse_node(&id)?;
+    require_visible(&state, &actor, node).await?;
+    state.nodes.get(node).await.map_err(ApiError::from)?;
+    let network = body
+        .map(|Json(request)| request.network)
+        .filter(|network| !network.trim().is_empty())
+        .unwrap_or_else(|| "default".to_owned());
+    state
+        .clustering
+        .rebuild_dhcp(node, &network)
+        .await
+        .map_err(|error| node_gateway_error(node, error))?;
+    state
+        .activity
+        .record(
+            actor.attach_token(
+                app_operations::ActivityDraft::new(
+                    "admin:node.dhcp_rebuild",
+                    vec![app_operations::ActivitySubject::node(node)],
+                )
+                .with_actor(actor.user_id)
+                .with_properties(serde_json::json!({ "network": network })),
+            ),
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok(StatusCode::NO_CONTENT)
+}
 fn parse_allocation(text: &str) -> Result<AllocationId, ApiError> {
     text.parse()
         .map_err(|_| ApiError::bad_request("malformed allocation id"))
@@ -1790,6 +2165,15 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v1/nodes/{id}/bulk-power",
             axum::routing::post(bulk_power),
+        )
+        .route(
+            "/api/v1/nodes/{id}/terminal",
+            axum::routing::post(open_terminal),
+        )
+        .route("/api/v1/nodes/{id}/terminal/ws", route_get(terminal_socket))
+        .route(
+            "/api/v1/nodes/{id}/dhcp/rebuild",
+            axum::routing::post(rebuild_dhcp),
         )
         .route("/api/v1/nodes/{id}/configuration", route_get(configuration))
         .route("/api/v1/nodes/{id}/deployment", route_get(deployment))
@@ -1846,6 +2230,8 @@ pub fn document() -> utoipa::openapi::OpenApi {
             overview,
             diagnostics,
             bulk_power,
+            open_terminal,
+            rebuild_dhcp,
             list_allocations,
             create_allocation,
             create_bulk_allocations,
@@ -1871,6 +2257,9 @@ pub fn document() -> utoipa::openapi::OpenApi {
             BulkPowerOutcome,
             NodePushView,
             NodeConfigurationView,
+            OpenNodeTerminal,
+            NodeTerminalSessionView,
+            RebuildDhcpRequest,
             NodeDeploymentView,
             NodeCredentialView,
             EnrollmentTokenView,

@@ -134,6 +134,17 @@ impl Allocation {
         self.show_port = show;
     }
 
+    /// The address shown to clients: `ip:port`, or just the IP when the port
+    /// display is disabled.
+    #[must_use]
+    pub fn display_address(&self) -> String {
+        if self.show_port {
+            format!("{}:{}", self.ip, self.port)
+        } else {
+            self.ip.to_string()
+        }
+    }
+
     /// Restore stored attributes, used by adapters when loading rows.
     pub fn restore_attributes(
         &mut self,
@@ -246,5 +257,16 @@ mod tests {
         allocation.release();
 
         assert!(allocation.is_free());
+    }
+
+    #[test]
+    fn display_address_hides_the_port_when_disabled() {
+        let mut allocation = allocation();
+
+        assert_eq!(allocation.display_address(), "10.210.0.10:25565");
+
+        allocation.set_show_port(false);
+
+        assert_eq!(allocation.display_address(), "10.210.0.10");
     }
 }
