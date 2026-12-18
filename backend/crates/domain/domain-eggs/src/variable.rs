@@ -219,6 +219,16 @@ impl EggVariable {
     }
 }
 
+/// Whether a name is reserved by the panel for server values.
+///
+/// Reserved names are matched case-insensitively.
+#[must_use]
+pub fn is_reserved_env_name(name: &str) -> bool {
+    RESERVED_ENV_NAMES
+        .iter()
+        .any(|reserved| reserved.eq_ignore_ascii_case(name))
+}
+
 /// Validate an environment variable name.
 ///
 /// Names are non-empty, use only ASCII letters, digits, dashes, and
@@ -241,10 +251,7 @@ pub fn validate_env_name(name: &str) -> Result<(), DomainError> {
             "must be alphanumeric with dashes or underscores",
         ));
     }
-    if RESERVED_ENV_NAMES
-        .iter()
-        .any(|reserved| reserved.eq_ignore_ascii_case(name))
-    {
+    if is_reserved_env_name(name) {
         return Err(DomainError::validation(
             "env_variable",
             format!("`{name}` is a reserved name"),

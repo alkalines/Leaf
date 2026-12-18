@@ -545,4 +545,350 @@ async fn the_openapi_document_lists_the_egg_routes() {
     assert!(paths.contains_key("/api/v1/eggs/{id}"));
     assert!(paths.contains_key("/api/v1/eggs/{id}/variables"));
     assert!(paths.contains_key("/api/v1/eggs/{id}/variables/{variable_id}"));
+    assert!(paths.contains_key("/api/v1/eggs/import"));
+    assert!(paths.contains_key("/api/v1/eggs/{id}/export"));
+}
+
+async fn call_text(app: &Router, method: &str, cookie: &str, path: &str, body: &str) -> Response {
+    let request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("cookie", cookie)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_owned()))
+        .expect("a valid request");
+    send(app, request).await
+}
+
+fn export_document() -> serde_json::Value {
+    serde_json::json!({
+        "version": 1,
+        "name": "Vanilla Minecraft",
+        "identifier": "vanilla-minecraft",
+        "author": "support",
+        "description": "Vanilla server",
+        "icon": "https://example.com/icon.png",
+        "docker_images": ["ghcr.io/example/java:21"],
+        "startup_commands": ["java -jar server.jar"],
+        "install_script": {
+            "container": "ghcr.io/example/installer:alpine",
+            "entrypoint": "ash",
+            "privileged": true,
+            "script": "echo install"
+        },
+        "config_files": [{
+            "path": "server.properties",
+            "parser": "properties",
+            "find": { "server-port": "{{SERVER_PORT}}" }
+        }],
+        "startup_detection": { "done": ["Done ("], "strip_ansi": true },
+        "stop_command": "stop",
+        "log_configuration": { "location": "logs/latest.log", "directory": "logs" },
+        "features": ["java_version"],
+        "file_denylist": ["server.jar"],
+        "force_outgoing_ip": true,
+        "update_url": "https://example.com/update",
+        "tags": ["minecraft"],
+        "variables": [{
+            "name": "Java Version",
+            "description": "The Java runtime version",
+            "env_variable": "JAVA_VERSION",
+            "default_value": "21",
+            "rules": ["required", "numeric"],
+            "sort_order": 1,
+            "user_viewable": true,
+            "user_editable": true
+        }]
+    })
+}
+
+#[tokio::test]
+async fn an_exported_egg_document_imports_back_as_a_new_egg() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let created = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/eggs/import",
+        Some(export_document()),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created = json(created).await;
+    let created_id = created["id"].as_str().expect("an id").to_owned();
+
+    let exported = call(
+        &app,
+        "GET",
+        &fixture.admin,
+        &format!("/api/v1/eggs/{created_id}/export"),
+        None,
+    )
+    .await;
+    assert_eq!(exported.status(), StatusCode::OK);
+    let document = json(exported).await;
+    assert_eq!(document["version"], 1);
+    assert_eq!(document["name"], "Vanilla Minecraft");
+    assert_eq!(document["docker_images"][0], "ghcr.io/example/java:21");
+    assert_eq!(document["startup_commands"][0], "java -jar server.jar");
+    assert_eq!(document["variables"][0]["env_variable"], "JAVA_VERSION");
+
+    let imported = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/eggs/import",
+        Some(document),
+    )
+    .await;
+    assert_eq!(imported.status(), StatusCode::CREATED);
+    let imported = json(imported).await;
+    let imported_id = imported["id"].as_str().expect("an id");
+    assert_ne!(imported_id, created_id);
+    assert_eq!(imported["docker_images"], created["docker_images"]);
+    assert_eq!(imported["startup_commands"], created["startup_commands"]);
+    assert_eq!(imported["install_script"], created["install_script"]);
+    assert_eq!(imported["config_files"], created["config_files"]);
+    assert_eq!(imported["startup_detection"], created["startup_detection"]);
+    assert_eq!(imported["stop_command"], created["stop_command"]);
+    assert_eq!(imported["log_configuration"], created["log_configuration"]);
+    assert_eq!(imported["features"], created["features"]);
+    assert_eq!(imported["file_denylist"], created["file_denylist"]);
+    assert_eq!(imported["force_outgoing_ip"], created["force_outgoing_ip"]);
+    assert_eq!(imported["update_url"], created["update_url"]);
+    assert_eq!(imported["tags"], created["tags"]);
+
+    let original_variables = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            &format!("/api/v1/eggs/{created_id}/variables"),
+            None,
+        )
+        .await,
+    )
+    .await;
+    let imported_variables = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            &format!("/api/v1/eggs/{imported_id}/variables"),
+            None,
+        )
+        .await,
+    )
+    .await;
+    let original_variable = &original_variables[0];
+    let imported_variable = &imported_variables[0];
+    for field in [
+        "name",
+        "description",
+        "env_variable",
+        "default_value",
+        "rules",
+        "required",
+        "sort_order",
+        "user_viewable",
+        "user_editable",
+    ] {
+        assert_eq!(
+            imported_variable[field], original_variable[field],
+            "field {field}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn importing_a_reserved_environment_name_rewrites_variable_and_startup() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let mut document = export_document();
+    document["startup_commands"] =
+        serde_json::json!(["run --port {{SERVER_PORT}} --memory {{SERVER_MEMORY}}"]);
+    document["variables"] = serde_json::json!([{
+        "name": "Server Port",
+        "env_variable": "SERVER_PORT",
+        "default_value": "25565",
+        "rules": ["required"]
+    }]);
+
+    let created = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/eggs/import",
+        Some(document),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created = json(created).await;
+    assert_eq!(
+        created["startup_commands"][0],
+        "run --port {{EGG_SERVER_PORT}} --memory {{SERVER_MEMORY}}"
+    );
+    let id = created["id"].as_str().expect("an id");
+    let variables = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            &format!("/api/v1/eggs/{id}/variables"),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(variables[0]["env_variable"], "EGG_SERVER_PORT");
+    assert_eq!(variables[0]["default_value"], "25565");
+    assert_eq!(variables[0]["required"], true);
+}
+
+#[tokio::test]
+async fn malformed_import_documents_are_rejected_without_creating_an_egg() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let broken = call_text(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/eggs/import",
+        "{not json",
+    )
+    .await;
+    assert_eq!(broken.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let mut no_images = export_document();
+    no_images["docker_images"] = serde_json::json!([]);
+    let response = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/eggs/import",
+        Some(no_images),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let mut missing_fields = export_document();
+    missing_fields
+        .as_object_mut()
+        .expect("an object")
+        .remove("docker_images");
+    let response = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/eggs/import",
+        Some(missing_fields),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let mut unsupported = export_document();
+    unsupported["version"] = serde_json::json!(99);
+    let response = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/eggs/import",
+        Some(unsupported),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let mut bad_env = export_document();
+    bad_env["variables"][0]["env_variable"] = serde_json::json!("BAD NAME");
+    let response = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/eggs/import",
+        Some(bad_env),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let listed = json(call(&app, "GET", &fixture.admin, "/api/v1/eggs", None).await).await;
+    assert_eq!(listed["data"].as_array().expect("a page").len(), 0);
+}
+
+#[tokio::test]
+async fn egg_import_and_export_require_egg_permissions() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let created = json(
+        call(
+            &app,
+            "POST",
+            &fixture.admin,
+            "/api/v1/eggs",
+            Some(egg_body("Vanilla", "vanilla")),
+        )
+        .await,
+    )
+    .await;
+    let id = created["id"].as_str().expect("an id");
+
+    let refused = call(
+        &app,
+        "GET",
+        &fixture.owner,
+        &format!("/api/v1/eggs/{id}/export"),
+        None,
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    let refused = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        "/api/v1/eggs/import",
+        Some(export_document()),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+
+    fixture
+        .harness
+        .grant(fixture.owner_id, Permission::EggView)
+        .await;
+    let allowed = call(
+        &app,
+        "GET",
+        &fixture.owner,
+        &format!("/api/v1/eggs/{id}/export"),
+        None,
+    )
+    .await;
+    assert_eq!(allowed.status(), StatusCode::OK);
+    let refused = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        "/api/v1/eggs/import",
+        Some(export_document()),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+
+    fixture
+        .harness
+        .grant(fixture.owner_id, Permission::EggCreate)
+        .await;
+    let created = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        "/api/v1/eggs/import",
+        Some(export_document()),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
 }

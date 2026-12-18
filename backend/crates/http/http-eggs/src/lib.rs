@@ -2,9 +2,12 @@
 
 use std::collections::BTreeMap;
 
-use app_eggs::{EggChanges, EggVariableChanges, NewEgg, NewEggVariable};
+use app_eggs::{
+    EggChanges, EggDocument, EggVariableChanges, EggVariableDocument, NewEgg, NewEggVariable,
+};
 use axum::Json;
 use axum::Router;
+use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use domain_access::Permission;
@@ -13,6 +16,7 @@ use domain_eggs::{
     StartupDetection, deserialize_done_lines, deserialize_rules,
 };
 use http_core::{Actor, ApiError, AppState, Page, PageQuery};
+use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{EggId, EggVariableId};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -345,6 +349,155 @@ pub struct VariableView {
     pub user_editable: bool,
 }
 
+/// One variable in an imported egg document.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct EggVariableDocumentRequest {
+    /// Display name.
+    pub name: String,
+    /// Description.
+    #[serde(default)]
+    pub description: String,
+    /// Environment variable name.
+    pub env_variable: String,
+    /// Default value.
+    #[serde(default)]
+    pub default_value: String,
+    /// Validation rules.
+    #[serde(default, deserialize_with = "deserialize_rules")]
+    pub rules: Vec<String>,
+    /// Sort order.
+    #[serde(default)]
+    pub sort_order: i32,
+    /// Whether users may view the value.
+    #[serde(default = "default_true")]
+    pub user_viewable: bool,
+    /// Whether users may edit the value.
+    #[serde(default = "default_true")]
+    pub user_editable: bool,
+}
+
+/// A portable egg document as an import request body.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct EggDocumentRequest {
+    /// The document format version.
+    pub version: u32,
+    /// Operator-facing name.
+    pub name: String,
+    /// Unique slug; derived from the name when blank.
+    #[serde(default)]
+    pub identifier: String,
+    /// Author name.
+    #[serde(default)]
+    pub author: String,
+    /// Description.
+    #[serde(default)]
+    pub description: String,
+    /// Icon URL or identifier.
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// Docker images the egg may run, at least one.
+    pub docker_images: Vec<String>,
+    /// Startup commands, at least one and distinct.
+    pub startup_commands: Vec<String>,
+    /// Install script, when set.
+    #[serde(default)]
+    pub install_script: Option<InstallScriptRequest>,
+    /// Configuration files, when set.
+    #[serde(default)]
+    pub config_files: Option<Vec<ConfigFileRequest>>,
+    /// Startup detection, when set.
+    #[serde(default)]
+    pub startup_detection: Option<StartupDetectionRequest>,
+    /// Stop command or `^`-prefixed signal, when set.
+    #[serde(default)]
+    pub stop_command: Option<String>,
+    /// Log configuration, when set.
+    #[serde(default)]
+    pub log_configuration: Option<LogConfigurationRequest>,
+    /// Supported feature names.
+    #[serde(default)]
+    pub features: Vec<String>,
+    /// Files hidden from the file manager.
+    #[serde(default)]
+    pub file_denylist: Vec<String>,
+    /// Whether outbound traffic uses the server's primary allocation.
+    #[serde(default)]
+    pub force_outgoing_ip: bool,
+    /// URL the panel checks for updates.
+    #[serde(default)]
+    pub update_url: Option<String>,
+    /// Free-form tags.
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// The egg's variables.
+    #[serde(default)]
+    pub variables: Vec<EggVariableDocumentRequest>,
+}
+
+/// One variable in an exported egg document.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct EggVariableDocumentView {
+    /// Display name.
+    pub name: String,
+    /// Description.
+    pub description: String,
+    /// Environment variable name.
+    pub env_variable: String,
+    /// Default value.
+    pub default_value: String,
+    /// Validation rules.
+    pub rules: Vec<String>,
+    /// Sort order.
+    pub sort_order: i32,
+    /// Whether users may view the value.
+    pub user_viewable: bool,
+    /// Whether users may edit the value.
+    pub user_editable: bool,
+}
+
+/// A portable egg document as the API renders it.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct EggDocumentView {
+    /// The document format version.
+    pub version: u32,
+    /// Operator-facing name.
+    pub name: String,
+    /// Unique slug.
+    pub identifier: String,
+    /// Author name.
+    pub author: String,
+    /// Description.
+    pub description: String,
+    /// Icon URL or identifier.
+    pub icon: Option<String>,
+    /// Docker images the egg may run.
+    pub docker_images: Vec<String>,
+    /// Startup commands.
+    pub startup_commands: Vec<String>,
+    /// Install script, when set.
+    pub install_script: Option<InstallScriptView>,
+    /// Configuration files, when set.
+    pub config_files: Option<Vec<ConfigFileView>>,
+    /// Startup detection, when set.
+    pub startup_detection: Option<StartupDetectionView>,
+    /// Stop command or `^`-prefixed signal, when set.
+    pub stop_command: Option<String>,
+    /// Log configuration, when set.
+    pub log_configuration: Option<LogConfigurationView>,
+    /// Supported feature names.
+    pub features: Vec<String>,
+    /// Files hidden from the file manager.
+    pub file_denylist: Vec<String>,
+    /// Whether outbound traffic uses the server's primary allocation.
+    pub force_outgoing_ip: bool,
+    /// URL the panel checks for updates.
+    pub update_url: Option<String>,
+    /// Free-form tags.
+    pub tags: Vec<String>,
+    /// The egg's variables.
+    pub variables: Vec<EggVariableDocumentView>,
+}
+
 fn default_true() -> bool {
     true
 }
@@ -626,6 +779,62 @@ pub async fn delete_variable(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// `POST /eggs/import`: import an egg from a portable JSON document.
+///
+/// # Errors
+///
+/// Returns `403` for a caller without `egg create` and `422` for a malformed
+/// document, an unsupported version, or invalid egg fields.
+#[utoipa::path(
+    post,
+    path = "/api/v1/eggs/import",
+    operation_id = "importEgg",
+    request_body = EggDocumentRequest,
+    responses((status = 201, body = EggView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
+)]
+pub async fn import_egg(
+    actor: Actor,
+    State(state): State<AppState>,
+    body: Bytes,
+) -> Result<(StatusCode, Json<EggView>), ApiError> {
+    actor.require(Permission::EggCreate)?;
+    let request: EggDocumentRequest = serde_json::from_slice(&body)
+        .map_err(|error| ApiError::from(DomainError::validation("document", error.to_string())))?;
+    let created = state
+        .eggs
+        .import_egg(document_from_request(request))
+        .await
+        .map_err(ApiError::from)?;
+    Ok((StatusCode::CREATED, Json(egg_view(&created))))
+}
+
+/// `GET /eggs/{id}/export`: export an egg and its variables as a portable JSON
+/// document.
+///
+/// # Errors
+///
+/// Returns `403` for a caller without `egg view` and `404` for an unknown egg.
+#[utoipa::path(
+    get,
+    path = "/api/v1/eggs/{id}/export",
+    operation_id = "exportEgg",
+    params(("id" = String, description = "The egg id")),
+    responses((status = 200, body = EggDocumentView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
+)]
+pub async fn export_egg(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<EggDocumentView>, ApiError> {
+    actor.require(Permission::EggView)?;
+    let document = state
+        .eggs
+        .export_egg(parse_egg_id(&id)?)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(document_view(&document)))
+}
+
 fn parse_egg_id(id: &str) -> Result<EggId, ApiError> {
     id.parse().map_err(ApiError::from)
 }
@@ -758,6 +967,90 @@ fn variable_changes(request: UpdateVariableRequest) -> EggVariableChanges {
     }
 }
 
+fn document_from_request(request: EggDocumentRequest) -> EggDocument {
+    EggDocument {
+        version: request.version,
+        name: request.name,
+        identifier: request.identifier,
+        author: request.author,
+        description: request.description,
+        icon: request.icon,
+        docker_images: request.docker_images,
+        startup_commands: request.startup_commands,
+        install_script: request.install_script.map(install_script),
+        config_files: request.config_files.map(config_files),
+        startup_detection: request.startup_detection.map(startup_detection),
+        stop_command: request.stop_command,
+        log_configuration: request.log_configuration.map(log_configuration),
+        features: request.features,
+        file_denylist: request.file_denylist,
+        force_outgoing_ip: request.force_outgoing_ip,
+        update_url: request.update_url,
+        tags: request.tags,
+        variables: request
+            .variables
+            .into_iter()
+            .map(|variable| EggVariableDocument {
+                name: variable.name,
+                description: variable.description,
+                env_variable: variable.env_variable,
+                default_value: variable.default_value,
+                rules: variable.rules,
+                sort_order: variable.sort_order,
+                user_viewable: variable.user_viewable,
+                user_editable: variable.user_editable,
+            })
+            .collect(),
+    }
+}
+
+fn install_script_view(script: &InstallScript) -> InstallScriptView {
+    InstallScriptView {
+        container: script.container.clone(),
+        entrypoint: script.entrypoint.clone(),
+        privileged: script.privileged,
+        script: script.script.clone(),
+    }
+}
+
+fn config_files_view(files: &[ConfigFile]) -> Vec<ConfigFileView> {
+    files.iter().map(config_file_view).collect()
+}
+
+fn config_file_view(file: &ConfigFile) -> ConfigFileView {
+    ConfigFileView {
+        path: file.path.clone(),
+        parser: file.parser.clone(),
+        find: file
+            .find
+            .iter()
+            .map(|(key, replacement)| {
+                let replacement = match replacement {
+                    ConfigReplacement::Value(value) => ConfigReplacementView::Value(value.clone()),
+                    ConfigReplacement::Conditional(map) => {
+                        ConfigReplacementView::Conditional(map.clone())
+                    }
+                };
+                (key.clone(), replacement)
+            })
+            .collect(),
+    }
+}
+
+fn startup_detection_view(detection: &StartupDetection) -> StartupDetectionView {
+    StartupDetectionView {
+        done: detection.done.clone(),
+        strip_ansi: detection.strip_ansi,
+    }
+}
+
+fn log_configuration_view(configuration: &LogConfiguration) -> LogConfigurationView {
+    LogConfigurationView {
+        location: configuration.location.clone(),
+        directory: configuration.directory.clone(),
+    }
+}
+
 fn egg_view(egg: &Egg) -> EggView {
     EggView {
         id: egg.id().to_string(),
@@ -768,49 +1061,11 @@ fn egg_view(egg: &Egg) -> EggView {
         icon: egg.icon().map(str::to_owned),
         docker_images: egg.docker_images().to_vec(),
         startup_commands: egg.startup_commands().to_vec(),
-        install_script: egg.install_script().map(|script| InstallScriptView {
-            container: script.container.clone(),
-            entrypoint: script.entrypoint.clone(),
-            privileged: script.privileged,
-            script: script.script.clone(),
-        }),
-        config_files: egg.config_files().map(|files| {
-            files
-                .iter()
-                .map(|file| ConfigFileView {
-                    path: file.path.clone(),
-                    parser: file.parser.clone(),
-                    find: file
-                        .find
-                        .iter()
-                        .map(|(key, replacement)| {
-                            let replacement = match replacement {
-                                ConfigReplacement::Value(value) => {
-                                    ConfigReplacementView::Value(value.clone())
-                                }
-                                ConfigReplacement::Conditional(map) => {
-                                    ConfigReplacementView::Conditional(map.clone())
-                                }
-                            };
-                            (key.clone(), replacement)
-                        })
-                        .collect(),
-                })
-                .collect()
-        }),
-        startup_detection: egg
-            .startup_detection()
-            .map(|detection| StartupDetectionView {
-                done: detection.done.clone(),
-                strip_ansi: detection.strip_ansi,
-            }),
+        install_script: egg.install_script().map(install_script_view),
+        config_files: egg.config_files().map(|files| config_files_view(files)),
+        startup_detection: egg.startup_detection().map(startup_detection_view),
         stop_command: egg.stop_command().map(str::to_owned),
-        log_configuration: egg
-            .log_configuration()
-            .map(|configuration| LogConfigurationView {
-                location: configuration.location.clone(),
-                directory: configuration.directory.clone(),
-            }),
+        log_configuration: egg.log_configuration().map(log_configuration_view),
         features: egg.features().to_vec(),
         file_denylist: egg.file_denylist().to_vec(),
         force_outgoing_ip: egg.force_outgoing_ip(),
@@ -836,6 +1091,53 @@ fn variable_view(variable: &EggVariable) -> VariableView {
     }
 }
 
+fn document_view(document: &EggDocument) -> EggDocumentView {
+    EggDocumentView {
+        version: document.version,
+        name: document.name.clone(),
+        identifier: document.identifier.clone(),
+        author: document.author.clone(),
+        description: document.description.clone(),
+        icon: document.icon.clone(),
+        docker_images: document.docker_images.clone(),
+        startup_commands: document.startup_commands.clone(),
+        install_script: document.install_script.as_ref().map(install_script_view),
+        config_files: document.config_files.as_deref().map(config_files_view),
+        startup_detection: document
+            .startup_detection
+            .as_ref()
+            .map(startup_detection_view),
+        stop_command: document.stop_command.clone(),
+        log_configuration: document
+            .log_configuration
+            .as_ref()
+            .map(log_configuration_view),
+        features: document.features.clone(),
+        file_denylist: document.file_denylist.clone(),
+        force_outgoing_ip: document.force_outgoing_ip,
+        update_url: document.update_url.clone(),
+        tags: document.tags.clone(),
+        variables: document
+            .variables
+            .iter()
+            .map(variable_document_view)
+            .collect(),
+    }
+}
+
+fn variable_document_view(variable: &EggVariableDocument) -> EggVariableDocumentView {
+    EggVariableDocumentView {
+        name: variable.name.clone(),
+        description: variable.description.clone(),
+        env_variable: variable.env_variable.clone(),
+        default_value: variable.default_value.clone(),
+        rules: variable.rules.clone(),
+        sort_order: variable.sort_order,
+        user_viewable: variable.user_viewable,
+        user_editable: variable.user_editable,
+    }
+}
+
 /// Build the egg router.
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -843,12 +1145,14 @@ pub fn router() -> Router<AppState> {
             "/api/v1/eggs",
             axum::routing::get(list_eggs).post(create_egg),
         )
+        .route("/api/v1/eggs/import", axum::routing::post(import_egg))
         .route(
             "/api/v1/eggs/{id}",
             axum::routing::get(get_egg)
                 .patch(update_egg)
                 .delete(delete_egg),
         )
+        .route("/api/v1/eggs/{id}/export", axum::routing::get(export_egg))
         .route(
             "/api/v1/eggs/{id}/variables",
             axum::routing::get(list_variables).post(create_variable),
@@ -872,6 +1176,8 @@ pub fn document() -> utoipa::openapi::OpenApi {
             get_egg,
             update_egg,
             delete_egg,
+            import_egg,
+            export_egg,
             list_variables,
             create_variable,
             get_variable,
@@ -892,6 +1198,10 @@ pub fn document() -> utoipa::openapi::OpenApi {
             StartupDetectionView,
             LogConfigurationView,
             EggView,
+            EggVariableDocumentRequest,
+            EggDocumentRequest,
+            EggVariableDocumentView,
+            EggDocumentView,
             CreateVariableRequest,
             UpdateVariableRequest,
             VariableView

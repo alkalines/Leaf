@@ -1,5 +1,9 @@
 //! Egg administration: CRUD, inheritance, deletion guards, and variables.
 
+mod document;
+
+pub use document::{EGG_DOCUMENT_VERSION, EggDocument, EggVariableDocument, RESERVED_ENV_PREFIX};
+
 use std::collections::BTreeSet;
 use std::sync::Arc;
 

@@ -4,7 +4,10 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use app_eggs::{EggChanges, EggService, EggVariableChanges, NewEgg, NewEggVariable};
+use app_eggs::{
+    EGG_DOCUMENT_VERSION, EggChanges, EggDocument, EggService, EggVariableChanges,
+    EggVariableDocument, NewEgg, NewEggVariable,
+};
 use domain_eggs::fakes::{InMemoryEggRepository, InMemoryEggUsage, InMemoryEggVariableRepository};
 use domain_eggs::{
     ConfigFile, ConfigReplacement, EggRepository, EggVariableRepository, InstallScript,
@@ -433,4 +436,304 @@ async fn deleting_an_egg_removes_its_variables() {
         .await
         .expect("lists");
     assert_eq!(remaining, Vec::<domain_eggs::EggVariable>::new());
+}
+
+fn egg_document() -> EggDocument {
+    EggDocument {
+        version: EGG_DOCUMENT_VERSION,
+        name: "Vanilla Minecraft".to_owned(),
+        identifier: "vanilla-minecraft".to_owned(),
+        author: "support".to_owned(),
+        description: "A game server template".to_owned(),
+        icon: Some("https://example.com/icon.png".to_owned()),
+        docker_images: vec!["ghcr.io/example/java:21".to_owned()],
+        startup_commands: vec!["java -jar server.jar".to_owned()],
+        install_script: Some(InstallScript {
+            container: "ghcr.io/example/installer:alpine".to_owned(),
+            entrypoint: "ash".to_owned(),
+            privileged: true,
+            script: "echo install".to_owned(),
+        }),
+        config_files: Some(vec![ConfigFile {
+            path: "server.properties".to_owned(),
+            parser: "properties".to_owned(),
+            find: BTreeMap::from([(
+                "server-port".to_owned(),
+                ConfigReplacement::Value("{{SERVER_PORT}}".to_owned()),
+            )]),
+        }]),
+        startup_detection: Some(StartupDetection {
+            done: vec!["Done (".to_owned()],
+            strip_ansi: true,
+        }),
+        stop_command: Some("stop".to_owned()),
+        log_configuration: Some(LogConfiguration {
+            location: Some("logs/latest.log".to_owned()),
+            directory: Some("logs".to_owned()),
+        }),
+        features: vec!["java_version".to_owned()],
+        file_denylist: vec!["server.jar".to_owned()],
+        force_outgoing_ip: true,
+        update_url: Some("https://example.com/update".to_owned()),
+        tags: vec!["minecraft".to_owned()],
+        variables: vec![variable_document("JAVA_VERSION")],
+    }
+}
+
+fn variable_document(env_variable: &str) -> EggVariableDocument {
+    EggVariableDocument {
+        name: "Java Version".to_owned(),
+        description: "The Java runtime version".to_owned(),
+        env_variable: env_variable.to_owned(),
+        default_value: "21".to_owned(),
+        rules: vec!["required".to_owned(), "numeric".to_owned()],
+        sort_order: 1,
+        user_viewable: true,
+        user_editable: true,
+    }
+}
+
+#[tokio::test]
+async fn an_exported_egg_document_imports_back_as_a_new_egg() {
+    let fixture = fixture();
+    let original = fixture
+        .service
+        .import_egg(egg_document())
+        .await
+        .expect("imports");
+    let document = fixture
+        .service
+        .export_egg(original.id())
+        .await
+        .expect("exports");
+    assert_eq!(document.version, EGG_DOCUMENT_VERSION);
+    assert_eq!(document.name, original.name());
+    assert_eq!(document.docker_images, original.docker_images());
+    assert_eq!(document.startup_commands, original.startup_commands());
+    assert_eq!(document.variables.len(), 1);
+
+    let imported = fixture
+        .service
+        .import_egg(document)
+        .await
+        .expect("re-imports");
+    assert_ne!(imported.id(), original.id());
+    assert_ne!(imported.identifier(), original.identifier());
+    assert_eq!(imported.docker_images(), original.docker_images());
+    assert_eq!(imported.startup_commands(), original.startup_commands());
+    assert_eq!(imported.install_script(), original.install_script());
+    assert_eq!(imported.config_files(), original.config_files());
+    assert_eq!(imported.startup_detection(), original.startup_detection());
+    assert_eq!(imported.stop_command(), original.stop_command());
+    assert_eq!(imported.log_configuration(), original.log_configuration());
+    assert_eq!(imported.features(), original.features());
+    assert_eq!(imported.file_denylist(), original.file_denylist());
+    assert_eq!(imported.force_outgoing_ip(), original.force_outgoing_ip());
+    assert_eq!(imported.update_url(), original.update_url());
+    assert_eq!(imported.tags(), original.tags());
+
+    let original_variables = fixture
+        .service
+        .list_variables(original.id())
+        .await
+        .expect("lists");
+    let imported_variables = fixture
+        .service
+        .list_variables(imported.id())
+        .await
+        .expect("lists");
+    assert_eq!(imported_variables.len(), original_variables.len());
+    let (before, after) = (&original_variables[0], &imported_variables[0]);
+    assert_eq!(after.name(), before.name());
+    assert_eq!(after.description(), before.description());
+    assert_eq!(after.env_variable(), before.env_variable());
+    assert_eq!(after.default_value(), before.default_value());
+    assert_eq!(after.rules(), before.rules());
+    assert_eq!(after.sort_order(), before.sort_order());
+    assert_eq!(after.user_viewable(), before.user_viewable());
+    assert_eq!(after.user_editable(), before.user_editable());
+}
+
+#[tokio::test]
+async fn importing_reserved_environment_names_rewrites_variables_and_startup() {
+    let fixture = fixture();
+    let mut document = egg_document();
+    document.startup_commands = vec![
+        "java -Dport={{SERVER_PORT}} -Xmx{{server_memory}}M -Dlocation={{P_SERVER_LOCATION}} -jar server.jar"
+            .to_owned(),
+    ];
+    document.variables = vec![
+        variable_document("SERVER_PORT"),
+        variable_document("server_memory"),
+        variable_document("P_SERVER_LOCATION"),
+        variable_document("JAVA_VERSION"),
+    ];
+
+    let imported = fixture.service.import_egg(document).await.expect("imports");
+    assert_eq!(
+        imported.startup_commands(),
+        [
+            "java -Dport={{EGG_SERVER_PORT}} -Xmx{{EGG_server_memory}}M -Dlocation={{EGG_P_SERVER_LOCATION}} -jar server.jar"
+        ]
+    );
+    let variables = fixture
+        .service
+        .list_variables(imported.id())
+        .await
+        .expect("lists");
+    let names: Vec<&str> = variables
+        .iter()
+        .map(domain_eggs::EggVariable::env_variable)
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "EGG_SERVER_PORT",
+            "EGG_server_memory",
+            "EGG_P_SERVER_LOCATION",
+            "JAVA_VERSION"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_rewritten_name_does_not_collide_with_an_existing_variable() {
+    let fixture = fixture();
+    let mut document = egg_document();
+    document.startup_commands = vec!["run {{SERVER_PORT}} {{EGG_SERVER_PORT}}".to_owned()];
+    document.variables = vec![
+        variable_document("SERVER_PORT"),
+        variable_document("EGG_SERVER_PORT"),
+    ];
+
+    let imported = fixture.service.import_egg(document).await.expect("imports");
+    assert_eq!(
+        imported.startup_commands(),
+        ["run {{EGG_2_SERVER_PORT}} {{EGG_SERVER_PORT}}"]
+    );
+    let variables = fixture
+        .service
+        .list_variables(imported.id())
+        .await
+        .expect("lists");
+    let names: Vec<&str> = variables
+        .iter()
+        .map(domain_eggs::EggVariable::env_variable)
+        .collect();
+    assert_eq!(names, ["EGG_2_SERVER_PORT", "EGG_SERVER_PORT"]);
+}
+
+#[tokio::test]
+async fn malformed_documents_are_rejected_without_creating_an_egg() {
+    let fixture = fixture();
+
+    let mut unsupported = egg_document();
+    unsupported.version = EGG_DOCUMENT_VERSION + 1;
+    let error = fixture
+        .service
+        .import_egg(unsupported)
+        .await
+        .expect_err("unsupported version");
+    assert!(matches!(
+        error,
+        DomainError::Validation {
+            field: "version",
+            ..
+        }
+    ));
+
+    let mut no_images = egg_document();
+    no_images.docker_images.clear();
+    let error = fixture
+        .service
+        .import_egg(no_images)
+        .await
+        .expect_err("no images");
+    assert!(matches!(
+        error,
+        DomainError::Validation {
+            field: "docker_images",
+            ..
+        }
+    ));
+
+    let mut no_startup = egg_document();
+    no_startup.startup_commands.clear();
+    let error = fixture
+        .service
+        .import_egg(no_startup)
+        .await
+        .expect_err("no startup");
+    assert!(matches!(
+        error,
+        DomainError::Validation {
+            field: "startup_commands",
+            ..
+        }
+    ));
+
+    let mut blank_name = egg_document();
+    blank_name.name = "   ".to_owned();
+    let error = fixture
+        .service
+        .import_egg(blank_name)
+        .await
+        .expect_err("blank name");
+    assert!(matches!(
+        error,
+        DomainError::Validation { field: "name", .. }
+    ));
+
+    let mut invalid_env = egg_document();
+    invalid_env.variables = vec![variable_document("BAD NAME")];
+    let error = fixture
+        .service
+        .import_egg(invalid_env)
+        .await
+        .expect_err("invalid env name");
+    assert!(matches!(
+        error,
+        DomainError::Validation {
+            field: "env_variable",
+            ..
+        }
+    ));
+
+    let mut duplicate_env = egg_document();
+    duplicate_env.variables = vec![
+        variable_document("JAVA_VERSION"),
+        variable_document("JAVA_VERSION"),
+    ];
+    let error = fixture
+        .service
+        .import_egg(duplicate_env)
+        .await
+        .expect_err("duplicate env name");
+    assert!(matches!(
+        error,
+        DomainError::Validation {
+            field: "env_variable",
+            ..
+        }
+    ));
+
+    let eggs = fixture.service.list_eggs().await.expect("lists");
+    assert_eq!(eggs, Vec::<domain_eggs::Egg>::new());
+}
+
+#[tokio::test]
+async fn importing_an_existing_identifier_creates_a_unique_one() {
+    let fixture = fixture();
+    let original = fixture
+        .service
+        .import_egg(egg_document())
+        .await
+        .expect("imports");
+    let imported = fixture
+        .service
+        .import_egg(egg_document())
+        .await
+        .expect("imports again");
+    assert_eq!(original.identifier(), "vanilla-minecraft");
+    assert_eq!(imported.identifier(), "vanilla-minecraft-2");
 }

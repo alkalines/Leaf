@@ -48,7 +48,7 @@ Personal and organization API keys and bearer authentication were delivered by `
 ## 6. Eggs, startup, mounts, and databases
 
 - [x] 6.1 Add the egg and egg variable entities, migration, admin CRUD, inheritance, deletion guards, and variable validation with reserved names, including force-outgoing-IP, privileged-script, config files, startup detection, stop command, log configuration, update URL, identifier, and icon, and verify CRUD, guard, and reserved-name scenarios
-- [ ] 6.2 Implement egg import and export with document validation and reserved-name rewriting, and verify round-trip, rewrite, and malformed-document scenarios
+- [x] 6.2 Implement egg import and export with document validation and reserved-name rewriting, and verify round-trip, rewrite, and malformed-document scenarios
 - [ ] 6.2b Add egg catalog refresh, catalog and URL install, and egg feature rules (process limits, Steam disk space, Java version, Minecraft EULA, GSL token), and verify catalog, URL, feature, and unreachable scenarios
 - [ ] 6.3 Implement server startup selection and variable editing with validation rules, user-viewable and user-editable enforcement, image restriction, and resolved-command substitution with hidden values, and verify each startup scenario
 - [ ] 6.4 Implement egg change with default reset and optional variable preservation, and verify reset and preserve scenarios
