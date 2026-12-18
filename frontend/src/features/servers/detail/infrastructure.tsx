@@ -49,7 +49,7 @@ export function VolumesTab({ server }: { server: ServerView }) {
       throwOnError: true,
     })
 
-    return data ?? []
+    return data?.data ?? []
   })
   const disks = useList(["server", server.id, "disks"], async () => {
     const { data } = await listServerDisks({
@@ -57,7 +57,7 @@ export function VolumesTab({ server }: { server: ServerView }) {
       throwOnError: true,
     })
 
-    return data ?? []
+    return data?.data ?? []
   })
   const detach = useAction(
     (id: string) =>
@@ -132,7 +132,7 @@ export function BackupsTab({ server }: { server: ServerView }) {
       throwOnError: true,
     })
 
-    return data ?? []
+    return data?.data ?? []
   })
   const restores = useList(["server", server.id, "restores"], async () => {
     const { data } = await listServerRestores({
@@ -140,7 +140,7 @@ export function BackupsTab({ server }: { server: ServerView }) {
       throwOnError: true,
     })
 
-    return data ?? []
+    return data?.data ?? []
   })
   const destinations = useList(
     ["resource", "backup-destinations"],

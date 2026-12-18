@@ -57,7 +57,7 @@ export function ExtensionHub({
           ? await searchExtensionHub({ query, throwOnError: true })
           : await browseExtensionHub({ query, throwOnError: true })
 
-      return data ?? []
+      return data?.data ?? []
     },
     configured,
   )

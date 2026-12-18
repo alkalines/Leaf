@@ -576,7 +576,7 @@ async fn the_effective_permissions_endpoint_returns_the_callers_permissions() {
     let permissions = send(
         &app,
         Request::builder()
-            .uri("/api/v1/sessions/permissions")
+            .uri("/api/v1/sessions/permissions?permission=root&per_page=1&sort=permission&direction=desc")
             .header("cookie", &session_cookie)
             .body(Body::empty())
             .expect("a valid request"),
@@ -584,13 +584,18 @@ async fn the_effective_permissions_endpoint_returns_the_callers_permissions() {
     .await;
     assert_eq!(permissions.status(), StatusCode::OK);
     let list = json(permissions).await;
+    assert_eq!(list["data"].as_array().expect("a page").len(), 1);
     assert!(
-        list.as_array()
-            .expect("a list")
+        list["data"]
+            .as_array()
+            .expect("a page")
             .iter()
             .any(|permission| permission == "root admin"),
         "{list}"
     );
+    assert_eq!(list["meta"]["page"], 1);
+    assert_eq!(list["meta"]["per_page"], 1);
+    assert!(list["meta"]["total"].as_u64().expect("a total") >= 1);
 }
 
 #[tokio::test]

@@ -50,7 +50,7 @@ export function ContainersTab({ server }: { server: ServerView }) {
       throwOnError: true,
     })
 
-    return data ?? []
+    return data?.data ?? []
   })
   const images = useList(
     ["server", server.id, "container-images"],
@@ -60,7 +60,7 @@ export function ContainersTab({ server }: { server: ServerView }) {
         throwOnError: true,
       })
 
-      return data ?? []
+      return data?.data ?? []
     },
   )
   const invalidate = [["server", server.id, "containers"]]
@@ -289,7 +289,7 @@ export function FilesTab({ server }: { server: ServerView }) {
         throwOnError: true,
       })
 
-      return data ?? []
+      return data?.data ?? []
     },
     access.can("file.read"),
   )
@@ -467,7 +467,7 @@ export function ToolsTab({ server }: { server: ServerView }) {
     async () => {
       const { data } = await listInstallers({ throwOnError: true })
 
-      return data ?? []
+      return data?.data ?? []
     },
     access.can("control.start"),
   )
@@ -479,7 +479,7 @@ export function ToolsTab({ server }: { server: ServerView }) {
         throwOnError: true,
       })
 
-      return data ?? []
+      return data?.data ?? []
     },
     access.can("control.start"),
   )
@@ -644,7 +644,7 @@ export function ConsoleSettingsTab({ server }: { server: ServerView }) {
         throwOnError: true,
       })
 
-      return data ?? []
+      return data?.data ?? []
     },
   )
   const [nextKeymap, setNextKeymap] = useText("en-us")

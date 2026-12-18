@@ -62,7 +62,7 @@ function AdminOverview() {
       try {
         const { data } = await listAlerts({ throwOnError: true })
 
-        return data ?? []
+        return data?.data ?? []
       } catch (error) {
         throw toApiError(error)
       }
@@ -75,7 +75,7 @@ function AdminOverview() {
       try {
         const { data } = await listNotices({ throwOnError: true })
 
-        return data ?? []
+        return data?.data ?? []
       } catch (error) {
         throw toApiError(error)
       }

@@ -39,7 +39,7 @@ export function TransfersTab({ server }: { server: ServerView }) {
   const nodes = useList(keys.placement, async () => {
     const { data } = await listPlacement({ throwOnError: true })
 
-    return data ?? []
+    return data?.data ?? []
   })
   const transfer = useQuery({
     queryKey: ["server", server.id, "transfer"],

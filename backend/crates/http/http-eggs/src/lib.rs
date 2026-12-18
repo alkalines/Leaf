@@ -17,7 +17,10 @@ use domain_eggs::{
     CatalogEntry, ConfigFile, ConfigReplacement, DEFAULT_EGG_VERSION, Egg, EggVariable,
     InstallScript, LogConfiguration, StartupDetection, deserialize_done_lines, deserialize_rules,
 };
-use http_core::{Actor, ApiError, AppState, Page, PageQuery};
+use http_core::{
+    Actor, ApiError, AppState, Page, PageQuery, SortDirection, resolve_sort, sort_strings,
+    text_filter, text_matches,
+};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{EggId, EggVariableId};
 use serde::{Deserialize, Serialize};
@@ -358,6 +361,23 @@ pub struct VariableView {
     pub user_viewable: bool,
     /// Whether users may edit the value.
     pub user_editable: bool,
+}
+/// The filters, sort, and page of `GET /eggs/{id}/variables`.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct VariableListQuery {
+    /// Only variables whose name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Only variables whose environment name contains this text, ignoring case.
+    pub env_variable: Option<String>,
+    /// Sort key: `sort_order`, `name`, `env_variable`, or `id`; defaults to `sort_order`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
 }
 
 /// One variable in an imported egg document.
@@ -770,21 +790,48 @@ pub async fn delete_egg(
     get,
     path = "/api/v1/eggs/{id}/variables",
     operation_id = "listEggVariables",
-    params(("id" = String, description = "The egg id")),
-    responses((status = 200, body = Vec<VariableView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
+    params(("id" = String, description = "The egg id"), VariableListQuery),
+    responses((status = 200, body = http_core::PageOf<VariableView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn list_variables(
     actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<Vec<VariableView>>, ApiError> {
+    Query(query): Query<VariableListQuery>,
+) -> Result<Json<Page<VariableView>>, ApiError> {
     actor.require(Permission::EggView)?;
+    let name = text_filter(query.name.as_deref());
+    let env = text_filter(query.env_variable.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "sort_order",
+        &["sort_order", "name", "env_variable", "id"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let variables = state
         .eggs
         .list_variables(parse_egg_id(&id)?)
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(variables.iter().map(variable_view).collect()))
+    let mut views: Vec<VariableView> = variables
+        .iter()
+        .map(variable_view)
+        .filter(|view| text_matches(&view.name, name.as_deref()))
+        .filter(|view| text_matches(&view.env_variable, env.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "name" => view.name.clone(),
+        "env_variable" => view.env_variable.clone(),
+        "id" => view.id.clone(),
+        _ => format!("{:010}", view.sort_order),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /eggs/{id}/variables`: add a variable to an egg.

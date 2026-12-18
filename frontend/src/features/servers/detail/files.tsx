@@ -71,7 +71,7 @@ export function ServerFileTools({
       },
       throwOnError: true,
     })
-    setResults(data ?? [])
+    setResults(data?.data ?? [])
   }, invalidate)
   const makeDirectory = useAction(async () => {
     await createServerDirectory({

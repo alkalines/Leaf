@@ -59,7 +59,7 @@ export function BackupHostsSection() {
   const schemas = useList(["backups", "host-schemas"], async () => {
     const { data } = await listBackupHostSchemas({ throwOnError: true })
 
-    return data ?? []
+    return data?.data ?? []
   })
   const hosts = useList(["backups", "hosts"], async () => {
     const { data } = await listBackupHosts({ throwOnError: true })
@@ -326,7 +326,7 @@ export function OrphanedBackupsSection() {
   const orphans = useList(["backups", "orphaned"], async () => {
     const { data } = await listOrphanedBackups({ throwOnError: true })
 
-    return data ?? []
+    return data?.data ?? []
   })
   const createServer = useAction(
     (backupId: string) =>

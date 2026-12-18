@@ -66,7 +66,7 @@ beforeEach(() => {
     json({ organization_id: null }),
   )
   panel.on("GET /api/v1/servers", () => json(page([])))
-  panel.on("GET /api/v1/notices", () => json([]))
+  panel.on("GET /api/v1/notices", () => json(page([])))
   panel.on("GET /api/v1/users/me", () => json(admin))
 })
 

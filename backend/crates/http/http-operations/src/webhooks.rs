@@ -6,7 +6,10 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use domain_access::Permission;
 use domain_operations::{NewWebhook, Webhook, WebhookDelivery, WebhookId, WebhookScope};
-use http_core::{Actor, ApiError, AppState};
+use http_core::{
+    Actor, ApiError, AppState, Page, PageQuery, SortDirection, resolve_sort, sort_strings,
+    text_filter, text_matches,
+};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::ServerId;
 use serde::{Deserialize, Serialize};
@@ -185,6 +188,18 @@ pub struct ListWebhooksQuery {
     /// Include soft-deleted configurations.
     #[serde(default)]
     pub include_deleted: bool,
+    /// Only configurations whose name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Only configurations in this scope: `global` or `server`.
+    pub scope: Option<String>,
+    /// Sort key: `name`, `id`, `scope`, or `type`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
 }
 
 /// Query for the event catalog.
@@ -193,6 +208,50 @@ pub struct ListWebhooksQuery {
 pub struct EventsQuery {
     /// `global` or `server`.
     pub scope: Option<String>,
+    /// Only events whose name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Sort key: `name` or `label`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// Query for the registered webhook type catalog.
+#[derive(Debug, Clone, Default, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct TypesQuery {
+    /// Only types whose name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Sort key: `name` or `max_retries`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// Query for a webhook's delivery history.
+#[derive(Debug, Clone, Default, Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DeliveriesQuery {
+    /// Only deliveries whose event contains this text, ignoring case.
+    pub event: Option<String>,
+    /// Only successful (`true`) or failed (`false`) deliveries.
+    pub success: Option<bool>,
+    /// Sort key: `attempted_at`, `event`, or `id`; defaults to `attempted_at`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
 }
 
 /// `GET /webhooks/types`.
@@ -200,19 +259,33 @@ pub struct EventsQuery {
 /// # Errors
 ///
 /// Returns `403` without log read permission.
-#[utoipa::path(get, path = "/api/v1/webhooks/types", operation_id = "listWebhookTypes", responses((status = 200, body = Vec<WebhookTypeView>), (status = 403, description = "refused")))]
+#[utoipa::path(get, path = "/api/v1/webhooks/types", operation_id = "listWebhookTypes", params(TypesQuery), responses((status = 200, body = http_core::PageOf<WebhookTypeView>), (status = 403, description = "refused")))]
 pub async fn list_types(
     actor: Actor,
     State(state): State<AppState>,
-) -> Result<Json<Vec<WebhookTypeView>>, ApiError> {
+    Query(query): Query<TypesQuery>,
+) -> Result<Json<Page<WebhookTypeView>>, ApiError> {
     actor.require(Permission::LogList)?;
+    let filter = text_filter(query.name.as_deref());
+    let sort = resolve_sort(query.sort.as_deref(), "name", &["name", "max_retries"])?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
+    let mut views: Vec<WebhookTypeView> = state
+        .webhooks
+        .types()
+        .iter()
+        .map(WebhookTypeView::from)
+        .filter(|view| text_matches(&view.name, filter.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "max_retries" => format!("{:010}", view.max_retries),
+        _ => view.name.clone(),
+    });
     Ok(Json(
-        state
-            .webhooks
-            .types()
-            .iter()
-            .map(WebhookTypeView::from)
-            .collect(),
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
     ))
 }
 
@@ -221,27 +294,43 @@ pub async fn list_types(
 /// # Errors
 ///
 /// Returns `403` without log read permission and `422` for an unknown scope.
-#[utoipa::path(get, path = "/api/v1/webhooks/events", operation_id = "listWebhookEvents", params(EventsQuery), responses((status = 200, body = Vec<EventView>), (status = 403, description = "refused"), (status = 422, description = "validation")))]
+#[utoipa::path(get, path = "/api/v1/webhooks/events", operation_id = "listWebhookEvents", params(EventsQuery), responses((status = 200, body = http_core::PageOf<EventView>), (status = 403, description = "refused"), (status = 422, description = "validation")))]
 pub async fn list_events(
     actor: Actor,
     State(state): State<AppState>,
     Query(query): Query<EventsQuery>,
-) -> Result<Json<Vec<EventView>>, ApiError> {
+) -> Result<Json<Page<EventView>>, ApiError> {
     actor.require(Permission::LogList)?;
     let scope = match query.scope.as_deref() {
         Some(text) => WebhookScope::parse(text).map_err(ApiError::from)?,
         None => WebhookScope::Server,
     };
+    let filter = text_filter(query.name.as_deref());
+    let sort = resolve_sort(query.sort.as_deref(), "name", &["name", "label"])?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
+    let mut views: Vec<EventView> = state
+        .webhooks
+        .events(scope)
+        .iter()
+        .map(|(name, label)| EventView {
+            name: (*name).to_owned(),
+            label: (*label).to_owned(),
+        })
+        .filter(|view| {
+            text_matches(&view.name, filter.as_deref())
+                || text_matches(&view.label, filter.as_deref())
+        })
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "label" => view.label.clone(),
+        _ => view.name.clone(),
+    });
     Ok(Json(
-        state
-            .webhooks
-            .events(scope)
-            .iter()
-            .map(|(name, label)| EventView {
-                name: (*name).to_owned(),
-                label: (*label).to_owned(),
-            })
-            .collect(),
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
     ))
 }
 
@@ -250,19 +339,49 @@ pub async fn list_events(
 /// # Errors
 ///
 /// Returns `403` without log read permission.
-#[utoipa::path(get, path = "/api/v1/webhooks", operation_id = "listWebhooks", params(ListWebhooksQuery), responses((status = 200, body = Vec<WebhookView>), (status = 403, description = "refused")))]
+#[utoipa::path(get, path = "/api/v1/webhooks", operation_id = "listWebhooks", params(ListWebhooksQuery), responses((status = 200, body = http_core::PageOf<WebhookView>), (status = 403, description = "refused")))]
 pub async fn list(
     actor: Actor,
     State(state): State<AppState>,
     Query(query): Query<ListWebhooksQuery>,
-) -> Result<Json<Vec<WebhookView>>, ApiError> {
+) -> Result<Json<Page<WebhookView>>, ApiError> {
     actor.require(Permission::LogList)?;
+    let filter = text_filter(query.name.as_deref());
+    let scope = query
+        .scope
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "name",
+        &["name", "id", "scope", "type"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let webhooks = state
         .webhooks
         .list(query.include_deleted)
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(webhooks.into_iter().map(WebhookView::from).collect()))
+    let mut views: Vec<WebhookView> = webhooks
+        .into_iter()
+        .map(WebhookView::from)
+        .filter(|view| text_matches(&view.name, filter.as_deref()))
+        .filter(|view| scope.is_none_or(|scope| view.scope == scope))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "id" => view.id.clone(),
+        "scope" => view.scope.clone(),
+        "type" => view.webhook_type.clone(),
+        _ => view.name.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /webhooks`.
@@ -458,20 +577,43 @@ pub async fn test_delivery(
 /// # Errors
 ///
 /// Returns `403` without log read permission.
-#[utoipa::path(get, path = "/api/v1/webhooks/{id}/deliveries", operation_id = "listWebhookDeliveries", params(("id" = String, description = "The webhook id")), responses((status = 200, body = Vec<DeliveryView>), (status = 403, description = "refused")))]
+#[utoipa::path(get, path = "/api/v1/webhooks/{id}/deliveries", operation_id = "listWebhookDeliveries", params(("id" = String, description = "The webhook id"), DeliveriesQuery), responses((status = 200, body = http_core::PageOf<DeliveryView>), (status = 403, description = "refused")))]
 pub async fn list_deliveries(
     actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<Vec<DeliveryView>>, ApiError> {
+    Query(query): Query<DeliveriesQuery>,
+) -> Result<Json<Page<DeliveryView>>, ApiError> {
     actor.require(Permission::LogList)?;
+    let filter = text_filter(query.event.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "attempted_at",
+        &["attempted_at", "event", "id"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let deliveries = state
         .webhooks
         .deliveries(parse_id(&id)?)
         .await
         .map_err(ApiError::from)?;
+    let mut views: Vec<DeliveryView> = deliveries
+        .into_iter()
+        .map(DeliveryView::from)
+        .filter(|view| text_matches(&view.event, filter.as_deref()))
+        .filter(|view| query.success.is_none_or(|success| view.success == success))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "event" => view.event.clone(),
+        "id" => view.id.clone(),
+        _ => view.attempted_at.clone(),
+    });
     Ok(Json(
-        deliveries.into_iter().map(DeliveryView::from).collect(),
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
     ))
 }
 

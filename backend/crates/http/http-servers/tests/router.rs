@@ -295,7 +295,10 @@ async fn a_power_action_is_accepted_and_appears_in_the_history() {
     let history = send(
         &app,
         Request::builder()
-            .uri(format!("/api/v1/servers/{}/power-actions", fixture.server))
+            .uri(format!(
+                "/api/v1/servers/{}/power-actions?status=requested&per_page=1&sort=action&direction=desc",
+                fixture.server
+            ))
             .header("cookie", &fixture.owner)
             .body(Body::empty())
             .expect("a valid request"),
@@ -309,8 +312,11 @@ async fn a_power_action_is_accepted_and_appears_in_the_history() {
         .expect("a readable body");
     let records: serde_json::Value = serde_json::from_slice(&body).expect("a history document");
 
-    assert_eq!(records[0]["action"], "stop", "{records}");
-    assert_eq!(records[0]["status"], "requested", "{records}");
+    assert_eq!(records["data"][0]["action"], "stop", "{records}");
+    assert_eq!(records["data"][0]["status"], "requested", "{records}");
+    assert_eq!(records["meta"]["page"], 1);
+    assert_eq!(records["meta"]["per_page"], 1);
+    assert_eq!(records["meta"]["total"], 1);
 }
 
 #[tokio::test]
@@ -440,8 +446,9 @@ async fn addresses_are_allocated_on_create_and_visible_to_the_owner() {
     let listed_body = axum::body::to_bytes(listed.into_body(), 64 * 1024)
         .await
         .expect("a readable body");
-    let addresses: Vec<serde_json::Value> =
-        serde_json::from_slice(&listed_body).expect("addresses");
+    let page: serde_json::Value =
+        serde_json::from_slice(&listed_body).expect("a page of addresses");
+    let addresses = page["data"].as_array().expect("addresses");
     assert!(
         addresses.iter().any(|address| address["ipv6"] == true),
         "{addresses:?}"
@@ -452,6 +459,26 @@ async fn addresses_are_allocated_on_create_and_visible_to_the_owner() {
             .any(|address| address["primary"] == true && address["ipv6"] == false),
         "{addresses:?}"
     );
+
+    let filtered = send(
+        &app,
+        Request::builder()
+            .method("GET")
+            .uri(format!(
+                "/api/v1/servers/{id}/addresses?ipv6=true&per_page=1&sort=address&direction=desc"
+            ))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    let filtered = axum::body::to_bytes(filtered.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let filtered: serde_json::Value = serde_json::from_slice(&filtered).expect("a page");
+    assert_eq!(filtered["data"].as_array().expect("a page").len(), 1);
+    assert_eq!(filtered["data"][0]["ipv6"], true);
+    assert_eq!(filtered["meta"]["total"], 1);
 
     let stranger = send(
         &app,
@@ -774,7 +801,10 @@ async fn opening_a_vnc_session_on_a_running_vm_records_it() {
     let listed = send(
         &app,
         Request::builder()
-            .uri(format!("/api/v1/servers/{}/console-sessions", server.id()))
+            .uri(format!(
+                "/api/v1/servers/{}/console-sessions?per_page=1&sort=started_at&direction=desc",
+                server.id()
+            ))
             .header("cookie", &cookie)
             .body(Body::empty())
             .expect("a valid request"),
@@ -784,11 +814,13 @@ async fn opening_a_vnc_session_on_a_running_vm_records_it() {
     let body = axum::body::to_bytes(listed.into_body(), 64 * 1024)
         .await
         .expect("a readable body");
-    let sessions: serde_json::Value = serde_json::from_slice(&body).expect("a list");
-    let items = sessions.as_array().expect("an array");
+    let sessions: serde_json::Value = serde_json::from_slice(&body).expect("a page");
+    let items = sessions["data"].as_array().expect("an array");
     assert_eq!(items.len(), 1, "{sessions}");
     assert_eq!(items[0]["keymap"], "en-us", "{sessions}");
     assert_eq!(items[0]["port"], 5900, "{sessions}");
+    assert_eq!(sessions["meta"]["per_page"], 1);
+    assert_eq!(sessions["meta"]["total"], 1);
 }
 
 async fn lifecycle_call(
@@ -2138,6 +2170,26 @@ async fn owner_allocations_add_update_release_and_keep_one() {
     let second_id = second["id"].as_str().expect("id").to_owned();
     assert_eq!(second["primary"], false);
 
+    let listed = send(
+        &app,
+        Request::builder()
+            .method("GET")
+            .uri(format!(
+                "/api/v1/servers/{}/allocations?per_page=1&sort=port&direction=desc",
+                fixture.server
+            ))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    let listed: serde_json::Value = response_json(listed).await;
+    assert_eq!(listed["data"].as_array().expect("a page").len(), 1);
+    assert_eq!(listed["meta"]["page"], 1);
+    assert_eq!(listed["meta"]["per_page"], 1);
+    assert_eq!(listed["meta"]["total"], 2);
+
     let third = send(
         &app,
         Request::builder()
@@ -2457,7 +2509,7 @@ async fn console_commands_run_record_history_and_refuse_offline_servers() {
         &app,
         Request::builder()
             .uri(format!(
-                "/api/v1/servers/{}/commands/history",
+                "/api/v1/servers/{}/commands/history?command=stat&per_page=1&sort=command",
                 fixture.server
             ))
             .header("cookie", &fixture.owner)
@@ -2469,8 +2521,9 @@ async fn console_commands_run_record_history_and_refuse_offline_servers() {
     let bytes = axum::body::to_bytes(history.into_body(), 64 * 1024)
         .await
         .expect("body");
-    let commands: Vec<String> = serde_json::from_slice(&bytes).expect("json");
-    assert_eq!(commands, vec!["status".to_owned()]);
+    let commands: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(commands["data"], serde_json::json!(["status"]));
+    assert_eq!(commands["meta"]["total"], 1);
 
     let mut stopped = provisioned(ServerOwner::User(fixture.owner_id), fixture.node, "stopped");
     stopped.mark_stopped().expect("stopped");
@@ -2880,12 +2933,19 @@ async fn schedules_crud_validate_cron_and_compute_next_run() {
     assert_eq!(created["tasks"].as_array().map(Vec::len), Some(0));
     let schedule_id = created["id"].as_str().expect("the schedule id").to_owned();
 
-    let listed = schedule_call(&app, "GET", &fixture.owner, &base, None).await;
+    let listed = schedule_call(
+        &app,
+        "GET",
+        &fixture.owner,
+        &format!("{base}?name=daily&per_page=1&sort=name&direction=desc"),
+        None,
+    )
+    .await;
     assert_eq!(listed.status(), StatusCode::OK);
-    assert_eq!(
-        schedule_json(listed).await.as_array().map(Vec::len),
-        Some(1)
-    );
+    let listed = schedule_json(listed).await;
+    assert_eq!(listed["data"].as_array().map(Vec::len), Some(1));
+    assert_eq!(listed["meta"]["per_page"], 1);
+    assert_eq!(listed["meta"]["total"], 1);
 
     let invalid = schedule_call(
         &app,
@@ -2906,7 +2966,7 @@ async fn schedules_crud_validate_cron_and_compute_next_run() {
     assert_eq!(invalid.status(), StatusCode::UNPROCESSABLE_ENTITY);
     let listed = schedule_call(&app, "GET", &fixture.owner, &base, None).await;
     assert_eq!(
-        schedule_json(listed).await.as_array().map(Vec::len),
+        schedule_json(listed).await["data"].as_array().map(Vec::len),
         Some(1),
         "an invalid schedule is not saved"
     );
@@ -3411,7 +3471,10 @@ async fn transfer_batch_timeout_marks_waiting_items_failed() {
     let listed = send(
         &app,
         Request::builder()
-            .uri(format!("/api/v1/nodes/{}/transfer-batches", fixture.node))
+            .uri(format!(
+                "/api/v1/nodes/{}/transfer-batches?status=completed&per_page=1&sort=status",
+                fixture.node
+            ))
             .header("cookie", &fixture.admin)
             .body(Body::empty())
             .expect("a valid request"),
@@ -3419,14 +3482,15 @@ async fn transfer_batch_timeout_marks_waiting_items_failed() {
     .await;
     assert_eq!(listed.status(), StatusCode::OK);
     let batches = response_json(listed).await;
-    assert_eq!(batches[0]["status"], "completed");
-    assert_eq!(batches[0]["items"][0]["status"], "failed");
+    assert_eq!(batches["data"][0]["status"], "completed");
+    assert_eq!(batches["data"][0]["items"][0]["status"], "failed");
     assert!(
-        batches[0]["items"][0]["error"]
+        batches["data"][0]["items"][0]["error"]
             .as_str()
             .expect("error")
             .contains("timed out")
     );
+    assert_eq!(batches["meta"]["total"], 1);
 }
 
 #[tokio::test]
@@ -3972,7 +4036,7 @@ async fn schedules_export_and_import_round_trip() {
 
     let listed = schedule_call(&app, "GET", &fixture.owner, &base, None).await;
     assert_eq!(
-        schedule_json(listed).await.as_array().map(Vec::len),
+        schedule_json(listed).await["data"].as_array().map(Vec::len),
         Some(2)
     );
 
@@ -4087,7 +4151,7 @@ async fn schedule_import_rejects_invalid_documents() {
 
     let listed = schedule_call(&app, "GET", &fixture.owner, &base, None).await;
     assert_eq!(
-        schedule_json(listed).await.as_array().map(Vec::len),
+        schedule_json(listed).await["data"].as_array().map(Vec::len),
         Some(0),
         "no invalid document creates a schedule"
     );
@@ -4201,7 +4265,7 @@ async fn task_types_list_builtins_and_extension_actions() {
 
     assert_eq!(response.status(), StatusCode::OK);
     let tasks = schedule_json(response).await;
-    let tasks = tasks.as_array().expect("task types");
+    let tasks = tasks["data"].as_array().expect("task types");
     for action in ["power", "command", "delete_files", "backup", "audit_flush"] {
         assert!(
             tasks.iter().any(|task| task["action"] == action),
@@ -4213,6 +4277,19 @@ async fn task_types_list_builtins_and_extension_actions() {
         .find(|task| task["action"] == "audit_flush")
         .expect("extension action listed");
     assert_eq!(audit["extension"], "audit");
+
+    let filtered = schedule_call(
+        &app,
+        "GET",
+        &fixture.owner,
+        "/api/v1/task-types?extension=audit&per_page=1&sort=action&direction=desc",
+        None,
+    )
+    .await;
+    let filtered = schedule_json(filtered).await;
+    assert_eq!(filtered["data"].as_array().expect("a page").len(), 1);
+    assert_eq!(filtered["data"][0]["action"], "audit_flush");
+    assert_eq!(filtered["meta"]["total"], 1);
     assert_eq!(audit["permissions"], serde_json::json!(["startup.update"]));
 
     let anonymous = send(

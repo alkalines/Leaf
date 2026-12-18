@@ -13,6 +13,11 @@ import { ExtensionsScreen } from "@/components/admin/extensions"
 import { LanguageProvider } from "@/lib/i18n"
 import { installPanel, json, type Panel } from "@/test/panel"
 
+const page = <T,>(items: T[]) => ({
+  data: items,
+  meta: { page: 1, per_page: 25, total: items.length },
+})
+
 /// The admin extensions screen: installed extensions, import, settings, and hub.
 let panel: Panel
 
@@ -129,7 +134,7 @@ beforeEach(() => {
   panel = installPanel()
   panel.on("GET /api/v1/users/me", () => json(admin))
   panel.on("GET /api/v1/settings", () => json(runtimeSettings()))
-  panel.on("GET /api/v1/extensions", () => json([alpha, beta]))
+  panel.on("GET /api/v1/extensions", () => json(page([alpha, beta])))
 })
 
 describe("the admin extensions screen", () => {
@@ -140,7 +145,7 @@ describe("the admin extensions screen", () => {
       update_available: "1.1.0",
     } satisfies ExtensionView
     let orderBody: unknown
-    panel.on("GET /api/v1/extensions", () => json([updatable, beta]))
+    panel.on("GET /api/v1/extensions", () => json(page([updatable, beta])))
     panel.on("POST /api/v1/extensions/alpha/disable", () =>
       json({
         ...updatable,
@@ -229,7 +234,7 @@ describe("the admin extensions screen", () => {
     let importedBytes: number[] | undefined
     let importedChecksum: string | null = null
     let installedBody: unknown
-    panel.on("GET /api/v1/extensions", () => json([]))
+    panel.on("GET /api/v1/extensions", () => json(page([])))
     panel.on("POST /api/v1/extensions/import", async (request) => {
       importedBytes = Array.from(new Uint8Array(await request.arrayBuffer()))
       importedChecksum = new URL(request.url).searchParams.get("checksum")
@@ -275,7 +280,7 @@ describe("the admin extensions screen", () => {
   it("loads and saves an extension's settings form", async () => {
     const user = userEvent.setup()
     let saved: unknown
-    panel.on("GET /api/v1/extensions", () => json([alpha]))
+    panel.on("GET /api/v1/extensions", () => json(page([alpha])))
     panel.on("GET /api/v1/extensions/alpha/settings", () =>
       json({
         extension: "alpha",
@@ -326,11 +331,13 @@ describe("the admin extensions screen", () => {
     panel.on("GET /api/v1/settings", () =>
       json(runtimeSettings({ hub_url: "https://hub.example.test" })),
     )
-    panel.on("GET /api/v1/extensions", () => json([alpha]))
-    panel.on("GET /api/v1/extensions/hub", () => json([hubAlpha, hubGamma]))
+    panel.on("GET /api/v1/extensions", () => json(page([alpha])))
+    panel.on("GET /api/v1/extensions/hub", () =>
+      json(page([hubAlpha, hubGamma])),
+    )
     panel.on("GET /api/v1/extensions/hub/search", (request) => {
       searchUrl = request.url
-      return json([hubGamma])
+      return json(page([hubGamma]))
     })
     panel.on("POST /api/v1/extensions/hub/alpha/update", () =>
       json({ ...alpha, version: "1.1.0" }),

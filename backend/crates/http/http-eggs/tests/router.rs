@@ -462,8 +462,22 @@ async fn variables_validate_reserved_names_and_support_crud() {
     .await;
     assert_eq!(duplicate.status(), StatusCode::CONFLICT);
 
-    let listed = json(call(&app, "GET", &fixture.admin, &variables_path, None).await).await;
-    assert_eq!(listed.as_array().expect("a list").len(), 1);
+    let listed = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            &format!(
+                "{variables_path}?env_variable=JAVA&per_page=1&sort=env_variable&direction=desc"
+            ),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(listed["data"].as_array().expect("a list").len(), 1);
+    assert_eq!(listed["meta"]["per_page"], 1);
+    assert_eq!(listed["meta"]["total"], 1);
 
     let variable_path = format!("{variables_path}/{variable_id}");
     let fetched = call(&app, "GET", &fixture.admin, &variable_path, None).await;
@@ -498,7 +512,7 @@ async fn variables_validate_reserved_names_and_support_crud() {
     let deleted = call(&app, "DELETE", &fixture.admin, &variable_path, None).await;
     assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
     let listed = json(call(&app, "GET", &fixture.admin, &variables_path, None).await).await;
-    let remaining = listed.as_array().expect("a list");
+    let remaining = listed["data"].as_array().expect("a list");
     assert_eq!(remaining, &Vec::<serde_json::Value>::new());
 }
 
@@ -685,8 +699,8 @@ async fn an_exported_egg_document_imports_back_as_a_new_egg() {
         .await,
     )
     .await;
-    let original_variable = &original_variables[0];
-    let imported_variable = &imported_variables[0];
+    let original_variable = &original_variables["data"][0];
+    let imported_variable = &imported_variables["data"][0];
     for field in [
         "name",
         "description",
@@ -746,9 +760,9 @@ async fn importing_a_reserved_environment_name_rewrites_variable_and_startup() {
         .await,
     )
     .await;
-    assert_eq!(variables[0]["env_variable"], "EGG_SERVER_PORT");
-    assert_eq!(variables[0]["default_value"], "25565");
-    assert_eq!(variables[0]["required"], true);
+    assert_eq!(variables["data"][0]["env_variable"], "EGG_SERVER_PORT");
+    assert_eq!(variables["data"][0]["default_value"], "25565");
+    assert_eq!(variables["data"][0]["required"], true);
 }
 
 #[tokio::test]
@@ -1011,8 +1025,8 @@ async fn catalog_refreshes_searches_and_installs_from_entry_and_url() {
         .await,
     )
     .await;
-    assert_eq!(variables[0]["env_variable"], "JAVA_VERSION");
-    assert_eq!(variables[0]["default_value"], "21");
+    assert_eq!(variables["data"][0]["env_variable"], "JAVA_VERSION");
+    assert_eq!(variables["data"][0]["default_value"], "21");
 
     let from_url = call(
         &app,

@@ -53,12 +53,12 @@ export function SchedulesTab({ server }: { server: ServerView }) {
       throwOnError: true,
     })
 
-    return data ?? []
+    return data?.data ?? []
   })
   const taskTypes = useList(["task-types"], async () => {
     const { data } = await listTaskTypes({ throwOnError: true })
 
-    return data ?? []
+    return data?.data ?? []
   })
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const selected = (schedules.data ?? []).find(

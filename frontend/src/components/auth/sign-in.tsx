@@ -44,7 +44,7 @@ export function SignIn({ className, redirectTo }: SignInProps) {
     queryFn: async () => {
       const { data } = await listSignInProviders({ throwOnError: true })
 
-      return data
+      return data?.data ?? []
     },
     retry: false,
   })

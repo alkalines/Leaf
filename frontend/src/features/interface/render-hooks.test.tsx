@@ -143,7 +143,7 @@ beforeEach(() => {
     json({ organization_id: null }),
   )
   panel.on("GET /api/v1/servers", () => json(page([])))
-  panel.on("GET /api/v1/notices", () => json([]))
+  panel.on("GET /api/v1/notices", () => json(page([])))
 })
 
 afterEach(() => {
@@ -222,11 +222,15 @@ describe("render hooks", () => {
     const stopped = server("stopped")
     panel.on("GET /api/v1/users/me", () => json(admin))
     panel.on(`GET /api/v1/servers/${stopped.id}`, () => json(stopped))
-    panel.on(`GET /api/v1/servers/${stopped.id}/power-actions`, () => json([]))
+    panel.on(`GET /api/v1/servers/${stopped.id}/power-actions`, () =>
+      json(page([])),
+    )
     panel.on(`GET /api/v1/servers/${stopped.id}/access`, () =>
       json({ full_access: true, permissions: [] }),
     )
-    panel.on(`GET /api/v1/servers/${stopped.id}/addresses`, () => json([]))
+    panel.on(`GET /api/v1/servers/${stopped.id}/addresses`, () =>
+      json(page([])),
+    )
     registerRenderHook({
       extension: "demo",
       position: "server-tabs",

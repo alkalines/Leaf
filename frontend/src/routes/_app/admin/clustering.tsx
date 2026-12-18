@@ -51,17 +51,17 @@ function ClusteringScreen() {
   const nodeGroups = useList(["clustering", "node-groups"], async () => {
     const { data } = await listNodeGroups({ throwOnError: true })
 
-    return data ?? []
+    return data?.data ?? []
   })
   const serverGroups = useList(["clustering", "server-groups"], async () => {
     const { data } = await listServerGroups({ throwOnError: true })
 
-    return data ?? []
+    return data?.data ?? []
   })
   const imports = useList(["clustering", "imports"], async () => {
     const { data } = await listImportSources({ throwOnError: true })
 
-    return data ?? []
+    return data?.data ?? []
   })
   const baremetal = useList(["clustering", "baremetal"], async () => {
     const { data } = await listBaremetal({ throwOnError: true })
@@ -76,7 +76,7 @@ function ClusteringScreen() {
   const passthrough = useList(["clustering", "passthrough"], async () => {
     const { data } = await listPassthroughDevices({ throwOnError: true })
 
-    return data ?? []
+    return data?.data ?? []
   })
 
   const invalidate = [

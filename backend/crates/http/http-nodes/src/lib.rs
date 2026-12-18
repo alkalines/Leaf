@@ -13,11 +13,14 @@ use domain_access::Permission;
 use domain_nodes::{NodeScheme, NodeStatus};
 use domain_servers::Allocation;
 use futures::SinkExt;
-use http_core::{Actor, ApiError, AppState, Page, PageQuery};
+use http_core::{
+    Actor, ApiError, AppState, Page, PageQuery, SortDirection, resolve_sort, sort_strings,
+    text_filter, text_matches,
+};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{AllocationId, NodeId, ServerId};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 /// What an administrator posts to register a node.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
@@ -396,26 +399,6 @@ impl NodeSortKey {
     }
 }
 
-/// The sort direction of `GET /nodes`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SortDirection {
-    Asc,
-    Desc,
-}
-
-impl SortDirection {
-    fn parse(text: &str) -> Result<Self, DomainError> {
-        match text {
-            "asc" => Ok(Self::Asc),
-            "desc" => Ok(Self::Desc),
-            other => Err(DomainError::validation(
-                "direction",
-                format!("unknown sort direction `{other}`"),
-            )),
-        }
-    }
-}
-
 /// `GET /nodes`: every node, filtered and sorted.
 ///
 /// # Errors
@@ -459,14 +442,7 @@ pub async fn list(
         .transpose()
         .map_err(ApiError::from)?
         .unwrap_or(NodeSortKey::Name);
-    let direction = query
-        .direction
-        .as_deref()
-        .filter(|text| !text.is_empty())
-        .map(SortDirection::parse)
-        .transpose()
-        .map_err(ApiError::from)?
-        .unwrap_or(SortDirection::Asc);
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let needle = query
         .name
         .as_deref()
@@ -1003,6 +979,23 @@ pub struct PlacementView {
     /// `online`, `offline` or `maintenance`.
     pub status: String,
 }
+/// The filters, sort, and page of `GET /nodes/placement`.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct PlacementQuery {
+    /// Only nodes whose name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Only nodes in this status: `online`, `offline`, or `maintenance`.
+    pub status: Option<String>,
+    /// Sort key: `name`, `status`, or `id`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
 
 /// `GET /nodes/placement`: the nodes a server may be created on.
 ///
@@ -1018,12 +1011,18 @@ pub struct PlacementView {
     get,
     path = "/api/v1/nodes/placement",
     operation_id = "listPlacement",
-    responses((status = 200, body = Vec<PlacementView>), (status = 401, description = "no session"))
+    params(PlacementQuery),
+    responses((status = 200, body = http_core::PageOf<PlacementView>), (status = 401, description = "no session"))
 )]
 pub async fn placement(
     actor: Actor,
     State(state): State<AppState>,
-) -> Result<Json<Vec<PlacementView>>, ApiError> {
+    Query(query): Query<PlacementQuery>,
+) -> Result<Json<Page<PlacementView>>, ApiError> {
+    let name = text_filter(query.name.as_deref());
+    let status = text_filter(query.status.as_deref());
+    let sort = resolve_sort(query.sort.as_deref(), "name", &["name", "status", "id"])?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let nodes = state.nodes.list().await.map_err(ApiError::from)?;
     let all: Vec<NodeId> = nodes.iter().map(domain_nodes::Node::id).collect();
     let visible = state
@@ -1031,7 +1030,7 @@ pub async fn placement(
         .visible_nodes(actor.user_id, &all)
         .await
         .map_err(ApiError::from)?;
-    let views = nodes
+    let mut views: Vec<PlacementView> = nodes
         .iter()
         .filter(|node| visible.contains(&node.id()))
         .map(|node| PlacementView {
@@ -1039,9 +1038,21 @@ pub async fn placement(
             name: node.name().to_string(),
             status: node.status().as_str().to_owned(),
         })
+        .filter(|view| text_matches(&view.name, name.as_deref()))
+        .filter(|view| text_matches(&view.status, status.as_deref()))
         .collect();
-
-    Ok(Json(views))
+    sort_strings(&mut views, direction, |view| match sort {
+        "status" => view.status.clone(),
+        "id" => view.id.clone(),
+        _ => view.name.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `GET /nodes/{id}/allocations`: the ports of a node.
@@ -1425,6 +1436,19 @@ pub async fn remove_allocation(
 ///
 /// Returns `404` for an unknown node and `400` for a request that is not a
 /// WebSocket upgrade.
+#[utoipa::path(
+    get,
+    path = "/api/v1/nodes/{id}/stats/stream",
+    operation_id = "streamNodeStats",
+    params(("id" = String, description = "The node id")),
+    responses(
+        (status = 101, description = "WebSocket stats stream"),
+        (status = 400, description = "not a websocket upgrade"),
+        (status = 401, description = "no session"),
+        (status = 403, description = "refused"),
+        (status = 404, description = "not found")
+    )
+)]
 pub async fn stats_stream(
     actor: Actor,
     State(state): State<AppState>,
@@ -1602,6 +1626,18 @@ pub struct DeployableQuery {
     pub disk_gb: Option<u64>,
     /// Requested tags, comma-separated; the node must carry every one.
     pub tags: Option<String>,
+    /// Only nodes whose name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Only nodes in this status: `online`, `offline`, or `maintenance`.
+    pub status: Option<String>,
+    /// Sort key: `name`, `status`, `location`, or `id`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
 }
 
 /// `GET /nodes/deployable`: nodes that can host the requested resources.
@@ -1609,12 +1645,12 @@ pub struct DeployableQuery {
 /// # Errors
 ///
 /// Returns `403` without node list permission.
-#[utoipa::path(get, path = "/api/v1/nodes/deployable", operation_id = "listDeployableNodes", params(DeployableQuery), responses((status = 200, body = Vec<NodeView>), (status = 403, description = "refused")))]
+#[utoipa::path(get, path = "/api/v1/nodes/deployable", operation_id = "listDeployableNodes", params(DeployableQuery), responses((status = 200, body = http_core::PageOf<NodeView>), (status = 403, description = "refused")))]
 pub async fn deployable(
     actor: Actor,
     State(state): State<AppState>,
     Query(query): Query<DeployableQuery>,
-) -> Result<Json<Vec<NodeView>>, ApiError> {
+) -> Result<Json<Page<NodeView>>, ApiError> {
     actor.require(Permission::NodeList)?;
     let tags: Vec<String> = query.tags.as_deref().map_or_default(|raw| {
         raw.split(',')
@@ -1623,6 +1659,14 @@ pub async fn deployable(
             .map(str::to_owned)
             .collect()
     });
+    let name = text_filter(query.name.as_deref());
+    let status = text_filter(query.status.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "name",
+        &["name", "status", "location", "id"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let nodes = state
         .nodes
         .viable_nodes(
@@ -1635,9 +1679,26 @@ pub async fn deployable(
         .map_err(ApiError::from)?;
     let mut views = Vec::with_capacity(nodes.len());
     for node in &nodes {
-        views.push(view_with_details(&state, node).await?);
+        let view = view_with_details(&state, node).await?;
+        if text_matches(&view.name, name.as_deref())
+            && text_matches(&view.status, status.as_deref())
+        {
+            views.push(view);
+        }
     }
-    Ok(Json(views))
+    sort_strings(&mut views, direction, |view| match sort {
+        "status" => view.status.clone(),
+        "location" => view.location.clone(),
+        "id" => view.id.clone(),
+        _ => view.name.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// A node connectivity probe result.
@@ -2069,6 +2130,25 @@ pub async fn open_terminal(
 /// Returns `403` without node terminal permission, `404` for an unknown node
 /// or a server outside it, `502` when the server has no instance, and `400`
 /// for a request that is not a WebSocket upgrade.
+#[utoipa::path(
+    get,
+    path = "/api/v1/nodes/{id}/terminal/ws",
+    operation_id = "openNodeTerminalSocket",
+    params(
+        ("id" = String, description = "The node id"),
+        ("server" = String, Query, description = "The server on the node the terminal runs commands in"),
+        ("session" = Option<String>, Query, description = "The session opened before attaching, when any")
+    ),
+    responses(
+        (status = 101, description = "WebSocket terminal stream"),
+        (status = 400, description = "not a websocket upgrade"),
+        (status = 401, description = "no session"),
+        (status = 403, description = "refused"),
+        (status = 404, description = "not found"),
+        (status = 429, description = "rate limited"),
+        (status = 502, description = "server has no instance")
+    )
+)]
 pub async fn terminal_socket(
     actor: Actor,
     State(state): State<AppState>,
@@ -2391,7 +2471,9 @@ pub fn document() -> utoipa::openapi::OpenApi {
             deployment,
             rotate_credential,
             issue_enrollment_token,
-            enroll
+            enroll,
+            stats_stream,
+            terminal_socket
         ),
         components(schemas(
             NodeView,

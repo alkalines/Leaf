@@ -689,7 +689,7 @@ async fn a_regular_user_can_read_the_placement_list() {
     let listed = send(
         &app,
         Request::builder()
-            .uri("/api/v1/nodes/placement")
+            .uri("/api/v1/nodes/placement?name=node-a&per_page=1&sort=name&direction=desc")
             .header("cookie", &user)
             .body(Body::empty())
             .expect("a valid request"),
@@ -700,10 +700,13 @@ async fn a_regular_user_can_read_the_placement_list() {
     let body = axum::body::to_bytes(listed.into_body(), 64 * 1024)
         .await
         .expect("a readable body");
-    let nodes: serde_json::Value = serde_json::from_slice(&body).expect("a list");
-    assert_eq!(nodes[0]["name"], "node-a");
+    let nodes: serde_json::Value = serde_json::from_slice(&body).expect("a page");
+    assert_eq!(nodes["data"][0]["name"], "node-a");
+    assert_eq!(nodes["meta"]["page"], 1);
+    assert_eq!(nodes["meta"]["per_page"], 1);
+    assert_eq!(nodes["meta"]["total"], 1);
     assert!(
-        nodes[0].get("hostname").is_none(),
+        nodes["data"][0].get("hostname").is_none(),
         "the placement read carries no address"
     );
 }
@@ -1029,8 +1032,8 @@ async fn deployable_nodes_respect_capacity_overallocation_and_maintenance() {
     let bytes = axum::body::to_bytes(too_big.into_body(), 64 * 1024)
         .await
         .expect("body");
-    let nodes: Vec<serde_json::Value> = serde_json::from_slice(&bytes).expect("json");
-    assert_eq!(nodes.len(), 0);
+    let nodes: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(nodes["data"].as_array().expect("a page").len(), 0);
 
     let unlimited = send(
         &app,
@@ -1056,8 +1059,8 @@ async fn deployable_nodes_respect_capacity_overallocation_and_maintenance() {
     let bytes = axum::body::to_bytes(fits.into_body(), 64 * 1024)
         .await
         .expect("body");
-    let nodes: Vec<serde_json::Value> = serde_json::from_slice(&bytes).expect("json");
-    assert_eq!(nodes.len(), 1);
+    let nodes: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(nodes["data"].as_array().expect("a page").len(), 1);
 
     let maintenance = send(
         &app,
@@ -1083,8 +1086,8 @@ async fn deployable_nodes_respect_capacity_overallocation_and_maintenance() {
     let bytes = axum::body::to_bytes(excluded.into_body(), 64 * 1024)
         .await
         .expect("body");
-    let nodes: Vec<serde_json::Value> = serde_json::from_slice(&bytes).expect("json");
-    assert_eq!(nodes.len(), 0);
+    let nodes: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(nodes["data"].as_array().expect("a page").len(), 0);
 }
 
 #[expect(
@@ -1423,7 +1426,7 @@ async fn deployable_nodes_filter_by_public_flag_and_tags() {
     let tagged = send(
         &app,
         Request::builder()
-            .uri("/api/v1/nodes/deployable?tags=eu,web")
+            .uri("/api/v1/nodes/deployable?tags=eu,web&name=node-a&per_page=1&sort=name")
             .header("cookie", &cookie)
             .body(Body::empty())
             .expect("a valid request"),
@@ -1433,14 +1436,15 @@ async fn deployable_nodes_filter_by_public_flag_and_tags() {
     let bytes = axum::body::to_bytes(tagged.into_body(), 64 * 1024)
         .await
         .expect("body");
-    let nodes: Vec<serde_json::Value> = serde_json::from_slice(&bytes).expect("json");
-    assert_eq!(nodes.len(), 1);
-    assert_eq!(nodes[0]["name"], "node-a");
+    let nodes: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(nodes["data"].as_array().expect("a page").len(), 1);
+    assert_eq!(nodes["data"][0]["name"], "node-a");
+    assert_eq!(nodes["meta"]["total"], 1);
 
     let all = send(
         &app,
         Request::builder()
-            .uri("/api/v1/nodes/deployable")
+            .uri("/api/v1/nodes/deployable?per_page=1&sort=name&direction=desc")
             .header("cookie", &cookie)
             .body(Body::empty())
             .expect("a valid request"),
@@ -1450,8 +1454,13 @@ async fn deployable_nodes_filter_by_public_flag_and_tags() {
     let bytes = axum::body::to_bytes(all.into_body(), 64 * 1024)
         .await
         .expect("body");
-    let nodes: Vec<serde_json::Value> = serde_json::from_slice(&bytes).expect("json");
-    assert_eq!(nodes.len(), 2, "private nodes are not deployable");
+    let nodes: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(nodes["data"].as_array().expect("a page").len(), 1);
+    assert_eq!(nodes["meta"]["per_page"], 1);
+    assert_eq!(
+        nodes["meta"]["total"], 2,
+        "private nodes are not deployable"
+    );
 }
 
 #[tokio::test]

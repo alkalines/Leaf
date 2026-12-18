@@ -777,7 +777,7 @@ function NodeTransferBatches({
       throwOnError: true,
     })
 
-    return data ?? []
+    return data?.data ?? []
   })
   const cancel = useAction(
     (id: string) => cancelTransferBatch({ path: { id }, throwOnError: true }),

@@ -450,6 +450,16 @@ impl ApiError {
             detail,
         )
     }
+    /// A caller exceeded a rate limit.
+    #[must_use]
+    pub fn too_many_requests(detail: impl Into<String>) -> Self {
+        Self::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate-limited",
+            "Too many requests",
+            detail,
+        )
+    }
 
     fn new(status: StatusCode, kind: &str, title: &str, detail: impl Into<String>) -> Self {
         Self {
@@ -588,6 +598,87 @@ impl PageQuery {
             },
         }
     }
+}
+/// The direction a collection is sorted in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortDirection {
+    /// Smallest or earliest first.
+    Asc,
+    /// Largest or latest first.
+    Desc,
+}
+
+impl SortDirection {
+    /// Parse `asc` or `desc`; an absent value is ascending.
+    ///
+    /// # Errors
+    ///
+    /// Returns `422` for any other value.
+    pub fn parse(text: Option<&str>) -> Result<Self, ApiError> {
+        match text.map(str::trim).filter(|value| !value.is_empty()) {
+            None | Some("asc") => Ok(Self::Asc),
+            Some("desc") => Ok(Self::Desc),
+            Some(other) => Err(ApiError::from(DomainError::validation(
+                "direction",
+                format!("unknown sort direction `{other}`"),
+            ))),
+        }
+    }
+
+    /// Apply the direction to an ordering.
+    #[must_use]
+    pub fn apply(self, ordering: std::cmp::Ordering) -> std::cmp::Ordering {
+        match self {
+            Self::Asc => ordering,
+            Self::Desc => ordering.reverse(),
+        }
+    }
+}
+
+/// Resolve the sort key of a collection request.
+///
+/// # Errors
+///
+/// Returns `422` for a key outside `allowed`.
+pub fn resolve_sort<'a>(
+    sort: Option<&'a str>,
+    default: &'a str,
+    allowed: &[&'a str],
+) -> Result<&'a str, ApiError> {
+    let key = sort
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(default);
+    if allowed.contains(&key) {
+        Ok(key)
+    } else {
+        Err(ApiError::from(DomainError::validation(
+            "sort",
+            format!("unknown sort key `{key}`"),
+        )))
+    }
+}
+
+/// Sort items in place by a string key, honoring the direction.
+pub fn sort_strings<T, F>(items: &mut [T], direction: SortDirection, mut key: F)
+where
+    F: FnMut(&T) -> String,
+{
+    items.sort_by(|left, right| direction.apply(key(left).cmp(&key(right))));
+}
+
+/// Normalize a text filter to lowercase, treating blanks as absent.
+#[must_use]
+pub fn text_filter(text: Option<&str>) -> Option<String> {
+    text.map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_lowercase)
+}
+
+/// Whether `value` contains the normalized `filter`, when one is set.
+#[must_use]
+pub fn text_matches(value: &str, filter: Option<&str>) -> bool {
+    filter.is_none_or(|needle| value.to_lowercase().contains(needle))
 }
 
 /// Parse `?page=&per_page=` from the request.
@@ -944,7 +1035,13 @@ pub struct Health {
     pub status: String,
 }
 
-/// `GET /health`.
+/// `GET /health`: whether the panel process is serving.
+#[utoipa::path(
+    get,
+    path = "/api/v1/health",
+    operation_id = "health",
+    responses((status = 200, body = Health))
+)]
 pub async fn health() -> Json<Health> {
     Json(Health {
         status: "ok".to_owned(),
@@ -954,6 +1051,18 @@ pub async fn health() -> Json<Health> {
 /// The health route, which the E2E flow and compose wait for.
 pub fn health_router() -> axum::Router<AppState> {
     axum::Router::new().route("/api/v1/health", axum::routing::get(health))
+}
+
+/// The `OpenAPI` paths this crate owns.
+#[must_use]
+pub fn document() -> utoipa::openapi::OpenApi {
+    #[derive(utoipa::OpenApi)]
+    #[openapi(paths(health), components(schemas(Health)))]
+    struct Document;
+
+    use utoipa::OpenApi as _;
+
+    Document::openapi()
 }
 
 /// Refuse non-administrator write requests while the panel is in maintenance

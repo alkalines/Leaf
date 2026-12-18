@@ -108,7 +108,7 @@ beforeEach(() => {
     json({ organization_id: organization.id }),
   )
   panel.on("GET /api/v1/servers", () => json(page([])))
-  panel.on("GET /api/v1/notices", () => json([]))
+  panel.on("GET /api/v1/notices", () => json(page([])))
 })
 
 describe("the normal application shell", () => {
@@ -169,10 +169,12 @@ describe("the normal application shell", () => {
   it("summarizes the dashboard with stat cards and an empty state", async () => {
     panel.on("GET /api/v1/users/me", () => json(member))
     panel.on("GET /api/v1/notices", () =>
-      json([
-        { id: "n1", title: "Maintenance", body: "Soon", active: true },
-        { id: "n2", title: "Old", body: "Past", active: false },
-      ]),
+      json(
+        page([
+          { id: "n1", title: "Maintenance", body: "Soon", active: true },
+          { id: "n2", title: "Old", body: "Past", active: false },
+        ]),
+      ),
     )
 
     renderApp("/")
@@ -192,20 +194,23 @@ describe("the normal application shell", () => {
   it("shows an active notice and hides it after dismissal", async () => {
     panel.on("GET /api/v1/users/me", () => json(member))
     let dismissed = false
-    panel.on("GET /api/v1/notices", () =>
-      json(
-        dismissed
-          ? []
-          : [
-              {
-                id: "n1",
-                title: "Maintenance",
-                body: "Saturday 02:00 UTC",
-                active: true,
-              },
-            ],
-      ),
-    )
+    panel.on("GET /api/v1/notices", () => {
+      const items = dismissed
+        ? []
+        : [
+            {
+              id: "n1",
+              title: "Maintenance",
+              body: "Saturday 02:00 UTC",
+              active: true,
+            },
+          ]
+
+      return json({
+        data: items,
+        meta: { page: 1, per_page: 20, total: items.length },
+      })
+    })
     panel.on("POST /api/v1/notices/n1/dismiss", () => {
       dismissed = true
 
@@ -256,7 +261,7 @@ describe("the normal application shell", () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
     panel.on("GET /api/v1/admin/servers", () => json(page([])))
     panel.on("GET /api/v1/nodes", () => json(page([])))
-    panel.on("GET /api/v1/alerts", () => json([]))
+    panel.on("GET /api/v1/alerts", () => json(page([])))
 
     renderApp("/")
 
@@ -364,19 +369,23 @@ describe("the administration shell", () => {
       ),
     )
     panel.on("GET /api/v1/alerts", () =>
-      json([
-        {
-          id: "a1",
-          kind: "cpu",
-          severity: "critical",
-          message: "High CPU",
-          raised_at: "2026-12-15T10:00:00Z",
-          active: true,
-        },
-      ]),
+      json(
+        page([
+          {
+            id: "a1",
+            kind: "cpu",
+            severity: "critical",
+            message: "High CPU",
+            raised_at: "2026-12-15T10:00:00Z",
+            active: true,
+          },
+        ]),
+      ),
     )
     panel.on("GET /api/v1/notices", () =>
-      json([{ id: "n1", title: "Maintenance", body: "Soon", active: true }]),
+      json(
+        page([{ id: "n1", title: "Maintenance", body: "Soon", active: true }]),
+      ),
     )
 
     renderApp("/admin")

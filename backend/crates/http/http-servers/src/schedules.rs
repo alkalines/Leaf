@@ -1,16 +1,19 @@
 //! `/servers/{id}/schedules`: per-server cron schedules and their tasks.
 
 use app_servers::{NewTask, ScheduleDocument, ScheduleEntry, ScheduleTaskDocument};
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::{Json, Router};
 use domain_access::ServerPermission;
 use domain_servers::{NewSchedule, Schedule, ScheduleChanges, ScheduleTask, ScheduleTaskChanges};
-use http_core::{ApiError, AppState, CurrentUser};
+use http_core::{
+    ApiError, AppState, CurrentUser, Page, PageQuery, SortDirection, resolve_sort, sort_strings,
+    text_filter, text_matches,
+};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{ScheduleId, ScheduleTaskId, ServerId};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 /// What a caller posts to create a schedule.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
@@ -219,6 +222,24 @@ pub struct ImportScheduleRequest {
     pub url: Option<String>,
 }
 
+/// The filters, sort, and page of `GET /servers/{id}/schedules`.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ScheduleListQuery {
+    /// Only schedules whose name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Only active (`true`) or inactive (`false`) schedules.
+    pub active: Option<bool>,
+    /// Sort key: `name`, `next_run_at`, `created_at`, or `id`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
 /// `GET /servers/{id}/schedules`: every schedule of a server.
 ///
 /// # Errors
@@ -229,14 +250,15 @@ pub struct ImportScheduleRequest {
     get,
     path = "/api/v1/servers/{id}/schedules",
     operation_id = "listServerSchedules",
-    params(("id" = String, description = "The server id")),
-    responses((status = 200, body = Vec<ScheduleView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
+    params(("id" = String, description = "The server id"), ScheduleListQuery),
+    responses((status = 200, body = http_core::PageOf<ScheduleView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn list(
     user: CurrentUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<Vec<ScheduleView>>, ApiError> {
+    Query(query): Query<ScheduleListQuery>,
+) -> Result<Json<Page<ScheduleView>>, ApiError> {
     let server_id = parse_server(&id)?;
     let (server, actor) = crate::actor_for_server(
         &state,
@@ -249,13 +271,37 @@ pub async fn list(
     )
     .await?;
 
+    let filter = text_filter(query.name.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "name",
+        &["name", "next_run_at", "created_at", "id"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let entries = state
         .schedules
         .list(&actor, server.id())
         .await
         .map_err(ApiError::from)?;
-
-    Ok(Json(entries.iter().map(view).collect()))
+    let mut views: Vec<ScheduleView> = entries
+        .iter()
+        .map(view)
+        .filter(|view| text_matches(&view.name, filter.as_deref()))
+        .filter(|view| query.active.is_none_or(|active| view.active == active))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "next_run_at" => view.next_run_at.clone(),
+        "created_at" => view.created_at.clone(),
+        "id" => view.id.clone(),
+        _ => view.name.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /servers/{id}/schedules`: create a schedule.
@@ -751,6 +797,24 @@ pub struct TaskTypeView {
     pub extension: Option<String>,
 }
 
+/// The filters, sort, and page of `GET /task-types`.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct TaskTypeQuery {
+    /// Only actions whose name contains this text, ignoring case.
+    pub action: Option<String>,
+    /// Only actions contributed by this extension.
+    pub extension: Option<String>,
+    /// Sort key: `action` or `extension`; defaults to `action`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
 /// `GET /task-types`: every registered schedule task action, built-in and
 /// extension-contributed.
 ///
@@ -761,29 +825,52 @@ pub struct TaskTypeView {
     get,
     path = "/api/v1/task-types",
     operation_id = "listTaskTypes",
-    responses((status = 200, body = Vec<TaskTypeView>), (status = 401, description = "no session"))
+    params(TaskTypeQuery),
+    responses((status = 200, body = http_core::PageOf<TaskTypeView>), (status = 401, description = "no session"))
 )]
 pub async fn task_types(
     _actor: http_core::Actor,
     State(state): State<AppState>,
-) -> Json<Vec<TaskTypeView>> {
-    Json(
-        state
-            .schedules
-            .task_types()
-            .list()
-            .into_iter()
-            .map(|task| TaskTypeView {
-                action: task.action,
-                permissions: task
-                    .permissions
-                    .into_iter()
-                    .map(|permission| permission.as_str().to_owned())
-                    .collect(),
-                extension: task.extension,
+    Query(query): Query<TaskTypeQuery>,
+) -> Result<Json<Page<TaskTypeView>>, ApiError> {
+    let action = text_filter(query.action.as_deref());
+    let extension = text_filter(query.extension.as_deref());
+    let sort = resolve_sort(query.sort.as_deref(), "action", &["action", "extension"])?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
+    let mut views: Vec<TaskTypeView> = state
+        .schedules
+        .task_types()
+        .list()
+        .into_iter()
+        .map(|task| TaskTypeView {
+            action: task.action,
+            permissions: task
+                .permissions
+                .into_iter()
+                .map(|permission| permission.as_str().to_owned())
+                .collect(),
+            extension: task.extension,
+        })
+        .filter(|view| text_matches(&view.action, action.as_deref()))
+        .filter(|view| {
+            extension.as_deref().is_none_or(|needle| {
+                view.extension
+                    .as_deref()
+                    .is_some_and(|value| text_matches(value, Some(needle)))
             })
-            .collect(),
-    )
+        })
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "extension" => view.extension.clone().unwrap_or_default(),
+        _ => view.action.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 /// Build the schedule router.
 pub fn router() -> Router<AppState> {

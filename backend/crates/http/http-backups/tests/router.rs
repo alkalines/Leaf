@@ -635,13 +635,14 @@ async fn a_manual_backup_completes_rotates_and_restores_only_after_success() {
             &app,
             "GET",
             &fixture.owner,
-            &format!("/api/v1/servers/{server_id}/backups"),
+            &format!("/api/v1/servers/{server_id}/backups?status=successful&per_page=1&sort=created_at&direction=desc"),
             None,
         )
         .await,
     )
     .await;
-    assert_eq!(history.as_array().expect("a list").len(), 1);
+    assert_eq!(history["data"].as_array().expect("a list").len(), 1);
+    assert_eq!(history["meta"]["total"], 1);
 
     let master =
         json(call(&app, "GET", &fixture.admin, "/api/v1/backups/history", None).await).await;
@@ -820,8 +821,19 @@ async fn panel_backups_are_recorded_and_reject_blank_locations() {
     .await;
     assert_eq!(blank.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
-    let listed = json(call(&app, "GET", &fixture.admin, "/api/v1/backups/panel", None).await).await;
-    assert_eq!(listed.as_array().expect("a list").len(), 1);
+    let listed = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/backups/panel?location=panel&per_page=1&sort=size_bytes&direction=desc",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(listed["data"].as_array().expect("a list").len(), 1);
+    assert_eq!(listed["meta"]["total"], 1);
 
     let refused = call(&app, "GET", &fixture.owner, "/api/v1/backups/panel", None).await;
     assert_eq!(refused.status(), StatusCode::FORBIDDEN);

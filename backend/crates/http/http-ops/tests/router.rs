@@ -275,6 +275,10 @@ async fn an_unconfigured_secret_leaves_the_health_endpoint_open() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario covers listing, tailing, downloading, deleting, and uploading logs"
+)]
 async fn admin_lists_tails_downloads_and_deletes_panel_logs() {
     let (harness, app, cookie) = admin_harness().await;
     let panel = concat!(
@@ -290,8 +294,9 @@ async fn admin_lists_tails_downloads_and_deletes_panel_logs() {
     let listed = call(&app, "GET", "/api/v1/panel/logs", &cookie).await;
     assert_eq!(listed.status(), StatusCode::OK);
     let body = json(listed).await;
-    let files = body.as_array().expect("a list of logs");
+    let files = body["data"].as_array().expect("a list of logs");
     assert_eq!(files.len(), 2);
+    assert_eq!(body["meta"]["total"], 2);
     assert_eq!(files[0]["name"], "panel.log");
     assert_eq!(
         files[0]["size_bytes"].as_u64(),
@@ -302,6 +307,18 @@ async fn admin_lists_tails_downloads_and_deletes_panel_logs() {
     assert_eq!(files[0]["levels"]["error"], 1);
     assert_eq!(files[1]["name"], "worker.log");
     assert_eq!(files[1]["levels"]["info"], 1);
+
+    let filtered = call(
+        &app,
+        "GET",
+        "/api/v1/panel/logs?name=worker&per_page=1&sort=name&direction=desc",
+        &cookie,
+    )
+    .await;
+    let filtered = json(filtered).await;
+    assert_eq!(filtered["data"].as_array().expect("a page").len(), 1);
+    assert_eq!(filtered["data"][0]["name"], "worker.log");
+    assert_eq!(filtered["meta"]["total"], 1);
 
     let tail = call(
         &app,
@@ -364,7 +381,7 @@ async fn admin_lists_tails_downloads_and_deletes_panel_logs() {
     let deleted = call(&app, "DELETE", "/api/v1/panel/logs/worker.log", &cookie).await;
     assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
     let listed = json(call(&app, "GET", "/api/v1/panel/logs", &cookie).await).await;
-    assert_eq!(listed.as_array().expect("logs").len(), 1);
+    assert_eq!(listed["data"].as_array().expect("logs").len(), 1);
 
     let bulk = call_json(
         &app,
@@ -377,7 +394,7 @@ async fn admin_lists_tails_downloads_and_deletes_panel_logs() {
     assert_eq!(bulk.status(), StatusCode::OK);
     assert_eq!(json(bulk).await["deleted"], 1);
     let listed = json(call(&app, "GET", "/api/v1/panel/logs", &cookie).await).await;
-    assert_eq!(listed.as_array().expect("logs").len(), 0);
+    assert_eq!(listed["data"].as_array().expect("logs").len(), 0);
 }
 
 #[tokio::test]

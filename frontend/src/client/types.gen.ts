@@ -774,6 +774,10 @@ export type BackupPlanView = {
    */
   backup_type: string;
   /**
+   * How many chains the chain rotation keeps, when set.
+   */
+  chain_rotation?: number | null;
+  /**
    * Whether archives are compressed.
    */
   compression: boolean;
@@ -782,13 +786,33 @@ export type BackupPlanView = {
    */
   frequency_cron: string;
   /**
+   * The backup host id, when set.
+   */
+  host_id?: string | null;
+  /**
    * The plan id.
    */
   id: string;
   /**
+   * How many incremental members each chain keeps, when set.
+   */
+  incremental_rotation?: number | null;
+  /**
+   * The I/O priority for backup work.
+   */
+  io_priority: string;
+  /**
+   * The I/O speed limit in KiB per second; zero is unlimited.
+   */
+  io_speed_limit: number;
+  /**
    * The plan name.
    */
   name: string;
+  /**
+   * The process priority for backup work.
+   */
+  process_priority: string;
   /**
    * The maximum number of restores, when limited.
    */
@@ -802,9 +826,13 @@ export type BackupPlanView = {
    */
   run_time: string;
   /**
-   * The destination id.
+   * The backup scheme.
    */
-  target: string;
+  scheme: string;
+  /**
+   * The destination id, when set.
+   */
+  target?: string | null;
 };
 
 /**
@@ -1951,6 +1979,10 @@ export type CreateBackupPlan = {
    */
   backup_type: string;
   /**
+   * How many chains the chain rotation keeps, when set.
+   */
+  chain_rotation?: number | null;
+  /**
    * Whether archives are compressed.
    */
   compression?: boolean;
@@ -1959,9 +1991,29 @@ export type CreateBackupPlan = {
    */
   frequency_cron: string;
   /**
+   * The backup host id, when targeting a backup host.
+   */
+  host_id?: string | null;
+  /**
+   * How many incremental members each chain keeps, when set.
+   */
+  incremental_rotation?: number | null;
+  /**
+   * The I/O priority: `low`, `normal`, or `high`.
+   */
+  io_priority?: string | null;
+  /**
+   * The I/O speed limit in KiB per second; zero is unlimited.
+   */
+  io_speed_limit?: number;
+  /**
    * The plan name.
    */
   name: string;
+  /**
+   * The process priority: `low`, `normal`, or `high`.
+   */
+  process_priority?: string | null;
   /**
    * The maximum number of restores, when limited.
    */
@@ -1975,9 +2027,16 @@ export type CreateBackupPlan = {
    */
   run_time: string;
   /**
-   * The destination id.
+   * The backup scheme: `always_full`,
+   * `weekly_full_daily_incremental`,
+   * `monthly_full_weekly_differential_daily_incremental`, or
+   * `custom_cron`.
    */
-  target: string;
+  scheme: string;
+  /**
+   * The destination id, when targeting a legacy destination.
+   */
+  target?: string | null;
 };
 
 /**
@@ -4594,6 +4653,16 @@ export type HandoffView = {
 };
 
 /**
+ * The health answer, which the E2E flow waits for.
+ */
+export type Health = {
+  /**
+   * Always `ok` once the process is serving.
+   */
+  status: string;
+};
+
+/**
  * One health check as the API renders it.
  */
 export type HealthCheckView = {
@@ -5565,6 +5634,10 @@ export type MailNotificationsResponse = {
    */
   account_created: boolean;
   /**
+   * Backup-completed toggle.
+   */
+  backup_completed: boolean;
+  /**
    * Master toggle.
    */
   enabled: boolean;
@@ -5576,6 +5649,14 @@ export type MailNotificationsResponse = {
    * Reinstall-completed toggle.
    */
   reinstall_completed: boolean;
+  /**
+   * Restore-completed toggle.
+   */
+  restore_completed: boolean;
+  /**
+   * Restore-failed toggle.
+   */
+  restore_failed: boolean;
   /**
    * Subuser-added toggle.
    */
@@ -5595,6 +5676,10 @@ export type MailNotificationsUpdateDto = {
    */
   account_created?: boolean | null;
   /**
+   * Backup-completed toggle.
+   */
+  backup_completed?: boolean | null;
+  /**
    * Master toggle.
    */
   enabled?: boolean | null;
@@ -5606,6 +5691,14 @@ export type MailNotificationsUpdateDto = {
    * Reinstall-completed toggle.
    */
   reinstall_completed?: boolean | null;
+  /**
+   * Restore-completed toggle.
+   */
+  restore_completed?: boolean | null;
+  /**
+   * Restore-failed toggle.
+   */
+  restore_failed?: boolean | null;
   /**
    * Subuser-added toggle.
    */
@@ -6632,6 +6725,120 @@ export type PageMeta = {
  * resource crate names in `#[utoipa::path]`, which is why the item type is a
  * parameter rather than a field.
  */
+export type PageOfActivityView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The access token, when the action came through one.
+     */
+    access_token?: string | null;
+    /**
+     * The actor, when known.
+     */
+    actor_id?: string | null;
+    /**
+     * When it happened, RFC 3339.
+     */
+    at: string;
+    /**
+     * The optional description.
+     */
+    description?: string | null;
+    /**
+     * The event name.
+     */
+    event: string;
+    /**
+     * The record id.
+     */
+    id: string;
+    /**
+     * The client address, present only when the caller may see it.
+     */
+    ip?: string | null;
+    /**
+     * Event-specific properties.
+     */
+    properties: unknown;
+    /**
+     * The subjects the event concerns.
+     */
+    subjects: Array<ActivitySubjectView>;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfAlertView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * When acknowledged.
+     */
+    acknowledged_at?: string | null;
+    /**
+     * The administrator who acknowledged it.
+     */
+    acknowledged_by?: string | null;
+    /**
+     * Whether the alert is active.
+     */
+    active: boolean;
+    /**
+     * The alert id.
+     */
+    id: string;
+    /**
+     * The kind.
+     */
+    kind: string;
+    /**
+     * The message.
+     */
+    message: string;
+    /**
+     * The node, when any.
+     */
+    node_id?: string | null;
+    /**
+     * When raised.
+     */
+    raised_at: string;
+    /**
+     * The server, when any.
+     */
+    server_id?: string | null;
+    /**
+     * The severity.
+     */
+    severity: string;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
 export type PageOfAllocationView = {
   /**
    * The items on this page.
@@ -6817,6 +7024,37 @@ export type PageOfAuditLogView = {
  * resource crate names in `#[utoipa::path]`, which is why the item type is a
  * parameter rather than a field.
  */
+export type PageOfBackupHostSchemaView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * Whether the schema is built into the panel.
+     */
+    builtin: boolean;
+    /**
+     * The human label shown in the host form.
+     */
+    label: string;
+    /**
+     * The wire schema name.
+     */
+    name: string;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
 export type PageOfBackupHostView = {
   /**
    * The items on this page.
@@ -6876,6 +7114,10 @@ export type PageOfBackupPlanView = {
      */
     backup_type: string;
     /**
+     * How many chains the chain rotation keeps, when set.
+     */
+    chain_rotation?: number | null;
+    /**
      * Whether archives are compressed.
      */
     compression: boolean;
@@ -6884,13 +7126,33 @@ export type PageOfBackupPlanView = {
      */
     frequency_cron: string;
     /**
+     * The backup host id, when set.
+     */
+    host_id?: string | null;
+    /**
      * The plan id.
      */
     id: string;
     /**
+     * How many incremental members each chain keeps, when set.
+     */
+    incremental_rotation?: number | null;
+    /**
+     * The I/O priority for backup work.
+     */
+    io_priority: string;
+    /**
+     * The I/O speed limit in KiB per second; zero is unlimited.
+     */
+    io_speed_limit: number;
+    /**
      * The plan name.
      */
     name: string;
+    /**
+     * The process priority for backup work.
+     */
+    process_priority: string;
     /**
      * The maximum number of restores, when limited.
      */
@@ -6904,9 +7166,170 @@ export type PageOfBackupPlanView = {
      */
     run_time: string;
     /**
-     * The destination id.
+     * The backup scheme.
      */
-    target: string;
+    scheme: string;
+    /**
+     * The destination id, when set.
+     */
+    target?: string | null;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfBackupView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The archive path once stored.
+     */
+    archive_path?: string | null;
+    /**
+     * The backup type.
+     */
+    backup_type: string;
+    /**
+     * The archive checksum, once reported.
+     */
+    checksum?: string | null;
+    /**
+     * When the node reported completion.
+     */
+    completed_at?: string | null;
+    /**
+     * When it was created.
+     */
+    created_at: string;
+    /**
+     * The legacy destination id, when any.
+     */
+    destination_id?: string | null;
+    /**
+     * The backup host id, when hosted.
+     */
+    host_id?: string | null;
+    /**
+     * The backup id.
+     */
+    id: string;
+    /**
+     * Files and patterns left out of the archive.
+     */
+    ignored_files: Array<string>;
+    /**
+     * Whether the archive includes the server configuration.
+     */
+    include_configuration: boolean;
+    /**
+     * Whether rotation must leave it alone.
+     */
+    locked: boolean;
+    /**
+     * The display name.
+     */
+    name: string;
+    /**
+     * Whether the backup survived its server's deletion.
+     */
+    orphaned: boolean;
+    /**
+     * The plan id, when scheduled.
+     */
+    plan_id?: string | null;
+    /**
+     * Whether a schedule created it.
+     */
+    scheduled: boolean;
+    /**
+     * The server id.
+     */
+    server_id: string;
+    /**
+     * The server name, kept after deletion.
+     */
+    server_name?: string | null;
+    /**
+     * The archive size in bytes.
+     */
+    size_bytes: number;
+    /**
+     * The status.
+     */
+    status: string;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfBandwidthSampleView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * When the sample was taken.
+     */
+    at: string;
+    /**
+     * Bytes transferred in the sample.
+     */
+    bytes: number;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfBandwidthView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The limit in bytes, when set.
+     */
+    limit_bytes?: number | null;
+    /**
+     * The month.
+     */
+    month: string;
+    /**
+     * The server id.
+     */
+    server_id: string;
+    /**
+     * Bytes used.
+     */
+    used_bytes: number;
   }>;
   /**
    * Where this page sits in the whole.
@@ -6954,6 +7377,45 @@ export type PageOfBaremetalView = {
      * Whether the server is powered on.
      */
     powered_on: boolean;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfBatchView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The batch id.
+     */
+    id: string;
+    /**
+     * The items.
+     */
+    items: Array<BatchItemView>;
+    /**
+     * The source node.
+     */
+    source_node: string;
+    /**
+     * The batch status.
+     */
+    status: string;
+    /**
+     * The target node.
+     */
+    target_node: string;
   }>;
   /**
    * Where this page sits in the whole.
@@ -7023,6 +7485,163 @@ export type PageOfCatalogEntryView = {
  * resource crate names in `#[utoipa::path]`, which is why the item type is a
  * parameter rather than a field.
  */
+export type PageOfConsoleSessionView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * How long the session ran, in seconds.
+     */
+    duration_seconds: number;
+    /**
+     * When the session closed, when it has.
+     */
+    ended_at?: string | null;
+    /**
+     * The VNC host.
+     */
+    host: string;
+    /**
+     * The session id.
+     */
+    id: string;
+    /**
+     * The keymap the session used.
+     */
+    keymap: string;
+    /**
+     * The VNC port.
+     */
+    port: number;
+    /**
+     * The server id.
+     */
+    server_id: string;
+    /**
+     * When the session opened.
+     */
+    started_at: string;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfContainerView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * CPU cores granted.
+     */
+    cores: number;
+    /**
+     * The container id.
+     */
+    id: string;
+    /**
+     * The image.
+     */
+    image: string;
+    /**
+     * Memory in megabytes.
+     */
+    memory_mb: number;
+    /**
+     * The container name.
+     */
+    name: string;
+    /**
+     * Published ports.
+     */
+    ports: Array<PortMappingView>;
+    /**
+     * The restart policy.
+     */
+    restart_policy: string;
+    /**
+     * The server hosting it.
+     */
+    server_id: string;
+    /**
+     * The status.
+     */
+    status: string;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfCredentialView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The allowed source addresses, as IPs or CIDRs; empty allows any.
+     */
+    allowed_ips: Array<string>;
+    /**
+     * The credential id.
+     */
+    id: string;
+    /**
+     * The public key id.
+     */
+    key_id: string;
+    /**
+     * Whether calls made with the pair are written to the API log.
+     */
+    logging: boolean;
+    /**
+     * The memo.
+     */
+    memo: string;
+    /**
+     * The owner id.
+     */
+    owner_id: string;
+    /**
+     * Whether the pair is revoked.
+     */
+    revoked: boolean;
+    /**
+     * `admin` or `end_user`.
+     */
+    scope: string;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
 export type PageOfDatabaseHostView = {
   /**
    * The items on this page.
@@ -7068,6 +7687,57 @@ export type PageOfDatabaseHostView = {
      * The administrator user name.
      */
     username: string;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfDeliveryView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * When it ran.
+     */
+    attempted_at: string;
+    /**
+     * The endpoint host.
+     */
+    endpoint_host: string;
+    /**
+     * The failure reason.
+     */
+    error?: string | null;
+    /**
+     * The event.
+     */
+    event: string;
+    /**
+     * The delivery id.
+     */
+    id: string;
+    /**
+     * The payload.
+     */
+    payload: unknown;
+    /**
+     * The HTTP status.
+     */
+    status?: number | null;
+    /**
+     * Whether it succeeded.
+     */
+    success: boolean;
   }>;
   /**
    * Where this page sits in the whole.
@@ -7462,6 +8132,200 @@ export type PageOfEggView = {
  * resource crate names in `#[utoipa::path]`, which is why the item type is a
  * parameter rather than a field.
  */
+export type PageOfEmailTemplateView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The body template.
+     */
+    body: string;
+    /**
+     * The template id.
+     */
+    id: string;
+    /**
+     * The template kind.
+     */
+    kind: string;
+    /**
+     * The subject template.
+     */
+    subject: string;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfEventView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The human label.
+     */
+    label: string;
+    /**
+     * The event name.
+     */
+    name: string;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfExtensionView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * Author name, when the manifest parsed.
+     */
+    author?: string | null;
+    /**
+     * `extension` or `language`, when the manifest parsed.
+     */
+    category?: string | null;
+    /**
+     * Short description, when the manifest parsed.
+     */
+    description?: string | null;
+    /**
+     * Whether the extension is enabled in persisted state.
+     */
+    enabled: boolean;
+    /**
+     * Extension identifier.
+     */
+    id: string;
+    /**
+     * Effective load order; lower values load first.
+     */
+    load_order: number;
+    /**
+     * Display name, when the manifest parsed.
+     */
+    name?: string | null;
+    /**
+     * Panel areas the extension contributes to.
+     */
+    panels: Array<string>;
+    /**
+     * Installed readme text, when present.
+     */
+    readme?: string | null;
+    /**
+     * Effective settings: declared defaults overlaid with saved values.
+     */
+    settings: {
+      [key: string]: string;
+    };
+    /**
+     * Current lifecycle status.
+     */
+    status: ExtensionStatusView;
+    /**
+     * Newer version advertised by the update source.
+     */
+    update_available?: string | null;
+    /**
+     * Optional update source URL.
+     */
+    update_source?: string | null;
+    /**
+     * Installed version, when the manifest parsed.
+     */
+    version?: string | null;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfFileEntryView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The content, when a single file is uploaded.
+     */
+    content?: string | null;
+    /**
+     * Whether the node lets the file manager overwrite the entry.
+     */
+    editable: boolean;
+    /**
+     * Whether it is a directory.
+     */
+    is_dir: boolean;
+    /**
+     * `file`, `directory`, or `symlink`.
+     */
+    kind: string;
+    /**
+     * Modification time in milliseconds since the Unix epoch.
+     */
+    modified_at_unix_ms: number;
+    /**
+     * The last path component.
+     */
+    name: string;
+    /**
+     * The absolute path.
+     */
+    path: string;
+    /**
+     * Permission bits.
+     */
+    permissions: string;
+    /**
+     * Size in bytes.
+     */
+    size_bytes: number;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
 export type PageOfFirewallPlanView = {
   /**
    * The items on this page.
@@ -7569,6 +8433,203 @@ export type PageOfHistoryView = {
      * The server name.
      */
     server_name: string;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfHookView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The extension name.
+     */
+    extension: string;
+    /**
+     * The hook point.
+     */
+    point: string;
+    /**
+     * The execution priority; lower runs first.
+     */
+    priority: number;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfHubExtensionView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * Author name.
+     */
+    author: string;
+    /**
+     * `extension` or `language`.
+     */
+    category: string;
+    /**
+     * SHA-256 hex digest of the archive.
+     */
+    checksum: string;
+    /**
+     * Short description.
+     */
+    description: string;
+    /**
+     * Absolute URL of the extension archive.
+     */
+    download_url: string;
+    /**
+     * Extension identifier.
+     */
+    id: string;
+    /**
+     * Display name.
+     */
+    name: string;
+    /**
+     * Search tags.
+     */
+    tags: Array<string>;
+    /**
+     * Published version.
+     */
+    version: string;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfImportSourceView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The source address.
+     */
+    address: string;
+    /**
+     * The discovered instances.
+     */
+    discovered: Array<DiscoveredInstanceView>;
+    /**
+     * Whether credentials are stored.
+     */
+    has_credentials: boolean;
+    /**
+     * The source id.
+     */
+    id: string;
+    /**
+     * The platform.
+     */
+    platform: string;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfInstalledApplicationView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The access details.
+     */
+    details: {
+      [key: string]: string;
+    };
+    /**
+     * The installer slug.
+     */
+    installer: string;
+    /**
+     * The server.
+     */
+    server_id: string;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfInstallerView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * Access details reported after installation.
+     */
+    access_url: string;
+    /**
+     * The installer slug.
+     */
+    id: string;
+    /**
+     * `panel` or `app`.
+     */
+    kind: string;
+    /**
+     * The display name.
+     */
+    name: string;
+    /**
+     * Supported operating systems.
+     */
+    supported_os: Array<string>;
   }>;
   /**
    * Where this page sits in the whole.
@@ -7798,6 +8859,37 @@ export type PageOfIsoView = {
  * resource crate names in `#[utoipa::path]`, which is why the item type is a
  * parameter rather than a field.
  */
+export type PageOfLinkedIdentityView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The provider-reported email, when known.
+     */
+    email?: string | null;
+    /**
+     * The provider slug.
+     */
+    provider_id: string;
+    /**
+     * The provider subject identifier.
+     */
+    subject: string;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
 export type PageOfLoadBalancerView = {
   /**
    * The items on this page.
@@ -7974,6 +9066,37 @@ export type PageOfMountView = {
  * resource crate names in `#[utoipa::path]`, which is why the item type is a
  * parameter rather than a field.
  */
+export type PageOfNodeGroupView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The group id.
+     */
+    id: string;
+    /**
+     * The group name.
+     */
+    name: string;
+    /**
+     * Member node ids.
+     */
+    nodes: Array<string>;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
 export type PageOfNodeView = {
   /**
    * The items on this page.
@@ -8112,6 +9235,68 @@ export type PageOfNodeView = {
  * resource crate names in `#[utoipa::path]`, which is why the item type is a
  * parameter rather than a field.
  */
+export type PageOfNoticeView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * Whether the notice is active.
+     */
+    active: boolean;
+    /**
+     * The body.
+     */
+    body: string;
+    /**
+     * The notice id.
+     */
+    id: string;
+    /**
+     * The title.
+     */
+    title: string;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfOAuthProviderView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The human label.
+     */
+    label: string;
+    /**
+     * The provider slug.
+     */
+    name: string;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
 export type PageOfOrganizationView = {
   /**
    * The items on this page.
@@ -8190,6 +9375,220 @@ export type PageOfOrphanView = {
  * resource crate names in `#[utoipa::path]`, which is why the item type is a
  * parameter rather than a field.
  */
+export type PageOfPanelBackupView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * When it was taken.
+     */
+    created_at: string;
+    /**
+     * The archive location.
+     */
+    location: string;
+    /**
+     * The archive size in bytes.
+     */
+    size_bytes: number;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfPanelLogView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The level counts across the file.
+     */
+    levels: LogLevelsView;
+    /**
+     * The file name.
+     */
+    name: string;
+    /**
+     * The file size in bytes.
+     */
+    size_bytes: number;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfPasskeyView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * When it was registered.
+     */
+    created_at: string;
+    /**
+     * The passkey id.
+     */
+    id: string;
+    /**
+     * The operator-facing name.
+     */
+    name: string;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfPassthroughView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The VM the device is assigned to, if any.
+     */
+    assigned_to?: string | null;
+    /**
+     * The device id.
+     */
+    id: string;
+    /**
+     * `gpu`, `usb`, or `other`.
+     */
+    kind: string;
+    /**
+     * The reporting node.
+     */
+    node_id: string;
+    /**
+     * The product id.
+     */
+    product_id: string;
+    /**
+     * The vendor id.
+     */
+    vendor_id: string;
+    /**
+     * Whether the device is exposed as a VGA controller.
+     */
+    vga_controller: boolean;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfPlacementView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The node id.
+     */
+    id: string;
+    /**
+     * Operator-facing name.
+     */
+    name: string;
+    /**
+     * `online`, `offline` or `maintenance`.
+     */
+    status: string;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfPoolIpView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The address.
+     */
+    address: string;
+    /**
+     * The address id.
+     */
+    id: string;
+    /**
+     * Whether it is the server's primary address.
+     */
+    primary: boolean;
+    /**
+     * The PTR name, when set.
+     */
+    ptr?: string | null;
+    /**
+     * The server holding it, when assigned.
+     */
+    server_id?: string | null;
+    /**
+     * `free`, `assigned`, `locked`, or `reserved`.
+     */
+    state: string;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
 export type PageOfPoolView = {
   /**
    * The items on this page.
@@ -8227,6 +9626,41 @@ export type PageOfPoolView = {
      * Used space in bytes, when known.
      */
     used_bytes?: number | null;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfPowerActionView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * `start`, `stop`, `restart` or `kill`.
+     */
+    action: string;
+    /**
+     * Why it failed, when it did.
+     */
+    error?: string | null;
+    /**
+     * The account that asked.
+     */
+    requested_by: string;
+    /**
+     * `requested`, `completed` or `failed`.
+     */
+    status: string;
   }>;
   /**
    * Where this page sits in the whole.
@@ -8335,6 +9769,73 @@ export type PageOfRecipeView = {
  * resource crate names in `#[utoipa::path]`, which is why the item type is a
  * parameter rather than a field.
  */
+export type PageOfRestoreView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The archive location, when known.
+     */
+    archive?: string | null;
+    /**
+     * The backup being restored, when any.
+     */
+    backup_id?: string | null;
+    /**
+     * When the restore finished.
+     */
+    completed_at?: string | null;
+    /**
+     * When the restore was accepted.
+     */
+    created_at: string;
+    /**
+     * The failure reason, when failed.
+     */
+    error?: string | null;
+    /**
+     * The backup host, when hosted.
+     */
+    host_id?: string | null;
+    /**
+     * The restore id.
+     */
+    id: string;
+    /**
+     * The server being restored.
+     */
+    server_id: string;
+    /**
+     * The public archive URL, when the restore downloads from a URL.
+     */
+    source_url?: string | null;
+    /**
+     * When the node started restoring.
+     */
+    started_at?: string | null;
+    /**
+     * `pending`, `running`, `completed` or `failed`.
+     */
+    status: string;
+    /**
+     * Whether existing files are removed first.
+     */
+    truncate: boolean;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
 export type PageOfRoleView = {
   /**
    * The items on this page.
@@ -8374,6 +9875,159 @@ export type PageOfRoleView = {
  * resource crate names in `#[utoipa::path]`, which is why the item type is a
  * parameter rather than a field.
  */
+export type PageOfSampleView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * When taken.
+     */
+    at: string;
+    /**
+     * The sample id.
+     */
+    id: string;
+    /**
+     * The metric.
+     */
+    metric: string;
+    /**
+     * The node, when any.
+     */
+    node_id?: string | null;
+    /**
+     * The server, when any.
+     */
+    server_id?: string | null;
+    /**
+     * The value.
+     */
+    value: number;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfScheduleView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * Whether the schedule runs at its next run time.
+     */
+    active: boolean;
+    /**
+     * When the schedule was created.
+     */
+    created_at: string;
+    /**
+     * The cron day-of-month field.
+     */
+    day_of_month: string;
+    /**
+     * The cron day-of-week field.
+     */
+    day_of_week: string;
+    /**
+     * The cron hour field.
+     */
+    hour: string;
+    /**
+     * The schedule id.
+     */
+    id: string;
+    /**
+     * The cron minute field.
+     */
+    minute: string;
+    /**
+     * The cron month field.
+     */
+    month: string;
+    /**
+     * The display name.
+     */
+    name: string;
+    /**
+     * The next computed run.
+     */
+    next_run_at: string;
+    /**
+     * Whether the schedule skips when the server is not online.
+     */
+    online_only: boolean;
+    /**
+     * The server the schedule belongs to.
+     */
+    server_id: string;
+    /**
+     * The schedule's tasks in sequence order.
+     */
+    tasks: Array<ScheduleTaskView>;
+    /**
+     * The IANA time zone name.
+     */
+    timezone: string;
+    /**
+     * When the schedule last changed.
+     */
+    updated_at: string;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfSearchHitView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * Record id.
+     */
+    id: string;
+    /**
+     * Record kind.
+     */
+    kind: string;
+    /**
+     * Display label.
+     */
+    label: string;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
 export type PageOfSecurityGroupView = {
   /**
    * The items on this page.
@@ -8399,6 +10053,162 @@ export type PageOfSecurityGroupView = {
      * Assigned servers.
      */
     servers: Array<string>;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfServerAddressView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The address in text form.
+     */
+    address: string;
+    /**
+     * Whether the address is IPv6.
+     */
+    ipv6: boolean;
+    /**
+     * The pool the address belongs to, when any.
+     */
+    pool_id?: string | null;
+    /**
+     * Whether it is the server's primary IPv4 address.
+     */
+    primary: boolean;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfServerDatabaseView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The host it lives on.
+     */
+    host_id: string;
+    /**
+     * The database id.
+     */
+    id: string;
+    /**
+     * The connection limit, when set.
+     */
+    max_connections?: number | null;
+    /**
+     * The prefixed database name.
+     */
+    name: string;
+    /**
+     * The plaintext password, when revealed.
+     */
+    password?: string | null;
+    /**
+     * The remote access pattern.
+     */
+    remote: string;
+    /**
+     * The prefixed user name.
+     */
+    username: string;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfServerDiskView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The disk format.
+     */
+    format: string;
+    /**
+     * The disk name.
+     */
+    name: string;
+    /**
+     * The node id.
+     */
+    node_id: string;
+    /**
+     * The pool id.
+     */
+    pool_id: string;
+    /**
+     * The server id.
+     */
+    server_id: string;
+    /**
+     * Size in gigabytes.
+     */
+    size_gb: number;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfServerGroupView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The group id.
+     */
+    id: string;
+    /**
+     * Member server ids.
+     */
+    members: Array<string>;
+    /**
+     * The group name.
+     */
+    name: string;
   }>;
   /**
    * Where this page sits in the whole.
@@ -8670,6 +10480,24 @@ export type PageOfStorageServerView = {
  * resource crate names in `#[utoipa::path]`, which is why the item type is a
  * parameter rather than a field.
  */
+export type PageOfString = {
+  /**
+   * The items on this page.
+   */
+  data: Array<string>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
 export type PageOfSubuserView = {
   /**
    * The items on this page.
@@ -8687,6 +10515,37 @@ export type PageOfSubuserView = {
      * The account id.
      */
     user_id: string;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfTaskTypeView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The task action name.
+     */
+    action: string;
+    /**
+     * The extension that contributed the action, when any.
+     */
+    extension?: string | null;
+    /**
+     * The server permissions that authorize the action.
+     */
+    permissions: Array<string>;
   }>;
   /**
    * Where this page sits in the whole.
@@ -8937,6 +10796,69 @@ export type PageOfUserView = {
  * resource crate names in `#[utoipa::path]`, which is why the item type is a
  * parameter rather than a field.
  */
+export type PageOfVariableView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * Default value.
+     */
+    default_value: string;
+    /**
+     * Description.
+     */
+    description: string;
+    /**
+     * The egg that owns the variable.
+     */
+    egg_id: string;
+    /**
+     * Environment variable name.
+     */
+    env_variable: string;
+    /**
+     * The variable id.
+     */
+    id: string;
+    /**
+     * Display name.
+     */
+    name: string;
+    /**
+     * Whether a `required` rule marks the variable required.
+     */
+    required: boolean;
+    /**
+     * Validation rules.
+     */
+    rules: Array<string>;
+    /**
+     * Sort order.
+     */
+    sort_order: number;
+    /**
+     * Whether users may edit the value.
+     */
+    user_editable: boolean;
+    /**
+     * Whether users may view the value.
+     */
+    user_viewable: boolean;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
 export type PageOfVolumeView = {
   /**
    * The items on this page.
@@ -9056,6 +10978,102 @@ export type PageOfVpsPlanView = {
      * The resources.
      */
     resources: ResourcesView;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfWebhookTypeView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * How many attempts the type allows.
+     */
+    max_retries: number;
+    /**
+     * The type name.
+     */
+    name: string;
+    /**
+     * The optional payload template.
+     */
+    payload_template?: string | null;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfWebhookView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * Whether the configuration is soft-deleted.
+     */
+    deleted: boolean;
+    /**
+     * The optional description.
+     */
+    description?: string | null;
+    /**
+     * The endpoint URL.
+     */
+    endpoint: string;
+    /**
+     * The watched events.
+     */
+    events: Array<string>;
+    /**
+     * Extra request headers.
+     */
+    headers: {
+      [key: string]: string;
+    };
+    /**
+     * The configuration id.
+     */
+    id: string;
+    /**
+     * The display name.
+     */
+    name: string;
+    /**
+     * The optional payload template.
+     */
+    payload_template?: string | null;
+    /**
+     * The scope.
+     */
+    scope: string;
+    /**
+     * The server for a server-scoped webhook.
+     */
+    server_id?: string | null;
+    /**
+     * The type name.
+     */
+    type: string;
   }>;
   /**
    * Where this page sits in the whole.
@@ -13900,6 +15918,32 @@ export type WebhookView = {
   type: string;
 };
 
+export type AcmeChallengeData = {
+  body?: never;
+  path: {
+    /**
+     * The ACME challenge token
+     */
+    token: string;
+  };
+  query?: never;
+  url: "/.well-known/acme-challenge/{token}";
+};
+
+export type AcmeChallengeErrors = {
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type AcmeChallengeResponses = {
+  /**
+   * The challenge response
+   */
+  200: unknown;
+};
+
 export type RemotePostActivityData = {
   body: ActivityEnvelope;
   path?: never;
@@ -14300,6 +16344,22 @@ export type ListAccountActivityData = {
      * Only records naming this server.
      */
     server?: string;
+    /**
+     * Sort key: `at`, `event`, or `id`; defaults to `at`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
   };
   url: "/api/v1/activity";
 };
@@ -14312,7 +16372,7 @@ export type ListAccountActivityErrors = {
 };
 
 export type ListAccountActivityResponses = {
-  200: Array<ActivityView>;
+  200: PageOfActivityView;
 };
 
 export type ListAccountActivityResponse =
@@ -14334,6 +16394,22 @@ export type ListAdminActivityData = {
      * Only records naming this server.
      */
     server?: string;
+    /**
+     * Sort key: `at`, `event`, or `id`; defaults to `at`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
   };
   url: "/api/v1/admin/activity";
 };
@@ -14350,7 +16426,7 @@ export type ListAdminActivityErrors = {
 };
 
 export type ListAdminActivityResponses = {
-  200: Array<ActivityView>;
+  200: PageOfActivityView;
 };
 
 export type ListAdminActivityResponse =
@@ -14489,7 +16565,40 @@ export type AdminListServersResponse =
 export type ListAlertsData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Only alerts raised at or after this instant.
+     */
+    since?: string;
+    /**
+     * Only alerts of this kind.
+     */
+    kind?: string;
+    /**
+     * Only alerts with this severity.
+     */
+    severity?: string;
+    /**
+     * Only active (`true`) or acknowledged (`false`) alerts.
+     */
+    active?: boolean;
+    /**
+     * Sort key: `raised_at`, `kind`, `severity`, or `id`; defaults to `raised_at`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/alerts";
 };
 
@@ -14505,7 +16614,7 @@ export type ListAlertsErrors = {
 };
 
 export type ListAlertsResponses = {
-  200: Array<AlertView>;
+  200: PageOfAlertView;
 };
 
 export type ListAlertsResponse = ListAlertsResponses[keyof ListAlertsResponses];
@@ -14614,7 +16723,32 @@ export type GetAllocationResponse =
 export type ListApiCredentialsData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Only credentials in this scope: `admin` or `end_user`.
+     */
+    scope?: string;
+    /**
+     * Only credentials whose memo contains this text, ignoring case.
+     */
+    memo?: string;
+    /**
+     * Sort key: `memo`, `scope`, `key_id`, or `id`; defaults to `memo`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/api-credentials";
 };
 
@@ -14626,7 +16760,7 @@ export type ListApiCredentialsErrors = {
 };
 
 export type ListApiCredentialsResponses = {
-  200: Array<CredentialView>;
+  200: PageOfCredentialView;
 };
 
 export type ListApiCredentialsResponse =
@@ -14842,7 +16976,28 @@ export type CreateBackupHostResponse =
 export type ListBackupHostSchemasData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Only schemas whose name or label contains this text, ignoring case.
+     */
+    name?: string;
+    /**
+     * Sort key: `name` or `label`; defaults to `name`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/backup-hosts/schemas";
 };
 
@@ -14858,7 +17013,7 @@ export type ListBackupHostSchemasErrors = {
 };
 
 export type ListBackupHostSchemasResponses = {
-  200: Array<BackupHostSchemaView>;
+  200: PageOfBackupHostSchemaView;
 };
 
 export type ListBackupHostSchemasResponse =
@@ -15030,7 +17185,32 @@ export type ListBackupHistoryResponse =
 export type ListOrphanedBackupsData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Only backups whose name contains this text, ignoring case.
+     */
+    name?: string;
+    /**
+     * Only backups in this status.
+     */
+    status?: string;
+    /**
+     * Sort key: `created_at`, `name`, `status`, `size_bytes`, or `id`; defaults to `created_at`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/backups/orphaned";
 };
 
@@ -15042,7 +17222,7 @@ export type ListOrphanedBackupsErrors = {
 };
 
 export type ListOrphanedBackupsResponses = {
-  200: Array<BackupView>;
+  200: PageOfBackupView;
 };
 
 export type ListOrphanedBackupsResponse =
@@ -15051,7 +17231,28 @@ export type ListOrphanedBackupsResponse =
 export type ListPanelBackupsData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Only backups whose location contains this text, ignoring case.
+     */
+    location?: string;
+    /**
+     * Sort key: `created_at`, `location`, or `size_bytes`; defaults to `created_at`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/backups/panel";
 };
 
@@ -15067,7 +17268,7 @@ export type ListPanelBackupsErrors = {
 };
 
 export type ListPanelBackupsResponses = {
-  200: Array<PanelBackupView>;
+  200: PageOfPanelBackupView;
 };
 
 export type ListPanelBackupsResponse =
@@ -16917,7 +19118,32 @@ export type ListEggVariablesData = {
      */
     id: string;
   };
-  query?: never;
+  query?: {
+    /**
+     * Only variables whose name contains this text, ignoring case.
+     */
+    name?: string;
+    /**
+     * Only variables whose environment name contains this text, ignoring case.
+     */
+    env_variable?: string;
+    /**
+     * Sort key: `sort_order`, `name`, `env_variable`, or `id`; defaults to `sort_order`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/eggs/{id}/variables";
 };
 
@@ -16937,7 +19163,7 @@ export type ListEggVariablesErrors = {
 };
 
 export type ListEggVariablesResponses = {
-  200: Array<VariableView>;
+  200: PageOfVariableView;
 };
 
 export type ListEggVariablesResponse =
@@ -17219,7 +19445,28 @@ export type SaveEmailSettingsResponse =
 export type ListEmailTemplatesData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Only templates of this kind.
+     */
+    kind?: string;
+    /**
+     * Sort key: `kind` or `id`; defaults to `kind`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/email/templates";
 };
 
@@ -17235,7 +19482,7 @@ export type ListEmailTemplatesErrors = {
 };
 
 export type ListEmailTemplatesResponses = {
-  200: Array<EmailTemplateView>;
+  200: PageOfEmailTemplateView;
 };
 
 export type ListEmailTemplatesResponse =
@@ -17382,6 +19629,30 @@ export type ListExtensionsData = {
      * Filter by category: `extension` or `language`.
      */
     category?: string;
+    /**
+     * Only extensions whose id or name contains this text, ignoring case.
+     */
+    name?: string;
+    /**
+     * Only extensions whose status contains this text, ignoring case.
+     */
+    status?: string;
+    /**
+     * Sort key: `name`, `id`, or `load_order`; defaults to `name`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
   };
   url: "/api/v1/extensions";
 };
@@ -17402,7 +19673,7 @@ export type ListExtensionsErrors = {
 };
 
 export type ListExtensionsResponses = {
-  200: Array<ExtensionView>;
+  200: PageOfExtensionView;
 };
 
 export type ListExtensionsResponse =
@@ -17424,6 +19695,22 @@ export type BrowseExtensionHubData = {
      * Restrict to one tag.
      */
     tag?: string;
+    /**
+     * Sort key: `name`, `id`, or `version`; defaults to `name`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
   };
   url: "/api/v1/extensions/hub";
 };
@@ -17448,7 +19735,7 @@ export type BrowseExtensionHubErrors = {
 };
 
 export type BrowseExtensionHubResponses = {
-  200: Array<HubExtensionView>;
+  200: PageOfHubExtensionView;
 };
 
 export type BrowseExtensionHubResponse =
@@ -17470,6 +19757,22 @@ export type SearchExtensionHubData = {
      * Restrict to one tag.
      */
     tag?: string;
+    /**
+     * Sort key: `name`, `id`, or `version`; defaults to `name`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
   };
   url: "/api/v1/extensions/hub/search";
 };
@@ -17494,7 +19797,7 @@ export type SearchExtensionHubErrors = {
 };
 
 export type SearchExtensionHubResponses = {
-  200: Array<HubExtensionView>;
+  200: PageOfHubExtensionView;
 };
 
 export type SearchExtensionHubResponse =
@@ -18214,14 +20517,47 @@ export type SetFirewallPlanRulesResponses = {
 export type SetFirewallPlanRulesResponse =
   SetFirewallPlanRulesResponses[keyof SetFirewallPlanRulesResponses];
 
+export type HealthData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/health";
+};
+
+export type HealthResponses = {
+  200: Health;
+};
+
+export type HealthResponse = HealthResponses[keyof HealthResponses];
+
 export type ListHooksData = {
   body?: never;
   path?: never;
-  query: {
+  query?: {
     /**
-     * The hook point
+     * The hook point.
      */
-    point: string;
+    point?: string;
+    /**
+     * Only hooks whose extension contains this text, ignoring case.
+     */
+    extension?: string;
+    /**
+     * Sort key: `priority`, `extension`, or `point`; defaults to `priority`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
   };
   url: "/api/v1/hooks";
 };
@@ -18238,7 +20574,7 @@ export type ListHooksErrors = {
 };
 
 export type ListHooksResponses = {
-  200: Array<HookView>;
+  200: PageOfHookView;
 };
 
 export type ListHooksResponse = ListHooksResponses[keyof ListHooksResponses];
@@ -18312,7 +20648,32 @@ export type UnregisterHookResponse =
 export type ListImportSourcesData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Only sources of this platform.
+     */
+    platform?: string;
+    /**
+     * Only sources whose address contains this text, ignoring case.
+     */
+    address?: string;
+    /**
+     * Sort key: `platform`, `address`, or `id`; defaults to `platform`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/imports";
 };
 
@@ -18328,7 +20689,7 @@ export type ListImportSourcesErrors = {
 };
 
 export type ListImportSourcesResponses = {
-  200: Array<ImportSourceView>;
+  200: PageOfImportSourceView;
 };
 
 export type ListImportSourcesResponse =
@@ -18667,7 +21028,32 @@ export type ValidateInstallerSessionResponse =
 export type ListInstallersData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Only installers whose name contains this text, ignoring case.
+     */
+    name?: string;
+    /**
+     * Only installers of this kind: `panel` or `app`.
+     */
+    kind?: string;
+    /**
+     * Sort key: `name`, `kind`, or `id`; defaults to `name`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/installers";
 };
 
@@ -18679,7 +21065,7 @@ export type ListInstallersErrors = {
 };
 
 export type ListInstallersResponses = {
-  200: Array<InstallerView>;
+  200: PageOfInstallerView;
 };
 
 export type ListInstallersResponse =
@@ -18836,7 +21222,32 @@ export type ListPoolAddressesData = {
      */
     id: string;
   };
-  query?: never;
+  query?: {
+    /**
+     * Only addresses containing this text.
+     */
+    address?: string;
+    /**
+     * Only addresses in this state.
+     */
+    state?: string;
+    /**
+     * Sort key: `address`, `state`, or `id`; defaults to `address`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/ip-pools/{id}/addresses";
 };
 
@@ -18856,7 +21267,7 @@ export type ListPoolAddressesErrors = {
 };
 
 export type ListPoolAddressesResponses = {
-  200: Array<PoolIpView>;
+  200: PageOfPoolIpView;
 };
 
 export type ListPoolAddressesResponse =
@@ -19599,7 +22010,28 @@ export type ListMountEggsData = {
      */
     id: string;
   };
-  query?: never;
+  query?: {
+    /**
+     * Only ids containing this text, ignoring case.
+     */
+    id?: string;
+    /**
+     * Sort key: `id`; defaults to `id`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/mounts/{id}/eggs";
 };
 
@@ -19615,7 +22047,7 @@ export type ListMountEggsErrors = {
 };
 
 export type ListMountEggsResponses = {
-  200: Array<string>;
+  200: PageOfString;
 };
 
 export type ListMountEggsResponse =
@@ -19703,7 +22135,28 @@ export type ListMountNodesData = {
      */
     id: string;
   };
-  query?: never;
+  query?: {
+    /**
+     * Only ids containing this text, ignoring case.
+     */
+    id?: string;
+    /**
+     * Sort key: `id`; defaults to `id`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/mounts/{id}/nodes";
 };
 
@@ -19719,7 +22172,7 @@ export type ListMountNodesErrors = {
 };
 
 export type ListMountNodesResponses = {
-  200: Array<string>;
+  200: PageOfString;
 };
 
 export type ListMountNodesResponse =
@@ -19807,7 +22260,28 @@ export type ListMountServersData = {
      */
     id: string;
   };
-  query?: never;
+  query?: {
+    /**
+     * Only ids containing this text, ignoring case.
+     */
+    id?: string;
+    /**
+     * Sort key: `id`; defaults to `id`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/mounts/{id}/servers";
 };
 
@@ -19823,7 +22297,7 @@ export type ListMountServersErrors = {
 };
 
 export type ListMountServersResponses = {
-  200: Array<string>;
+  200: PageOfString;
 };
 
 export type ListMountServersResponse =
@@ -19961,7 +22435,28 @@ export type ReportNodeResetResponse =
 export type ListNodeGroupsData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Only groups whose name contains this text, ignoring case.
+     */
+    name?: string;
+    /**
+     * Sort key: `name` or `id`; defaults to `name`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/node-groups";
 };
 
@@ -19977,7 +22472,7 @@ export type ListNodeGroupsErrors = {
 };
 
 export type ListNodeGroupsResponses = {
-  200: Array<NodeGroupView>;
+  200: PageOfNodeGroupView;
 };
 
 export type ListNodeGroupsResponse =
@@ -20189,6 +22684,30 @@ export type ListDeployableNodesData = {
      * Requested tags, comma-separated; the node must carry every one.
      */
     tags?: string;
+    /**
+     * Only nodes whose name contains this text, ignoring case.
+     */
+    name?: string;
+    /**
+     * Only nodes in this status: `online`, `offline`, or `maintenance`.
+     */
+    status?: string;
+    /**
+     * Sort key: `name`, `status`, `location`, or `id`; defaults to `name`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
   };
   url: "/api/v1/nodes/deployable";
 };
@@ -20201,7 +22720,7 @@ export type ListDeployableNodesErrors = {
 };
 
 export type ListDeployableNodesResponses = {
-  200: Array<NodeView>;
+  200: PageOfNodeView;
 };
 
 export type ListDeployableNodesResponse =
@@ -20210,7 +22729,32 @@ export type ListDeployableNodesResponse =
 export type ListPlacementData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Only nodes whose name contains this text, ignoring case.
+     */
+    name?: string;
+    /**
+     * Only nodes in this status: `online`, `offline`, or `maintenance`.
+     */
+    status?: string;
+    /**
+     * Sort key: `name`, `status`, or `id`; defaults to `name`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/nodes/placement";
 };
 
@@ -20222,7 +22766,7 @@ export type ListPlacementErrors = {
 };
 
 export type ListPlacementResponses = {
-  200: Array<PlacementView>;
+  200: PageOfPlacementView;
 };
 
 export type ListPlacementResponse =
@@ -20917,7 +23461,36 @@ export type ListNodeSamplesData = {
      */
     id: string;
   };
-  query?: never;
+  query?: {
+    /**
+     * The metric.
+     */
+    metric?: string;
+    /**
+     * The start instant.
+     */
+    from?: string;
+    /**
+     * The end instant.
+     */
+    to?: string;
+    /**
+     * Sort key: `at`, `metric`, `value`, or `id`; defaults to `at`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/nodes/{id}/samples";
 };
 
@@ -20933,7 +23506,7 @@ export type ListNodeSamplesErrors = {
 };
 
 export type ListNodeSamplesResponses = {
-  200: Array<SampleView>;
+  200: PageOfSampleView;
 };
 
 export type ListNodeSamplesResponse =
@@ -20973,6 +23546,37 @@ export type RecordNodeSampleResponses = {
 export type RecordNodeSampleResponse =
   RecordNodeSampleResponses[keyof RecordNodeSampleResponses];
 
+export type StreamNodeStatsData = {
+  body?: never;
+  path: {
+    /**
+     * The node id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/nodes/{id}/stats/stream";
+};
+
+export type StreamNodeStatsErrors = {
+  /**
+   * not a websocket upgrade
+   */
+  400: unknown;
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
 export type OpenNodeTerminalData = {
   body: OpenNodeTerminal;
   path: {
@@ -21011,6 +23615,54 @@ export type OpenNodeTerminalResponses = {
 export type OpenNodeTerminalResponse =
   OpenNodeTerminalResponses[keyof OpenNodeTerminalResponses];
 
+export type OpenNodeTerminalSocketData = {
+  body?: never;
+  path: {
+    /**
+     * The node id
+     */
+    id: string;
+  };
+  query: {
+    /**
+     * The server on the node the terminal runs commands in
+     */
+    server: string;
+    /**
+     * The session opened before attaching, when any
+     */
+    session?: string;
+  };
+  url: "/api/v1/nodes/{id}/terminal/ws";
+};
+
+export type OpenNodeTerminalSocketErrors = {
+  /**
+   * not a websocket upgrade
+   */
+  400: unknown;
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * rate limited
+   */
+  429: unknown;
+  /**
+   * server has no instance
+   */
+  502: unknown;
+};
+
 export type ListTransferBatchesData = {
   body?: never;
   path: {
@@ -21019,7 +23671,28 @@ export type ListTransferBatchesData = {
      */
     id: string;
   };
-  query?: never;
+  query?: {
+    /**
+     * Only batches whose status contains this text, ignoring case.
+     */
+    status?: string;
+    /**
+     * Sort key: `status`, `id`, `source_node`, or `target_node`; defaults to `status`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/nodes/{id}/transfer-batches";
 };
 
@@ -21031,7 +23704,7 @@ export type ListTransferBatchesErrors = {
 };
 
 export type ListTransferBatchesResponses = {
-  200: Array<BatchView>;
+  200: PageOfBatchView;
 };
 
 export type ListTransferBatchesResponse =
@@ -21134,7 +23807,32 @@ export type SetNodeVirtualizationResponse =
 export type ListNoticesData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Only notices whose title contains this text, ignoring case.
+     */
+    title?: string;
+    /**
+     * Only active (`true`) or inactive (`false`) notices.
+     */
+    active?: boolean;
+    /**
+     * Sort key: `title` or `id`; defaults to `title`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/notices";
 };
 
@@ -21146,7 +23844,7 @@ export type ListNoticesErrors = {
 };
 
 export type ListNoticesResponses = {
-  200: Array<NoticeView>;
+  200: PageOfNoticeView;
 };
 
 export type ListNoticesResponse =
@@ -21247,6 +23945,20 @@ export type DismissNoticeResponses = {
 
 export type DismissNoticeResponse =
   DismissNoticeResponses[keyof DismissNoticeResponses];
+
+export type GetOpenApiDocumentData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/openapi.json";
+};
+
+export type GetOpenApiDocumentResponses = {
+  /**
+   * The OpenAPI document
+   */
+  200: unknown;
+};
 
 export type ListOrganizationsData = {
   body?: never;
@@ -22027,7 +24739,28 @@ export type SaveLicenseResponse =
 export type ListPanelLogsData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Only files whose name contains this text, ignoring case.
+     */
+    name?: string;
+    /**
+     * Sort key: `name` or `size_bytes`; defaults to `name`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/panel/logs";
 };
 
@@ -22047,7 +24780,7 @@ export type ListPanelLogsErrors = {
 };
 
 export type ListPanelLogsResponses = {
-  200: Array<PanelLogView>;
+  200: PageOfPanelLogView;
 };
 
 export type ListPanelLogsResponse =
@@ -22498,12 +25231,33 @@ export type GetPanelUpdateStatusResponse =
 export type ListPasskeysData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Only passkeys whose name contains this text, ignoring case.
+     */
+    name?: string;
+    /**
+     * Sort key: `created_at`, `name`, or `id`; defaults to `created_at`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/passkeys";
 };
 
 export type ListPasskeysResponses = {
-  200: Array<PasskeyView>;
+  200: PageOfPasskeyView;
 };
 
 export type ListPasskeysResponse =
@@ -22618,7 +25372,32 @@ export type RemovePasskeyResponse =
 export type ListPassthroughDevicesData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Only devices of this kind: `gpu`, `usb`, or `other`.
+     */
+    kind?: string;
+    /**
+     * Only devices whose vendor id contains this text.
+     */
+    vendor_id?: string;
+    /**
+     * Sort key: `kind`, `vendor_id`, `node_id`, or `id`; defaults to `kind`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/passthrough";
 };
 
@@ -22634,7 +25413,7 @@ export type ListPassthroughDevicesErrors = {
 };
 
 export type ListPassthroughDevicesResponses = {
-  200: Array<PassthroughView>;
+  200: PageOfPassthroughView;
 };
 
 export type ListPassthroughDevicesResponse =
@@ -23132,9 +25911,29 @@ export type SearchPanelData = {
   path?: never;
   query: {
     /**
-     * The search text
+     * The text to search for.
      */
     q: string;
+    /**
+     * Only hits of this kind.
+     */
+    kind?: string;
+    /**
+     * Sort key: `label`, `kind`, or `id`; defaults to `label`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
   };
   url: "/api/v1/search";
 };
@@ -23147,7 +25946,7 @@ export type SearchPanelErrors = {
 };
 
 export type SearchPanelResponses = {
-  200: Array<SearchHitView>;
+  200: PageOfSearchHitView;
 };
 
 export type SearchPanelResponse =
@@ -23381,7 +26180,28 @@ export type SaveLoginThrottleResponse =
 export type ListServerGroupsData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Only groups whose name contains this text, ignoring case.
+     */
+    name?: string;
+    /**
+     * Sort key: `name` or `id`; defaults to `name`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/server-groups";
 };
 
@@ -23397,7 +26217,7 @@ export type ListServerGroupsErrors = {
 };
 
 export type ListServerGroupsResponses = {
-  200: Array<ServerGroupView>;
+  200: PageOfServerGroupView;
 };
 
 export type ListServerGroupsResponse =
@@ -23823,6 +26643,22 @@ export type ListServerActivityData = {
      * Only records naming this server.
      */
     server?: string;
+    /**
+     * Sort key: `at`, `event`, or `id`; defaults to `at`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
   };
   url: "/api/v1/servers/{id}/activity";
 };
@@ -23843,7 +26679,7 @@ export type ListServerActivityErrors = {
 };
 
 export type ListServerActivityResponses = {
-  200: Array<ActivityView>;
+  200: PageOfActivityView;
 };
 
 export type ListServerActivityResponse =
@@ -23857,7 +26693,32 @@ export type ListServerAddressesData = {
      */
     id: string;
   };
-  query?: never;
+  query?: {
+    /**
+     * Only addresses containing this text.
+     */
+    address?: string;
+    /**
+     * Only IPv6 (`true`) or IPv4 (`false`) addresses.
+     */
+    ipv6?: boolean;
+    /**
+     * Sort key: `address` or `pool_id`; defaults to `address`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/servers/{id}/addresses";
 };
 
@@ -23873,7 +26734,7 @@ export type ListServerAddressesErrors = {
 };
 
 export type ListServerAddressesResponses = {
-  200: Array<ServerAddressView>;
+  200: PageOfServerAddressView;
 };
 
 export type ListServerAddressesResponse =
@@ -23887,7 +26748,32 @@ export type ListServerAllocationsData = {
      */
     id: string;
   };
-  query?: never;
+  query?: {
+    /**
+     * Only allocations whose ip contains this text.
+     */
+    ip?: string;
+    /**
+     * Only allocations whose alias contains this text, ignoring case.
+     */
+    alias?: string;
+    /**
+     * Sort key: `port`, `address`, `alias`, or `id`; defaults to `port`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/servers/{id}/allocations";
 };
 
@@ -23903,7 +26789,7 @@ export type ListServerAllocationsErrors = {
 };
 
 export type ListServerAllocationsResponses = {
-  200: Array<AllocationView>;
+  200: PageOfAllocationView;
 };
 
 export type ListServerAllocationsResponse =
@@ -24022,7 +26908,28 @@ export type ListInstalledApplicationsData = {
      */
     id: string;
   };
-  query?: never;
+  query?: {
+    /**
+     * Only applications whose installer contains this text, ignoring case.
+     */
+    installer?: string;
+    /**
+     * Sort key: `installer` or `server_id`; defaults to `installer`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/servers/{id}/applications";
 };
 
@@ -24038,7 +26945,7 @@ export type ListInstalledApplicationsErrors = {
 };
 
 export type ListInstalledApplicationsResponses = {
-  200: Array<InstalledApplicationView>;
+  200: PageOfInstalledApplicationView;
 };
 
 export type ListInstalledApplicationsResponse =
@@ -24052,7 +26959,32 @@ export type ListServerBackupsData = {
      */
     id: string;
   };
-  query?: never;
+  query?: {
+    /**
+     * Only backups whose name contains this text, ignoring case.
+     */
+    name?: string;
+    /**
+     * Only backups in this status.
+     */
+    status?: string;
+    /**
+     * Sort key: `created_at`, `name`, `status`, `size_bytes`, or `id`; defaults to `created_at`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/servers/{id}/backups";
 };
 
@@ -24068,7 +27000,7 @@ export type ListServerBackupsErrors = {
 };
 
 export type ListServerBackupsResponses = {
-  200: Array<BackupView>;
+  200: PageOfBackupView;
 };
 
 export type ListServerBackupsResponse =
@@ -24216,7 +27148,28 @@ export type ListServerBandwidthData = {
      */
     id: string;
   };
-  query?: never;
+  query?: {
+    /**
+     * Only records for this month, `YYYY-MM`.
+     */
+    month?: string;
+    /**
+     * Sort key: `month`, `used_bytes`, or `server_id`; defaults to `month`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/servers/{id}/bandwidth";
 };
 
@@ -24232,7 +27185,7 @@ export type ListServerBandwidthErrors = {
 };
 
 export type ListServerBandwidthResponses = {
-  200: Array<BandwidthView>;
+  200: PageOfBandwidthView;
 };
 
 export type ListServerBandwidthResponse =
@@ -24316,13 +27269,29 @@ export type ServerBandwidthHistoryData = {
   };
   query?: {
     /**
-     * Start instant, RFC 3339
+     * Start instant, RFC 3339.
      */
     from?: string;
     /**
-     * End instant, RFC 3339
+     * End instant, RFC 3339.
      */
     to?: string;
+    /**
+     * Sort key: `at` or `bytes`; defaults to `at`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
   };
   url: "/api/v1/servers/{id}/bandwidth/history";
 };
@@ -24339,7 +27308,7 @@ export type ServerBandwidthHistoryErrors = {
 };
 
 export type ServerBandwidthHistoryResponses = {
-  200: Array<BandwidthSampleView>;
+  200: PageOfBandwidthSampleView;
 };
 
 export type ServerBandwidthHistoryResponse =
@@ -24529,7 +27498,28 @@ export type ListServerCommandHistoryData = {
      */
     id: string;
   };
-  query?: never;
+  query?: {
+    /**
+     * Only commands containing this text, ignoring case.
+     */
+    command?: string;
+    /**
+     * Sort key: `command`; defaults to `command`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/servers/{id}/commands/history";
 };
 
@@ -24545,7 +27535,7 @@ export type ListServerCommandHistoryErrors = {
 };
 
 export type ListServerCommandHistoryResponses = {
-  200: Array<string>;
+  200: PageOfString;
 };
 
 export type ListServerCommandHistoryResponse =
@@ -24661,7 +27651,7 @@ export type SetServerConfigurationResponses = {
 export type SetServerConfigurationResponse =
   SetServerConfigurationResponses[keyof SetServerConfigurationResponses];
 
-export type ListServerConsoleSessionsData = {
+export type OpenServerConsoleData = {
   body?: never;
   path: {
     /**
@@ -24670,6 +27660,62 @@ export type ListServerConsoleSessionsData = {
     id: string;
   };
   query?: never;
+  url: "/api/v1/servers/{id}/console";
+};
+
+export type OpenServerConsoleErrors = {
+  /**
+   * not a websocket upgrade
+   */
+  400: unknown;
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * rate limited
+   */
+  429: unknown;
+};
+
+export type ListServerConsoleSessionsData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: {
+    /**
+     * Only sessions whose host contains this text, ignoring case.
+     */
+    host?: string;
+    /**
+     * Sort key: `started_at`, `id`, `server_id`, or `host`; defaults to `started_at`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/servers/{id}/console-sessions";
 };
 
@@ -24685,7 +27731,7 @@ export type ListServerConsoleSessionsErrors = {
 };
 
 export type ListServerConsoleSessionsResponses = {
-  200: Array<ConsoleSessionView>;
+  200: PageOfConsoleSessionView;
 };
 
 export type ListServerConsoleSessionsResponse =
@@ -24699,7 +27745,36 @@ export type ListContainersData = {
      */
     id: string;
   };
-  query?: never;
+  query?: {
+    /**
+     * Only containers whose name contains this text, ignoring case.
+     */
+    name?: string;
+    /**
+     * Only containers whose image contains this text, ignoring case.
+     */
+    image?: string;
+    /**
+     * Only containers in this status.
+     */
+    status?: string;
+    /**
+     * Sort key: `name`, `status`, `image`, or `id`; defaults to `name`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/servers/{id}/containers";
 };
 
@@ -24719,7 +27794,7 @@ export type ListContainersErrors = {
 };
 
 export type ListContainersResponses = {
-  200: Array<ContainerView>;
+  200: PageOfContainerView;
 };
 
 export type ListContainersResponse =
@@ -24775,7 +27850,28 @@ export type ListContainerImagesData = {
      */
     id: string;
   };
-  query?: never;
+  query?: {
+    /**
+     * Only images containing this text, ignoring case.
+     */
+    image?: string;
+    /**
+     * Sort key: `image`; defaults to `image`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/servers/{id}/containers/images";
 };
 
@@ -24795,7 +27891,7 @@ export type ListContainerImagesErrors = {
 };
 
 export type ListContainerImagesResponses = {
-  200: Array<string>;
+  200: PageOfString;
 };
 
 export type ListContainerImagesResponse =
@@ -24965,7 +28061,32 @@ export type ListServerDatabasesData = {
      */
     id: string;
   };
-  query?: never;
+  query?: {
+    /**
+     * Only databases whose name contains this text, ignoring case.
+     */
+    name?: string;
+    /**
+     * Only databases whose remote pattern contains this text, ignoring case.
+     */
+    remote?: string;
+    /**
+     * Sort key: `name`, `username`, `host_id`, or `id`; defaults to `name`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/servers/{id}/databases";
 };
 
@@ -24985,7 +28106,7 @@ export type ListServerDatabasesErrors = {
 };
 
 export type ListServerDatabasesResponses = {
-  200: Array<ServerDatabaseView>;
+  200: PageOfServerDatabaseView;
 };
 
 export type ListServerDatabasesResponse =
@@ -25174,7 +28295,32 @@ export type ListServerDisksData = {
      */
     id: string;
   };
-  query?: never;
+  query?: {
+    /**
+     * Only disks whose name contains this text, ignoring case.
+     */
+    name?: string;
+    /**
+     * Only disks whose format contains this text, ignoring case.
+     */
+    format?: string;
+    /**
+     * Sort key: `name`, `pool_id`, or `size_gb`; defaults to `name`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/servers/{id}/disks";
 };
 
@@ -25190,7 +28336,7 @@ export type ListServerDisksErrors = {
 };
 
 export type ListServerDisksResponses = {
-  200: Array<ServerDiskView>;
+  200: PageOfServerDiskView;
 };
 
 export type ListServerDisksResponse =
@@ -25251,9 +28397,33 @@ export type ListServerFilesData = {
   };
   query?: {
     /**
-     * The directory to list
+     * The directory to list; defaults to the root.
      */
     path?: string;
+    /**
+     * Only entries whose name contains this text, ignoring case.
+     */
+    name?: string;
+    /**
+     * Only entries of this kind: `file`, `directory`, or `symlink`.
+     */
+    kind?: string;
+    /**
+     * Sort key: `name`, `path`, `kind`, `size_bytes`, or `modified_at_unix_ms`; defaults to `name`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
   };
   url: "/api/v1/servers/{id}/files";
 };
@@ -25278,7 +28448,7 @@ export type ListServerFilesErrors = {
 };
 
 export type ListServerFilesResponses = {
-  200: Array<FileEntryView>;
+  200: PageOfFileEntryView;
 };
 
 export type ListServerFilesResponse =
@@ -25653,13 +28823,33 @@ export type SearchServerFilesData = {
   };
   query: {
     /**
-     * The directory to search under
+     * The root to search under; defaults to the root.
      */
     path?: string;
     /**
-     * The pattern to match
+     * The pattern to match.
      */
     pattern: string;
+    /**
+     * Only entries of this kind: `file`, `directory`, or `symlink`.
+     */
+    kind?: string;
+    /**
+     * Sort key: `name`, `path`, `kind`, `size_bytes`, or `modified_at_unix_ms`; defaults to `name`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
   };
   url: "/api/v1/servers/{id}/files/search";
 };
@@ -25684,7 +28874,7 @@ export type SearchServerFilesErrors = {
 };
 
 export type SearchServerFilesResponses = {
-  200: Array<FileEntryView>;
+  200: PageOfFileEntryView;
 };
 
 export type SearchServerFilesResponse =
@@ -26101,7 +29291,32 @@ export type ListServerIpLogData = {
      */
     id: string;
   };
-  query?: never;
+  query?: {
+    /**
+     * Only entries whose address contains this text.
+     */
+    address?: string;
+    /**
+     * Only entries whose action contains this text, ignoring case.
+     */
+    action?: string;
+    /**
+     * Sort key: `at`, `address`, `action`, or `id`; defaults to `at`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/servers/{id}/ip-log";
 };
 
@@ -26117,7 +29332,7 @@ export type ListServerIpLogErrors = {
 };
 
 export type ListServerIpLogResponses = {
-  200: Array<IpLogView>;
+  200: PageOfIpLogView;
 };
 
 export type ListServerIpLogResponse =
@@ -26373,7 +29588,32 @@ export type ListServerMountsData = {
      */
     id: string;
   };
-  query?: never;
+  query?: {
+    /**
+     * Only mounts whose name contains this text, ignoring case.
+     */
+    name?: string;
+    /**
+     * Only mounts whose target path contains this text, ignoring case.
+     */
+    target?: string;
+    /**
+     * Sort key: `name`, `target`, `source`, or `id`; defaults to `name`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/servers/{id}/mounts";
 };
 
@@ -26393,7 +29633,7 @@ export type ListServerMountsErrors = {
 };
 
 export type ListServerMountsResponses = {
-  200: Array<MountView>;
+  200: PageOfMountView;
 };
 
 export type ListServerMountsResponse =
@@ -26643,11 +29883,32 @@ export type ListPowerActionsData = {
   body?: never;
   path: {
     /**
-     * The resource id
+     * The server id
      */
     id: string;
   };
-  query?: never;
+  query?: {
+    /**
+     * Only actions whose action or status contains this text, ignoring case.
+     */
+    status?: string;
+    /**
+     * Sort key: `action`, `status`, or `requested_by`; defaults to `action`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/servers/{id}/power-actions";
 };
 
@@ -26663,7 +29924,7 @@ export type ListPowerActionsErrors = {
 };
 
 export type ListPowerActionsResponses = {
-  200: Array<PowerActionView>;
+  200: PageOfPowerActionView;
 };
 
 export type ListPowerActionsResponse =
@@ -26923,7 +30184,28 @@ export type ListServerRestoresData = {
      */
     id: string;
   };
-  query?: never;
+  query?: {
+    /**
+     * Only restores whose status contains this text, ignoring case.
+     */
+    status?: string;
+    /**
+     * Sort key: `created_at`, `status`, or `id`; defaults to `created_at`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/servers/{id}/restores";
 };
 
@@ -26939,7 +30221,7 @@ export type ListServerRestoresErrors = {
 };
 
 export type ListServerRestoresResponses = {
-  200: Array<RestoreView>;
+  200: PageOfRestoreView;
 };
 
 export type ListServerRestoresResponse =
@@ -26991,7 +30273,36 @@ export type ListServerSamplesData = {
      */
     id: string;
   };
-  query?: never;
+  query?: {
+    /**
+     * The metric.
+     */
+    metric?: string;
+    /**
+     * The start instant.
+     */
+    from?: string;
+    /**
+     * The end instant.
+     */
+    to?: string;
+    /**
+     * Sort key: `at`, `metric`, `value`, or `id`; defaults to `at`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/servers/{id}/samples";
 };
 
@@ -27007,7 +30318,7 @@ export type ListServerSamplesErrors = {
 };
 
 export type ListServerSamplesResponses = {
-  200: Array<SampleView>;
+  200: PageOfSampleView;
 };
 
 export type ListServerSamplesResponse =
@@ -27055,7 +30366,32 @@ export type ListServerSchedulesData = {
      */
     id: string;
   };
-  query?: never;
+  query?: {
+    /**
+     * Only schedules whose name contains this text, ignoring case.
+     */
+    name?: string;
+    /**
+     * Only active (`true`) or inactive (`false`) schedules.
+     */
+    active?: boolean;
+    /**
+     * Sort key: `name`, `next_run_at`, `created_at`, or `id`; defaults to `name`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/servers/{id}/schedules";
 };
 
@@ -27075,7 +30411,7 @@ export type ListServerSchedulesErrors = {
 };
 
 export type ListServerSchedulesResponses = {
-  200: Array<ScheduleView>;
+  200: PageOfScheduleView;
 };
 
 export type ListServerSchedulesResponse =
@@ -27753,6 +31089,41 @@ export type UpdateServerStartupVariableResponses = {
 export type UpdateServerStartupVariableResponse =
   UpdateServerStartupVariableResponses[keyof UpdateServerStartupVariableResponses];
 
+export type StreamServerStatsData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/stats/stream";
+};
+
+export type StreamServerStatsErrors = {
+  /**
+   * not a websocket upgrade
+   */
+  400: unknown;
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * rate limited
+   */
+  429: unknown;
+};
+
 export type ListSubusersData = {
   body?: never;
   path: {
@@ -28012,6 +31383,50 @@ export type OpenTerminalResponses = {
 export type OpenTerminalResponse =
   OpenTerminalResponses[keyof OpenTerminalResponses];
 
+export type OpenServerTerminalSocketData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: {
+    /**
+     * `shell` or `podman`; defaults to `shell`
+     */
+    runtime?: string;
+  };
+  url: "/api/v1/servers/{id}/terminal/ws";
+};
+
+export type OpenServerTerminalSocketErrors = {
+  /**
+   * not a websocket upgrade
+   */
+  400: unknown;
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * unknown runtime or Podman unavailable
+   */
+  422: unknown;
+  /**
+   * rate limited
+   */
+  429: unknown;
+};
+
 export type CancelServerTransferData = {
   body?: never;
   path: {
@@ -28184,6 +31599,49 @@ export type UnsuspendServerResponses = {
 export type UnsuspendServerResponse =
   UnsuspendServerResponses[keyof UnsuspendServerResponses];
 
+export type OpenServerVncData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/vnc";
+};
+
+export type OpenServerVncErrors = {
+  /**
+   * not a websocket upgrade
+   */
+  400: unknown;
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * server is not running
+   */
+  409: unknown;
+  /**
+   * not a virtual machine
+   */
+  422: unknown;
+  /**
+   * rate limited
+   */
+  429: unknown;
+};
+
 export type GetServerVncKeymapData = {
   body?: never;
   path: {
@@ -28328,7 +31786,32 @@ export type ListServerVolumesData = {
      */
     id: string;
   };
-  query?: never;
+  query?: {
+    /**
+     * Only volumes whose name contains this text, ignoring case.
+     */
+    name?: string;
+    /**
+     * Only volumes whose format contains this text, ignoring case.
+     */
+    format?: string;
+    /**
+     * Sort key: `name`, `size_gb`, `pool_id`, or `id`; defaults to `name`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/servers/{id}/volumes";
 };
 
@@ -28344,7 +31827,7 @@ export type ListServerVolumesErrors = {
 };
 
 export type ListServerVolumesResponses = {
-  200: Array<VolumeView>;
+  200: PageOfVolumeView;
 };
 
 export type ListServerVolumesResponse =
@@ -28387,6 +31870,10 @@ export type LoginErrors = {
    * invalid captcha
    */
   422: unknown;
+  /**
+   * rate limited
+   */
+  429: unknown;
 };
 
 export type LoginResponses = {
@@ -28491,12 +31978,33 @@ export type CompletePasswordResetResponse =
 export type GetEffectivePermissionsData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Only permissions whose name contains this text, ignoring case.
+     */
+    permission?: string;
+    /**
+     * Sort key: `permission`; defaults to `permission`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/sessions/permissions";
 };
 
 export type GetEffectivePermissionsResponses = {
-  200: Array<string>;
+  200: PageOfString;
 };
 
 export type GetEffectivePermissionsResponse =
@@ -28994,12 +32502,37 @@ export type RedeemHandoffResponses = {
 export type ListLinkedIdentitiesData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Only identities whose provider slug contains this text, ignoring case.
+     */
+    provider_id?: string;
+    /**
+     * Only identities whose subject contains this text, ignoring case.
+     */
+    subject?: string;
+    /**
+     * Sort key: `provider_id` or `subject`; defaults to `provider_id`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/sso/identities";
 };
 
 export type ListLinkedIdentitiesResponses = {
-  200: Array<LinkedIdentityView>;
+  200: PageOfLinkedIdentityView;
 };
 
 export type ListLinkedIdentitiesResponse =
@@ -29058,7 +32591,28 @@ export type UnlinkIdentityResponse =
 export type ListSsoOAuthProvidersData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Only providers whose name contains this text, ignoring case.
+     */
+    name?: string;
+    /**
+     * Sort key: `name` or `label`; defaults to `name`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/sso/oauth-providers";
 };
 
@@ -29070,7 +32624,7 @@ export type ListSsoOAuthProvidersErrors = {
 };
 
 export type ListSsoOAuthProvidersResponses = {
-  200: Array<OAuthProviderView>;
+  200: PageOfOAuthProviderView;
 };
 
 export type ListSsoOAuthProvidersResponse =
@@ -29221,12 +32775,37 @@ export type SetSsoProviderEnabledResponse =
 export type ListSignInProvidersData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Only providers whose kind contains this text, ignoring case.
+     */
+    kind?: string;
+    /**
+     * Only providers whose slug contains this text, ignoring case.
+     */
+    provider_id?: string;
+    /**
+     * Sort key: `provider_id`, `kind`, or `id`; defaults to `provider_id`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/sso/sign-in-providers";
 };
 
 export type ListSignInProvidersResponses = {
-  200: Array<ProviderView>;
+  200: PageOfProviderView;
 };
 
 export type ListSignInProvidersResponse =
@@ -29584,7 +33163,32 @@ export type CreateStorageServerResponse =
 export type ListTaskTypesData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Only actions whose name contains this text, ignoring case.
+     */
+    action?: string;
+    /**
+     * Only actions contributed by this extension.
+     */
+    extension?: string;
+    /**
+     * Sort key: `action` or `extension`; defaults to `action`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/task-types";
 };
 
@@ -29596,7 +33200,7 @@ export type ListTaskTypesErrors = {
 };
 
 export type ListTaskTypesResponses = {
-  200: Array<TaskTypeView>;
+  200: PageOfTaskTypeView;
 };
 
 export type ListTaskTypesResponse =
@@ -31087,6 +34691,30 @@ export type ListWebhooksData = {
      * Include soft-deleted configurations.
      */
     include_deleted?: boolean;
+    /**
+     * Only configurations whose name contains this text, ignoring case.
+     */
+    name?: string;
+    /**
+     * Only configurations in this scope: `global` or `server`.
+     */
+    scope?: string;
+    /**
+     * Sort key: `name`, `id`, `scope`, or `type`; defaults to `name`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
   };
   url: "/api/v1/webhooks";
 };
@@ -31099,7 +34727,7 @@ export type ListWebhooksErrors = {
 };
 
 export type ListWebhooksResponses = {
-  200: Array<WebhookView>;
+  200: PageOfWebhookView;
 };
 
 export type ListWebhooksResponse =
@@ -31138,6 +34766,26 @@ export type ListWebhookEventsData = {
      * `global` or `server`.
      */
     scope?: string;
+    /**
+     * Only events whose name contains this text, ignoring case.
+     */
+    name?: string;
+    /**
+     * Sort key: `name` or `label`; defaults to `name`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
   };
   url: "/api/v1/webhooks/events";
 };
@@ -31154,7 +34802,7 @@ export type ListWebhookEventsErrors = {
 };
 
 export type ListWebhookEventsResponses = {
-  200: Array<EventView>;
+  200: PageOfEventView;
 };
 
 export type ListWebhookEventsResponse =
@@ -31163,7 +34811,28 @@ export type ListWebhookEventsResponse =
 export type ListWebhookTypesData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Only types whose name contains this text, ignoring case.
+     */
+    name?: string;
+    /**
+     * Sort key: `name` or `max_retries`; defaults to `name`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/webhooks/types";
 };
 
@@ -31175,7 +34844,7 @@ export type ListWebhookTypesErrors = {
 };
 
 export type ListWebhookTypesResponses = {
-  200: Array<WebhookTypeView>;
+  200: PageOfWebhookTypeView;
 };
 
 export type ListWebhookTypesResponse =
@@ -31273,7 +34942,32 @@ export type ListWebhookDeliveriesData = {
      */
     id: string;
   };
-  query?: never;
+  query?: {
+    /**
+     * Only deliveries whose event contains this text, ignoring case.
+     */
+    event?: string;
+    /**
+     * Only successful (`true`) or failed (`false`) deliveries.
+     */
+    success?: boolean;
+    /**
+     * Sort key: `attempted_at`, `event`, or `id`; defaults to `attempted_at`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/webhooks/{id}/deliveries";
 };
 
@@ -31285,7 +34979,7 @@ export type ListWebhookDeliveriesErrors = {
 };
 
 export type ListWebhookDeliveriesResponses = {
-  200: Array<DeliveryView>;
+  200: PageOfDeliveryView;
 };
 
 export type ListWebhookDeliveriesResponse =

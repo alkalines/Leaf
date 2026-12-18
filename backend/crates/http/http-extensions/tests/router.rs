@@ -556,7 +556,13 @@ async fn enabled_extension_contributes_points_and_lifecycle_routes_work() {
             .expect("a valid request"),
     )
     .await;
-    assert_eq!(json(language).await.as_array().expect("array").len(), 0);
+    assert_eq!(
+        json(language).await["data"]
+            .as_array()
+            .expect("array")
+            .len(),
+        0
+    );
 
     let removed = send(
         &app,
@@ -599,7 +605,7 @@ async fn enabled_extension_contributes_points_and_lifecycle_routes_work() {
 }
 
 fn assert_eq_array(value: &serde_json::Value, len: usize) {
-    assert_eq!(value.as_array().expect("array").len(), len);
+    assert_eq!(value["data"].as_array().expect("array").len(), len);
 }
 
 #[tokio::test]
@@ -933,7 +939,7 @@ async fn url_install_and_hub_routes_use_configured_hub_and_credentials() {
     let browse = send(
         &app,
         Request::builder()
-            .uri("/api/v1/extensions/hub?search=audit&category=extension&tag=security")
+            .uri("/api/v1/extensions/hub?search=audit&category=extension&tag=security&per_page=1&sort=name")
             .header("cookie", &cookie)
             .body(Body::empty())
             .expect("a valid request"),
@@ -941,8 +947,10 @@ async fn url_install_and_hub_routes_use_configured_hub_and_credentials() {
     .await;
     assert_eq!(browse.status(), StatusCode::OK);
     let entries = json(browse).await;
-    assert_eq!(entries[0]["id"], "audit");
-    assert_eq!(entries[0]["category"], "extension");
+    assert_eq!(entries["data"][0]["id"], "audit");
+    assert_eq!(entries["data"][0]["category"], "extension");
+    assert_eq!(entries["meta"]["per_page"], 1);
+    assert_eq!(entries["meta"]["total"], 1);
     {
         let state = fake.state.lock().expect("lock");
         let config = &state.hub_configs[0];
@@ -965,6 +973,9 @@ async fn url_install_and_hub_routes_use_configured_hub_and_credentials() {
     )
     .await;
     assert_eq!(search.status(), StatusCode::OK);
+    let search = json(search).await;
+    assert_eq!(search["data"][0]["id"], "audit");
+    assert!(search["meta"]["total"].as_u64().expect("a total") >= 1);
 
     let blank = send(
         &app,
@@ -1098,7 +1109,7 @@ async fn update_source_reports_available_updates_and_updates_without_upload() {
     .await;
     assert_eq!(listed.status(), StatusCode::OK);
     let listed = json(listed).await;
-    assert_eq!(listed[0]["update_available"], "1.1.0");
+    assert_eq!(listed["data"][0]["update_available"], "1.1.0");
 
     let shown = send(
         &app,
@@ -1184,7 +1195,7 @@ async fn extension_list_survives_an_unreachable_update_source() {
     assert_eq!(listed.status(), StatusCode::OK);
     let listed = json(listed).await;
     assert_eq_array(&listed, 1);
-    assert!(listed[0]["update_available"].is_null());
+    assert!(listed["data"][0]["update_available"].is_null());
 
     let shown = send(
         &app,

@@ -378,7 +378,7 @@ export function usePasskeys() {
     queryFn: async () => {
       const { data } = await listPasskeys({ throwOnError: true })
 
-      return data
+      return data?.data ?? []
     },
   })
 }
@@ -404,7 +404,7 @@ export function useLinkedIdentities() {
     queryFn: async () => {
       const { data } = await listLinkedIdentities({ throwOnError: true })
 
-      return data
+      return data?.data ?? []
     },
   })
 }

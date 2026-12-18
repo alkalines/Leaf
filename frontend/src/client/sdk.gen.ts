@@ -18,6 +18,9 @@ import type {
   AcknowledgeAlertData,
   AcknowledgeAlertErrors,
   AcknowledgeAlertResponses,
+  AcmeChallengeData,
+  AcmeChallengeErrors,
+  AcmeChallengeResponses,
   AddDnsRecordData,
   AddDnsRecordErrors,
   AddDnsRecordResponses,
@@ -630,6 +633,8 @@ import type {
   GetNodeVirtualizationData,
   GetNodeVirtualizationErrors,
   GetNodeVirtualizationResponses,
+  GetOpenApiDocumentData,
+  GetOpenApiDocumentResponses,
   GetOrganizationData,
   GetOrganizationErrors,
   GetOrganizationResponses,
@@ -731,6 +736,8 @@ import type {
   GrantSupportAccessData,
   GrantSupportAccessErrors,
   GrantSupportAccessResponses,
+  HealthData,
+  HealthResponses,
   ImportEggData,
   ImportEggErrors,
   ImportEggFromCatalogOrUrlData,
@@ -1099,6 +1106,14 @@ import type {
   OpenNodeTerminalData,
   OpenNodeTerminalErrors,
   OpenNodeTerminalResponses,
+  OpenNodeTerminalSocketData,
+  OpenNodeTerminalSocketErrors,
+  OpenServerConsoleData,
+  OpenServerConsoleErrors,
+  OpenServerTerminalSocketData,
+  OpenServerTerminalSocketErrors,
+  OpenServerVncData,
+  OpenServerVncErrors,
   OpenServerVncSessionData,
   OpenServerVncSessionErrors,
   OpenServerVncSessionResponses,
@@ -1514,6 +1529,10 @@ import type {
   StopContainerData,
   StopContainerErrors,
   StopContainerResponses,
+  StreamNodeStatsData,
+  StreamNodeStatsErrors,
+  StreamServerStatsData,
+  StreamServerStatsErrors,
   SucceedTaskData,
   SucceedTaskErrors,
   SucceedTaskResponses,
@@ -1713,6 +1732,22 @@ export type Options<
    */
   meta?: keyof ClientMeta extends never ? Record<string, unknown> : ClientMeta;
 };
+
+/**
+ * `GET /.well-known/acme-challenge/{token}`: an ACME HTTP-01 challenge.
+ *
+ * # Errors
+ *
+ * Returns `404` when the token is unknown.
+ */
+export const acmeChallenge = <ThrowOnError extends boolean = false>(
+  options: Options<AcmeChallengeData, ThrowOnError>,
+): RequestResult<AcmeChallengeResponses, AcmeChallengeErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    AcmeChallengeResponses,
+    AcmeChallengeErrors,
+    ThrowOnError
+  >({ url: "/.well-known/acme-challenge/{token}", ...options });
 
 /**
  * `POST /api/remote/activity`: ingest a batch of daemon activity events.
@@ -4721,6 +4756,17 @@ export const setFirewallPlanRules = <ThrowOnError extends boolean = false>(
   });
 
 /**
+ * `GET /health`: whether the panel process is serving.
+ */
+export const health = <ThrowOnError extends boolean = false>(
+  options?: Options<HealthData, ThrowOnError>,
+): RequestResult<HealthResponses, unknown, ThrowOnError> =>
+  (options?.client ?? client).get<HealthResponses, unknown, ThrowOnError>({
+    url: "/api/v1/health",
+    ...options,
+  });
+
+/**
  * `GET /hooks`: hooks registered at a point, in priority order.
  *
  * # Errors
@@ -4728,9 +4774,9 @@ export const setFirewallPlanRules = <ThrowOnError extends boolean = false>(
  * Returns `403` for a non-administrator and `422` for an unknown hook point.
  */
 export const listHooks = <ThrowOnError extends boolean = false>(
-  options: Options<ListHooksData, ThrowOnError>,
+  options?: Options<ListHooksData, ThrowOnError>,
 ): RequestResult<ListHooksResponses, ListHooksErrors, ThrowOnError> =>
-  (options.client ?? client).get<
+  (options?.client ?? client).get<
     ListHooksResponses,
     ListHooksErrors,
     ThrowOnError
@@ -6673,6 +6719,22 @@ export const recordNodeSample = <ThrowOnError extends boolean = false>(
   });
 
 /**
+ * `GET /nodes/{id}/stats/stream`: node stats over WebSocket.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown node and `400` for a request that is not a
+ * WebSocket upgrade.
+ */
+export const streamNodeStats = <ThrowOnError extends boolean = false>(
+  options: Options<StreamNodeStatsData, ThrowOnError>,
+): RequestResult<unknown, StreamNodeStatsErrors, ThrowOnError> =>
+  (options.client ?? client).get<unknown, StreamNodeStatsErrors, ThrowOnError>({
+    url: "/api/v1/nodes/{id}/stats/stream",
+    ...options,
+  });
+
+/**
  * `POST /nodes/{id}/terminal`: open and record a node terminal session.
  *
  * # Errors
@@ -6699,6 +6761,29 @@ export const openNodeTerminal = <ThrowOnError extends boolean = false>(
       ...options.headers,
     },
   });
+
+/**
+ * `GET /nodes/{id}/terminal/ws`: an interactive terminal to a server on the
+ * node, driven through the node agent.
+ *
+ * Each text frame is one command; the reply is a JSON frame with `output`
+ * and `exit_code`, or an `error`. Closing the socket records the session
+ * duration in the admin log.
+ *
+ * # Errors
+ *
+ * Returns `403` without node terminal permission, `404` for an unknown node
+ * or a server outside it, `502` when the server has no instance, and `400`
+ * for a request that is not a WebSocket upgrade.
+ */
+export const openNodeTerminalSocket = <ThrowOnError extends boolean = false>(
+  options: Options<OpenNodeTerminalSocketData, ThrowOnError>,
+): RequestResult<unknown, OpenNodeTerminalSocketErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    unknown,
+    OpenNodeTerminalSocketErrors,
+    ThrowOnError
+  >({ url: "/api/v1/nodes/{id}/terminal/ws", ...options });
 
 /**
  * `GET /nodes/{id}/transfer-batches`: batches touching a node.
@@ -6865,6 +6950,18 @@ export const dismissNotice = <ThrowOnError extends boolean = false>(
     DismissNoticeErrors,
     ThrowOnError
   >({ url: "/api/v1/notices/{id}/dismiss", ...options });
+
+/**
+ * `GET /api/v1/openapi.json`: the published `OpenAPI` document.
+ */
+export const getOpenApiDocument = <ThrowOnError extends boolean = false>(
+  options?: Options<GetOpenApiDocumentData, ThrowOnError>,
+): RequestResult<GetOpenApiDocumentResponses, unknown, ThrowOnError> =>
+  (options?.client ?? client).get<
+    GetOpenApiDocumentResponses,
+    unknown,
+    ThrowOnError
+  >({ url: "/api/v1/openapi.json", ...options });
 
 /**
  * `GET /organizations`: the caller's organizations.
@@ -9435,6 +9532,24 @@ export const setServerConfiguration = <ThrowOnError extends boolean = false>(
   });
 
 /**
+ * `GET /servers/{id}/console`: the console over WebSocket.
+ *
+ * # Errors
+ *
+ * Returns `404` for a server the caller may not see, `429` when the server
+ * exceeds its websocket allowance, and `400` for a request that is not a
+ * WebSocket upgrade.
+ */
+export const openServerConsole = <ThrowOnError extends boolean = false>(
+  options: Options<OpenServerConsoleData, ThrowOnError>,
+): RequestResult<unknown, OpenServerConsoleErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    unknown,
+    OpenServerConsoleErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/console", ...options });
+
+/**
  * `GET /servers/{id}/console-sessions`: recorded console sessions.
  *
  * # Errors
@@ -11466,6 +11581,24 @@ export const updateServerStartupVariable = <
   });
 
 /**
+ * `GET /servers/{id}/stats/stream`: stats over WebSocket.
+ *
+ * # Errors
+ *
+ * Returns `404` for a server the caller may not see, `429` when the server
+ * exceeds its websocket allowance, and `400` for a request that is not a
+ * WebSocket upgrade.
+ */
+export const streamServerStats = <ThrowOnError extends boolean = false>(
+  options: Options<StreamServerStatsData, ThrowOnError>,
+): RequestResult<unknown, StreamServerStatsErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    unknown,
+    StreamServerStatsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/stats/stream", ...options });
+
+/**
  * `GET /servers/{id}/subusers`: every subuser of a server.
  *
  * # Errors
@@ -11604,6 +11737,28 @@ export const openTerminal = <ThrowOnError extends boolean = false>(
       ...options.headers,
     },
   });
+
+/**
+ * `GET /servers/{id}/terminal/ws`: an interactive terminal over WebSocket.
+ *
+ * Each text frame is one command run inside the server; the answer is a JSON
+ * frame with `output` and `exit_code`, or an `error`.
+ *
+ * # Errors
+ *
+ * Returns `403` without permission, `404` for an invisible server, `429` when
+ * the server exceeds its websocket allowance, `422` for an unknown runtime or
+ * a Podman terminal without Podman, and `400` for a request that is not a
+ * WebSocket upgrade.
+ */
+export const openServerTerminalSocket = <ThrowOnError extends boolean = false>(
+  options: Options<OpenServerTerminalSocketData, ThrowOnError>,
+): RequestResult<unknown, OpenServerTerminalSocketErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    unknown,
+    OpenServerTerminalSocketErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/terminal/ws", ...options });
 
 /**
  * `DELETE /servers/{id}/transfer`: cancel an active transfer.
@@ -11746,6 +11901,26 @@ export const unsuspendServer = <ThrowOnError extends boolean = false>(
   >({ url: "/api/v1/servers/{id}/unsuspend", ...options });
 
 /**
+ * `GET /servers/{id}/vnc`: the VNC websocket proxied through the panel.
+ *
+ * The panel opens the VNC session with the node (applying the stored keymap
+ * and password), connects to the node's VNC websocket, and relays bytes
+ * between the browser's noVNC client and the node.
+ *
+ * # Errors
+ * Returns `404` for a server the caller may not see, `429` when the server
+ * exceeds its websocket allowance, `409` when the VM is not running, `422`
+ * for a non-VM, and `400` for a non-websocket request.
+ */
+export const openServerVnc = <ThrowOnError extends boolean = false>(
+  options: Options<OpenServerVncData, ThrowOnError>,
+): RequestResult<unknown, OpenServerVncErrors, ThrowOnError> =>
+  (options.client ?? client).get<unknown, OpenServerVncErrors, ThrowOnError>({
+    url: "/api/v1/servers/{id}/vnc",
+    ...options,
+  });
+
+/**
  * `GET /servers/{id}/vnc/keymap`: the server's VNC keymap.
  *
  * # Errors
@@ -11881,8 +12056,9 @@ export const listSessions = <ThrowOnError extends boolean = false>(
  *
  * # Errors
  *
- * Returns `401` for wrong credentials, `422` for an invalid captcha, and `403`
- * for an externally managed account.
+ * Returns `401` for wrong credentials, `422` for an invalid captcha, `403`
+ * for an externally managed account, and `429` when the login burst is
+ * exhausted.
  */
 export const login = <ThrowOnError extends boolean = false>(
   options: Options<LoginData, ThrowOnError>,

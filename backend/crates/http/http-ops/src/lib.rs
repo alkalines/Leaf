@@ -8,9 +8,12 @@ use axum::routing::{delete as route_delete, get as route_get, post as route_post
 use axum::{Json, Router};
 use domain_access::Permission;
 use domain_ops::{HealthCheck, HealthReport, HealthStatus, PanelLogFile};
-use http_core::{Actor, ApiError, AppState};
+use http_core::{
+    Actor, ApiError, AppState, Page, PageQuery, SortDirection, resolve_sort, sort_strings,
+    text_filter, text_matches,
+};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 /// One health check as the API renders it.
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -168,6 +171,21 @@ pub struct PanelLogView {
     /// The level counts across the file.
     pub levels: LogLevelsView,
 }
+/// The filters, sort, and page of `GET /panel/logs`.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct PanelLogListQuery {
+    /// Only files whose name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Sort key: `name` or `size_bytes`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
 
 /// The tail of one panel log file as the API renders it.
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -234,8 +252,9 @@ fn log_view(file: &PanelLogFile) -> PanelLogView {
     get,
     path = "/api/v1/panel/logs",
     operation_id = "listPanelLogs",
+    params(PanelLogListQuery),
     responses(
-        (status = 200, body = Vec<PanelLogView>),
+        (status = 200, body = http_core::PageOf<PanelLogView>),
         (status = 401, description = "no session"),
         (status = 403, description = "refused"),
         (status = 503, description = "logs unavailable")
@@ -244,10 +263,29 @@ fn log_view(file: &PanelLogFile) -> PanelLogView {
 pub async fn list_logs(
     actor: Actor,
     State(state): State<AppState>,
-) -> Result<Json<Vec<PanelLogView>>, ApiError> {
+    Query(query): Query<PanelLogListQuery>,
+) -> Result<Json<Page<PanelLogView>>, ApiError> {
     actor.require(Permission::LogList)?;
+    let filter = text_filter(query.name.as_deref());
+    let sort = resolve_sort(query.sort.as_deref(), "name", &["name", "size_bytes"])?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let files = state.logs.list().await.map_err(ApiError::from)?;
-    Ok(Json(files.iter().map(log_view).collect()))
+    let mut views: Vec<PanelLogView> = files
+        .iter()
+        .map(log_view)
+        .filter(|view| text_matches(&view.name, filter.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "size_bytes" => format!("{:020}", view.size_bytes),
+        _ => view.name.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `GET /panel/logs/{name}/tail`: the most recent lines of one log file.

@@ -97,7 +97,7 @@ function ServerDetail() {
           throwOnError: true,
         })
 
-        return data ?? []
+        return data?.data ?? []
       } catch (error) {
         throw toApiError(error)
       }
@@ -113,7 +113,7 @@ function ServerDetail() {
           throwOnError: true,
         })
 
-        return data ?? []
+        return data?.data ?? []
       } catch {
         return []
       }

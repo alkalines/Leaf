@@ -9,12 +9,81 @@ use domain_access::Permission;
 use domain_sso::{IdentityProvider, LinkedIdentity, PasskeyCredential, ProviderKind};
 use http_core::{
     Actor, ApiError, AppState, CurrentUser, Page, PageQuery, SESSION_DEVICE_KEY, SESSION_USER_KEY,
+    SortDirection, resolve_sort, sort_strings, text_filter, text_matches,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{IdentityProviderId, OrganizationId, PasskeyId, UserId};
 use serde::{Deserialize, Serialize};
 use tower_sessions::Session;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
+
+/// The filters, sort, and page of extension OAuth provider lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct OAuthProviderQuery {
+    /// Only providers whose name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Sort key: `name` or `label`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// The filters, sort, and page of sign-in provider lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SignInProviderQuery {
+    /// Only providers whose kind contains this text, ignoring case.
+    pub kind: Option<String>,
+    /// Only providers whose slug contains this text, ignoring case.
+    pub provider_id: Option<String>,
+    /// Sort key: `provider_id`, `kind`, or `id`; defaults to `provider_id`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// The filters, sort, and page of linked identity lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct IdentityListQuery {
+    /// Only identities whose provider slug contains this text, ignoring case.
+    pub provider_id: Option<String>,
+    /// Only identities whose subject contains this text, ignoring case.
+    pub subject: Option<String>,
+    /// Sort key: `provider_id` or `subject`; defaults to `provider_id`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// The filters, sort, and page of passkey lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct PasskeyListQuery {
+    /// Only passkeys whose name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Sort key: `created_at`, `name`, or `id`; defaults to `created_at`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
 
 /// What an administrator posts to save a provider configuration.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
@@ -234,14 +303,19 @@ pub struct OAuthProviderView {
     get,
     path = "/api/v1/sso/oauth-providers",
     operation_id = "listSsoOAuthProviders",
-    responses((status = 200, body = Vec<OAuthProviderView>), (status = 403, description = "refused"))
+    params(OAuthProviderQuery),
+    responses((status = 200, body = http_core::PageOf<OAuthProviderView>), (status = 403, description = "refused"))
 )]
 pub async fn list_oauth_providers(
     actor: Actor,
     State(state): State<AppState>,
-) -> Result<Json<Vec<OAuthProviderView>>, ApiError> {
+    Query(query): Query<OAuthProviderQuery>,
+) -> Result<Json<Page<OAuthProviderView>>, ApiError> {
     actor.require(Permission::SsoList)?;
-    let providers = state
+    let filter = text_filter(query.name.as_deref());
+    let sort = resolve_sort(query.sort.as_deref(), "name", &["name", "label"])?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
+    let mut providers: Vec<OAuthProviderView> = state
         .sso
         .oauth_providers()
         .into_iter()
@@ -249,8 +323,19 @@ pub async fn list_oauth_providers(
             name: provider.name,
             label: provider.label,
         })
+        .filter(|view| text_matches(&view.name, filter.as_deref()))
         .collect();
-    Ok(Json(providers))
+    sort_strings(&mut providers, direction, |view| match sort {
+        "label" => view.label.clone(),
+        _ => view.name.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(providers),
+    ))
 }
 
 /// `GET /sso/providers`: every provider configuration, for administration.
@@ -404,18 +489,44 @@ pub async fn toggle_provider(
     get,
     path = "/api/v1/sso/sign-in-providers",
     operation_id = "listSignInProviders",
-    responses((status = 200, body = Vec<ProviderView>))
+    params(SignInProviderQuery),
+    responses((status = 200, body = http_core::PageOf<ProviderView>))
 )]
 pub async fn sign_in_providers(
     State(state): State<AppState>,
-) -> Result<Json<Vec<ProviderView>>, ApiError> {
+    Query(query): Query<SignInProviderQuery>,
+) -> Result<Json<Page<ProviderView>>, ApiError> {
+    let kind = text_filter(query.kind.as_deref());
+    let provider_id = text_filter(query.provider_id.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "provider_id",
+        &["provider_id", "kind", "id"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let providers = state
         .sso
         .list_sign_in_providers()
         .await
         .map_err(ApiError::from)?;
-
-    Ok(Json(providers.iter().map(provider_view).collect()))
+    let mut views: Vec<ProviderView> = providers
+        .iter()
+        .map(provider_view)
+        .filter(|view| text_matches(&view.kind, kind.as_deref()))
+        .filter(|view| text_matches(&view.provider_id, provider_id.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "kind" => view.kind.clone(),
+        "id" => view.id.clone(),
+        _ => view.provider_id.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /sso/discovery`: email-first SSO discovery.
@@ -547,19 +658,44 @@ pub async fn callback(
     get,
     path = "/api/v1/sso/identities",
     operation_id = "listLinkedIdentities",
-    responses((status = 200, body = Vec<LinkedIdentityView>))
+    params(IdentityListQuery),
+    responses((status = 200, body = http_core::PageOf<LinkedIdentityView>))
 )]
 pub async fn list_identities(
     user: CurrentUser,
     State(state): State<AppState>,
-) -> Result<Json<Vec<LinkedIdentityView>>, ApiError> {
+    Query(query): Query<IdentityListQuery>,
+) -> Result<Json<Page<LinkedIdentityView>>, ApiError> {
+    let provider = text_filter(query.provider_id.as_deref());
+    let subject = text_filter(query.subject.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "provider_id",
+        &["provider_id", "subject"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let identities = state
         .sso
         .list_linked_identities(user.id)
         .await
         .map_err(ApiError::from)?;
-
-    Ok(Json(identities.iter().map(identity_view).collect()))
+    let mut views: Vec<LinkedIdentityView> = identities
+        .iter()
+        .map(identity_view)
+        .filter(|view| text_matches(&view.provider_id, provider.as_deref()))
+        .filter(|view| text_matches(&view.subject, subject.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "subject" => view.subject.clone(),
+        _ => view.provider_id.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /sso/identities`: link an external identity to the caller's account.
@@ -687,19 +823,43 @@ pub async fn redeem_handoff(
     get,
     path = "/api/v1/passkeys",
     operation_id = "listPasskeys",
-    responses((status = 200, body = Vec<PasskeyView>))
+    params(PasskeyListQuery),
+    responses((status = 200, body = http_core::PageOf<PasskeyView>))
 )]
 pub async fn list_passkeys(
     user: CurrentUser,
     State(state): State<AppState>,
-) -> Result<Json<Vec<PasskeyView>>, ApiError> {
+    Query(query): Query<PasskeyListQuery>,
+) -> Result<Json<Page<PasskeyView>>, ApiError> {
+    let name = text_filter(query.name.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "created_at",
+        &["created_at", "name", "id"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let passkeys = state
         .sso
         .list_passkeys(user.id)
         .await
         .map_err(ApiError::from)?;
-
-    Ok(Json(passkeys.iter().map(passkey_view).collect()))
+    let mut views: Vec<PasskeyView> = passkeys
+        .iter()
+        .map(passkey_view)
+        .filter(|view| text_matches(&view.name, name.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "name" => view.name.clone(),
+        "id" => view.id.clone(),
+        _ => view.created_at.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /passkeys/registrations`: start passkey registration.

@@ -150,7 +150,9 @@ beforeEach(() => {
       ]),
     ),
   )
-  panel.on(`GET /api/v1/nodes/${node.id}/transfer-batches`, () => json([]))
+  panel.on(`GET /api/v1/nodes/${node.id}/transfer-batches`, () =>
+    json(page([])),
+  )
   panel.on("GET /api/v1/admin/servers", () => json(page([hostedServer])))
   panel.on("GET /api/v1/nodes", () => json(page([node])))
 })

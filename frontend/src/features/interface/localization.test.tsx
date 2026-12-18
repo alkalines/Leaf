@@ -76,7 +76,7 @@ beforeEach(() => {
     json({ organization_id: null }),
   )
   panel.on("GET /api/v1/servers", () => json(page([])))
-  panel.on("GET /api/v1/notices", () => json([]))
+  panel.on("GET /api/v1/notices", () => json(page([])))
 })
 
 afterEach(() => {
@@ -107,7 +107,7 @@ describe("localization", () => {
 
   it("uses the installation default for an anonymous visitor", async () => {
     panel.on("GET /api/v1/users/me", () => problem(401, "no session"))
-    panel.on("GET /api/v1/sso/sign-in-providers", () => json([]))
+    panel.on("GET /api/v1/sso/sign-in-providers", () => json(page([])))
 
     renderApp("/auth/sign-in")
 
@@ -142,7 +142,7 @@ describe("localization", () => {
       json({ ...branding, default_language: "pt-BR" }),
     )
     panel.on("GET /api/v1/users/me", () => problem(401, "no session"))
-    panel.on("GET /api/v1/sso/sign-in-providers", () => json([]))
+    panel.on("GET /api/v1/sso/sign-in-providers", () => json(page([])))
 
     renderApp("/auth/sign-in")
 
@@ -221,11 +221,13 @@ describe("localization", () => {
         reinstall_limit: 0,
       }),
     )
-    panel.on(`GET /api/v1/servers/${serverId}/power-actions`, () => json([]))
+    panel.on(`GET /api/v1/servers/${serverId}/power-actions`, () =>
+      json(page([])),
+    )
     panel.on(`GET /api/v1/servers/${serverId}/access`, () =>
       json({ full_access: true, permissions: [] }),
     )
-    panel.on(`GET /api/v1/servers/${serverId}/addresses`, () => json([]))
+    panel.on(`GET /api/v1/servers/${serverId}/addresses`, () => json(page([])))
 
     renderApp(`/servers/${serverId}`)
 
@@ -341,7 +343,7 @@ describe("localization", () => {
       json({ ...branding, default_language: "pt-BR" }),
     )
     panel.on("GET /api/v1/users/me", () => problem(401, "no session"))
-    panel.on("GET /api/v1/sso/sign-in-providers", () => json([]))
+    panel.on("GET /api/v1/sso/sign-in-providers", () => json(page([])))
 
     renderApp("/auth/forgot-password")
 

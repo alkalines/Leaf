@@ -57,7 +57,7 @@ function BackupsScreen() {
   const panelBackups = useList(["backups", "panel"], async () => {
     const { data } = await listPanelBackups({ throwOnError: true })
 
-    return data ?? []
+    return data?.data ?? []
   })
 
   const invalidate = [
@@ -115,12 +115,14 @@ function BackupsScreen() {
   const [planTarget, setPlanTarget] = useText()
   const [planCron, setPlanCron] = useText("0 0 * * *")
   const [planTime, setPlanTime] = useText("00:00")
+  const [planScheme, setPlanScheme] = useText("always_full")
   const [planRotation, setPlanRotation] = useText("3")
   const createPlan = useAction(async () => {
     await createBackupPlan({
       body: {
         name: planName,
         backup_type: planType,
+        scheme: planScheme,
         target: planTarget,
         frequency_cron: planCron,
         run_time: planTime,
@@ -267,6 +269,13 @@ function BackupsScreen() {
             label={t("admin.backups.frequencyCron")}
             value={planCron}
             onChange={setPlanCron}
+            required
+          />
+          <Field
+            id="backup-plan-scheme"
+            label={t("admin.backups.scheme")}
+            value={planScheme}
+            onChange={setPlanScheme}
             required
           />
           <Field

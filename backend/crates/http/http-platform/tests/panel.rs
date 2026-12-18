@@ -949,10 +949,17 @@ async fn search_shows_the_owners_servers_and_hides_other_accounts() {
         .await
         .expect("stored");
 
-    let hits = call(&app, "GET", "/api/v1/search?q=web", &user, None).await;
+    let hits = call(
+        &app,
+        "GET",
+        "/api/v1/search?q=web&per_page=1&sort=label&direction=desc",
+        &user,
+        None,
+    )
+    .await;
     assert_eq!(hits.status(), StatusCode::OK);
     let hits = json(hits).await;
-    let labels: Vec<&str> = hits
+    let labels: Vec<&str> = hits["data"]
         .as_array()
         .expect("a list")
         .iter()
@@ -960,17 +967,34 @@ async fn search_shows_the_owners_servers_and_hides_other_accounts() {
         .collect();
     assert!(labels.contains(&"owner-web"), "{labels:?}");
     assert!(!labels.contains(&"admin-web"), "{labels:?}");
+    assert_eq!(hits["meta"]["per_page"], 1);
+    assert_eq!(hits["meta"]["total"], 1);
 
-    let hits = call(&app, "GET", "/api/v1/search?q=web", &root, None).await;
+    let hits = call(
+        &app,
+        "GET",
+        "/api/v1/search?q=web&per_page=1&sort=label&direction=desc",
+        &root,
+        None,
+    )
+    .await;
     let hits = json(hits).await;
-    let labels: Vec<&str> = hits
-        .as_array()
-        .expect("a list")
-        .iter()
-        .map(|hit| hit["label"].as_str().expect("a label"))
-        .collect();
-    assert!(labels.contains(&"owner-web"), "{labels:?}");
-    assert!(labels.contains(&"admin-web"), "{labels:?}");
+    assert_eq!(hits["data"].as_array().expect("a page").len(), 1);
+    assert_eq!(hits["data"][0]["label"], "owner-web");
+    assert_eq!(hits["meta"]["total"], 2);
+
+    let filtered = call(
+        &app,
+        "GET",
+        "/api/v1/search?q=web&kind=server&per_page=1&sort=label",
+        &root,
+        None,
+    )
+    .await;
+    let filtered = json(filtered).await;
+    assert_eq!(filtered["data"].as_array().expect("a page").len(), 1);
+    assert_eq!(filtered["data"][0]["kind"], "server");
+    assert_eq!(filtered["meta"]["total"], 2);
 }
 
 #[tokio::test]
@@ -1263,7 +1287,7 @@ async fn listing_email_templates_seeds_the_defaults_once() {
     let listed = call(&app, "GET", "/api/v1/email/templates", &root, None).await;
     assert_eq!(listed.status(), StatusCode::OK);
     let templates = json(listed).await;
-    let templates = templates.as_array().expect("a list");
+    let templates = templates["data"].as_array().expect("a list");
     let kinds: std::collections::BTreeSet<&str> = templates
         .iter()
         .map(|template| template["kind"].as_str().expect("a kind"))
@@ -1283,7 +1307,7 @@ async fn listing_email_templates_seeds_the_defaults_once() {
     let second = call(&app, "GET", "/api/v1/email/templates", &root, None).await;
     assert_eq!(second.status(), StatusCode::OK);
     assert_eq!(
-        json(second).await.as_array().expect("a list").len(),
+        json(second).await["data"].as_array().expect("a list").len(),
         templates.len()
     );
 }

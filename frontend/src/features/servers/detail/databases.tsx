@@ -35,7 +35,7 @@ export function DatabasesTab({ server }: { server: ServerView }) {
       throwOnError: true,
     })
 
-    return data ?? []
+    return data?.data ?? []
   })
   const invalidate = [["server", server.id, "databases"]]
   const create = useAction(async () => {

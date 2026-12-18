@@ -7,6 +7,11 @@ import { visibleServerTabs } from "@/features/servers/detail/tabs"
 import { installPanel, json, type Panel } from "@/test/panel"
 import { renderApp } from "@/test/render"
 
+const page = <T,>(items: T[]) => ({
+  data: items,
+  meta: { page: 1, per_page: 25, total: items.length },
+})
+
 let panel: Panel
 
 const SLOW = { timeout: 60_000 }
@@ -124,10 +129,12 @@ beforeEach(() => {
     json({ organization_id: null }),
   )
   panel.on(`GET /api/v1/servers/${server.id}`, () => json(server))
-  panel.on(`GET /api/v1/servers/${server.id}/power-actions`, () => json([]))
-  panel.on(`GET /api/v1/servers/${server.id}/addresses`, () => json([]))
+  panel.on(`GET /api/v1/servers/${server.id}/power-actions`, () =>
+    json(page([])),
+  )
+  panel.on(`GET /api/v1/servers/${server.id}/addresses`, () => json(page([])))
   panel.on(`GET /api/v1/servers/${server.id}/allocations`, () =>
-    json([allocation]),
+    json(page([allocation])),
   )
 })
 
@@ -285,7 +292,7 @@ describe("the server detail for each kind of caller", () => {
     timeout: 60_000,
   }, async () => {
     panel.on(`GET /api/v1/servers/${server.id}/allocations`, () =>
-      json([{ ...allocation, show_port: false }]),
+      json(page([{ ...allocation, show_port: false }])),
     )
     openServer(owner, { full_access: true, permissions: [] })
 
@@ -313,7 +320,7 @@ describe("the server detail for each kind of caller", () => {
     panel.on("GET /api/v1/vps-plans", () =>
       json({ data: [], meta: { page: 1, per_page: 20, total: 0 } }),
     )
-    panel.on("GET /api/v1/nodes/placement", () => json([]))
+    panel.on("GET /api/v1/nodes/placement", () => json(page([])))
     openServer(owner, { full_access: true, permissions: [] })
 
     expect(

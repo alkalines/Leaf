@@ -156,6 +156,9 @@ const runtimeSettings = {
     subuser_removed: true,
     install_completed: true,
     reinstall_completed: true,
+    backup_completed: true,
+    restore_completed: true,
+    restore_failed: true,
   },
   backup: { backup_throttle_limit: 0, backup_throttle_period_minutes: 0 },
   miscellaneous: {
@@ -289,12 +292,12 @@ describe("the admin database hosts screen", () => {
 
 describe("the admin webhooks screen", () => {
   it("lists webhooks and queues a test delivery", async () => {
-    panel.on("GET /api/v1/webhooks", () => json([webhook]))
+    panel.on("GET /api/v1/webhooks", () => json(page([webhook])))
     panel.on("GET /api/v1/webhooks/types", () =>
-      json([{ name: "generic", payload_template: null, max_retries: 3 }]),
+      json(page([{ name: "generic", payload_template: null, max_retries: 3 }])),
     )
     panel.on("GET /api/v1/webhooks/events", () =>
-      json([{ name: "server:power.start", label: "Power start" }]),
+      json(page([{ name: "server:power.start", label: "Power start" }])),
     )
     panel.on("POST /api/v1/webhooks/webhook-1/test", () =>
       json(
@@ -360,7 +363,7 @@ describe("the admin health screen", () => {
 
 describe("the admin logs screen", () => {
   it("lists logs and views a file tail", async () => {
-    panel.on("GET /api/v1/panel/logs", () => json([logFile]))
+    panel.on("GET /api/v1/panel/logs", () => json(page([logFile])))
     panel.on("GET /api/v1/panel/logs/app.log/tail", () =>
       json({ name: "app.log", lines: ["line one", "line two"] }),
     )
@@ -376,7 +379,7 @@ describe("the admin logs screen", () => {
 
 describe("the admin activity screen", () => {
   it("lists the global activity feed", async () => {
-    panel.on("GET /api/v1/admin/activity", () => json([activity]))
+    panel.on("GET /api/v1/admin/activity", () => json(page([activity])))
 
     renderApp("/admin/activity")
 
@@ -388,7 +391,7 @@ describe("the admin activity screen", () => {
 describe("the admin extensions screen", () => {
   it("saves extension host settings", async () => {
     let saved: Record<string, unknown> | undefined
-    panel.on("GET /api/v1/extensions", () => json([]))
+    panel.on("GET /api/v1/extensions", () => json(page([])))
     panel.on("GET /api/v1/settings", () => json(runtimeSettings))
     panel.on("PUT /api/v1/settings", async (request) => {
       saved = (await request.json()) as Record<string, unknown>
@@ -416,7 +419,7 @@ describe("the admin extensions screen", () => {
 
 describe("the account activity screen", () => {
   it("lists the signed-in account's activity", async () => {
-    panel.on("GET /api/v1/activity", () => json([activity]))
+    panel.on("GET /api/v1/activity", () => json(page([activity])))
 
     renderApp("/settings/activity")
 

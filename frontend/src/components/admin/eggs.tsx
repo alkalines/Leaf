@@ -94,7 +94,7 @@ export function EggsScreen() {
         throwOnError: true,
       })
 
-      return data ?? []
+      return data?.data ?? []
     },
   )
 

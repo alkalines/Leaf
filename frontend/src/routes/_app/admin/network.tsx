@@ -90,7 +90,7 @@ function NetworkScreen() {
         throwOnError: true,
       })
 
-      return data ?? []
+      return data?.data ?? []
     },
   )
 

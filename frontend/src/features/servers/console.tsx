@@ -232,7 +232,7 @@ export function Console({
             return
           }
 
-          const loaded = data ?? []
+          const loaded = data?.data ?? []
           history.current = [
             ...loaded,
             ...history.current.filter((item) => !loaded.includes(item)),

@@ -22,7 +22,7 @@ export function AllocationsTab({ server }: { server: ServerView }) {
         throwOnError: true,
       })
 
-      return data ?? []
+      return data?.data ?? []
     },
   )
   const invalidate = [["server", server.id, "allocations"]]

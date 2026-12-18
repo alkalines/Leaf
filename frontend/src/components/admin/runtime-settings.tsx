@@ -19,6 +19,9 @@ type MailDraft = {
   subuserRemoved: boolean
   installCompleted: boolean
   reinstallCompleted: boolean
+  backupCompleted: boolean
+  restoreCompleted: boolean
+  restoreFailed: boolean
 }
 
 type RateLimitDraft = {
@@ -109,6 +112,9 @@ export function PanelRuntimeSettings() {
         subuserRemoved: data.mail.subuser_removed,
         installCompleted: data.mail.install_completed,
         reinstallCompleted: data.mail.reinstall_completed,
+        backupCompleted: data.mail.backup_completed,
+        restoreCompleted: data.mail.restore_completed,
+        restoreFailed: data.mail.restore_failed,
       },
       backupThrottleLimit: String(data.backup.backup_throttle_limit),
       backupThrottlePeriodMinutes: String(
@@ -153,6 +159,9 @@ export function PanelRuntimeSettings() {
             subuser_removed: input.mail.subuserRemoved,
             install_completed: input.mail.installCompleted,
             reinstall_completed: input.mail.reinstallCompleted,
+            backup_completed: input.mail.backupCompleted,
+            restore_completed: input.mail.restoreCompleted,
+            restore_failed: input.mail.restoreFailed,
           },
           backup_throttle_limit: Number(input.backupThrottleLimit),
           backup_throttle_period_minutes: Number(
@@ -476,6 +485,21 @@ export function PanelRuntimeSettings() {
                   "reinstallCompleted",
                   t("admin.runtime.mail.reinstallCompleted"),
                   "mail_notifications.reinstall_completed",
+                ],
+                [
+                  "backupCompleted",
+                  t("admin.runtime.mail.backupCompleted"),
+                  "mail_notifications.backup_completed",
+                ],
+                [
+                  "restoreCompleted",
+                  t("admin.runtime.mail.restoreCompleted"),
+                  "mail_notifications.restore_completed",
+                ],
+                [
+                  "restoreFailed",
+                  t("admin.runtime.mail.restoreFailed"),
+                  "mail_notifications.restore_failed",
                 ],
               ] as const
             ).map(([key, title, lockKey]) => (

@@ -24,7 +24,7 @@ export function NoticesSettings() {
   const notices = useList(["platform", "notices"], async () => {
     const { data } = await listNotices({ throwOnError: true })
 
-    return data ?? []
+    return data?.data ?? []
   })
   const invalidate = [["platform", "notices"]]
   const removeNotice = useAction(

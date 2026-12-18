@@ -69,12 +69,12 @@ export function WebhooksScreen() {
       throwOnError: true,
     })
 
-    return data ?? []
+    return data?.data ?? []
   })
   const types = useList(["admin", "webhook-types"], async () => {
     const { data } = await listWebhookTypes({ throwOnError: true })
 
-    return data ?? []
+    return data?.data ?? []
   })
   const catalogEvents = useList(
     ["admin", "webhook-events", scope],
@@ -84,7 +84,7 @@ export function WebhooksScreen() {
         throwOnError: true,
       })
 
-      return data ?? []
+      return data?.data ?? []
     },
   )
   const deliveries = useList(
@@ -98,7 +98,7 @@ export function WebhooksScreen() {
         throwOnError: true,
       })
 
-      return data ?? []
+      return data?.data ?? []
     },
   )
 

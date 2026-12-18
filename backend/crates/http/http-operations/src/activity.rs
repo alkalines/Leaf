@@ -6,7 +6,9 @@ use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use domain_access::{Permission, ServerPermission};
 use domain_operations::{ActivityFilter, ActivityRecord, ActivitySubject};
-use http_core::{Actor, ApiError, AppState};
+use http_core::{
+    Actor, ApiError, AppState, Page, PageQuery, SortDirection, resolve_sort, sort_strings,
+};
 use leaf_kernel::id::{NodeId, ServerId, UserId};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -43,7 +45,7 @@ pub struct ActivitySubjectView {
     pub id: String,
 }
 
-/// The filters of an activity feed.
+/// The filters, sort, and page of an activity feed.
 #[derive(Debug, Clone, Default, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ActivityQuery {
@@ -53,6 +55,14 @@ pub struct ActivityQuery {
     pub actor: Option<String>,
     /// Only records naming this server.
     pub server: Option<String>,
+    /// Sort key: `at`, `event`, or `id`; defaults to `at`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
 }
 
 /// One daemon-reported activity event.
@@ -94,12 +104,12 @@ pub struct NodeActivityReport {
 /// # Errors
 ///
 /// Propagates storage failures.
-#[utoipa::path(get, path = "/api/v1/activity", operation_id = "listAccountActivity", params(ActivityQuery), responses((status = 200, body = Vec<ActivityView>), (status = 401, description = "no session")))]
+#[utoipa::path(get, path = "/api/v1/activity", operation_id = "listAccountActivity", params(ActivityQuery), responses((status = 200, body = http_core::PageOf<ActivityView>), (status = 401, description = "no session")))]
 pub async fn list_account_activity(
     actor: Actor,
     State(state): State<AppState>,
     Query(query): Query<ActivityQuery>,
-) -> Result<Json<Vec<ActivityView>>, ApiError> {
+) -> Result<Json<Page<ActivityView>>, ApiError> {
     let mut by_actor = state
         .activity
         .list(&ActivityFilter {
@@ -113,14 +123,14 @@ pub async fn list_account_activity(
         .activity
         .list(&ActivityFilter {
             subject: Some(ActivitySubject::user(actor.user_id)),
-            event: query.event,
+            event: query.event.clone(),
             ..ActivityFilter::default()
         })
         .await
         .map_err(ApiError::from)?;
     by_actor.extend(by_subject);
     by_actor.retain(|record| !record.event().starts_with("admin:"));
-    Ok(Json(views(&state, &actor, by_actor, true)))
+    paged_views(&state, &actor, &query, by_actor, true)
 }
 
 /// `GET /servers/{id}/activity`: one server's feed.
@@ -128,13 +138,13 @@ pub async fn list_account_activity(
 /// # Errors
 ///
 /// Returns `404` for an invisible server and `403` without activity read.
-#[utoipa::path(get, path = "/api/v1/servers/{id}/activity", operation_id = "listServerActivity", params(("id" = String, description = "The server id"), ActivityQuery), responses((status = 200, body = Vec<ActivityView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+#[utoipa::path(get, path = "/api/v1/servers/{id}/activity", operation_id = "listServerActivity", params(("id" = String, description = "The server id"), ActivityQuery), responses((status = 200, body = http_core::PageOf<ActivityView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub async fn list_server_activity(
     actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Query(query): Query<ActivityQuery>,
-) -> Result<Json<Vec<ActivityView>>, ApiError> {
+) -> Result<Json<Page<ActivityView>>, ApiError> {
     let id = id.parse::<ServerId>().map_err(ApiError::from)?;
     let (server, access) = state
         .server_access(actor.user_id, &actor.permissions, id)
@@ -147,8 +157,8 @@ pub async fn list_server_activity(
         .activity
         .list(&ActivityFilter {
             subject: Some(ActivitySubject::server(server.id())),
-            event: query.event,
-            actor: query.actor.and_then(|id| id.parse().ok()),
+            event: query.event.clone(),
+            actor: query.actor.clone().and_then(|id| id.parse().ok()),
             ..ActivityFilter::default()
         })
         .await
@@ -191,7 +201,7 @@ pub async fn list_server_activity(
             visible.push(record);
         }
     }
-    Ok(Json(views(&state, &actor, visible, false)))
+    paged_views(&state, &actor, &query, visible, false)
 }
 
 /// `GET /admin/activity`: the global administrator feed.
@@ -199,27 +209,28 @@ pub async fn list_server_activity(
 /// # Errors
 ///
 /// Returns `403` without log read permission.
-#[utoipa::path(get, path = "/api/v1/admin/activity", operation_id = "listAdminActivity", params(ActivityQuery), responses((status = 200, body = Vec<ActivityView>), (status = 401, description = "no session"), (status = 403, description = "refused")))]
+#[utoipa::path(get, path = "/api/v1/admin/activity", operation_id = "listAdminActivity", params(ActivityQuery), responses((status = 200, body = http_core::PageOf<ActivityView>), (status = 401, description = "no session"), (status = 403, description = "refused")))]
 pub async fn list_admin_activity(
     actor: Actor,
     State(state): State<AppState>,
     Query(query): Query<ActivityQuery>,
-) -> Result<Json<Vec<ActivityView>>, ApiError> {
+) -> Result<Json<Page<ActivityView>>, ApiError> {
     actor.require(Permission::LogList)?;
     let records = state
         .activity
         .list(&ActivityFilter {
-            event: query.event,
-            actor: query.actor.and_then(|id| id.parse().ok()),
+            event: query.event.clone(),
+            actor: query.actor.clone().and_then(|id| id.parse().ok()),
             subject: query
                 .server
+                .clone()
                 .and_then(|id| id.parse().ok())
                 .map(ActivitySubject::server),
             ..ActivityFilter::default()
         })
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(views(&state, &actor, records, true)))
+    paged_views(&state, &actor, &query, records, true)
 }
 
 /// `POST /nodes/{id}/activity`: ingest a daemon activity batch.
@@ -273,6 +284,29 @@ pub async fn ingest_node_activity(
         .await
         .map_err(ApiError::from)?;
     Ok(Json(NodeActivityReport { stored }))
+}
+fn paged_views(
+    state: &AppState,
+    actor: &Actor,
+    query: &ActivityQuery,
+    records: Vec<ActivityRecord>,
+    account_feed: bool,
+) -> Result<Json<Page<ActivityView>>, ApiError> {
+    let sort = resolve_sort(query.sort.as_deref(), "at", &["at", "event", "id"])?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
+    let mut views = views(state, actor, records, account_feed);
+    sort_strings(&mut views, direction, |view| match sort {
+        "event" => view.event.clone(),
+        "id" => view.id.clone(),
+        _ => view.at.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// The bearer token of a request, when the authorization header carries one.

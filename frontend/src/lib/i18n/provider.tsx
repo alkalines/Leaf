@@ -117,7 +117,7 @@ export function LanguageProvider({
     [locale, registry],
   )
 
-  const languages = useMemo(() => registry.languages(), [registry])
+  const languages = registry.languages()
 
   const value = useMemo<LanguageContextValue>(
     () => ({

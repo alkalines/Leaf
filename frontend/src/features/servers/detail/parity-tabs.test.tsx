@@ -17,6 +17,11 @@ import type {
 import { installPanel, json, type Panel } from "@/test/panel"
 import { renderApp } from "@/test/render"
 
+const page = <T,>(items: T[]) => ({
+  data: items,
+  meta: { page: 1, per_page: 25, total: items.length },
+})
+
 let panel: Panel
 
 const SLOW = { timeout: 60_000 }
@@ -166,34 +171,38 @@ beforeEach(() => {
   )
   panel.on("GET /api/v1/users/me", () => json(admin))
   panel.on(`GET /api/v1/servers/${server.id}`, () => json(server))
-  panel.on(`GET /api/v1/servers/${server.id}/power-actions`, () => json([]))
+  panel.on(`GET /api/v1/servers/${server.id}/power-actions`, () =>
+    json(page([])),
+  )
   panel.on(`GET /api/v1/servers/${server.id}/access`, () =>
     json({ full_access: true, permissions: [] }),
   )
-  panel.on(`GET /api/v1/servers/${server.id}/addresses`, () => json([]))
+  panel.on(`GET /api/v1/servers/${server.id}/addresses`, () => json(page([])))
   panel.on("GET /api/v1/task-types", () =>
-    json([
-      {
-        action: "power",
-        permissions: ["control.start", "control.stop", "control.restart"],
-        extension: null,
-      },
-      {
-        action: "command",
-        permissions: ["control.console"],
-        extension: null,
-      },
-      {
-        action: "delete_files",
-        permissions: ["file.delete"],
-        extension: null,
-      },
-      {
-        action: "backup",
-        permissions: ["backup.create"],
-        extension: null,
-      },
-    ] satisfies TaskTypeView[]),
+    json(
+      page([
+        {
+          action: "power",
+          permissions: ["control.start", "control.stop", "control.restart"],
+          extension: null,
+        },
+        {
+          action: "command",
+          permissions: ["control.console"],
+          extension: null,
+        },
+        {
+          action: "delete_files",
+          permissions: ["file.delete"],
+          extension: null,
+        },
+        {
+          action: "backup",
+          permissions: ["backup.create"],
+          extension: null,
+        },
+      ] satisfies TaskTypeView[]),
+    ),
   )
 })
 
@@ -202,18 +211,20 @@ describe("the server detail parity tabs", () => {
     timeout: 60_000,
   }, async () => {
     panel.on(`GET /api/v1/servers/${server.id}/schedules`, () =>
-      json([schedule]),
+      json(page([schedule])),
     )
     panel.on(`GET /api/v1/servers/${server.id}/databases`, () =>
-      json([database]),
+      json(page([database])),
     )
-    panel.on(`GET /api/v1/servers/${server.id}/mounts`, () => json([mount]))
+    panel.on(`GET /api/v1/servers/${server.id}/mounts`, () =>
+      json(page([mount])),
+    )
     panel.on(`GET /api/v1/servers/${server.id}/startup`, () => json(startup))
     panel.on(`GET /api/v1/servers/${server.id}/notification-preferences`, () =>
       json({ manual_backup: false, scheduled_backup: true }),
     )
     panel.on(`GET /api/v1/servers/${server.id}/activity`, () =>
-      json([activity]),
+      json(page([activity])),
     )
 
     renderApp(`/servers/${server.id}`)
@@ -277,9 +288,9 @@ describe("the server detail parity tabs", () => {
     let addedTask: unknown
     let addedSubuser: unknown
 
-    panel.on("GET /api/v1/task-types", () => json(taskTypes))
+    panel.on("GET /api/v1/task-types", () => json(page(taskTypes)))
     panel.on(`GET /api/v1/servers/${server.id}/schedules`, () =>
-      json([schedule]),
+      json(page([schedule])),
     )
     panel.on(
       `POST /api/v1/servers/${server.id}/schedules/${schedule.id}/tasks`,

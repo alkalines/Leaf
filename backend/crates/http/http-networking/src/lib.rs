@@ -16,11 +16,14 @@ use domain_networking::{
     Peering, PeeringId, PoolIp, RuleDirection, SecurityGroup, SecurityGroupId, SecurityRule,
     ServerGroupId, Vpc, VpcId, VpcSubnet, VpcSubnetId,
 };
-use http_core::{Actor, ApiError, AppState, CurrentUser, Page, PageQuery};
+use http_core::{
+    Actor, ApiError, AppState, CurrentUser, Page, PageQuery, SortDirection, resolve_sort,
+    sort_strings, text_filter, text_matches,
+};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::ServerId;
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 /// One IPv4 pool as the API renders it.
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -341,6 +344,57 @@ pub struct BandwidthSampleView {
     /// Bytes transferred in the sample.
     pub bytes: u64,
 }
+/// The filters, sort, and page of pool address lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct PoolAddressQuery {
+    /// Only addresses containing this text.
+    pub address: Option<String>,
+    /// Only addresses in this state.
+    pub state: Option<String>,
+    /// Sort key: `address`, `state`, or `id`; defaults to `address`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// The filters, sort, and page of IP log lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct IpLogListQuery {
+    /// Only entries whose address contains this text.
+    pub address: Option<String>,
+    /// Only entries whose action contains this text, ignoring case.
+    pub action: Option<String>,
+    /// Sort key: `at`, `address`, `action`, or `id`; defaults to `at`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// The filters, sort, and page of bandwidth record lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct BandwidthListQuery {
+    /// Only records for this month, `YYYY-MM`.
+    pub month: Option<String>,
+    /// Sort key: `month`, `used_bytes`, or `server_id`; defaults to `month`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
 
 /// `GET /ip-pools`: every IPv4 pool.
 ///
@@ -446,16 +500,25 @@ pub async fn add_address(
     get,
     path = "/api/v1/ip-pools/{id}/addresses",
     operation_id = "listPoolAddresses",
-    params(("id" = String, description = "The pool id")),
-    responses((status = 200, body = Vec<PoolIpView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
+    params(("id" = String, description = "The pool id"), PoolAddressQuery),
+    responses((status = 200, body = http_core::PageOf<PoolIpView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn list_addresses(
     actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<Vec<PoolIpView>>, ApiError> {
+    Query(query): Query<PoolAddressQuery>,
+) -> Result<Json<Page<PoolIpView>>, ApiError> {
     actor.require(Permission::IpPoolView)?;
     let id: IpPoolId = id.parse().map_err(ApiError::from)?;
+    let address = text_filter(query.address.as_deref());
+    let state_filter = text_filter(query.state.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "address",
+        &["address", "state", "id"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let pools = state
         .networking
         .list_pools()
@@ -465,7 +528,25 @@ pub async fn list_addresses(
         .into_iter()
         .find(|pool| pool.id() == id)
         .ok_or_else(|| ApiError::from(DomainError::not_found("ip pool")))?;
-    Ok(Json(pool.addresses().iter().map(pool_ip_view).collect()))
+    let mut views: Vec<PoolIpView> = pool
+        .addresses()
+        .iter()
+        .map(pool_ip_view)
+        .filter(|view| text_matches(&view.address, address.as_deref()))
+        .filter(|view| text_matches(&view.state, state_filter.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "state" => view.state.clone(),
+        "id" => view.id.clone(),
+        _ => view.address.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /ip-pools/{id}/allocate`: allocate an address to a server.
@@ -572,22 +653,49 @@ pub async fn list_ip_logs(
     get,
     path = "/api/v1/servers/{id}/ip-log",
     operation_id = "listServerIpLog",
-    params(("id" = String, description = "The server id")),
-    responses((status = 200, body = Vec<IpLogView>), (status = 401, description = "no session"), (status = 404, description = "not found"))
+    params(("id" = String, description = "The server id"), IpLogListQuery),
+    responses((status = 200, body = http_core::PageOf<IpLogView>), (status = 401, description = "no session"), (status = 404, description = "not found"))
 )]
 pub async fn server_ip_log(
     user: CurrentUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<Vec<IpLogView>>, ApiError> {
+    Query(query): Query<IpLogListQuery>,
+) -> Result<Json<Page<IpLogView>>, ApiError> {
     let server = parse_server(&id)?;
     let _ = user.server_access(&state, server).await?;
+    let address = text_filter(query.address.as_deref());
+    let action = text_filter(query.action.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "at",
+        &["at", "address", "action", "id"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let entries = state
         .networking
         .server_ip_log(server)
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(entries.iter().map(ip_log_view).collect()))
+    let mut views: Vec<IpLogView> = entries
+        .iter()
+        .map(ip_log_view)
+        .filter(|view| text_matches(&view.address, address.as_deref()))
+        .filter(|view| text_matches(&view.action, action.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "address" => view.address.clone(),
+        "action" => view.action.clone(),
+        "id" => view.id.clone(),
+        _ => view.at.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `GET /ipv6-subnets`: every IPv6 subnet.
@@ -1109,22 +1217,50 @@ pub async fn record_bandwidth(
     get,
     path = "/api/v1/servers/{id}/bandwidth",
     operation_id = "listServerBandwidth",
-    params(("id" = String, description = "The server id")),
-    responses((status = 200, body = Vec<BandwidthView>), (status = 401, description = "no session"), (status = 404, description = "not found"))
+    params(("id" = String, description = "The server id"), BandwidthListQuery),
+    responses((status = 200, body = http_core::PageOf<BandwidthView>), (status = 401, description = "no session"), (status = 404, description = "not found"))
 )]
 pub async fn list_bandwidth(
     user: CurrentUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<Vec<BandwidthView>>, ApiError> {
+    Query(query): Query<BandwidthListQuery>,
+) -> Result<Json<Page<BandwidthView>>, ApiError> {
     let server = parse_server(&id)?;
     let _ = user.server_access(&state, server).await?;
+    let month = query
+        .month
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "month",
+        &["month", "used_bytes", "server_id"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let records = state
         .networking
         .bandwidth_records(server)
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(records.iter().map(bandwidth_view).collect()))
+    let mut views: Vec<BandwidthView> = records
+        .iter()
+        .map(bandwidth_view)
+        .filter(|view| month.is_none_or(|month| view.month == month))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "used_bytes" => format!("{:020}", view.used_bytes),
+        "server_id" => view.server_id.clone(),
+        _ => view.month.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /servers/{id}/bandwidth/unsuspend`: clear a bandwidth suspension.
@@ -1263,19 +1399,15 @@ pub async fn reset_bandwidth(
     get,
     path = "/api/v1/servers/{id}/bandwidth/history",
     operation_id = "serverBandwidthHistory",
-    params(
-        ("id" = String, description = "The server id"),
-        ("from" = Option<String>, Query, description = "Start instant, RFC 3339"),
-        ("to" = Option<String>, Query, description = "End instant, RFC 3339")
-    ),
-    responses((status = 200, body = Vec<BandwidthSampleView>), (status = 401, description = "no session"), (status = 404, description = "not found"))
+    params(("id" = String, description = "The server id"), BandwidthRange),
+    responses((status = 200, body = http_core::PageOf<BandwidthSampleView>), (status = 401, description = "no session"), (status = 404, description = "not found"))
 )]
 pub async fn bandwidth_history(
     user: CurrentUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Query(range): Query<BandwidthRange>,
-) -> Result<Json<Vec<BandwidthSampleView>>, ApiError> {
+) -> Result<Json<Page<BandwidthSampleView>>, ApiError> {
     let server = parse_server(&id)?;
     let _ = user.server_access(&state, server).await?;
     let now = jiff::Timestamp::now();
@@ -1291,29 +1423,49 @@ pub async fn bandwidth_history(
             .map_err(|_| ApiError::bad_request("malformed `from`"))?,
         None => to - jiff::SignedDuration::from_hours(24 * 30),
     };
+    let sort = resolve_sort(range.sort.as_deref(), "at", &["at", "bytes"])?;
+    let direction = SortDirection::parse(range.direction.as_deref())?;
     let samples = state
         .networking
         .bandwidth_samples(server, from, to)
         .await
         .map_err(ApiError::from)?;
+    let mut views: Vec<BandwidthSampleView> = samples
+        .iter()
+        .map(|sample| BandwidthSampleView {
+            at: sample.at.to_string(),
+            bytes: sample.bytes,
+        })
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "bytes" => format!("{:020}", view.bytes),
+        _ => view.at.clone(),
+    });
     Ok(Json(
-        samples
-            .iter()
-            .map(|sample| BandwidthSampleView {
-                at: sample.at.to_string(),
-                bytes: sample.bytes,
-            })
-            .collect(),
+        PageQuery {
+            page: range.page,
+            per_page: range.per_page,
+        }
+        .paginate(views),
     ))
 }
 
-/// The optional range of the bandwidth history.
-#[derive(Debug, Clone, Deserialize)]
+/// The optional range, sort, and page of the bandwidth history.
+#[derive(Debug, Clone, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct BandwidthRange {
     /// Start instant, RFC 3339.
     pub from: Option<String>,
     /// End instant, RFC 3339.
     pub to: Option<String>,
+    /// Sort key: `at` or `bytes`; defaults to `at`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
 }
 
 fn parse_server(id: &str) -> Result<ServerId, ApiError> {

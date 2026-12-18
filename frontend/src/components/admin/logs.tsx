@@ -35,7 +35,7 @@ export function LogsScreen() {
       try {
         const { data } = await listPanelLogs({ throwOnError: true })
 
-        return data ?? []
+        return data?.data ?? []
       } catch (error) {
         throw toApiError(error)
       }

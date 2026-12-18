@@ -2,16 +2,19 @@
 //! VNC session, the console session history, and the VNC websocket proxy.
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::response::Response;
 use axum::routing::{get as route_get, post as route_post, put as route_put};
 use axum::{Json, Router};
 use domain_servers::{ConsoleSession, ServerKind, ServerStatus};
 use futures::{SinkExt, StreamExt};
-use http_core::{ApiError, AppState, CurrentUser};
+use http_core::{
+    ApiError, AppState, CurrentUser, Page, PageQuery, SortDirection, resolve_sort, sort_strings,
+    text_filter, text_matches,
+};
 use leaf_kernel::error::DomainError;
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 use app_servers::service::Actor as ServiceActor;
 
@@ -72,6 +75,21 @@ pub struct ConsoleSessionView {
     pub ended_at: Option<String>,
     /// How long the session ran, in seconds.
     pub duration_seconds: i64,
+}
+/// The filters, sort, and page of console session history.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ConsoleSessionQuery {
+    /// Only sessions whose host contains this text, ignoring case.
+    pub host: Option<String>,
+    /// Sort key: `started_at`, `id`, `server_id`, or `host`; defaults to `started_at`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
 }
 
 /// `GET /servers/{id}/vnc/keymap`: the server's VNC keymap.
@@ -243,14 +261,15 @@ pub async fn open_session(
     get,
     path = "/api/v1/servers/{id}/console-sessions",
     operation_id = "listServerConsoleSessions",
-    params(("id" = String, description = "The server id")),
-    responses((status = 200, body = Vec<ConsoleSessionView>), (status = 401, description = "no session"), (status = 404, description = "not found"))
+    params(("id" = String, description = "The server id"), ConsoleSessionQuery),
+    responses((status = 200, body = http_core::PageOf<ConsoleSessionView>), (status = 401, description = "no session"), (status = 404, description = "not found"))
 )]
 pub async fn list_sessions(
     user: CurrentUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<Vec<ConsoleSessionView>>, ApiError> {
+    Query(query): Query<ConsoleSessionQuery>,
+) -> Result<Json<Page<ConsoleSessionView>>, ApiError> {
     let id = parse_server(&id)?;
     let (_, actor) = crate::actor_for_server(
         &state,
@@ -262,15 +281,36 @@ pub async fn list_sessions(
         &[],
     )
     .await?;
+    let host = text_filter(query.host.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "started_at",
+        &["started_at", "id", "server_id", "host"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let sessions = state
         .servers
         .console_sessions(actor, id)
         .await
         .map_err(ApiError::from)?;
     let now = jiff::Timestamp::now();
-
+    let mut views: Vec<ConsoleSessionView> = sessions
+        .iter()
+        .map(|session| session_view(session, now))
+        .filter(|view| text_matches(&view.host, host.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "id" => view.id.clone(),
+        "server_id" => view.server_id.clone(),
+        "host" => view.host.clone(),
+        _ => view.started_at.clone(),
+    });
     Ok(Json(
-        sessions.iter().map(|s| session_view(s, now)).collect(),
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
     ))
 }
 
@@ -297,6 +337,22 @@ fn session_view(session: &ConsoleSession, now: jiff::Timestamp) -> ConsoleSessio
 /// Returns `404` for a server the caller may not see, `429` when the server
 /// exceeds its websocket allowance, `409` when the VM is not running, `422`
 /// for a non-VM, and `400` for a non-websocket request.
+#[utoipa::path(
+    get,
+    path = "/api/v1/servers/{id}/vnc",
+    operation_id = "openServerVnc",
+    params(("id" = String, description = "The server id")),
+    responses(
+        (status = 101, description = "WebSocket VNC stream"),
+        (status = 400, description = "not a websocket upgrade"),
+        (status = 401, description = "no session"),
+        (status = 403, description = "refused"),
+        (status = 404, description = "not found"),
+        (status = 409, description = "server is not running"),
+        (status = 422, description = "not a virtual machine"),
+        (status = 429, description = "rate limited")
+    )
+)]
 pub async fn vnc_proxy(
     user: CurrentUser,
     State(state): State<AppState>,

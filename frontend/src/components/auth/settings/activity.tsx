@@ -9,7 +9,7 @@ export function AccountActivity() {
   const activity = useList(["account", "activity"], async () => {
     const { data } = await listAccountActivity({ throwOnError: true })
 
-    return data ?? []
+    return data?.data ?? []
   })
 
   return (

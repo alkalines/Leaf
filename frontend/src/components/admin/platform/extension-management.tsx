@@ -41,7 +41,7 @@ export async function fetchExtensions(category = ""): Promise<ExtensionView[]> {
     throwOnError: true,
   })
 
-  return data ?? []
+  return data?.data ?? []
 }
 
 /// Read an archive file into the byte array the generated import route expects.

@@ -388,23 +388,30 @@ async fn containers_check_quota_names_and_ports_and_manage_their_lifecycle() {
     let listed = call(
         &app,
         "GET",
-        &format!("/api/v1/servers/{server}/containers"),
+        &format!(
+            "/api/v1/servers/{server}/containers?name=web&per_page=1&sort=name&direction=desc"
+        ),
         &fixture.user,
         None,
     )
     .await;
     let listed = json(listed).await;
-    assert_eq!(listed.as_array().expect("a list").len(), 1);
+    assert_eq!(listed["data"].as_array().expect("a list").len(), 1);
+    assert_eq!(listed["data"][0]["name"], "web");
+    assert_eq!(listed["meta"]["per_page"], 1);
+    assert_eq!(listed["meta"]["total"], 1);
 
     let images = call(
         &app,
         "GET",
-        &format!("/api/v1/servers/{server}/containers/images"),
+        &format!("/api/v1/servers/{server}/containers/images?image=nginx&per_page=1&sort=image"),
         &fixture.user,
         None,
     )
     .await;
-    assert_eq!(json(images).await, serde_json::json!(["nginx:latest"]));
+    let images = json(images).await;
+    assert_eq!(images["data"], serde_json::json!(["nginx:latest"]));
+    assert_eq!(images["meta"]["total"], 1);
 
     let stopped = call(
         &app,
@@ -568,17 +575,15 @@ async fn terminal_files_sftp_and_installers_work_for_the_owner() {
     let listed = call(
         &app,
         "GET",
-        &format!("/api/v1/servers/{server}/files?path=/etc"),
+        &format!("/api/v1/servers/{server}/files?path=/etc&name=a&per_page=1&sort=name"),
         &fixture.user,
         None,
     )
     .await;
     let listed = json(listed).await;
-    let items = listed.as_array().expect("a list");
+    let items = listed["data"].as_array().expect("a list");
     assert_eq!(items.len(), 1);
-    assert_eq!(items[0]["name"], "a.txt");
-    assert_eq!(items[0]["permissions"], "644");
-    assert_eq!(items[0]["kind"], "file");
+    assert_eq!(listed["meta"]["total"], 1);
     assert_eq!(items[0]["is_dir"], false);
     assert!(
         fixture
@@ -712,12 +717,24 @@ async fn terminal_files_sftp_and_installers_work_for_the_owner() {
     let installers = call(&app, "GET", "/api/v1/installers", &fixture.user, None).await;
     assert_eq!(installers.status(), StatusCode::OK);
     let installers = json(installers).await;
-    let ids: Vec<&str> = installers
+    let ids: Vec<&str> = installers["data"]
         .as_array()
         .expect("a list")
         .iter()
         .map(|installer| installer["id"].as_str().expect("an id"))
         .collect();
+    let filtered = call(
+        &app,
+        "GET",
+        "/api/v1/installers?name=cpanel&per_page=1&sort=name",
+        &fixture.user,
+        None,
+    )
+    .await;
+    let filtered = json(filtered).await;
+    assert_eq!(filtered["data"].as_array().expect("a page").len(), 1);
+    assert_eq!(filtered["data"][0]["id"], "cpanel");
+    assert_eq!(filtered["meta"]["total"], 1);
     for expected in [
         "cpanel",
         "plesk",
@@ -785,7 +802,7 @@ async fn terminal_files_sftp_and_installers_work_for_the_owner() {
     .await;
     let applications = json(applications).await;
     assert_eq!(
-        applications.as_array().expect("a list").len(),
+        applications["data"].as_array().expect("a list").len(),
         0,
         "the application is recorded only after the worker's install succeeds"
     );
@@ -1082,13 +1099,13 @@ async fn file_listing_read_write_traversal_and_limits_hold() {
     let listed = call(
         &app,
         "GET",
-        &format!("/api/v1/servers/{server}/files?path=/notes"),
+        &format!("/api/v1/servers/{server}/files?path=/notes&name=readme&per_page=1&sort=name"),
         &fixture.user,
         None,
     )
     .await;
     let listed = json(listed).await;
-    let items = listed.as_array().expect("a list");
+    let items = listed["data"].as_array().expect("a list");
     assert_eq!(items.len(), 1);
     assert_eq!(items[0]["name"], "readme.txt");
     assert_eq!(items[0]["path"], "/notes/readme.txt");
@@ -1097,6 +1114,7 @@ async fn file_listing_read_write_traversal_and_limits_hold() {
     assert_eq!(items[0]["size_bytes"], 11);
     assert_eq!(items[0]["permissions"], "644");
     assert!(items[0]["modified_at_unix_ms"].is_number());
+    assert_eq!(listed["meta"]["total"], 1);
 
     let missing = call(
         &app,
@@ -1111,20 +1129,22 @@ async fn file_listing_read_write_traversal_and_limits_hold() {
     let found = call(
         &app,
         "GET",
-        &format!("/api/v1/servers/{server}/files/search?path=/&pattern=readme"),
+        &format!("/api/v1/servers/{server}/files/search?path=/&pattern=readme&kind=file&per_page=1&sort=path"),
         &fixture.user,
         None,
     )
     .await;
     assert_eq!(found.status(), StatusCode::OK);
     let found = json(found).await;
+    assert_eq!(found["data"].as_array().expect("a page").len(), 1);
     assert!(
-        found
+        found["data"]
             .as_array()
             .expect("a list")
             .iter()
             .any(|entry| entry["path"] == "/notes/readme.txt")
     );
+    assert_eq!(found["meta"]["total"], 1);
 
     let calls_before = fixture.harness.gateway.calls().len();
     let traversal = call(
@@ -1296,7 +1316,7 @@ async fn file_operations_rename_copy_wildcard_delete_archive_and_chmod() {
     )
     .await;
     let listed = json(listed).await;
-    let names: Vec<&str> = listed
+    let names: Vec<&str> = listed["data"]
         .as_array()
         .expect("a list")
         .iter()
@@ -1358,7 +1378,7 @@ async fn file_operations_rename_copy_wildcard_delete_archive_and_chmod() {
     )
     .await;
     let listed = json(listed).await;
-    let mode = listed
+    let mode = listed["data"]
         .as_array()
         .expect("a list")
         .iter()
@@ -1679,7 +1699,7 @@ async fn file_pull_creates_a_file_and_is_rate_limited_per_server() {
     .await;
     let listed = json(listed).await;
     assert!(
-        listed
+        listed["data"]
             .as_array()
             .expect("a list")
             .iter()

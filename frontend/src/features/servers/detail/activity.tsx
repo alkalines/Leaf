@@ -25,7 +25,7 @@ export function ActivityTab({ server }: { server: ServerView }) {
         throwOnError: true,
       })
 
-      return data ?? []
+      return data?.data ?? []
     },
   )
 

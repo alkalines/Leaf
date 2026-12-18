@@ -404,13 +404,18 @@ async fn creating_and_listing_a_database_respects_password_visibility() {
             &app,
             "GET",
             &fixture.owner,
-            &format!("/api/v1/servers/{}/databases", fixture.server_id),
+            &format!(
+                "/api/v1/servers/{}/databases?name=app&per_page=1&sort=name&direction=desc",
+                fixture.server_id
+            ),
             None,
         )
         .await,
     )
     .await;
-    assert_eq!(owner_list[0]["password"], password);
+    assert_eq!(owner_list["data"][0]["password"], password);
+    assert_eq!(owner_list["meta"]["per_page"], 1);
+    assert_eq!(owner_list["meta"]["total"], 1);
 
     let reader = subuser_cookie(
         &fixture.harness,
@@ -430,7 +435,7 @@ async fn creating_and_listing_a_database_respects_password_visibility() {
         .await,
     )
     .await;
-    assert!(reader_list[0].get("password").is_none());
+    assert!(reader_list["data"][0].get("password").is_none());
 
     let viewer = subuser_cookie(
         &fixture.harness,
@@ -450,7 +455,7 @@ async fn creating_and_listing_a_database_respects_password_visibility() {
         .await,
     )
     .await;
-    assert_eq!(viewer_list[0]["password"], password);
+    assert_eq!(viewer_list["data"][0]["password"], password);
 
     let stranger = subuser_cookie(
         &fixture.harness,
@@ -590,7 +595,7 @@ async fn a_database_connection_limit_is_applied_on_the_host() {
         .await,
     )
     .await;
-    assert_eq!(listed[0]["max_connections"], 50);
+    assert_eq!(listed["data"][0]["max_connections"], 50);
 }
 
 #[tokio::test]
@@ -867,7 +872,7 @@ async fn rotation_deletion_and_failure_visibility_work_end_to_end() {
         .await,
     )
     .await;
-    assert_eq!(listed.as_array().expect("a list").len(), 0);
+    assert_eq!(listed["data"].as_array().expect("a list").len(), 0);
 }
 
 #[tokio::test]

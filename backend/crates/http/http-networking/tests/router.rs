@@ -221,17 +221,26 @@ async fn ip_pools_add_addresses_allocate_and_set_ptrs() {
             &app,
             "GET",
             &fixture.admin,
-            &format!("/api/v1/ip-pools/{id}/addresses"),
+            &format!(
+                "/api/v1/ip-pools/{id}/addresses?state=free&per_page=1&sort=address&direction=desc"
+            ),
             None,
         )
         .await,
     )
     .await;
-    let addresses = addresses.as_array().expect("a list");
+    let addresses = addresses["data"].as_array().expect("a list");
     assert_eq!(addresses.len(), 1);
     assert_eq!(addresses[0]["state"], "free");
 
-    let server_id = ServerId::new().to_string();
+    let record = server(fixture.owner_id, fixture.node, "pooled");
+    fixture
+        .harness
+        .servers
+        .create(&record)
+        .await
+        .expect("stored");
+    let server_id = record.id().to_string();
     let allocated = call(
         &app,
         "POST",
@@ -245,6 +254,21 @@ async fn ip_pools_add_addresses_allocate_and_set_ptrs() {
     assert_eq!(allocated["state"], "assigned");
     assert_eq!(allocated["server_id"], server_id);
     assert_eq!(allocated["primary"], true);
+
+    let log = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            &format!("/api/v1/servers/{server_id}/ip-log?action=allocate&per_page=1&sort=at&direction=desc"),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(log["data"].as_array().expect("a page").len(), 1);
+    assert_eq!(log["data"][0]["action"], "allocate");
+    assert_eq!(log["meta"]["total"], 1);
 
     let exhausted = call(
         &app,
@@ -828,13 +852,13 @@ async fn bandwidth_records_samples_and_suspends_over_the_limit() {
             &app,
             "GET",
             &fixture.owner,
-            &format!("/api/v1/servers/{server_id}/bandwidth"),
+            &format!("/api/v1/servers/{server_id}/bandwidth?month=2026-12&per_page=1&sort=used_bytes&direction=desc"),
             None,
         )
         .await,
     )
     .await;
-    let records = records.as_array().expect("a list");
+    let records = records["data"].as_array().expect("a list");
     assert_eq!(records.len(), 1);
     assert_eq!(records[0]["month"], "2026-12");
 
@@ -993,15 +1017,19 @@ async fn bandwidth_limit_caps_reset_and_history_follow_the_spec() {
             &app,
             "GET",
             &fixture.owner,
-            &format!("/api/v1/servers/{server_id}/bandwidth/history"),
+            &format!(
+                "/api/v1/servers/{server_id}/bandwidth/history?per_page=1&sort=bytes&direction=desc"
+            ),
             None,
         )
         .await,
     )
     .await;
-    let points = history.as_array().expect("a list");
+    let points = history["data"].as_array().expect("a list");
     assert_eq!(points.len(), 1);
     assert_eq!(points[0]["bytes"], 2_000);
+    assert_eq!(history["meta"]["per_page"], 1);
+    assert_eq!(history["meta"]["total"], 1);
 
     let reset = call(
         &app,
@@ -1023,7 +1051,7 @@ async fn bandwidth_limit_caps_reset_and_history_follow_the_spec() {
         .await,
     )
     .await;
-    assert_eq!(records[0]["used_bytes"], 0);
+    assert_eq!(records["data"][0]["used_bytes"], 0);
 
     // Overuse suspends and records the event in the activity log.
     let over = call(

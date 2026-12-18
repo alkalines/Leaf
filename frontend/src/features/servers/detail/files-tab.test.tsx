@@ -10,6 +10,11 @@ import type {
 import { installPanel, json, type Panel } from "@/test/panel"
 import { renderApp } from "@/test/render"
 
+const page = <T,>(items: T[]) => ({
+  data: items,
+  meta: { page: 1, per_page: 25, total: items.length },
+})
+
 /// The server detail files tab: the file browser lives on its own tab while
 /// the tools tab keeps the terminal, SFTP, and installers.
 let panel: Panel
@@ -113,18 +118,20 @@ beforeEach(() => {
   )
   panel.on("GET /api/v1/users/me", () => json(admin))
   panel.on(`GET /api/v1/servers/${server.id}`, () => json(server))
-  panel.on(`GET /api/v1/servers/${server.id}/power-actions`, () => json([]))
+  panel.on(`GET /api/v1/servers/${server.id}/power-actions`, () =>
+    json(page([])),
+  )
   panel.on(`GET /api/v1/servers/${server.id}/access`, () =>
     json({ full_access: true, permissions: [] }),
   )
-  panel.on(`GET /api/v1/servers/${server.id}/addresses`, () => json([]))
+  panel.on(`GET /api/v1/servers/${server.id}/addresses`, () => json(page([])))
 })
 
 describe("the server detail files tab", () => {
   it("lists the server files on the files tab and keeps the tools tab", {
     timeout: 180_000,
   }, async () => {
-    panel.on(`GET /api/v1/servers/${server.id}/files`, () => json([file]))
+    panel.on(`GET /api/v1/servers/${server.id}/files`, () => json(page([file])))
 
     renderApp(`/servers/${server.id}`)
 

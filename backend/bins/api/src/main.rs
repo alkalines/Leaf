@@ -36,6 +36,7 @@ use app_sso::{SsoPorts, SsoService};
 use app_storage::StorageService;
 use axum::Router;
 use axum::http::{HeaderValue, Method, header};
+use axum::response::IntoResponse;
 use crypto::{AeadCipher, Argon2Hasher, TotpCode};
 use domain_access::{AccessEvent, AccessEvents};
 use domain_notifications::Notifier;
@@ -82,8 +83,8 @@ use pki::CertificateAuthority;
 use plugin_host::{ExtensionHostAdapter, HostConfig};
 use sea_orm::{Database, DatabaseConnection};
 use semver::Version;
-use tower_governor::GovernorLayer;
 use tower_governor::governor::GovernorConfigBuilder;
+use tower_governor::{GovernorError, GovernorLayer};
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::CorsLayer;
 use tower_http::timeout::TimeoutLayer;
@@ -133,6 +134,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
         ))
         .build();
 
+    document.merge(http_core::document());
     document.merge(http_sessions::document());
     document.merge(http_users::document());
     document.merge(http_nodes::document());
@@ -157,7 +159,20 @@ pub fn document() -> utoipa::openapi::OpenApi {
     document.merge(http_ops::document());
     document.merge(http_extensions::document());
     document.merge(http_remote::document());
+    document.merge(service_document());
     document
+}
+
+/// The `OpenAPI` paths owned by the composition root itself.
+#[must_use]
+pub fn service_document() -> utoipa::openapi::OpenApi {
+    #[derive(utoipa::OpenApi)]
+    #[openapi(paths(acme_challenge, openapi_document))]
+    struct Document;
+
+    use utoipa::OpenApi as _;
+
+    Document::openapi()
 }
 
 /// `leaf-api pki init|issue-node <name>`.
@@ -1316,18 +1331,13 @@ fn app(
 
     // Login is the one unauthenticated endpoint worth abusing, so it alone gets
     // the rate limit; every other route is already behind a session.
-    let governor = GovernorConfigBuilder::default()
-        .per_second(1)
-        .burst_size(20)
-        .finish()
-        .expect("a valid governor configuration");
-
     // Every resource crate mounts its own full path under `/api/v1`, so the
     // composition root only merges them. `nest` would build a separate service,
     // and the session layer applied outside it never reaches the handlers: the
     // `Session` extractor then answers `500` on every route that needs one.
     let resources = Router::new()
-        .merge(http_sessions::router().layer(GovernorLayer::new(governor)))
+        .merge(rate_limit_login(http_sessions::login_router()))
+        .merge(http_sessions::router_without_login())
         .merge(http_users::router())
         .merge(http_nodes::router())
         .merge(http_remote::router())
@@ -1410,10 +1420,57 @@ fn session_layer<Store: SessionStore>(store: Store, secure: bool) -> SessionMana
 }
 
 fn openapi_router() -> Router<http_core::AppState> {
-    Router::new().route(
-        "/api/v1/openapi.json",
-        axum::routing::get(|| async { axum::Json(document()) }),
-    )
+    Router::new().route("/api/v1/openapi.json", axum::routing::get(openapi_document))
+}
+
+/// `GET /api/v1/openapi.json`: the published `OpenAPI` document.
+#[utoipa::path(
+    get,
+    path = "/api/v1/openapi.json",
+    operation_id = "getOpenApiDocument",
+    responses((status = 200, description = "The OpenAPI document"))
+)]
+pub async fn openapi_document() -> axum::Json<utoipa::openapi::OpenApi> {
+    axum::Json(document())
+}
+
+/// `GET /.well-known/acme-challenge/{token}`: an ACME HTTP-01 challenge.
+///
+/// # Errors
+///
+/// Returns `404` when the token is unknown.
+#[utoipa::path(
+    get,
+    path = "/.well-known/acme-challenge/{token}",
+    operation_id = "acmeChallenge",
+    params(("token" = String, description = "The ACME challenge token")),
+    responses((status = 200, description = "The challenge response"), (status = 404, description = "not found"))
+)]
+pub fn acme_challenge() {}
+
+/// Apply the login rate limit to a router that contains only the login route.
+fn rate_limit_login<S>(router: Router<S>) -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    let governor = GovernorConfigBuilder::default()
+        .per_second(1)
+        .burst_size(20)
+        .finish()
+        .expect("a valid governor configuration");
+    router.layer(GovernorLayer::new(governor).error_handler(|error| {
+        let headers = match &error {
+            GovernorError::TooManyRequests { headers, .. } => headers.clone(),
+            _ => None,
+        };
+        let mut response =
+            http_core::ApiError::too_many_requests("Too many login attempts. Try again later.")
+                .into_response();
+        if let Some(headers) = headers {
+            response.headers_mut().extend(headers);
+        }
+        response
+    }))
 }
 
 /// Resolve a node id to the address its agent listens on.
@@ -1789,6 +1846,126 @@ mod tests {
         assert!(
             registry.permissions().is_empty(),
             "safe mode unloads points"
+        );
+    }
+
+    #[tokio::test]
+    async fn login_is_rate_limited_with_problem_json_and_other_routes_are_not() {
+        use axum::extract::ConnectInfo;
+        use axum::http::StatusCode;
+        use axum::routing::{get, post};
+        use std::net::SocketAddr;
+
+        let login = Router::<()>::new().route(
+            "/api/v1/sessions",
+            post(|| async { StatusCode::UNAUTHORIZED }),
+        );
+        let app = rate_limit_login(login).merge(
+            Router::<()>::new().route("/api/v1/sessions/current", get(|| async { StatusCode::OK })),
+        );
+        let addr = SocketAddr::from(([127, 0, 0, 1], 4000));
+        let mut limited = None;
+        for _ in 0..21 {
+            let request = Request::builder()
+                .method("POST")
+                .uri("/api/v1/sessions")
+                .extension(ConnectInfo(addr))
+                .body(Body::empty())
+                .expect("a valid request");
+            let response = app
+                .clone()
+                .oneshot(request)
+                .await
+                .expect("the router answers");
+            if response.status() == StatusCode::TOO_MANY_REQUESTS {
+                limited = Some(response);
+                break;
+            }
+        }
+        let response = limited.expect("the login burst is rate limited");
+        assert_eq!(
+            response
+                .headers()
+                .get("content-type")
+                .and_then(|value| value.to_str().ok()),
+            Some("application/problem+json")
+        );
+        let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .expect("a readable body");
+        let problem: serde_json::Value = serde_json::from_slice(&body).expect("a problem document");
+        assert_eq!(problem["status"], 429);
+        assert!(problem["type"].is_string());
+        assert!(problem["title"].is_string());
+        assert!(problem["detail"].is_string());
+
+        for _ in 0..30 {
+            let request = Request::builder()
+                .uri("/api/v1/sessions/current")
+                .extension(ConnectInfo(addr))
+                .body(Body::empty())
+                .expect("a valid request");
+            let response = app
+                .clone()
+                .oneshot(request)
+                .await
+                .expect("the router answers");
+            assert_eq!(response.status(), StatusCode::OK);
+        }
+    }
+
+    fn collect_routes(source: &str, routes: &mut std::collections::BTreeSet<String>) {
+        let mut rest = source;
+        while let Some(index) = rest.find(".route(") {
+            rest = &rest[index + ".route(".len()..];
+            let trimmed = rest.trim_start();
+            if let Some(quoted) = trimmed.strip_prefix('"')
+                && let Some(end) = quoted.find('"')
+            {
+                routes.insert(quoted[..end].to_owned());
+            }
+        }
+    }
+
+    #[test]
+    fn every_registered_route_is_in_the_openapi_document() {
+        use std::collections::BTreeSet;
+        use std::path::Path;
+
+        let backend = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut stack = vec![backend.join("crates/http"), backend.join("bins/api/src")];
+        let mut registered = BTreeSet::new();
+        while let Some(path) = stack.pop() {
+            if path.is_dir() {
+                for entry in std::fs::read_dir(&path).expect("reads the source tree") {
+                    let entry = entry.expect("a directory entry");
+                    let child = entry.path();
+                    if child.is_dir() {
+                        if child.file_name().and_then(|name| name.to_str()) != Some("tests") {
+                            stack.push(child);
+                        }
+                    } else if child.extension().and_then(|ext| ext.to_str()) == Some("rs") {
+                        let source = std::fs::read_to_string(&child).expect("reads a source file");
+                        let production = source.split("#[cfg(test)]").next().unwrap_or_default();
+                        collect_routes(production, &mut registered);
+                    }
+                }
+            }
+        }
+
+        let document: serde_json::Value =
+            serde_json::from_str(&document().to_json().expect("serializes the document"))
+                .expect("a JSON document");
+        let documented: BTreeSet<String> = document["paths"]
+            .as_object()
+            .expect("the document has paths")
+            .keys()
+            .cloned()
+            .collect();
+        let missing: Vec<String> = registered.difference(&documented).cloned().collect();
+        assert!(
+            missing.is_empty(),
+            "registered routes missing from OpenAPI: {missing:?}"
         );
     }
 }

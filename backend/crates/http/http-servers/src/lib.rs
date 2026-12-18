@@ -28,11 +28,97 @@ use domain_servers::{
     ServerSpec, ServerStatus,
 };
 use futures::{SinkExt, StreamExt};
-use http_core::{ApiError, AppState, CurrentUser, Page, PageQuery};
+use http_core::{
+    ApiError, AppState, CurrentUser, Page, PageQuery, SortDirection, resolve_sort, sort_strings,
+    text_filter, text_matches,
+};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{AllocationId, ApiKeyId, NodeId, OrganizationId, ServerId, UserId};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
+/// The filters, sort, and page of server address lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct AddressQuery {
+    /// Only addresses containing this text.
+    pub address: Option<String>,
+    /// Only IPv6 (`true`) or IPv4 (`false`) addresses.
+    pub ipv6: Option<bool>,
+    /// Sort key: `address` or `pool_id`; defaults to `address`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// The filters, sort, and page of power action history.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct PowerActionQuery {
+    /// Only actions whose action or status contains this text, ignoring case.
+    pub status: Option<String>,
+    /// Sort key: `action`, `status`, or `requested_by`; defaults to `action`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// The filters, sort, and page of a server's allocations.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ServerAllocationQuery {
+    /// Only allocations whose ip contains this text.
+    pub ip: Option<String>,
+    /// Only allocations whose alias contains this text, ignoring case.
+    pub alias: Option<String>,
+    /// Sort key: `port`, `address`, `alias`, or `id`; defaults to `port`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// The filters, sort, and page of server command history.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct CommandHistoryQuery {
+    /// Only commands containing this text, ignoring case.
+    pub command: Option<String>,
+    /// Sort key: `command`; defaults to `command`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// The filters, sort, and page of transfer batch lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct BatchListQuery {
+    /// Only batches whose status contains this text, ignoring case.
+    pub status: Option<String>,
+    /// Sort key: `status`, `id`, `source_node`, or `target_node`; defaults to `status`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
 
 /// What a user posts to create a server.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
@@ -348,14 +434,15 @@ pub struct ServerAddressView {
     get,
     path = "/api/v1/servers/{id}/addresses",
     operation_id = "listServerAddresses",
-    params(("id" = String, description = "The server id")),
-    responses((status = 200, body = Vec<ServerAddressView>), (status = 401, description = "no session"), (status = 404, description = "not found"))
+    params(("id" = String, description = "The server id"), AddressQuery),
+    responses((status = 200, body = http_core::PageOf<ServerAddressView>), (status = 401, description = "no session"), (status = 404, description = "not found"))
 )]
 pub async fn addresses(
     user: CurrentUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<Vec<ServerAddressView>>, ApiError> {
+    Query(query): Query<AddressQuery>,
+) -> Result<Json<Page<ServerAddressView>>, ApiError> {
     let id = parse_server(&id)?;
     let (_, actor) = actor_for_server(
         &state,
@@ -367,21 +454,35 @@ pub async fn addresses(
         &[ServerPermission::AllocationRead],
     )
     .await?;
+    let address = text_filter(query.address.as_deref());
+    let sort = resolve_sort(query.sort.as_deref(), "address", &["address", "pool_id"])?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let addresses = state
         .servers
         .addresses(actor, id)
         .await
         .map_err(ApiError::from)?;
+    let mut views: Vec<ServerAddressView> = addresses
+        .into_iter()
+        .map(|address| ServerAddressView {
+            address: address.address,
+            pool_id: address.pool_id,
+            primary: address.primary,
+            ipv6: address.ipv6,
+        })
+        .filter(|view| text_matches(&view.address, address.as_deref()))
+        .filter(|view| query.ipv6.is_none_or(|ipv6| view.ipv6 == ipv6))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "pool_id" => view.pool_id.clone().unwrap_or_default(),
+        _ => view.address.clone(),
+    });
     Ok(Json(
-        addresses
-            .into_iter()
-            .map(|address| ServerAddressView {
-                address: address.address,
-                pool_id: address.pool_id,
-                primary: address.primary,
-                ipv6: address.ipv6,
-            })
-            .collect(),
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
     ))
 }
 
@@ -1169,16 +1270,15 @@ pub async fn power(
     get,
     path = "/api/v1/servers/{id}/power-actions",
     operation_id = "listPowerActions",
-    params(
-        ("id" = String, description = "The resource id")
-    ),
-    responses((status = 200, body = Vec<PowerActionView>), (status = 401, description = "no session"), (status = 404, description = "refused"))
+    params(("id" = String, description = "The server id"), PowerActionQuery),
+    responses((status = 200, body = http_core::PageOf<PowerActionView>), (status = 401, description = "no session"), (status = 404, description = "refused"))
 )]
 pub async fn power_history(
     user: CurrentUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<Vec<PowerActionView>>, ApiError> {
+    Query(query): Query<PowerActionQuery>,
+) -> Result<Json<Page<PowerActionView>>, ApiError> {
     let id = parse_server(&id)?;
     let (_, actor) = actor_for_server(
         &state,
@@ -1190,13 +1290,38 @@ pub async fn power_history(
         &[],
     )
     .await?;
+    let status = text_filter(query.status.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "action",
+        &["action", "status", "requested_by"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let records = state
         .servers
         .power_history(actor, id)
         .await
         .map_err(ApiError::from)?;
-
-    Ok(Json(records.iter().map(power_view).collect()))
+    let mut views: Vec<PowerActionView> = records
+        .iter()
+        .map(power_view)
+        .filter(|view| {
+            text_matches(&view.action, status.as_deref())
+                || text_matches(&view.status, status.as_deref())
+        })
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "status" => view.status.clone(),
+        "requested_by" => view.requested_by.clone(),
+        _ => view.action.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `GET /servers/{id}/stats/stream`: stats over WebSocket.
@@ -1206,6 +1331,20 @@ pub async fn power_history(
 /// Returns `404` for a server the caller may not see, `429` when the server
 /// exceeds its websocket allowance, and `400` for a request that is not a
 /// WebSocket upgrade.
+#[utoipa::path(
+    get,
+    path = "/api/v1/servers/{id}/stats/stream",
+    operation_id = "streamServerStats",
+    params(("id" = String, description = "The server id")),
+    responses(
+        (status = 101, description = "WebSocket stats stream"),
+        (status = 400, description = "not a websocket upgrade"),
+        (status = 401, description = "no session"),
+        (status = 403, description = "refused"),
+        (status = 404, description = "not found"),
+        (status = 429, description = "rate limited")
+    )
+)]
 pub async fn stats_stream(
     user: CurrentUser,
     State(state): State<AppState>,
@@ -1285,6 +1424,20 @@ async fn stream_stats(mut socket: WebSocket, state: AppState, server: Server) {
 /// Returns `404` for a server the caller may not see, `429` when the server
 /// exceeds its websocket allowance, and `400` for a request that is not a
 /// WebSocket upgrade.
+#[utoipa::path(
+    get,
+    path = "/api/v1/servers/{id}/console",
+    operation_id = "openServerConsole",
+    params(("id" = String, description = "The server id")),
+    responses(
+        (status = 101, description = "WebSocket console stream"),
+        (status = 400, description = "not a websocket upgrade"),
+        (status = 401, description = "no session"),
+        (status = 403, description = "refused"),
+        (status = 404, description = "not found"),
+        (status = 429, description = "rate limited")
+    )
+)]
 pub async fn console(
     user: CurrentUser,
     State(state): State<AppState>,
@@ -1845,12 +1998,13 @@ pub struct UpdateAllocation {
 /// # Errors
 ///
 /// Returns `404` for an invisible server and `403` without allocation read.
-#[utoipa::path(get, path = "/api/v1/servers/{id}/allocations", operation_id = "listServerAllocations", params(("id" = String, description = "The server id")), responses((status = 200, body = Vec<AllocationView>), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+#[utoipa::path(get, path = "/api/v1/servers/{id}/allocations", operation_id = "listServerAllocations", params(("id" = String, description = "The server id"), ServerAllocationQuery), responses((status = 200, body = http_core::PageOf<AllocationView>), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub async fn list_allocations(
     user: CurrentUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<Vec<AllocationView>>, ApiError> {
+    Query(query): Query<ServerAllocationQuery>,
+) -> Result<Json<Page<AllocationView>>, ApiError> {
     let id = parse_server(&id)?;
     let (server, _) = actor_for_server(
         &state,
@@ -1862,6 +2016,14 @@ pub async fn list_allocations(
         &[ServerPermission::AllocationRead],
     )
     .await?;
+    let ip = text_filter(query.ip.as_deref());
+    let alias = text_filter(query.alias.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "port",
+        &["port", "address", "alias", "id"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let allocations = state
         .servers
         .servers()
@@ -1871,8 +2033,29 @@ pub async fn list_allocations(
         .into_iter()
         .filter(|allocation| allocation.server_id() == Some(server.id()))
         .map(AllocationView::from)
-        .collect();
-    Ok(Json(allocations))
+        .filter(|view| text_matches(&view.ip, ip.as_deref()))
+        .filter(|view| {
+            alias.as_deref().is_none_or(|needle| {
+                view.alias
+                    .as_deref()
+                    .is_some_and(|value| text_matches(value, Some(needle)))
+            })
+        })
+        .collect::<Vec<_>>();
+    let mut views = allocations;
+    sort_strings(&mut views, direction, |view| match sort {
+        "address" => view.address.clone(),
+        "alias" => view.alias.clone().unwrap_or_default(),
+        "id" => view.id.clone(),
+        _ => format!("{:05}", view.port),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /servers/{id}/allocations`: claim a free allocation.
@@ -2620,12 +2803,13 @@ pub async fn send_command(
 /// # Errors
 ///
 /// Returns `403` without console permission and `404` for an invisible server.
-#[utoipa::path(get, path = "/api/v1/servers/{id}/commands/history", operation_id = "listServerCommandHistory", params(("id" = String, description = "The server id")), responses((status = 200, body = Vec<String>), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+#[utoipa::path(get, path = "/api/v1/servers/{id}/commands/history", operation_id = "listServerCommandHistory", params(("id" = String, description = "The server id"), CommandHistoryQuery), responses((status = 200, body = http_core::PageOf<String>), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub async fn command_history(
     user: CurrentUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<Vec<String>>, ApiError> {
+    Query(query): Query<CommandHistoryQuery>,
+) -> Result<Json<Page<String>>, ApiError> {
     let id = parse_server(&id)?;
     let (server, _) = actor_for_server(
         &state,
@@ -2637,6 +2821,9 @@ pub async fn command_history(
         &[ServerPermission::ControlConsole],
     )
     .await?;
+    let filter = text_filter(query.command.as_deref());
+    let _ = resolve_sort(query.sort.as_deref(), "command", &["command"])?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let records = state
         .activity
         .list(&domain_operations::ActivityFilter {
@@ -2655,11 +2842,19 @@ pub async fn command_history(
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_owned)
         })
+        .filter(|command| text_matches(command, filter.as_deref()))
         .collect();
     if commands.len() > 50 {
         commands = commands.split_off(commands.len() - 50);
     }
-    Ok(Json(commands))
+    sort_strings(&mut commands, direction, Clone::clone);
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(commands),
+    ))
 }
 
 /// What an administrator posts to start a server transfer.
@@ -3029,16 +3224,24 @@ pub async fn start_batch(
 /// # Errors
 ///
 /// Returns `403` without node view.
-#[utoipa::path(get, path = "/api/v1/nodes/{id}/transfer-batches", operation_id = "listTransferBatches", params(("id" = String, description = "The node id")), responses((status = 200, body = Vec<BatchView>), (status = 403, description = "refused")))]
+#[utoipa::path(get, path = "/api/v1/nodes/{id}/transfer-batches", operation_id = "listTransferBatches", params(("id" = String, description = "The node id"), BatchListQuery), responses((status = 200, body = http_core::PageOf<BatchView>), (status = 403, description = "refused")))]
 pub async fn list_batches(
     actor: http_core::Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<Vec<BatchView>>, ApiError> {
+    Query(query): Query<BatchListQuery>,
+) -> Result<Json<Page<BatchView>>, ApiError> {
     actor.require(domain_access::Permission::NodeView)?;
     let node: NodeId = id
         .parse()
         .map_err(|_| ApiError::bad_request("malformed node id"))?;
+    let status = text_filter(query.status.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "status",
+        &["status", "id", "source_node", "target_node"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let timeout = state
         .settings
         .current_panel_settings()
@@ -3049,7 +3252,24 @@ pub async fn list_batches(
         .list_batches(Some(node))
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(batches.into_iter().map(BatchView::from).collect()))
+    let mut views: Vec<BatchView> = batches
+        .into_iter()
+        .map(BatchView::from)
+        .filter(|view| text_matches(&view.status, status.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "id" => view.id.clone(),
+        "source_node" => view.source_node.clone(),
+        "target_node" => view.target_node.clone(),
+        _ => view.status.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `DELETE /transfer-batches/{id}`: cancel a batch transfer.
@@ -3202,6 +3422,8 @@ pub fn document() -> utoipa::openapi::OpenApi {
             transfer,
             start_transfer,
             get_transfer,
+            stats_stream,
+            console,
             cancel_transfer,
             report_transfer,
             start_batch,
@@ -3230,6 +3452,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             console::set_keymap,
             console::set_password,
             console::open_session,
+            console::vnc_proxy,
             console::list_sessions,
             schedules::list,
             schedules::create,

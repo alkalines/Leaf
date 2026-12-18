@@ -107,7 +107,7 @@ function ServersScreen() {
       try {
         const { data } = await listPlacement({ throwOnError: true })
 
-        return data ?? []
+        return data?.data ?? []
       } catch {
         return []
       }

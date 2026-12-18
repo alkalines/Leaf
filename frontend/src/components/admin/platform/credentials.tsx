@@ -26,7 +26,7 @@ export function ApiCredentialsSettings() {
   const credentials = useList(["platform", "credentials"], async () => {
     const { data } = await listApiCredentials({ throwOnError: true })
 
-    return data ?? []
+    return data?.data ?? []
   })
   const invalidate = [["platform", "credentials"]]
   const revokeCredential = useAction(

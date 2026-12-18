@@ -11,7 +11,10 @@ use domain_access::Permission;
 use domain_extensions::{
     ExtensionCategory, ExtensionSettingsForm, ExtensionStatus, ExtensionSummary,
 };
-use http_core::{Actor, ApiError, AppState};
+use http_core::{
+    Actor, ApiError, AppState, Page, PageQuery, SortDirection, resolve_sort, sort_strings,
+    text_filter, text_matches,
+};
 use leaf_kernel::error::DomainError;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -104,6 +107,18 @@ pub struct ExtensionSettingsFormView {
 pub struct ExtensionListQuery {
     /// Filter by category: `extension` or `language`.
     pub category: Option<String>,
+    /// Only extensions whose id or name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Only extensions whose status contains this text, ignoring case.
+    pub status: Option<String>,
+    /// Sort key: `name`, `id`, or `load_order`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
 }
 
 /// The checksum query accepted by archive import and update.
@@ -198,7 +213,7 @@ fn parse_category(raw: Option<&str>) -> Result<Option<ExtensionCategory>, ApiErr
     operation_id = "listExtensions",
     params(ExtensionListQuery),
     responses(
-        (status = 200, body = Vec<ExtensionView>),
+        (status = 200, body = http_core::PageOf<ExtensionView>),
         (status = 401, description = "no session"),
         (status = 403, description = "refused"),
         (status = 422, description = "validation")
@@ -208,15 +223,42 @@ pub async fn list_extensions(
     actor: Actor,
     State(state): State<AppState>,
     Query(query): Query<ExtensionListQuery>,
-) -> Result<Json<Vec<ExtensionView>>, ApiError> {
+) -> Result<Json<Page<ExtensionView>>, ApiError> {
     crate::require_read(&actor)?;
     let category = parse_category(query.category.as_deref())?;
+    let name = text_filter(query.name.as_deref());
+    let status = text_filter(query.status.as_deref());
+    let sort = resolve_sort(query.sort.as_deref(), "name", &["name", "id", "load_order"])?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let _ = state.extension_service.check_updates().await;
     let extensions = state
         .extension_service
         .list(category)
         .map_err(ApiError::from)?;
-    Ok(Json(extensions.iter().map(extension_view).collect()))
+    let mut views: Vec<ExtensionView> = extensions
+        .iter()
+        .map(extension_view)
+        .filter(|view| {
+            text_matches(&view.id, name.as_deref())
+                || view
+                    .name
+                    .as_deref()
+                    .is_some_and(|value| text_matches(value, name.as_deref()))
+        })
+        .filter(|view| text_matches(&view.status.state, status.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "id" => view.id.clone(),
+        "load_order" => format!("{:012}", view.load_order),
+        _ => view.name.clone().unwrap_or_else(|| view.id.clone()),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `GET /extensions/{id}`: one installed extension with its available update

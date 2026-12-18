@@ -96,9 +96,9 @@
 - [x] 10.5 Run plan-driven scheduled backups in the worker, skip and record suspended servers, and rotate hosted backups with chain awareness
 - [x] 10.6 Create a task and restoring state for hosted, S3, and URL restores
 - [x] 10.7 Back up server databases and the panel database to a reported location, require confirmation and log panel restores, encrypt backup server credentials, and expose credentials in the admin form
-- [ ] 10.8 Page, filter, and sort the remaining collection endpoints with the data and meta envelope
-- [ ] 10.9 Rate limit only the login route and return problem+json on 429
-- [ ] 10.10 Document health and WebSocket routes in the OpenAPI document
+- [x] 10.8 Page, filter, and sort the remaining collection endpoints with the data and meta envelope
+- [x] 10.9 Rate limit only the login route and return problem+json on 429
+- [x] 10.10 Document health and WebSocket routes in the OpenAPI document
 - [x] 10.11 Exclude private nodes from automatic placement
 - [x] 10.12 Check incompatible extensions in the update preflight through the loaded extension host and replace the installation through the external updater
 - [x] 10.13 Give the worker webhook service the extension points so extension webhook types keep templates and retries

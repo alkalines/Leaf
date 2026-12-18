@@ -20,7 +20,7 @@ export function HooksSettings() {
       throwOnError: true,
     })
 
-    return data ?? []
+    return data?.data ?? []
   })
   const invalidate = [["platform", "hooks"]]
   const removeHook = useAction(

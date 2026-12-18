@@ -4,14 +4,12 @@ import { beforeEach, describe, expect, it } from "vitest"
 import type {
   BrandingView,
   InvitationView,
-  LinkedIdentityView,
   MemberView,
   NodeView,
   OrganizationView,
   PageOfApiKeyView,
   PageOfDeviceSessionView,
   PanelSettingsResponse,
-  PasskeyView,
   PermissionCatalogView,
   ProviderView,
   PublicBrandingView,
@@ -125,6 +123,9 @@ const runtimeSettings = {
     subuser_removed: true,
     install_completed: true,
     reinstall_completed: true,
+    backup_completed: true,
+    restore_completed: true,
+    restore_failed: true,
   },
   backup: { backup_throttle_limit: 0, backup_throttle_period_minutes: 0 },
   miscellaneous: {
@@ -164,13 +165,11 @@ function mockAdminSettingsReads() {
 
 /// The reads the security settings cards make on mount.
 function mockSecurityReads() {
-  panel.on("GET /api/v1/passkeys", () => json([] satisfies PasskeyView[]))
+  panel.on("GET /api/v1/passkeys", () => json(page([])))
   panel.on("GET /api/v1/api-keys", () =>
     json(page([]) satisfies PageOfApiKeyView),
   )
-  panel.on("GET /api/v1/sso/identities", () =>
-    json([] satisfies LinkedIdentityView[]),
-  )
+  panel.on("GET /api/v1/sso/identities", () => json(page([])))
   panel.on("GET /api/v1/sessions", () =>
     json(page([]) satisfies PageOfDeviceSessionView),
   )
@@ -756,12 +755,12 @@ describe("the admin platform screen", () => {
     panel.on("GET /api/v1/plans/vps", () => json(page([])))
     panel.on("GET /api/v1/plans/user", () => json(page([])))
     panel.on("GET /api/v1/api-credentials", () => json(page([])))
-    panel.on("GET /api/v1/notices", () => json([]))
-    panel.on("GET /api/v1/email/templates", () => json([]))
+    panel.on("GET /api/v1/notices", () => json(page([])))
+    panel.on("GET /api/v1/email/templates", () => json(page([])))
     panel.on("GET /api/v1/email/settings", () => json(null))
     panel.on("GET /api/v1/virtai/settings", () => json(null))
     panel.on("GET /api/v1/recipes", () => json(page([])))
-    panel.on("GET /api/v1/hooks", () => json([]))
+    panel.on("GET /api/v1/hooks", () => json(page([])))
 
     renderApp("/admin/platform")
 

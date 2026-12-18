@@ -23,11 +23,14 @@ use domain_backups::{
 };
 use domain_nodes::{NODE_CREDENTIAL_PREFIX, NODE_READ_SCOPE};
 use domain_servers::{FeatureLimits, Server, ServerConfiguration, ServerKind, ServerSpec};
-use http_core::{Actor, ApiError, AppState, CurrentUser, Page, PageQuery, resolve_actor};
+use http_core::{
+    Actor, ApiError, AppState, CurrentUser, Page, PageQuery, SortDirection, resolve_actor,
+    resolve_sort, sort_strings, text_filter, text_matches,
+};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 /// One backup destination as the API renders it. Credentials are never
 /// returned.
@@ -554,6 +557,72 @@ pub struct RecordPanelBackup {
     pub location: String,
     /// The archive size in bytes.
     pub size_bytes: u64,
+}
+
+/// The filters, sort, and page of backup lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct BackupListQuery {
+    /// Only backups whose name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Only backups in this status.
+    pub status: Option<String>,
+    /// Sort key: `created_at`, `name`, `status`, `size_bytes`, or `id`; defaults to `created_at`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// The filters, sort, and page of panel database backups.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct PanelBackupQuery {
+    /// Only backups whose location contains this text, ignoring case.
+    pub location: Option<String>,
+    /// Sort key: `created_at`, `location`, or `size_bytes`; defaults to `created_at`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// The filters, sort, and page of backup host schemas.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct BackupSchemaQuery {
+    /// Only schemas whose name or label contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Sort key: `name` or `label`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// The filters, sort, and page of restore lifecycle records.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct RestoreListQuery {
+    /// Only restores whose status contains this text, ignoring case.
+    pub status: Option<String>,
+    /// Sort key: `created_at`, `status`, or `id`; defaults to `created_at`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
 }
 
 /// `GET /backups/servers`: every backup destination.
@@ -1312,14 +1381,15 @@ pub async fn master_history(
     get,
     path = "/api/v1/servers/{id}/backups",
     operation_id = "listServerBackups",
-    params(("id" = String, description = "The server id")),
-    responses((status = 200, body = Vec<BackupView>), (status = 401, description = "no session"), (status = 404, description = "not found"))
+    params(("id" = String, description = "The server id"), BackupListQuery),
+    responses((status = 200, body = http_core::PageOf<BackupView>), (status = 401, description = "no session"), (status = 404, description = "not found"))
 )]
 pub async fn server_history(
     user: CurrentUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<Vec<BackupView>>, ApiError> {
+    Query(query): Query<BackupListQuery>,
+) -> Result<Json<Page<BackupView>>, ApiError> {
     let server: ServerId = id
         .parse()
         .map_err(|_| ApiError::bad_request("malformed server id"))?;
@@ -1332,7 +1402,8 @@ pub async fn server_history(
         .server_history(server)
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(backups.iter().map(backup_view).collect()))
+    let views: Vec<BackupView> = backups.iter().map(backup_view).collect();
+    paged_backups(views, &query)
 }
 
 /// `GET /backups/panel`: every panel database backup.
@@ -1344,19 +1415,44 @@ pub async fn server_history(
     get,
     path = "/api/v1/backups/panel",
     operation_id = "listPanelBackups",
-    responses((status = 200, body = Vec<PanelBackupView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
+    params(PanelBackupQuery),
+    responses((status = 200, body = http_core::PageOf<PanelBackupView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn panel_backups(
     actor: Actor,
     State(state): State<AppState>,
-) -> Result<Json<Vec<PanelBackupView>>, ApiError> {
+    Query(query): Query<PanelBackupQuery>,
+) -> Result<Json<Page<PanelBackupView>>, ApiError> {
     actor.require(Permission::BackupList)?;
+    let filter = text_filter(query.location.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "created_at",
+        &["created_at", "location", "size_bytes"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let backups = state
         .backups
         .panel_backups()
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(backups.iter().map(panel_view).collect()))
+    let mut views: Vec<PanelBackupView> = backups
+        .iter()
+        .map(panel_view)
+        .filter(|view| text_matches(&view.location, filter.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "location" => view.location.clone(),
+        "size_bytes" => format!("{:020}", view.size_bytes),
+        _ => view.created_at.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /backups/panel`: record a panel database backup.
@@ -1500,14 +1596,19 @@ fn settings_view(settings: BackupSettings) -> BackupSettingsView {
     get,
     path = "/api/v1/backup-hosts/schemas",
     operation_id = "listBackupHostSchemas",
-    responses((status = 200, body = Vec<BackupHostSchemaView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
+    params(BackupSchemaQuery),
+    responses((status = 200, body = http_core::PageOf<BackupHostSchemaView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_host_schemas(
     actor: Actor,
     State(state): State<AppState>,
-) -> Result<Json<Vec<BackupHostSchemaView>>, ApiError> {
+    Query(query): Query<BackupSchemaQuery>,
+) -> Result<Json<Page<BackupHostSchemaView>>, ApiError> {
     actor.require(Permission::BackupList)?;
-    let schemas = state
+    let filter = text_filter(query.name.as_deref());
+    let sort = resolve_sort(query.sort.as_deref(), "name", &["name", "label"])?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
+    let mut schemas: Vec<BackupHostSchemaView> = state
         .backups
         .host_schemas()
         .into_iter()
@@ -1516,8 +1617,22 @@ pub async fn list_host_schemas(
             label: schema.label,
             builtin: schema.builtin,
         })
+        .filter(|view| {
+            text_matches(&view.name, filter.as_deref())
+                || text_matches(&view.label, filter.as_deref())
+        })
         .collect();
-    Ok(Json(schemas))
+    sort_strings(&mut schemas, direction, |view| match sort {
+        "label" => view.label.clone(),
+        _ => view.name.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(schemas),
+    ))
 }
 
 /// `GET /backup-hosts`: every backup host the administrator may see.
@@ -2026,12 +2141,14 @@ pub async fn download_signed_backup(
     get,
     path = "/api/v1/backups/orphaned",
     operation_id = "listOrphanedBackups",
-    responses((status = 200, body = Vec<BackupView>), (status = 401, description = "no session"))
+    params(BackupListQuery),
+    responses((status = 200, body = http_core::PageOf<BackupView>), (status = 401, description = "no session"))
 )]
 pub async fn orphaned_backups(
     user: CurrentUser,
     State(state): State<AppState>,
-) -> Result<Json<Vec<BackupView>>, ApiError> {
+    Query(query): Query<BackupListQuery>,
+) -> Result<Json<Page<BackupView>>, ApiError> {
     let backup_actor = BackupActor {
         user_id: user.id,
         is_admin: user.is_admin,
@@ -2048,7 +2165,8 @@ pub async fn orphaned_backups(
         .orphaned_backups(&backup_actor)
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(backups.iter().map(backup_view).collect()))
+    let views: Vec<BackupView> = backups.iter().map(backup_view).collect();
+    paged_backups(views, &query)
 }
 
 /// `GET /servers/{id}/configuration`: export a server's configuration.
@@ -2180,14 +2298,15 @@ pub async fn create_server_from_backup(
     get,
     path = "/api/v1/servers/{id}/restores",
     operation_id = "listServerRestores",
-    params(("id" = String, description = "The server id")),
-    responses((status = 200, body = Vec<RestoreView>), (status = 401, description = "no session"), (status = 404, description = "not found"))
+    params(("id" = String, description = "The server id"), RestoreListQuery),
+    responses((status = 200, body = http_core::PageOf<RestoreView>), (status = 401, description = "no session"), (status = 404, description = "not found"))
 )]
 pub async fn server_restores(
     user: CurrentUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<Vec<RestoreView>>, ApiError> {
+    Query(query): Query<RestoreListQuery>,
+) -> Result<Json<Page<RestoreView>>, ApiError> {
     let server: ServerId = id
         .parse()
         .map_err(|_| ApiError::bad_request("malformed server id"))?;
@@ -2200,12 +2319,65 @@ pub async fn server_restores(
         server,
     )
     .await?;
+    let filter = text_filter(query.status.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "created_at",
+        &["created_at", "status", "id"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let records = state
         .backups
         .restores(&backup_actor, server)
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(records.iter().map(restore_view).collect()))
+    let mut views: Vec<RestoreView> = records
+        .iter()
+        .map(restore_view)
+        .filter(|view| text_matches(&view.status, filter.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "status" => view.status.clone(),
+        "id" => view.id.clone(),
+        _ => view.created_at.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
+}
+
+fn paged_backups(
+    mut views: Vec<BackupView>,
+    query: &BackupListQuery,
+) -> Result<Json<Page<BackupView>>, ApiError> {
+    let filter = text_filter(query.name.as_deref());
+    let status = text_filter(query.status.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "created_at",
+        &["created_at", "name", "status", "size_bytes", "id"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
+    views.retain(|view| text_matches(&view.name, filter.as_deref()));
+    views.retain(|view| text_matches(&view.status, status.as_deref()));
+    sort_strings(&mut views, direction, |view| match sort {
+        "name" => view.name.clone(),
+        "status" => view.status.clone(),
+        "size_bytes" => format!("{:020}", view.size_bytes),
+        "id" => view.id.clone(),
+        _ => view.created_at.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `GET /restores/{id}`: one restore lifecycle record.

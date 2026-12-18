@@ -16,11 +16,14 @@ use domain_platform::{
     EmailTemplateId, LicenseInfo, NodeGroupId, UpdateRequest, UpdateStatus, VirtualizationKind,
     is_newer,
 };
-use http_core::{Actor, ApiError, AppState};
+use http_core::{
+    Actor, ApiError, AppState, Page, PageQuery, SortDirection, resolve_sort, sort_strings,
+    text_filter, text_matches,
+};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, UserId};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 /// The panel hostname.
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -219,10 +222,21 @@ pub struct SearchHitView {
 }
 
 /// Search query parameters.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct SearchParams {
     /// The text to search for.
     pub q: String,
+    /// Only hits of this kind.
+    pub kind: Option<String>,
+    /// Sort key: `label`, `kind`, or `id`; defaults to `label`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
 }
 
 /// A node's virtualization configuration.
@@ -740,25 +754,40 @@ pub async fn repair_database(
 /// # Errors
 ///
 /// Propagates storage failures.
-#[utoipa::path(get, path = "/api/v1/search", operation_id = "searchPanel", params(("q" = String, Query, description = "The search text")), responses((status = 200, body = Vec<SearchHitView>), (status = 401, description = "no session")))]
+#[utoipa::path(get, path = "/api/v1/search", operation_id = "searchPanel", params(SearchParams), responses((status = 200, body = http_core::PageOf<SearchHitView>), (status = 401, description = "no session")))]
 pub async fn search(
     actor: Actor,
     State(state): State<AppState>,
     Query(params): Query<SearchParams>,
-) -> Result<Json<Vec<SearchHitView>>, ApiError> {
+) -> Result<Json<Page<SearchHitView>>, ApiError> {
+    let kind = text_filter(params.kind.as_deref());
+    let sort = resolve_sort(params.sort.as_deref(), "label", &["label", "kind", "id"])?;
+    let direction = SortDirection::parse(params.direction.as_deref())?;
     let hits = state
         .panel
         .search(actor.user_id, actor.is_admin(), &params.q)
         .await
         .map_err(ApiError::from)?;
+    let mut views: Vec<SearchHitView> = hits
+        .into_iter()
+        .map(|hit| SearchHitView {
+            kind: hit.kind,
+            id: hit.id,
+            label: hit.label,
+        })
+        .filter(|view| text_matches(&view.kind, kind.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "kind" => view.kind.clone(),
+        "id" => view.id.clone(),
+        _ => view.label.clone(),
+    });
     Ok(Json(
-        hits.into_iter()
-            .map(|hit| SearchHitView {
-                kind: hit.kind,
-                id: hit.id,
-                label: hit.label,
-            })
-            .collect(),
+        PageQuery {
+            page: params.page,
+            per_page: params.per_page,
+        }
+        .paginate(views),
     ))
 }
 

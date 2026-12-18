@@ -47,7 +47,7 @@ function Dashboard() {
       try {
         const { data } = await listNotices({ throwOnError: true })
 
-        return data ?? []
+        return data?.data ?? []
       } catch (error) {
         throw toApiError(error)
       }

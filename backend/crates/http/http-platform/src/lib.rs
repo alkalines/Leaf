@@ -20,12 +20,134 @@ use domain_platform::{
     PassthroughDevice, PassthroughDeviceId, PlanFeatures, PlanResources, Recipe, RecipeId,
     ServerGroup, ServerGroupId, UserPlan, UserPlanCaps, VpsPlan, VpsPlanId,
 };
-use http_core::{Actor, ApiError, AppState, CurrentUser, Page, PageQuery};
+use http_core::{
+    Actor, ApiError, AppState, CurrentUser, Page, PageQuery, SortDirection, resolve_sort,
+    sort_strings, text_filter, text_matches,
+};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
+/// The filters, sort, and page of API credential lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct CredentialListQuery {
+    /// Only credentials in this scope: `admin` or `end_user`.
+    pub scope: Option<String>,
+    /// Only credentials whose memo contains this text, ignoring case.
+    pub memo: Option<String>,
+    /// Sort key: `memo`, `scope`, `key_id`, or `id`; defaults to `memo`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// The filters, sort, and page of notice lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct NoticeListQuery {
+    /// Only notices whose title contains this text, ignoring case.
+    pub title: Option<String>,
+    /// Only active (`true`) or inactive (`false`) notices.
+    pub active: Option<bool>,
+    /// Sort key: `title` or `id`; defaults to `title`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// The filters, sort, and page of email template lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct EmailTemplateListQuery {
+    /// Only templates of this kind.
+    pub kind: Option<String>,
+    /// Sort key: `kind` or `id`; defaults to `kind`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// The filters, sort, and page of import source lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ImportSourceListQuery {
+    /// Only sources of this platform.
+    pub platform: Option<String>,
+    /// Only sources whose address contains this text, ignoring case.
+    pub address: Option<String>,
+    /// Sort key: `platform`, `address`, or `id`; defaults to `platform`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// The filters, sort, and page of passthrough device lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct PassthroughListQuery {
+    /// Only devices of this kind: `gpu`, `usb`, or `other`.
+    pub kind: Option<String>,
+    /// Only devices whose vendor id contains this text.
+    pub vendor_id: Option<String>,
+    /// Sort key: `kind`, `vendor_id`, `node_id`, or `id`; defaults to `kind`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// The filters, sort, and page of node group lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct NodeGroupListQuery {
+    /// Only groups whose name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Sort key: `name` or `id`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// The filters, sort, and page of server group lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ServerGroupListQuery {
+    /// Only groups whose name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Sort key: `name` or `id`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
 
 // --- Plans ------------------------------------------------------------------
 
@@ -811,18 +933,50 @@ pub async fn create_user_plan(
     get,
     path = "/api/v1/api-credentials",
     operation_id = "listApiCredentials",
-    responses((status = 200, body = Vec<CredentialView>), (status = 401, description = "no session"))
+    params(CredentialListQuery),
+    responses((status = 200, body = http_core::PageOf<CredentialView>), (status = 401, description = "no session"))
 )]
 pub async fn list_credentials(
     actor: Actor,
     State(state): State<AppState>,
-) -> Result<Json<Vec<CredentialView>>, ApiError> {
+    Query(query): Query<CredentialListQuery>,
+) -> Result<Json<Page<CredentialView>>, ApiError> {
+    let scope = query
+        .scope
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty());
+    let memo = text_filter(query.memo.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "memo",
+        &["memo", "scope", "key_id", "id"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let credentials = state
         .platform
         .list_credentials(actor.user_id)
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(credentials.iter().map(credential_view).collect()))
+    let mut views: Vec<CredentialView> = credentials
+        .iter()
+        .map(credential_view)
+        .filter(|view| scope.is_none_or(|scope| view.scope == scope))
+        .filter(|view| text_matches(&view.memo, memo.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "scope" => view.scope.clone(),
+        "key_id" => view.key_id.clone(),
+        "id" => view.id.clone(),
+        _ => view.memo.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /api-credentials`: create an API credential pair.
@@ -975,18 +1129,39 @@ pub async fn revoke_credential(
     get,
     path = "/api/v1/notices",
     operation_id = "listNotices",
-    responses((status = 200, body = Vec<NoticeView>), (status = 401, description = "no session"))
+    params(NoticeListQuery),
+    responses((status = 200, body = http_core::PageOf<NoticeView>), (status = 401, description = "no session"))
 )]
 pub async fn list_notices(
     actor: Actor,
     State(state): State<AppState>,
-) -> Result<Json<Vec<NoticeView>>, ApiError> {
+    Query(query): Query<NoticeListQuery>,
+) -> Result<Json<Page<NoticeView>>, ApiError> {
+    let title = text_filter(query.title.as_deref());
+    let sort = resolve_sort(query.sort.as_deref(), "title", &["title", "id"])?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let notices = state
         .platform
         .notices_for(actor.user_id, actor.is_admin())
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(notices.iter().map(notice_view).collect()))
+    let mut views: Vec<NoticeView> = notices
+        .iter()
+        .map(notice_view)
+        .filter(|view| text_matches(&view.title, title.as_deref()))
+        .filter(|view| query.active.is_none_or(|active| view.active == active))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "id" => view.id.clone(),
+        _ => view.title.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /notices`: create a notice.
@@ -1096,19 +1271,39 @@ pub async fn delete_notice(
     get,
     path = "/api/v1/email/templates",
     operation_id = "listEmailTemplates",
-    responses((status = 200, body = Vec<EmailTemplateView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
+    params(EmailTemplateListQuery),
+    responses((status = 200, body = http_core::PageOf<EmailTemplateView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_email_templates(
     actor: Actor,
     State(state): State<AppState>,
-) -> Result<Json<Vec<EmailTemplateView>>, ApiError> {
+    Query(query): Query<EmailTemplateListQuery>,
+) -> Result<Json<Page<EmailTemplateView>>, ApiError> {
     actor.require(Permission::EmailList)?;
+    let kind = text_filter(query.kind.as_deref());
+    let sort = resolve_sort(query.sort.as_deref(), "kind", &["kind", "id"])?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let templates = state
         .platform
         .list_email_templates()
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(templates.iter().map(email_template_view).collect()))
+    let mut views: Vec<EmailTemplateView> = templates
+        .iter()
+        .map(email_template_view)
+        .filter(|view| text_matches(&view.kind, kind.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "id" => view.id.clone(),
+        _ => view.kind.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /email/templates`: create an email template.
@@ -1415,14 +1610,14 @@ pub async fn register_hook(
     get,
     path = "/api/v1/hooks",
     operation_id = "listHooks",
-    params(("point" = String, Query, description = "The hook point")),
-    responses((status = 200, body = Vec<HookView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
+    params(HookQuery),
+    responses((status = 200, body = http_core::PageOf<HookView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_hooks(
     actor: Actor,
     State(state): State<AppState>,
     Query(query): Query<HookQuery>,
-) -> Result<Json<Vec<HookView>>, ApiError> {
+) -> Result<Json<Page<HookView>>, ApiError> {
     actor.require(Permission::RecipeList)?;
     let point = query
         .point
@@ -1430,19 +1625,53 @@ pub async fn list_hooks(
         .ok_or_else(|| ApiError::from(DomainError::validation("point", "missing")))?
         .parse::<HookPoint>()
         .map_err(ApiError::from)?;
+    let extension = text_filter(query.extension.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "priority",
+        &["priority", "extension", "point"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let hooks = state
         .platform
         .hooks_at(point)
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(hooks.iter().map(hook_view).collect()))
+    let mut views: Vec<HookView> = hooks
+        .iter()
+        .map(hook_view)
+        .filter(|view| text_matches(&view.extension, extension.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "extension" => view.extension.clone(),
+        "point" => view.point.clone(),
+        _ => format!("{:012}", view.priority),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// The hook list query.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct HookQuery {
     /// The hook point.
     pub point: Option<String>,
+    /// Only hooks whose extension contains this text, ignoring case.
+    pub extension: Option<String>,
+    /// Sort key: `priority`, `extension`, or `point`; defaults to `priority`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
 }
 
 /// `DELETE /hooks/{point}/{extension}`: unregister a hook.
@@ -1534,19 +1763,46 @@ pub async fn save_setting(
     get,
     path = "/api/v1/imports",
     operation_id = "listImportSources",
-    responses((status = 200, body = Vec<ImportSourceView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
+    params(ImportSourceListQuery),
+    responses((status = 200, body = http_core::PageOf<ImportSourceView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_import_sources(
     actor: Actor,
     State(state): State<AppState>,
-) -> Result<Json<Vec<ImportSourceView>>, ApiError> {
+    Query(query): Query<ImportSourceListQuery>,
+) -> Result<Json<Page<ImportSourceView>>, ApiError> {
     actor.require(Permission::ImportList)?;
+    let platform = text_filter(query.platform.as_deref());
+    let address = text_filter(query.address.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "platform",
+        &["platform", "address", "id"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let sources = state
         .platform
         .list_import_sources()
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(sources.iter().map(import_source_view).collect()))
+    let mut views: Vec<ImportSourceView> = sources
+        .iter()
+        .map(import_source_view)
+        .filter(|view| text_matches(&view.platform, platform.as_deref()))
+        .filter(|view| text_matches(&view.address, address.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "address" => view.address.clone(),
+        "id" => view.id.clone(),
+        _ => view.platform.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /imports`: register an import source.
@@ -1857,19 +2113,47 @@ pub async fn report_lb_stats(
     get,
     path = "/api/v1/passthrough",
     operation_id = "listPassthroughDevices",
-    responses((status = 200, body = Vec<PassthroughView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
+    params(PassthroughListQuery),
+    responses((status = 200, body = http_core::PageOf<PassthroughView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_passthrough(
     actor: Actor,
     State(state): State<AppState>,
-) -> Result<Json<Vec<PassthroughView>>, ApiError> {
+    Query(query): Query<PassthroughListQuery>,
+) -> Result<Json<Page<PassthroughView>>, ApiError> {
     actor.require(Permission::PassthroughList)?;
+    let kind = text_filter(query.kind.as_deref());
+    let vendor = text_filter(query.vendor_id.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "kind",
+        &["kind", "vendor_id", "node_id", "id"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let devices = state
         .platform
         .list_passthrough()
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(devices.iter().map(passthrough_view).collect()))
+    let mut views: Vec<PassthroughView> = devices
+        .iter()
+        .map(passthrough_view)
+        .filter(|view| text_matches(&view.kind, kind.as_deref()))
+        .filter(|view| text_matches(&view.vendor_id, vendor.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "vendor_id" => view.vendor_id.clone(),
+        "node_id" => view.node_id.clone(),
+        "id" => view.id.clone(),
+        _ => view.kind.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /nodes/{id}/passthrough/refresh`: refresh devices reported by a node.
@@ -1946,19 +2230,39 @@ pub async fn attach_passthrough(
     get,
     path = "/api/v1/node-groups",
     operation_id = "listNodeGroups",
-    responses((status = 200, body = Vec<NodeGroupView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
+    params(NodeGroupListQuery),
+    responses((status = 200, body = http_core::PageOf<NodeGroupView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_node_groups(
     actor: Actor,
     State(state): State<AppState>,
-) -> Result<Json<Vec<NodeGroupView>>, ApiError> {
+    Query(query): Query<NodeGroupListQuery>,
+) -> Result<Json<Page<NodeGroupView>>, ApiError> {
     actor.require(Permission::ClusteringList)?;
+    let name = text_filter(query.name.as_deref());
+    let sort = resolve_sort(query.sort.as_deref(), "name", &["name", "id"])?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let groups = state
         .clustering
         .list_node_groups()
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(groups.iter().map(node_group_view).collect()))
+    let mut views: Vec<NodeGroupView> = groups
+        .iter()
+        .map(node_group_view)
+        .filter(|view| text_matches(&view.name, name.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "id" => view.id.clone(),
+        _ => view.name.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /node-groups`: create a node group.
@@ -2056,19 +2360,39 @@ pub async fn delete_node_group(
     get,
     path = "/api/v1/server-groups",
     operation_id = "listServerGroups",
-    responses((status = 200, body = Vec<ServerGroupView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
+    params(ServerGroupListQuery),
+    responses((status = 200, body = http_core::PageOf<ServerGroupView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_server_groups(
     actor: Actor,
     State(state): State<AppState>,
-) -> Result<Json<Vec<ServerGroupView>>, ApiError> {
+    Query(query): Query<ServerGroupListQuery>,
+) -> Result<Json<Page<ServerGroupView>>, ApiError> {
     actor.require(Permission::ClusteringList)?;
+    let name = text_filter(query.name.as_deref());
+    let sort = resolve_sort(query.sort.as_deref(), "name", &["name", "id"])?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let groups = state
         .clustering
         .list_server_groups()
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(groups.iter().map(server_group_view).collect()))
+    let mut views: Vec<ServerGroupView> = groups
+        .iter()
+        .map(server_group_view)
+        .filter(|view| text_matches(&view.name, name.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "id" => view.id.clone(),
+        _ => view.name.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /server-groups`: create a server group.
@@ -2867,7 +3191,8 @@ pub fn document() -> utoipa::openapi::OpenApi {
             tools::authenticate_sftp,
             tools::list_installers,
             tools::install_application,
-            tools::list_applications
+            tools::list_applications,
+            tools::terminal_socket
         ),
         components(schemas(
             ResourcesView,

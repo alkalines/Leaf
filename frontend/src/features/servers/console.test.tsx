@@ -6,6 +6,11 @@ import { LanguageProvider } from "@/lib/i18n"
 import { installPanel, json, type Panel, problem } from "@/test/panel"
 import { Console } from "./console"
 
+const page = <T,>(items: T[]) => ({
+  data: items,
+  meta: { page: 1, per_page: 25, total: items.length },
+})
+
 /// A stand-in for the browser's WebSocket, so a test drives both directions.
 class FakeSocket {
   static instances: FakeSocket[] = []
@@ -131,7 +136,7 @@ function renderConsole(
 beforeEach(() => {
   panel = installPanel()
   panel.on("GET /api/v1/users/me", () => json(account()))
-  panel.on("GET /api/v1/servers/s1/commands/history", () => json([]))
+  panel.on("GET /api/v1/servers/s1/commands/history", () => json(page([])))
   FakeSocket.instances = []
   written.length = 0
   typed.length = 0
@@ -189,7 +194,7 @@ describe("the console", () => {
 
   it("recalls previous commands from history with the arrow keys", async () => {
     panel.on("GET /api/v1/servers/s1/commands/history", () =>
-      json(["uptime", "ls -la"]),
+      json(page(["uptime", "ls -la"])),
     )
 
     renderConsole()

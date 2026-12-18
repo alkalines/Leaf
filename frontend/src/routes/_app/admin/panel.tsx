@@ -207,7 +207,7 @@ function PanelScreen() {
       query: { q: searchQuery },
       throwOnError: true,
     })
-    setHits(data ?? [])
+    setHits(data?.data ?? [])
   }, invalidate)
 
   const [licenseValid, setLicenseValid] = useState("true")

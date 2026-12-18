@@ -5,7 +5,9 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use domain_access::Permission;
 use domain_extensions::{ExtensionCategory, HubExtension, HubQuery};
-use http_core::{Actor, ApiError, AppState};
+use http_core::{
+    Actor, ApiError, AppState, Page, PageQuery, SortDirection, resolve_sort, sort_strings,
+};
 use leaf_kernel::error::DomainError;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -62,6 +64,14 @@ pub struct HubQueryParams {
     pub category: Option<String>,
     /// Restrict to one tag.
     pub tag: Option<String>,
+    /// Sort key: `name`, `id`, or `version`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
 }
 
 fn hub_query(params: &HubQueryParams) -> Result<HubQuery, ApiError> {
@@ -85,16 +95,29 @@ fn hub_query(params: &HubQueryParams) -> Result<HubQuery, ApiError> {
 async fn browse(
     state: &AppState,
     params: &HubQueryParams,
-) -> Result<Json<Vec<HubExtensionView>>, ApiError> {
+) -> Result<Json<Page<HubExtensionView>>, ApiError> {
     let query = hub_query(params)?;
+    let sort = resolve_sort(params.sort.as_deref(), "name", &["name", "id", "version"])?;
+    let direction = SortDirection::parse(params.direction.as_deref())?;
     let config = crate::hub_config(state)?;
     let entries = state
         .extension_service
         .browse_hub(&config, &query)
         .await
         .map_err(ApiError::from)?;
+    let mut views: Vec<HubExtensionView> =
+        entries.into_iter().map(HubExtensionView::from).collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "id" => view.id.clone(),
+        "version" => view.version.clone(),
+        _ => view.name.clone(),
+    });
     Ok(Json(
-        entries.into_iter().map(HubExtensionView::from).collect(),
+        PageQuery {
+            page: params.page,
+            per_page: params.per_page,
+        }
+        .paginate(views),
     ))
 }
 
@@ -110,7 +133,7 @@ async fn browse(
     operation_id = "browseExtensionHub",
     params(HubQueryParams),
     responses(
-        (status = 200, body = Vec<HubExtensionView>),
+        (status = 200, body = http_core::PageOf<HubExtensionView>),
         (status = 401, description = "no session"),
         (status = 403, description = "refused"),
         (status = 422, description = "validation"),
@@ -121,7 +144,7 @@ pub async fn browse_hub(
     actor: Actor,
     State(state): State<AppState>,
     Query(params): Query<HubQueryParams>,
-) -> Result<Json<Vec<HubExtensionView>>, ApiError> {
+) -> Result<Json<Page<HubExtensionView>>, ApiError> {
     crate::require_read(&actor)?;
     browse(&state, &params).await
 }
@@ -139,7 +162,7 @@ pub async fn browse_hub(
     operation_id = "searchExtensionHub",
     params(HubQueryParams),
     responses(
-        (status = 200, body = Vec<HubExtensionView>),
+        (status = 200, body = http_core::PageOf<HubExtensionView>),
         (status = 401, description = "no session"),
         (status = 403, description = "refused"),
         (status = 422, description = "validation"),
@@ -150,7 +173,7 @@ pub async fn search_hub(
     actor: Actor,
     State(state): State<AppState>,
     Query(params): Query<HubQueryParams>,
-) -> Result<Json<Vec<HubExtensionView>>, ApiError> {
+) -> Result<Json<Page<HubExtensionView>>, ApiError> {
     crate::require_read(&actor)?;
     let blank = params.search.as_deref().map_or("", str::trim).is_empty();
     if blank {

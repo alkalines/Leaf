@@ -25,7 +25,7 @@ export function EmailSettings() {
   const templates = useList(["platform", "email-templates"], async () => {
     const { data } = await listEmailTemplates({ throwOnError: true })
 
-    return data ?? []
+    return data?.data ?? []
   })
   const emailSettings = useList(["platform", "email-settings"], async () => {
     const { data } = await getEmailSettings({ throwOnError: true })

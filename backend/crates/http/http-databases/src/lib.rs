@@ -13,10 +13,13 @@ use axum::routing::{get as route_get, post};
 use axum::{Json, Router};
 use domain_access::{Permission, ServerPermission};
 use domain_databases::{DatabaseHostId, ServerDatabaseId};
-use http_core::{Actor, ApiError, AppState, CurrentUser, Page, PageQuery};
+use http_core::{
+    Actor, ApiError, AppState, CurrentUser, Page, PageQuery, SortDirection, resolve_sort,
+    sort_strings, text_filter, text_matches,
+};
 use leaf_kernel::id::{NodeId, ServerId};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 /// One database host as the API renders it. The administrator password is
 /// never returned.
@@ -103,6 +106,23 @@ pub struct ServerDatabaseView {
     /// The plaintext password, when revealed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub password: Option<String>,
+}
+/// The filters, sort, and page of server database lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DatabaseListQuery {
+    /// Only databases whose name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Only databases whose remote pattern contains this text, ignoring case.
+    pub remote: Option<String>,
+    /// Sort key: `name`, `username`, `host_id`, or `id`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
 }
 
 /// What a caller posts to create a server database.
@@ -341,26 +361,53 @@ pub async fn delete_database_host(
     get,
     path = "/api/v1/servers/{id}/databases",
     operation_id = "listServerDatabases",
-    params(("id" = String, description = "The server id")),
-    responses((status = 200, body = Vec<ServerDatabaseView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
+    params(("id" = String, description = "The server id"), DatabaseListQuery),
+    responses((status = 200, body = http_core::PageOf<ServerDatabaseView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn list_server_databases(
     user: CurrentUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<Vec<ServerDatabaseView>>, ApiError> {
+    Query(query): Query<DatabaseListQuery>,
+) -> Result<Json<Page<ServerDatabaseView>>, ApiError> {
     let server = parse_server(&id)?;
     let (_, access) = user.server_access(&state, server).await?;
     access
         .require(ServerPermission::DatabaseRead)
         .map_err(ApiError::from)?;
     let reveal = access.allows(ServerPermission::DatabaseViewPassword);
+    let name = text_filter(query.name.as_deref());
+    let remote = text_filter(query.remote.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "name",
+        &["name", "username", "host_id", "id"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let databases = state
         .databases
         .list_databases(server, reveal)
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(databases.iter().map(database_view).collect()))
+    let mut views: Vec<ServerDatabaseView> = databases
+        .iter()
+        .map(database_view)
+        .filter(|view| text_matches(&view.name, name.as_deref()))
+        .filter(|view| text_matches(&view.remote, remote.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "username" => view.username.clone(),
+        "host_id" => view.host_id.clone(),
+        "id" => view.id.clone(),
+        _ => view.name.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /servers/{id}/databases`: provision a database on a linked host.

@@ -47,7 +47,7 @@ function OperationsScreen() {
   const alerts = useList(["operations", "alerts"], async () => {
     const { data } = await listAlerts({ throwOnError: true })
 
-    return data ?? []
+    return data?.data ?? []
   })
 
   const invalidate = [

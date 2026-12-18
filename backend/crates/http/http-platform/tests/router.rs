@@ -240,15 +240,17 @@ async fn credential_secret_is_shown_once_and_editable_metadata_persists() {
         call(
             &app,
             "GET",
-            "/api/v1/api-credentials",
+            "/api/v1/api-credentials?memo=ci&per_page=1&sort=memo&direction=desc",
             ("cookie", &fixture.user),
             None,
         )
         .await,
     )
     .await;
-    let entries = listed.as_array().expect("credentials");
+    let entries = listed["data"].as_array().expect("credentials");
     assert_eq!(entries.len(), 1);
+    assert_eq!(listed["meta"]["per_page"], 1);
+    assert_eq!(listed["meta"]["total"], 1);
     assert!(entries[0].get("secret").is_none());
 
     let invalid = call(
@@ -415,13 +417,168 @@ async fn a_running_update_refuses_configuration_writes_with_409() {
     assert_eq!(admin_write.status(), StatusCode::CONFLICT);
 }
 
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario covers every platform collection list endpoint"
+)]
+async fn platform_collections_page_filter_and_sort_with_meta() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let auth = ("cookie", fixture.root.as_str());
+
+    let created = call(
+        &app,
+        "POST",
+        "/api/v1/notices",
+        auth,
+        Some(serde_json::json!({ "title": "Alpha", "body": "Body" })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let notices = json(
+        call(
+            &app,
+            "GET",
+            "/api/v1/notices?title=alpha&per_page=1&sort=title&direction=desc",
+            auth,
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(notices["data"].as_array().expect("a page").len(), 1);
+    assert_eq!(notices["data"][0]["title"], "Alpha");
+    assert_eq!(notices["meta"]["total"], 1);
+
+    let created = call(
+        &app,
+        "POST",
+        "/api/v1/email/templates",
+        auth,
+        Some(serde_json::json!({
+            "kind": "server_created",
+            "subject": "Hi",
+            "body": "Body"
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let templates = json(
+        call(
+            &app,
+            "GET",
+            "/api/v1/email/templates?kind=server_created&per_page=1&sort=kind",
+            auth,
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(templates["data"].as_array().expect("a page").len(), 1);
+    assert_eq!(templates["meta"]["total"], 1);
+
+    let created = call(
+        &app,
+        "POST",
+        "/api/v1/hooks",
+        auth,
+        Some(serde_json::json!({
+            "point": "server_create",
+            "extension": "audit",
+            "priority": 5
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let hooks = json(
+        call(
+            &app,
+            "GET",
+            "/api/v1/hooks?point=server_create&extension=audit&per_page=1&sort=priority",
+            auth,
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(hooks["data"].as_array().expect("a page").len(), 1);
+    assert_eq!(hooks["data"][0]["extension"], "audit");
+    assert_eq!(hooks["meta"]["total"], 1);
+
+    let created = call(
+        &app,
+        "POST",
+        "/api/v1/imports",
+        auth,
+        Some(serde_json::json!({
+            "platform": "proxmox",
+            "address": "10.0.0.1"
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let imports = json(
+        call(
+            &app,
+            "GET",
+            "/api/v1/imports?platform=proxmox&per_page=1&sort=platform",
+            auth,
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(imports["data"].as_array().expect("a page").len(), 1);
+    assert_eq!(imports["meta"]["total"], 1);
+
+    let passthrough = json(
+        call(
+            &app,
+            "GET",
+            "/api/v1/passthrough?kind=gpu&per_page=1&sort=kind",
+            auth,
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(passthrough["data"].as_array().expect("a page").len(), 0);
+    assert_eq!(passthrough["meta"]["total"], 0);
+
+    for (path, list_path) in [
+        (
+            "/api/v1/node-groups",
+            "/api/v1/node-groups?name=alpha&per_page=1&sort=name",
+        ),
+        (
+            "/api/v1/server-groups",
+            "/api/v1/server-groups?name=alpha&per_page=1&sort=name",
+        ),
+    ] {
+        let created = call(
+            &app,
+            "POST",
+            path,
+            auth,
+            Some(serde_json::json!({ "name": "Alpha" })),
+        )
+        .await;
+        assert_eq!(created.status(), StatusCode::CREATED);
+        let listed = json(call(&app, "GET", list_path, auth, None).await).await;
+        assert_eq!(listed["data"].as_array().expect("a page").len(), 1);
+        assert_eq!(listed["data"][0]["name"], "Alpha");
+        assert_eq!(listed["meta"]["total"], 1);
+    }
+}
 async fn notice_titles(app: &Router, cookie: &str) -> Vec<String> {
     let response = call(app, "GET", "/api/v1/notices", ("cookie", cookie), None).await;
     assert_eq!(response.status(), StatusCode::OK);
     json(response)
         .await
-        .as_array()
-        .expect("an array")
+        .get("data")
+        .and_then(|data| data.as_array())
+        .expect("a page")
         .iter()
         .map(|notice| notice["title"].as_str().expect("a title").to_owned())
         .collect()

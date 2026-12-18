@@ -36,7 +36,7 @@ export function WebhooksTab({ server }: { server: ServerView }) {
   const webhooks = useList(["server", server.id, "webhooks"], async () => {
     const { data } = await listWebhooks({ throwOnError: true })
 
-    return (data ?? []).filter(
+    return (data?.data ?? []).filter(
       (webhook) =>
         webhook.scope === "server" && webhook.server_id === server.id,
     )

@@ -763,9 +763,10 @@ async fn restore_refusals_and_orphaned_listing() {
     .await;
     assert_eq!(orphaned.status(), StatusCode::OK);
     let list = json(orphaned).await;
-    let entries = list.as_array().expect("a list");
+    let entries = list["data"].as_array().expect("a list");
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0]["server_name"], "web");
+    assert_eq!(list["meta"]["total"], 1);
     assert_eq!(entries[0]["orphaned"], true);
 }
 
@@ -1017,7 +1018,7 @@ async fn configuration_export_import_create_from_backup_and_restore_status() {
     .await;
     assert_eq!(restore_list.status(), StatusCode::OK);
     let listed = json(restore_list).await;
-    let entries = listed.as_array().expect("a list");
+    let entries = listed["data"].as_array().expect("a list");
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0]["status"], "completed");
     assert!(entries[0]["error"].is_null());
@@ -1059,7 +1060,7 @@ async fn configuration_export_import_create_from_backup_and_restore_status() {
     .await;
     assert_eq!(pending.status(), StatusCode::OK);
     let pending = json(pending).await;
-    let entries = pending.as_array().expect("a list");
+    let entries = pending["data"].as_array().expect("a list");
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0]["status"], "pending");
     assert_eq!(entries[0]["backup_id"], backup_id);
@@ -1095,7 +1096,7 @@ async fn extension_backup_adapter_appears_in_schemas_and_is_selectable() {
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     let schemas = json(response).await;
-    let schemas = schemas.as_array().expect("a list");
+    let schemas = schemas["data"].as_array().expect("a list");
     assert!(
         schemas
             .iter()

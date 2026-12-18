@@ -302,23 +302,29 @@ async fn node_and_egg_associations_are_read_back_and_removed() {
         &fixture.app,
         "GET",
         &fixture.admin,
-        &format!("/api/v1/mounts/{id}/nodes"),
+        &format!("/api/v1/mounts/{id}/nodes?id={node}&per_page=1&sort=id"),
         None,
     )
     .await;
     assert_eq!(nodes.status(), StatusCode::OK);
-    assert_eq!(json(nodes).await, serde_json::json!([node.to_string()]));
+    let nodes = json(nodes).await;
+    assert_eq!(nodes["data"], serde_json::json!([node.to_string()]));
+    assert_eq!(nodes["meta"]["page"], 1);
+    assert_eq!(nodes["meta"]["per_page"], 1);
+    assert_eq!(nodes["meta"]["total"], 1);
 
     let eggs = call(
         &fixture.app,
         "GET",
         &fixture.admin,
-        &format!("/api/v1/mounts/{id}/eggs"),
+        &format!("/api/v1/mounts/{id}/eggs?id={egg}&per_page=1&sort=id"),
         None,
     )
     .await;
     assert_eq!(eggs.status(), StatusCode::OK);
-    assert_eq!(json(eggs).await, serde_json::json!([egg.to_string()]));
+    let eggs = json(eggs).await;
+    assert_eq!(eggs["data"], serde_json::json!([egg.to_string()]));
+    assert_eq!(eggs["meta"]["total"], 1);
 
     let fetched = call(
         &fixture.app,
@@ -350,7 +356,9 @@ async fn node_and_egg_associations_are_read_back_and_removed() {
         None,
     )
     .await;
-    assert_eq!(json(nodes).await, serde_json::json!([]));
+    let nodes = json(nodes).await;
+    assert_eq!(nodes["data"], serde_json::json!([]));
+    assert_eq!(nodes["meta"]["total"], 0);
 
     let still_there = call(
         &fixture.app,
@@ -506,14 +514,18 @@ async fn a_user_with_mount_update_attaches_and_detaches_a_user_mountable_mount()
         &app,
         "GET",
         &member,
-        &format!("/api/v1/servers/{}/mounts", game.id()),
+        &format!(
+            "/api/v1/servers/{}/mounts?name=shared&per_page=1&sort=name&direction=desc",
+            game.id()
+        ),
         None,
     )
     .await;
     assert_eq!(listed.status(), StatusCode::OK);
     let mounts = json(listed).await;
-    assert_eq!(mounts.as_array().expect("a list").len(), 1);
-    assert_eq!(mounts[0]["id"], mount_id);
+    assert_eq!(mounts["data"].as_array().expect("a list").len(), 1);
+    assert_eq!(mounts["data"][0]["id"], mount_id);
+    assert_eq!(mounts["meta"]["total"], 1);
 
     let detached = call(
         &app,
@@ -533,7 +545,9 @@ async fn a_user_with_mount_update_attaches_and_detaches_a_user_mountable_mount()
         None,
     )
     .await;
-    assert_eq!(json(listed).await, serde_json::json!([]));
+    let empty = json(listed).await;
+    assert_eq!(empty["data"], serde_json::json!([]));
+    assert_eq!(empty["meta"]["total"], 0);
 
     let mut private = mount_body("private", "/srv/private", "/mnt/private");
     private["user_mountable"] = serde_json::json!(false);

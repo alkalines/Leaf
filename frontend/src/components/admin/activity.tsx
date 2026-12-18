@@ -29,7 +29,7 @@ export function AdminActivityScreen() {
         throwOnError: true,
       })
 
-      return data ?? []
+      return data?.data ?? []
     },
   )
 

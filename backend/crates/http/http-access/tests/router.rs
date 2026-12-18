@@ -1073,7 +1073,7 @@ async fn extension_role_permissions_can_be_granted_and_reported() {
     assert_eq!(effective.status(), StatusCode::OK);
     let names = json(effective).await;
     assert!(
-        names
+        names["data"]
             .as_array()
             .expect("permissions")
             .contains(&serde_json::json!("audit view")),

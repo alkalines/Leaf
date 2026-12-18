@@ -17,12 +17,15 @@ use domain_platform::{
     RestartPolicy, TerminalSession, VirtAiOverride, VirtAiSettings,
 };
 use domain_servers::Server;
-use http_core::{Actor, ApiError, AppState, CurrentUser};
+use http_core::{
+    Actor, ApiError, AppState, CurrentUser, Page, PageQuery, SortDirection, resolve_sort,
+    sort_strings, text_filter, text_matches,
+};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::ServerId;
 use leaf_kernel::transfer::{TransferAction, TransferGrant};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 // --- VirtAI -------------------------------------------------------------
 
@@ -294,6 +297,41 @@ pub struct ContainerView {
     /// The status.
     pub status: String,
 }
+/// The filters, sort, and page of container lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ContainerListQuery {
+    /// Only containers whose name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Only containers whose image contains this text, ignoring case.
+    pub image: Option<String>,
+    /// Only containers in this status.
+    pub status: Option<String>,
+    /// Sort key: `name`, `status`, `image`, or `id`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// The filters, sort, and page of container image lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ContainerImageQuery {
+    /// Only images containing this text, ignoring case.
+    pub image: Option<String>,
+    /// Sort key: `image`; defaults to `image`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
 
 /// What an owner posts to run a container.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
@@ -344,28 +382,52 @@ pub struct SetRestartPolicy {
 /// # Errors
 ///
 /// Returns `404` for an invisible server and `403` without permission.
-#[utoipa::path(get, path = "/api/v1/servers/{id}/containers", operation_id = "listContainers", params(("id" = String, description = "The server id")), responses((status = 200, body = Vec<ContainerView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+#[utoipa::path(get, path = "/api/v1/servers/{id}/containers", operation_id = "listContainers", params(("id" = String, description = "The server id"), ContainerListQuery), responses((status = 200, body = http_core::PageOf<ContainerView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub async fn list_containers(
     actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<Vec<ContainerView>>, ApiError> {
+    Query(query): Query<ContainerListQuery>,
+) -> Result<Json<Page<ContainerView>>, ApiError> {
     let server = load_server(&state, &actor, &id).await?;
     let access = server_access(&state, &actor, &server).await?;
     access
         .require(ServerPermission::ControlStart)
         .map_err(ApiError::from)?;
+    let name = text_filter(query.name.as_deref());
+    let image = text_filter(query.image.as_deref());
+    let status = text_filter(query.status.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "name",
+        &["name", "status", "image", "id"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let containers = state
         .tools
         .containers(server.id())
         .await
         .map_err(ApiError::from)?;
+    let mut views: Vec<ContainerView> = containers
+        .iter()
+        .filter(|container| container.status() != ContainerStatus::Removed)
+        .map(container_view)
+        .filter(|view| text_matches(&view.name, name.as_deref()))
+        .filter(|view| text_matches(&view.image, image.as_deref()))
+        .filter(|view| text_matches(&view.status, status.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "status" => view.status.clone(),
+        "image" => view.image.clone(),
+        "id" => view.id.clone(),
+        _ => view.name.clone(),
+    });
     Ok(Json(
-        containers
-            .iter()
-            .filter(|container| container.status() != ContainerStatus::Removed)
-            .map(container_view)
-            .collect(),
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
     ))
 }
 
@@ -374,23 +436,38 @@ pub async fn list_containers(
 /// # Errors
 ///
 /// Returns `404` for an invisible server and `403` without permission.
-#[utoipa::path(get, path = "/api/v1/servers/{id}/containers/images", operation_id = "listContainerImages", params(("id" = String, description = "The server id")), responses((status = 200, body = Vec<String>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+#[utoipa::path(get, path = "/api/v1/servers/{id}/containers/images", operation_id = "listContainerImages", params(("id" = String, description = "The server id"), ContainerImageQuery), responses((status = 200, body = http_core::PageOf<String>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub async fn list_container_images(
     actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<Vec<String>>, ApiError> {
+    Query(query): Query<ContainerImageQuery>,
+) -> Result<Json<Page<String>>, ApiError> {
     let server = load_server(&state, &actor, &id).await?;
     let access = server_access(&state, &actor, &server).await?;
     access
         .require(ServerPermission::ControlStart)
         .map_err(ApiError::from)?;
+    let filter = text_filter(query.image.as_deref());
+    let _ = resolve_sort(query.sort.as_deref(), "image", &["image"])?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let images = state
         .tools
         .container_images(server.id())
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(images))
+    let mut images: Vec<String> = images
+        .into_iter()
+        .filter(|image| text_matches(image, filter.as_deref()))
+        .collect();
+    sort_strings(&mut images, direction, Clone::clone);
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(images),
+    ))
 }
 
 /// `POST /servers/{id}/containers`.
@@ -680,6 +757,24 @@ pub struct TerminalQuery {
 /// the server exceeds its websocket allowance, `422` for an unknown runtime or
 /// a Podman terminal without Podman, and `400` for a request that is not a
 /// WebSocket upgrade.
+#[utoipa::path(
+    get,
+    path = "/api/v1/servers/{id}/terminal/ws",
+    operation_id = "openServerTerminalSocket",
+    params(
+        ("id" = String, description = "The server id"),
+        ("runtime" = Option<String>, Query, description = "`shell` or `podman`; defaults to `shell`")
+    ),
+    responses(
+        (status = 101, description = "WebSocket terminal stream"),
+        (status = 400, description = "not a websocket upgrade"),
+        (status = 401, description = "no session"),
+        (status = 403, description = "refused"),
+        (status = 404, description = "not found"),
+        (status = 422, description = "unknown runtime or Podman unavailable"),
+        (status = 429, description = "rate limited")
+    )
+)]
 pub async fn terminal_socket(
     actor: Actor,
     State(state): State<AppState>,
@@ -899,21 +994,45 @@ pub struct PathQuery {
 }
 
 /// Query parameters for listing a directory.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ListFilesQuery {
     /// The directory to list; defaults to the root.
     #[serde(default)]
     pub path: Option<String>,
+    /// Only entries whose name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Only entries of this kind: `file`, `directory`, or `symlink`.
+    pub kind: Option<String>,
+    /// Sort key: `name`, `path`, `kind`, `size_bytes`, or `modified_at_unix_ms`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
 }
 
 /// Query parameters for searching files.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct SearchFilesQuery {
     /// The root to search under; defaults to the root.
     #[serde(default)]
     pub path: Option<String>,
     /// The pattern to match.
     pub pattern: String,
+    /// Only entries of this kind: `file`, `directory`, or `symlink`.
+    pub kind: Option<String>,
+    /// Sort key: `name`, `path`, `kind`, `size_bytes`, or `modified_at_unix_ms`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
 }
 
 /// One downloaded file as the API renders it.
@@ -934,13 +1053,13 @@ pub struct DownloadedFileView {
 ///
 /// Returns `403` without file read permission, `404` for an invisible server
 /// or missing directory, and `422` for a path outside the server root.
-#[utoipa::path(get, path = "/api/v1/servers/{id}/files", operation_id = "listServerFiles", params(("id" = String, description = "The server id"), ("path" = Option<String>, Query, description = "The directory to list")), responses((status = 200, body = Vec<FileEntryView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
+#[utoipa::path(get, path = "/api/v1/servers/{id}/files", operation_id = "listServerFiles", params(("id" = String, description = "The server id"), ListFilesQuery), responses((status = 200, body = http_core::PageOf<FileEntryView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
 pub async fn list_files(
     actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Query(query): Query<ListFilesQuery>,
-) -> Result<Json<Vec<FileEntryView>>, ApiError> {
+) -> Result<Json<Page<FileEntryView>>, ApiError> {
     let (server, access) = file_access(&state, &actor, &id).await?;
     require_file_permission(&access, ServerPermission::FileRead)?;
     let files = state
@@ -953,7 +1072,15 @@ pub async fn list_files(
         )
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(files.iter().map(file_view).collect()))
+    file_page(
+        files.iter().map(file_view).collect(),
+        query.name.as_deref(),
+        query.kind.as_deref(),
+        query.sort.as_deref(),
+        query.direction.as_deref(),
+        query.page,
+        query.per_page,
+    )
 }
 
 /// `GET /servers/{id}/files/search`.
@@ -962,13 +1089,13 @@ pub async fn list_files(
 ///
 /// Returns `403` without file read permission, `404` for an invisible server
 /// or root, and `422` for a path outside the server root or a blank pattern.
-#[utoipa::path(get, path = "/api/v1/servers/{id}/files/search", operation_id = "searchServerFiles", params(("id" = String, description = "The server id"), ("path" = Option<String>, Query, description = "The directory to search under"), ("pattern" = String, Query, description = "The pattern to match")), responses((status = 200, body = Vec<FileEntryView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
+#[utoipa::path(get, path = "/api/v1/servers/{id}/files/search", operation_id = "searchServerFiles", params(("id" = String, description = "The server id"), SearchFilesQuery), responses((status = 200, body = http_core::PageOf<FileEntryView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
 pub async fn search_files(
     actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Query(query): Query<SearchFilesQuery>,
-) -> Result<Json<Vec<FileEntryView>>, ApiError> {
+) -> Result<Json<Page<FileEntryView>>, ApiError> {
     let (server, access) = file_access(&state, &actor, &id).await?;
     require_file_permission(&access, ServerPermission::FileRead)?;
     let files = state
@@ -982,7 +1109,44 @@ pub async fn search_files(
         )
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(files.iter().map(file_view).collect()))
+    file_page(
+        files.iter().map(file_view).collect(),
+        None,
+        query.kind.as_deref(),
+        query.sort.as_deref(),
+        query.direction.as_deref(),
+        query.page,
+        query.per_page,
+    )
+}
+
+fn file_page(
+    mut views: Vec<FileEntryView>,
+    name: Option<&str>,
+    kind: Option<&str>,
+    sort: Option<&str>,
+    direction: Option<&str>,
+    page: Option<u64>,
+    per_page: Option<u64>,
+) -> Result<Json<Page<FileEntryView>>, ApiError> {
+    let name = text_filter(name);
+    let kind = text_filter(kind);
+    let sort = resolve_sort(
+        sort,
+        "name",
+        &["name", "path", "kind", "size_bytes", "modified_at_unix_ms"],
+    )?;
+    let direction = SortDirection::parse(direction)?;
+    views.retain(|view| text_matches(&view.name, name.as_deref()));
+    views.retain(|view| text_matches(&view.kind, kind.as_deref()));
+    sort_strings(&mut views, direction, |view| match sort {
+        "path" => view.path.clone(),
+        "kind" => view.kind.clone(),
+        "size_bytes" => format!("{:020}", view.size_bytes),
+        "modified_at_unix_ms" => format!("{:020}", view.modified_at_unix_ms),
+        _ => view.name.clone(),
+    });
+    Ok(Json(PageQuery { page, per_page }.paginate(views)))
 }
 
 /// `GET /servers/{id}/files/download`.
@@ -1639,6 +1803,39 @@ pub struct InstalledApplicationView {
     /// The access details.
     pub details: std::collections::BTreeMap<String, String>,
 }
+/// The filters, sort, and page of installer lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct InstallerListQuery {
+    /// Only installers whose name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Only installers of this kind: `panel` or `app`.
+    pub kind: Option<String>,
+    /// Sort key: `name`, `kind`, or `id`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// The filters, sort, and page of installed application lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ApplicationListQuery {
+    /// Only applications whose installer contains this text, ignoring case.
+    pub installer: Option<String>,
+    /// Sort key: `installer` or `server_id`; defaults to `installer`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
 
 /// The install task started by `POST /servers/{id}/installers`.
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -1656,19 +1853,36 @@ pub struct InstallTaskView {
 /// # Errors
 ///
 /// Never fails.
-#[utoipa::path(get, path = "/api/v1/installers", operation_id = "listInstallers", responses((status = 200, body = Vec<InstallerView>), (status = 401, description = "no session")))]
+#[utoipa::path(get, path = "/api/v1/installers", operation_id = "listInstallers", params(InstallerListQuery), responses((status = 200, body = http_core::PageOf<InstallerView>), (status = 401, description = "no session")))]
 pub async fn list_installers(
     _user: CurrentUser,
     State(state): State<AppState>,
-) -> Json<Vec<InstallerView>> {
-    Json(
-        state
-            .tools
-            .installers()
-            .iter()
-            .map(installer_view)
-            .collect(),
-    )
+    Query(query): Query<InstallerListQuery>,
+) -> Result<Json<Page<InstallerView>>, ApiError> {
+    let name = text_filter(query.name.as_deref());
+    let kind = text_filter(query.kind.as_deref());
+    let sort = resolve_sort(query.sort.as_deref(), "name", &["name", "kind", "id"])?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
+    let mut views: Vec<InstallerView> = state
+        .tools
+        .installers()
+        .iter()
+        .map(installer_view)
+        .filter(|view| text_matches(&view.name, name.as_deref()))
+        .filter(|view| text_matches(&view.kind, kind.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "kind" => view.kind.clone(),
+        "id" => view.id.clone(),
+        _ => view.name.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /servers/{id}/installers`.
@@ -1709,23 +1923,41 @@ pub async fn install_application(
 /// # Errors
 ///
 /// Returns `404` for an invisible server.
-#[utoipa::path(get, path = "/api/v1/servers/{id}/applications", operation_id = "listInstalledApplications", params(("id" = String, description = "The server id")), responses((status = 200, body = Vec<InstalledApplicationView>), (status = 401, description = "no session"), (status = 404, description = "not found")))]
+#[utoipa::path(get, path = "/api/v1/servers/{id}/applications", operation_id = "listInstalledApplications", params(("id" = String, description = "The server id"), ApplicationListQuery), responses((status = 200, body = http_core::PageOf<InstalledApplicationView>), (status = 401, description = "no session"), (status = 404, description = "not found")))]
 pub async fn list_applications(
     actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<Vec<InstalledApplicationView>>, ApiError> {
+    Query(query): Query<ApplicationListQuery>,
+) -> Result<Json<Page<InstalledApplicationView>>, ApiError> {
     let server = load_server(&state, &actor, &id).await?;
+    let installer = text_filter(query.installer.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "installer",
+        &["installer", "server_id"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let applications = state
         .tools
         .installed_applications(server.id())
         .await
         .map_err(ApiError::from)?;
+    let mut views: Vec<InstalledApplicationView> = applications
+        .iter()
+        .map(installed_application_view)
+        .filter(|view| text_matches(&view.installer, installer.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "server_id" => view.server_id.clone(),
+        _ => view.installer.clone(),
+    });
     Ok(Json(
-        applications
-            .iter()
-            .map(installed_application_view)
-            .collect(),
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
     ))
 }
 

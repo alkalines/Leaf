@@ -9,10 +9,13 @@ use axum::routing::get as route_get;
 use axum::{Json, Router};
 use domain_access::{Permission, ServerPermission};
 use domain_mounts::{Mount, MountId};
-use http_core::{Actor, ApiError, AppState, CurrentUser, Page, PageQuery};
+use http_core::{
+    Actor, ApiError, AppState, CurrentUser, Page, PageQuery, SortDirection, resolve_sort,
+    sort_strings, text_filter, text_matches,
+};
 use leaf_kernel::id::{EggId, NodeId, ServerId};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 /// The body that creates or replaces a mount.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
@@ -125,6 +128,39 @@ impl From<&Mount> for MountView {
             servers: mount.servers().iter().map(ToString::to_string).collect(),
         }
     }
+}
+/// The filters, sort, and page of mount association lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct MountAssociationQuery {
+    /// Only ids containing this text, ignoring case.
+    pub id: Option<String>,
+    /// Sort key: `id`; defaults to `id`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// The filters, sort, and page of `GET /servers/{id}/mounts`.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ServerMountQuery {
+    /// Only mounts whose name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Only mounts whose target path contains this text, ignoring case.
+    pub target: Option<String>,
+    /// Sort key: `name`, `target`, `source`, or `id`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
 }
 
 /// `GET /mounts`: every mount visible to the caller.
@@ -303,12 +339,13 @@ pub async fn remove(
 ///
 /// Returns `403` without mount view permission and `404` when absent or
 /// invisible.
-#[utoipa::path(get, path = "/api/v1/mounts/{id}/nodes", operation_id = "listMountNodes", params(("id" = String, description = "The mount id")), responses((status = 200, body = Vec<String>), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+#[utoipa::path(get, path = "/api/v1/mounts/{id}/nodes", operation_id = "listMountNodes", params(("id" = String, description = "The mount id"), MountAssociationQuery), responses((status = 200, body = http_core::PageOf<String>), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub async fn list_nodes(
     actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<Vec<String>>, ApiError> {
+    Query(query): Query<MountAssociationQuery>,
+) -> Result<Json<Page<String>>, ApiError> {
     actor.require(Permission::MountView)?;
     let allowed = allowed_nodes(&state, &actor).await?;
     let mount = state
@@ -316,9 +353,10 @@ pub async fn list_nodes(
         .find(parse_id(&id)?, allowed.as_ref())
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(
+    paged_ids(
         mount.nodes().iter().map(ToString::to_string).collect(),
-    ))
+        &query,
+    )
 }
 
 /// `POST /mounts/{id}/nodes`: restrict a mount to a node.
@@ -374,12 +412,13 @@ pub async fn remove_node(
 ///
 /// Returns `403` without mount view permission and `404` when absent or
 /// invisible.
-#[utoipa::path(get, path = "/api/v1/mounts/{id}/eggs", operation_id = "listMountEggs", params(("id" = String, description = "The mount id")), responses((status = 200, body = Vec<String>), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+#[utoipa::path(get, path = "/api/v1/mounts/{id}/eggs", operation_id = "listMountEggs", params(("id" = String, description = "The mount id"), MountAssociationQuery), responses((status = 200, body = http_core::PageOf<String>), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub async fn list_eggs(
     actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<Vec<String>>, ApiError> {
+    Query(query): Query<MountAssociationQuery>,
+) -> Result<Json<Page<String>>, ApiError> {
     actor.require(Permission::MountView)?;
     let allowed = allowed_nodes(&state, &actor).await?;
     let mount = state
@@ -387,7 +426,10 @@ pub async fn list_eggs(
         .find(parse_id(&id)?, allowed.as_ref())
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(mount.eggs().iter().map(ToString::to_string).collect()))
+    paged_ids(
+        mount.eggs().iter().map(ToString::to_string).collect(),
+        &query,
+    )
 }
 
 /// `POST /mounts/{id}/eggs`: restrict a mount to an egg.
@@ -443,12 +485,13 @@ pub async fn remove_egg(
 ///
 /// Returns `403` without mount view permission and `404` when absent or
 /// invisible.
-#[utoipa::path(get, path = "/api/v1/mounts/{id}/servers", operation_id = "listMountServers", params(("id" = String, description = "The mount id")), responses((status = 200, body = Vec<String>), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+#[utoipa::path(get, path = "/api/v1/mounts/{id}/servers", operation_id = "listMountServers", params(("id" = String, description = "The mount id"), MountAssociationQuery), responses((status = 200, body = http_core::PageOf<String>), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub async fn list_servers(
     actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<Vec<String>>, ApiError> {
+    Query(query): Query<MountAssociationQuery>,
+) -> Result<Json<Page<String>>, ApiError> {
     actor.require(Permission::MountView)?;
     let allowed = allowed_nodes(&state, &actor).await?;
     let mount = state
@@ -456,9 +499,10 @@ pub async fn list_servers(
         .find(parse_id(&id)?, allowed.as_ref())
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(
+    paged_ids(
         mount.servers().iter().map(ToString::to_string).collect(),
-    ))
+        &query,
+    )
 }
 
 /// `POST /mounts/{id}/servers`: attach a mount to a server directly.
@@ -514,24 +558,69 @@ pub async fn remove_server(
 ///
 /// Returns `403` without the server's mount read permission and `404` when the
 /// server is absent or invisible.
-#[utoipa::path(get, path = "/api/v1/servers/{id}/mounts", operation_id = "listServerMounts", params(("id" = String, description = "The server id")), responses((status = 200, body = Vec<MountView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+#[utoipa::path(get, path = "/api/v1/servers/{id}/mounts", operation_id = "listServerMounts", params(("id" = String, description = "The server id"), ServerMountQuery), responses((status = 200, body = http_core::PageOf<MountView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub async fn list_server_mounts(
     user: CurrentUser,
     State(state): State<AppState>,
     Path(id): Path<String>,
-) -> Result<Json<Vec<MountView>>, ApiError> {
+    Query(query): Query<ServerMountQuery>,
+) -> Result<Json<Page<MountView>>, ApiError> {
     let server_id = parse_server(&id)?;
     let (server, access) = user.server_access(&state, server_id).await?;
     access
         .require(ServerPermission::MountRead)
         .map_err(ApiError::from)?;
+    let name = text_filter(query.name.as_deref());
+    let target = text_filter(query.target.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "name",
+        &["name", "target", "source", "id"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let mounts = state
         .mounts
         .attached_to_server(server.id())
         .await
         .map_err(ApiError::from)?;
-    let views: Vec<MountView> = mounts.iter().map(MountView::from).collect();
-    Ok(Json(views))
+    let mut views: Vec<MountView> = mounts
+        .iter()
+        .map(MountView::from)
+        .filter(|view| text_matches(&view.name, name.as_deref()))
+        .filter(|view| text_matches(&view.target, target.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "target" => view.target.clone(),
+        "source" => view.source.clone(),
+        "id" => view.id.clone(),
+        _ => view.name.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
+}
+
+fn paged_ids(
+    mut ids: Vec<String>,
+    query: &MountAssociationQuery,
+) -> Result<Json<Page<String>>, ApiError> {
+    let filter = text_filter(query.id.as_deref());
+    let sort = resolve_sort(query.sort.as_deref(), "id", &["id"])?;
+    let _ = sort;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
+    ids.retain(|id| text_matches(id, filter.as_deref()));
+    sort_strings(&mut ids, direction, Clone::clone);
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(ids),
+    ))
 }
 
 /// `POST /servers/{id}/mounts`: attach a user-mountable mount to a server.

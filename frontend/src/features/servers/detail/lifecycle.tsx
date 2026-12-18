@@ -65,7 +65,7 @@ export function LifecycleTab({
   const nodes = useList(keys.placement, async () => {
     const { data } = await listPlacement({ throwOnError: true })
 
-    return data ?? []
+    return data?.data ?? []
   })
 
   const [templateName, setTemplateName] = useText()

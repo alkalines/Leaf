@@ -549,7 +549,8 @@ async fn monitoring_samples_and_alerts_enforce_the_cpu_policy() {
         .await,
     )
     .await;
-    assert_eq!(node_samples.as_array().expect("a list").len(), 1);
+    assert_eq!(node_samples["data"].as_array().expect("a list").len(), 1);
+    assert_eq!(node_samples["meta"]["total"], 1);
 
     let mut record = server(fixture.owner_id, fixture.node, "web");
     record.mark_running().expect("provisioning starts");
@@ -600,7 +601,7 @@ async fn monitoring_samples_and_alerts_enforce_the_cpu_policy() {
     assert!(suspended.is_suspended());
 
     let alerts = json(call(&app, "GET", &fixture.admin, "/api/v1/alerts", None).await).await;
-    let alerts = alerts.as_array().expect("a list");
+    let alerts = alerts["data"].as_array().expect("a list");
     assert_eq!(alerts.len(), 1);
     assert_eq!(alerts[0]["kind"], "cpu_auto_suspend");
     assert_eq!(alerts[0]["active"], true);
@@ -709,7 +710,7 @@ async fn an_alert_raised_directly_can_be_listed_since_a_cutoff() {
         .await,
     )
     .await;
-    assert_eq!(listed.as_array().expect("a list").len(), 1);
+    assert_eq!(listed["data"].as_array().expect("a list").len(), 1);
 
     let future = json(
         call(
@@ -722,7 +723,7 @@ async fn an_alert_raised_directly_can_be_listed_since_a_cutoff() {
         .await,
     )
     .await;
-    assert_eq!(future.as_array().expect("a list").len(), 0);
+    assert_eq!(future["data"].as_array().expect("a list").len(), 0);
 
     let malformed = call(
         &app,
@@ -851,8 +852,8 @@ async fn activity_feeds_filter_visibility_and_hide_administrator_actions() {
     .await;
     assert_eq!(owner_feed.status(), StatusCode::OK);
     let owner_feed = json(owner_feed).await;
-    assert_eq!(owner_feed.as_array().expect("an array").len(), 2);
-    assert_eq!(owner_feed[0]["ip"], "10.0.0.7");
+    assert_eq!(owner_feed["data"].as_array().expect("an array").len(), 2);
+    assert_eq!(owner_feed["data"][0]["ip"], "10.0.0.7");
 
     let stranger = fixture
         .harness
@@ -885,8 +886,8 @@ async fn activity_feeds_filter_visibility_and_hide_administrator_actions() {
         .await,
     )
     .await;
-    assert_eq!(hidden.as_array().expect("an array").len(), 1);
-    assert_eq!(hidden[0]["event"], "server:rename");
+    assert_eq!(hidden["data"].as_array().expect("an array").len(), 1);
+    assert_eq!(hidden["data"][0]["event"], "server:rename");
     fixture
         .harness
         .state
@@ -896,7 +897,7 @@ async fn activity_feeds_filter_visibility_and_hide_administrator_actions() {
     let global = call(&app, "GET", &fixture.admin, "/api/v1/admin/activity", None).await;
     assert_eq!(global.status(), StatusCode::OK);
     let global = json(global).await;
-    let global = global.as_array().expect("an array");
+    let global = global["data"].as_array().expect("an array");
     assert!(
         global
             .iter()
@@ -975,7 +976,7 @@ async fn server_activity_omits_admin_records_and_keeps_subuser_activity() {
         .await,
     )
     .await;
-    let events: Vec<&str> = visible
+    let events: Vec<&str> = visible["data"]
         .as_array()
         .expect("an array")
         .iter()
@@ -998,7 +999,7 @@ async fn server_activity_omits_admin_records_and_keeps_subuser_activity() {
         .await,
     )
     .await;
-    let events: Vec<&str> = hidden
+    let events: Vec<&str> = hidden["data"]
         .as_array()
         .expect("an array")
         .iter()
@@ -1151,8 +1152,7 @@ async fn webhooks_validate_create_test_and_keep_history_after_delete() {
     let types = call(&app, "GET", &fixture.admin, "/api/v1/webhooks/types", None).await;
     assert_eq!(types.status(), StatusCode::OK);
     assert!(
-        json(types)
-            .await
+        json(types).await["data"]
             .as_array()
             .expect("array")
             .iter()
@@ -1163,14 +1163,13 @@ async fn webhooks_validate_create_test_and_keep_history_after_delete() {
         &app,
         "GET",
         &fixture.admin,
-        "/api/v1/webhooks/events?scope=server",
+        "/api/v1/webhooks/events?scope=server&per_page=100",
         None,
     )
     .await;
     assert_eq!(events.status(), StatusCode::OK);
     assert!(
-        json(events)
-            .await
+        json(events).await["data"]
             .as_array()
             .expect("array")
             .iter()
@@ -1241,7 +1240,7 @@ async fn webhooks_validate_create_test_and_keep_history_after_delete() {
             )
             .await;
             let deliveries = json(response).await;
-            if !deliveries.as_array().expect("array").is_empty() {
+            if !deliveries["data"].as_array().expect("array").is_empty() {
                 break;
             }
             tokio::task::yield_now().await;
@@ -1273,7 +1272,10 @@ async fn webhooks_validate_create_test_and_keep_history_after_delete() {
     assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
 
     let listed = call(&app, "GET", &fixture.admin, "/api/v1/webhooks", None).await;
-    assert_eq!(json(listed).await.as_array().expect("array").len(), 1);
+    assert_eq!(
+        json(listed).await["data"].as_array().expect("array").len(),
+        1
+    );
     let all = call(
         &app,
         "GET",
@@ -1282,7 +1284,7 @@ async fn webhooks_validate_create_test_and_keep_history_after_delete() {
         None,
     )
     .await;
-    assert_eq!(json(all).await.as_array().expect("array").len(), 2);
+    assert_eq!(json(all).await["data"].as_array().expect("array").len(), 2);
 
     let deliveries = call(
         &app,
@@ -1293,7 +1295,13 @@ async fn webhooks_validate_create_test_and_keep_history_after_delete() {
     )
     .await;
     assert_eq!(deliveries.status(), StatusCode::OK);
-    assert_ne!(json(deliveries).await.as_array().expect("array").len(), 0);
+    assert_ne!(
+        json(deliveries).await["data"]
+            .as_array()
+            .expect("array")
+            .len(),
+        0
+    );
 
     let restored = call(
         &app,
@@ -1331,8 +1339,7 @@ async fn extension_webhook_type_is_listed_and_selectable() {
     let types = call(&app, "GET", &fixture.admin, "/api/v1/webhooks/types", None).await;
     assert_eq!(types.status(), StatusCode::OK);
     assert!(
-        json(types)
-            .await
+        json(types).await["data"]
             .as_array()
             .expect("array")
             .iter()
@@ -1504,4 +1511,148 @@ async fn updating_a_webhook_audits_changed_fields_and_redacts_secrets() {
     assert_eq!(properties["endpoint"]["old"], "[redacted]");
     assert_eq!(properties["endpoint"]["new"], "[redacted]");
     assert!(!properties.to_string().contains("new-secret"));
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario covers alerts, webhooks, and activity feeds"
+)]
+async fn collections_page_filter_and_sort_with_meta() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    for (kind, severity, at) in [
+        (
+            AlertKind::NodeOffline,
+            AlertSeverity::Warning,
+            "2026-12-15T10:00:00Z",
+        ),
+        (
+            AlertKind::CpuUsage,
+            AlertSeverity::Critical,
+            "2026-12-15T11:00:00Z",
+        ),
+    ] {
+        fixture
+            .harness
+            .state
+            .operations
+            .raise_alert(Alert::raise(
+                AlertId::new(),
+                kind,
+                severity,
+                Some(fixture.node),
+                None,
+                "alert".to_owned(),
+                at.parse().expect("a timestamp"),
+            ))
+            .await
+            .expect("stored");
+    }
+    let filtered = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/alerts?severity=critical&per_page=1&sort=raised_at&direction=desc",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(filtered["data"].as_array().expect("a page").len(), 1);
+    assert_eq!(filtered["data"][0]["severity"], "critical");
+    assert_eq!(filtered["meta"]["page"], 1);
+    assert_eq!(filtered["meta"]["per_page"], 1);
+    assert_eq!(filtered["meta"]["total"], 1);
+
+    let second_page = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/alerts?per_page=1&page=2&sort=raised_at&direction=desc",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(second_page["data"].as_array().expect("a page").len(), 1);
+    assert_eq!(second_page["data"][0]["severity"], "warning");
+    assert_eq!(second_page["meta"]["total"], 2);
+
+    for name in ["alpha", "beta"] {
+        let created = call(
+            &app,
+            "POST",
+            &fixture.admin,
+            "/api/v1/webhooks",
+            Some(serde_json::json!({
+                "name": name,
+                "endpoint": "https://example.com/hook",
+                "events": ["activity.logged"],
+                "secret": "s3cret",
+                "scope": "global"
+            })),
+        )
+        .await;
+        assert_eq!(created.status(), StatusCode::CREATED);
+    }
+    let webhooks = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/webhooks?name=alpha&per_page=1&sort=name&direction=desc",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(webhooks["data"].as_array().expect("a page").len(), 1);
+    assert_eq!(webhooks["data"][0]["name"], "alpha");
+    assert_eq!(webhooks["meta"]["total"], 1);
+
+    let server = server(fixture.owner_id, fixture.node, "paged-activity");
+    fixture
+        .harness
+        .state
+        .servers
+        .servers()
+        .create(&server)
+        .await
+        .expect("creates the server");
+    for event in ["server:rename", "server:power.start"] {
+        fixture
+            .harness
+            .state
+            .activity
+            .record(
+                app_operations::ActivityDraft::new(
+                    event,
+                    vec![app_operations::ActivitySubject::server(server.id())],
+                )
+                .with_actor(fixture.owner_id),
+            )
+            .await
+            .expect("records activity");
+    }
+    let feed = json(
+        call(
+            &app,
+            "GET",
+            &fixture.owner,
+            &format!(
+                "/api/v1/servers/{}/activity?event=server:rename&per_page=1&sort=event&direction=desc",
+                server.id()
+            ),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(feed["data"].as_array().expect("a page").len(), 1);
+    assert_eq!(feed["data"][0]["event"], "server:rename");
+    assert_eq!(feed["meta"]["total"], 1);
 }
