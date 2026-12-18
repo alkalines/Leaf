@@ -246,7 +246,7 @@ impl BackupService {
         let backup_name = backup
             .archive_path()
             .map_or_else(|| backup.id().to_string(), ToOwned::to_owned);
-        let event = if backup.plan_id().is_some() {
+        let event = if backup.plan_id().is_some() || backup.is_scheduled() {
             NotificationEvent::ScheduledBackupCompleted {
                 server_id: server.id(),
                 server_name: server.name().to_owned(),
@@ -1230,6 +1230,7 @@ impl BackupService {
                         }),
                     )
                     .await?;
+                    self.notify_backup_completed(&backup).await;
                 } else if archive.status == "failed" {
                     backup.mark_failed("the node reported a failed backup");
                     self.backups.update(&backup).await?;
@@ -1298,6 +1299,7 @@ impl BackupService {
                 }),
             )
             .await?;
+            self.notify_backup_completed(&backup).await;
         } else {
             backup.mark_failed(
                 report

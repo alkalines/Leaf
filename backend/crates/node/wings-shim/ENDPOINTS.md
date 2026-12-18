@@ -172,18 +172,47 @@ the throttle window.
 
 ### `GET /backups/{backup}?size={bytes}`
 
+The presigned upload parts for an in-progress backup on an S3-compatible host:
+
 ```json
-{ "parts": [{ "url": "http://127.0.0.1:8081/api/remote/backups/part", "part_number": 1 }] }
+{
+  "parts": ["http://127.0.0.1:9000/bucket/key?X-Amz-Algorithm=...&X-Amz-Signature=..."],
+  "part_size": 5242880,
+  "max_concurrent_uploads": 5
+}
 ```
 
-### `POST /backups/{backup}` and `POST /backups/{backup}/restore`
+The shim starts the multipart upload, presigns one URL per part within the S3
+part-size bounds, and caps concurrent uploads. It refuses a completed backup
+with `409`, a non-S3 host with `400`, and a backup belonging to another node
+with `403`.
 
-Both take a body the shim records and answer with an empty `204`.
+### `POST /backups/{backup}`
+
+```json
+{
+  "checksum": "abc123",
+  "checksum_type": "sha1",
+  "size": 1024,
+  "successful": true,
+  "parts": [{ "etag": "\"e1\"", "part_number": 1 }]
+}
+```
+
+The shim completes or aborts the S3 multipart upload, forwards the report to
+the agent's backup operation, and answers with an empty `204`. A report from a
+foreign node is refused with `403`.
+
+### `POST /backups/{backup}/restore`
+
+```json
+{ "successful": true }
+```
+
+The shim forwards the restore outcome to the agent's restore operation and
+answers with an empty `204`.
 
 ## What the shim deliberately does not implement
 
-The backup upload and restore endpoints from task 2.6 are recorded by the shim:
-`GET /backups/{backup}?size={bytes}` answers one part, and `POST /backups/{backup}`
-and `POST /backups/{backup}/restore` record the request and answer `204`. Any
-endpoint the fork calls that is not listed above answers `404` and names the
-path in its log, so the gap is visible in a run.
+Any endpoint the fork calls that is not listed above answers `404` and names
+the path in its log, so the gap is visible in a run.

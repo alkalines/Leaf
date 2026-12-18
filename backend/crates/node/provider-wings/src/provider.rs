@@ -9,6 +9,10 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+use agent_core::backups::{
+    BackupArchive, BackupProgressSink, BackupStatus, CreateBackupRequest, DeleteBackupRequest,
+    RestoreBackupRequest, STORE_NODE_LOCAL, STORE_S3,
+};
 use agent_core::console::{ConsoleProvider, VncSession};
 use agent_core::kind::InstanceKind;
 use agent_core::lifecycle::{
@@ -30,16 +34,21 @@ use agent_core::storage::{
     DiskResizeResult, OrphanedDiskInfo, PoolInfo, RaidArrayInfo, SmartDiskInfo, StorageProvider,
     VolumeInfo,
 };
+use agent_core::{BackupStoreAdapter, S3BackupStore};
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use serde_json::{Value, json};
-use wings_shim::{InstallScript, ServerRecord, Shim};
+use wings_shim::{BackupRecord, InstallScript, RestoreRecord, ServerRecord, Shim};
 
 use crate::files::{HttpFetcher, UrlFetcher};
 use crate::{WingsClient, WingsError};
 
 /// The default directory Wings keeps server files in.
 const DEFAULT_DATA_DIRECTORY: &str = "/var/lib/pelican/volumes";
+/// How long the agent waits for Wings to report a backup outcome.
+const BACKUP_TIMEOUT: std::time::Duration = std::time::Duration::from_mins(30);
+/// How long the agent waits for Wings to report a restore outcome.
+const RESTORE_TIMEOUT: std::time::Duration = std::time::Duration::from_mins(30);
 
 /// The provider that hosts game servers on the Wings fork.
 #[derive(Clone)]
@@ -409,7 +418,218 @@ impl InstanceProvider for WingsProvider {
 }
 
 impl agent_core::ExecProvider for WingsProvider {}
-impl agent_core::BackupProvider for WingsProvider {}
+#[async_trait]
+impl agent_core::BackupProvider for WingsProvider {
+    fn supports_backups(&self) -> bool {
+        true
+    }
+    async fn create_backup(
+        &self,
+        id: &ExternalId,
+        request: CreateBackupRequest,
+        mut progress: Box<dyn BackupProgressSink>,
+    ) -> Result<BackupArchive, DomainError> {
+        if request.backup_id.trim().is_empty() {
+            return Err(DomainError::validation("backup_id", "must not be blank"));
+        }
+        if request.name.trim().is_empty() {
+            return Err(DomainError::validation("name", "must not be blank"));
+        }
+        let uuid = uuid_of(id);
+        self.client
+            .server(uuid)
+            .await
+            .map_err(|error| domain_error(&error))?;
+
+        let adapter = backup_adapter(request.store.schema())?;
+        let location = if request.store.location().trim().is_empty() {
+            format!("{uuid}/{}.tar.gz", request.backup_id)
+        } else {
+            request.store.location().to_owned()
+        };
+        let pelican_config = if request.configuration.is_empty() {
+            Value::Null
+        } else {
+            let document: Value = serde_json::from_slice(&request.configuration)
+                .map_err(|error| DomainError::validation("configuration", error.to_string()))?;
+            if !document.is_object() {
+                return Err(DomainError::validation(
+                    "configuration",
+                    "must be a JSON object",
+                ));
+            }
+            document
+        };
+
+        let subscription = self
+            .shim
+            .track_backup(BackupRecord {
+                backup_id: request.backup_id.clone(),
+                server_uuid: uuid.to_owned(),
+                node_id: self.shim.node_id().to_owned(),
+                schema: request.store.schema().to_owned(),
+                configuration: request.store.configuration().clone(),
+                location: location.clone(),
+            })
+            .await;
+        progress
+            .step("asking wings to create the backup", Some(10))
+            .await;
+
+        let ignore = request.ignored_files.join("\n");
+        if let Err(error) = self
+            .client
+            .start_backup(uuid, &request.backup_id, adapter, &ignore, pelican_config)
+            .await
+        {
+            self.shim.untrack_backup(&request.backup_id).await;
+            return Err(domain_error(&error));
+        }
+
+        progress
+            .step("waiting for wings to finish the backup", Some(50))
+            .await;
+        let outcome = tokio::time::timeout(BACKUP_TIMEOUT, subscription.wait()).await;
+        self.shim.untrack_backup(&request.backup_id).await;
+        let report = match outcome {
+            Ok(Some(report)) => report,
+            Ok(None) => {
+                return Err(DomainError::unavailable(
+                    "wings stopped reporting the backup",
+                ));
+            }
+            Err(_) => {
+                return Err(DomainError::unavailable(
+                    "wings did not report the backup in time",
+                ));
+            }
+        };
+
+        if report.successful {
+            progress.step("the backup completed", Some(100)).await;
+            Ok(BackupArchive {
+                backup_id: request.backup_id,
+                status: BackupStatus::Successful,
+                size_bytes: report.size,
+                checksum: report.checksum,
+                location,
+                completed_at_unix_ms: now_unix_ms(),
+            })
+        } else {
+            Ok(BackupArchive {
+                backup_id: request.backup_id,
+                status: BackupStatus::Failed,
+                size_bytes: 0,
+                checksum: String::new(),
+                location,
+                completed_at_unix_ms: now_unix_ms(),
+            })
+        }
+    }
+
+    async fn delete_backup(
+        &self,
+        id: &ExternalId,
+        request: DeleteBackupRequest,
+    ) -> Result<(), DomainError> {
+        let uuid = uuid_of(id);
+        let location = request.store.require_location()?;
+        match request.store.schema() {
+            STORE_NODE_LOCAL => match self.client.delete_backup(uuid, &request.backup_id).await {
+                Ok(()) => Ok(()),
+                Err(WingsError::Refused { status: 404, .. }) => {
+                    Err(DomainError::not_found("backup"))
+                }
+                Err(error) => Err(domain_error(&error)),
+            },
+            STORE_S3 => {
+                let store = S3BackupStore::from_store(&request.store)?;
+                store.delete(location).await
+            }
+            other => Err(DomainError::unsupported(format!(
+                "backup store schema `{other}`"
+            ))),
+        }
+    }
+
+    async fn restore_backup(
+        &self,
+        id: &ExternalId,
+        request: RestoreBackupRequest,
+    ) -> Result<(), DomainError> {
+        let uuid = uuid_of(id);
+        self.client
+            .server(uuid)
+            .await
+            .map_err(|error| domain_error(&error))?;
+
+        let adapter = backup_adapter(request.store.schema())?;
+        let location = request.store.require_location()?;
+        let download_url = if adapter == "s3" {
+            let store = S3BackupStore::from_store(&request.store)?;
+            store.presign_get(location, wings_shim::PART_URL_EXPIRY_SECONDS)?
+        } else {
+            String::new()
+        };
+
+        let subscription = self
+            .shim
+            .track_restore(RestoreRecord {
+                backup_id: request.backup_id.clone(),
+                server_uuid: uuid.to_owned(),
+                node_id: self.shim.node_id().to_owned(),
+            })
+            .await;
+        if let Err(error) = self
+            .client
+            .restore_backup(
+                uuid,
+                &request.backup_id,
+                adapter,
+                request.truncate,
+                &download_url,
+                None,
+            )
+            .await
+        {
+            self.shim.untrack_restore(&request.backup_id).await;
+            return Err(domain_error(&error));
+        }
+
+        let outcome = tokio::time::timeout(RESTORE_TIMEOUT, subscription.wait()).await;
+        self.shim.untrack_restore(&request.backup_id).await;
+        match outcome {
+            Ok(Some(true)) => Ok(()),
+            Ok(Some(false)) => Err(DomainError::unavailable("wings reported a failed restore")),
+            Ok(None) => Err(DomainError::unavailable(
+                "wings stopped reporting the restore",
+            )),
+            Err(_) => Err(DomainError::unavailable(
+                "wings did not report the restore in time",
+            )),
+        }
+    }
+}
+
+/// The Wings backup adapter for a store schema.
+fn backup_adapter(schema: &str) -> Result<&'static str, DomainError> {
+    match schema {
+        STORE_NODE_LOCAL => Ok("wings"),
+        STORE_S3 => Ok("s3"),
+        other => Err(DomainError::unsupported(format!(
+            "backup store schema `{other}`"
+        ))),
+    }
+}
+
+/// The current time in milliseconds since the Unix epoch.
+fn now_unix_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| {
+            i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
+        })
+}
 
 #[async_trait]
 impl MediaProvider for WingsProvider {
@@ -712,24 +932,43 @@ mod tests {
     #[derive(Default)]
     struct ForkState {
         servers: BTreeMap<String, String>,
+        backups: BTreeMap<String, Value>,
+        last_backup: Option<Value>,
+        last_restore: Option<Value>,
     }
 
     /// A transport that mimics the fork's HTTP and websocket surface.
     #[derive(Clone, Default)]
     struct FakeFork {
         state: Arc<Mutex<ForkState>>,
+        shim: Option<Shim>,
+    }
+
+    impl FakeFork {
+        fn with_shim(shim: Shim) -> Self {
+            Self {
+                state: Arc::new(Mutex::new(ForkState::default())),
+                shim: Some(shim),
+            }
+        }
+
+        fn lock(&self) -> std::sync::MutexGuard<'_, ForkState> {
+            self.state.lock().expect("not poisoned")
+        }
     }
 
     #[async_trait]
     impl WingsTransport for FakeFork {
+        #[expect(
+            clippy::too_many_lines,
+            reason = "the fake fork answers every route the provider calls in one place"
+        )]
         async fn request(
             &self,
             method: &str,
             path: &str,
             body: Option<&str>,
         ) -> Result<String, WingsError> {
-            let mut state = self.state.lock().expect("not poisoned");
-
             match (method, path) {
                 ("POST", "/api/servers") => {
                     let parsed: Value = serde_json::from_str(body.unwrap_or("{}"))
@@ -740,12 +979,111 @@ mod tests {
                     } else {
                         "offline"
                     };
-                    state.servers.insert(uuid, state_name.to_owned());
+                    self.lock().servers.insert(uuid, state_name.to_owned());
                     Ok("{}".to_owned())
+                }
+                ("POST", path)
+                    if path.ends_with("/backup") && path.starts_with("/api/servers/") =>
+                {
+                    let uuid = path
+                        .trim_start_matches("/api/servers/")
+                        .trim_end_matches("/backup");
+                    let parsed: Value = serde_json::from_str(body.unwrap_or("{}"))
+                        .map_err(|error| WingsError::Transport(error.to_string()))?;
+                    let backup_id = parsed["uuid"].as_str().unwrap_or_default().to_owned();
+                    let adapter = parsed["adapter"].as_str().unwrap_or_default().to_owned();
+                    {
+                        let mut state = self.lock();
+                        if !state.servers.contains_key(uuid) {
+                            return Err(WingsError::Refused {
+                                status: 404,
+                                detail: "not found".to_owned(),
+                            });
+                        }
+                        state.backups.insert(backup_id.clone(), parsed.clone());
+                        state.last_backup = Some(parsed);
+                    }
+                    if let Some(shim) = &self.shim {
+                        let report = if adapter == "s3" {
+                            let upload = shim
+                                .backup_upload_parts(&backup_id, 1024)
+                                .await
+                                .map_err(|error| WingsError::Transport(error.to_string()))?;
+                            let parts = upload
+                                .parts
+                                .iter()
+                                .enumerate()
+                                .map(|(index, _)| wings_shim::BackupPart {
+                                    etag: format!("\"etag-{}\"", index + 1),
+                                    part_number: u32::try_from(index + 1).unwrap_or(1),
+                                })
+                                .collect();
+                            wings_shim::BackupReport {
+                                checksum: "abc".to_owned(),
+                                checksum_type: "sha1".to_owned(),
+                                size: 1024,
+                                successful: true,
+                                parts,
+                            }
+                        } else {
+                            wings_shim::BackupReport {
+                                checksum: "abc".to_owned(),
+                                checksum_type: "sha1".to_owned(),
+                                size: 1024,
+                                successful: true,
+                                parts: Vec::new(),
+                            }
+                        };
+                        shim.report_backup(&backup_id, report)
+                            .await
+                            .map_err(|error| WingsError::Transport(error.to_string()))?;
+                    }
+                    Ok("{}".to_owned())
+                }
+                ("POST", path) if path.ends_with("/restore") && path.contains("/backup/") => {
+                    let rest = path.trim_start_matches("/api/servers/");
+                    let (uuid, backup_part) = rest
+                        .split_once("/backup/")
+                        .ok_or_else(|| WingsError::Transport(format!("bad restore path {path}")))?;
+                    let backup_id = backup_part.trim_end_matches("/restore").to_owned();
+                    let parsed: Value = serde_json::from_str(body.unwrap_or("{}"))
+                        .map_err(|error| WingsError::Transport(error.to_string()))?;
+                    {
+                        let mut state = self.lock();
+                        if !state.servers.contains_key(uuid) {
+                            return Err(WingsError::Refused {
+                                status: 404,
+                                detail: "not found".to_owned(),
+                            });
+                        }
+                        state.last_restore = Some(parsed);
+                    }
+                    if let Some(shim) = &self.shim {
+                        shim.report_restore(&backup_id, true)
+                            .await
+                            .map_err(|error| WingsError::Transport(error.to_string()))?;
+                    }
+                    Ok("{}".to_owned())
+                }
+                ("DELETE", path) if path.contains("/backup/") => {
+                    let rest = path.trim_start_matches("/api/servers/");
+                    let (uuid, backup_id) = rest
+                        .split_once("/backup/")
+                        .ok_or_else(|| WingsError::Transport(format!("bad delete path {path}")))?;
+                    let mut state = self.lock();
+                    if !state.servers.contains_key(uuid)
+                        || state.backups.remove(backup_id).is_none()
+                    {
+                        return Err(WingsError::Refused {
+                            status: 404,
+                            detail: "not found".to_owned(),
+                        });
+                    }
+                    Ok(String::new())
                 }
                 ("DELETE", path) if path.starts_with("/api/servers/") => {
                     let uuid = path.trim_start_matches("/api/servers/");
-                    if state.servers.remove(uuid).is_some() {
+                    if self.lock().servers.remove(uuid).is_some() {
                         Ok(String::new())
                     } else {
                         Err(WingsError::Refused {
@@ -761,6 +1099,7 @@ mod tests {
                     let parsed: Value = serde_json::from_str(body.unwrap_or("{}"))
                         .map_err(|error| WingsError::Transport(error.to_string()))?;
                     let action = parsed["action"].as_str().unwrap_or_default();
+                    let mut state = self.lock();
                     let Some(current) = state.servers.get_mut(uuid) else {
                         return Err(WingsError::Refused {
                             status: 404,
@@ -778,6 +1117,7 @@ mod tests {
                 }
                 ("GET", path) if path.starts_with("/api/servers/") => {
                     let uuid = path.trim_start_matches("/api/servers/");
+                    let state = self.lock();
                     let Some(current) = state.servers.get(uuid) else {
                         return Err(WingsError::Refused {
                             status: 404,
@@ -809,6 +1149,34 @@ mod tests {
 
         async fn connect_websocket(&self, _uuid: &str) -> Result<Box<dyn WingsSocket>, WingsError> {
             Ok(Box::new(FakeSocket::default()))
+        }
+    }
+
+    /// A fake S3 endpoint that answers multipart upload calls.
+    #[derive(Default)]
+    struct FakeS3 {
+        requests: Mutex<Vec<agent_core::S3Request>>,
+    }
+
+    #[async_trait]
+    impl agent_core::S3Transport for FakeS3 {
+        async fn send(
+            &self,
+            request: agent_core::S3Request,
+        ) -> Result<agent_core::S3Response, String> {
+            let uploads = request.method == "POST" && request.url.contains("uploads=");
+            self.requests.lock().expect("not poisoned").push(request);
+            if uploads {
+                return Ok(agent_core::S3Response {
+                    status: 200,
+                    body: b"<InitiateMultipartUploadResult><UploadId>upload-9</UploadId></InitiateMultipartUploadResult>"
+                        .to_vec(),
+                });
+            }
+            Ok(agent_core::S3Response {
+                status: 200,
+                body: Vec::new(),
+            })
         }
     }
 
@@ -1062,6 +1430,123 @@ mod tests {
             .await
             .expect_err("writing through the escaping link is refused");
         assert!(matches!(error, FileError::InvalidPath(_)), "{error}");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[tokio::test]
+    async fn the_backup_contract_holds_over_the_fake_fork() {
+        let directory = temp_directory("backup-contract");
+        let shim = Shim::new(wings_shim::Credentials::new("id", "token"));
+        let fake = FakeFork::with_shim(shim.clone());
+        let transport: Arc<dyn WingsTransport> = Arc::new(fake);
+        let provider = WingsProvider::new(WingsClient::new(transport), shim)
+            .with_data_directory(directory.clone());
+
+        agent_core::backups::run_backup_contract(
+            move || {
+                let instance: Arc<dyn InstanceProvider> = Arc::new(Clone::clone(&provider));
+                let backups: Arc<dyn agent_core::BackupProvider> =
+                    Arc::new(Clone::clone(&provider));
+                (instance, backups)
+            },
+            InstanceKind::Game,
+        )
+        .await;
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[tokio::test]
+    async fn s3_backups_use_presigned_parts_and_restore_urls() {
+        let directory = temp_directory("s3-backup");
+        let s3 = Arc::new(FakeS3::default());
+        let shim =
+            Shim::new(wings_shim::Credentials::new("id", "token")).with_s3_transport(s3.clone());
+        let fake = FakeFork::with_shim(shim.clone());
+        let transport: Arc<dyn WingsTransport> = Arc::new(fake.clone());
+        let provider = WingsProvider::new(WingsClient::new(transport), shim)
+            .with_data_directory(directory.clone());
+        let spec = InstanceSpec::new(
+            InstanceKind::Game,
+            1,
+            512,
+            5,
+            "pelican:vanilla",
+            BTreeMap::new(),
+        )
+        .expect("a valid spec");
+        let id = provider
+            .create(
+                spec,
+                Box::new(agent_core::provider::RecordingSink::default()),
+            )
+            .await
+            .expect("the server is created");
+
+        let configuration = || {
+            BTreeMap::from([
+                ("endpoint".to_owned(), "http://127.0.0.1:9000".to_owned()),
+                ("bucket".to_owned(), "leaf-backups".to_owned()),
+                ("access_key".to_owned(), "AKIAEXAMPLE".to_owned()),
+                ("secret_key".to_owned(), "secret-key".to_owned()),
+            ])
+        };
+        let store = agent_core::BackupStore::new(STORE_S3, configuration(), "").expect("a store");
+        let archive = agent_core::BackupProvider::create_backup(
+            &provider,
+            &id,
+            CreateBackupRequest {
+                backup_id: "backup-1".to_owned(),
+                name: "nightly".to_owned(),
+                ignored_files: vec!["*.log".to_owned()],
+                include_configuration: true,
+                configuration: br#"{"name":"server"}"#.to_vec(),
+                store,
+            },
+            Box::new(agent_core::backups::RecordingBackupSink::default()),
+        )
+        .await
+        .expect("the backup runs");
+        assert_eq!(archive.status, BackupStatus::Successful);
+        assert_eq!(archive.size_bytes, 1024);
+        assert_eq!(archive.checksum, "abc");
+        assert!(archive.location.contains("backup-1"));
+        assert!(
+            s3.requests
+                .lock()
+                .expect("not poisoned")
+                .iter()
+                .any(|request| request.url.contains("uploads="))
+        );
+        {
+            let state = fake.state.lock().expect("not poisoned");
+            let sent = state.last_backup.as_ref().expect("a backup request");
+            assert_eq!(sent["adapter"], "s3");
+            assert_eq!(sent["pelican_config"]["name"], "server");
+        }
+
+        let restore_store =
+            agent_core::BackupStore::new(STORE_S3, configuration(), archive.location.clone())
+                .expect("a store");
+        agent_core::BackupProvider::restore_backup(
+            &provider,
+            &id,
+            RestoreBackupRequest {
+                backup_id: "backup-1".to_owned(),
+                store: restore_store,
+                truncate: true,
+            },
+        )
+        .await
+        .expect("the restore runs");
+        {
+            let state = fake.state.lock().expect("not poisoned");
+            let sent = state.last_restore.as_ref().expect("a restore request");
+            assert_eq!(sent["adapter"], "s3");
+            assert_eq!(sent["truncate_directory"], true);
+            let url = sent["download_url"].as_str().expect("a download URL");
+            assert!(url.starts_with("http://127.0.0.1:9000/leaf-backups/"));
+            assert!(url.contains("X-Amz-Signature="));
+        }
         let _ = std::fs::remove_dir_all(&directory);
     }
 }

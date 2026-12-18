@@ -305,6 +305,80 @@ impl WingsClient {
             .map(|_| ())
     }
 
+    /// Start a backup of one server.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WingsError`] when the fork refuses or cannot be reached.
+    pub async fn start_backup(
+        &self,
+        uuid: &str,
+        backup_id: &str,
+        adapter: &str,
+        ignore: &str,
+        pelican_config: serde_json::Value,
+    ) -> Result<(), WingsError> {
+        let body = serde_json::json!({
+            "adapter": adapter,
+            "uuid": backup_id,
+            "ignore": ignore,
+            "pelican_config": pelican_config,
+        })
+        .to_string();
+        self.transport
+            .request("POST", &format!("/api/servers/{uuid}/backup"), Some(&body))
+            .await
+            .map(|_| ())
+    }
+
+    /// Ask the fork to restore one backup into a server.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WingsError`] when the fork refuses or cannot be reached.
+    pub async fn restore_backup(
+        &self,
+        uuid: &str,
+        backup_id: &str,
+        adapter: &str,
+        truncate: bool,
+        download_url: &str,
+        source_server: Option<&str>,
+    ) -> Result<(), WingsError> {
+        let mut body = serde_json::json!({
+            "adapter": adapter,
+            "truncate_directory": truncate,
+            "download_url": download_url,
+        });
+        if let Some(source) = source_server {
+            body["source_server"] = serde_json::Value::String(source.to_owned());
+        }
+        self.transport
+            .request(
+                "POST",
+                &format!("/api/servers/{uuid}/backup/{backup_id}/restore"),
+                Some(&body.to_string()),
+            )
+            .await
+            .map(|_| ())
+    }
+
+    /// Delete a node-local backup from the fork.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`WingsError`] when the fork refuses or cannot be reached.
+    pub async fn delete_backup(&self, uuid: &str, backup_id: &str) -> Result<(), WingsError> {
+        self.transport
+            .request(
+                "DELETE",
+                &format!("/api/servers/{uuid}/backup/{backup_id}"),
+                None,
+            )
+            .await
+            .map(|_| ())
+    }
+
     /// Open a console session over the fork's websocket.
     ///
     /// # Errors

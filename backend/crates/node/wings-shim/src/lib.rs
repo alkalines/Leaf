@@ -6,8 +6,16 @@
 //! panel's database. It also answers the daemon-facing SFTP authentication,
 //! state reset, transfer callback, and container status endpoints.
 
+mod backup;
 mod routes;
 mod sftp;
+
+use backup::BackupTracker;
+pub use backup::{
+    BackupError, BackupPart, BackupRecord, BackupReport, BackupSubscription,
+    MAX_CONCURRENT_UPLOADS, MAX_PART_SIZE, MAX_PARTS, MIN_PART_SIZE, PART_URL_EXPIRY_SECONDS,
+    RestoreRecord, RestoreSubscription, UploadParts,
+};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, PoisonError, RwLock};
@@ -323,6 +331,7 @@ pub struct Shim {
     sftp_accounts: Arc<RwLock<Vec<SftpAccount>>>,
     sftp_failures: Arc<RwLock<BTreeMap<String, Vec<Timestamp>>>>,
     backups: Arc<RwLock<BTreeMap<String, BackupHolding>>>,
+    backup_tracker: Arc<BackupTracker>,
     transfers: Arc<RwLock<BTreeMap<String, TransferEntry>>>,
     reports: Arc<RwLock<Vec<(String, String)>>>,
     activity: Arc<RwLock<Vec<ActivityEvent>>>,
@@ -344,6 +353,7 @@ impl Shim {
     #[must_use]
     pub fn new(credentials: Credentials) -> Self {
         let node = credentials.token_id.clone();
+        let node_id = node.clone();
         let mut credentials_map = BTreeMap::new();
         credentials_map.insert(node.clone(), credentials);
 
@@ -354,6 +364,7 @@ impl Shim {
             sftp_accounts: Arc::new(RwLock::new(Vec::new())),
             sftp_failures: Arc::new(RwLock::new(BTreeMap::new())),
             backups: Arc::new(RwLock::new(BTreeMap::new())),
+            backup_tracker: Arc::new(BackupTracker::new(node_id)),
             transfers: Arc::new(RwLock::new(BTreeMap::new())),
             reports: Arc::new(RwLock::new(Vec::new())),
             activity: Arc::new(RwLock::new(Vec::new())),
@@ -377,6 +388,83 @@ impl Shim {
     pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
         self.clock = clock;
         self
+    }
+
+    /// The node identity this shim answers for.
+    #[must_use]
+    pub fn node_id(&self) -> &str {
+        self.backup_tracker.node_id()
+    }
+
+    /// Replace the S3 transport the backup endpoints use.
+    #[must_use]
+    pub fn with_s3_transport(self, transport: Arc<dyn agent_core::S3Transport>) -> Self {
+        self.backup_tracker.set_s3_transport(transport);
+        self
+    }
+
+    /// Track a backup the agent started and subscribe to its report.
+    #[must_use]
+    pub async fn track_backup(&self, record: BackupRecord) -> BackupSubscription {
+        self.backup_tracker.track_backup(record).await
+    }
+
+    /// Stop tracking a backup after the agent finishes with it.
+    pub async fn untrack_backup(&self, backup_id: &str) {
+        self.backup_tracker.untrack_backup(backup_id).await;
+    }
+
+    /// Track a restore the agent started and subscribe to its report.
+    #[must_use]
+    pub async fn track_restore(&self, record: RestoreRecord) -> RestoreSubscription {
+        self.backup_tracker.track_restore(record).await
+    }
+
+    /// Stop tracking a restore after the agent finishes with it.
+    pub async fn untrack_restore(&self, backup_id: &str) {
+        self.backup_tracker.untrack_restore(backup_id).await;
+    }
+
+    /// Presign the upload parts for an in-progress backup.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`BackupError`] when the backup is unknown, foreign, completed,
+    /// not on S3, invalid, or the store fails.
+    pub async fn backup_upload_parts(
+        &self,
+        backup_id: &str,
+        size: u64,
+    ) -> Result<UploadParts, BackupError> {
+        self.backup_tracker.upload_parts(backup_id, size).await
+    }
+
+    /// Record Wings' backup completion report and forward it to the agent.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`BackupError`] when the report cannot be accepted.
+    pub async fn report_backup(
+        &self,
+        backup_id: &str,
+        report: BackupReport,
+    ) -> Result<(), BackupError> {
+        self.backup_tracker.report_backup(backup_id, report).await
+    }
+
+    /// Record Wings' restore report and forward it to the agent.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`BackupError`] when the report cannot be accepted.
+    pub async fn report_restore(
+        &self,
+        backup_id: &str,
+        successful: bool,
+    ) -> Result<(), BackupError> {
+        self.backup_tracker
+            .report_restore(backup_id, successful)
+            .await
     }
 
     /// Add or replace a server on this shim's node, which is how the agent's

@@ -3,13 +3,15 @@
 
 use std::sync::Arc;
 
-use app_backups::BackupService;
+use app_backups::{BackupCompletionReport, BackupService};
 use async_trait::async_trait;
 use domain_backups::fakes::{
     InMemoryBackupHostRepository, InMemoryBackupPlanRepository, InMemoryBackupRepository,
     InMemoryBackupServerRepository, InMemoryBackupSettingsRepository,
 };
-use domain_backups::{Backup, BackupId, BackupRepository, BackupServerId, BackupType};
+use domain_backups::{
+    Backup, BackupId, BackupRepository, BackupServerId, BackupStatus, BackupType,
+};
 use domain_nodes::fakes::FakeNodeGateway;
 use domain_servers::fakes::{FakeJobQueue, InMemoryServerRepository};
 use domain_servers::job::{Job, JobQueue};
@@ -329,5 +331,47 @@ async fn restore_enqueue_failure_notifies_the_owner_with_the_reason() {
             } if *server_id == server.id() && reason.contains("queue")
         )),
         "the owner receives the restore failure notification: {events:?}"
+    );
+}
+
+#[tokio::test]
+async fn reporting_completion_notifies_the_owner() {
+    let fixture = fixture();
+    let server = server();
+    let ServerOwner::User(owner) = server.owner() else {
+        panic!("the fixture server has a user owner");
+    };
+    fixture.servers.create(&server).await.expect("stored");
+    let backup = backup(server.id(), false);
+    fixture.backups.create(&backup).await.expect("stored");
+
+    let completed = fixture
+        .service
+        .report_completion(
+            backup.id(),
+            BackupCompletionReport {
+                success: true,
+                size_bytes: 4096,
+                checksum: "sha1:abc".to_owned(),
+                location: "/backups/nightly.tar".to_owned(),
+                completed_at: None,
+                reason: None,
+            },
+        )
+        .await
+        .expect("the completion is recorded");
+    assert_eq!(completed.status(), &BackupStatus::Successful);
+
+    let events = fixture.notifier.delivered_to(owner);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            domain_notifications::NotificationEvent::ManualBackupCompleted {
+                server_id,
+                backup,
+                ..
+            } if *server_id == server.id() && backup == "/backups/nightly.tar"
+        )),
+        "the owner receives the completion notification: {events:?}"
     );
 }

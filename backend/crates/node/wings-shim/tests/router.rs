@@ -1,16 +1,19 @@
 //! Router tests: every endpoint of `ENDPOINTS.md`, against the real router.
 
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 use agent_core::state::InstanceState;
+use agent_core::{S3Request, S3Response, S3Transport};
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use jiff::Timestamp;
 use leaf_kernel::clock::{Clock, FixedClock};
 use tower::ServiceExt;
 use wings_shim::{
-    Credentials, InstallScript, STATUS_FRESHNESS_SECS, ServerRecord, ServerState, SftpAccess,
-    SftpAccount, Shim, TransferRecord, TransferStatus,
+    BackupPart, BackupRecord, Credentials, InstallScript, MAX_CONCURRENT_UPLOADS, MIN_PART_SIZE,
+    RestoreRecord, STATUS_FRESHNESS_SECS, ServerRecord, ServerState, SftpAccess, SftpAccount, Shim,
+    TransferRecord, TransferStatus,
 };
 
 const UUID: &str = "6a1c1f1e-0000-4000-8000-0000000000b1";
@@ -776,41 +779,336 @@ async fn a_request_without_the_token_pair_is_refused_with_403() {
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
 
+/// A fake S3 endpoint for the shim's multipart upload calls.
+#[derive(Default)]
+struct FakeS3 {
+    requests: Mutex<Vec<S3Request>>,
+}
+
+impl FakeS3 {
+    fn requests(&self) -> Vec<S3Request> {
+        self.requests.lock().expect("no test panics").clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl S3Transport for FakeS3 {
+    async fn send(&self, request: S3Request) -> Result<S3Response, String> {
+        self.requests
+            .lock()
+            .expect("no test panics")
+            .push(request.clone());
+        if request.method == "POST" && request.url.contains("uploads=") {
+            return Ok(S3Response {
+                status: 200,
+                body: b"<InitiateMultipartUploadResult><UploadId>upload-42</UploadId></InitiateMultipartUploadResult>"
+                    .to_vec(),
+            });
+        }
+        if request.method == "POST" && request.url.contains("uploadId=") {
+            return Ok(S3Response {
+                status: 200,
+                body: Vec::new(),
+            });
+        }
+        if request.method == "DELETE" && request.url.contains("uploadId=") {
+            return Ok(S3Response {
+                status: 204,
+                body: Vec::new(),
+            });
+        }
+        Ok(S3Response {
+            status: 200,
+            body: Vec::new(),
+        })
+    }
+}
+
+fn s3_configuration() -> BTreeMap<String, String> {
+    BTreeMap::from([
+        ("endpoint".to_owned(), "http://127.0.0.1:9000".to_owned()),
+        ("bucket".to_owned(), "leaf-backups".to_owned()),
+        ("access_key".to_owned(), "AKIAEXAMPLE".to_owned()),
+        ("secret_key".to_owned(), "secret-key".to_owned()),
+    ])
+}
+
+fn backup_record(shim: &Shim, backup_id: &str, schema: &str) -> BackupRecord {
+    BackupRecord {
+        backup_id: backup_id.to_owned(),
+        server_uuid: "6a1c1f1e-0000-4000-8000-0000000000b1".to_owned(),
+        node_id: shim.node_id().to_owned(),
+        schema: schema.to_owned(),
+        configuration: s3_configuration(),
+        location: format!("backups/{backup_id}.tar.gz"),
+    }
+}
+
+fn shim_with_fake_s3() -> (Shim, Arc<FakeS3>) {
+    let fake = Arc::new(FakeS3::default());
+    let shim = Shim::new(credentials()).with_s3_transport(fake.clone());
+    (shim, fake)
+}
+
+async fn json_body(response: axum::response::Response) -> serde_json::Value {
+    let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .expect("a readable body");
+    serde_json::from_slice(&body).expect("a JSON body")
+}
+
 #[tokio::test]
-async fn backup_upload_and_restore_are_recorded() {
-    let shim = shim_with_server();
+async fn presigned_upload_parts_are_returned_for_an_in_progress_s3_backup() {
+    let (shim, fake) = shim_with_fake_s3();
+    let _subscription = shim
+        .track_backup(backup_record(&shim, "backup-1", "s3"))
+        .await;
     let app = app(shim.clone());
 
-    let parts = send(
+    // 12 MiB needs three 5 MiB parts.
+    let response = send(
         &app,
         "GET",
-        "/api/remote/backups/some-backup?size=1024",
+        "/api/remote/backups/backup-1?size=12582912",
         None,
     )
     .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json_body(response).await;
+    let parts = body["parts"].as_array().expect("a parts array");
+    assert_eq!(parts.len(), 3);
+    assert_eq!(body["part_size"].as_u64(), Some(MIN_PART_SIZE));
+    let concurrent = body["max_concurrent_uploads"]
+        .as_u64()
+        .expect("a concurrency cap");
+    assert!(concurrent >= 1 && concurrent <= u64::from(MAX_CONCURRENT_UPLOADS));
+    for part in parts {
+        let url = part.as_str().expect("a URL string");
+        assert!(url.contains("X-Amz-Signature="));
+        assert!(url.contains("uploadId=upload-42"));
+        assert!(url.contains("partNumber="));
+    }
+    assert!(
+        fake.requests()
+            .iter()
+            .any(|request| request.method == "POST" && request.url.contains("uploads="))
+    );
+}
+
+#[tokio::test]
+async fn upload_parts_for_a_completed_backup_are_refused() {
+    let (shim, _fake) = shim_with_fake_s3();
+    let _subscription = shim
+        .track_backup(backup_record(&shim, "backup-1", "s3"))
+        .await;
+    let app = app(shim.clone());
+
+    let parts = send(&app, "GET", "/api/remote/backups/backup-1?size=1024", None).await;
     assert_eq!(parts.status(), StatusCode::OK);
-    let problem = body_json(parts).await;
-    assert_eq!(problem["parts"][0]["part_number"], 1);
 
-    let uploaded = send(&app, "POST", "/api/remote/backups/some-backup", Some("{}")).await;
-    assert_eq!(uploaded.status(), StatusCode::NO_CONTENT);
-
-    let restored = send(
+    let report = send(
         &app,
         "POST",
-        "/api/remote/backups/some-backup/restore",
-        Some("{}"),
+        "/api/remote/backups/backup-1",
+        Some(
+            r#"{"checksum":"abc","checksum_type":"sha1","size":1024,"successful":true,"parts":[{"etag":"\"e1\"","part_number":1}]}"#,
+        ),
     )
     .await;
-    assert_eq!(restored.status(), StatusCode::NO_CONTENT);
+    assert_eq!(report.status(), StatusCode::NO_CONTENT);
 
-    let reports = shim.reports();
-    assert!(reports.iter().any(|(what, _)| what == "backup some-backup"));
-    assert!(
-        reports
-            .iter()
-            .any(|(what, _)| what == "restore some-backup")
+    let again = send(&app, "GET", "/api/remote/backups/backup-1?size=1024", None).await;
+    assert_eq!(again.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn upload_parts_for_a_foreign_backup_are_refused() {
+    let (shim, _fake) = shim_with_fake_s3();
+    let mut record = backup_record(&shim, "backup-1", "s3");
+    record.node_id = "another-node".to_owned();
+    let _subscription = shim.track_backup(record).await;
+    let app = app(shim.clone());
+
+    let response = send(&app, "GET", "/api/remote/backups/backup-1?size=1024", None).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn upload_parts_for_a_non_s3_backup_are_refused() {
+    let (shim, _fake) = shim_with_fake_s3();
+    let _subscription = shim
+        .track_backup(backup_record(&shim, "backup-1", "node_local"))
+        .await;
+    let app = app(shim.clone());
+
+    let response = send(&app, "GET", "/api/remote/backups/backup-1?size=1024", None).await;
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn an_unknown_backup_is_a_404() {
+    let (shim, _fake) = shim_with_fake_s3();
+    let app = app(shim);
+
+    let response = send(&app, "GET", "/api/remote/backups/unknown?size=1024", None).await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn backup_completion_report_is_forwarded_and_completes_the_upload() {
+    let (shim, fake) = shim_with_fake_s3();
+    let subscription = shim
+        .track_backup(backup_record(&shim, "backup-1", "s3"))
+        .await;
+    let app = app(shim.clone());
+
+    let parts = send(&app, "GET", "/api/remote/backups/backup-1?size=1024", None).await;
+    assert_eq!(parts.status(), StatusCode::OK);
+
+    let response = send(
+        &app,
+        "POST",
+        "/api/remote/backups/backup-1",
+        Some(
+            r#"{"checksum":"abc123","checksum_type":"sha1","size":4096,"successful":true,"parts":[{"etag":"\"etag-1\"","part_number":1}]}"#,
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+    let report = subscription.wait().await.expect("the report is forwarded");
+    assert!(report.successful);
+    assert_eq!(report.size, 4096);
+    assert_eq!(report.checksum, "abc123");
+    assert_eq!(report.checksum_type, "sha1");
+    assert_eq!(
+        report.parts,
+        vec![BackupPart {
+            etag: "\"etag-1\"".to_owned(),
+            part_number: 1,
+        }]
     );
+
+    let complete = fake
+        .requests()
+        .into_iter()
+        .find(|request| request.method == "POST" && request.url.contains("uploadId="))
+        .expect("the upload is completed");
+    let body = String::from_utf8_lossy(&complete.body);
+    assert!(body.contains("<PartNumber>1</PartNumber>"));
+    assert!(body.contains("etag-1"));
+}
+
+#[tokio::test]
+async fn failed_backup_report_is_forwarded_and_aborts_the_upload() {
+    let (shim, fake) = shim_with_fake_s3();
+    let subscription = shim
+        .track_backup(backup_record(&shim, "backup-1", "s3"))
+        .await;
+    let app = app(shim.clone());
+
+    let parts = send(&app, "GET", "/api/remote/backups/backup-1?size=1024", None).await;
+    assert_eq!(parts.status(), StatusCode::OK);
+
+    let response = send(
+        &app,
+        "POST",
+        "/api/remote/backups/backup-1",
+        Some(r#"{"successful":false}"#),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+    let report = subscription.wait().await.expect("the failure is forwarded");
+    assert!(!report.successful);
+    assert!(
+        fake.requests()
+            .iter()
+            .any(|request| request.method == "DELETE" && request.url.contains("uploadId="))
+    );
+
+    let again = send(&app, "GET", "/api/remote/backups/backup-1?size=1024", None).await;
+    assert_eq!(again.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn a_foreign_backup_report_is_refused() {
+    let (shim, _fake) = shim_with_fake_s3();
+    let mut record = backup_record(&shim, "backup-1", "s3");
+    record.node_id = "another-node".to_owned();
+    let _subscription = shim.track_backup(record).await;
+    let app = app(shim.clone());
+
+    let response = send(
+        &app,
+        "POST",
+        "/api/remote/backups/backup-1",
+        Some(r#"{"successful":true}"#),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn restore_reports_are_forwarded_to_the_agent() {
+    let (shim, _fake) = shim_with_fake_s3();
+    let subscription = shim
+        .track_restore(RestoreRecord {
+            backup_id: "backup-1".to_owned(),
+            server_uuid: "6a1c1f1e-0000-4000-8000-0000000000b1".to_owned(),
+            node_id: shim.node_id().to_owned(),
+        })
+        .await;
+    let app = app(shim.clone());
+
+    let response = send(
+        &app,
+        "POST",
+        "/api/remote/backups/backup-1/restore",
+        Some(r#"{"successful":true}"#),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(subscription.wait().await, Some(true));
+
+    let failed = shim
+        .track_restore(RestoreRecord {
+            backup_id: "backup-2".to_owned(),
+            server_uuid: "6a1c1f1e-0000-4000-8000-0000000000b1".to_owned(),
+            node_id: shim.node_id().to_owned(),
+        })
+        .await;
+    let response = send(
+        &app,
+        "POST",
+        "/api/remote/backups/backup-2/restore",
+        Some(r#"{"successful":false}"#),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(failed.wait().await, Some(false));
+}
+
+#[tokio::test]
+async fn a_foreign_restore_report_is_refused() {
+    let (shim, _fake) = shim_with_fake_s3();
+    let _subscription = shim
+        .track_restore(RestoreRecord {
+            backup_id: "backup-1".to_owned(),
+            server_uuid: "6a1c1f1e-0000-4000-8000-0000000000b1".to_owned(),
+            node_id: "another-node".to_owned(),
+        })
+        .await;
+    let app = app(shim.clone());
+
+    let response = send(
+        &app,
+        "POST",
+        "/api/remote/backups/backup-1/restore",
+        Some(r#"{"successful":true}"#),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]

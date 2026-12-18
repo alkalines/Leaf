@@ -1,6 +1,7 @@
 //! S3-compatible backup store using signed HTTP requests.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -239,6 +240,162 @@ impl S3BackupStore {
             .await
             .map_err(|reason| DomainError::unavailable(format!("backup store: {reason}")))
     }
+
+    /// Start a multipart upload for `location`, returning the S3 upload id.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for an unsafe location,
+    /// [`DomainError::Unavailable`] when S3 refuses or cannot be reached, or
+    /// [`DomainError::Forbidden`] when the credentials are rejected.
+    pub async fn create_multipart_upload(&self, location: &str) -> Result<String, DomainError> {
+        let location = parse_location(location)?;
+        let path = self.object_path(&location);
+        let query = canonical_query(&[("uploads".to_owned(), String::new())]);
+        let request = self.signed_request("POST", &path, &query, Vec::new())?;
+        let response = self.send(request).await?;
+        expect_success(&response, "start a multipart upload")?;
+        let body = String::from_utf8_lossy(&response.body);
+        xml_values(&body, "UploadId")
+            .into_iter()
+            .next()
+            .ok_or_else(|| DomainError::unavailable("backup store answered without an upload id"))
+    }
+
+    /// Presign the URL for one part of a multipart upload.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for an unsafe location or
+    /// [`DomainError::Unavailable`] when the signing key cannot be derived.
+    pub fn presign_upload_part(
+        &self,
+        location: &str,
+        upload_id: &str,
+        part_number: u32,
+        expires_seconds: u64,
+    ) -> Result<String, DomainError> {
+        let location = parse_location(location)?;
+        let path = self.object_path(&location);
+        let part_number = part_number.to_string();
+        self.presign(
+            "PUT",
+            &path,
+            &[
+                ("partNumber", part_number.as_str()),
+                ("uploadId", upload_id),
+            ],
+            expires_seconds,
+        )
+    }
+
+    /// Presign a GET for the archive at `location`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for an unsafe location or
+    /// [`DomainError::Unavailable`] when the signing key cannot be derived.
+    pub fn presign_get(&self, location: &str, expires_seconds: u64) -> Result<String, DomainError> {
+        let location = parse_location(location)?;
+        let path = self.object_path(&location);
+        self.presign("GET", &path, &[], expires_seconds)
+    }
+
+    /// Complete a multipart upload with the parts the node uploaded.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for an unsafe location or an empty
+    /// part list, [`DomainError::Forbidden`] when the credentials are
+    /// rejected, and [`DomainError::Unavailable`] when S3 refuses or cannot be
+    /// reached.
+    pub async fn complete_multipart_upload(
+        &self,
+        location: &str,
+        upload_id: &str,
+        parts: &[(u32, String)],
+    ) -> Result<(), DomainError> {
+        if parts.is_empty() {
+            return Err(DomainError::validation(
+                "parts",
+                "a completed multipart upload needs at least one part",
+            ));
+        }
+        let location = parse_location(location)?;
+        let path = self.object_path(&location);
+        let mut body = String::from("<CompleteMultipartUpload>");
+        for (number, etag) in parts {
+            let _ = write!(
+                body,
+                "<Part><PartNumber>{number}</PartNumber><ETag>{}</ETag></Part>",
+                xml_escape(etag)
+            );
+        }
+        body.push_str("</CompleteMultipartUpload>");
+        let query = canonical_query(&[("uploadId".to_owned(), upload_id.to_owned())]);
+        let request = self.signed_request("POST", &path, &query, body.into_bytes())?;
+        let response = self.send(request).await?;
+        expect_success(&response, "complete a multipart upload")
+    }
+
+    /// Abort a multipart upload, discarding any parts already uploaded.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for an unsafe location and
+    /// [`DomainError::NotFound`] when S3 no longer knows the upload.
+    pub async fn abort_multipart_upload(
+        &self,
+        location: &str,
+        upload_id: &str,
+    ) -> Result<(), DomainError> {
+        let location = parse_location(location)?;
+        let path = self.object_path(&location);
+        let query = canonical_query(&[("uploadId".to_owned(), upload_id.to_owned())]);
+        let request = self.signed_request("DELETE", &path, &query, Vec::new())?;
+        let response = self.send(request).await?;
+        expect_success(&response, "abort a multipart upload")
+    }
+
+    fn presign(
+        &self,
+        method: &str,
+        path: &str,
+        extra_query: &[(&str, &str)],
+        expires_seconds: u64,
+    ) -> Result<String, DomainError> {
+        let amz_date = amz_date_now();
+        let date = amz_date.get(..8).unwrap_or(&amz_date).to_owned();
+        let scope = format!("{date}/{}/s3/aws4_request", self.region);
+        let mut pairs: Vec<(String, String)> = extra_query
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect();
+        pairs.push(("X-Amz-Algorithm".to_owned(), "AWS4-HMAC-SHA256".to_owned()));
+        pairs.push((
+            "X-Amz-Credential".to_owned(),
+            format!("{}/{scope}", self.access_key),
+        ));
+        pairs.push(("X-Amz-Date".to_owned(), amz_date.clone()));
+        pairs.push(("X-Amz-Expires".to_owned(), expires_seconds.to_string()));
+        pairs.push(("X-Amz-SignedHeaders".to_owned(), "host".to_owned()));
+        if let Some(token) = &self.session_token {
+            pairs.push(("X-Amz-Security-Token".to_owned(), token.clone()));
+        }
+        let canonical_query = canonical_query(&pairs);
+        let canonical_request = format!(
+            "{method}\n{path}\n{canonical_query}\nhost:{}\n\nhost\nUNSIGNED-PAYLOAD",
+            self.host
+        );
+        let canonical_hash = hex_encode(&Sha256::digest(canonical_request.as_bytes()));
+        let string_to_sign = format!("AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{canonical_hash}");
+        let signing_key = signing_key(&self.secret_key, &date, &self.region)?;
+        let signature = hex_encode(&hmac(&signing_key, string_to_sign.as_bytes())?);
+        Ok(format!(
+            "{}://{}{path}?{canonical_query}&X-Amz-Signature={signature}",
+            self.scheme, self.host
+        ))
+    }
 }
 
 #[async_trait]
@@ -297,6 +454,28 @@ impl BackupStoreAdapter for S3BackupStore {
         locations.sort();
         Ok(locations)
     }
+}
+
+fn canonical_query(pairs: &[(String, String)]) -> String {
+    let mut encoded: Vec<(String, String)> = pairs
+        .iter()
+        .map(|(key, value)| (uri_encode(key, true), uri_encode(value, true)))
+        .collect();
+    encoded.sort();
+    encoded
+        .into_iter()
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+fn xml_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
 }
 
 struct SignatureRequest<'a> {
@@ -528,7 +707,6 @@ fn civil_from_days(days_since_epoch: i64) -> (i64, i64, i64) {
 
 #[cfg(test)]
 mod tests {
-    use std::fmt::Write as _;
     use std::sync::{Arc, Mutex};
 
     use sha2::{Digest, Sha256};
@@ -693,10 +871,24 @@ mod tests {
 
             let url = Url::parse(&request.url).expect("a valid request url");
             let path = url.path().to_owned();
+            let query = url.query().unwrap_or_default().to_owned();
             Ok(match request.method.as_str() {
                 "PUT" => self.put_object(&path, request.body),
+                "POST" if query == "uploads=" || query == "uploads" => S3Response {
+                    status: 200,
+                    body: b"<InitiateMultipartUploadResult><UploadId>upload-1</UploadId></InitiateMultipartUploadResult>"
+                        .to_vec(),
+                },
+                "POST" if query.contains("uploadId=") => S3Response {
+                    status: 200,
+                    body: Vec::new(),
+                },
                 "GET" if path == format!("/{TEST_BUCKET}") => self.list_objects(&url),
                 "GET" => self.get_object(&path),
+                "DELETE" if query.contains("uploadId=") => S3Response {
+                    status: 204,
+                    body: Vec::new(),
+                },
                 "DELETE" => self.delete_object(&path),
                 _ => S3Response {
                     status: 400,
@@ -831,6 +1023,68 @@ mod tests {
             .await
             .expect_err("a missing delete");
         assert!(matches!(error, DomainError::NotFound { .. }), "{error}");
+    }
+
+    #[tokio::test]
+    async fn s3_multipart_upload_presigns_parts_and_completes() {
+        let fake = Arc::new(FakeS3::default());
+        let store = adapter(fake.clone());
+
+        let upload_id = store
+            .create_multipart_upload("backups/one.tar.gz")
+            .await
+            .expect("starting a multipart upload");
+        assert_eq!(upload_id, "upload-1");
+
+        let part = store
+            .presign_upload_part("backups/one.tar.gz", &upload_id, 2, 900)
+            .expect("presigning a part");
+        assert!(part.starts_with(
+            "http://127.0.0.1:9000/test-bucket/backups/one.tar.gz?X-Amz-Algorithm=AWS4-HMAC-SHA256"
+        ));
+        assert!(part.contains("partNumber=2"));
+        assert!(part.contains("uploadId=upload-1"));
+        assert!(part.contains("X-Amz-Expires=900"));
+        assert!(part.contains("X-Amz-Signature="));
+
+        let download = store
+            .presign_get("backups/one.tar.gz", 60)
+            .expect("presigning a download");
+        assert!(download.contains("X-Amz-Signature="));
+        assert!(download.contains("X-Amz-Expires=60"));
+        assert!(!download.contains("partNumber="));
+
+        store
+            .complete_multipart_upload(
+                "backups/one.tar.gz",
+                &upload_id,
+                &[(1, "\"etag-1\"".to_owned()), (2, "\"etag-2\"".to_owned())],
+            )
+            .await
+            .expect("completing the upload");
+        store
+            .abort_multipart_upload("backups/one.tar.gz", &upload_id)
+            .await
+            .expect("aborting the upload");
+
+        let requests = fake.requests();
+        let create = requests
+            .iter()
+            .find(|request| request.method == "POST" && request.url.contains("uploads="))
+            .expect("a create request");
+        assert!(create.headers.contains_key("authorization"));
+        let complete = requests
+            .iter()
+            .find(|request| request.method == "POST" && request.url.contains("uploadId="))
+            .expect("a complete request");
+        let body = String::from_utf8_lossy(&complete.body);
+        assert!(body.contains("<PartNumber>1</PartNumber>"));
+        assert!(body.contains("<ETag>&quot;etag-1&quot;</ETag>"));
+        let abort = requests
+            .iter()
+            .find(|request| request.method == "DELETE" && request.url.contains("uploadId="))
+            .expect("an abort request");
+        assert!(abort.url.contains("uploadId=upload-1"));
     }
 
     #[test]

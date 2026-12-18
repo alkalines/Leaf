@@ -53,12 +53,32 @@ enum Failure {
     TooManyRequests,
     /// The shim does not know that server.
     NotFound,
+    /// The shim does not know that backup or restore.
+    BackupNotFound,
     /// The request conflicts with the server's or transfer's state.
     Conflict(String),
     /// The request body named something the shim does not understand.
     BadRequest(String),
+    /// The S3 store could not answer.
+    Upstream(String),
     /// The shim answers this path deliberately, naming it in the log.
     NotImplemented(String),
+}
+
+impl From<crate::BackupError> for Failure {
+    fn from(error: crate::BackupError) -> Self {
+        use crate::BackupError;
+        match error {
+            BackupError::NotFound => Self::BackupNotFound,
+            BackupError::Foreign => Self::Forbidden,
+            BackupError::Completed => Self::Conflict("the backup is already completed".to_owned()),
+            BackupError::NotS3 => {
+                Self::BadRequest("the backup is not stored on an S3 host".to_owned())
+            }
+            BackupError::Invalid(detail) => Self::BadRequest(detail),
+            BackupError::Store(detail) => Self::Upstream(detail),
+        }
+    }
 }
 
 impl IntoResponse for Failure {
@@ -74,8 +94,13 @@ impl IntoResponse for Failure {
                 StatusCode::NOT_FOUND,
                 "the panel does not know that server".to_owned(),
             ),
+            Self::BackupNotFound => (
+                StatusCode::NOT_FOUND,
+                "the panel does not know that backup".to_owned(),
+            ),
             Self::Conflict(detail) => (StatusCode::CONFLICT, detail),
             Self::BadRequest(detail) => (StatusCode::BAD_REQUEST, detail),
+            Self::Upstream(detail) => (StatusCode::BAD_GATEWAY, detail),
             Self::NotImplemented(path) => {
                 return (
                     StatusCode::NOT_FOUND,
@@ -491,40 +516,37 @@ async fn get_backup(
     headers: HeaderMap,
     Path(backup): Path<String>,
     Query(query): Query<BackupQuery>,
-) -> Result<Json<Value>, Failure> {
-    let _caller = authorize(&shim, &headers)?;
-    shim.record(
-        &format!("backup {backup}"),
-        &format!("parts for {} bytes", query.size),
-    );
-
-    Ok(Json(json!({
-        "parts": [{
-            "url": format!("http://127.0.0.1:8081/api/remote/backups/{backup}"),
-            "part_number": 1,
-        }],
-    })))
+) -> Result<Json<crate::UploadParts>, Failure> {
+    authorize(&shim, &headers)?;
+    Ok(Json(shim.backup_upload_parts(&backup, query.size).await?))
 }
 
 async fn post_backup(
     State(shim): State<Shim>,
     headers: HeaderMap,
     Path(backup): Path<String>,
+    Json(report): Json<crate::BackupReport>,
 ) -> Result<StatusCode, Failure> {
-    let _caller = authorize(&shim, &headers)?;
-    shim.record(&format!("backup {backup}"), "completed");
-
+    authorize(&shim, &headers)?;
+    shim.report_backup(&backup, report).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// What Wings posts when a restore finishes.
+#[derive(Debug, Deserialize, Default)]
+struct RestoreReport {
+    #[serde(default)]
+    successful: bool,
 }
 
 async fn post_restore(
     State(shim): State<Shim>,
     headers: HeaderMap,
     Path(backup): Path<String>,
+    Json(report): Json<RestoreReport>,
 ) -> Result<StatusCode, Failure> {
-    let _caller = authorize(&shim, &headers)?;
-    shim.record(&format!("restore {backup}"), "completed");
-
+    authorize(&shim, &headers)?;
+    shim.report_restore(&backup, report.successful).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
