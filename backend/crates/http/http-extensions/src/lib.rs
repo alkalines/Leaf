@@ -21,7 +21,7 @@ pub use points::{AdminScreenView, ExtensionPointsView, LanguagePackView, RenderH
 
 /// Whether the caller may read extension administration.
 fn require_read(actor: &Actor) -> Result<(), ApiError> {
-    if actor.allows(Permission::SettingsList) || actor.allows(Permission::SettingsView) {
+    if actor.allows(Permission::ExtensionList) || actor.allows(Permission::ExtensionView) {
         Ok(())
     } else {
         Err(ApiError::forbidden())

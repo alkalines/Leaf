@@ -4,8 +4,8 @@
 pub mod catalog;
 pub mod subusers;
 
+use leaf_kernel::error::DomainError;
 use std::collections::{BTreeMap, BTreeSet};
-use std::str::FromStr;
 
 use app_access::{NewRole, RoleChanges};
 use axum::extract::{Path, Query, State};
@@ -150,13 +150,16 @@ pub async fn create_role(
     Json(request): Json<NewRoleRequest>,
 ) -> Result<(StatusCode, Json<RoleView>), ApiError> {
     actor.require(Permission::RoleCreate)?;
+    let (permissions, extension_permissions) =
+        parse_permissions(&request.permissions, &state.extensions)?;
     let role = state
         .access
         .create_role(
             actor.user_id,
             NewRole {
                 name: request.name,
-                permissions: parse_permissions(&request.permissions)?,
+                permissions,
+                extension_permissions,
                 node_ids: parse_optional_node_ids(request.node_ids.as_deref())?,
             },
         )
@@ -211,8 +214,8 @@ pub async fn update_role(
     Json(request): Json<RoleUpdateRequest>,
 ) -> Result<Json<RoleView>, ApiError> {
     actor.require(Permission::RoleUpdate)?;
-    let permissions = match &request.permissions {
-        Some(texts) => Some(parse_permissions(texts)?),
+    let parsed = match &request.permissions {
+        Some(texts) => Some(parse_permissions(texts, &state.extensions)?),
         None => None,
     };
     let node_ids = match &request.node_ids {
@@ -227,7 +230,8 @@ pub async fn update_role(
             parse_role_id(&id)?,
             RoleChanges {
                 name: request.name,
-                permissions,
+                permissions: parsed.as_ref().map(|(core, _)| core.clone()),
+                extension_permissions: parsed.map(|(_, extension)| extension),
                 node_ids,
             },
         )
@@ -385,11 +389,7 @@ fn view(role: &Role) -> RoleView {
     RoleView {
         id: role.id().to_string(),
         name: role.name().to_owned(),
-        permissions: role
-            .permissions()
-            .iter()
-            .map(|permission| permission.as_str().to_owned())
-            .collect(),
+        permissions: role.permission_names(),
         node_ids: role
             .node_ids()
             .map(|nodes| nodes.iter().map(ToString::to_string).collect()),
@@ -426,16 +426,34 @@ fn catalog(extensions: &ExtensionPointRegistry) -> PermissionCatalogView {
     }
 }
 
-/// Parse permission names; an unknown name is a validation failure.
+/// Parse permission names: built-in permissions plus registered extension
+/// role permissions; any other name is a validation failure.
 ///
 /// # Errors
 ///
 /// Returns `422` from the domain error mapping for an unknown permission.
-fn parse_permissions(texts: &[String]) -> Result<BTreeSet<Permission>, ApiError> {
-    texts
-        .iter()
-        .map(|text| Permission::from_str(text).map_err(ApiError::from))
-        .collect()
+fn parse_permissions(
+    texts: &[String],
+    extensions: &ExtensionPointRegistry,
+) -> Result<(BTreeSet<Permission>, BTreeSet<String>), ApiError> {
+    let registered: BTreeSet<String> = extensions
+        .role_permissions()
+        .into_iter()
+        .map(|permission| permission.name)
+        .collect();
+    let mut core = BTreeSet::new();
+    let mut extension = BTreeSet::new();
+    for text in texts {
+        let name = text.trim();
+        if let Ok(permission) = name.parse::<Permission>() {
+            core.insert(permission);
+        } else if registered.contains(name) {
+            extension.insert(name.to_owned());
+        } else {
+            return Err(DomainError::validation("permission", format!("unknown `{text}`")).into());
+        }
+    }
+    Ok((core, extension))
 }
 
 /// Parse node ids from an optional restriction.

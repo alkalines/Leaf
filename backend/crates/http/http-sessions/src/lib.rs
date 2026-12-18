@@ -454,12 +454,7 @@ pub async fn permissions(
         .await
         .map_err(ApiError::from)?;
 
-    Ok(Json(
-        set.to_vec()
-            .into_iter()
-            .map(|permission| permission.as_str().to_owned())
-            .collect(),
-    ))
+    Ok(Json(set.names()))
 }
 
 /// The LDAP configuration as reads render it; the bind password is omitted.
@@ -848,10 +843,7 @@ fn throttle_view(throttle: LoginThrottle) -> ThrottleView {
 }
 
 fn permission_names(set: &domain_access::PermissionSet) -> Vec<String> {
-    set.to_vec()
-        .into_iter()
-        .map(|permission| permission.as_str().to_owned())
-        .collect()
+    set.names()
 }
 
 /// The client address as the proxy chain reports it.

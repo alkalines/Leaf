@@ -730,6 +730,51 @@ pub async fn execute(
     Ok(StatusCode::ACCEPTED)
 }
 
+/// One registered schedule task action as the API renders it.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct TaskTypeView {
+    /// The task action name.
+    pub action: String,
+    /// The server permissions that authorize the action.
+    pub permissions: Vec<String>,
+    /// The extension that contributed the action, when any.
+    pub extension: Option<String>,
+}
+
+/// `GET /task-types`: every registered schedule task action, built-in and
+/// extension-contributed.
+///
+/// # Errors
+///
+/// Returns `401` without a session.
+#[utoipa::path(
+    get,
+    path = "/api/v1/task-types",
+    operation_id = "listTaskTypes",
+    responses((status = 200, body = Vec<TaskTypeView>), (status = 401, description = "no session"))
+)]
+pub async fn task_types(
+    _actor: http_core::Actor,
+    State(state): State<AppState>,
+) -> Json<Vec<TaskTypeView>> {
+    Json(
+        state
+            .schedules
+            .task_types()
+            .list()
+            .into_iter()
+            .map(|task| TaskTypeView {
+                action: task.action,
+                permissions: task
+                    .permissions
+                    .into_iter()
+                    .map(|permission| permission.as_str().to_owned())
+                    .collect(),
+                extension: task.extension,
+            })
+            .collect(),
+    )
+}
 /// Build the schedule router.
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -761,6 +806,7 @@ pub fn router() -> Router<AppState> {
             "/api/v1/servers/{id}/schedules/{schedule}/execute",
             axum::routing::post(execute),
         )
+        .route("/api/v1/task-types", axum::routing::get(task_types))
 }
 
 fn parse_server(text: &str) -> Result<ServerId, ApiError> {

@@ -43,6 +43,7 @@ fn new_role(name: &str, permissions: &[Permission]) -> NewRole {
         name: name.to_owned(),
         permissions: permissions.iter().copied().collect(),
         node_ids: None,
+        ..NewRole::default()
     }
 }
 
@@ -164,6 +165,7 @@ async fn the_root_admin_role_cannot_be_deleted_renamed_or_regranted() {
                 name: Some("Superuser".to_owned()),
                 permissions: None,
                 node_ids: None,
+                ..RoleChanges::default()
             },
         )
         .await
@@ -178,6 +180,7 @@ async fn the_root_admin_role_cannot_be_deleted_renamed_or_regranted() {
                 name: None,
                 permissions: Some(BTreeSet::from([Permission::NodeList])),
                 node_ids: None,
+                ..RoleChanges::default()
             },
         )
         .await
@@ -293,6 +296,7 @@ async fn a_node_restricted_user_sees_only_their_nodes() {
                 name: "scoped".to_owned(),
                 permissions: BTreeSet::from([Permission::NodeView, Permission::NodeUpdate]),
                 node_ids: Some(BTreeSet::from([mine])),
+                ..NewRole::default()
             },
         )
         .await
@@ -328,6 +332,7 @@ async fn an_unrestricted_role_lifts_the_restriction() {
                 name: "scoped".to_owned(),
                 permissions: BTreeSet::from([Permission::NodeView]),
                 node_ids: Some(BTreeSet::from([mine])),
+                ..NewRole::default()
             },
         )
         .await
@@ -366,6 +371,7 @@ async fn removing_a_node_leaves_the_restriction_intact() {
                 name: "scoped".to_owned(),
                 permissions: BTreeSet::from([Permission::NodeView]),
                 node_ids: Some(BTreeSet::from([gone, present])),
+                ..NewRole::default()
             },
         )
         .await
@@ -408,6 +414,7 @@ async fn updating_a_role_changes_its_grants_and_restriction() {
                 name: Some("after".to_owned()),
                 permissions: Some(BTreeSet::from([Permission::ServerCreate])),
                 node_ids: Some(Some(BTreeSet::from([node]))),
+                ..RoleChanges::default()
             },
         )
         .await
@@ -523,6 +530,7 @@ async fn updating_a_role_audits_only_changed_fields_and_skips_unchanged_saves() 
                         .collect(),
                 ),
                 node_ids: None,
+                ..RoleChanges::default()
             },
         )
         .await
@@ -539,6 +547,7 @@ async fn updating_a_role_audits_only_changed_fields_and_skips_unchanged_saves() 
                         .collect(),
                 ),
                 node_ids: None,
+                ..RoleChanges::default()
             },
         )
         .await

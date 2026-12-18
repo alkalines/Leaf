@@ -12,11 +12,13 @@ use agent_client::{AgentPool, NodeAddress, NodeLookup, PkiMaterial};
 use anyhow::Context;
 use apalis::prelude::WorkerBuilder;
 use app_backups::BackupService;
+use app_extensions::BackgroundTaskRunner;
 use app_operations::{ActivityService, HttpWebhookDispatcher, WebhookService};
 use app_servers::transfer::TransferService;
 use app_servers::{ProvisioningService, ScheduleRunner, TokioSleeper};
 use app_settings::SettingsService;
 use domain_backups::{BackupId, RestoreId, ScheduledBackup};
+use domain_extensions::{ExtensionExecutor, ExtensionPointRegistry};
 use domain_nodes::{NodeGateway, NodeRepository};
 use domain_servers::job::Job;
 use domain_servers::{JobQueue, ServerRepository};
@@ -32,7 +34,9 @@ use persistence::{
     PgPendingUploadRepository, PgScheduleRepository, PgServerRepository, PgSettingsRepository,
     PgTaskRepository, PgTransferBatchRepository, PgTransferRepository, PgWebhookRepository,
 };
+use plugin_host::{ExtensionHostAdapter, HostConfig};
 use sea_orm::Database;
+use semver::Version;
 
 #[expect(
     clippy::too_many_lines,
@@ -87,6 +91,9 @@ async fn main() -> anyhow::Result<()> {
         .load_panel_settings()
         .await
         .context("loading panel settings")?;
+    let extensions = Arc::new(ExtensionPointRegistry::new());
+    let extension_host = build_extension_host(&config, &current_settings, Arc::clone(&extensions))?;
+    let extension_executor: Arc<dyn ExtensionExecutor> = extension_host;
     let mail_overrides =
         app_settings::SettingsEnvironment::from_process(false, false).mail_overrides();
     let mailer: Arc<dyn leaf_kernel::mail::Mailer> = Arc::new(
@@ -162,7 +169,17 @@ async fn main() -> anyhow::Result<()> {
         .recover_interrupted_installs()
         .await
         .context("recovering interrupted installs")?;
-    let schedule_runner = Arc::new(build_schedule_runner(&ports, Arc::clone(&backup)));
+    let schedule_runner = Arc::new(build_schedule_runner(
+        &ports,
+        Arc::clone(&backup),
+        Arc::clone(&extensions),
+        Arc::clone(&extension_executor),
+    ));
+    let background_tasks = Arc::new(BackgroundTaskRunner::new(
+        Arc::clone(&extensions),
+        Arc::clone(&extension_executor),
+        Arc::new(SystemClock),
+    ));
     provisioning
         .recover_interrupted_restores()
         .await
@@ -179,6 +196,7 @@ async fn main() -> anyhow::Result<()> {
         Arc::clone(&schedule_runner),
         Arc::clone(&backup),
         Arc::clone(&transfers),
+        background_tasks,
         settings,
         retention,
         &config,
@@ -252,6 +270,7 @@ fn spawn_background(
     schedule_runner: Arc<ScheduleRunner>,
     backup: Arc<BackupService>,
     transfers: Arc<app_servers::transfer::TransferService>,
+    background_tasks: Arc<BackgroundTaskRunner>,
     settings: Arc<SettingsService>,
     retention: Arc<RetentionPruner>,
     config: &WorkerConfig,
@@ -277,6 +296,15 @@ fn spawn_background(
         let schedule_ticker = Arc::clone(&schedule_ticker);
 
         async move { schedule_ticker.run().await }
+    });
+    let background_ticker = Arc::new(BackgroundTaskTicker {
+        runner: background_tasks,
+        interval: Duration::from_secs(1),
+    });
+    tokio::spawn({
+        let background_ticker = Arc::clone(&background_ticker);
+
+        async move { background_ticker.run().await }
     });
     let pruner = Arc::new(BackupPruner {
         service: backup,
@@ -369,7 +397,12 @@ fn build_provisioning_service(ports: &WorkerPorts) -> ProvisioningService {
     .with_notifier(Arc::clone(&ports.notifications))
 }
 
-fn build_schedule_runner(ports: &WorkerPorts, backup: Arc<BackupService>) -> ScheduleRunner {
+fn build_schedule_runner(
+    ports: &WorkerPorts,
+    backup: Arc<BackupService>,
+    extensions: Arc<ExtensionPointRegistry>,
+    extension_executor: Arc<dyn ExtensionExecutor>,
+) -> ScheduleRunner {
     let scheduled_backup: Arc<dyn ScheduledBackup> = backup;
     ScheduleRunner::new(
         Arc::new(PgScheduleRepository::new(ports.connection.clone())),
@@ -380,6 +413,26 @@ fn build_schedule_runner(ports: &WorkerPorts, backup: Arc<BackupService>) -> Sch
         Arc::new(SystemClock),
         Arc::new(TokioSleeper),
     )
+    .with_extensions(extensions, extension_executor)
+}
+
+/// Open the extension host over the panel's managed extensions directory so
+/// enabled extensions register their points and can be invoked.
+fn build_extension_host(
+    config: &WorkerConfig,
+    settings: &domain_settings::PanelSettings,
+    registry: Arc<ExtensionPointRegistry>,
+) -> anyhow::Result<Arc<ExtensionHostAdapter>> {
+    let extensions_dir = std::path::Path::new(&config.data_dir).join("extensions");
+    let panel_version =
+        Version::parse(env!("CARGO_PKG_VERSION")).context("parsing the panel version")?;
+    let host_config = HostConfig::new(extensions_dir)
+        .with_versions(panel_version, Version::new(1, 0, 0))
+        .with_safe_mode(settings.extension_safe_mode())
+        .with_development_mode(settings.extension_development_mode());
+    let host =
+        ExtensionHostAdapter::open(host_config, registry).context("opening the extension host")?;
+    Ok(Arc::new(host))
 }
 
 fn build_transfer_service(ports: &WorkerPorts) -> TransferService {
@@ -469,6 +522,39 @@ fn write_scheduler_heartbeat(path: &std::path::Path, at: &str) -> std::io::Resul
         std::fs::create_dir_all(parent)?;
     }
     std::fs::write(path, at)
+}
+
+/// The extension background task ticker: every tick, run the registered
+/// extension background tasks whose interval has elapsed.
+struct BackgroundTaskTicker {
+    runner: Arc<BackgroundTaskRunner>,
+    interval: Duration,
+}
+
+impl BackgroundTaskTicker {
+    async fn run(&self) {
+        let mut tick = tokio::time::interval(self.interval);
+
+        loop {
+            tick.tick().await;
+
+            for outcome in self.runner.run_due() {
+                match outcome.result {
+                    Ok(()) => tracing::info!(
+                        extension = %outcome.extension,
+                        task = %outcome.task,
+                        "extension background task completed"
+                    ),
+                    Err(error) => tracing::warn!(
+                        extension = %outcome.extension,
+                        task = %outcome.task,
+                        %error,
+                        "extension background task failed"
+                    ),
+                }
+            }
+        }
+    }
 }
 
 /// The backup pruner: every tick, fail backups left in progress past the

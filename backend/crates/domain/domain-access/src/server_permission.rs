@@ -389,9 +389,15 @@ impl ServerPermissionArea {
 
 /// A validated set of server permissions that always includes
 /// [`ServerPermission::WebsocketConnect`].
+///
+/// Besides the built-in vocabulary, the set may hold permission names
+/// registered by enabled extensions.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "Vec<ServerPermission>", into = "Vec<ServerPermission>")]
-pub struct ServerPermissionSet(BTreeSet<ServerPermission>);
+#[serde(from = "Vec<String>", into = "Vec<String>")]
+pub struct ServerPermissionSet {
+    core: BTreeSet<ServerPermission>,
+    extension: BTreeSet<String>,
+}
 
 impl ServerPermissionSet {
     /// Build a set from known permissions, always including websocket connect.
@@ -400,7 +406,21 @@ impl ServerPermissionSet {
         let mut set: BTreeSet<ServerPermission> = permissions.into_iter().collect();
         set.insert(ServerPermission::WebsocketConnect);
 
-        Self(set)
+        Self {
+            core: set,
+            extension: BTreeSet::new(),
+        }
+    }
+
+    /// Build a set from core permissions plus extension-registered names.
+    #[must_use]
+    pub fn with_extensions(
+        permissions: impl IntoIterator<Item = ServerPermission>,
+        extensions: impl IntoIterator<Item = String>,
+    ) -> Self {
+        let mut set = Self::new(permissions);
+        set.extension.extend(extensions);
+        set
     }
 
     /// Every server permission.
@@ -440,30 +460,88 @@ impl ServerPermissionSet {
         Self::new(parsed)
     }
 
+    /// Build a set from wire names, accepting registered extension permission
+    /// names and discarding everything else.
+    #[must_use]
+    pub fn from_names_with_extensions<I, S>(names: I, registered: &BTreeSet<String>) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        let mut core = Vec::new();
+        let mut extension = Vec::new();
+        for name in names {
+            let name = name.as_ref();
+            if let Ok(permission) = name.parse::<ServerPermission>() {
+                core.push(permission);
+            } else if registered.contains(name) {
+                extension.push(name.to_owned());
+            }
+        }
+
+        Self::with_extensions(core, extension)
+    }
+
+    /// Rebuild a stored set, keeping every non-core name as an extension
+    /// permission so disabling an extension never drops stored grants.
+    #[must_use]
+    pub fn from_stored_names<I, S>(names: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        let mut core = Vec::new();
+        let mut extension = Vec::new();
+        for name in names {
+            let name = name.as_ref();
+            if let Ok(permission) = name.parse::<ServerPermission>() {
+                core.push(permission);
+            } else {
+                extension.push(name.to_owned());
+            }
+        }
+
+        Self::with_extensions(core, extension)
+    }
+
     /// Whether the set grants the permission.
     #[must_use]
     pub fn contains(&self, permission: ServerPermission) -> bool {
-        self.0.contains(&permission)
+        self.core.contains(&permission)
     }
 
-    /// The permissions, sorted.
+    /// Whether the set grants the extension-registered permission `name`.
+    #[must_use]
+    pub fn contains_extension(&self, name: &str) -> bool {
+        self.extension.contains(name)
+    }
+
+    /// The built-in permissions, sorted.
     pub fn iter(&self) -> impl Iterator<Item = ServerPermission> + '_ {
-        self.0.iter().copied()
+        self.core.iter().copied()
     }
 
-    /// The wire names, sorted.
+    /// The extension-registered permission names, sorted.
+    pub fn extension_names(&self) -> impl Iterator<Item = &String> + '_ {
+        self.extension.iter()
+    }
+
+    /// The wire names: built-in permissions first, then extension names.
     #[must_use]
     pub fn names(&self) -> Vec<String> {
-        self.0
+        let mut names: Vec<String> = self
+            .core
             .iter()
             .map(|permission| permission.as_str().to_owned())
-            .collect()
+            .collect();
+        names.extend(self.extension.iter().cloned());
+        names
     }
 
     /// Whether the set grants nothing beyond websocket connect.
     #[must_use]
     pub fn is_websocket_only(&self) -> bool {
-        self.0.len() == 1
+        self.core.len() == 1 && self.extension.is_empty()
     }
 }
 
@@ -475,7 +553,19 @@ impl From<Vec<ServerPermission>> for ServerPermissionSet {
 
 impl From<ServerPermissionSet> for Vec<ServerPermission> {
     fn from(set: ServerPermissionSet) -> Self {
-        set.0.into_iter().collect()
+        set.core.into_iter().collect()
+    }
+}
+
+impl From<Vec<String>> for ServerPermissionSet {
+    fn from(names: Vec<String>) -> Self {
+        Self::from_stored_names(names)
+    }
+}
+
+impl From<ServerPermissionSet> for Vec<String> {
+    fn from(set: ServerPermissionSet) -> Self {
+        set.names()
     }
 }
 
@@ -536,5 +626,23 @@ mod tests {
         expected.sort();
         assert_eq!(expected, ["file.read", "websocket.connect"]);
         assert_eq!(set.names().len(), 2, "unknown name was discarded");
+    }
+
+    #[test]
+    fn registered_extension_permissions_are_accepted_and_round_trip() {
+        let registered = BTreeSet::from(["audit.read".to_owned()]);
+        let set = ServerPermissionSet::from_names_with_extensions(
+            ["file.read", "audit.read", "audit.nope"],
+            &registered,
+        );
+
+        assert!(set.contains(ServerPermission::FileRead));
+        assert!(set.contains_extension("audit.read"));
+        assert!(!set.contains_extension("audit.nope"));
+        assert!(set.names().contains(&"audit.read".to_owned()));
+
+        let stored: Vec<String> = set.clone().into();
+        let restored = ServerPermissionSet::from(stored);
+        assert_eq!(set.names(), restored.names());
     }
 }

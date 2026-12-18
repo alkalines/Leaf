@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use domain_extensions::{
-    ExtensionCategory, ExtensionHostPort, ExtensionHubClient, ExtensionHubConfig,
-    ExtensionManifestSummary, ExtensionPointRegistry, ExtensionSettingsForm, ExtensionSummary,
-    HubExtension, HubQuery,
+    ExtensionCategory, ExtensionExecutor, ExtensionHostPort, ExtensionHubClient,
+    ExtensionHubConfig, ExtensionManifestSummary, ExtensionPointRegistry, ExtensionSettingsForm,
+    ExtensionSummary, HubExtension, HubQuery,
 };
 use leaf_kernel::error::DomainError;
 
@@ -280,6 +280,27 @@ impl ExtensionHostPort for ExtensionHostAdapter {
         start_and_log(&mut host);
         guard.config = config;
         guard.host = host;
+        Ok(())
+    }
+}
+
+impl ExtensionExecutor for ExtensionHostAdapter {
+    fn execute_task(
+        &self,
+        extension: &str,
+        action: &str,
+        payload: &str,
+    ) -> Result<(), DomainError> {
+        let id = parse_id(extension)?;
+        let mut guard = self.lock();
+        guard.host.execute_task(&id, action, payload)?;
+        Ok(())
+    }
+
+    fn execute_background_task(&self, extension: &str, name: &str) -> Result<(), DomainError> {
+        let id = parse_id(extension)?;
+        let mut guard = self.lock();
+        guard.host.execute_background_task(&id, name)?;
         Ok(())
     }
 }

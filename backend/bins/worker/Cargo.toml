@@ -13,6 +13,7 @@ anyhow.workspace = true
 leaf-config.workspace = true
 leaf-telemetry.workspace = true
 leaf-kernel.workspace = true
+app-extensions.workspace = true
 app-nodes.workspace = true
 app-settings.workspace = true
 app-notifications.workspace = true
@@ -23,6 +24,7 @@ app-backups.workspace = true
 app-operations.workspace = true
 app-servers.workspace = true
 app-databases.workspace = true
+domain-extensions.workspace = true
 domain-nodes.workspace = true
 domain-servers.workspace = true
 domain-notifications.workspace = true
@@ -31,12 +33,14 @@ agent-client.workspace = true
 jobs.workspace = true
 crypto.workspace = true
 panel-adapters.workspace = true
+plugin-host.workspace = true
 apalis.workspace = true
 apalis-postgres.workspace = true
 sea-orm.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 serde_json.workspace = true
+semver.workspace = true
 workspace-hack = { version = "0.1", path = "../../crates/workspace-hack" }
 
 [dev-dependencies]

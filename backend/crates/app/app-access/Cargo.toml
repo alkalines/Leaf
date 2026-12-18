@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 app-auth.workspace = true
 domain-access.workspace = true
+domain-extensions.workspace = true
 domain-servers.workspace = true
 domain-users.workspace = true
 leaf-kernel.workspace = true

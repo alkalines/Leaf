@@ -303,6 +303,7 @@ dependencies = [
  "app-auth",
  "app-operations",
  "domain-access",
+ "domain-extensions",
  "domain-notifications",
  "domain-operations",
  "domain-servers",
@@ -482,6 +483,7 @@ dependencies = [
 name = "app-extensions"
 version = "0.1.0"
 dependencies = [
+ "domain-access",
  "domain-extensions",
  "leaf-kernel",
  "workspace-hack",
@@ -724,6 +726,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "uuid",
  "workspace-hack",
 ]
@@ -4249,6 +4252,7 @@ dependencies = [
  "axum",
  "domain-access",
  "domain-eggs",
+ "domain-extensions",
  "domain-media",
  "domain-mounts",
  "domain-nodes",
@@ -5267,6 +5271,7 @@ dependencies = [
  "apalis-postgres",
  "app-backups",
  "app-databases",
+ "app-extensions",
  "app-nodes",
  "app-notifications",
  "app-operations",
@@ -5274,6 +5279,7 @@ dependencies = [
  "app-settings",
  "crypto",
  "domain-backups",
+ "domain-extensions",
  "domain-nodes",
  "domain-notifications",
  "domain-operations",
@@ -5286,7 +5292,9 @@ dependencies = [
  "leaf-telemetry",
  "panel-adapters",
  "persistence",
+ "plugin-host",
  "sea-orm",
+ "semver",
  "serde_json",
  "tokio",
  "tracing",

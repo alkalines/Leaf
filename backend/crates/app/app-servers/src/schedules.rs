@@ -97,6 +97,12 @@ impl ScheduleService {
         self
     }
 
+    /// The registered task actions schedules accept.
+    #[must_use]
+    pub fn task_types(&self) -> &TaskTypeRegistry {
+        &self.task_types
+    }
+
     /// The schedule repository behind this service.
     #[must_use]
     pub fn schedules(&self) -> &dyn ScheduleRepository {

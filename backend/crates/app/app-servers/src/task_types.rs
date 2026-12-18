@@ -1,13 +1,14 @@
 //! Registered schedule task actions and the permission each requires.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use domain_access::ServerPermission;
-use domain_extensions::ExtensionPointRegistry;
+use domain_extensions::{ExtensionPointRegistry, TaskTypeDefinition};
 use leaf_kernel::error::DomainError;
 
 /// How a registered task action is authorized.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum TaskKind {
     /// A power signal; the payload selects the control permission.
     PowerSignal,
@@ -18,14 +19,26 @@ enum TaskKind {
     },
 }
 
+/// One registered task action as callers discover it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskType {
+    /// The task action name.
+    pub action: String,
+    /// The server permissions that authorize the action.
+    pub permissions: Vec<ServerPermission>,
+    /// The extension that contributed the action, when any.
+    pub extension: Option<String>,
+}
+
 /// The task actions a schedule accepts.
 ///
 /// The built-in actions are `power`, `command`, `delete_files`, and `backup`.
 /// An extension registers another action together with the server permission
 /// it requires.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct TaskTypeRegistry {
     kinds: BTreeMap<String, TaskKind>,
+    extensions: Option<Arc<ExtensionPointRegistry>>,
 }
 
 impl Default for TaskTypeRegistry {
@@ -61,7 +74,19 @@ impl TaskTypeRegistry {
                 payload_required: false,
             },
         );
-        Self { kinds }
+        Self {
+            kinds,
+            extensions: None,
+        }
+    }
+
+    /// Resolve task actions contributed by enabled extensions through
+    /// `registry`, so enabling or disabling an extension takes effect without
+    /// rebuilding the service.
+    #[must_use]
+    pub fn with_extension_points(mut self, registry: Arc<ExtensionPointRegistry>) -> Self {
+        self.extensions = Some(registry);
+        self
     }
 
     /// Register another task action that requires `permission`.
@@ -101,57 +126,92 @@ impl TaskTypeRegistry {
         payload: &str,
     ) -> Result<ServerPermission, DomainError> {
         let action = action.trim();
-        let kind = self.kinds.get(action).ok_or_else(|| {
-            DomainError::validation("action", format!("unknown task action `{action}`"))
-        })?;
-        match kind {
-            TaskKind::PowerSignal => match payload.trim() {
-                "start" => Ok(ServerPermission::ControlStart),
-                "stop" | "kill" => Ok(ServerPermission::ControlStop),
-                "restart" => Ok(ServerPermission::ControlRestart),
-                other => Err(DomainError::validation(
-                    "payload",
-                    format!("unknown power action `{other}`"),
-                )),
-            },
-            TaskKind::Fixed {
-                permission,
-                payload_required,
-            } => {
-                if *payload_required && payload.trim().is_empty() {
-                    return Err(DomainError::validation("payload", "blank"));
+        if let Some(kind) = self.kinds.get(action) {
+            return match kind {
+                TaskKind::PowerSignal => match payload.trim() {
+                    "start" => Ok(ServerPermission::ControlStart),
+                    "stop" | "kill" => Ok(ServerPermission::ControlStop),
+                    "restart" => Ok(ServerPermission::ControlRestart),
+                    other => Err(DomainError::validation(
+                        "payload",
+                        format!("unknown power action `{other}`"),
+                    )),
+                },
+                TaskKind::Fixed {
+                    permission,
+                    payload_required,
+                } => {
+                    if *payload_required && payload.trim().is_empty() {
+                        return Err(DomainError::validation("payload", "blank"));
+                    }
+                    Ok(*permission)
                 }
-                Ok(*permission)
-            }
+            };
         }
+        if let Some((_, task)) = self.extension_task(action) {
+            return Ok(task.permission);
+        }
+        Err(DomainError::validation(
+            "action",
+            format!("unknown task action `{action}`"),
+        ))
     }
 
     /// Whether an action is registered.
     #[must_use]
     pub fn contains(&self, action: &str) -> bool {
-        self.kinds.contains_key(action.trim())
+        let action = action.trim();
+        self.kinds.contains_key(action) || self.extension_task(action).is_some()
     }
 
-    /// Register every task action contributed by enabled extensions.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::Validation`] when a contributed action collides
-    /// with an already registered action.
-    pub fn apply_extension_points(
-        &mut self,
-        registry: &ExtensionPointRegistry,
-    ) -> Result<(), DomainError> {
-        for task in registry.task_types() {
-            if self.contains(&task.action) {
-                return Err(DomainError::validation(
-                    "action",
-                    format!("task action `{}` is already registered", task.action),
-                ));
-            }
-            self.register(task.action, task.permission)?;
+    /// The extension that contributed `action`, when an extension did.
+    #[must_use]
+    pub fn extension_of(&self, action: &str) -> Option<String> {
+        let action = action.trim();
+        self.extension_task(action).map(|(extension, _)| extension)
+    }
+
+    /// Every registered task action, ordered by action name.
+    #[must_use]
+    pub fn list(&self) -> Vec<TaskType> {
+        let mut tasks: BTreeMap<String, TaskType> = BTreeMap::new();
+        for (action, kind) in &self.kinds {
+            let (permissions, extension) = match kind {
+                TaskKind::PowerSignal => (
+                    vec![
+                        ServerPermission::ControlStart,
+                        ServerPermission::ControlStop,
+                        ServerPermission::ControlRestart,
+                    ],
+                    None,
+                ),
+                TaskKind::Fixed { permission, .. } => (vec![*permission], None),
+            };
+            tasks.insert(
+                action.clone(),
+                TaskType {
+                    action: action.clone(),
+                    permissions,
+                    extension,
+                },
+            );
         }
-        Ok(())
+        if let Some(registry) = &self.extensions {
+            for (extension, task) in registry.task_types_with_owner() {
+                tasks.entry(task.action.clone()).or_insert(TaskType {
+                    action: task.action,
+                    permissions: vec![task.permission],
+                    extension: Some(extension),
+                });
+            }
+        }
+        tasks.into_values().collect()
+    }
+
+    fn extension_task(&self, action: &str) -> Option<(String, TaskTypeDefinition)> {
+        self.extensions
+            .as_ref()
+            .and_then(|registry| registry.task_type(action))
     }
 }
 
@@ -238,7 +298,7 @@ mod tests {
 
     #[test]
     fn extension_points_add_task_actions() {
-        let registry = ExtensionPointRegistry::new();
+        let registry = Arc::new(ExtensionPointRegistry::new());
         registry
             .register(
                 "audit",
@@ -251,15 +311,31 @@ mod tests {
                 },
             )
             .expect("extension points register");
-        let mut actions = TaskTypeRegistry::builtin();
-        actions
-            .apply_extension_points(&registry)
-            .expect("extension action registers");
+        let actions = TaskTypeRegistry::builtin().with_extension_points(Arc::clone(&registry));
 
         assert!(actions.contains("audit_flush"));
+        assert_eq!(
+            actions.extension_of("audit_flush").as_deref(),
+            Some("audit")
+        );
         assert_eq!(
             actions.required_permission("audit_flush", ""),
             Ok(ServerPermission::StartupUpdate)
         );
+        let listed = actions.list();
+        let custom = listed
+            .iter()
+            .find(|task| task.action == "audit_flush")
+            .expect("extension action listed");
+        assert_eq!(custom.extension.as_deref(), Some("audit"));
+        assert_eq!(custom.permissions, vec![ServerPermission::StartupUpdate]);
+        assert!(
+            listed.iter().any(|task| task.action == "power"),
+            "built-ins stay listed"
+        );
+
+        registry.unregister("audit");
+        assert!(!actions.contains("audit_flush"));
+        assert!(actions.required_permission("audit_flush", "").is_err());
     }
 }

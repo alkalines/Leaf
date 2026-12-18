@@ -10,5 +10,10 @@ domain-extensions.workspace = true
 leaf-kernel.workspace = true
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
+[dev-dependencies]
+leaf-kernel = { workspace = true, features = ["fakes"] }
+domain-access.workspace = true
+
+
 [lints]
 workspace = true

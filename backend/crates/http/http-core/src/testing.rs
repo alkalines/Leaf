@@ -588,6 +588,7 @@ impl Harness {
                 activity_service.clone(),
             )
             .with_clock(Arc::clone(&clock))
+            .with_extension_points(Arc::clone(&extensions))
             .with_notifier(notifications.clone()),
         );
         let templates = Arc::new(InMemoryTemplateRepository::default());
@@ -653,10 +654,8 @@ impl Harness {
             .with_extension_points(Arc::clone(&extensions))
             .with_host_resolver(Arc::new(FakeHostResolver::default())),
         );
-        let mut task_types = app_servers::TaskTypeRegistry::builtin();
-        task_types
-            .apply_extension_points(&extensions)
-            .expect("no extension task types at harness start");
+        let task_types =
+            app_servers::TaskTypeRegistry::builtin().with_extension_points(Arc::clone(&extensions));
         let schedules = Arc::new(
             ScheduleService::new(
                 Arc::new(InMemoryScheduleRepository::default()),

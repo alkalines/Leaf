@@ -221,6 +221,9 @@ pub struct WorkerConfig {
     pub default_language: String,
     /// Where the CA and the panel's client certificate live.
     pub pki_dir: String,
+    /// Where the panel keeps data, including managed extensions and the
+    /// scheduler heartbeat.
+    pub data_dir: String,
     /// How often the node heartbeat runs, in seconds.
     pub heartbeat_seconds: u64,
     /// How long the job backend waits between fetches, in milliseconds.
@@ -243,8 +246,6 @@ pub struct WorkerConfig {
     pub signed_url_ttl_seconds: i64,
     /// Where the worker writes its log files.
     pub log_dir: String,
-    /// Where the panel keeps data, including the scheduler heartbeat.
-    pub data_dir: String,
 }
 
 impl Default for WorkerConfig {
@@ -253,6 +254,7 @@ impl Default for WorkerConfig {
             database_url: default_database_url(),
             default_language: installation_language(),
             pki_dir: "./data/pki".to_owned(),
+            data_dir: "./data".to_owned(),
             heartbeat_seconds: 30,
             job_poll_interval_ms: 500,
             schedule_poll_seconds: 15,
@@ -262,7 +264,6 @@ impl Default for WorkerConfig {
             signed_url_secret: "leaf-dev-signed-url-secret".to_owned(),
             signed_url_ttl_seconds: 900,
             log_dir: "./data/logs".to_owned(),
-            data_dir: "./data".to_owned(),
         }
     }
 }

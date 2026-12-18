@@ -6,7 +6,11 @@ use std::time::Duration;
 
 use app_servers::{ScheduleRunner, Sleeper};
 use async_trait::async_trait;
+use domain_access::ServerPermission;
 use domain_backups::fakes::RecordingScheduledBackup;
+use domain_extensions::{
+    ExtensionExecutor, ExtensionPointRegistry, ResolvedExtensionPoints, TaskTypeDefinition,
+};
 use domain_nodes::fakes::{FakeNodeGateway, InMemoryNodeRepository};
 use domain_nodes::{InstanceState, Node, NodeRepository, NodeStatus};
 use domain_servers::fakes::{InMemoryScheduleRepository, InMemoryServerRepository};
@@ -15,6 +19,7 @@ use domain_servers::{
     ServerOwner, ServerRepository, ServerSpec,
 };
 use leaf_kernel::clock::Clock;
+use leaf_kernel::error::DomainError;
 use leaf_kernel::fakes::FixedClock;
 use leaf_kernel::id::{NodeId, ScheduleId, ScheduleTaskId, ServerId, UserId};
 
@@ -604,6 +609,125 @@ async fn file_and_backup_tasks_run_on_the_node() {
         fixture.backups.servers(),
         vec![fixture.server],
         "the backup task runs for the server"
+    );
+    assert!(!fixture.stored_schedule(id).await.is_processing());
+}
+
+#[derive(Default)]
+struct RecordingExtensionExecutor {
+    calls: Mutex<Vec<(String, String, String)>>,
+    fail: bool,
+}
+
+impl ExtensionExecutor for RecordingExtensionExecutor {
+    fn execute_task(
+        &self,
+        extension: &str,
+        action: &str,
+        payload: &str,
+    ) -> Result<(), DomainError> {
+        self.calls.lock().expect("lock").push((
+            extension.to_owned(),
+            action.to_owned(),
+            payload.to_owned(),
+        ));
+        if self.fail {
+            Err(DomainError::unavailable("extension failed"))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn execute_background_task(&self, _extension: &str, _name: &str) -> Result<(), DomainError> {
+        Ok(())
+    }
+}
+
+fn audit_registry() -> Arc<ExtensionPointRegistry> {
+    let registry = Arc::new(ExtensionPointRegistry::new());
+    registry
+        .register(
+            "audit",
+            ResolvedExtensionPoints {
+                task_types: vec![TaskTypeDefinition {
+                    action: "audit_flush".into(),
+                    permission: ServerPermission::StartupUpdate,
+                }],
+                ..ResolvedExtensionPoints::default()
+            },
+        )
+        .expect("points register");
+    registry
+}
+
+fn runner_with_extensions(
+    fixture: &Fixture,
+    registry: Arc<ExtensionPointRegistry>,
+    executor: Arc<RecordingExtensionExecutor>,
+) -> ScheduleRunner {
+    ScheduleRunner::new(
+        fixture.schedules.clone(),
+        fixture.servers.clone(),
+        fixture.nodes.clone(),
+        fixture.gateway.clone(),
+        fixture.backups.clone(),
+        Arc::new(fixture.clock.clone()),
+        Arc::new(RecordingSleeper {
+            sleeps: Arc::clone(&fixture.sleeps),
+            clock: fixture.clock.clone(),
+        }),
+    )
+    .with_extensions(registry, executor)
+}
+
+#[tokio::test]
+async fn extension_task_types_dispatch_to_the_extension() {
+    let fixture = fixture().await;
+    let executor = Arc::new(RecordingExtensionExecutor::default());
+    let runner = runner_with_extensions(&fixture, audit_registry(), executor.clone());
+    fixture
+        .add_schedule(true, false, vec![TaskSpec::new("audit_flush", "now")])
+        .await;
+    fixture.advance_to_due();
+
+    runner.run_due().await.expect("the schedule runs");
+
+    assert_eq!(
+        executor.calls.lock().expect("lock").clone(),
+        vec![(
+            "audit".to_owned(),
+            "audit_flush".to_owned(),
+            "now".to_owned()
+        )]
+    );
+}
+
+#[tokio::test]
+async fn failed_extension_task_stops_the_schedule_unless_continuing() {
+    let fixture = fixture().await;
+    let executor = Arc::new(RecordingExtensionExecutor {
+        fail: true,
+        ..RecordingExtensionExecutor::default()
+    });
+    let runner = runner_with_extensions(&fixture, audit_registry(), executor.clone());
+    let id = fixture
+        .add_schedule(
+            true,
+            false,
+            vec![
+                TaskSpec::new("audit_flush", "now"),
+                TaskSpec::new("power", "start"),
+            ],
+        )
+        .await;
+    fixture.advance_to_due();
+
+    runner.run_due().await.expect("the schedule runs");
+
+    assert_eq!(executor.calls.lock().expect("lock").len(), 1);
+    assert!(
+        fixture.gateway.calls().is_empty(),
+        "the later power task does not run after a failed task"
     );
     assert!(!fixture.stored_schedule(id).await.is_processing());
 }

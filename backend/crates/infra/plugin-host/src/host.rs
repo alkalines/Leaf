@@ -17,7 +17,7 @@ use crate::error::ExtensionError;
 use crate::limits::HostLimits;
 use crate::manifest::{ExtensionCategory, ExtensionId, Manifest, validate_http_url};
 use crate::ports::HostPorts;
-use crate::sandbox::{ExecutionInput, Sandbox};
+use crate::sandbox::{ExecutionInput, ExecutionOutput, Sandbox};
 use crate::state;
 use crate::status::{Extension, ExtensionStatus, LoadError, LoadReport, LoadedExtension};
 
@@ -627,6 +627,7 @@ impl ExtensionHost {
             capabilities: &manifest.capabilities,
             storage_dir: storage.as_deref(),
             settings: &extension.settings,
+            extra_env: &[],
             http_client: self.ports.http_client.clone(),
             development_mode: self.config.development_mode,
         });
@@ -661,6 +662,100 @@ impl ExtensionHost {
                 self.fail(id, status, crashed, report);
             }
         }
+    }
+
+    /// Execute a schedule task action in an enabled extension's sandbox.
+    ///
+    /// The extension sees the action and payload in the
+    /// `LEAF_TASK_ACTION` and `LEAF_TASK_PAYLOAD` environment variables.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ExtensionError::SafeMode`] in safe mode,
+    /// [`ExtensionError::NotFound`] for an unknown extension,
+    /// [`ExtensionError::Validation`] when the extension is not enabled, and
+    /// [`ExtensionError::Runtime`] when the sandbox fails.
+    pub fn execute_task(
+        &mut self,
+        id: &ExtensionId,
+        action: &str,
+        payload: &str,
+    ) -> Result<ExecutionOutput, ExtensionError> {
+        self.invoke(
+            id,
+            &[
+                ("LEAF_TASK_ACTION".to_owned(), action.to_owned()),
+                ("LEAF_TASK_PAYLOAD".to_owned(), payload.to_owned()),
+            ],
+        )
+    }
+
+    /// Execute a background task in an enabled extension's sandbox.
+    ///
+    /// The extension sees the task name in the `LEAF_BACKGROUND_TASK`
+    /// environment variable.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ExtensionError::SafeMode`] in safe mode,
+    /// [`ExtensionError::NotFound`] for an unknown extension,
+    /// [`ExtensionError::Validation`] when the extension is not enabled, and
+    /// [`ExtensionError::Runtime`] when the sandbox fails.
+    pub fn execute_background_task(
+        &mut self,
+        id: &ExtensionId,
+        name: &str,
+    ) -> Result<ExecutionOutput, ExtensionError> {
+        self.invoke(id, &[("LEAF_BACKGROUND_TASK".to_owned(), name.to_owned())])
+    }
+
+    fn invoke(
+        &mut self,
+        id: &ExtensionId,
+        extra_env: &[(String, String)],
+    ) -> Result<ExecutionOutput, ExtensionError> {
+        if self.config.safe_mode {
+            return Err(ExtensionError::SafeMode);
+        }
+        let Some(extension) = self.extensions.get(id).cloned() else {
+            return Err(ExtensionError::NotFound(id.clone()));
+        };
+        if !extension.enabled {
+            return Err(ExtensionError::Validation(format!(
+                "extension `{id}` is not enabled"
+            )));
+        }
+        let Some(manifest) = extension.manifest.clone() else {
+            return Err(ExtensionError::Validation(format!(
+                "extension `{id}` has no valid manifest"
+            )));
+        };
+        let directory = self.extension_dir(id);
+        let module_bytes = fs::read(directory.join(&manifest.entrypoint)).map_err(|error| {
+            ExtensionError::Io(format!(
+                "read entrypoint `{}`: {error}",
+                manifest.entrypoint
+            ))
+        })?;
+        let storage = if manifest.capabilities.storage {
+            let path = directory.join("storage");
+            fs::create_dir_all(&path).map_err(|error| {
+                ExtensionError::Io(format!("create storage `{}`: {error}", path.display()))
+            })?;
+            Some(path)
+        } else {
+            None
+        };
+        self.sandbox.execute(&ExecutionInput {
+            module_bytes: &module_bytes,
+            extension_id: id,
+            capabilities: &manifest.capabilities,
+            storage_dir: storage.as_deref(),
+            settings: &extension.settings,
+            extra_env,
+            http_client: self.ports.http_client.clone(),
+            development_mode: self.config.development_mode,
+        })
     }
 
     fn resolve_extension_points(

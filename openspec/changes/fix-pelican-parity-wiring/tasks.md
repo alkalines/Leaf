@@ -51,7 +51,7 @@
 ## 8. Audit round 2
 
 - [x] 8.1 Consume extension points at runtime in the frontend (language packs, render hooks, admin screens) and expose extension task types in the schedule UI
-- [ ] 8.2 Expose registered extension task types, execute them in the worker, make extension permissions grantable, and run extension background tasks
+- [x] 8.2 Expose registered extension task types, execute them in the worker, make extension permissions grantable, and run extension background tasks
 - [x] 8.3 Align the webhook event catalog with emitted event names and dispatch daemon activity webhooks asynchronously
 - [x] 8.4 Filter administrative audit records out of server feeds and keep subuser records when hiding administrator activity
 - [x] 8.5 Enforce per-resource rate limits on allocation creation, backup restore, database creation, and schedule creation

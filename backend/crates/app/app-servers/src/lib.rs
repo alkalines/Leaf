@@ -28,4 +28,4 @@ pub use service::{
     Actor, NewServer, NewServerFromBackup, NewServerFromConfiguration, ServerService,
 };
 pub use startup::{StartupError, StartupService, StartupSettings, StartupVariable};
-pub use task_types::TaskTypeRegistry;
+pub use task_types::{TaskType, TaskTypeRegistry};

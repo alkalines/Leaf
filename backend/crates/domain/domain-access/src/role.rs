@@ -21,6 +21,8 @@ pub struct Role {
     id: RoleId,
     name: String,
     permissions: BTreeSet<Permission>,
+    #[serde(default)]
+    extension_permissions: BTreeSet<String>,
     node_ids: Option<BTreeSet<NodeId>>,
     built_in: bool,
 }
@@ -44,6 +46,7 @@ impl Role {
             id,
             name,
             permissions,
+            extension_permissions: BTreeSet::new(),
             node_ids,
             built_in: false,
         })
@@ -56,6 +59,7 @@ impl Role {
             id,
             name: ROOT_ADMIN_ROLE_NAME.to_owned(),
             permissions: BTreeSet::from([Permission::RootAdmin]),
+            extension_permissions: BTreeSet::new(),
             node_ids: None,
             built_in: true,
         }
@@ -77,6 +81,36 @@ impl Role {
     #[must_use]
     pub fn permissions(&self) -> &BTreeSet<Permission> {
         &self.permissions
+    }
+
+    /// The extension-registered permissions this role grants.
+    #[must_use]
+    pub fn extension_permissions(&self) -> &BTreeSet<String> {
+        &self.extension_permissions
+    }
+
+    /// Replace the extension-registered permissions.
+    pub fn set_extension_permissions(&mut self, permissions: BTreeSet<String>) {
+        self.extension_permissions = permissions;
+    }
+
+    /// Grant extension-registered permissions on a freshly built role.
+    #[must_use]
+    pub fn with_extension_permissions(mut self, permissions: BTreeSet<String>) -> Self {
+        self.extension_permissions = permissions;
+        self
+    }
+
+    /// Every permission name the role grants: core first, then extension names.
+    #[must_use]
+    pub fn permission_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .permissions
+            .iter()
+            .map(|permission| permission.as_str().to_owned())
+            .collect();
+        names.extend(self.extension_permissions.iter().cloned());
+        names
     }
 
     /// The nodes this role is restricted to, or `None` when unrestricted.
@@ -129,8 +163,13 @@ impl Role {
     pub fn grants(&self, permission: Permission) -> bool {
         self.permissions.contains(&permission)
     }
-}
 
+    /// Whether the role grants an extension-registered permission.
+    #[must_use]
+    pub fn grants_extension(&self, permission: &str) -> bool {
+        self.extension_permissions.contains(permission)
+    }
+}
 fn validate_name(name: &str) -> Result<(), DomainError> {
     if name.trim().is_empty() {
         return Err(DomainError::validation("name", "blank"));
@@ -169,5 +208,24 @@ mod tests {
 
         assert!(role.grants(Permission::NodeList));
         assert!(!role.grants(Permission::NodeDelete));
+    }
+
+    #[test]
+    fn extension_permissions_are_kept_beside_core_grants() {
+        let role = Role::new(
+            RoleId::new(),
+            "Auditors",
+            BTreeSet::from([Permission::NodeList]),
+            None,
+        )
+        .expect("valid")
+        .with_extension_permissions(BTreeSet::from(["audit view".to_owned()]));
+
+        assert!(role.grants_extension("audit view"));
+        assert!(!role.grants_extension("audit delete"));
+        assert_eq!(
+            role.permission_names(),
+            vec!["node list".to_owned(), "audit view".to_owned()]
+        );
     }
 }

@@ -1040,6 +1040,9 @@ import type {
   ListTasksData,
   ListTasksErrors,
   ListTasksResponses,
+  ListTaskTypesData,
+  ListTaskTypesErrors,
+  ListTaskTypesResponses,
   ListTemplatesData,
   ListTemplatesErrors,
   ListTemplatesResponses,
@@ -12868,6 +12871,23 @@ export const createStorageServer = <ThrowOnError extends boolean = false>(
       ...options.headers,
     },
   });
+
+/**
+ * `GET /task-types`: every registered schedule task action, built-in and
+ * extension-contributed.
+ *
+ * # Errors
+ *
+ * Returns `401` without a session.
+ */
+export const listTaskTypes = <ThrowOnError extends boolean = false>(
+  options?: Options<ListTaskTypesData, ThrowOnError>,
+): RequestResult<ListTaskTypesResponses, ListTaskTypesErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    ListTaskTypesResponses,
+    ListTaskTypesErrors,
+    ThrowOnError
+  >({ url: "/api/v1/task-types", ...options });
 
 /**
  * `GET /tasks`: tasks visible to the caller.

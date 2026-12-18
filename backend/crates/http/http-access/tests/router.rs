@@ -978,3 +978,142 @@ async fn extension_permissions_appear_in_role_and_subuser_catalogs() {
             .any(|permission| permission == "audit.read")
     );
 }
+
+#[tokio::test]
+async fn extension_role_permissions_can_be_granted_and_reported() {
+    let harness = Harness::new(NodeId::new());
+    harness
+        .state
+        .extensions
+        .register(
+            "audit",
+            domain_extensions::ResolvedExtensionPoints {
+                permissions: vec![
+                    domain_extensions::ExtensionPermission {
+                        name: "audit view".into(),
+                        description: "Read the audit screen".into(),
+                        scope: domain_extensions::PermissionScope::Role,
+                    },
+                    domain_extensions::ExtensionPermission {
+                        name: "audit.read".into(),
+                        description: "Read server audit entries".into(),
+                        scope: domain_extensions::PermissionScope::Subuser,
+                    },
+                ],
+                ..domain_extensions::ResolvedExtensionPoints::default()
+            },
+        )
+        .expect("extension points register");
+    let app = app(&harness);
+    let admin = account(&harness, "admin@example.com", "pw").await;
+    harness.grant_root_admin(admin).await;
+    let target = account(&harness, "target@example.com", "pw").await;
+    let cookie = login(&app, "admin@example.com", "pw").await;
+
+    let created = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/roles")
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"name":"auditors","permissions":["node list","audit view"]}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let role = json(created).await;
+    let permissions = role["permissions"].as_array().expect("permissions");
+    assert!(permissions.contains(&serde_json::json!("node list")));
+    assert!(permissions.contains(&serde_json::json!("audit view")));
+    let role_id = role["id"].as_str().expect("id").to_owned();
+
+    let unknown = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/roles")
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"name":"broken","permissions":["audit delete"]}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(unknown.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let assigned = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/users/{target}/roles"))
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(format!(r#"{{"role_id":"{role_id}"}}"#)))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(assigned.status(), StatusCode::NO_CONTENT);
+
+    let target_cookie = login(&app, "target@example.com", "pw").await;
+    let effective = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/sessions/permissions")
+            .header("cookie", &target_cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(effective.status(), StatusCode::OK);
+    let names = json(effective).await;
+    assert!(
+        names
+            .as_array()
+            .expect("permissions")
+            .contains(&serde_json::json!("audit view")),
+        "the extension permission is part of the effective permissions"
+    );
+}
+
+#[tokio::test]
+async fn extension_subuser_permissions_can_be_granted() {
+    let fixture = subuser_fixture().await;
+    fixture
+        .harness
+        .state
+        .extensions
+        .register(
+            "audit",
+            domain_extensions::ResolvedExtensionPoints {
+                permissions: vec![domain_extensions::ExtensionPermission {
+                    name: "audit.read".into(),
+                    description: "Read server audit entries".into(),
+                    scope: domain_extensions::PermissionScope::Subuser,
+                }],
+                ..domain_extensions::ResolvedExtensionPoints::default()
+            },
+        )
+        .expect("extension points register");
+
+    let response = add_subuser(
+        &fixture.app,
+        &fixture.owner,
+        fixture.server,
+        r#"{"email":"member@example.com","permissions":["file.read","audit.read","audit.nope"]}"#,
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let created = json(response).await;
+    let permissions = created["permissions"].as_array().expect("array");
+    assert!(permissions.contains(&serde_json::json!("file.read")));
+    assert!(permissions.contains(&serde_json::json!("audit.read")));
+    assert!(
+        !permissions.contains(&serde_json::json!("audit.nope")),
+        "unregistered extension permissions are discarded"
+    );
+}

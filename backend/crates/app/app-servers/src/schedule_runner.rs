@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use domain_backups::ScheduledBackup;
+use domain_extensions::{ExtensionExecutor, ExtensionPointRegistry};
 use domain_nodes::gateway::{InstanceState, PowerAction as NodePowerAction};
 use domain_nodes::{NodeGateway, NodeGatewayParity, NodeRepository, NodeStatus};
 use domain_servers::{
@@ -43,6 +44,8 @@ pub struct ScheduleRunner {
     nodes: Arc<dyn NodeRepository>,
     gateway: Arc<dyn NodeGateway>,
     backups: Arc<dyn ScheduledBackup>,
+    extensions: Option<Arc<ExtensionPointRegistry>>,
+    extension_executor: Option<Arc<dyn ExtensionExecutor>>,
     clock: Arc<dyn Clock>,
     sleeper: Arc<dyn Sleeper>,
 }
@@ -65,9 +68,24 @@ impl ScheduleRunner {
             nodes,
             gateway,
             backups,
+            extensions: None,
+            extension_executor: None,
             clock,
             sleeper,
         }
+    }
+
+    /// Dispatch extension-contributed task actions through `executor`, resolving
+    /// the owning extension from `registry`.
+    #[must_use]
+    pub fn with_extensions(
+        mut self,
+        registry: Arc<ExtensionPointRegistry>,
+        executor: Arc<dyn ExtensionExecutor>,
+    ) -> Self {
+        self.extensions = Some(registry);
+        self.extension_executor = Some(executor);
+        self
     }
 
     /// Run every schedule whose next run time has arrived.
@@ -146,7 +164,21 @@ impl ScheduleRunner {
                 return Ok(());
             }
 
-            if self.run_task(&server, &task).await.is_err() && !task.continue_on_failure() {
+            let outcome = self.run_task(&server, &task).await;
+            match &outcome {
+                Ok(()) => tracing::info!(
+                    server = %server.id(),
+                    action = task.action(),
+                    "schedule task completed"
+                ),
+                Err(error) => tracing::warn!(
+                    server = %server.id(),
+                    action = task.action(),
+                    %error,
+                    "schedule task failed"
+                ),
+            }
+            if outcome.is_err() && !task.continue_on_failure() {
                 return Ok(());
             }
         }
@@ -193,10 +225,29 @@ impl ScheduleRunner {
                 .run_scheduled_backup(server.id())
                 .await
                 .map_err(|error| error.to_string()),
-            other => Err(format!(
-                "no executor is registered for task action `{other}`"
-            )),
+            other => self.run_extension_task(other, task.payload()),
         }
+    }
+
+    fn run_extension_task(&self, action: &str, payload: &str) -> Result<(), String> {
+        let Some(registry) = &self.extensions else {
+            return Err(format!(
+                "no executor is registered for task action `{action}`"
+            ));
+        };
+        let Some(executor) = &self.extension_executor else {
+            return Err(format!(
+                "no executor is registered for task action `{action}`"
+            ));
+        };
+        let Some((extension, _)) = registry.task_type(action) else {
+            return Err(format!(
+                "no executor is registered for task action `{action}`"
+            ));
+        };
+        executor
+            .execute_task(&extension, action, payload)
+            .map_err(|error| error.to_string())
     }
 
     async fn run_power(&self, server: &Server, payload: &str) -> Result<(), String> {

@@ -4139,3 +4139,52 @@ fn openapi_document_lists_reinstall() {
     let paths = document["paths"].as_object().expect("paths");
     assert!(paths.contains_key("/api/v1/servers/{id}/reinstall"));
 }
+
+#[tokio::test]
+async fn task_types_list_builtins_and_extension_actions() {
+    let fixture = fixture().await;
+    fixture
+        .harness
+        .state
+        .extensions
+        .register(
+            "audit",
+            domain_extensions::ResolvedExtensionPoints {
+                task_types: vec![domain_extensions::TaskTypeDefinition {
+                    action: "audit_flush".into(),
+                    permission: domain_access::ServerPermission::StartupUpdate,
+                }],
+                ..domain_extensions::ResolvedExtensionPoints::default()
+            },
+        )
+        .expect("extension points register");
+    let app = app(&fixture.harness);
+
+    let response = schedule_call(&app, "GET", &fixture.owner, "/api/v1/task-types", None).await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let tasks = schedule_json(response).await;
+    let tasks = tasks.as_array().expect("task types");
+    for action in ["power", "command", "delete_files", "backup", "audit_flush"] {
+        assert!(
+            tasks.iter().any(|task| task["action"] == action),
+            "missing task type {action}"
+        );
+    }
+    let audit = tasks
+        .iter()
+        .find(|task| task["action"] == "audit_flush")
+        .expect("extension action listed");
+    assert_eq!(audit["extension"], "audit");
+    assert_eq!(audit["permissions"], serde_json::json!(["startup.update"]));
+
+    let anonymous = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/task-types")
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+}

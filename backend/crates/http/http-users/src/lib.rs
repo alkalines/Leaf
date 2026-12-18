@@ -591,13 +591,7 @@ pub async fn me(
         .map_err(ApiError::from)?;
 
     let mut view = view_with_roles(&state, &account).await?;
-    view.permissions = Some(
-        user.permissions
-            .to_vec()
-            .into_iter()
-            .map(|permission| permission.as_str().to_owned())
-            .collect(),
-    );
+    view.permissions = Some(user.permissions.names());
 
     Ok(Json(view))
 }

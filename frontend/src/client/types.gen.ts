@@ -12208,6 +12208,24 @@ export type SupportLogin = {
 };
 
 /**
+ * One registered schedule task action as the API renders it.
+ */
+export type TaskTypeView = {
+  /**
+   * The task action name.
+   */
+  action: string;
+  /**
+   * The extension that contributed the action, when any.
+   */
+  extension?: string | null;
+  /**
+   * The server permissions that authorize the action.
+   */
+  permissions: Array<string>;
+};
+
+/**
  * One task as the API renders it.
  */
 export type TaskView = {
@@ -29409,6 +29427,27 @@ export type CreateStorageServerResponses = {
 
 export type CreateStorageServerResponse =
   CreateStorageServerResponses[keyof CreateStorageServerResponses];
+
+export type ListTaskTypesData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/task-types";
+};
+
+export type ListTaskTypesErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+};
+
+export type ListTaskTypesResponses = {
+  200: Array<TaskTypeView>;
+};
+
+export type ListTaskTypesResponse =
+  ListTaskTypesResponses[keyof ListTaskTypesResponses];
 
 export type ListTasksData = {
   body?: never;

@@ -19286,6 +19286,33 @@
         }
       }
     },
+    "/api/v1/task-types": {
+      "get": {
+        "tags": [
+          "schedules"
+        ],
+        "summary": "`GET /task-types`: every registered schedule task action, built-in and\nextension-contributed.",
+        "description": "# Errors\n\nReturns `401` without a session.",
+        "operationId": "listTaskTypes",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TaskTypeView"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          }
+        }
+      }
+    },
     "/api/v1/tasks": {
       "get": {
         "tags": [],
@@ -39178,6 +39205,34 @@
           "token": {
             "type": "string",
             "description": "The support token shown when the grant was created."
+          }
+        }
+      },
+      "TaskTypeView": {
+        "type": "object",
+        "description": "One registered schedule task action as the API renders it.",
+        "required": [
+          "action",
+          "permissions"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "The task action name."
+          },
+          "extension": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The extension that contributed the action, when any."
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The server permissions that authorize the action."
           }
         }
       },

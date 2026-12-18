@@ -361,6 +361,16 @@ pub enum Permission {
     MountUpdate,
     /// Delete a mount.
     MountDelete,
+    /// Read extensions.
+    ExtensionList,
+    /// Read one extension.
+    ExtensionView,
+    /// Import or install an extension.
+    ExtensionCreate,
+    /// Change, enable, disable, update, or reorder an extension.
+    ExtensionUpdate,
+    /// Uninstall an extension.
+    ExtensionDelete,
     /// The special grant held only by the Root Admin role.
     RootAdmin,
 }
@@ -541,6 +551,11 @@ impl Permission {
         Self::MountCreate,
         Self::MountUpdate,
         Self::MountDelete,
+        Self::ExtensionList,
+        Self::ExtensionView,
+        Self::ExtensionCreate,
+        Self::ExtensionUpdate,
+        Self::ExtensionDelete,
         Self::RootAdmin,
     ];
 
@@ -725,6 +740,11 @@ impl Permission {
             Self::MountCreate => "mount create",
             Self::MountUpdate => "mount update",
             Self::MountDelete => "mount delete",
+            Self::ExtensionList => "extension list",
+            Self::ExtensionView => "extension view",
+            Self::ExtensionCreate => "extension create",
+            Self::ExtensionUpdate => "extension update",
+            Self::ExtensionDelete => "extension delete",
             Self::RootAdmin => "root admin",
         }
     }

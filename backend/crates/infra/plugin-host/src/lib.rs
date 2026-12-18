@@ -27,4 +27,5 @@ pub use ports::{
     FetchedArchive, HostPorts, NoArchiveFetcher, NoHttpClient, NoRegistrationHook, NoUpdateSource,
     RegistryRegistrationHook,
 };
+pub use sandbox::ExecutionOutput;
 pub use status::{Extension, ExtensionStatus, LoadError, LoadReport, LoadedExtension};

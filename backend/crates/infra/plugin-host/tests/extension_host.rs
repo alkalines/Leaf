@@ -1079,3 +1079,61 @@ fn errored_extension_is_reported_and_others_still_load() {
         ExtensionStatus::Enabled
     );
 }
+
+#[test]
+fn task_and_background_invocations_reach_the_sandbox() {
+    let temp = TempDir::new().expect("temp dir");
+    let root = temp.path().join("extensions");
+    let mut host = open_host(&root, HostConfig::new(&root), HostPorts::default());
+    let manifest = manifest_with("audit", |manifest| {
+        manifest["capabilities"] = json!({
+            "task_types": true,
+            "background_tasks": true
+        });
+        manifest["extension_points"] = json!({
+            "task_types": [{"action": "audit_flush", "permission": "startup.update"}],
+            "background_tasks": [{"name": "audit_prune", "interval_seconds": 60}]
+        });
+    });
+    let id = install(&mut host, &manifest, ENV_WAT);
+
+    assert!(matches!(
+        host.execute_task(&id, "audit_flush", "now"),
+        Err(ExtensionError::Validation(_))
+    ));
+
+    host.enable(&id).expect("enable audit");
+    let report = host.start();
+    assert_eq!(report.loaded.len(), 1);
+
+    let task = host
+        .execute_task(&id, "audit_flush", "now")
+        .expect("the task runs");
+    assert!(
+        task.stdout.contains("LEAF_TASK_ACTION=audit_flush"),
+        "stdout: {:?}",
+        task.stdout
+    );
+    assert!(
+        task.stdout.contains("LEAF_TASK_PAYLOAD=now"),
+        "stdout: {:?}",
+        task.stdout
+    );
+
+    let background = host
+        .execute_background_task(&id, "audit_prune")
+        .expect("the background task runs");
+    assert!(
+        background
+            .stdout
+            .contains("LEAF_BACKGROUND_TASK=audit_prune"),
+        "stdout: {:?}",
+        background.stdout
+    );
+
+    let missing = extension_id("missing");
+    assert!(matches!(
+        host.execute_task(&missing, "audit_flush", "now"),
+        Err(ExtensionError::NotFound(_))
+    ));
+}

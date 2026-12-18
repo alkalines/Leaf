@@ -98,10 +98,28 @@ impl ExtensionPointRegistry {
         self.flat_map(|points| points.webhook_types.clone())
     }
 
+    /// Registered schedule task types with the extension that contributed
+    /// each one, in deterministic load order.
+    #[must_use]
+    pub fn task_types_with_owner(&self) -> Vec<(String, TaskTypeDefinition)> {
+        self.flat_map_with_owner(|points| points.task_types.clone())
+    }
+
     /// Registered schedule task types.
     #[must_use]
     pub fn task_types(&self) -> Vec<TaskTypeDefinition> {
-        self.flat_map(|points| points.task_types.clone())
+        self.task_types_with_owner()
+            .into_iter()
+            .map(|(_, task)| task)
+            .collect()
+    }
+
+    /// The extension and definition of a registered task action.
+    #[must_use]
+    pub fn task_type(&self, action: &str) -> Option<(String, TaskTypeDefinition)> {
+        self.task_types_with_owner()
+            .into_iter()
+            .find(|(_, task)| task.action == action.trim())
     }
 
     /// Registered language packs.
@@ -132,10 +150,20 @@ impl ExtensionPointRegistry {
         self.flat_map(|points| points.admin_screens.clone())
     }
 
+    /// Registered background tasks with the extension that contributed each
+    /// one, in deterministic load order.
+    #[must_use]
+    pub fn background_tasks_with_owner(&self) -> Vec<(String, BackgroundTaskDefinition)> {
+        self.flat_map_with_owner(|points| points.background_tasks.clone())
+    }
+
     /// Registered background tasks.
     #[must_use]
     pub fn background_tasks(&self) -> Vec<BackgroundTaskDefinition> {
-        self.flat_map(|points| points.background_tasks.clone())
+        self.background_tasks_with_owner()
+            .into_iter()
+            .map(|(_, task)| task)
+            .collect()
     }
 
     /// Registered captcha providers.
@@ -173,6 +201,22 @@ impl ExtensionPointRegistry {
         let mut items = Vec::new();
         for points in guard.values() {
             items.extend(collect(points));
+        }
+        items
+    }
+
+    fn flat_map_with_owner<T>(
+        &self,
+        collect: impl Fn(&ResolvedExtensionPoints) -> Vec<T>,
+    ) -> Vec<(String, T)> {
+        let guard = self.read();
+        let mut items = Vec::new();
+        for (extension, points) in guard.iter() {
+            items.extend(
+                collect(points)
+                    .into_iter()
+                    .map(|item| (extension.clone(), item)),
+            );
         }
         items
     }

@@ -272,7 +272,7 @@ pub async fn import_extension(
     Query(query): Query<ArchiveQuery>,
     body: Bytes,
 ) -> Result<(StatusCode, Json<ExtensionView>), ApiError> {
-    actor.require(Permission::SettingsUpdate)?;
+    actor.require(Permission::ExtensionCreate)?;
     let extension = state
         .extension_service
         .import_archive(body.to_vec(), query.checksum)
@@ -315,7 +315,7 @@ pub async fn install_extension(
     State(state): State<AppState>,
     Json(request): Json<InstallFromUrlRequest>,
 ) -> Result<(StatusCode, Json<ExtensionView>), ApiError> {
-    actor.require(Permission::SettingsUpdate)?;
+    actor.require(Permission::ExtensionCreate)?;
     let extension = state
         .extension_service
         .install_from_url(&request.url, request.checksum)
@@ -360,7 +360,7 @@ pub async fn enable_extension(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<ExtensionView>, ApiError> {
-    actor.require(Permission::SettingsUpdate)?;
+    actor.require(Permission::ExtensionUpdate)?;
     let extension = state
         .extension_service
         .enable(&id)
@@ -399,7 +399,7 @@ pub async fn disable_extension(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<ExtensionView>, ApiError> {
-    actor.require(Permission::SettingsUpdate)?;
+    actor.require(Permission::ExtensionUpdate)?;
     let extension = state
         .extension_service
         .disable(&id)
@@ -443,7 +443,7 @@ pub async fn update_extension(
     Query(query): Query<ArchiveQuery>,
     body: Bytes,
 ) -> Result<Json<ExtensionView>, ApiError> {
-    actor.require(Permission::SettingsUpdate)?;
+    actor.require(Permission::ExtensionUpdate)?;
     let extension = state
         .extension_service
         .update(&id, body.to_vec(), query.checksum)
@@ -484,7 +484,7 @@ pub async fn uninstall_extension(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    actor.require(Permission::SettingsUpdate)?;
+    actor.require(Permission::ExtensionDelete)?;
     state
         .extension_service
         .uninstall(&id)
@@ -524,7 +524,7 @@ pub async fn reorder_extensions(
     State(state): State<AppState>,
     Json(request): Json<ReorderExtensionsRequest>,
 ) -> Result<Json<Vec<ExtensionView>>, ApiError> {
-    actor.require(Permission::SettingsUpdate)?;
+    actor.require(Permission::ExtensionUpdate)?;
     state
         .extension_service
         .reorder(&request.ids)
@@ -600,7 +600,7 @@ pub async fn save_extension_settings(
     Path(id): Path<String>,
     Json(request): Json<SaveExtensionSettingsRequest>,
 ) -> Result<Json<ExtensionSettingsFormView>, ApiError> {
-    actor.require(Permission::SettingsUpdate)?;
+    actor.require(Permission::ExtensionUpdate)?;
     let before = state
         .extension_service
         .settings_form(&id)

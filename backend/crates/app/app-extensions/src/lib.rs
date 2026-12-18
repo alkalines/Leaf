@@ -2,8 +2,10 @@
 //! port.
 
 use std::collections::BTreeMap;
+mod background;
 use std::sync::Arc;
 
+pub use background::{BackgroundTaskOutcome, BackgroundTaskRunner};
 use domain_extensions::{
     ExtensionCategory, ExtensionHostPort, ExtensionHubConfig, ExtensionSettingsForm,
     ExtensionSummary, HubExtension, HubQuery,

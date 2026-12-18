@@ -1,7 +1,7 @@
 //! `SubuserService`: server subuser management and the server permission
 //! catalog.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -10,6 +10,7 @@ use domain_access::{
     AccessEvent, AccessEvents, Permission, ServerAccess, ServerPermission, ServerPermissionArea,
     ServerPermissionSet, SftpRevoker, Subuser, SubuserId, SubuserRepository,
 };
+use domain_extensions::ExtensionPointRegistry;
 use domain_notifications::{NotificationEvent, Notifier};
 use domain_servers::{Server, ServerOwner, ServerRepository};
 use domain_users::{Email, User, UserRepository, Username};
@@ -82,6 +83,7 @@ pub struct SubuserService {
     rate_limiter: Arc<RateLimiter>,
     activity: Arc<dyn ActivitySink>,
     notifier: Option<Arc<dyn Notifier>>,
+    extension_points: Option<Arc<ExtensionPointRegistry>>,
     clock: Arc<dyn Clock>,
     sftp_failures: Mutex<BTreeMap<String, Vec<Timestamp>>>,
 }
@@ -113,6 +115,7 @@ impl SubuserService {
             rate_limiter,
             activity,
             notifier: None,
+            extension_points: None,
             clock: Arc::new(SystemClock),
             sftp_failures: Mutex::default(),
         }
@@ -133,6 +136,25 @@ impl SubuserService {
     pub fn with_notifier(mut self, notifier: Arc<dyn Notifier>) -> Self {
         self.notifier = Some(notifier);
         self
+    }
+
+    /// Attach the extension point registry so registered subuser permissions
+    /// can be granted.
+    #[must_use]
+    pub fn with_extension_points(mut self, registry: Arc<ExtensionPointRegistry>) -> Self {
+        self.extension_points = Some(registry);
+        self
+    }
+
+    /// Every registered extension subuser permission name.
+    fn registered_extensions(&self) -> BTreeSet<String> {
+        self.extension_points.as_ref().map_or_default(|registry| {
+            registry
+                .subuser_permissions()
+                .into_iter()
+                .map(|permission| permission.name)
+                .collect()
+        })
     }
 
     async fn notify(&self, recipient: UserId, event: NotificationEvent) {
@@ -327,7 +349,8 @@ impl SubuserService {
             ));
         }
 
-        let permissions = clamp(requested, &access, Permission::SubuserCreate);
+        let registered = self.registered_extensions();
+        let permissions = clamp(requested, &access, Permission::SubuserCreate, &registered);
         let subuser = Subuser::new(SubuserId::new(), server.id(), user.id(), permissions);
         self.subusers.create(&subuser).await?;
 
@@ -399,7 +422,8 @@ impl SubuserService {
             .ok_or_else(|| DomainError::not_found("subuser"))?;
 
         let previous = subuser.permissions().names();
-        let permissions = clamp(requested, &access, Permission::SubuserUpdate);
+        let registered = self.registered_extensions();
+        let permissions = clamp(requested, &access, Permission::SubuserUpdate, &registered);
         subuser.set_permissions(permissions);
         self.subusers.update(&subuser).await?;
 
@@ -729,19 +753,35 @@ fn clamp(
     requested: &[String],
     access: &ServerAccess,
     admin_permission: Permission,
+    registered_extensions: &BTreeSet<String>,
 ) -> ServerPermissionSet {
-    let held = if access.admin_allows(admin_permission) {
+    let grants_all = access.admin_allows(admin_permission) || access.holds_all_permissions();
+    let held = if grants_all {
         ServerPermissionSet::all()
     } else {
         access.effective_permissions()
     };
-    let asked = ServerPermissionSet::from_names(requested);
+    let allowed_extensions: BTreeSet<String> = if grants_all {
+        registered_extensions.clone()
+    } else {
+        access
+            .effective_permissions()
+            .extension_names()
+            .cloned()
+            .collect()
+    };
+    let asked = ServerPermissionSet::from_names_with_extensions(requested, registered_extensions);
     let allowed: Vec<ServerPermission> = asked
         .iter()
         .filter(|permission| held.contains(*permission))
         .collect();
+    let extensions: Vec<String> = asked
+        .extension_names()
+        .filter(|name| allowed_extensions.contains(*name))
+        .cloned()
+        .collect();
 
-    ServerPermissionSet::new(allowed)
+    ServerPermissionSet::with_extensions(allowed, extensions)
 }
 
 fn random_password() -> String {

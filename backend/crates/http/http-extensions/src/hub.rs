@@ -186,7 +186,7 @@ pub async fn install_hub_extension(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<(StatusCode, Json<ExtensionView>), ApiError> {
-    actor.require(Permission::SettingsUpdate)?;
+    actor.require(Permission::ExtensionCreate)?;
     let config = crate::hub_config(&state)?;
     let extension = state
         .extension_service
@@ -233,7 +233,7 @@ pub async fn update_hub_extension(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<ExtensionView>, ApiError> {
-    actor.require(Permission::SettingsUpdate)?;
+    actor.require(Permission::ExtensionUpdate)?;
     let config = crate::hub_config(&state)?;
     let extension = state
         .extension_service

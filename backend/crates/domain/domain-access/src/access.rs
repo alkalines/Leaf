@@ -147,6 +147,27 @@ impl ServerAccess {
             .is_some_and(|permissions| permissions.contains(permission))
     }
 
+    /// Whether the actor may use the extension-registered permission `name`
+    /// on the server.
+    #[must_use]
+    pub fn allows_extension(&self, name: &str) -> bool {
+        if !self.is_visible() {
+            return false;
+        }
+
+        if self.read_only {
+            return false;
+        }
+
+        if self.holds_all_permissions() {
+            return true;
+        }
+
+        self.subuser_permissions
+            .as_ref()
+            .is_some_and(|permissions| permissions.contains_extension(name))
+    }
+
     /// Require `permission`, distinguishing an invisible server (`404`) from a
     /// visible one the actor lacks permission for (`403`).
     ///

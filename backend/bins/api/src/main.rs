@@ -818,6 +818,7 @@ async fn build_state(
             rate_limiter.clone(),
             activity_service.clone(),
         )
+        .with_extension_points(Arc::clone(&extensions))
         .with_clock(Arc::clone(&clock))
         .with_notifier(notifications.clone()),
     );
@@ -929,10 +930,8 @@ async fn build_state(
         .with_extension_points(Arc::clone(&extensions))
         .with_host_resolver(Arc::new(panel_adapters::SystemHostResolver)),
     );
-    let mut task_types = app_servers::TaskTypeRegistry::builtin();
-    task_types
-        .apply_extension_points(&extensions)
-        .context("applying extension task types")?;
+    let task_types =
+        app_servers::TaskTypeRegistry::builtin().with_extension_points(Arc::clone(&extensions));
     let schedules = Arc::new(
         ScheduleService::new(
             Arc::new(PgScheduleRepository::new(connection.clone())),

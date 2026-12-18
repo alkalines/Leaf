@@ -34,6 +34,8 @@ pub(crate) struct ExecutionInput<'a> {
     pub storage_dir: Option<&'a Path>,
     /// Effective settings exposed as environment variables.
     pub settings: &'a BTreeMap<String, String>,
+    /// Extra environment variables describing the invocation.
+    pub extra_env: &'a [(String, String)],
     /// Bridge used by allowlisted HTTP requests.
     pub http_client: Arc<dyn ExtensionHttpClient>,
     /// Whether detailed diagnostics should be attached to errors.
@@ -41,7 +43,8 @@ pub(crate) struct ExecutionInput<'a> {
 }
 
 /// Captured output of one successful execution.
-pub(crate) struct ExecutionOutput {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecutionOutput {
     /// Captured standard output.
     pub stdout: String,
     /// Captured standard error.
@@ -139,6 +142,7 @@ impl Sandbox {
         for (key, value) in input.settings {
             env.push((setting_env_key(key), value.clone()));
         }
+        env.extend(input.extra_env.iter().cloned());
         builder.envs(&env);
 
         if input.capabilities.storage {
