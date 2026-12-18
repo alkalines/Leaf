@@ -34,7 +34,7 @@ impl MigrationTrait for Migration {
             ColumnDef::new(Servers::DockerLabels)
                 .json_binary()
                 .not_null()
-                .default(Expr::current_timestamp())
+                .default(Expr::cust("'{}'::jsonb"))
                 .to_owned(),
         ] {
             manager
