@@ -15,13 +15,13 @@ $ just test
 
 The image sets `SQLX_OFFLINE=true`. `apalis-postgres` validates its SQL with `query_file!` macros at compile time and ships a `.sqlx` cache; without the flag the macros want a live Postgres, so a clean checkout cannot compile at all. Queries the panel runs are unaffected.
 
-Every recipe that runs cargo does it through `docker compose run`, so the same commands work from a shell, from CI or from an agent: `just fmt`, `just fmt-check`, `just lint`, `just test`, `just hakari`, `just gen-api`, `just migrate`, `just pki-init`, `just agent-build`.
+Every recipe that runs cargo does it through `docker compose run`, so the same commands work from a shell, from CI or from an agent: `just fmt`, `just fmt-check`, `just lint`, `just test`, `just hakari`, `just gen-api`, `just migrate` and `just pki-init`. The runtime images are built separately by `just build-images`.
 
-The backend dev stack runs in one compose service, `panel` (profile `dev`, built from the same toolchain image): `docker/stack-init.sh` applies the migrations, creates the development certificates when they are missing, and runs the mock agent, the API and the worker under one supervisor loop. `just dev-up` builds and starts it (Postgres included), waits for `GET /api/v1/health`, and seeds the mock node `agent` at `agent:7171` on the compose network; `just dev-logs` follows it and `just dev-down` stops it. The API is published on host loopback as `127.0.0.1:8080`, which is what the Vite dev server proxies to. A second `just dev-up` reuses the cargo cache, and the certificates survive in `data/pki` until deleted.
+The backend dev stack runs from the panel runtime image (profile `dev`, built by `docker/images.Dockerfile` target `panel`): `leaf-api`, `leaf-agent`, `leaf-worker` and `db-migration` are compiled during the Docker build, and the image carries no Rust toolchain. Three compose services run one binary each: `panel` (the API), `agent` (the mock provider) and `worker` (the job worker), sharing `./data/pki` at `/data/pki`. `just dev-up` builds the panel image, starts Postgres, issues the development certificates when missing, applies the migrations, starts the three services, waits for `GET /api/v1/health`, and seeds the mock node `agent` at `agent:7171` on the compose network; `just dev-logs` follows them and `just dev-down` stops them. The API is published on host loopback as `127.0.0.1:8080`, which is what the Vite dev server proxies to. The certificates survive in `data/pki` until deleted.
 
-The frontend stays on the host: `just web` runs `bun run dev` in `frontend/`, because the Vite dev server talks to your browser.
+The frontend stays on the host: `just web` runs `bun run dev` in `frontend/`, because the Vite dev server talks to your browser. `just dev` builds every Docker image (the backend toolchain, the panel runtime and the node runtime), starts the backend dev stack with `just dev-up`, and then runs `just web`.
 
-Cranelift is a compile-speed choice. `backend/.cargo/config.toml` puts the dev profile on Cranelift with line-table debug info and leaves dependency crates on LLVM at `opt-level = 1`; the release profile stays on LLVM. The target volume caches the resulting dependency objects, which is why the first build is slow and later ones are not.
+Cranelift is a compile-speed choice. `backend/.cargo/config.toml` puts the dev profile on Cranelift with line-table debug info and leaves dependency crates on LLVM at `opt-level = 1`; the release profile stays on LLVM. The target volume caches the resulting dependency objects, so later cargo commands reuse them.
 
 If `docker compose` fails with `permission denied while trying to connect to the docker API`, your user is not in the `docker` group. Two ways out:
 
@@ -43,7 +43,7 @@ $ docker compose down --volumes
 
 ## Node (Docker)
 
-The node runs the agent plus the providers: Incus for VMs and containers, the forked Wings for game servers. It is a compose service (`docker-compose.yml`, profile `node`) built from `docker/node.Dockerfile`: a systemd-enabled Ubuntu 26.04 carrying Incus with `qemu`, `ovmf`, `qemu-system-modules-spice` and `dnsmasq` (disabled as a system unit), a nested Docker daemon for Wings, and the host tools `incusd` needs. The image boots systemd as PID 1; a baked `node-init.service` unit does the bring-up on every boot.
+The node runs the agent plus the providers: Incus for VMs and containers, the forked Wings for game servers. It is a compose service (`docker-compose.yml`, profile `node`) built from `docker/images.Dockerfile` target `node`: a systemd-enabled Ubuntu 26.04 carrying Incus with `qemu`, `ovmf`, `qemu-system-modules-spice` and `dnsmasq` (disabled as a system unit), a nested Docker daemon for Wings, and the host tools `incusd` needs. The `rust-build` and `wings-build` stages compile `leaf-agent` and Wings during the image build and copy them into `/usr/local/bin`. The image boots systemd as PID 1; a baked `node-init.service` unit does the bring-up on every boot.
 
 ```console
 $ just node-up          # build the image, start the container, wait for bring-up
@@ -67,7 +67,7 @@ Without it, bring-up prints `virtual machines UNAVAILABLE` with the reason and c
 
 | Piece | Where | Notes |
 |---|---|---|
-| Panel, agent binary, worker | Docker (toolchain) | cargo commands through `just` |
+| Panel, agent binary, worker | Docker (`panel` image) | compiled in `docker/images.Dockerfile`; `just dev-up` runs them |
 | Incus daemon | Docker (`node` service) | containers and VMs, `/dev/kvm` when present |
 | Wings fork | Docker (`node` service) | runs as root, needs the nested Docker daemon |
 | `wings-shim` | Docker (`node` service) | answers Wings' remote API; served by the agent |
@@ -118,14 +118,14 @@ The ping answers when the rules are in place. Persist them the way your distribu
 
 ## Wings
 
-The fork is a git submodule at `node/wings`. `just wings-build` compiles it in Docker with a warm Go cache and writes the binary into the `wings-out` volume; it proves the fork builds without needing Go on the host:
+The fork is a git submodule at `node/wings`. `docker/images.Dockerfile` compiles it in the `wings-build` stage and copies the binary into the node image at `/usr/local/bin/wings`, so the node image has no Go toolchain at runtime. Clone with submodules or run:
 
 ```console
 $ git submodule update --init node/wings
-$ just wings-build
+$ just node-up
 ```
 
-The node container mounts that volume at `/usr/local/bin/wings-src`. `node-init.sh` copies the binary to `/usr/local/bin/wings`; after a rebuild, run `just node-init` to pick up the new binary. The node image has no Go at runtime.
+Rebuilding the node image with `just node-up` picks up changes to the fork; `node-init.sh` checks the baked binary at bring-up.
 
 `node-init.sh` writes `/etc/pelican/config.yml` with the dev node identity and `remote: http://127.0.0.1:8081`, which is where `wings-shim` listens inside the container (served by the agent). Run Wings inside the node container as root, because Wings writes to `/etc/pelican` and manages Docker:
 

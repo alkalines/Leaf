@@ -1,11 +1,12 @@
-# The backend image copies only backend/rust-toolchain.toml from the context;
-# everything else stays out to keep the context small.
+# The images copy backend/ and node/wings/; everything else stays out to keep
+# the context small.
 .git
-node
 frontend
 docs
 openspec
 scripts
 data
 backend/target
+backend/data
+node/wings/.git
 *.log

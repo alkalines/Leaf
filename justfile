@@ -28,9 +28,8 @@ cargo-run-db := docker-cmd + " compose run --rm -T backend cargo"
 run-db := docker-cmd + " compose run --rm -T backend"
 # The same, with the PKI directory pinned for the pki subcommands.
 run-db-pki := docker-cmd + " compose run --rm -T -e API_PKI_DIR=/workspace/data/pki backend"
-# A release build written into the checkout (not the cargo-cache volume), so
-# the node container can run the binary through the shared bind mount.
-cargo-build-node := docker-cmd + " compose run --rm -T --no-deps -e CARGO_TARGET_DIR=/workspace/backend/target backend cargo"
+# The same, with the node agent's PKI directory pinned to the shared host dir.
+cargo-run-pki := docker-cmd + " compose run --rm -T --no-deps -e AGENT_PKI_DIR=/workspace/data/pki backend cargo"
 
 # List every recipe.
 default:
@@ -39,6 +38,23 @@ default:
 # Build the backend toolchain image for the current host uid/gid.
 build-toolchain:
     {{docker-cmd}} compose build --build-arg DEV_UID=$(id -u) --build-arg DEV_GID=$(id -g) backend
+
+# Build the panel runtime image (leaf-api, leaf-agent, leaf-worker,
+# db-migration) from docker/images.Dockerfile.
+build-panel:
+    {{docker-cmd}} compose --profile dev build --build-arg DEV_UID=$(id -u) --build-arg DEV_GID=$(id -g) panel
+
+# Build every Docker image: the backend toolchain, the panel runtime image and
+# the node runtime image. The panel image builds first so the node build reuses
+# the cached rust-build stage.
+build-images: build-panel
+    {{docker-cmd}} compose build --build-arg DEV_UID=$(id -u) --build-arg DEV_GID=$(id -g) backend
+    {{docker-cmd}} compose --profile node build node
+
+# Build every Docker image, start the backend dev stack, and start the frontend
+# dev server.
+dev: build-images dev-up
+    just web
 
 # Start Postgres for local development.
 dev-db:
@@ -59,17 +75,21 @@ user *args:
 
 # --- The backend dev stack --------------------------------------------------
 
-# Start the whole backend in Docker: Postgres, then one `panel` container that
-# applies the migrations, creates the development certificates and runs the
-# mock agent, the API and the worker (docker/stack-init.sh). The API is
-# published on host loopback, so the Vite dev server (`just web`) proxies to
-# it; the first boot compiles the workspace, later boots reuse the cargo cache.
-# `dev-up` also seeds the mock node `agent` and waits for the health route.
-dev-up:
-    {{docker-cmd}} compose --profile dev build --build-arg DEV_UID=$(id -u) --build-arg DEV_GID=$(id -g) panel
-    {{docker-cmd}} compose --profile dev up -d panel
-    # The first boot compiles before the API listens, so the wait is long.
-    @ok=0; for _ in $(seq 1 1800); do \
+# Build the panel runtime image and start the dev stack: Postgres, migrations,
+# development certificates when missing, then the panel API, the mock agent
+# and the job worker. The API is published on host loopback, so the Vite dev
+# server (`just web`) proxies to it. `dev-up` seeds the mock node `agent` and
+# waits for the health route.
+dev-up: build-panel
+    {{docker-cmd}} compose up -d --wait postgres
+    mkdir -p data/pki
+    # `pki init` replaces the CA, which would invalidate every issued
+    # certificate, so both commands run only when their files are missing.
+    [ -f data/pki/ca.pem ] || {{docker-cmd}} compose --profile dev run --rm -T --no-deps panel /usr/local/bin/leaf-api pki init
+    [ -f data/pki/agent.pem ] || {{docker-cmd}} compose --profile dev run --rm -T --no-deps panel /usr/local/bin/leaf-api pki issue-node agent
+    {{docker-cmd}} compose --profile dev run --rm -T --no-deps panel /usr/local/bin/db-migration
+    {{docker-cmd}} compose --profile dev up -d panel agent worker
+    @ok=0; for _ in $(seq 1 120); do \
         if curl --silent --fail --output /dev/null http://127.0.0.1:8080/api/v1/health; then \
             ok=1; break; \
         fi; \
@@ -86,37 +106,33 @@ dev-up:
 
 # Follow the stack's logs: agent, API and worker.
 dev-logs:
-    {{docker-cmd}} compose --profile dev logs -f panel
+    {{docker-cmd}} compose --profile dev logs -f panel agent worker
 
-# Stop the stack. The database, certificates and cargo cache survive.
+# Stop the stack. The database, certificates and images survive.
 dev-down:
-    {{docker-cmd}} compose --profile dev stop panel
+    {{docker-cmd}} compose --profile dev stop panel agent worker
 
 # Create the development certificate authority and the panel client certificate.
 pki-init:
-    {{cargo-run}} run -p leaf-agent -- --pki-init
+    {{cargo-run-pki}} run -q -p leaf-agent -- --pki-init
 
 # Issue this node's serving certificate from the development CA.
 agent-issue-cert:
-    {{cargo-run}} run -p leaf-agent -- --issue-node-cert
-
-# Build the release agent binary the node container runs, into the shared
-# checkout. The node image carries no Rust; this is the one compile step
-# between the toolchain and a running node agent.
-agent-build:
-    {{cargo-build-node}} build --release -p leaf-agent
+    {{cargo-run-pki}} run -q -p leaf-agent -- --issue-node-cert
 
 # Run the node agent with real providers, inside the node container: Incus
 # through the container's own socket, Wings against the shim it serves.
 # `node-agent.sh` pins AGENT_PROVIDER, AGENT_BIND and the shared PKI path.
-agent-real: agent-build
+agent-real:
     {{docker-cmd}} compose --profile node exec -T node /usr/local/bin/node-agent.sh
 
-# Bring the node runtime up: build the image, start the container (systemd as
-# PID 1), and wait for node-init to report the runtime ready. Idempotent; on
-# a host without /dev/kvm it reports that VMs are unavailable and continues.
+# Bring the node runtime up: build the image (agent and Wings included), start
+# the container (systemd as PID 1), and wait for node-init to report the
+# runtime ready. Idempotent; on a host without /dev/kvm it reports that VMs
+# are unavailable and continues.
 node-up:
     {{docker-cmd}} compose --profile node build node
+    mkdir -p data/pki
     {{docker-cmd}} compose --profile node up -d node
     # `compose logs` spans every container generation, so the wait reads only
     # the current one: `docker logs <id>` on the id `up` created. node-init
@@ -127,7 +143,7 @@ node-up:
         if {{docker-cmd}} logs "$cid" 2>/dev/null | grep -q "node-init: node runtime ready"; then \
             echo "node-up: the node runtime is ready"; exit 0; \
         fi; \
-        if {{docker-cmd}} logs "$cid" 2>/dev/null | grep -q "node-init: .*\(cannot start\|never\|not running\|does not answer\)"; then \
+        if {{docker-cmd}} logs "$cid" 2>/dev/null | grep -q "node-init: .*\(cannot start\|never\|not running\|does not answer\|missing\)"; then \
             echo "node-up: the node runtime failed to come up; see docker logs $cid" >&2; exit 1; \
         fi; \
         if [ -z "$({{docker-cmd}} inspect --format '{{"{{"}}.State.Running}}' "$cid" 2>/dev/null | grep true)" ]; then \
@@ -137,7 +153,7 @@ node-up:
     done; \
     echo "node-up: the node runtime did not report ready within 10 minutes; see docker logs $cid" >&2; exit 1
 
-# Re-run the bring-up inside a live node container (e.g. after wings-build).
+# Re-run the bring-up inside a live node container.
 node-init:
     {{docker-cmd}} compose --profile node exec -T node /usr/local/bin/node-init.sh
 
@@ -161,11 +177,6 @@ node-clean:
     # The volume name carries the compose project name (the directory), so it
     # is resolved from compose rather than hardcoded.
     {{docker-cmd}} volume rm -f $({{docker-cmd}} compose --profile node config --format json | jq -r '.volumes["incus-state"].name')
-
-# Build the forked Wings in Docker with a warm Go cache, into the wings-out
-# volume the node service mounts.
-wings-build:
-    {{docker-cmd}} compose run --rm -T wings-build
 
 # --- Windows-only fallbacks -----------------------------------------------
 # The WSL2 guest as the node, for a Windows workstation that wants host-native

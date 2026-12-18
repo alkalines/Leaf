@@ -15,24 +15,16 @@ outcome on its own.
 | [Bun](https://bun.sh) | the frontend, its tests and its build |
 | [`just`](https://github.com/casey/just) | every command in this repository |
 
-Nothing else goes on the host. Rust, nightly with Cranelift, mold, protoc, `cargo-nextest` and `cargo-hakari` live in `docker/backend.Dockerfile`; Incus, the nested Docker daemon and the Wings runtime live in `docker/node.Dockerfile`. A Windows workstation can still use a WSL2 guest with host-native Incus as a fallback (see [`docs/agents/environment.md`](docs/agents/environment.md)).
+Nothing else goes on the host. Rust, nightly with Cranelift, mold, protoc, `cargo-nextest` and `cargo-hakari` live in `docker/backend.Dockerfile`; the panel and node runtime images, with their binaries compiled during the build, are built from `docker/images.Dockerfile`; Incus, the nested Docker daemon and the Wings runtime live in the node runtime image. A Windows workstation can still use a WSL2 guest with host-native Incus as a fallback (see [`docs/agents/environment.md`](docs/agents/environment.md)).
 
 ## First setup
 
 ```console
 $ git clone --recurse-submodules <this repository>
-$ just build-toolchain   # once, and after a toolchain change
-$ just dev-up            # the whole backend in Docker, on 127.0.0.1:8080
-$ just web               # Vite on http://localhost:5173
+$ just dev               # build every image, start the backend stack, and start Vite
 ```
 
-`just dev-up` starts Postgres and one `panel` container that applies the
-migrations, creates the development certificates and runs the mock agent, the
-API and the worker, then seeds the mock node `agent` so a server can be created
-right away. `just dev-logs` follows the stack, `just dev-down` stops it, and a
-second `just dev-up` reuses the cargo cache. Register the first account at
-`http://localhost:5173/register`: the first account of a fresh panel
-administers it.
+`just dev` builds every Docker image (the backend toolchain, the panel runtime and the node runtime), starts the backend dev stack, and then starts the Vite dev server on `http://localhost:5173`. The stack runs from the panel runtime image: Postgres, migrations, development certificates when missing, the panel API, the mock agent and the job worker, with the mock node `agent` seeded so a server can be created right away. The containers run prebuilt binaries from the image. `just dev-up` starts the backend stack alone; `just dev-logs` follows it and `just dev-down` stops it. Register the first account at `http://localhost:5173/register`: the first account of a fresh panel administers it.
 
 The node is separate: `just node-up` starts the Docker node container (Incus,
 the nested Docker daemon, the Wings runtime), the same command on Linux and
