@@ -27,9 +27,12 @@ Content-Type: application/json
 Authorization: Bearer <token_id>.<token>
 ```
 
-The shim checks the `Authorization` header and refuses anything else. A 4xx is
-not retried by Wings; a 5xx is retried with exponential backoff for 30 seconds,
-so a deliberate refusal must be a 4xx.
+The shim checks the `Authorization` header and refuses anything else with `403`,
+including an unknown, wrong, or expired node credential. A 4xx is not retried
+by Wings; a 5xx is retried with exponential backoff for 30 seconds, so a
+deliberate refusal must be a 4xx. The credential's token id names the calling
+node, and a server addressed by the request must belong to that node or to one
+of the two nodes of an active transfer; otherwise the answer is `403`.
 
 ## Endpoints
 
@@ -38,7 +41,7 @@ what Wings does with it.
 
 ### `GET /servers?page=0&per_page=50`
 
-The boot list: every server this node should run.
+The boot list: every server assigned to the calling node.
 
 ```json
 {
@@ -76,7 +79,9 @@ One server's configuration, fetched before the process starts.
 ```
 
 A `404` here means the panel does not know the server, and Wings drops it from
-its list.
+its list. A server assigned to another node answers `403`, except while an
+active transfer includes the calling node as either end; then both the old and
+the new node may read the server's details.
 
 ### `GET /servers/{uuid}/install`
 
@@ -96,8 +101,11 @@ The installation script, used on a first install and on a reinstall.
 { "successful": true, "reinstall": false }
 ```
 
-The shim records the outcome. An empty body with `204` is what Wings expects
-back.
+The shim records the outcome and moves the server's state: success leaves
+`installing` and records the install time, failure becomes `install_failed`, or
+`reinstall_failed` when the report marks a reinstall. A suspended server stays
+suspended, and a server created from a backup starts its recorded restore once
+the install completes. An empty body with `204` is what Wings expects back.
 
 ### `POST /servers/{uuid}/archive`
 
@@ -107,7 +115,9 @@ back.
 
 ### `POST /servers/{uuid}/transfer/{state}`
 
-`{state}` is `success` or `failure`, and the body is empty.
+`{state}` is `success` or `failure`, and the body is empty. Only the new node
+may report `success`; the old node's success answers `403`. Either node may
+report `failure`. A report without an active transfer answers `409`.
 
 ### `POST /servers/{uuid}/container/status`
 
@@ -115,13 +125,17 @@ back.
 { "data": { "previous_state": "starting", "new_state": "running" } }
 ```
 
-Wings reports every state change here. The shim records it, so the agent can
-report the instance's state without asking Wings directly.
+Wings reports every state change here. The shim records it and uses the latest
+reported state for the server's condition while it is fresh, discarding it
+after the freshness window.
 
 ### `POST /servers/reset`
 
 Empty body. Wings calls it once after boot, to clear servers it left in
-`installing` or `restoring`.
+`installing` or `restoring_backup`: those return to their prior state, an
+interrupted restore is recorded as failed with a node-restart reason, and
+in-progress transfers involving the node are marked failed. Suspended and
+failed install states remain.
 
 ### `POST /activity`
 
@@ -134,7 +148,7 @@ Empty body. Wings calls it once after boot, to clear servers it left in
 ```json
 {
   "type": "password",
-  "username": "user",
+  "username": "user.server",
   "password": "secret",
   "ip": "127.0.0.1",
   "session_id": null,
@@ -142,14 +156,19 @@ Empty body. Wings calls it once after boot, to clear servers it left in
 }
 ```
 
-The response names the server and its permissions:
+`type` is `password` or `public_key`; for `public_key`, `password` carries the
+authorized key line. `username` is the user's username and the server's full or
+short identifier separated by a dot. The response names the server and its
+permissions:
 
 ```json
 { "server": "<uuid>", "user": "user", "permissions": ["*"] }
 ```
 
-A `4xx` here is Wings' "invalid credentials" path, so the shim must answer `401`
-for a wrong pair rather than `200` with an empty body.
+A `4xx` here is Wings' "invalid credentials" path, so the shim answers `401`
+for a wrong password or key, `403` when the user lacks `file.sftp` (with a
+`server:sftp.deny` activity record), and `429` after repeated failures inside
+the throttle window.
 
 ### `GET /backups/{backup}?size={bytes}`
 

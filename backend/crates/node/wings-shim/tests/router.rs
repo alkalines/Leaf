@@ -1,21 +1,46 @@
 //! Router tests: every endpoint of `ENDPOINTS.md`, against the real router.
 
+use std::sync::Arc;
+
 use agent_core::state::InstanceState;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use jiff::Timestamp;
+use leaf_kernel::clock::{Clock, FixedClock};
 use tower::ServiceExt;
-use wings_shim::{Credentials, InstallScript, ServerRecord, Shim};
+use wings_shim::{
+    Credentials, InstallScript, STATUS_FRESHNESS_SECS, ServerRecord, ServerState, SftpAccess,
+    SftpAccount, Shim, TransferRecord, TransferStatus,
+};
+
+const UUID: &str = "6a1c1f1e-0000-4000-8000-0000000000b1";
+const OTHER_UUID: &str = "6a1c1f1e-0000-4000-8000-0000000000b2";
+const SHORT_ID: &str = "6a1c1f1e";
+const NODE: &str = "leaf-dev-node";
+const NODE_B: &str = "leaf-dev-node-b";
+const NODE_B_TOKEN: &str = "Bearer leaf-dev-node-b.leaf-dev-token-b";
+
+fn at(text: &str) -> Timestamp {
+    text.parse().expect("a timestamp")
+}
+
+fn fixed_clock(text: &str) -> (FixedClock, Arc<dyn Clock>) {
+    let clock = FixedClock::new(at(text));
+    (clock.clone(), Arc::new(clock))
+}
 
 /// The credentials the dev config names.
 fn credentials() -> Credentials {
-    Credentials::new("leaf-dev-node", "leaf-dev-token")
+    Credentials::new(NODE, "leaf-dev-token")
 }
 
-/// A shim with one server, as the agent's data arrives.
-fn shim_with_server() -> Shim {
-    let shim = Shim::new(credentials());
-    shim.put(ServerRecord {
-        uuid: "6a1c1f1e-0000-4000-8000-0000000000b1".to_owned(),
+fn node_b_credentials() -> Credentials {
+    Credentials::new(NODE_B, "leaf-dev-token-b")
+}
+
+fn record_with_state(uuid: &str, state: InstanceState) -> ServerRecord {
+    ServerRecord {
+        uuid: uuid.to_owned(),
         settings: serde_json::json!({ "image": "images:alpine/3.22" }),
         process_configuration: serde_json::json!({ "startup": { "command": "sh" } }),
         install: InstallScript {
@@ -23,9 +48,14 @@ fn shim_with_server() -> Shim {
             entrypoint: "ash".to_owned(),
             script: "echo installing".to_owned(),
         },
-        state: InstanceState::Stopped,
-    });
+        state,
+    }
+}
 
+/// A shim with one server, as the agent's data arrives.
+fn shim_with_server() -> Shim {
+    let shim = Shim::new(credentials());
+    shim.put(record_with_state(UUID, InstanceState::Stopped));
     shim
 }
 
@@ -34,9 +64,10 @@ fn app(shim: Shim) -> axum::Router {
     shim.router()
 }
 
-/// Send one request, with the credentials the shim accepts.
-async fn send(
+/// Send one request with an explicit bearer token.
+async fn send_as(
     app: &axum::Router,
+    authorization: &str,
     method: &str,
     uri: &str,
     body: Option<&str>,
@@ -44,7 +75,7 @@ async fn send(
     let builder = Request::builder()
         .method(method)
         .uri(uri)
-        .header("authorization", "Bearer leaf-dev-node.leaf-dev-token");
+        .header("authorization", authorization);
 
     let request = match body {
         Some(body) => builder
@@ -60,6 +91,72 @@ async fn send(
         .expect("the router answers")
 }
 
+/// Send one request, with the credentials the shim accepts.
+async fn send(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    body: Option<&str>,
+) -> axum::response::Response {
+    send_as(
+        app,
+        "Bearer leaf-dev-node.leaf-dev-token",
+        method,
+        uri,
+        body,
+    )
+    .await
+}
+
+async fn body_json(response: axum::response::Response) -> serde_json::Value {
+    let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .expect("a readable body");
+    serde_json::from_slice(&body).expect("a JSON body")
+}
+
+fn sftp_password_body(username: &str, password: &str) -> String {
+    serde_json::json!({
+        "type": "password",
+        "username": username,
+        "password": password,
+        "ip": "127.0.0.1",
+        "session_id": null,
+        "client_version": null,
+    })
+    .to_string()
+}
+
+fn sftp_key_body(username: &str, key: &str) -> String {
+    serde_json::json!({
+        "type": "public_key",
+        "username": username,
+        "password": key,
+        "ip": "127.0.0.1",
+    })
+    .to_string()
+}
+
+fn owner_account() -> SftpAccount {
+    SftpAccount {
+        username: "owner".to_owned(),
+        server: UUID.to_owned(),
+        password: Some("secret".to_owned()),
+        ssh_keys: Vec::new(),
+        access: SftpAccess::Owner,
+    }
+}
+
+fn transfer_to_node_b(allocations: Vec<String>, backups: Vec<String>) -> TransferRecord {
+    TransferRecord {
+        uuid: UUID.to_owned(),
+        source_node: NODE.to_owned(),
+        target_node: NODE_B.to_owned(),
+        allocations,
+        backups,
+    }
+}
+
 #[tokio::test]
 async fn the_boot_list_carries_the_servers_and_their_meta() {
     let app = app(shim_with_server());
@@ -67,16 +164,29 @@ async fn the_boot_list_carries_the_servers_and_their_meta() {
     let response = send(&app, "GET", "/api/remote/servers?page=0&per_page=50", None).await;
     assert_eq!(response.status(), StatusCode::OK);
 
-    let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
-        .await
-        .expect("a readable body");
-    let page: serde_json::Value = serde_json::from_slice(&body).expect("a page");
-    assert_eq!(
-        page["data"][0]["uuid"],
-        "6a1c1f1e-0000-4000-8000-0000000000b1"
-    );
+    let page = body_json(response).await;
+    assert_eq!(page["data"][0]["uuid"], UUID);
     assert_eq!(page["data"][0]["settings"]["image"], "images:alpine/3.22");
     assert_eq!(page["meta"]["last_page"], 1);
+    assert_eq!(page["meta"]["total"], 1);
+}
+
+#[tokio::test]
+async fn the_boot_list_only_carries_the_calling_nodes_servers() {
+    let shim = shim_with_server();
+    shim.put_on(
+        "node-other",
+        record_with_state(OTHER_UUID, InstanceState::Running),
+    );
+    let app = app(shim);
+
+    let response = send(&app, "GET", "/api/remote/servers?page=0&per_page=50", None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let page = body_json(response).await;
+    let data = page["data"].as_array().expect("a list");
+    assert_eq!(data.len(), 1);
+    assert_eq!(data[0]["uuid"], UUID);
     assert_eq!(page["meta"]["total"], 1);
 }
 
@@ -87,10 +197,7 @@ async fn an_empty_node_still_reports_one_page() {
     let response = send(&app, "GET", "/api/remote/servers?page=0&per_page=50", None).await;
     assert_eq!(response.status(), StatusCode::OK);
 
-    let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
-        .await
-        .expect("a readable body");
-    let page: serde_json::Value = serde_json::from_slice(&body).expect("a page");
+    let page = body_json(response).await;
     assert_eq!(page["data"], serde_json::Value::Array(Vec::new()));
     assert_eq!(page["meta"]["last_page"], 1);
 }
@@ -98,15 +205,11 @@ async fn an_empty_node_still_reports_one_page() {
 #[tokio::test]
 async fn one_server_answers_its_configuration() {
     let app = app(shim_with_server());
-    let uuid = "6a1c1f1e-0000-4000-8000-0000000000b1";
 
-    let response = send(&app, "GET", &format!("/api/remote/servers/{uuid}"), None).await;
+    let response = send(&app, "GET", &format!("/api/remote/servers/{UUID}"), None).await;
     assert_eq!(response.status(), StatusCode::OK);
 
-    let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
-        .await
-        .expect("a readable body");
-    let config: serde_json::Value = serde_json::from_slice(&body).expect("a config");
+    let config = body_json(response).await;
     assert_eq!(config["settings"]["image"], "images:alpine/3.22");
     assert_eq!(config["process_configuration"]["startup"]["command"], "sh");
 }
@@ -120,71 +223,515 @@ async fn an_unknown_server_is_a_404() {
 }
 
 #[tokio::test]
+async fn a_foreign_node_is_refused_with_403() {
+    let shim = shim_with_server().with_node(node_b_credentials());
+    let app = app(shim);
+
+    let response = send_as(
+        &app,
+        NODE_B_TOKEN,
+        "GET",
+        &format!("/api/remote/servers/{UUID}"),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn an_expired_credential_is_refused_with_403() {
+    let (_, clock) = fixed_clock("2026-12-17T12:00:00Z");
+    let expired = Credentials::expiring(NODE, "leaf-dev-token", at("2026-12-17T11:00:00Z"));
+    let app = app(Shim::new(expired).with_clock(clock));
+
+    let response = send(&app, "GET", "/api/remote/servers?page=0&per_page=50", None).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn the_old_and_new_nodes_read_details_during_a_transfer() {
+    let shim = shim_with_server().with_node(node_b_credentials());
+    shim.begin_transfer(transfer_to_node_b(vec!["alloc-b".to_owned()], Vec::new()));
+    let app = app(shim);
+
+    let old = send(&app, "GET", &format!("/api/remote/servers/{UUID}"), None).await;
+    assert_eq!(old.status(), StatusCode::OK);
+
+    let new = send_as(
+        &app,
+        NODE_B_TOKEN,
+        "GET",
+        &format!("/api/remote/servers/{UUID}"),
+        None,
+    )
+    .await;
+    assert_eq!(new.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn an_interrupted_install_is_reset_by_a_node_restart() {
+    let shim = Shim::new(credentials());
+    shim.put(record_with_state(UUID, InstanceState::Provisioning));
+    assert!(shim.begin_install(UUID));
+    assert_eq!(shim.daemon_state_of(UUID), Some(ServerState::Installing));
+    let app = app(shim.clone());
+
+    let reset = send(&app, "POST", "/api/remote/servers/reset", None).await;
+    assert_eq!(reset.status(), StatusCode::NO_CONTENT);
+    assert_eq!(shim.daemon_state_of(UUID), Some(ServerState::Running));
+}
+
+#[tokio::test]
+async fn an_interrupted_restore_is_marked_failed_by_a_node_restart() {
+    let shim = shim_with_server();
+    assert!(shim.begin_restore(UUID));
+    assert_eq!(
+        shim.daemon_state_of(UUID),
+        Some(ServerState::RestoringBackup)
+    );
+    let app = app(shim.clone());
+
+    let reset = send(&app, "POST", "/api/remote/servers/reset", None).await;
+    assert_eq!(reset.status(), StatusCode::NO_CONTENT);
+    assert_eq!(shim.daemon_state_of(UUID), Some(ServerState::Stopped));
+    assert!(shim.reports().iter().any(|(what, outcome)| {
+        what == &format!("restore {UUID}") && outcome.contains("node restarted")
+    }));
+}
+
+#[tokio::test]
+async fn an_interrupted_transfer_is_marked_failed_by_a_node_restart() {
+    let shim = shim_with_server();
+    shim.begin_transfer(transfer_to_node_b(vec!["alloc-b".to_owned()], Vec::new()));
+    assert_eq!(shim.reserved_allocations(), vec!["alloc-b".to_owned()]);
+    let app = app(shim.clone());
+
+    let reset = send(&app, "POST", "/api/remote/servers/reset", None).await;
+    assert_eq!(reset.status(), StatusCode::NO_CONTENT);
+    assert!(matches!(
+        shim.transfer_status(UUID),
+        Some(TransferStatus::Failed(reason)) if reason.contains("node restarted")
+    ));
+    assert_eq!(shim.reserved_allocations(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn the_owner_authenticates_over_sftp_with_the_short_server_id() {
+    let shim = shim_with_server();
+    shim.put_sftp_account(owner_account());
+    let app = app(shim);
+
+    let short = send(
+        &app,
+        "POST",
+        "/api/remote/sftp/auth",
+        Some(&sftp_password_body(&format!("owner.{SHORT_ID}"), "secret")),
+    )
+    .await;
+    assert_eq!(short.status(), StatusCode::OK);
+    let body = body_json(short).await;
+    assert_eq!(body["server"], UUID);
+    assert_eq!(body["user"], "owner");
+    assert_eq!(body["permissions"], serde_json::json!(["*"]));
+
+    let full = send(
+        &app,
+        "POST",
+        "/api/remote/sftp/auth",
+        Some(&sftp_password_body(&format!("owner.{UUID}"), "secret")),
+    )
+    .await;
+    assert_eq!(full.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn an_ssh_key_authenticates_over_sftp() {
+    let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAItest owner@host";
+    let shim = shim_with_server();
+    shim.put_sftp_account(SftpAccount {
+        username: "owner".to_owned(),
+        server: UUID.to_owned(),
+        password: None,
+        ssh_keys: vec![key.to_owned()],
+        access: SftpAccess::Owner,
+    });
+    let app = app(shim);
+
+    let response = send(
+        &app,
+        "POST",
+        "/api/remote/sftp/auth",
+        Some(&sftp_key_body(&format!("owner.{SHORT_ID}"), key)),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_subuser_with_file_sftp_is_accepted() {
+    let shim = shim_with_server();
+    shim.put_sftp_account(SftpAccount {
+        username: "member".to_owned(),
+        server: UUID.to_owned(),
+        password: Some("secret".to_owned()),
+        ssh_keys: Vec::new(),
+        access: SftpAccess::Subuser {
+            permissions: vec!["file.read".to_owned(), "file.sftp".to_owned()],
+        },
+    });
+    let app = app(shim);
+
+    let response = send(
+        &app,
+        "POST",
+        "/api/remote/sftp/auth",
+        Some(&sftp_password_body(&format!("member.{SHORT_ID}"), "secret")),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = body_json(response).await;
+    assert_eq!(
+        body["permissions"],
+        serde_json::json!(["file.read", "file.sftp"])
+    );
+}
+
+#[tokio::test]
+async fn a_subuser_without_sftp_permission_is_refused_and_denied() {
+    let shim = shim_with_server();
+    shim.put_sftp_account(SftpAccount {
+        username: "member".to_owned(),
+        server: UUID.to_owned(),
+        password: Some("secret".to_owned()),
+        ssh_keys: Vec::new(),
+        access: SftpAccess::Subuser {
+            permissions: vec!["file.read".to_owned()],
+        },
+    });
+    let app = app(shim.clone());
+
+    let response = send(
+        &app,
+        "POST",
+        "/api/remote/sftp/auth",
+        Some(&sftp_password_body(&format!("member.{SHORT_ID}"), "secret")),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(shim.activity().iter().any(|event| {
+        event.event == "server:sftp.deny"
+            && event.server == UUID
+            && event.user.as_deref() == Some("member")
+    }));
+}
+
+#[tokio::test]
+async fn a_wrong_sftp_password_is_401() {
+    let shim = shim_with_server();
+    shim.put_sftp_account(owner_account());
+    let app = app(shim);
+
+    let response = send(
+        &app,
+        "POST",
+        "/api/remote/sftp/auth",
+        Some(&sftp_password_body(&format!("owner.{SHORT_ID}"), "wrong")),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn repeated_sftp_failures_are_throttled() {
+    let (clock, shared) = fixed_clock("2026-12-17T12:00:00Z");
+    let shim = shim_with_server().with_clock(shared);
+    shim.put_sftp_account(owner_account());
+    let app = app(shim);
+    let body = sftp_password_body(&format!("owner.{SHORT_ID}"), "wrong");
+
+    for _ in 0..5 {
+        let response = send(&app, "POST", "/api/remote/sftp/auth", Some(&body)).await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    let throttled = send(&app, "POST", "/api/remote/sftp/auth", Some(&body)).await;
+    assert_eq!(throttled.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    clock.advance(61);
+    let after_window = send(&app, "POST", "/api/remote/sftp/auth", Some(&body)).await;
+    assert_eq!(after_window.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
 async fn the_install_script_answers_and_the_outcome_is_recorded() {
     let shim = shim_with_server();
     let app = app(shim.clone());
-    let uuid = "6a1c1f1e-0000-4000-8000-0000000000b1";
 
     let script = send(
         &app,
         "GET",
-        &format!("/api/remote/servers/{uuid}/install"),
+        &format!("/api/remote/servers/{UUID}/install"),
         None,
     )
     .await;
     assert_eq!(script.status(), StatusCode::OK);
+    let script = body_json(script).await;
+    assert_eq!(
+        script["container_image"],
+        "ghcr.io/pelican/installers:alpine"
+    );
+    assert_eq!(script["entrypoint"], "ash");
+    assert_eq!(script["script"], "echo installing");
 
     let report = send(
         &app,
         "POST",
-        &format!("/api/remote/servers/{uuid}/install"),
+        &format!("/api/remote/servers/{UUID}/install"),
         Some(r#"{ "successful": true, "reinstall": false }"#),
     )
     .await;
     assert_eq!(report.status(), StatusCode::NO_CONTENT);
-    assert!(shim.reports().contains(&(
-        "6a1c1f1e-0000-4000-8000-0000000000b1".to_owned(),
-        "installed".to_owned()
-    )));
+    assert!(
+        shim.reports()
+            .contains(&(UUID.to_owned(), "installed".to_owned()))
+    );
+}
+
+#[tokio::test]
+async fn install_success_leaves_installing_and_records_install_time() {
+    let (clock, shared) = fixed_clock("2026-12-17T12:00:00Z");
+    let shim = Shim::new(credentials()).with_clock(shared);
+    shim.put(record_with_state(UUID, InstanceState::Provisioning));
+    assert!(shim.begin_install(UUID));
+    let app = app(shim.clone());
+
+    let report = send(
+        &app,
+        "POST",
+        &format!("/api/remote/servers/{UUID}/install"),
+        Some(r#"{ "successful": true, "reinstall": false }"#),
+    )
+    .await;
+    assert_eq!(report.status(), StatusCode::NO_CONTENT);
+    assert_eq!(shim.daemon_state_of(UUID), Some(ServerState::Running));
+    assert_eq!(shim.install_time_of(UUID), Some(clock.now()));
+}
+
+#[tokio::test]
+async fn reinstall_failure_becomes_reinstall_failed() {
+    let shim = shim_with_server();
+    assert!(shim.begin_install(UUID));
+    let app = app(shim.clone());
+
+    let report = send(
+        &app,
+        "POST",
+        &format!("/api/remote/servers/{UUID}/install"),
+        Some(r#"{ "successful": false, "reinstall": true }"#),
+    )
+    .await;
+    assert_eq!(report.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        shim.daemon_state_of(UUID),
+        Some(ServerState::ReinstallFailed)
+    );
+}
+
+#[tokio::test]
+async fn a_suspended_server_stays_suspended_after_install() {
+    let shim = shim_with_server();
+    assert!(shim.suspend(UUID));
+    assert!(shim.begin_install(UUID));
+    let app = app(shim.clone());
+
+    let report = send(
+        &app,
+        "POST",
+        &format!("/api/remote/servers/{UUID}/install"),
+        Some(r#"{ "successful": true, "reinstall": false }"#),
+    )
+    .await;
+    assert_eq!(report.status(), StatusCode::NO_CONTENT);
+    assert!(shim.is_suspended(UUID));
+}
+
+#[tokio::test]
+async fn a_server_created_from_backup_starts_its_restore_after_install() {
+    let shim = Shim::new(credentials());
+    shim.put(record_with_state(UUID, InstanceState::Provisioning));
+    assert!(shim.schedule_restore(UUID, "backup-1"));
+    assert!(shim.begin_install(UUID));
+    let app = app(shim.clone());
+
+    let report = send(
+        &app,
+        "POST",
+        &format!("/api/remote/servers/{UUID}/install"),
+        Some(r#"{ "successful": true, "reinstall": false }"#),
+    )
+    .await;
+    assert_eq!(report.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        shim.daemon_state_of(UUID),
+        Some(ServerState::RestoringBackup)
+    );
+    assert!(shim.reports().iter().any(|(what, outcome)| {
+        what == &format!("restore {UUID}") && outcome.contains("backup-1")
+    }));
+}
+
+#[tokio::test]
+async fn the_new_node_reports_transfer_success_and_the_server_and_backups_move() {
+    let shim = shim_with_server().with_node(node_b_credentials());
+    shim.put_backup(UUID, "backup-listed", NODE);
+    shim.put_backup(UUID, "backup-unlisted", NODE);
+    shim.put_backup("other-server", "backup-other", "other-node");
+    shim.begin_transfer(transfer_to_node_b(
+        vec!["alloc-b".to_owned()],
+        vec!["backup-listed".to_owned()],
+    ));
+    let app = app(shim.clone());
+
+    let response = send_as(
+        &app,
+        NODE_B_TOKEN,
+        "POST",
+        &format!("/api/remote/servers/{UUID}/transfer/success"),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(shim.server_node(UUID).as_deref(), Some(NODE_B));
+    assert_eq!(shim.server_allocations(UUID), vec!["alloc-b".to_owned()]);
+    assert_eq!(shim.backup_node("backup-listed").as_deref(), Some(NODE_B));
+    assert_eq!(shim.backup_node("backup-unlisted"), None);
+    assert_eq!(
+        shim.backup_node("backup-other").as_deref(),
+        Some("other-node")
+    );
+    assert_eq!(shim.transfer_status(UUID), Some(TransferStatus::Succeeded));
+    assert!(
+        shim.reports()
+            .iter()
+            .any(|(what, outcome)| { what == &format!("delete copy {UUID}") && outcome == NODE })
+    );
+}
+
+#[tokio::test]
+async fn the_old_node_success_report_is_refused_with_403() {
+    let shim = shim_with_server().with_node(node_b_credentials());
+    shim.begin_transfer(transfer_to_node_b(vec!["alloc-b".to_owned()], Vec::new()));
+    let app = app(shim.clone());
+
+    let response = send(
+        &app,
+        "POST",
+        &format!("/api/remote/servers/{UUID}/transfer/success"),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(shim.transfer_status(UUID), Some(TransferStatus::Active));
+}
+
+#[tokio::test]
+async fn a_transfer_failure_from_either_node_fails_and_releases_allocations() {
+    for token in ["Bearer leaf-dev-node.leaf-dev-token", NODE_B_TOKEN] {
+        let shim = shim_with_server().with_node(node_b_credentials());
+        shim.begin_transfer(transfer_to_node_b(vec!["alloc-b".to_owned()], Vec::new()));
+        let app = app(shim.clone());
+
+        let response = send_as(
+            &app,
+            token,
+            "POST",
+            &format!("/api/remote/servers/{UUID}/transfer/failure"),
+            None,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        assert!(matches!(
+            shim.transfer_status(UUID),
+            Some(TransferStatus::Failed(_))
+        ));
+        assert_eq!(shim.reserved_allocations(), Vec::<String>::new());
+        assert_eq!(shim.server_node(UUID).as_deref(), Some(NODE));
+    }
+}
+
+#[tokio::test]
+async fn a_transfer_report_without_an_active_transfer_is_a_409() {
+    let app = app(shim_with_server());
+
+    for state in ["success", "failure"] {
+        let response = send(
+            &app,
+            "POST",
+            &format!("/api/remote/servers/{UUID}/transfer/{state}"),
+            None,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+    }
 }
 
 #[tokio::test]
 async fn a_state_change_is_recorded_and_read_back() {
     let shim = shim_with_server();
     let app = app(shim.clone());
-    let uuid = "6a1c1f1e-0000-4000-8000-0000000000b1";
 
     let posted = send(
         &app,
         "POST",
-        &format!("/api/remote/servers/{uuid}/container/status"),
+        &format!("/api/remote/servers/{UUID}/container/status"),
         Some(r#"{ "data": { "previous_state": "offline", "new_state": "running" } }"#),
     )
     .await;
     assert_eq!(posted.status(), StatusCode::NO_CONTENT);
 
-    assert_eq!(shim.state_of(uuid), Some(InstanceState::Running));
+    assert_eq!(shim.state_of(UUID), Some(InstanceState::Running));
+}
+
+#[tokio::test]
+async fn container_status_is_used_while_fresh_and_discarded_when_stale() {
+    let (clock, shared) = fixed_clock("2026-12-17T12:00:00Z");
+    let shim = shim_with_server().with_clock(shared);
+    let app = app(shim.clone());
+
+    let posted = send(
+        &app,
+        "POST",
+        &format!("/api/remote/servers/{UUID}/container/status"),
+        Some(r#"{ "data": { "previous_state": "offline", "new_state": "running" } }"#),
+    )
+    .await;
+    assert_eq!(posted.status(), StatusCode::NO_CONTENT);
+    assert_eq!(shim.state_of(UUID), Some(InstanceState::Running));
+
+    clock.advance(STATUS_FRESHNESS_SECS + 1);
+    assert_eq!(shim.state_of(UUID), Some(InstanceState::Stopped));
 }
 
 #[tokio::test]
 async fn archive_transfer_reset_and_activity_are_recorded() {
-    let shim = shim_with_server();
+    let shim = shim_with_server().with_node(node_b_credentials());
     let app = app(shim.clone());
-    let uuid = "6a1c1f1e-0000-4000-8000-0000000000b1";
 
     let archive = send(
         &app,
         "POST",
-        &format!("/api/remote/servers/{uuid}/archive"),
+        &format!("/api/remote/servers/{UUID}/archive"),
         Some(r#"{ "successful": true }"#),
     )
     .await;
     assert_eq!(archive.status(), StatusCode::NO_CONTENT);
 
-    let transfer = send(
+    shim.begin_transfer(transfer_to_node_b(Vec::new(), Vec::new()));
+    let transfer = send_as(
         &app,
+        NODE_B_TOKEN,
         "POST",
-        &format!("/api/remote/servers/{uuid}/transfer/success"),
+        &format!("/api/remote/servers/{UUID}/transfer/success"),
         None,
     )
     .await;
@@ -210,7 +757,7 @@ async fn archive_transfer_reset_and_activity_are_recorded() {
 }
 
 #[tokio::test]
-async fn a_request_without_the_token_pair_is_refused_as_a_client_error() {
+async fn a_request_without_the_token_pair_is_refused_with_403() {
     let app = app(shim_with_server());
 
     let response = axum::Router::clone(&app)
@@ -226,7 +773,7 @@ async fn a_request_without_the_token_pair_is_refused_as_a_client_error() {
         .expect("the router answers");
 
     // A 4xx is what stops Wings' backoff, so a refusal must never be a 5xx.
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]
@@ -242,10 +789,7 @@ async fn backup_upload_and_restore_are_recorded() {
     )
     .await;
     assert_eq!(parts.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(parts.into_body(), 64 * 1024)
-        .await
-        .expect("a readable body");
-    let problem: serde_json::Value = serde_json::from_slice(&body).expect("a body");
+    let problem = body_json(parts).await;
     assert_eq!(problem["parts"][0]["part_number"], 1);
 
     let uploaded = send(&app, "POST", "/api/remote/backups/some-backup", Some("{}")).await;
@@ -276,10 +820,7 @@ async fn an_endpoint_outside_the_contract_answers_404_naming_the_path() {
     let response = send(&app, "GET", "/api/remote/unknown/path", None).await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
-    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
-        .await
-        .expect("a readable body");
-    let problem: serde_json::Value = serde_json::from_slice(&body).expect("a problem");
+    let problem = body_json(response).await;
     assert_eq!(problem["errors"][0]["code"], "NotImplemented");
     assert_eq!(
         problem["errors"][0]["detail"],

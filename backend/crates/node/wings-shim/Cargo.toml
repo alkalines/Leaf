@@ -14,7 +14,11 @@ serde.workspace = true
 thiserror.workspace = true
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 serde_json.workspace = true
+jiff.workspace = true
 tower = { workspace = true, features = ["util"] }
+
+[dev-dependencies]
+leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
 
 [lints]
 workspace = true

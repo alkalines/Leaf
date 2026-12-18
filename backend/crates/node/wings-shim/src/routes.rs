@@ -1,0 +1,533 @@
+//! HTTP handlers for the Wings remote contract in `ENDPOINTS.md`.
+
+use std::sync::PoisonError;
+
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::sftp::{SftpFailure, SftpRequest};
+use crate::{InstallScript, ServerState, Shim, TransferStatus, state_from_wings};
+
+pub(crate) fn router(shim: Shim) -> Router {
+    Router::new()
+        .route("/api/remote/servers", get(list_servers))
+        .route("/api/remote/servers/reset", post(reset))
+        .route("/api/remote/servers/{uuid}", get(get_server))
+        .route(
+            "/api/remote/servers/{uuid}/install",
+            get(get_install).post(post_install),
+        )
+        .route("/api/remote/servers/{uuid}/archive", post(post_archive))
+        .route(
+            "/api/remote/servers/{uuid}/transfer/{state}",
+            post(post_transfer),
+        )
+        .route(
+            "/api/remote/servers/{uuid}/container/status",
+            post(post_status),
+        )
+        .route(
+            "/api/remote/backups/{backup}",
+            get(get_backup).post(post_backup),
+        )
+        .route("/api/remote/backups/{backup}/restore", post(post_restore))
+        .route("/api/remote/activity", post(post_activity))
+        .route("/api/remote/sftp/auth", post(post_sftp_auth))
+        .fallback(not_implemented)
+        .with_state(shim)
+}
+
+/// A shim answer, in the shape Wings parses.
+#[derive(Debug)]
+enum Failure {
+    /// The SFTP password or key was not a valid pair.
+    Unauthorized,
+    /// The node credential or server ownership check refused the request.
+    Forbidden,
+    /// Too many failed SFTP logins inside the window.
+    TooManyRequests,
+    /// The shim does not know that server.
+    NotFound,
+    /// The request conflicts with the server's or transfer's state.
+    Conflict(String),
+    /// The request body named something the shim does not understand.
+    BadRequest(String),
+    /// The shim answers this path deliberately, naming it in the log.
+    NotImplemented(String),
+}
+
+impl IntoResponse for Failure {
+    fn into_response(self) -> Response {
+        let (status, detail) = match self {
+            Self::Unauthorized => (StatusCode::UNAUTHORIZED, "invalid credentials".to_owned()),
+            Self::Forbidden => (StatusCode::FORBIDDEN, "forbidden".to_owned()),
+            Self::TooManyRequests => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "too many failed attempts".to_owned(),
+            ),
+            Self::NotFound => (
+                StatusCode::NOT_FOUND,
+                "the panel does not know that server".to_owned(),
+            ),
+            Self::Conflict(detail) => (StatusCode::CONFLICT, detail),
+            Self::BadRequest(detail) => (StatusCode::BAD_REQUEST, detail),
+            Self::NotImplemented(path) => {
+                return (
+                    StatusCode::NOT_FOUND,
+                    Json(json!({
+                        "errors": [{
+                            "code": "NotImplemented",
+                            "status": "404",
+                            "detail": format!("wings-shim does not implement {path}"),
+                        }]
+                    })),
+                )
+                    .into_response();
+            }
+        };
+
+        (
+            status,
+            Json(json!({
+                "errors": [{ "code": "Shim", "status": status.as_str(), "detail": detail }]
+            })),
+        )
+            .into_response()
+    }
+}
+
+/// Refuse a request whose credential is unknown, wrong, or expired, and return
+/// the node the credential belongs to.
+fn authorize(shim: &Shim, headers: &HeaderMap) -> Result<String, Failure> {
+    shim.authenticate(headers).ok_or(Failure::Forbidden)
+}
+
+/// Refuse a server the calling node neither owns nor shares through an active
+/// transfer.
+fn authorize_server(shim: &Shim, caller: &str, uuid: &str) -> Result<(), Failure> {
+    let owner = shim.server_node(uuid).ok_or(Failure::NotFound)?;
+    if owner == caller || shim.transfer_involving(uuid, caller) {
+        Ok(())
+    } else {
+        Err(Failure::Forbidden)
+    }
+}
+
+/// One page of the boot list.
+#[derive(Debug, Deserialize)]
+struct PageQuery {
+    #[serde(default)]
+    page: usize,
+    #[serde(default = "default_per_page")]
+    per_page: usize,
+}
+
+fn default_per_page() -> usize {
+    50
+}
+
+async fn list_servers(
+    State(shim): State<Shim>,
+    headers: HeaderMap,
+    Query(query): Query<PageQuery>,
+) -> Result<Json<Value>, Failure> {
+    let caller = authorize(&shim, &headers)?;
+
+    let servers = shim.servers.read().unwrap_or_else(PoisonError::into_inner);
+    let own: Vec<_> = servers
+        .values()
+        .filter(|entry| entry.node == caller)
+        .collect();
+    let total = own.len();
+    let per_page = query.per_page.max(1);
+    let start = query.page.saturating_mul(per_page);
+    let page: Vec<Value> = own
+        .iter()
+        .skip(start)
+        .take(per_page)
+        .map(|entry| {
+            json!({
+                "uuid": entry.record.uuid,
+                "settings": entry.record.settings,
+                "process_configuration": entry.record.process_configuration,
+            })
+        })
+        .collect();
+
+    // Wings walks `last_page`, so an empty list still reports one page.
+    let last_page = if total == 0 {
+        1
+    } else {
+        total.div_ceil(per_page)
+    };
+
+    Ok(Json(json!({
+        "data": page,
+        "meta": {
+            "current_page": query.page,
+            "from": if page.is_empty() { 0 } else { start + 1 },
+            "last_page": last_page,
+            "per_page": per_page,
+            "to": start + page.len(),
+            "total": total,
+        },
+    })))
+}
+
+async fn get_server(
+    State(shim): State<Shim>,
+    headers: HeaderMap,
+    Path(uuid): Path<String>,
+) -> Result<Json<Value>, Failure> {
+    let caller = authorize(&shim, &headers)?;
+    authorize_server(&shim, &caller, &uuid)?;
+
+    let servers = shim.servers.read().unwrap_or_else(PoisonError::into_inner);
+    let entry = servers.get(&uuid).ok_or(Failure::NotFound)?;
+
+    Ok(Json(json!({
+        "settings": entry.record.settings,
+        "process_configuration": entry.record.process_configuration,
+    })))
+}
+
+async fn get_install(
+    State(shim): State<Shim>,
+    headers: HeaderMap,
+    Path(uuid): Path<String>,
+) -> Result<Json<InstallScript>, Failure> {
+    let caller = authorize(&shim, &headers)?;
+    authorize_server(&shim, &caller, &uuid)?;
+
+    let servers = shim.servers.read().unwrap_or_else(PoisonError::into_inner);
+
+    Ok(Json(
+        servers
+            .get(&uuid)
+            .ok_or(Failure::NotFound)?
+            .record
+            .install
+            .clone(),
+    ))
+}
+
+/// What Wings posts after an install.
+#[derive(Debug, Deserialize)]
+struct InstallReport {
+    #[serde(default)]
+    successful: bool,
+    #[serde(default)]
+    reinstall: bool,
+}
+
+async fn post_install(
+    State(shim): State<Shim>,
+    headers: HeaderMap,
+    Path(uuid): Path<String>,
+    Json(report): Json<InstallReport>,
+) -> Result<StatusCode, Failure> {
+    let caller = authorize(&shim, &headers)?;
+    authorize_server(&shim, &caller, &uuid)?;
+    let now = shim.now();
+
+    let mut started_restore = None;
+    let outcome = {
+        let mut servers = shim.servers.write().unwrap_or_else(PoisonError::into_inner);
+        let entry = servers.get_mut(&uuid).ok_or(Failure::NotFound)?;
+        entry.reported = None;
+
+        if report.successful {
+            entry.state = entry.previous.take().unwrap_or(ServerState::Running);
+            entry.installed = true;
+            entry.install_time = Some(now);
+            if let Some(backup) = entry.pending_restore.take() {
+                entry.previous = Some(entry.state);
+                entry.state = ServerState::RestoringBackup;
+                started_restore = Some(backup);
+            }
+            if report.reinstall {
+                "reinstalled"
+            } else {
+                "installed"
+            }
+        } else if report.reinstall {
+            entry.state = ServerState::ReinstallFailed;
+            "reinstall-failed"
+        } else {
+            entry.state = ServerState::InstallFailed;
+            "install-failed"
+        }
+    };
+
+    shim.record(
+        &format!("install {uuid}"),
+        if report.successful {
+            "success"
+        } else {
+            "failure"
+        },
+    );
+    shim.record(&uuid, outcome);
+    if let Some(backup) = started_restore {
+        shim.record(&format!("restore {uuid}"), &format!("started {backup}"));
+    }
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// A body that only carries one flag.
+#[derive(Debug, Deserialize, Default)]
+struct SuccessFlag {
+    #[serde(default)]
+    successful: bool,
+}
+
+async fn post_archive(
+    State(shim): State<Shim>,
+    headers: HeaderMap,
+    Path(uuid): Path<String>,
+    Json(flag): Json<SuccessFlag>,
+) -> Result<StatusCode, Failure> {
+    let caller = authorize(&shim, &headers)?;
+    authorize_server(&shim, &caller, &uuid)?;
+    shim.record(
+        &format!("archive {uuid}"),
+        if flag.successful {
+            "success"
+        } else {
+            "failure"
+        },
+    );
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn post_transfer(
+    State(shim): State<Shim>,
+    headers: HeaderMap,
+    Path((uuid, state)): Path<(String, String)>,
+) -> Result<StatusCode, Failure> {
+    let caller = authorize(&shim, &headers)?;
+    let success = match state.as_str() {
+        "success" => true,
+        "failure" => false,
+        other => {
+            return Err(Failure::BadRequest(format!(
+                "unknown transfer state `{other}`"
+            )));
+        }
+    };
+
+    let record = {
+        let transfers = shim
+            .transfers
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        let entry = transfers
+            .get(&uuid)
+            .ok_or_else(|| Failure::Conflict("no active transfer".to_owned()))?;
+        if entry.status != TransferStatus::Active {
+            return Err(Failure::Conflict("no active transfer".to_owned()));
+        }
+        entry.record.clone()
+    };
+
+    if success {
+        // Only the new node may declare success; the old node only reports
+        // failure.
+        if caller != record.target_node {
+            return Err(Failure::Forbidden);
+        }
+        if !shim.complete_transfer(&record) {
+            return Err(Failure::Conflict("no active transfer".to_owned()));
+        }
+    } else {
+        if caller != record.source_node && caller != record.target_node {
+            return Err(Failure::Forbidden);
+        }
+        if !shim.fail_transfer(&uuid, "transfer failed") {
+            return Err(Failure::Conflict("no active transfer".to_owned()));
+        }
+    }
+
+    shim.record(&format!("transfer {uuid}"), &state);
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// What Wings posts when a server changes state.
+#[derive(Debug, Deserialize)]
+struct StateChange {
+    data: StateChangeBody,
+}
+
+#[derive(Debug, Deserialize)]
+struct StateChangeBody {
+    #[serde(default)]
+    previous_state: String,
+    new_state: String,
+}
+
+async fn post_status(
+    State(shim): State<Shim>,
+    headers: HeaderMap,
+    Path(uuid): Path<String>,
+    Json(change): Json<StateChange>,
+) -> Result<StatusCode, Failure> {
+    let caller = authorize(&shim, &headers)?;
+    authorize_server(&shim, &caller, &uuid)?;
+
+    let state = state_from_wings(&change.data.new_state);
+    let now = shim.now();
+    {
+        let mut servers = shim.servers.write().unwrap_or_else(PoisonError::into_inner);
+        let entry = servers.get_mut(&uuid).ok_or(Failure::NotFound)?;
+        entry.reported = Some(crate::ReportedStatus { state, at: now });
+    }
+    shim.record(
+        &format!("status {uuid}"),
+        &format!(
+            "{} -> {}",
+            change.data.previous_state, change.data.new_state
+        ),
+    );
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn reset(State(shim): State<Shim>, headers: HeaderMap) -> Result<StatusCode, Failure> {
+    let caller = authorize(&shim, &headers)?;
+    let mut outcomes = Vec::new();
+
+    {
+        let mut servers = shim.servers.write().unwrap_or_else(PoisonError::into_inner);
+        for entry in servers.values_mut().filter(|entry| entry.node == caller) {
+            entry.reported = None;
+            match entry.state {
+                ServerState::Installing => {
+                    entry.state = entry.previous.take().unwrap_or(ServerState::Running);
+                    outcomes.push((
+                        format!("install {}", entry.record.uuid),
+                        "interrupted by node restart".to_owned(),
+                    ));
+                }
+                ServerState::RestoringBackup => {
+                    entry.state = entry.previous.take().unwrap_or(ServerState::Running);
+                    outcomes.push((
+                        format!("restore {}", entry.record.uuid),
+                        "failed: node restarted".to_owned(),
+                    ));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    {
+        let mut transfers = shim
+            .transfers
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        for entry in transfers.values_mut() {
+            if entry.status == TransferStatus::Active
+                && (entry.record.source_node == caller || entry.record.target_node == caller)
+            {
+                entry.status = TransferStatus::Failed("node restarted".to_owned());
+                outcomes.push((
+                    format!("transfer {}", entry.record.uuid),
+                    "failed: node restarted".to_owned(),
+                ));
+            }
+        }
+    }
+
+    for (what, outcome) in outcomes {
+        shim.record(&what, &outcome);
+    }
+    shim.record("reset", "success");
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn post_activity(
+    State(shim): State<Shim>,
+    headers: HeaderMap,
+) -> Result<StatusCode, Failure> {
+    let _caller = authorize(&shim, &headers)?;
+    shim.record("activity", "recorded");
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn post_sftp_auth(
+    State(shim): State<Shim>,
+    headers: HeaderMap,
+    Json(request): Json<SftpRequest>,
+) -> Result<Json<Value>, Failure> {
+    let caller = authorize(&shim, &headers)?;
+
+    match shim.authenticate_sftp(&caller, &request) {
+        Ok(response) => Ok(Json(response)),
+        Err(SftpFailure::Throttled) => Err(Failure::TooManyRequests),
+        Err(SftpFailure::InvalidCredentials) => Err(Failure::Unauthorized),
+        Err(SftpFailure::Denied { .. }) => Err(Failure::Forbidden),
+    }
+}
+
+/// The backup parts Wings fetches before an upload or restore.
+#[derive(Debug, Deserialize)]
+struct BackupQuery {
+    #[serde(default)]
+    size: u64,
+}
+
+async fn get_backup(
+    State(shim): State<Shim>,
+    headers: HeaderMap,
+    Path(backup): Path<String>,
+    Query(query): Query<BackupQuery>,
+) -> Result<Json<Value>, Failure> {
+    let _caller = authorize(&shim, &headers)?;
+    shim.record(
+        &format!("backup {backup}"),
+        &format!("parts for {} bytes", query.size),
+    );
+
+    Ok(Json(json!({
+        "parts": [{
+            "url": format!("http://127.0.0.1:8081/api/remote/backups/{backup}"),
+            "part_number": 1,
+        }],
+    })))
+}
+
+async fn post_backup(
+    State(shim): State<Shim>,
+    headers: HeaderMap,
+    Path(backup): Path<String>,
+) -> Result<StatusCode, Failure> {
+    let _caller = authorize(&shim, &headers)?;
+    shim.record(&format!("backup {backup}"), "completed");
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn post_restore(
+    State(shim): State<Shim>,
+    headers: HeaderMap,
+    Path(backup): Path<String>,
+) -> Result<StatusCode, Failure> {
+    let _caller = authorize(&shim, &headers)?;
+    shim.record(&format!("restore {backup}"), "completed");
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn not_implemented(uri: axum::http::Uri) -> Failure {
+    Failure::NotImplemented(uri.path().to_owned())
+}
