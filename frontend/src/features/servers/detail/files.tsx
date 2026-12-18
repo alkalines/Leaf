@@ -22,6 +22,7 @@ import {
 } from "@/features/admin/kit"
 import { useServerAccess } from "@/features/servers/access"
 import { errorMessage } from "@/features/sessions/hooks"
+import { useTranslation } from "@/lib/i18n"
 
 function splitSources(value: string): string[] {
   return value
@@ -40,6 +41,7 @@ export function ServerFileTools({
   onChanged?: () => void
 }) {
   const access = useServerAccess()
+  const { t } = useTranslation()
   const [searchPath, setSearchPath] = useText()
   const [searchPattern, setSearchPattern] = useText()
   const [results, setResults] = useState<FileEntryView[]>([])
@@ -143,24 +145,24 @@ export function ServerFileTools({
 
   return (
     <Section
-      title="File tools"
-      description="Search, directories, copy, archives, remote pull, and signed URLs."
+      title={t("servers.files.title")}
+      description={t("servers.files.description")}
       error={failure}
     >
       <FormRow
-        submit="Search files"
+        submit={t("servers.files.searchFiles")}
         pending={search.isPending}
         onSubmit={() => search.mutate(undefined)}
       >
         <Field
           id="file-search-path"
-          label="Search root"
+          label={t("servers.files.searchRoot")}
           value={searchPath}
           onChange={setSearchPath}
         />
         <Field
           id="file-search-pattern"
-          label="Pattern"
+          label={t("servers.files.pattern")}
           value={searchPattern}
           onChange={setSearchPattern}
           required
@@ -171,22 +173,22 @@ export function ServerFileTools({
           rows={results}
           rowKey={(row) => row.path}
           columns={[
-            { header: "Path", render: (row) => row.path },
-            { header: "Kind", render: (row) => row.kind },
-            { header: "Size", render: (row) => row.size_bytes },
+            { header: t("common.path"), render: (row) => row.path },
+            { header: t("common.kind"), render: (row) => row.kind },
+            { header: t("common.size"), render: (row) => row.size_bytes },
           ]}
         />
       ) : null}
 
       {access.can("file.create") ? (
         <FormRow
-          submit="Create directory"
+          submit={t("servers.files.createDirectory")}
           pending={makeDirectory.isPending}
           onSubmit={() => makeDirectory.mutate(undefined)}
         >
           <Field
             id="file-directory-path"
-            label="Directory path"
+            label={t("servers.files.directoryPath")}
             value={directoryPath}
             onChange={setDirectoryPath}
             required
@@ -196,20 +198,20 @@ export function ServerFileTools({
 
       {access.can("file.create") ? (
         <FormRow
-          submit="Copy"
+          submit={t("servers.files.copy")}
           pending={copy.isPending}
           onSubmit={() => copy.mutate(undefined)}
         >
           <Field
             id="file-copy-from"
-            label="From"
+            label={t("common.from")}
             value={copyFrom}
             onChange={setCopyFrom}
             required
           />
           <Field
             id="file-copy-to"
-            label="To"
+            label={t("common.to")}
             value={copyTo}
             onChange={setCopyTo}
             required
@@ -220,27 +222,27 @@ export function ServerFileTools({
       {access.can("file.archive") ? (
         <>
           <FormRow
-            submit="Compress"
+            submit={t("servers.files.compress")}
             pending={compress.isPending}
             onSubmit={() => compress.mutate(undefined)}
           >
             <Field
               id="file-compress-sources"
-              label="Sources (comma-separated)"
+              label={t("servers.files.sources")}
               value={compressSources}
               onChange={setCompressSources}
               required
             />
             <Field
               id="file-compress-destination"
-              label="Archive path"
+              label={t("servers.files.archivePath")}
               value={compressDestination}
               onChange={setCompressDestination}
               required
             />
             <Field
               id="file-compress-format"
-              label="Format"
+              label={t("common.format")}
               value={compressFormat}
               onChange={setCompressFormat}
               required
@@ -248,20 +250,20 @@ export function ServerFileTools({
           </FormRow>
 
           <FormRow
-            submit="Decompress"
+            submit={t("servers.files.decompress")}
             pending={decompress.isPending}
             onSubmit={() => decompress.mutate(undefined)}
           >
             <Field
               id="file-decompress-source"
-              label="Archive path"
+              label={t("servers.files.archivePath")}
               value={decompressSource}
               onChange={setDecompressSource}
               required
             />
             <Field
               id="file-decompress-destination"
-              label="Destination directory"
+              label={t("servers.files.destinationDirectory")}
               value={decompressDestination}
               onChange={setDecompressDestination}
               required
@@ -272,34 +274,34 @@ export function ServerFileTools({
 
       {access.can("file.create") ? (
         <FormRow
-          submit="Pull URL"
+          submit={t("servers.files.pullUrl")}
           pending={pull.isPending}
           onSubmit={() => pull.mutate(undefined)}
         >
           <Field
             id="file-pull-url"
-            label="URL"
+            label={t("servers.files.url")}
             value={pullUrl}
             onChange={setPullUrl}
             required
           />
           <Field
             id="file-pull-directory"
-            label="Directory"
+            label={t("servers.files.directory")}
             value={pullDirectory}
             onChange={setPullDirectory}
             required
           />
           <Field
             id="file-pull-filename"
-            label="Filename"
+            label={t("servers.files.filename")}
             value={pullFilename}
             onChange={setPullFilename}
             required
           />
           <Field
             id="file-pull-header"
-            label="Header (optional)"
+            label={t("servers.files.header")}
             value={pullHeader}
             onChange={setPullHeader}
           />
@@ -307,20 +309,20 @@ export function ServerFileTools({
       ) : null}
 
       <FormRow
-        submit="Create signed URL"
+        submit={t("servers.files.createSignedUrl")}
         pending={signed.isPending}
         onSubmit={() => signed.mutate(undefined)}
       >
         <Field
           id="file-signed-path"
-          label="Path"
+          label={t("common.path")}
           value={signedPath}
           onChange={setSignedPath}
           required
         />
         <div className="flex flex-col gap-1.5">
           <label htmlFor="file-signed-action" className="text-sm font-medium">
-            Action
+            {t("common.action")}
           </label>
           <SelectInput
             id="file-signed-action"
@@ -328,8 +330,12 @@ export function ServerFileTools({
             onChange={setSignedAction}
             className="w-40"
           >
-            <SelectOption value="download">Download</SelectOption>
-            <SelectOption value="upload">Upload</SelectOption>
+            <SelectOption value="download">
+              {t("servers.files.download")}
+            </SelectOption>
+            <SelectOption value="upload">
+              {t("servers.files.upload")}
+            </SelectOption>
           </SelectInput>
         </div>
       </FormRow>
@@ -352,7 +358,7 @@ export function ServerFileTools({
           setSignedUrl("")
         }}
       >
-        Clear results
+        {t("servers.files.clearResults")}
       </Button>
     </Section>
   )

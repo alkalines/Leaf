@@ -1,13 +1,29 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import type { ReactElement } from "react"
 import { describe, expect, it, vi } from "vitest"
 import { ExtensionSettingsForm } from "@/components/admin/platform/extension-settings-form"
+import { LanguageProvider } from "@/lib/i18n"
+import { installPanel, problem } from "@/test/panel"
 
+function renderForm(ui: ReactElement) {
+  installPanel().on("GET /api/v1/users/me", () => problem(401, "no session"))
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: 0 } },
+  })
+
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <LanguageProvider>{ui}</LanguageProvider>
+    </QueryClientProvider>,
+  )
+}
 describe("extension settings form", () => {
   it("renders declared fields with defaults and saves edited values", async () => {
     const onSave = vi.fn()
     const user = userEvent.setup()
-    render(
+    renderForm(
       <ExtensionSettingsForm
         extensionName="greeter"
         fields={[
@@ -38,7 +54,7 @@ describe("extension settings form", () => {
   })
 
   it("disables the form while saving and reports the error", () => {
-    render(
+    renderForm(
       <ExtensionSettingsForm
         extensionName="greeter"
         fields={[
@@ -58,7 +74,7 @@ describe("extension settings form", () => {
   })
 
   it("shows an empty state when the extension declares no settings", () => {
-    render(
+    renderForm(
       <ExtensionSettingsForm
         extensionName="plain"
         fields={[]}

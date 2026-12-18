@@ -10,10 +10,12 @@ import { Switch } from "@/components/ui/switch"
 import { Section } from "@/features/admin/kit"
 import { errorMessage } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
+import { useTranslation } from "@/lib/i18n"
 
 /// Per-server backup notification preferences for the signed-in user.
 export function NotificationsTab({ server }: { server: ServerView }) {
   const queryClient = useQueryClient()
+  const { t } = useTranslation()
   const [manual, setManual] = useState(false)
   const [scheduled, setScheduled] = useState(false)
 
@@ -65,7 +67,7 @@ export function NotificationsTab({ server }: { server: ServerView }) {
   const failure = preferences.error ?? save.error
 
   return (
-    <Section title="Notifications" error={failure}>
+    <Section title={t("servers.notifications.title")} error={failure}>
       <div className="flex flex-col gap-3 text-sm">
         <div className="flex items-center gap-2">
           <Switch
@@ -74,7 +76,7 @@ export function NotificationsTab({ server }: { server: ServerView }) {
             onCheckedChange={setManual}
           />
           <label htmlFor="notify-manual-backup">
-            Manual backup completion notifications
+            {t("servers.notifications.manual")}
           </label>
         </div>
         <div className="flex items-center gap-2">
@@ -84,7 +86,7 @@ export function NotificationsTab({ server }: { server: ServerView }) {
             onCheckedChange={setScheduled}
           />
           <label htmlFor="notify-scheduled-backup">
-            Scheduled backup completion notifications
+            {t("servers.notifications.scheduled")}
           </label>
         </div>
         <div>
@@ -93,7 +95,9 @@ export function NotificationsTab({ server }: { server: ServerView }) {
             disabled={save.isPending}
             onClick={() => save.mutate(undefined)}
           >
-            {save.isPending ? "Saving..." : "Save preferences"}
+            {save.isPending
+              ? t("common.savingDots")
+              : t("servers.notifications.save")}
           </Button>
         </div>
         {failure ? (

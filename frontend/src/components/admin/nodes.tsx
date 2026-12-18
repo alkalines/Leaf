@@ -27,6 +27,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { useSession } from "@/features/sessions/hooks"
 import { keys, toApiError } from "@/lib/api"
+import { useTranslation } from "@/lib/i18n"
 import { formatAge } from "@/lib/time"
 import { AdminPageHeader, ErrorAlert } from "./common"
 import { hasPermission } from "./permissions"
@@ -50,6 +51,7 @@ function draftFromNode(node: NodeView): NodeDraft {
 export function AdminNodesScreen() {
   const queryClient = useQueryClient()
   const session = useSession()
+  const { t } = useTranslation()
   const account = session.data
   const canCreate = account ? hasPermission(account, "node create") : false
   const canUpdate = account ? hasPermission(account, "node update") : false
@@ -101,7 +103,7 @@ export function AdminNodesScreen() {
     },
     onSuccess: () => {
       setDraft({ name: "", hostname: "", port: "7171", location: "" })
-      toast.success("Node registered.")
+      toast.success(t("admin.nodes.registered"))
       void queryClient.invalidateQueries({ queryKey: keys.nodes })
     },
   })
@@ -123,7 +125,7 @@ export function AdminNodesScreen() {
     },
     onSuccess: () => {
       setEditing(null)
-      toast.success("Node updated.")
+      toast.success(t("admin.nodes.updated"))
       void queryClient.invalidateQueries({ queryKey: keys.nodes })
     },
   })
@@ -137,7 +139,7 @@ export function AdminNodesScreen() {
       })
     },
     onSuccess: () => {
-      toast.success("Node status updated.")
+      toast.success(t("admin.nodes.statusUpdated"))
       void queryClient.invalidateQueries({ queryKey: keys.nodes })
     },
   })
@@ -147,7 +149,7 @@ export function AdminNodesScreen() {
       await removeNode({ path: { id }, throwOnError: true })
     },
     onSuccess: () => {
-      toast.success("Node removed.")
+      toast.success(t("admin.nodes.removed"))
       void queryClient.invalidateQueries({ queryKey: keys.nodes })
     },
   })
@@ -160,7 +162,11 @@ export function AdminNodesScreen() {
       accessorKey: "name",
       id: "name",
       header: ({ column }) => (
-        <DataGridColumnHeader title="Name" column={column} visibility />
+        <DataGridColumnHeader
+          title={t("common.name")}
+          column={column}
+          visibility
+        />
       ),
       cell: ({ row }) => (
         <Link
@@ -179,7 +185,11 @@ export function AdminNodesScreen() {
     {
       id: "address",
       header: ({ column }) => (
-        <DataGridColumnHeader title="Address" column={column} visibility />
+        <DataGridColumnHeader
+          title={t("common.address")}
+          column={column}
+          visibility
+        />
       ),
       cell: ({ row }) => `${row.original.hostname}:${row.original.port}`,
       enableSorting: false,
@@ -189,7 +199,11 @@ export function AdminNodesScreen() {
     {
       id: "location",
       header: ({ column }) => (
-        <DataGridColumnHeader title="Location" column={column} visibility />
+        <DataGridColumnHeader
+          title={t("common.location")}
+          column={column}
+          visibility
+        />
       ),
       cell: ({ row }) => row.original.location,
       enableSorting: false,
@@ -199,7 +213,11 @@ export function AdminNodesScreen() {
     {
       id: "status",
       header: ({ column }) => (
-        <DataGridColumnHeader title="Status" column={column} visibility />
+        <DataGridColumnHeader
+          title={t("common.status")}
+          column={column}
+          visibility
+        />
       ),
       cell: ({ row }) => (
         <Badge variant={nodeStatusTone(row.original.status)}>
@@ -213,7 +231,11 @@ export function AdminNodesScreen() {
     {
       id: "last_seen",
       header: ({ column }) => (
-        <DataGridColumnHeader title="Last seen" column={column} visibility />
+        <DataGridColumnHeader
+          title={t("admin.nodes.lastSeen")}
+          column={column}
+          visibility
+        />
       ),
       cell: ({ row }) => (
         <span className="text-muted-foreground">
@@ -246,8 +268,8 @@ export function AdminNodesScreen() {
                 }}
               >
                 {row.original.status === "maintenance"
-                  ? "Resume"
-                  : "Maintenance"}
+                  ? t("admin.nodes.resume")
+                  : t("admin.nodes.maintenance")}
               </Button>
               <Button
                 variant="outline"
@@ -257,7 +279,7 @@ export function AdminNodesScreen() {
                   setEditDraft(draftFromNode(row.original))
                 }}
               >
-                Edit
+                {t("common.edit")}
               </Button>
             </>
           ) : null}
@@ -270,7 +292,7 @@ export function AdminNodesScreen() {
                 remove.mutate(row.original.id)
               }}
             >
-              Remove
+              {t("common.remove")}
             </Button>
           ) : null}
         </div>
@@ -284,7 +306,10 @@ export function AdminNodesScreen() {
 
   return (
     <div className="flex flex-col gap-4">
-      <AdminPageHeader title="Nodes" description="Agents that host servers." />
+      <AdminPageHeader
+        title={t("admin.nodes.title")}
+        description={t("admin.nodes.description")}
+      />
 
       {canCreate ? (
         <form
@@ -295,7 +320,7 @@ export function AdminNodesScreen() {
           }}
         >
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="node-name">Name</Label>
+            <Label htmlFor="node-name">{t("common.name")}</Label>
             <Input
               id="node-name"
               required
@@ -306,7 +331,7 @@ export function AdminNodesScreen() {
             />
           </div>
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="node-hostname">Hostname</Label>
+            <Label htmlFor="node-hostname">{t("common.hostname")}</Label>
             <Input
               id="node-hostname"
               required
@@ -317,7 +342,7 @@ export function AdminNodesScreen() {
             />
           </div>
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="node-port">Port</Label>
+            <Label htmlFor="node-port">{t("common.port")}</Label>
             <Input
               id="node-port"
               type="number"
@@ -329,7 +354,7 @@ export function AdminNodesScreen() {
             />
           </div>
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="node-location">Location</Label>
+            <Label htmlFor="node-location">{t("common.location")}</Label>
             <Input
               id="node-location"
               required
@@ -341,7 +366,9 @@ export function AdminNodesScreen() {
           </div>
           <div className="flex items-end">
             <Button type="submit" disabled={register.isPending}>
-              {register.isPending ? "Registering" : "Register node"}
+              {register.isPending
+                ? t("admin.nodes.registering")
+                : t("admin.nodes.register")}
             </Button>
           </div>
         </form>
@@ -350,8 +377,8 @@ export function AdminNodesScreen() {
       <ErrorAlert error={failure} />
 
       <DataGridCard
-        title="Node inventory"
-        description="Every agent registered with the panel."
+        title={t("admin.nodes.inventory")}
+        description={t("admin.nodes.inventoryDesc")}
         columns={columns}
         data={nodes.data ?? []}
         getRowId={(node) => node.id}
@@ -367,10 +394,8 @@ export function AdminNodesScreen() {
       >
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Edit node</DialogTitle>
-            <DialogDescription>
-              Change the address and label the panel uses for this node.
-            </DialogDescription>
+            <DialogTitle>{t("admin.nodes.edit")}</DialogTitle>
+            <DialogDescription>{t("admin.nodes.editDesc")}</DialogDescription>
           </DialogHeader>
           <form
             className="flex flex-col gap-3"
@@ -382,7 +407,7 @@ export function AdminNodesScreen() {
             }}
           >
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="edit-node-name">Name</Label>
+              <Label htmlFor="edit-node-name">{t("common.name")}</Label>
               <Input
                 id="edit-node-name"
                 required
@@ -393,7 +418,7 @@ export function AdminNodesScreen() {
               />
             </div>
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="edit-node-hostname">Hostname</Label>
+              <Label htmlFor="edit-node-hostname">{t("common.hostname")}</Label>
               <Input
                 id="edit-node-hostname"
                 required
@@ -404,7 +429,7 @@ export function AdminNodesScreen() {
               />
             </div>
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="edit-node-port">Port</Label>
+              <Label htmlFor="edit-node-port">{t("common.port")}</Label>
               <Input
                 id="edit-node-port"
                 type="number"
@@ -416,7 +441,7 @@ export function AdminNodesScreen() {
               />
             </div>
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="edit-node-location">Location</Label>
+              <Label htmlFor="edit-node-location">{t("common.location")}</Label>
               <Input
                 id="edit-node-location"
                 required
@@ -428,7 +453,7 @@ export function AdminNodesScreen() {
             </div>
             <DialogFooter>
               <Button type="submit" disabled={edit.isPending}>
-                {edit.isPending ? "Saving" : "Save"}
+                {edit.isPending ? t("common.saving") : t("common.save")}
               </Button>
             </DialogFooter>
           </form>

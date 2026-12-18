@@ -28,6 +28,7 @@ import {
   useText,
 } from "@/features/admin/kit"
 import { errorMessage, useSession } from "@/features/sessions/hooks"
+import { useTranslation } from "@/lib/i18n"
 import { AdminPageHeader } from "./common"
 import { hasPermission } from "./permissions"
 
@@ -42,6 +43,7 @@ function splitList(value: string): string[] {
 /// cached catalog.
 export function EggsScreen() {
   const account = useSession().data
+  const { t } = useTranslation()
   const canCreate = account ? hasPermission(account, "egg create") : false
   const canUpdate = account ? hasPermission(account, "egg update") : false
   const canDelete = account ? hasPermission(account, "egg delete") : false
@@ -201,8 +203,8 @@ export function EggsScreen() {
   return (
     <div className="flex flex-col gap-4">
       <AdminPageHeader
-        title="Eggs"
-        description="Game templates, variables, document import and export, and the cached catalog."
+        title={t("admin.eggs.title")}
+        description={t("admin.eggs.description")}
       />
 
       {failure ? (
@@ -212,66 +214,66 @@ export function EggsScreen() {
       ) : null}
 
       {canCreate ? (
-        <Section title="Create egg" error={create.error}>
+        <Section title={t("admin.eggs.create")} error={create.error}>
           <FormRow
-            submit="Create egg"
+            submit={t("admin.eggs.create")}
             pending={create.isPending}
             onSubmit={() => create.mutate(undefined)}
           >
             <Field
               id="egg-name"
-              label="Name"
+              label={t("common.name")}
               value={name}
               onChange={setName}
               required
             />
             <Field
               id="egg-identifier"
-              label="Identifier"
+              label={t("common.identifier")}
               value={identifier}
               onChange={setIdentifier}
             />
             <Field
               id="egg-author"
-              label="Author"
+              label={t("admin.eggs.author")}
               value={author}
               onChange={setAuthor}
             />
             <Field
               id="egg-description"
-              label="Description"
+              label={t("common.description")}
               value={description}
               onChange={setDescription}
             />
             <Field
               id="egg-images"
-              label="Docker images (comma-separated)"
+              label={t("admin.eggs.dockerImages")}
               value={images}
               onChange={setImages}
               required
             />
             <Field
               id="egg-startups"
-              label="Startup commands (comma-separated)"
+              label={t("admin.eggs.startupCommands")}
               value={startups}
               onChange={setStartups}
               required
             />
             <Field
               id="egg-update-url"
-              label="Update URL"
+              label={t("admin.eggs.updateUrl")}
               value={updateUrl}
               onChange={setUpdateUrl}
             />
             <Field
               id="egg-features"
-              label="Features (comma-separated)"
+              label={t("admin.eggs.features")}
               value={features}
               onChange={setFeatures}
             />
             <Field
               id="egg-tags"
-              label="Tags (comma-separated)"
+              label={t("admin.eggs.tags")}
               value={tags}
               onChange={setTags}
             />
@@ -279,25 +281,28 @@ export function EggsScreen() {
         </Section>
       ) : null}
 
-      <Section title="Eggs" error={eggs.error}>
+      <Section title={t("admin.eggs.list")} error={eggs.error}>
         <DataTable
           rows={eggs.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Identifier", render: (row) => row.identifier },
-            { header: "Version", render: (row) => row.version },
+            { header: t("common.name"), render: (row) => row.name },
             {
-              header: "Images",
+              header: t("common.identifier"),
+              render: (row) => row.identifier,
+            },
+            { header: t("common.version"), render: (row) => row.version },
+            {
+              header: t("admin.eggs.images"),
               render: (row) => row.docker_images.join(", "),
             },
             {
-              header: "Update",
+              header: t("admin.eggs.update"),
               render: (row) =>
                 row.update_available ? (
                   <Badge variant="secondary">{row.update_available}</Badge>
                 ) : (
-                  "current"
+                  t("common.current")
                 ),
             },
             {
@@ -309,7 +314,7 @@ export function EggsScreen() {
                     size="sm"
                     onClick={() => setSelectedEggId(row.id)}
                   >
-                    Variables
+                    {t("admin.eggs.variables")}
                   </Button>
                   {canUpdate ? (
                     <>
@@ -319,7 +324,7 @@ export function EggsScreen() {
                         disabled={checkUpdate.isPending}
                         onClick={() => checkUpdate.mutate(row.id)}
                       >
-                        Check update
+                        {t("admin.eggs.checkUpdate")}
                       </Button>
                       <Button
                         variant="outline"
@@ -327,7 +332,7 @@ export function EggsScreen() {
                         disabled={exportEggAction.isPending}
                         onClick={() => exportEggAction.mutate(row.id)}
                       >
-                        Export
+                        {t("common.export")}
                       </Button>
                     </>
                   ) : null}
@@ -338,7 +343,7 @@ export function EggsScreen() {
                       disabled={remove.isPending}
                       onClick={() => remove.mutate(row.id)}
                     >
-                      Delete
+                      {t("common.delete")}
                     </Button>
                   ) : null}
                 </span>
@@ -348,48 +353,51 @@ export function EggsScreen() {
         />
         {exported ? (
           <p className="text-sm text-muted-foreground">
-            Exported {exported.name} ({exported.identifier}).
+            {t("admin.eggs.exported", {
+              name: exported.name,
+              identifier: exported.identifier,
+            })}
           </p>
         ) : null}
       </Section>
 
       {selectedEggId ? (
         <Section
-          title="Egg variables"
-          description="Variables exposed to servers using the selected egg."
+          title={t("admin.eggs.eggVariables")}
+          description={t("admin.eggs.eggVariablesDesc")}
           error={
             variables.error ?? createVariable.error ?? removeVariable.error
           }
         >
           {canUpdate ? (
             <FormRow
-              submit="Add variable"
+              submit={t("admin.eggs.addVariable")}
               pending={createVariable.isPending}
               onSubmit={() => createVariable.mutate(undefined)}
             >
               <Field
                 id="variable-name"
-                label="Name"
+                label={t("common.name")}
                 value={variableName}
                 onChange={setVariableName}
                 required
               />
               <Field
                 id="variable-env"
-                label="Environment name"
+                label={t("admin.eggs.envName")}
                 value={variableEnv}
                 onChange={setVariableEnv}
                 required
               />
               <Field
                 id="variable-default"
-                label="Default value"
+                label={t("admin.eggs.defaultValue")}
                 value={variableDefault}
                 onChange={setVariableDefault}
               />
               <Field
                 id="variable-rules"
-                label="Rules (comma-separated)"
+                label={t("admin.eggs.rulesComma")}
                 value={variableRules}
                 onChange={setVariableRules}
               />
@@ -399,17 +407,17 @@ export function EggsScreen() {
             rows={variables.data ?? []}
             rowKey={(row) => row.id}
             columns={[
-              { header: "Name", render: (row) => row.name },
+              { header: t("common.name"), render: (row) => row.name },
               {
-                header: "Environment",
+                header: t("common.environment"),
                 render: (row) => row.env_variable,
               },
               {
-                header: "Default",
+                header: t("common.default"),
                 render: (row) => row.default_value,
               },
               {
-                header: "Rules",
+                header: t("common.rules"),
                 render: (row) => row.rules.join(", "),
               },
               {
@@ -422,7 +430,7 @@ export function EggsScreen() {
                       disabled={removeVariable.isPending}
                       onClick={() => removeVariable.mutate(row.id)}
                     >
-                      Delete
+                      {t("common.delete")}
                     </Button>
                   ) : null,
               },
@@ -432,8 +440,8 @@ export function EggsScreen() {
       ) : null}
 
       <Section
-        title="Egg catalog"
-        description="Search the cached catalog, refresh it, or import an egg by catalog identifier or URL."
+        title={t("admin.eggs.catalog")}
+        description={t("admin.eggs.catalogDesc")}
         error={
           catalog.error ??
           refreshCatalog.error ??
@@ -442,7 +450,7 @@ export function EggsScreen() {
         }
       >
         <FormRow
-          submit="Search"
+          submit={t("common.search")}
           pending={false}
           onSubmit={() => {
             void catalog.refetch()
@@ -450,7 +458,7 @@ export function EggsScreen() {
         >
           <Field
             id="catalog-search"
-            label="Search"
+            label={t("common.search")}
             value={catalogSearch}
             onChange={setCatalogSearch}
           />
@@ -461,7 +469,7 @@ export function EggsScreen() {
               disabled={refreshCatalog.isPending}
               onClick={() => refreshCatalog.mutate(undefined)}
             >
-              Refresh catalog
+              {t("admin.eggs.refreshCatalog")}
             </Button>
           ) : null}
         </FormRow>
@@ -469,11 +477,14 @@ export function EggsScreen() {
           rows={catalog.data ?? []}
           rowKey={(row) => row.identifier}
           columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Identifier", render: (row) => row.identifier },
-            { header: "Version", render: (row) => row.version },
+            { header: t("common.name"), render: (row) => row.name },
             {
-              header: "Tags",
+              header: t("common.identifier"),
+              render: (row) => row.identifier,
+            },
+            { header: t("common.version"), render: (row) => row.version },
+            {
+              header: t("common.tags"),
               render: (row) => row.tags.join(", "),
             },
             {
@@ -486,7 +497,7 @@ export function EggsScreen() {
                     disabled={importCatalogEntry.isPending}
                     onClick={() => importCatalogEntry.mutate(row.identifier)}
                   >
-                    Import
+                    {t("common.import")}
                   </Button>
                 ) : null,
             },
@@ -494,13 +505,13 @@ export function EggsScreen() {
         />
         {canCreate ? (
           <FormRow
-            submit="Import from URL"
+            submit={t("admin.eggs.importFromUrl")}
             pending={importFromUrl.isPending}
             onSubmit={() => importFromUrl.mutate(undefined)}
           >
             <Field
               id="egg-import-url"
-              label="Document URL"
+              label={t("admin.eggs.documentUrl")}
               value={importUrl}
               onChange={setImportUrl}
               required
@@ -511,12 +522,12 @@ export function EggsScreen() {
 
       {canCreate ? (
         <Section
-          title="Import egg document"
-          description="Paste a portable egg document as JSON."
+          title={t("admin.eggs.importDocument")}
+          description={t("admin.eggs.importDocumentDesc")}
           error={importDocumentAction.error}
         >
           <Textarea
-            aria-label="Egg document"
+            aria-label={t("admin.eggs.eggDocument")}
             rows={6}
             value={importDocument}
             onChange={(event) => setImportDocument(event.target.value)}
@@ -527,7 +538,7 @@ export function EggsScreen() {
               disabled={importDocumentAction.isPending}
               onClick={() => importDocumentAction.mutate(undefined)}
             >
-              Import document
+              {t("admin.eggs.importDocumentSubmit")}
             </Button>
           </div>
         </Section>

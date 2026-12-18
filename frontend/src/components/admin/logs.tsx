@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button"
 import { DataTable, Section } from "@/features/admin/kit"
 import { errorMessage, useSession } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
+import { useTranslation } from "@/lib/i18n"
 import { AdminPageHeader } from "./common"
 import { hasPermission } from "./permissions"
 
@@ -20,6 +21,7 @@ import { hasPermission } from "./permissions"
 export function LogsScreen() {
   const queryClient = useQueryClient()
   const account = useSession().data
+  const { t } = useTranslation()
   const canView = account ? hasPermission(account, "log view") : false
   const canDelete = account ? hasPermission(account, "log delete") : false
   const [selectedName, setSelectedName] = useState<string | null>(null)
@@ -123,8 +125,8 @@ export function LogsScreen() {
   return (
     <div className="flex flex-col gap-4">
       <AdminPageHeader
-        title="Logs"
-        description="Panel log files, recent lines, downloads, deletion, and support uploads."
+        title={t("admin.logs.title")}
+        description={t("admin.logs.description")}
         actions={
           canDelete && selectedNames.length > 0 ? (
             <Button
@@ -132,7 +134,9 @@ export function LogsScreen() {
               disabled={removeSelected.isPending}
               onClick={() => removeSelected.mutate(undefined)}
             >
-              Delete selected ({selectedNames.length})
+              {t("admin.logs.deleteSelected", {
+                count: selectedNames.length,
+              })}
             </Button>
           ) : null
         }
@@ -144,7 +148,7 @@ export function LogsScreen() {
         </p>
       ) : null}
 
-      <Section title="Log files" error={logs.error}>
+      <Section title={t("admin.logs.logFiles")} error={logs.error}>
         <DataTable
           rows={logs.data ?? []}
           rowKey={(row) => row.name}
@@ -155,18 +159,22 @@ export function LogsScreen() {
                 canDelete ? (
                   <input
                     type="checkbox"
-                    aria-label={`Select ${row.name}`}
+                    aria-label={t("admin.logs.select", { name: row.name })}
                     checked={selectedNames.includes(row.name)}
                     onChange={() => toggle(row.name)}
                   />
                 ) : null,
             },
-            { header: "File", render: (row) => row.name },
-            { header: "Size", render: (row) => row.size_bytes },
+            { header: t("common.file"), render: (row) => row.name },
+            { header: t("common.size"), render: (row) => row.size_bytes },
             {
-              header: "Levels",
+              header: t("admin.logs.levels"),
               render: (row) =>
-                `info ${row.levels.info}, warning ${row.levels.warning}, error ${row.levels.error}`,
+                t("admin.logs.levelsValue", {
+                  info: row.levels.info,
+                  warning: row.levels.warning,
+                  error: row.levels.error,
+                }),
             },
             {
               header: "",
@@ -179,7 +187,7 @@ export function LogsScreen() {
                         size="sm"
                         onClick={() => setSelectedName(row.name)}
                       >
-                        View tail
+                        {t("admin.logs.viewTail")}
                       </Button>
                       <Button
                         variant="outline"
@@ -187,7 +195,7 @@ export function LogsScreen() {
                         disabled={download.isPending}
                         onClick={() => download.mutate(row.name)}
                       >
-                        Download
+                        {t("admin.logs.download")}
                       </Button>
                       <Button
                         variant="outline"
@@ -195,7 +203,7 @@ export function LogsScreen() {
                         disabled={upload.isPending}
                         onClick={() => upload.mutate(row.name)}
                       >
-                        Upload
+                        {t("admin.logs.upload")}
                       </Button>
                     </>
                   ) : null}
@@ -206,7 +214,7 @@ export function LogsScreen() {
                       disabled={remove.isPending}
                       onClick={() => remove.mutate(row.name)}
                     >
-                      Delete
+                      {t("common.delete")}
                     </Button>
                   ) : null}
                 </span>
@@ -217,23 +225,26 @@ export function LogsScreen() {
       </Section>
 
       {selectedName && canView ? (
-        <Section title={`Tail of ${selectedName}`} error={tail.error}>
+        <Section
+          title={t("admin.logs.tailOf", { name: selectedName })}
+          error={tail.error}
+        >
           <pre className="max-h-96 overflow-auto rounded-md bg-muted p-3 text-xs whitespace-pre-wrap">
-            {(tail.data?.lines ?? []).join("\n") || "No lines."}
+            {(tail.data?.lines ?? []).join("\n") || t("admin.logs.noLines")}
           </pre>
         </Section>
       ) : null}
 
       {downloaded !== null ? (
-        <Section title="Downloaded log">
+        <Section title={t("admin.logs.downloaded")}>
           <pre className="max-h-96 overflow-auto rounded-md bg-muted p-3 text-xs whitespace-pre-wrap">
-            {downloaded || "Empty file."}
+            {downloaded || t("admin.logs.emptyFile")}
           </pre>
         </Section>
       ) : null}
 
       {uploadedUrl ? (
-        <Section title="Uploaded log">
+        <Section title={t("admin.logs.uploaded")}>
           <p className="text-sm">{uploadedUrl}</p>
         </Section>
       ) : null}

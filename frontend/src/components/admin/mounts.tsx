@@ -24,12 +24,14 @@ import {
   useText,
 } from "@/features/admin/kit"
 import { errorMessage, useSession } from "@/features/sessions/hooks"
+import { useTranslation } from "@/lib/i18n"
 import { AdminPageHeader } from "./common"
 import { hasPermission } from "./permissions"
 
 /// Shared mounts, their paths, flags, and node, egg, and server associations.
 export function MountsScreen() {
   const account = useSession().data
+  const { t } = useTranslation()
   const canCreate = account ? hasPermission(account, "mount create") : false
   const canUpdate = account ? hasPermission(account, "mount update") : false
   const canDelete = account ? hasPermission(account, "mount delete") : false
@@ -163,8 +165,8 @@ export function MountsScreen() {
   return (
     <div className="flex flex-col gap-4">
       <AdminPageHeader
-        title="Mounts"
-        description="Shared volumes attached to nodes, eggs, and servers."
+        title={t("admin.mounts.title")}
+        description={t("admin.mounts.description")}
       />
 
       {failure ? (
@@ -174,35 +176,35 @@ export function MountsScreen() {
       ) : null}
 
       {canCreate ? (
-        <Section title="Create mount" error={create.error}>
+        <Section title={t("admin.mounts.create")} error={create.error}>
           <FormRow
-            submit="Create mount"
+            submit={t("admin.mounts.create")}
             pending={create.isPending}
             onSubmit={() => create.mutate(undefined)}
           >
             <Field
               id="mount-name"
-              label="Name"
+              label={t("common.name")}
               value={name}
               onChange={setName}
               required
             />
             <Field
               id="mount-description"
-              label="Description"
+              label={t("common.description")}
               value={description}
               onChange={setDescription}
             />
             <Field
               id="mount-source"
-              label="Source path"
+              label={t("admin.mounts.sourcePath")}
               value={source}
               onChange={setSource}
               required
             />
             <Field
               id="mount-target"
-              label="Target path"
+              label={t("admin.mounts.targetPath")}
               value={target}
               onChange={setTarget}
               required
@@ -218,7 +220,7 @@ export function MountsScreen() {
                 checked={readOnly}
                 onCheckedChange={setReadOnly}
               />
-              Read-only
+              {t("admin.mounts.readOnly")}
             </label>
             <label
               htmlFor="mount-user-mountable"
@@ -229,41 +231,45 @@ export function MountsScreen() {
                 checked={userMountable}
                 onCheckedChange={setUserMountable}
               />
-              User-mountable
+              {t("admin.mounts.userMountable")}
             </label>
           </div>
         </Section>
       ) : null}
 
-      <Section title="Mounts" error={mounts.error}>
+      <Section title={t("admin.mounts.list")} error={mounts.error}>
         <DataTable
           rows={mounts.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Name", render: (row) => row.name },
+            { header: t("common.name"), render: (row) => row.name },
             {
-              header: "Paths",
+              header: t("common.paths"),
               render: (row) => `${row.source} → ${row.target}`,
             },
             {
-              header: "Flags",
+              header: t("admin.mounts.flags"),
               render: (row) =>
                 [
-                  row.read_only ? "read-only" : "read-write",
-                  row.user_mountable ? "user-mountable" : "admin-only",
+                  row.read_only
+                    ? t("admin.mounts.readOnlyValue")
+                    : t("admin.mounts.readWriteValue"),
+                  row.user_mountable
+                    ? t("admin.mounts.userMountableValue")
+                    : t("admin.mounts.adminOnlyValue"),
                 ].join(", "),
             },
             {
-              header: "Nodes",
-              render: (row) => row.nodes.join(", ") || "all",
+              header: t("admin.mounts.nodes"),
+              render: (row) => row.nodes.join(", ") || t("admin.mounts.all"),
             },
             {
-              header: "Eggs",
-              render: (row) => row.eggs.join(", ") || "all",
+              header: t("admin.mounts.eggs"),
+              render: (row) => row.eggs.join(", ") || t("admin.mounts.all"),
             },
             {
-              header: "Servers",
-              render: (row) => row.servers.join(", ") || "none",
+              header: t("admin.mounts.servers"),
+              render: (row) => row.servers.join(", ") || t("common.none"),
             },
             {
               header: "",
@@ -274,7 +280,7 @@ export function MountsScreen() {
                     size="sm"
                     onClick={() => setSelectedMountId(row.id)}
                   >
-                    Associations
+                    {t("admin.mounts.associations")}
                   </Button>
                   {canUpdate ? (
                     <Button
@@ -283,7 +289,9 @@ export function MountsScreen() {
                       disabled={toggleReadOnly.isPending}
                       onClick={() => toggleReadOnly.mutate(row)}
                     >
-                      {row.read_only ? "Make writable" : "Make read-only"}
+                      {row.read_only
+                        ? t("admin.mounts.makeWritable")
+                        : t("admin.mounts.makeReadOnly")}
                     </Button>
                   ) : null}
                   {canDelete ? (
@@ -293,7 +301,7 @@ export function MountsScreen() {
                       disabled={remove.isPending}
                       onClick={() => remove.mutate(row.id)}
                     >
-                      Delete
+                      {t("common.delete")}
                     </Button>
                   ) : null}
                 </span>
@@ -305,8 +313,8 @@ export function MountsScreen() {
 
       {selected && canUpdate ? (
         <Section
-          title={`Associations for ${selected.name}`}
-          description="Associate the mount with nodes, eggs, or servers."
+          title={t("admin.mounts.associationsFor", { name: selected.name })}
+          description={t("admin.mounts.associationsDesc")}
           error={
             associateNode.error ??
             unassociateNode.error ??
@@ -318,10 +326,12 @@ export function MountsScreen() {
         >
           <div className="flex flex-col gap-4">
             <div>
-              <h3 className="text-sm font-medium">Nodes</h3>
+              <h3 className="text-sm font-medium">{t("admin.mounts.nodes")}</h3>
               <div className="mt-2 flex flex-wrap gap-2">
                 {selected.nodes.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">All nodes.</p>
+                  <p className="text-sm text-muted-foreground">
+                    {t("admin.mounts.allNodes")}
+                  </p>
                 ) : (
                   selected.nodes.map((value) => (
                     <Button
@@ -337,13 +347,13 @@ export function MountsScreen() {
                 )}
               </div>
               <FormRow
-                submit="Add node"
+                submit={t("admin.mounts.addNode")}
                 pending={associateNode.isPending}
                 onSubmit={() => associateNode.mutate(undefined)}
               >
                 <Field
                   id="mount-node-id"
-                  label="Node id"
+                  label={t("admin.mounts.nodeId")}
                   value={nodeId}
                   onChange={setNodeId}
                   required
@@ -351,10 +361,12 @@ export function MountsScreen() {
               </FormRow>
             </div>
             <div>
-              <h3 className="text-sm font-medium">Eggs</h3>
+              <h3 className="text-sm font-medium">{t("admin.mounts.eggs")}</h3>
               <div className="mt-2 flex flex-wrap gap-2">
                 {selected.eggs.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">All eggs.</p>
+                  <p className="text-sm text-muted-foreground">
+                    {t("admin.mounts.allEggs")}
+                  </p>
                 ) : (
                   selected.eggs.map((value) => (
                     <Button
@@ -370,13 +382,13 @@ export function MountsScreen() {
                 )}
               </div>
               <FormRow
-                submit="Add egg"
+                submit={t("admin.mounts.addEgg")}
                 pending={associateEgg.isPending}
                 onSubmit={() => associateEgg.mutate(undefined)}
               >
                 <Field
                   id="mount-egg-id"
-                  label="Egg id"
+                  label={t("admin.mounts.eggId")}
                   value={eggId}
                   onChange={setEggId}
                   required
@@ -384,11 +396,13 @@ export function MountsScreen() {
               </FormRow>
             </div>
             <div>
-              <h3 className="text-sm font-medium">Servers</h3>
+              <h3 className="text-sm font-medium">
+                {t("admin.mounts.servers")}
+              </h3>
               <div className="mt-2 flex flex-wrap gap-2">
                 {selected.servers.length === 0 ? (
                   <p className="text-sm text-muted-foreground">
-                    No direct servers.
+                    {t("admin.mounts.noDirectServers")}
                   </p>
                 ) : (
                   selected.servers.map((value) => (
@@ -405,13 +419,13 @@ export function MountsScreen() {
                 )}
               </div>
               <FormRow
-                submit="Add server"
+                submit={t("admin.mounts.addServer")}
                 pending={associateServer.isPending}
                 onSubmit={() => associateServer.mutate(undefined)}
               >
                 <Field
                   id="mount-server-id"
-                  label="Server id"
+                  label={t("admin.mounts.serverId")}
                   value={serverId}
                   onChange={setServerId}
                   required

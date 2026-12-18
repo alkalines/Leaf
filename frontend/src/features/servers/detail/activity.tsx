@@ -8,10 +8,12 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { useTranslation } from "@/lib/i18n"
 
 /// The activity feed for one server.
 export function ActivityTab({ server }: { server: ServerView }) {
   const [event, setEvent] = useText()
+  const { t } = useTranslation()
   const activity = useList(
     ["server", server.id, "activity", event],
     async () => {
@@ -28,9 +30,9 @@ export function ActivityTab({ server }: { server: ServerView }) {
   )
 
   return (
-    <Section title="Activity" error={activity.error}>
+    <Section title={t("servers.activity.title")} error={activity.error}>
       <FormRow
-        submit="Filter"
+        submit={t("servers.activity.filter")}
         pending={false}
         onSubmit={() => {
           void activity.refetch()
@@ -38,7 +40,7 @@ export function ActivityTab({ server }: { server: ServerView }) {
       >
         <Field
           id="server-activity-event"
-          label="Event"
+          label={t("common.event")}
           value={event}
           onChange={setEvent}
         />
@@ -46,21 +48,21 @@ export function ActivityTab({ server }: { server: ServerView }) {
       <DataTable
         rows={activity.data ?? []}
         rowKey={(row) => row.id}
-        empty="No activity yet."
+        empty={t("servers.activity.empty")}
         columns={[
-          { header: "When", render: (row) => row.at },
-          { header: "Event", render: (row) => row.event },
+          { header: t("common.when"), render: (row) => row.at },
+          { header: t("common.event"), render: (row) => row.event },
           {
-            header: "Actor",
-            render: (row) => row.actor_id ?? "system",
+            header: t("common.actor"),
+            render: (row) => row.actor_id ?? t("common.system"),
           },
           {
-            header: "Description",
+            header: t("common.description"),
             render: (row) => row.description ?? "",
           },
           {
-            header: "IP",
-            render: (row) => row.ip ?? "hidden",
+            header: t("common.ip"),
+            render: (row) => row.ip ?? t("common.hidden"),
           },
         ]}
       />

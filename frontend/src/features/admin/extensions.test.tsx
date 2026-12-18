@@ -10,6 +10,7 @@ import type {
   UserView,
 } from "@/client"
 import { ExtensionsScreen } from "@/components/admin/extensions"
+import { LanguageProvider } from "@/lib/i18n"
 import { installPanel, json, type Panel } from "@/test/panel"
 
 /// The admin extensions screen: installed extensions, import, settings, and hub.
@@ -111,7 +112,9 @@ function renderScreen() {
 
   return render(
     <QueryClientProvider client={queryClient}>
-      <ExtensionsScreen />
+      <LanguageProvider>
+        <ExtensionsScreen />
+      </LanguageProvider>
     </QueryClientProvider>,
   )
 }

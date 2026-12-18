@@ -18,6 +18,7 @@ import {
   useText,
 } from "@/features/admin/kit"
 import { errorMessage, useSession } from "@/features/sessions/hooks"
+import { useTranslation } from "@/lib/i18n"
 import { AdminPageHeader } from "./common"
 import { hasPermission } from "./permissions"
 
@@ -31,6 +32,7 @@ function splitNodes(value: string): string[] {
 /// Database hosts where servers' databases are provisioned.
 export function DatabaseHostsScreen() {
   const account = useSession().data
+  const { t } = useTranslation()
   const canCreate = account ? hasPermission(account, "database create") : false
   const canUpdate = account ? hasPermission(account, "database update") : false
   const canDelete = account ? hasPermission(account, "database delete") : false
@@ -111,8 +113,8 @@ export function DatabaseHostsScreen() {
   return (
     <div className="flex flex-col gap-4">
       <AdminPageHeader
-        title="Databases"
-        description="Database hosts, their limits, credentials, and node associations."
+        title={t("admin.databases.title")}
+        description={t("admin.databases.description")}
       />
 
       {failure ? (
@@ -122,29 +124,29 @@ export function DatabaseHostsScreen() {
       ) : null}
 
       {canCreate ? (
-        <Section title="Create database host" error={create.error}>
+        <Section title={t("admin.databases.createHost")} error={create.error}>
           <FormRow
-            submit="Create host"
+            submit={t("admin.databases.createHostSubmit")}
             pending={create.isPending}
             onSubmit={() => create.mutate(undefined)}
           >
             <Field
               id="db-host-name"
-              label="Name"
+              label={t("common.name")}
               value={name}
               onChange={setName}
               required
             />
             <Field
               id="db-host-hostname"
-              label="Hostname"
+              label={t("common.hostname")}
               value={hostname}
               onChange={setHostname}
               required
             />
             <Field
               id="db-host-port"
-              label="Port"
+              label={t("common.port")}
               type="number"
               value={port}
               onChange={setPort}
@@ -152,14 +154,14 @@ export function DatabaseHostsScreen() {
             />
             <Field
               id="db-host-username"
-              label="Admin username"
+              label={t("admin.databases.adminUsername")}
               value={username}
               onChange={setUsername}
               required
             />
             <Field
               id="db-host-password"
-              label="Admin password"
+              label={t("admin.databases.adminPassword")}
               type="password"
               value={password}
               onChange={setPassword}
@@ -167,14 +169,14 @@ export function DatabaseHostsScreen() {
             />
             <Field
               id="db-host-max"
-              label="Max databases (0 = unlimited)"
+              label={t("admin.databases.maxDatabasesZero")}
               type="number"
               value={maxDatabases}
               onChange={setMaxDatabases}
             />
             <Field
               id="db-host-nodes"
-              label="Node ids (comma-separated)"
+              label={t("admin.databases.nodeIds")}
               value={nodes}
               onChange={setNodes}
             />
@@ -182,34 +184,48 @@ export function DatabaseHostsScreen() {
         </Section>
       ) : null}
 
-      <Section title="Database hosts" error={hosts.error}>
+      <Section title={t("admin.databases.hosts")} error={hosts.error}>
         <DataTable
           rows={hosts.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Name", render: (row) => row.name },
+            { header: t("common.name"), render: (row) => row.name },
             {
-              header: "Address",
+              header: t("common.address"),
               render: (row) => `${row.hostname}:${row.port}`,
             },
-            { header: "User", render: (row) => row.username },
             {
-              header: "Databases",
-              render: (row) =>
-                `${row.database_count} / ${row.max_databases === 0 ? "unlimited" : row.max_databases}`,
+              header: t("admin.databases.user"),
+              render: (row) => row.username,
             },
             {
-              header: "Status",
+              header: t("admin.databases.databases"),
+              render: (row) =>
+                t("admin.databases.count", {
+                  count: row.database_count,
+                  limit:
+                    row.max_databases === 0
+                      ? t("common.unlimited")
+                      : row.max_databases,
+                }),
+            },
+            {
+              header: t("common.status"),
               render: (row) =>
                 row.full ? (
-                  <Badge variant="destructive">full</Badge>
+                  <Badge variant="destructive">
+                    {t("admin.databases.full")}
+                  </Badge>
                 ) : (
-                  <Badge variant="secondary">available</Badge>
+                  <Badge variant="secondary">
+                    {t("admin.databases.available")}
+                  </Badge>
                 ),
             },
             {
-              header: "Nodes",
-              render: (row) => row.nodes.join(", ") || "global",
+              header: t("admin.mounts.nodes"),
+              render: (row) =>
+                row.nodes.join(", ") || t("admin.databases.global"),
             },
             {
               header: "",
@@ -221,7 +237,7 @@ export function DatabaseHostsScreen() {
                       size="sm"
                       onClick={() => startEdit(row)}
                     >
-                      Edit
+                      {t("common.edit")}
                     </Button>
                   ) : null}
                   {canDelete ? (
@@ -231,7 +247,7 @@ export function DatabaseHostsScreen() {
                       disabled={remove.isPending}
                       onClick={() => remove.mutate(row.id)}
                     >
-                      Delete
+                      {t("common.delete")}
                     </Button>
                   ) : null}
                 </span>
@@ -242,29 +258,32 @@ export function DatabaseHostsScreen() {
       </Section>
 
       {selected && canUpdate ? (
-        <Section title={`Edit ${selected.name}`} error={update.error}>
+        <Section
+          title={t("admin.databases.edit", { name: selected.name })}
+          error={update.error}
+        >
           <FormRow
-            submit="Save host"
+            submit={t("admin.databases.saveHost")}
             pending={update.isPending}
             onSubmit={() => update.mutate(undefined)}
           >
             <Field
               id="db-host-edit-name"
-              label="Name"
+              label={t("common.name")}
               value={editName}
               onChange={setEditName}
               required
             />
             <Field
               id="db-host-edit-hostname"
-              label="Hostname"
+              label={t("common.hostname")}
               value={editHostname}
               onChange={setEditHostname}
               required
             />
             <Field
               id="db-host-edit-port"
-              label="Port"
+              label={t("common.port")}
               type="number"
               value={editPort}
               onChange={setEditPort}
@@ -272,28 +291,28 @@ export function DatabaseHostsScreen() {
             />
             <Field
               id="db-host-edit-username"
-              label="Admin username"
+              label={t("admin.databases.adminUsername")}
               value={editUsername}
               onChange={setEditUsername}
               required
             />
             <Field
               id="db-host-edit-password"
-              label="New password (optional)"
+              label={t("admin.databases.newPassword")}
               type="password"
               value={editPassword}
               onChange={setEditPassword}
             />
             <Field
               id="db-host-edit-max"
-              label="Max databases"
+              label={t("admin.databases.maxDatabases")}
               type="number"
               value={editMaxDatabases}
               onChange={setEditMaxDatabases}
             />
             <Field
               id="db-host-edit-nodes"
-              label="Node ids (comma-separated)"
+              label={t("admin.databases.nodeIds")}
               value={editNodes}
               onChange={setEditNodes}
             />

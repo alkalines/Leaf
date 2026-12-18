@@ -73,4 +73,4 @@
 - [x] 8.21 Use the override-aware mailer for notifications in the API and worker
 - [x] 8.22 Honor the update entry setting and show update progress on the admin panel screen
 - [x] 8.23 Add the files tab to server detail
-- [ ] 8.24 Load remaining interface strings from the language catalogs
+- [x] 8.24 Load remaining interface strings from the language catalogs

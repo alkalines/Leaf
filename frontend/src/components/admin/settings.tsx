@@ -53,6 +53,7 @@ import { Switch } from "@/components/ui/switch"
 import { DataTable } from "@/features/admin/kit"
 import { useSession } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
+import { useTranslation } from "@/lib/i18n"
 import { AdminPageHeader, ErrorAlert } from "./common"
 import { hasPermission } from "./permissions"
 import { adminKeys } from "./query-keys"
@@ -136,6 +137,7 @@ function BrandingColorField({
   disabled: boolean
   onChange: (value: string) => void
 }) {
+  const { t } = useTranslation()
   return (
     <ColorPicker
       className="w-full sm:w-64"
@@ -151,7 +153,9 @@ function BrandingColorField({
         <InputGroup>
           <InputGroupAddon>
             <ColorPickerTrigger
-              aria-label={`Choose ${label.toLowerCase()}`}
+              aria-label={t("admin.settings.choose", {
+                label: label.toLowerCase(),
+              })}
               className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <ColorPickerSwatchPreview />
@@ -178,6 +182,7 @@ export function AdminSettingsScreen() {
   const queryClient = useQueryClient()
   const session = useSession()
   const account = session.data
+  const { t } = useTranslation()
   const canUpdate = account ? hasPermission(account, "settings update") : false
   const canSsoList = account ? hasPermission(account, "sso list") : false
   const canSsoCreate = account ? hasPermission(account, "sso create") : false
@@ -247,7 +252,7 @@ export function AdminSettingsScreen() {
     },
     onSuccess: (data) => {
       setDraft(draftFromBranding(data))
-      toast.success("General settings saved.")
+      toast.success(t("admin.settings.saved"))
       void queryClient.invalidateQueries({ queryKey: adminKeys.branding })
     },
   })
@@ -291,7 +296,7 @@ export function AdminSettingsScreen() {
     },
     onSuccess: () => {
       setProviderEditor(null)
-      toast.success("Authentication provider saved.")
+      toast.success(t("admin.settings.providerSaved"))
       void queryClient.invalidateQueries({ queryKey: adminKeys.ssoProviders })
     },
   })
@@ -305,7 +310,7 @@ export function AdminSettingsScreen() {
       })
     },
     onSuccess: () => {
-      toast.success("Authentication provider updated.")
+      toast.success(t("admin.settings.providerUpdated"))
       void queryClient.invalidateQueries({ queryKey: adminKeys.ssoProviders })
     },
   })
@@ -315,7 +320,7 @@ export function AdminSettingsScreen() {
       await deleteSsoProvider({ path: { id }, throwOnError: true })
     },
     onSuccess: () => {
-      toast.success("Authentication provider removed.")
+      toast.success(t("admin.settings.providerRemoved"))
       void queryClient.invalidateQueries({ queryKey: adminKeys.ssoProviders })
     },
   })
@@ -329,8 +334,8 @@ export function AdminSettingsScreen() {
   return (
     <div className="flex flex-col gap-8">
       <AdminPageHeader
-        title="General Settings"
-        description="Branding, themes, naming, attribution, and authentication providers."
+        title={t("admin.settings.title")}
+        description={t("admin.settings.description")}
       />
 
       <ErrorAlert error={failure} />
@@ -344,12 +349,12 @@ export function AdminSettingsScreen() {
           }}
         >
           <SettingsGroup
-            title="Branding"
-            description="Name, identity, colors, and appearance defaults shown across the panel."
+            title={t("admin.settings.branding")}
+            description={t("admin.settings.brandingDesc")}
           >
             <SettingsRow
-              title="Site name"
-              description="Shown in the browser title and wordmark."
+              title={t("admin.settings.siteName")}
+              description={t("admin.settings.siteNameDesc")}
               htmlFor="branding-site-name"
             >
               <Input
@@ -363,8 +368,8 @@ export function AdminSettingsScreen() {
               />
             </SettingsRow>
             <SettingsRow
-              title="Avatar provider"
-              description="Choose where user avatars come from."
+              title={t("admin.settings.avatarProvider")}
+              description={t("admin.settings.avatarProviderDesc")}
               htmlFor="branding-avatar-provider"
             >
               <Select
@@ -383,19 +388,23 @@ export function AdminSettingsScreen() {
                 <SelectContent>
                   {AVATAR_PROVIDERS.map((provider) => (
                     <SelectItem key={provider} value={provider}>
-                      {provider}
+                      {provider === "initials"
+                        ? t("admin.settings.avatar.initials")
+                        : provider === "gravatar"
+                          ? t("admin.settings.avatar.gravatar")
+                          : t("admin.settings.avatar.uploads")}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </SettingsRow>
             <SettingsRow
-              title="Primary color"
-              description="Used for primary actions and brand surfaces."
+              title={t("admin.settings.primaryColor")}
+              description={t("admin.settings.primaryColorDesc")}
             >
               <BrandingColorField
                 id="branding-primary"
-                label="Primary color"
+                label={t("admin.settings.primaryColor")}
                 value={draft.primaryColor}
                 disabled={!canUpdate}
                 onChange={(value) =>
@@ -404,20 +413,20 @@ export function AdminSettingsScreen() {
               />
             </SettingsRow>
             <SettingsRow
-              title="Accent color"
-              description="Used for highlights and interactive details."
+              title={t("admin.settings.accentColor")}
+              description={t("admin.settings.accentColorDesc")}
             >
               <BrandingColorField
                 id="branding-accent"
-                label="Accent color"
+                label={t("admin.settings.accentColor")}
                 value={draft.accentColor}
                 disabled={!canUpdate}
                 onChange={(value) => setDraft({ ...draft, accentColor: value })}
               />
             </SettingsRow>
             <SettingsRow
-              title="Logo"
-              description="Data URI for the wordmark logo. Leave empty to show the site name."
+              title={t("admin.settings.logo")}
+              description={t("admin.settings.logoDesc")}
               htmlFor="branding-logo"
             >
               <Input
@@ -431,8 +440,8 @@ export function AdminSettingsScreen() {
               />
             </SettingsRow>
             <SettingsRow
-              title="Favicon"
-              description="Data URI for the browser tab icon."
+              title={t("admin.settings.favicon")}
+              description={t("admin.settings.faviconDesc")}
               htmlFor="branding-favicon"
             >
               <Input
@@ -448,12 +457,12 @@ export function AdminSettingsScreen() {
           </SettingsGroup>
 
           <SettingsGroup
-            title="Appearance"
-            description="Control which modes are offered and which one loads first."
+            title={t("admin.settings.appearance")}
+            description={t("admin.settings.appearanceDesc")}
           >
             <SettingsRow
-              title="Default theme"
-              description="Applied when a user has no saved preference."
+              title={t("admin.settings.defaultTheme")}
+              description={t("admin.settings.defaultThemeDesc")}
               htmlFor="branding-default-theme"
             >
               <Select
@@ -472,15 +481,15 @@ export function AdminSettingsScreen() {
                 <SelectContent>
                   {THEMES.map((theme) => (
                     <SelectItem key={theme} value={theme}>
-                      {theme}
+                      {t(`account.menu.theme.${theme}`)}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </SettingsRow>
             <SettingsRow
-              title="Forced theme"
-              description="Overrides every user choice while set."
+              title={t("admin.settings.forcedTheme")}
+              description={t("admin.settings.forcedThemeDesc")}
               htmlFor="branding-forced-theme"
             >
               <Select
@@ -497,22 +506,24 @@ export function AdminSettingsScreen() {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="none">Not forced</SelectItem>
+                  <SelectItem value="none">
+                    {t("admin.settings.notForced")}
+                  </SelectItem>
                   {THEMES.map((theme) => (
                     <SelectItem key={theme} value={theme}>
-                      {theme}
+                      {t(`account.menu.theme.${theme}`)}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </SettingsRow>
             <SettingsRow
-              title="Light mode"
-              description="Offer the light palette to users."
+              title={t("admin.settings.lightMode")}
+              description={t("admin.settings.lightModeDesc")}
             >
               <Switch
                 id="branding-light-enabled"
-                aria-label="Light mode enabled"
+                aria-label={t("admin.settings.lightModeEnabled")}
                 checked={draft.lightEnabled}
                 disabled={!canUpdate}
                 onCheckedChange={(checked) =>
@@ -521,12 +532,12 @@ export function AdminSettingsScreen() {
               />
             </SettingsRow>
             <SettingsRow
-              title="Dark mode"
-              description="Offer the dark palette to users."
+              title={t("admin.settings.darkMode")}
+              description={t("admin.settings.darkModeDesc")}
             >
               <Switch
                 id="branding-dark-enabled"
-                aria-label="Dark mode enabled"
+                aria-label={t("admin.settings.darkModeEnabled")}
                 checked={draft.darkEnabled}
                 disabled={!canUpdate}
                 onCheckedChange={(checked) =>
@@ -535,12 +546,12 @@ export function AdminSettingsScreen() {
               />
             </SettingsRow>
             <SettingsRow
-              title="Attribution footer"
-              description="Show “Powered by Alkalines Leaf” at the bottom of the panel."
+              title={t("admin.settings.attribution")}
+              description={t("admin.settings.attributionDesc")}
             >
               <Switch
                 id="branding-attribution-visible"
-                aria-label="Show attribution footer"
+                aria-label={t("admin.settings.attributionEnabled")}
                 checked={draft.attributionVisible}
                 disabled={!canUpdate}
                 onCheckedChange={(checked) =>
@@ -553,7 +564,9 @@ export function AdminSettingsScreen() {
           {canUpdate ? (
             <div>
               <Button type="submit" disabled={saveBranding.isPending}>
-                {saveBranding.isPending ? "Saving" : "Save general settings"}
+                {saveBranding.isPending
+                  ? t("common.saving")
+                  : t("admin.settings.saveGeneral")}
               </Button>
             </div>
           ) : null}
@@ -562,8 +575,8 @@ export function AdminSettingsScreen() {
 
       {canSsoList ? (
         <SettingsGroup
-          title="Authentication providers"
-          description="Configure OIDC, social, and organization-scoped sign-in providers."
+          title={t("admin.settings.authProviders")}
+          description={t("admin.settings.authProvidersDesc")}
           actions={
             canSsoCreate ? (
               <Button
@@ -574,7 +587,7 @@ export function AdminSettingsScreen() {
                   setProviderForm(providerDraft(null))
                 }}
               >
-                Add provider
+                {t("admin.settings.addProvider")}
               </Button>
             ) : null
           }
@@ -583,20 +596,25 @@ export function AdminSettingsScreen() {
             <DataTable
               rows={providers.data ?? []}
               rowKey={(provider) => provider.id}
-              empty="No authentication providers configured."
+              empty={t("admin.settings.noProviders")}
               columns={[
                 {
-                  header: "Provider",
+                  header: t("admin.settings.provider"),
                   render: (provider) => (
                     <span className="font-medium">{provider.provider_id}</span>
                   ),
                 },
-                { header: "Kind", render: (provider) => provider.kind },
                 {
-                  header: "Status",
+                  header: t("common.kind"),
+                  render: (provider) => provider.kind,
+                },
+                {
+                  header: t("common.status"),
                   render: (provider) => (
                     <Badge variant={provider.enabled ? "default" : "outline"}>
-                      {provider.enabled ? "enabled" : "disabled"}
+                      {provider.enabled
+                        ? t("common.enabled")
+                        : t("common.disabled")}
                     </Badge>
                   ),
                 },
@@ -617,7 +635,9 @@ export function AdminSettingsScreen() {
                               })
                             }}
                           >
-                            {provider.enabled ? "Disable" : "Enable"}
+                            {provider.enabled
+                              ? t("common.disable")
+                              : t("common.enable")}
                           </Button>
                           <Button
                             variant="outline"
@@ -627,7 +647,7 @@ export function AdminSettingsScreen() {
                               setProviderForm(providerDraft(provider))
                             }}
                           >
-                            Edit
+                            {t("common.edit")}
                           </Button>
                         </>
                       ) : null}
@@ -640,7 +660,7 @@ export function AdminSettingsScreen() {
                             removeProvider.mutate(provider.id)
                           }}
                         >
-                          Remove
+                          {t("common.remove")}
                         </Button>
                       ) : null}
                     </div>
@@ -658,11 +678,11 @@ export function AdminSettingsScreen() {
             <DialogHeader>
               <DialogTitle>
                 {providerEditor.provider
-                  ? "Edit authentication provider"
-                  : "Add authentication provider"}
+                  ? t("admin.settings.editProvider")
+                  : t("admin.settings.addProviderTitle")}
               </DialogTitle>
               <DialogDescription>
-                Configure an OIDC, social, or organization-scoped provider.
+                {t("admin.settings.providerDesc")}
               </DialogDescription>
             </DialogHeader>
             <form
@@ -676,7 +696,7 @@ export function AdminSettingsScreen() {
               }}
             >
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="provider-kind">Kind</Label>
+                <Label htmlFor="provider-kind">{t("common.kind")}</Label>
                 <Select
                   value={providerForm.kind}
                   onValueChange={(value) =>
@@ -689,14 +709,20 @@ export function AdminSettingsScreen() {
                   <SelectContent>
                     {PROVIDER_KINDS.map((kind) => (
                       <SelectItem key={kind} value={kind}>
-                        {kind}
+                        {kind === "oidc"
+                          ? t("admin.settings.kind.oidc")
+                          : kind === "social"
+                            ? t("admin.settings.kind.social")
+                            : t("admin.settings.kind.organization")}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </div>
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="provider-id">Provider id</Label>
+                <Label htmlFor="provider-id">
+                  {t("admin.settings.providerId")}
+                </Label>
                 <Input
                   id="provider-id"
                   required
@@ -710,7 +736,9 @@ export function AdminSettingsScreen() {
                 />
               </div>
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="provider-issuer">Issuer URL</Label>
+                <Label htmlFor="provider-issuer">
+                  {t("admin.settings.issuerUrl")}
+                </Label>
                 <Input
                   id="provider-issuer"
                   value={providerForm.issuer}
@@ -723,7 +751,9 @@ export function AdminSettingsScreen() {
                 />
               </div>
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="provider-client-id">Client id</Label>
+                <Label htmlFor="provider-client-id">
+                  {t("admin.settings.clientId")}
+                </Label>
                 <Input
                   id="provider-client-id"
                   required
@@ -737,7 +767,9 @@ export function AdminSettingsScreen() {
                 />
               </div>
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="provider-client-secret">Client secret</Label>
+                <Label htmlFor="provider-client-secret">
+                  {t("admin.settings.clientSecret")}
+                </Label>
                 <Input
                   id="provider-client-secret"
                   type="password"
@@ -752,7 +784,9 @@ export function AdminSettingsScreen() {
                 />
               </div>
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="provider-callback-url">Callback URL</Label>
+                <Label htmlFor="provider-callback-url">
+                  {t("admin.settings.callbackUrl")}
+                </Label>
                 <Input
                   id="provider-callback-url"
                   required
@@ -767,7 +801,7 @@ export function AdminSettingsScreen() {
               </div>
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="provider-scopes">
-                  Scopes (comma-separated)
+                  {t("admin.settings.scopes")}
                 </Label>
                 <Input
                   id="provider-scopes"
@@ -782,7 +816,7 @@ export function AdminSettingsScreen() {
               </div>
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="provider-organization">
-                  Organization id (for organization-scoped providers)
+                  {t("admin.settings.organizationId")}
                 </Label>
                 <Input
                   id="provider-organization"
@@ -806,11 +840,13 @@ export function AdminSettingsScreen() {
                     setProviderForm({ ...providerForm, enabled: checked })
                   }
                 />
-                Enable provider
+                {t("admin.settings.enableProvider")}
               </label>
               <DialogFooter>
                 <Button type="submit" disabled={saveProvider.isPending}>
-                  {saveProvider.isPending ? "Saving" : "Save provider"}
+                  {saveProvider.isPending
+                    ? t("common.saving")
+                    : t("admin.settings.saveProvider")}
                 </Button>
               </DialogFooter>
             </form>

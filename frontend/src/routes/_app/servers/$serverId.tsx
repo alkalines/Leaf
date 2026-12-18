@@ -46,6 +46,7 @@ import { WebhooksTab } from "@/features/servers/detail/webhooks"
 import { StatsChart } from "@/features/servers/stats-chart"
 import { errorMessage, useSession } from "@/features/sessions/hooks"
 import { keys, toApiError } from "@/lib/api"
+import { useTranslation } from "@/lib/i18n"
 import { RenderHook } from "@/lib/render-hooks"
 import { connect, socketUrl } from "@/lib/socket"
 
@@ -54,6 +55,7 @@ export const Route = createFileRoute("/_app/servers/$serverId")({
 })
 
 function ServerDetail() {
+  const { t } = useTranslation()
   const { serverId } = Route.useParams()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -196,7 +198,9 @@ function ServerDetail() {
   }
 
   if (!server.data || !accessQuery.data) {
-    return <p className="text-sm text-muted-foreground">Loading</p>
+    return (
+      <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
+    )
   }
 
   const detail = server.data
@@ -228,12 +232,16 @@ function ServerDetail() {
             <Badge variant={serverStatusTone(detail.status)}>
               {detail.status}
             </Badge>
-            {detail.locked ? <Badge variant="secondary">locked</Badge> : null}
+            {detail.locked ? (
+              <Badge variant="secondary">{t("servers.detail.locked")}</Badge>
+            ) : null}
             {detail.rescue_enabled ? (
-              <Badge variant="secondary">rescue</Badge>
+              <Badge variant="secondary">{t("servers.detail.rescue")}</Badge>
             ) : null}
             {detail.suspended ? (
-              <Badge variant="destructive">suspended</Badge>
+              <Badge variant="destructive">
+                {t("servers.detail.suspended")}
+              </Badge>
             ) : null}
           </div>
           <div className="flex flex-wrap gap-2">
@@ -254,7 +262,7 @@ function ServerDetail() {
                   disabled={power.isPending}
                   onClick={() => power.mutate(action)}
                 >
-                  {action}
+                  {t(`servers.detail.power.${action}`)}
                 </Button>
               ))}
             {access.fullAccess ? (
@@ -264,7 +272,7 @@ function ServerDetail() {
                 disabled={remove.isPending}
                 onClick={() => remove.mutate()}
               >
-                Delete
+                {t("servers.detail.delete")}
               </Button>
             ) : null}
           </div>
@@ -278,76 +286,120 @@ function ServerDetail() {
 
         <Tabs defaultValue="overview">
           <TabsList className="flex-wrap">
-            <TabsTrigger value="overview">Overview</TabsTrigger>
+            <TabsTrigger value="overview">
+              {t("servers.detail.tab.overview")}
+            </TabsTrigger>
             {tabs.has("console") ? (
-              <TabsTrigger value="console">Console</TabsTrigger>
+              <TabsTrigger value="console">
+                {t("servers.detail.tab.console")}
+              </TabsTrigger>
             ) : null}
             {tabs.has("files") ? (
               <TabsTrigger value="files">Files</TabsTrigger>
             ) : null}
             {tabs.has("lifecycle") ? (
-              <TabsTrigger value="lifecycle">Lifecycle</TabsTrigger>
+              <TabsTrigger value="lifecycle">
+                {t("servers.detail.tab.lifecycle")}
+              </TabsTrigger>
             ) : null}
             {tabs.has("volumes") ? (
-              <TabsTrigger value="volumes">Volumes</TabsTrigger>
+              <TabsTrigger value="volumes">
+                {t("servers.detail.tab.volumes")}
+              </TabsTrigger>
             ) : null}
             {tabs.has("backups") ? (
-              <TabsTrigger value="backups">Backups</TabsTrigger>
+              <TabsTrigger value="backups">
+                {t("servers.detail.tab.backups")}
+              </TabsTrigger>
             ) : null}
             {tabs.has("firewall") ? (
-              <TabsTrigger value="firewall">Firewall</TabsTrigger>
+              <TabsTrigger value="firewall">
+                {t("servers.detail.tab.firewall")}
+              </TabsTrigger>
             ) : null}
             {tabs.has("configuration") ? (
-              <TabsTrigger value="configuration">Configuration</TabsTrigger>
+              <TabsTrigger value="configuration">
+                {t("servers.detail.tab.configuration")}
+              </TabsTrigger>
             ) : null}
             {tabs.has("containers") ? (
-              <TabsTrigger value="containers">Containers</TabsTrigger>
+              <TabsTrigger value="containers">
+                {t("servers.detail.tab.containers")}
+              </TabsTrigger>
             ) : null}
             {tabs.has("tools") ? (
-              <TabsTrigger value="tools">Tools</TabsTrigger>
+              <TabsTrigger value="tools">
+                {t("servers.detail.tab.tools")}
+              </TabsTrigger>
             ) : null}
             {tabs.has("console-settings") ? (
-              <TabsTrigger value="console-settings">VNC</TabsTrigger>
+              <TabsTrigger value="console-settings">
+                {t("servers.detail.tab.vnc")}
+              </TabsTrigger>
             ) : null}
             {tabs.has("subusers") ? (
-              <TabsTrigger value="subusers">Subusers</TabsTrigger>
+              <TabsTrigger value="subusers">
+                {t("servers.detail.tab.subusers")}
+              </TabsTrigger>
             ) : null}
             {tabs.has("schedules") ? (
-              <TabsTrigger value="schedules">Schedules</TabsTrigger>
+              <TabsTrigger value="schedules">
+                {t("servers.detail.tab.schedules")}
+              </TabsTrigger>
             ) : null}
             {tabs.has("databases") ? (
-              <TabsTrigger value="databases">Databases</TabsTrigger>
+              <TabsTrigger value="databases">
+                {t("servers.detail.tab.databases")}
+              </TabsTrigger>
             ) : null}
             {tabs.has("mounts") ? (
-              <TabsTrigger value="mounts">Mounts</TabsTrigger>
+              <TabsTrigger value="mounts">
+                {t("servers.detail.tab.mounts")}
+              </TabsTrigger>
             ) : null}
             {tabs.has("allocations") ? (
-              <TabsTrigger value="allocations">Allocations</TabsTrigger>
+              <TabsTrigger value="allocations">
+                {t("servers.detail.tab.allocations")}
+              </TabsTrigger>
             ) : null}
             {tabs.has("startup") ? (
-              <TabsTrigger value="startup">Startup</TabsTrigger>
+              <TabsTrigger value="startup">
+                {t("servers.detail.tab.startup")}
+              </TabsTrigger>
             ) : null}
-            <TabsTrigger value="notifications">Notifications</TabsTrigger>
+            <TabsTrigger value="notifications">
+              {t("servers.detail.tab.notifications")}
+            </TabsTrigger>
             {tabs.has("activity") ? (
-              <TabsTrigger value="activity">Activity</TabsTrigger>
+              <TabsTrigger value="activity">
+                {t("servers.detail.tab.activity")}
+              </TabsTrigger>
             ) : null}
             {tabs.has("settings") ? (
-              <TabsTrigger value="settings">Settings</TabsTrigger>
+              <TabsTrigger value="settings">
+                {t("servers.detail.tab.settings")}
+              </TabsTrigger>
             ) : null}
             {tabs.has("webhooks") ? (
-              <TabsTrigger value="webhooks">Webhooks</TabsTrigger>
+              <TabsTrigger value="webhooks">
+                {t("servers.detail.tab.webhooks")}
+              </TabsTrigger>
             ) : null}
             {tabs.has("transfers") ? (
-              <TabsTrigger value="transfers">Transfers</TabsTrigger>
+              <TabsTrigger value="transfers">
+                {t("servers.detail.tab.transfers")}
+              </TabsTrigger>
             ) : null}
-            <TabsTrigger value="history">Power history</TabsTrigger>
+            <TabsTrigger value="history">
+              {t("servers.detail.tab.history")}
+            </TabsTrigger>
             <RenderHook position="server-tabs" serverId={serverId} />
           </TabsList>
 
           <TabsContent value="overview" className="flex flex-col gap-4">
             <Card>
               <CardHeader>
-                <CardTitle>Live usage</CardTitle>
+                <CardTitle>{t("servers.detail.liveUsage")}</CardTitle>
               </CardHeader>
               <CardContent>
                 <StatsChart readings={readings} />
@@ -356,67 +408,95 @@ function ServerDetail() {
 
             <Card>
               <CardHeader>
-                <CardTitle>Specification</CardTitle>
+                <CardTitle>{t("servers.detail.specification")}</CardTitle>
               </CardHeader>
               <CardContent className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
                 <p>
-                  <span className="text-muted-foreground">Kind</span>{" "}
+                  <span className="text-muted-foreground">
+                    {t("common.kind")}
+                  </span>{" "}
                   {detail.kind}
                 </p>
                 <p>
-                  <span className="text-muted-foreground">Cores</span>{" "}
+                  <span className="text-muted-foreground">
+                    {t("common.cores")}
+                  </span>{" "}
                   {detail.cores}
                 </p>
                 <p>
-                  <span className="text-muted-foreground">Memory</span>{" "}
+                  <span className="text-muted-foreground">
+                    {t("common.memory")}
+                  </span>{" "}
                   {detail.memory_mb} MB
                 </p>
                 <p>
-                  <span className="text-muted-foreground">Disk</span>{" "}
+                  <span className="text-muted-foreground">
+                    {t("servers.detail.disk")}
+                  </span>{" "}
                   {detail.disk_gb} GB
                 </p>
                 <p>
-                  <span className="text-muted-foreground">Hostname</span>{" "}
-                  {detail.hostname ?? "none"}
+                  <span className="text-muted-foreground">
+                    {t("common.hostname")}
+                  </span>{" "}
+                  {detail.hostname ?? t("common.none")}
                 </p>
                 <p>
-                  <span className="text-muted-foreground">Image</span>{" "}
+                  <span className="text-muted-foreground">
+                    {t("common.image")}
+                  </span>{" "}
                   {detail.image}
                 </p>
                 <p>
-                  <span className="text-muted-foreground">Tags</span>{" "}
-                  {detail.tags.length === 0 ? "none" : detail.tags.join(", ")}
+                  <span className="text-muted-foreground">
+                    {t("common.tags")}
+                  </span>{" "}
+                  {detail.tags.length === 0
+                    ? t("common.none")
+                    : detail.tags.join(", ")}
                 </p>
                 <p>
-                  <span className="text-muted-foreground">Notes</span>{" "}
-                  {detail.notes === "" ? "none" : detail.notes}
+                  <span className="text-muted-foreground">
+                    {t("servers.detail.notes")}
+                  </span>{" "}
+                  {detail.notes === "" ? t("common.none") : detail.notes}
                 </p>
                 <p>
-                  <span className="text-muted-foreground">Owner</span>{" "}
+                  <span className="text-muted-foreground">
+                    {t("servers.detail.owner")}
+                  </span>{" "}
                   {detail.owner_type} {detail.owner_id}
                 </p>
                 <p>
-                  <span className="text-muted-foreground">Organization</span>{" "}
-                  {detail.organization_id ?? "none"}
+                  <span className="text-muted-foreground">
+                    {t("servers.detail.organization")}
+                  </span>{" "}
+                  {detail.organization_id ?? t("common.none")}
                 </p>
                 <p>
-                  <span className="text-muted-foreground">Bandwidth</span>{" "}
+                  <span className="text-muted-foreground">
+                    {t("servers.detail.bandwidth")}
+                  </span>{" "}
                   {detail.bandwidth_used_bytes} /{" "}
                   {detail.bandwidth_limit_gb === 0
-                    ? "unlimited"
+                    ? t("common.unlimited")
                     : `${detail.bandwidth_limit_gb} GB`}
                 </p>
                 <p>
-                  <span className="text-muted-foreground">Reinstalls</span>{" "}
+                  <span className="text-muted-foreground">
+                    {t("servers.detail.reinstalls")}
+                  </span>{" "}
                   {detail.reinstall_count} /{" "}
                   {detail.reinstall_limit === 0
-                    ? "unlimited"
+                    ? t("common.unlimited")
                     : detail.reinstall_limit}
                 </p>
                 <p>
-                  <span className="text-muted-foreground">Addresses</span>{" "}
+                  <span className="text-muted-foreground">
+                    {t("servers.detail.addresses")}
+                  </span>{" "}
                   {(addresses.data ?? []).length === 0
-                    ? "none"
+                    ? t("common.none")
                     : (addresses.data ?? [])
                         .map((address) => address.address)
                         .join(", ")}
@@ -428,7 +508,7 @@ function ServerDetail() {
           <TabsContent value="console">
             <Card>
               <CardHeader>
-                <CardTitle>Console</CardTitle>
+                <CardTitle>{t("servers.detail.tab.console")}</CardTitle>
               </CardHeader>
               <CardContent className="flex flex-col gap-3">
                 <Console
@@ -534,11 +614,11 @@ function ServerDetail() {
           <TabsContent value="history">
             <Card>
               <CardHeader>
-                <CardTitle>Power history</CardTitle>
+                <CardTitle>{t("servers.detail.tab.history")}</CardTitle>
               </CardHeader>
               <CardContent className="flex flex-col gap-1 text-sm">
                 {(history.data ?? []).length === 0 ? (
-                  <p className="text-muted-foreground">Nothing yet.</p>
+                  <p className="text-muted-foreground">{t("common.empty")}</p>
                 ) : (
                   (history.data ?? []).map((record, index) => (
                     // A power record has no id of its own; the pair of action and

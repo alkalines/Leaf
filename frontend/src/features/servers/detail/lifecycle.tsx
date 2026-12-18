@@ -35,6 +35,7 @@ import {
 import { useServerAccess } from "@/features/servers/access"
 import { errorMessage } from "@/features/sessions/hooks"
 import { keys } from "@/lib/api"
+import { useTranslation } from "@/lib/i18n"
 
 /// Lifecycle operations on a server: rebuild, clone, rescue, lock, hostname,
 /// root password, notes, tags, resize, plan upgrade, migration, self-shutdown,
@@ -47,6 +48,7 @@ export function LifecycleTab({
   canAdmin: boolean
 }) {
   const access = useServerAccess()
+  const { t } = useTranslation()
   const serverKey = keys.server(server.id)
   const invalidate = [serverKey, keys.servers]
 
@@ -240,26 +242,26 @@ export function LifecycleTab({
       {access.can("settings.reinstall") ? (
         server.kind === "game" ? (
           <Section
-            title="Reinstall"
-            description="Rerun the install script for this game server."
+            title={t("servers.lifecycle.reinstall")}
+            description={t("servers.lifecycle.reinstallDesc")}
           >
             <FormRow
-              submit="Reinstall"
+              submit={t("servers.lifecycle.reinstall")}
               pending={reinstall.isPending}
               onSubmit={() => reinstall.mutate(undefined)}
             >
               <p className="text-sm text-muted-foreground">
-                Reruns the egg install script on the node.
+                {t("servers.lifecycle.reinstallHint")}
               </p>
             </FormRow>
           </Section>
         ) : (
           <Section
-            title="Rebuild"
-            description="Reinstall the OS from a template."
+            title={t("servers.lifecycle.rebuild")}
+            description={t("servers.lifecycle.rebuildDesc")}
           >
             <FormRow
-              submit="Rebuild"
+              submit={t("servers.lifecycle.rebuild")}
               pending={rebuild.isPending}
               onSubmit={() => rebuild.mutate(undefined)}
             >
@@ -269,7 +271,9 @@ export function LifecycleTab({
                   value={templateName}
                   onChange={setTemplateName}
                 >
-                  <SelectOption value="">Pick a template</SelectOption>
+                  <SelectOption value="">
+                    {t("servers.lifecycle.pickTemplate")}
+                  </SelectOption>
                   {(templates.data ?? [])
                     .filter((template) => template.enabled)
                     .map((template) => (
@@ -281,7 +285,7 @@ export function LifecycleTab({
               </div>
               <Field
                 id="rebuild-password"
-                label="Root password"
+                label={t("servers.lifecycle.rootPassword")}
                 type="password"
                 value={rootPassword}
                 onChange={setRootPassword}
@@ -289,7 +293,7 @@ export function LifecycleTab({
               />
               <Field
                 id="rebuild-hostname"
-                label="Hostname"
+                label={t("common.hostname")}
                 value={hostname}
                 onChange={setHostname}
               />
@@ -300,15 +304,18 @@ export function LifecycleTab({
 
       {access.fullAccess ? (
         <>
-          <Section title="Clone" description="Copy the server into a new one.">
+          <Section
+            title={t("servers.lifecycle.clone")}
+            description={t("servers.lifecycle.cloneDesc")}
+          >
             <FormRow
-              submit="Clone"
+              submit={t("servers.lifecycle.clone")}
               pending={clone.isPending}
               onSubmit={() => clone.mutate(undefined)}
             >
               <Field
                 id="clone-name"
-                label="New name"
+                label={t("servers.lifecycle.newName")}
                 value={cloneName}
                 onChange={setCloneName}
                 required
@@ -319,7 +326,9 @@ export function LifecycleTab({
                   value={cloneNode}
                   onChange={setCloneNode}
                 >
-                  <SelectOption value="">Same node</SelectOption>
+                  <SelectOption value="">
+                    {t("servers.lifecycle.sameNode")}
+                  </SelectOption>
                   {(nodes.data ?? []).map((node) => (
                     <SelectOption key={node.id} value={node.id}>
                       {node.name}
@@ -330,24 +339,24 @@ export function LifecycleTab({
             </FormRow>
           </Section>
 
-          <Section title="Rescue mode">
+          <Section title={t("servers.lifecycle.rescue")}>
             {server.rescue_enabled ? (
               <Button
                 variant="outline"
                 disabled={unrescue.isPending}
                 onClick={() => unrescue.mutate(undefined)}
               >
-                Disable rescue
+                {t("servers.lifecycle.disableRescue")}
               </Button>
             ) : (
               <FormRow
-                submit="Enable rescue"
+                submit={t("servers.lifecycle.enableRescue")}
                 pending={rescue.isPending}
                 onSubmit={() => rescue.mutate(undefined)}
               >
                 <Field
                   id="rescue-password"
-                  label="Rescue password"
+                  label={t("servers.lifecycle.rescuePassword")}
                   type="password"
                   value={rescuePassword}
                   onChange={setRescuePassword}
@@ -357,28 +366,28 @@ export function LifecycleTab({
             )}
           </Section>
 
-          <Section title="Identity">
+          <Section title={t("servers.lifecycle.identity")}>
             <FormRow
-              submit="Set hostname"
+              submit={t("servers.lifecycle.setHostname")}
               pending={setHost.isPending}
               onSubmit={() => setHost.mutate(undefined)}
             >
               <Field
                 id="server-hostname"
-                label="Hostname"
+                label={t("common.hostname")}
                 value={hostname}
                 onChange={setHostname}
                 required
               />
             </FormRow>
             <FormRow
-              submit="Set root password"
+              submit={t("servers.lifecycle.setRootPassword")}
               pending={setRoot.isPending}
               onSubmit={() => setRoot.mutate(undefined)}
             >
               <Field
                 id="server-root-password"
-                label="Root password"
+                label={t("servers.lifecycle.rootPassword")}
                 type="password"
                 value={rootPassword}
                 onChange={setRootPassword}
@@ -386,34 +395,37 @@ export function LifecycleTab({
               />
             </FormRow>
             <FormRow
-              submit="Save notes"
+              submit={t("servers.lifecycle.saveNotes")}
               pending={saveNotes.isPending}
               onSubmit={() => saveNotes.mutate(undefined)}
             >
               <Field
                 id="server-notes"
-                label="Notes"
+                label={t("servers.lifecycle.notes")}
                 value={notes}
                 onChange={setNotes}
               />
               <Field
                 id="server-tags"
-                label="Tags (comma separated)"
+                label={t("servers.lifecycle.tags")}
                 value={tags}
                 onChange={setTags}
               />
             </FormRow>
           </Section>
 
-          <Section title="Resize" description="Scale CPU, memory, and disk.">
+          <Section
+            title={t("servers.lifecycle.resize")}
+            description={t("servers.lifecycle.resizeDesc")}
+          >
             <FormRow
-              submit="Resize"
+              submit={t("servers.lifecycle.resize")}
               pending={resize.isPending}
               onSubmit={() => resize.mutate(undefined)}
             >
               <Field
                 id="resize-cores"
-                label="Cores"
+                label={t("common.cores")}
                 type="number"
                 value={resizeCores}
                 onChange={setResizeCores}
@@ -421,7 +433,7 @@ export function LifecycleTab({
               />
               <Field
                 id="resize-memory"
-                label="Memory MB"
+                label={t("servers.lifecycle.memoryMb")}
                 type="number"
                 value={resizeMemory}
                 onChange={setResizeMemory}
@@ -429,7 +441,7 @@ export function LifecycleTab({
               />
               <Field
                 id="resize-disk"
-                label="Disk GB"
+                label={t("servers.lifecycle.diskGb")}
                 type="number"
                 value={resizeDisk}
                 onChange={setResizeDisk}
@@ -437,7 +449,7 @@ export function LifecycleTab({
               />
             </FormRow>
             <FormRow
-              submit="Upgrade plan"
+              submit={t("servers.lifecycle.upgradePlan")}
               pending={upgrade.isPending}
               onSubmit={() => upgrade.mutate(undefined)}
             >
@@ -447,7 +459,9 @@ export function LifecycleTab({
                   value={planId}
                   onChange={setPlanId}
                 >
-                  <SelectOption value="">Pick a plan</SelectOption>
+                  <SelectOption value="">
+                    {t("servers.lifecycle.pickPlan")}
+                  </SelectOption>
                   {(plans.data ?? []).map((plan) => (
                     <SelectOption key={plan.id} value={plan.id}>
                       {plan.name}
@@ -460,9 +474,9 @@ export function LifecycleTab({
 
           {canAdmin ? (
             <>
-              <Section title="Migration">
+              <Section title={t("servers.lifecycle.migration")}>
                 <FormRow
-                  submit="Migrate"
+                  submit={t("servers.lifecycle.migrate")}
                   pending={migrate.isPending}
                   onSubmit={() => migrate.mutate(undefined)}
                 >
@@ -472,7 +486,9 @@ export function LifecycleTab({
                       value={targetNode}
                       onChange={setTargetNode}
                     >
-                      <SelectOption value="">Pick a node</SelectOption>
+                      <SelectOption value="">
+                        {t("servers.transfers.pickNode")}
+                      </SelectOption>
                       {(nodes.data ?? []).map((node) => (
                         <SelectOption key={node.id} value={node.id}>
                           {node.name}
@@ -486,21 +502,27 @@ export function LifecycleTab({
                       value={live}
                       onChange={setLive}
                     >
-                      <SelectOption value="false">Offline</SelectOption>
-                      <SelectOption value="true">Live</SelectOption>
+                      <SelectOption value="false">
+                        {t("servers.lifecycle.offline")}
+                      </SelectOption>
+                      <SelectOption value="true">
+                        {t("servers.lifecycle.live")}
+                      </SelectOption>
                     </SelectInput>
                   </div>
                 </FormRow>
               </Section>
 
-              <Section title="Lock and suspension">
+              <Section title={t("servers.lifecycle.lockAndSuspension")}>
                 <div className="flex flex-wrap gap-2">
                   <Button
                     variant="outline"
                     disabled={lock.isPending}
                     onClick={() => lock.mutate(undefined)}
                   >
-                    {server.locked ? "Unlock" : "Lock"}
+                    {server.locked
+                      ? t("servers.lifecycle.unlock")
+                      : t("servers.lifecycle.lock")}
                   </Button>
                   {server.suspended ? (
                     <Button
@@ -508,7 +530,7 @@ export function LifecycleTab({
                       disabled={unsuspend.isPending}
                       onClick={() => unsuspend.mutate(undefined)}
                     >
-                      Unsuspend
+                      {t("servers.lifecycle.unsuspend")}
                     </Button>
                   ) : (
                     <Button
@@ -516,18 +538,21 @@ export function LifecycleTab({
                       disabled={suspend.isPending}
                       onClick={() => suspend.mutate(undefined)}
                     >
-                      Suspend
+                      {t("servers.lifecycle.suspend")}
                     </Button>
                   )}
                 </div>
               </Section>
 
               <Section
-                title="Ownership"
-                description={`Current owner: ${server.owner_type} ${server.owner_id}`}
+                title={t("servers.lifecycle.ownership")}
+                description={t("servers.lifecycle.currentOwner", {
+                  type: server.owner_type,
+                  id: server.owner_id,
+                })}
               >
                 <FormRow
-                  submit="Transfer"
+                  submit={t("servers.lifecycle.transfer")}
                   pending={transfer.isPending}
                   onSubmit={() => transfer.mutate(undefined)}
                 >
@@ -536,17 +561,19 @@ export function LifecycleTab({
                       id="transfer-owner-type"
                       value={ownerType}
                       onChange={setOwnerType}
-                      ariaLabel="Owner type"
+                      ariaLabel={t("servers.lifecycle.ownerType")}
                     >
-                      <SelectOption value="user">User</SelectOption>
+                      <SelectOption value="user">
+                        {t("servers.lifecycle.user")}
+                      </SelectOption>
                       <SelectOption value="organization">
-                        Organization
+                        {t("servers.lifecycle.organization")}
                       </SelectOption>
                     </SelectInput>
                   </div>
                   <Field
                     id="transfer-owner-id"
-                    label="New owner id"
+                    label={t("servers.lifecycle.newOwnerId")}
                     value={ownerId}
                     onChange={setOwnerId}
                     required
@@ -557,17 +584,17 @@ export function LifecycleTab({
           ) : null}
 
           <Section
-            title="Self-shutdown"
-            description="Power off at a configured UTC time."
+            title={t("servers.lifecycle.selfShutdown")}
+            description={t("servers.lifecycle.selfShutdownDesc")}
           >
             <FormRow
-              submit="Save self-shutdown"
+              submit={t("servers.lifecycle.saveSelfShutdown")}
               pending={shutdown.isPending}
               onSubmit={() => shutdown.mutate(undefined)}
             >
               <Field
                 id="shutdown-hour"
-                label="Hour (UTC)"
+                label={t("servers.lifecycle.hourUtc")}
                 type="number"
                 value={shutdownHour}
                 onChange={setShutdownHour}
@@ -575,7 +602,7 @@ export function LifecycleTab({
               />
               <Field
                 id="shutdown-minute"
-                label="Minute"
+                label={t("servers.lifecycle.minute")}
                 type="number"
                 value={shutdownMinute}
                 onChange={setShutdownMinute}

@@ -24,10 +24,12 @@ import {
   useText,
 } from "@/features/admin/kit"
 import { useServerAccess } from "@/features/servers/access"
+import { useTranslation } from "@/lib/i18n"
 
 /// Per-server cron schedules and their tasks.
 export function SchedulesTab({ server }: { server: ServerView }) {
   const access = useServerAccess()
+  const { t } = useTranslation()
   const schedules = useList(["server", server.id, "schedules"], async () => {
     const { data } = await listServerSchedules({
       path: { id: server.id },
@@ -146,58 +148,58 @@ export function SchedulesTab({ server }: { server: ServerView }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <Section title="Schedules" error={failure}>
+      <Section title={t("servers.schedules.title")} error={failure}>
         {access.can("schedule.create") ? (
           <FormRow
-            submit="Create schedule"
+            submit={t("servers.schedules.create")}
             pending={create.isPending}
             onSubmit={() => create.mutate(undefined)}
           >
             <Field
               id="schedule-name"
-              label="Name"
+              label={t("common.name")}
               value={name}
               onChange={setName}
               required
             />
             <Field
               id="schedule-minute"
-              label="Minute"
+              label={t("servers.schedules.minute")}
               value={minute}
               onChange={setMinute}
               required
             />
             <Field
               id="schedule-hour"
-              label="Hour"
+              label={t("servers.schedules.hour")}
               value={hour}
               onChange={setHour}
               required
             />
             <Field
               id="schedule-day"
-              label="Day of month"
+              label={t("servers.schedules.dayOfMonth")}
               value={dayOfMonth}
               onChange={setDayOfMonth}
               required
             />
             <Field
               id="schedule-month"
-              label="Month"
+              label={t("servers.schedules.month")}
               value={month}
               onChange={setMonth}
               required
             />
             <Field
               id="schedule-weekday"
-              label="Day of week"
+              label={t("servers.schedules.dayOfWeek")}
               value={dayOfWeek}
               onChange={setDayOfWeek}
               required
             />
             <Field
               id="schedule-timezone"
-              label="Timezone"
+              label={t("servers.schedules.timezone")}
               value={timezone}
               onChange={setTimezone}
               required
@@ -208,17 +210,24 @@ export function SchedulesTab({ server }: { server: ServerView }) {
           rows={schedules.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Name", render: (row) => row.name },
+            { header: t("common.name"), render: (row) => row.name },
             {
-              header: "Cron",
+              header: t("servers.schedules.cron"),
               render: (row) =>
                 `${row.minute} ${row.hour} ${row.day_of_month} ${row.month} ${row.day_of_week}`,
             },
-            { header: "Timezone", render: (row) => row.timezone },
-            { header: "Next run", render: (row) => row.next_run_at },
             {
-              header: "State",
-              render: (row) => (row.active ? "active" : "inactive"),
+              header: t("servers.schedules.timezone"),
+              render: (row) => row.timezone,
+            },
+            {
+              header: t("servers.schedules.nextRun"),
+              render: (row) => row.next_run_at,
+            },
+            {
+              header: t("common.state"),
+              render: (row) =>
+                row.active ? t("common.active") : t("common.inactive"),
             },
             {
               header: "",
@@ -229,7 +238,7 @@ export function SchedulesTab({ server }: { server: ServerView }) {
                     size="sm"
                     onClick={() => setSelectedId(row.id)}
                   >
-                    Tasks
+                    {t("servers.schedules.tasks")}
                   </Button>
                   {access.can("schedule.update") ? (
                     <>
@@ -239,7 +248,7 @@ export function SchedulesTab({ server }: { server: ServerView }) {
                         disabled={execute.isPending}
                         onClick={() => execute.mutate(row.id)}
                       >
-                        Run now
+                        {t("servers.schedules.runNow")}
                       </Button>
                       <Button
                         variant="outline"
@@ -252,7 +261,7 @@ export function SchedulesTab({ server }: { server: ServerView }) {
                           })
                         }
                       >
-                        {row.active ? "Disable" : "Enable"}
+                        {row.active ? t("common.disable") : t("common.enable")}
                       </Button>
                     </>
                   ) : null}
@@ -262,7 +271,7 @@ export function SchedulesTab({ server }: { server: ServerView }) {
                     disabled={exportSchedule.isPending}
                     onClick={() => exportSchedule.mutate(row.id)}
                   >
-                    Export
+                    {t("common.export")}
                   </Button>
                   {access.can("schedule.delete") ? (
                     <Button
@@ -271,7 +280,7 @@ export function SchedulesTab({ server }: { server: ServerView }) {
                       disabled={remove.isPending}
                       onClick={() => remove.mutate(row.id)}
                     >
-                      Delete
+                      {t("common.delete")}
                     </Button>
                   ) : null}
                 </span>
@@ -281,13 +290,13 @@ export function SchedulesTab({ server }: { server: ServerView }) {
         />
         {access.can("schedule.create") ? (
           <FormRow
-            submit="Import from URL"
+            submit={t("servers.schedules.importFromUrl")}
             pending={importSchedule.isPending}
             onSubmit={() => importSchedule.mutate(undefined)}
           >
             <Field
               id="schedule-import-url"
-              label="Schedule document URL"
+              label={t("servers.schedules.documentUrl")}
               value={importUrl}
               onChange={setImportUrl}
               required
@@ -303,12 +312,12 @@ export function SchedulesTab({ server }: { server: ServerView }) {
 
       {selected ? (
         <Section
-          title={`Tasks for ${selected.name}`}
+          title={t("servers.schedules.tasksFor", { name: selected.name })}
           error={createTask.error ?? removeTask.error}
         >
           {access.can("schedule.update") ? (
             <FormRow
-              submit="Add task"
+              submit={t("servers.schedules.addTask")}
               pending={createTask.isPending}
               onSubmit={() => createTask.mutate(undefined)}
             >
@@ -317,7 +326,7 @@ export function SchedulesTab({ server }: { server: ServerView }) {
                   htmlFor="schedule-task-action"
                   className="text-sm font-medium"
                 >
-                  Action
+                  {t("common.action")}
                 </label>
                 <SelectInput
                   id="schedule-task-action"
@@ -325,21 +334,29 @@ export function SchedulesTab({ server }: { server: ServerView }) {
                   onChange={setTaskAction}
                   className="w-44"
                 >
-                  <SelectOption value="power">power</SelectOption>
-                  <SelectOption value="command">command</SelectOption>
-                  <SelectOption value="delete_files">delete_files</SelectOption>
-                  <SelectOption value="backup">backup</SelectOption>
+                  <SelectOption value="power">
+                    {t("servers.schedules.action.power")}
+                  </SelectOption>
+                  <SelectOption value="command">
+                    {t("servers.schedules.action.command")}
+                  </SelectOption>
+                  <SelectOption value="delete_files">
+                    {t("servers.schedules.action.deleteFiles")}
+                  </SelectOption>
+                  <SelectOption value="backup">
+                    {t("servers.schedules.action.backup")}
+                  </SelectOption>
                 </SelectInput>
               </div>
               <Field
                 id="schedule-task-payload"
-                label="Payload"
+                label={t("servers.schedules.payload")}
                 value={taskPayload}
                 onChange={setTaskPayload}
               />
               <Field
                 id="schedule-task-offset"
-                label="Offset (seconds)"
+                label={t("servers.schedules.offsetSeconds")}
                 type="number"
                 value={taskOffset}
                 onChange={setTaskOffset}
@@ -349,12 +366,21 @@ export function SchedulesTab({ server }: { server: ServerView }) {
           <DataTable
             rows={selected.tasks}
             rowKey={(row) => row.id}
-            empty="No tasks."
+            empty={t("servers.schedules.noTasks")}
             columns={[
-              { header: "Sequence", render: (row) => row.sequence },
-              { header: "Action", render: (row) => row.action },
-              { header: "Payload", render: (row) => row.payload },
-              { header: "Offset", render: (row) => row.offset },
+              {
+                header: t("servers.schedules.sequence"),
+                render: (row) => row.sequence,
+              },
+              { header: t("common.action"), render: (row) => row.action },
+              {
+                header: t("servers.schedules.payload"),
+                render: (row) => row.payload,
+              },
+              {
+                header: t("servers.schedules.offset"),
+                render: (row) => row.offset,
+              },
               {
                 header: "",
                 render: (row) =>
@@ -365,7 +391,7 @@ export function SchedulesTab({ server }: { server: ServerView }) {
                       disabled={removeTask.isPending}
                       onClick={() => removeTask.mutate(row.id)}
                     >
-                      Delete
+                      {t("common.delete")}
                     </Button>
                   ) : null,
               },

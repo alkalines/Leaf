@@ -8,10 +8,12 @@ import {
 import { Button } from "@/components/ui/button"
 import { DataTable, Section, useAction, useList } from "@/features/admin/kit"
 import { useServerAccess } from "@/features/servers/access"
+import { useTranslation } from "@/lib/i18n"
 
 /// The network allocations bound to one server.
 export function AllocationsTab({ server }: { server: ServerView }) {
   const access = useServerAccess()
+  const { t } = useTranslation()
   const allocations = useList(
     ["server", server.id, "allocations"],
     async () => {
@@ -53,13 +55,16 @@ export function AllocationsTab({ server }: { server: ServerView }) {
   const held = allocations.data ?? []
   const limit =
     server.allocation_limit === 0
-      ? "no allocations allowed"
-      : `${held.length} of ${server.allocation_limit} used`
+      ? t("servers.allocations.noAllowed")
+      : t("servers.allocations.used", {
+          used: held.length,
+          limit: server.allocation_limit,
+        })
 
   return (
     <Section
-      title="Allocations"
-      description={`Addresses bound to this server (${limit}).`}
+      title={t("servers.allocations.title")}
+      description={t("servers.allocations.description", { limit })}
       error={
         allocations.error ?? add.error ?? makePrimary.error ?? release.error
       }
@@ -70,7 +75,7 @@ export function AllocationsTab({ server }: { server: ServerView }) {
             disabled={add.isPending}
             onClick={() => add.mutate(undefined)}
           >
-            Add allocation
+            {t("servers.allocations.add")}
           </Button>
         ) : null
       }
@@ -78,10 +83,10 @@ export function AllocationsTab({ server }: { server: ServerView }) {
       <DataTable
         rows={held}
         rowKey={(row) => row.id}
-        empty="No allocations bound."
+        empty={t("servers.allocations.empty")}
         columns={[
           {
-            header: "Address",
+            header: t("common.address"),
             render: (row) => {
               const address =
                 row.show_port === false ? row.ip : `${row.ip}:${row.port}`
@@ -100,7 +105,7 @@ export function AllocationsTab({ server }: { server: ServerView }) {
                     disabled={makePrimary.isPending}
                     onClick={() => makePrimary.mutate(row.id)}
                   >
-                    Make primary
+                    {t("servers.allocations.makePrimary")}
                   </Button>
                 ) : null}
                 {access.can("allocation.delete") ? (
@@ -110,7 +115,7 @@ export function AllocationsTab({ server }: { server: ServerView }) {
                     disabled={release.isPending}
                     onClick={() => release.mutate(row.id)}
                   >
-                    Release
+                    {t("servers.allocations.release")}
                   </Button>
                 ) : null}
               </div>

@@ -7,6 +7,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts"
+import { useTranslation } from "@/lib/i18n"
 
 /// One reading of a server's usage, as the page collects it from the stream.
 export type Reading = {
@@ -25,10 +26,11 @@ export type Reading = {
 /// megabytes share no scale, and a single axis would either flatten one of them
 /// or put both on a number the reader has to translate.
 export function StatsChart({ readings }: { readings: Reading[] }) {
+  const { t } = useTranslation()
   if (readings.length === 0) {
     return (
       <div className="flex h-48 items-center justify-center rounded-lg border bg-muted/40 text-sm text-muted-foreground">
-        Waiting for the first reading.
+        {t("servers.stats.waiting")}
       </div>
     )
   }
@@ -38,13 +40,13 @@ export function StatsChart({ readings }: { readings: Reading[] }) {
       <Reading
         readings={readings}
         dataKey="cpu"
-        label="CPU (cores)"
+        label={t("servers.stats.cpu")}
         stroke="var(--c1, #3b82f6)"
       />
       <Reading
         readings={readings}
         dataKey="memory"
-        label="Memory (MB)"
+        label={t("servers.stats.memory")}
         stroke="var(--c2, #f59e0b)"
       />
     </div>

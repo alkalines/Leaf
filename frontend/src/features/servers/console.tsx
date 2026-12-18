@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useSession } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
+import { useTranslation } from "@/lib/i18n"
 import { connect, socketUrl } from "@/lib/socket"
 
 /// The xterm font size when the account has no preference.
@@ -73,6 +74,7 @@ export function Console({
   kind: string
   running: boolean
 }) {
+  const { t } = useTranslation()
   const host = useRef<HTMLDivElement | null>(null)
   const terminal = useRef<Terminal | null>(null)
   const [vncError, setVncError] = useState<string | null>(null)
@@ -126,9 +128,7 @@ export function Console({
       },
       onClose: () => {
         if (!disposed) {
-          setSocketError(
-            "The console connection closed unexpectedly. Check the server state and the node connection, then try again.",
-          )
+          setSocketError(t("servers.console.closed"))
         }
       },
     })
@@ -153,7 +153,7 @@ export function Console({
       term.dispose()
       terminal.current = null
     }
-  }, [serverId, kind, running, session.isPending, rows, fontSize])
+  }, [serverId, kind, running, session.isPending, rows, fontSize, t])
 
   // A different server or a restart starts with an empty command line and
   // history, so a command from one server never leaks into another.
@@ -316,7 +316,7 @@ export function Console({
     if (!running) {
       return (
         <div className="flex h-64 items-center justify-center rounded-lg border bg-muted/40 text-sm text-muted-foreground">
-          Start the server to attach a console.
+          {t("servers.console.startToAttach")}
         </div>
       )
     }
@@ -344,7 +344,7 @@ export function Console({
   if (!running) {
     return (
       <div className="flex h-64 items-center justify-center rounded-lg border bg-muted/40 text-sm text-muted-foreground">
-        Start the server to attach a console.
+        {t("servers.console.startToAttach")}
       </div>
     )
   }
@@ -358,7 +358,7 @@ export function Console({
         >
           <span>{socketError}</span>
           <a href="/settings/activity" className="underline">
-            Troubleshooting
+            {t("servers.console.troubleshooting")}
           </a>
         </div>
       ) : null}
@@ -369,8 +369,8 @@ export function Console({
       />
       <form onSubmit={submitCommand} className="flex gap-2">
         <Input
-          aria-label="Command"
-          placeholder="Send a command to the console"
+          aria-label={t("servers.console.command")}
+          placeholder={t("servers.console.placeholder")}
           value={command}
           disabled={sending}
           onChange={(event) => {
@@ -380,7 +380,7 @@ export function Console({
           onKeyDown={handleHistoryKey}
         />
         <Button type="submit" disabled={sending || command.trim().length === 0}>
-          Send
+          {t("servers.console.send")}
         </Button>
       </form>
       {commandError ? (

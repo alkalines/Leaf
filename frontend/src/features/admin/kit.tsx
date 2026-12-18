@@ -30,6 +30,7 @@ import {
 } from "@/components/ui/select"
 import { errorMessage } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
+import { useTranslation } from "@/lib/i18n"
 
 /// One column of a table screen.
 export type Column<T> = {
@@ -84,13 +85,14 @@ export function DataTable<T extends object>({
   columns,
   rows,
   rowKey,
-  empty = "Nothing yet.",
+  empty,
 }: {
   columns: Column<T>[]
   rows: T[]
   rowKey: (row: T, index: number) => string
   empty?: string
 }) {
+  const { t } = useTranslation()
   const [pagination, setPagination] = useState<PaginationState>({
     pageIndex: 0,
     pageSize: 20,
@@ -118,7 +120,11 @@ export function DataTable<T extends object>({
   })
 
   if (rows.length === 0) {
-    return <p className="text-sm text-muted-foreground">{empty}</p>
+    return (
+      <p className="text-sm text-muted-foreground">
+        {empty ?? t("common.empty")}
+      </p>
+    )
   }
 
   return (
@@ -260,7 +266,7 @@ export function SelectInput({
   value,
   onChange,
   children,
-  placeholder = "Select",
+  placeholder,
   disabled = false,
   className,
   ariaLabel,
@@ -274,6 +280,8 @@ export function SelectInput({
   className?: string
   ariaLabel?: string
 }) {
+  const { t } = useTranslation()
+
   return (
     <Select
       value={value === "" ? EMPTY_CHOICE : value}
@@ -285,7 +293,7 @@ export function SelectInput({
         aria-label={ariaLabel}
         className={cn("w-full", className)}
       >
-        <SelectValue placeholder={placeholder} />
+        <SelectValue placeholder={placeholder ?? t("common.select")} />
       </SelectTrigger>
       <SelectContent>{children}</SelectContent>
     </Select>

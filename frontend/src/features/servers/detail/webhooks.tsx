@@ -15,6 +15,7 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { useTranslation } from "@/lib/i18n"
 
 function splitEvents(value: string): string[] {
   return value
@@ -27,6 +28,7 @@ function splitEvents(value: string): string[] {
 /// the webhook endpoints require the administrative log permission.
 export function WebhooksTab({ server }: { server: ServerView }) {
   const [name, setName] = useText()
+  const { t } = useTranslation()
   const [endpoint, setEndpoint] = useText()
   const [events, setEvents] = useText("server:power.start")
   const [secret, setSecret] = useText()
@@ -64,39 +66,39 @@ export function WebhooksTab({ server }: { server: ServerView }) {
 
   return (
     <Section
-      title="Webhooks"
-      description="Deliveries for events on this server."
+      title={t("servers.webhooks.title")}
+      description={t("servers.webhooks.description")}
       error={webhooks.error ?? create.error ?? remove.error ?? test.error}
     >
       <FormRow
-        submit="Create webhook"
+        submit={t("servers.webhooks.create")}
         pending={create.isPending}
         onSubmit={() => create.mutate(undefined)}
       >
         <Field
           id="server-webhook-name"
-          label="Name"
+          label={t("common.name")}
           value={name}
           onChange={setName}
           required
         />
         <Field
           id="server-webhook-endpoint"
-          label="Endpoint URL"
+          label={t("servers.webhooks.endpointUrl")}
           value={endpoint}
           onChange={setEndpoint}
           required
         />
         <Field
           id="server-webhook-events"
-          label="Events (comma-separated)"
+          label={t("servers.webhooks.events")}
           value={events}
           onChange={setEvents}
           required
         />
         <Field
           id="server-webhook-secret"
-          label="Signing secret"
+          label={t("servers.webhooks.secret")}
           type="password"
           value={secret}
           onChange={setSecret}
@@ -106,11 +108,17 @@ export function WebhooksTab({ server }: { server: ServerView }) {
       <DataTable
         rows={webhooks.data ?? []}
         rowKey={(row) => row.id}
-        empty="No webhooks for this server."
+        empty={t("servers.webhooks.empty")}
         columns={[
-          { header: "Name", render: (row) => row.name },
-          { header: "Endpoint", render: (row) => row.endpoint },
-          { header: "Events", render: (row) => row.events.join(", ") },
+          { header: t("common.name"), render: (row) => row.name },
+          {
+            header: t("servers.webhooks.endpoint"),
+            render: (row) => row.endpoint,
+          },
+          {
+            header: t("servers.webhooks.eventsCol"),
+            render: (row) => row.events.join(", "),
+          },
           {
             header: "",
             render: (row) => (
@@ -121,7 +129,7 @@ export function WebhooksTab({ server }: { server: ServerView }) {
                   disabled={test.isPending}
                   onClick={() => test.mutate(row.id)}
                 >
-                  Test
+                  {t("common.test")}
                 </Button>
                 <Button
                   variant="destructive"
@@ -129,7 +137,7 @@ export function WebhooksTab({ server }: { server: ServerView }) {
                   disabled={remove.isPending}
                   onClick={() => remove.mutate(row.id)}
                 >
-                  Delete
+                  {t("common.delete")}
                 </Button>
               </div>
             ),

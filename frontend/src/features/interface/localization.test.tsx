@@ -191,4 +191,90 @@ describe("localization", () => {
     ).toBeInTheDocument()
     expect(screen.getByRole("link", { name: "Servidores" })).toBeInTheDocument()
   })
+  it("translates the server detail screen for a pt-BR user", {
+    timeout: 60_000,
+  }, async () => {
+    const serverId = "6a1c1f1e-0000-4000-8000-0000000000c1"
+    panel.on("GET /api/v1/users/me", () => json(account({ language: "pt-BR" })))
+    panel.on(`GET /api/v1/servers/${serverId}`, () =>
+      json({
+        id: serverId,
+        name: "game-server",
+        kind: "game",
+        status: "stopped",
+        locked: false,
+        rescue_enabled: false,
+        suspended: false,
+        cores: 2,
+        memory_mb: 1024,
+        disk_gb: 10,
+        hostname: null,
+        image: "pelican:vanilla",
+        tags: [],
+        notes: "",
+        owner_type: "user",
+        owner_id: "owner-1",
+        organization_id: null,
+        bandwidth_used_bytes: 0,
+        bandwidth_limit_gb: 0,
+        reinstall_count: 0,
+        reinstall_limit: 0,
+      }),
+    )
+    panel.on(`GET /api/v1/servers/${serverId}/power-actions`, () => json([]))
+    panel.on(`GET /api/v1/servers/${serverId}/access`, () =>
+      json({ full_access: true, permissions: [] }),
+    )
+    panel.on(`GET /api/v1/servers/${serverId}/addresses`, () => json([]))
+
+    renderApp(`/servers/${serverId}`)
+
+    expect(
+      await screen.findByRole("heading", { name: "game-server" }, SLOW),
+    ).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: "Visão geral" })).toBeInTheDocument()
+    expect(screen.getByText("Especificação")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "iniciar" })).toBeInTheDocument()
+  })
+
+  it("translates an admin screen for a pt-BR user", {
+    timeout: 60_000,
+  }, async () => {
+    panel.on("GET /api/v1/users/me", () =>
+      json(
+        account({
+          language: "pt-BR",
+          is_admin: true,
+          roles: ["Root Admin"],
+          permissions: ["root admin"],
+        }),
+      ),
+    )
+    panel.on("GET /api/v1/panel/health", () =>
+      json({
+        status: "ok",
+        checked_at: "2026-12-18T10:00:00Z",
+        checks: [
+          {
+            id: "database",
+            title: "Database",
+            status: "ok",
+            message: "healthy",
+          },
+        ],
+      }),
+    )
+
+    renderApp("/admin/health")
+
+    expect(
+      await screen.findByRole("heading", { name: "Saúde" }, SLOW),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Atualizar verificações" }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("heading", { name: "Verificações" }),
+    ).toBeInTheDocument()
+  })
 })

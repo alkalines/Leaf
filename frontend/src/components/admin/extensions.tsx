@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { errorMessage, useSession } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
+import { useTranslation } from "@/lib/i18n"
 import { AdminPageHeader } from "./common"
 import { hasPermission } from "./permissions"
 import { ExtensionHub } from "./platform/extension-hub"
@@ -19,6 +20,7 @@ export function ExtensionsScreen() {
   const queryClient = useQueryClient()
   const account = useSession().data
   const canUpdate = account ? hasPermission(account, "settings update") : false
+  const { t } = useTranslation()
   const [safeMode, setSafeMode] = useState(false)
   const [developmentMode, setDevelopmentMode] = useState(false)
   const [importSizeLimit, setImportSizeLimit] = useState("0")
@@ -70,7 +72,7 @@ export function ExtensionsScreen() {
     },
     onSuccess: (data) => {
       queryClient.setQueryData(["admin", "settings"], data)
-      toast.success("Extension settings saved.")
+      toast.success(t("admin.extensions.settingsSaved"))
     },
   })
 
@@ -82,8 +84,8 @@ export function ExtensionsScreen() {
   return (
     <div className="flex flex-col gap-6">
       <AdminPageHeader
-        title="Extensions"
-        description="Installed extensions, host settings, and the extension hub."
+        title={t("admin.extensions.title")}
+        description={t("admin.extensions.description")}
       />
 
       {failure ? (
@@ -94,18 +96,18 @@ export function ExtensionsScreen() {
 
       {locks?.read_only || locks?.demo_mode ? (
         <p className="text-sm text-muted-foreground">
-          Settings are read-only in this environment.
+          {t("admin.extensions.readOnly")}
         </p>
       ) : null}
 
       <ExtensionManagement canUpdate={canUpdate} />
       <SettingsGroup
-        title="Extension host"
-        description="Controls how installed extensions load and how large an import may be."
+        title={t("admin.extensions.host")}
+        description={t("admin.extensions.hostDesc")}
       >
         <SettingsRow
-          title="Safe mode"
-          description="Load no extensions and start the panel normally."
+          title={t("admin.extensions.safeMode")}
+          description={t("admin.extensions.safeModeDesc")}
           htmlFor="extension-safe-mode"
         >
           <Switch
@@ -116,8 +118,8 @@ export function ExtensionsScreen() {
           />
         </SettingsRow>
         <SettingsRow
-          title="Development mode"
-          description="Surface extension errors while developing."
+          title={t("admin.extensions.developmentMode")}
+          description={t("admin.extensions.developmentModeDesc")}
           htmlFor="extension-development-mode"
         >
           <Switch
@@ -128,8 +130,8 @@ export function ExtensionsScreen() {
           />
         </SettingsRow>
         <SettingsRow
-          title="Import size limit"
-          description="Largest extension package accepted, in bytes."
+          title={t("admin.extensions.importLimit")}
+          description={t("admin.extensions.importLimitDesc")}
           htmlFor="extension-import-limit"
         >
           <Input
@@ -144,12 +146,12 @@ export function ExtensionsScreen() {
       </SettingsGroup>
 
       <SettingsGroup
-        title="Extension hub"
-        description="Where the panel browses and installs extensions."
+        title={t("admin.extensions.hub")}
+        description={t("admin.extensions.hubDesc")}
       >
         <SettingsRow
-          title="Hub URL"
-          description="Base URL of the extension hub."
+          title={t("admin.extensions.hubUrl")}
+          description={t("admin.extensions.hubUrlDesc")}
           htmlFor="extension-hub-url"
         >
           <Input
@@ -161,8 +163,8 @@ export function ExtensionsScreen() {
           />
         </SettingsRow>
         <SettingsRow
-          title="Hub username"
-          description="Username used to authenticate with the hub."
+          title={t("admin.extensions.hubUsername")}
+          description={t("admin.extensions.hubUsernameDesc")}
           htmlFor="extension-hub-username"
         >
           <Input
@@ -174,17 +176,17 @@ export function ExtensionsScreen() {
           />
         </SettingsRow>
         <SettingsRow
-          title="Hub token"
+          title={t("admin.extensions.hubToken")}
           description={
             settings.data?.extensions.hub_token_set
-              ? "A token is stored. Leave blank to keep it."
-              : "No token is stored."
+              ? t("admin.extensions.hubTokenStored")
+              : t("admin.extensions.hubTokenNone")
           }
           htmlFor="extension-hub-token"
         >
           <div className="flex items-center gap-2">
             {settings.data?.extensions.hub_token_set ? (
-              <Badge variant="secondary">stored</Badge>
+              <Badge variant="secondary">{t("admin.extensions.stored")}</Badge>
             ) : null}
             <Input
               id="extension-hub-token"
@@ -204,7 +206,7 @@ export function ExtensionsScreen() {
           disabled={locked || save.isPending}
           onClick={() => save.mutate(undefined)}
         >
-          {save.isPending ? "Saving..." : "Save extension settings"}
+          {save.isPending ? t("common.savingDots") : t("admin.extensions.save")}
         </Button>
       </div>
 

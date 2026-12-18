@@ -15,10 +15,12 @@ import {
   useText,
 } from "@/features/admin/kit"
 import { useServerAccess } from "@/features/servers/access"
+import { useTranslation } from "@/lib/i18n"
 
 /// Mounts attached to one server.
 export function MountsTab({ server }: { server: ServerView }) {
   const access = useServerAccess()
+  const { t } = useTranslation()
   const [mountId, setMountId] = useText()
   const mounts = useList(["server", server.id, "mounts"], async () => {
     const { data } = await listServerMounts({
@@ -47,18 +49,18 @@ export function MountsTab({ server }: { server: ServerView }) {
 
   return (
     <Section
-      title="Mounts"
+      title={t("servers.mounts.title")}
       error={mounts.error ?? attach.error ?? detach.error}
     >
       {access.can("mount.update") ? (
         <FormRow
-          submit="Attach mount"
+          submit={t("servers.mounts.attach")}
           pending={attach.isPending}
           onSubmit={() => attach.mutate(undefined)}
         >
           <Field
             id="server-mount-id"
-            label="Mount id"
+            label={t("servers.mounts.id")}
             value={mountId}
             onChange={setMountId}
             required
@@ -68,16 +70,19 @@ export function MountsTab({ server }: { server: ServerView }) {
       <DataTable
         rows={mounts.data ?? []}
         rowKey={(row) => row.id}
-        empty="No mounts attached."
+        empty={t("servers.mounts.empty")}
         columns={[
-          { header: "Name", render: (row) => row.name },
+          { header: t("common.name"), render: (row) => row.name },
           {
-            header: "Paths",
+            header: t("common.paths"),
             render: (row) => `${row.source} → ${row.target}`,
           },
           {
-            header: "Flags",
-            render: (row) => (row.read_only ? "read-only" : "read-write"),
+            header: t("servers.mounts.flags"),
+            render: (row) =>
+              row.read_only
+                ? t("admin.mounts.readOnlyValue")
+                : t("admin.mounts.readWriteValue"),
           },
           {
             header: "",
@@ -89,7 +94,7 @@ export function MountsTab({ server }: { server: ServerView }) {
                   disabled={detach.isPending}
                   onClick={() => detach.mutate(row.id)}
                 >
-                  Detach
+                  {t("servers.mounts.detach")}
                 </Button>
               ) : null,
           },

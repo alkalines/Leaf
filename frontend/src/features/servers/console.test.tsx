@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { LanguageProvider } from "@/lib/i18n"
 import { installPanel, json, type Panel, problem } from "@/test/panel"
 import { Console } from "./console"
 
@@ -120,7 +121,9 @@ function renderConsole(
 
   return render(
     <QueryClientProvider client={queryClient}>
-      <Console serverId="s1" kind="container" running {...props} />
+      <LanguageProvider>
+        <Console serverId="s1" kind="container" running {...props} />
+      </LanguageProvider>
     </QueryClientProvider>,
   )
 }

@@ -9,6 +9,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react"
@@ -50,6 +51,8 @@ export function LanguageProvider({
 }: LanguageProviderProps) {
   const session = useSession()
   const update = useUpdateMe()
+  const updateRef = useRef(update)
+  updateRef.current = update
   const branding = useOptionalBranding()?.branding
   const subscribe = useCallback(
     (listener: () => void) => registry.subscribe(listener),
@@ -96,7 +99,7 @@ export function LanguageProvider({
       const previous = override
       setOverride(code)
       try {
-        await update.mutateAsync({ language: code })
+        await updateRef.current.mutateAsync({ language: code })
 
         return true
       } catch {
@@ -105,7 +108,7 @@ export function LanguageProvider({
         return false
       }
     },
-    [locale, override, registry, session.data, update],
+    [locale, override, registry, session.data],
   )
 
   const t = useCallback(
@@ -114,7 +117,7 @@ export function LanguageProvider({
     [locale, registry],
   )
 
-  const languages = registry.languages()
+  const languages = useMemo(() => registry.languages(), [registry])
 
   const value = useMemo<LanguageContextValue>(
     () => ({

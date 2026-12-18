@@ -2,6 +2,7 @@ import type { FormEvent } from "react"
 import { SettingsGroup, SettingsRow } from "@/components/interface/primitives"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { useTranslation } from "@/lib/i18n"
 
 /// One field of an extension's settings form, as the API returns it.
 export type ExtensionSettingField = {
@@ -30,6 +31,7 @@ export function ExtensionSettingsForm({
   error?: string | null
   onSave: (values: Record<string, string>) => void
 }) {
+  const { t } = useTranslation()
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const data = new FormData(event.currentTarget)
@@ -43,13 +45,15 @@ export function ExtensionSettingsForm({
   return (
     <form className="flex flex-col gap-4" onSubmit={handleSubmit}>
       <SettingsGroup
-        title={`${extensionName} settings`}
-        description="Values saved here are passed to the extension on its next start."
+        title={t("admin.extensions.settingsTitle", {
+          name: extensionName,
+        })}
+        description={t("admin.extensions.settingsDesc")}
       >
         {fields.length === 0 ? (
           <SettingsRow
-            title="No settings"
-            description="This extension does not declare any settings."
+            title={t("admin.extensions.noSettings")}
+            description={t("admin.extensions.noSettingsDesc")}
           />
         ) : (
           fields.map((field) => (
@@ -57,7 +61,11 @@ export function ExtensionSettingsForm({
               key={field.key}
               title={field.label}
               description={
-                field.default === null ? undefined : `Default: ${field.default}`
+                field.default === null
+                  ? undefined
+                  : t("admin.extensions.defaultValue", {
+                      value: field.default,
+                    })
               }
               htmlFor={`extension-setting-${field.key}`}
             >
@@ -79,7 +87,9 @@ export function ExtensionSettingsForm({
       {fields.length > 0 ? (
         <div className="flex justify-end">
           <Button type="submit" disabled={disabled || saving}>
-            {saving ? "Saving..." : "Save settings"}
+            {saving
+              ? t("common.savingDots")
+              : t("admin.extensions.saveSettings")}
           </Button>
         </div>
       ) : null}

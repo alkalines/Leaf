@@ -9,6 +9,7 @@ import { Switch } from "@/components/ui/switch"
 import { SelectInput, SelectOption } from "@/features/admin/kit"
 import { errorMessage, useSession } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
+import { useTranslation } from "@/lib/i18n"
 import { hasPermission } from "./permissions"
 
 type MailDraft = {
@@ -58,6 +59,7 @@ export function PanelRuntimeSettings() {
   const queryClient = useQueryClient()
   const account = useSession().data
   const canUpdate = account ? hasPermission(account, "settings update") : false
+  const { t } = useTranslation()
   const [draft, setDraft] = useState<RuntimeDraft | null>(null)
 
   const settings = useQuery({
@@ -182,7 +184,7 @@ export function PanelRuntimeSettings() {
     onSuccess: (data) => {
       queryClient.setQueryData(["admin", "settings"], data)
       setDraft(null)
-      toast.success("Panel settings saved.")
+      toast.success(t("admin.runtime.saved"))
     },
   })
 
@@ -230,19 +232,19 @@ export function PanelRuntimeSettings() {
 
       {locks?.read_only || locks?.demo_mode ? (
         <p className="text-sm text-muted-foreground">
-          Settings are read-only in this environment.
+          {t("admin.runtime.readOnly")}
         </p>
       ) : null}
 
       {draft ? (
         <>
           <SettingsGroup
-            title="Display and clients"
-            description="Display units and width, navigation layout, client features, and limits."
+            title={t("admin.runtime.displayClients")}
+            description={t("admin.runtime.displayClientsDesc")}
           >
             <SettingsRow
-              title="Display units"
-              description="Binary or decimal storage prefixes."
+              title={t("admin.runtime.displayUnits")}
+              description={t("admin.runtime.displayUnitsDesc")}
               htmlFor="runtime-display-units"
             >
               <SelectInput
@@ -252,13 +254,17 @@ export function PanelRuntimeSettings() {
                 disabled={isLocked("display_units")}
                 className="w-44"
               >
-                <SelectOption value="binary">Binary</SelectOption>
-                <SelectOption value="decimal">Decimal</SelectOption>
+                <SelectOption value="binary">
+                  {t("admin.runtime.binary")}
+                </SelectOption>
+                <SelectOption value="decimal">
+                  {t("admin.runtime.decimal")}
+                </SelectOption>
               </SelectInput>
             </SettingsRow>
             <SettingsRow
-              title="Display width"
-              description="Normal or wide content layout."
+              title={t("admin.runtime.displayWidth")}
+              description={t("admin.runtime.displayWidthDesc")}
               htmlFor="runtime-display-width"
             >
               <SelectInput
@@ -268,13 +274,17 @@ export function PanelRuntimeSettings() {
                 disabled={isLocked("display_width")}
                 className="w-44"
               >
-                <SelectOption value="normal">Normal</SelectOption>
-                <SelectOption value="wide">Wide</SelectOption>
+                <SelectOption value="normal">
+                  {t("admin.runtime.normal")}
+                </SelectOption>
+                <SelectOption value="wide">
+                  {t("admin.runtime.wide")}
+                </SelectOption>
               </SelectInput>
             </SettingsRow>
             <SettingsRow
-              title="Navigation layout"
-              description="Side or top primary navigation."
+              title={t("admin.runtime.navigationLayout")}
+              description={t("admin.runtime.navigationLayoutDesc")}
               htmlFor="runtime-navigation-layout"
             >
               <SelectInput
@@ -284,13 +294,17 @@ export function PanelRuntimeSettings() {
                 disabled={isLocked("navigation_layout")}
                 className="w-44"
               >
-                <SelectOption value="side">Side</SelectOption>
-                <SelectOption value="top">Top</SelectOption>
+                <SelectOption value="side">
+                  {t("admin.runtime.side")}
+                </SelectOption>
+                <SelectOption value="top">
+                  {t("admin.runtime.top")}
+                </SelectOption>
               </SelectInput>
             </SettingsRow>
             <SettingsRow
-              title="Default language"
-              description="Language anonymous visitors and accounts without a preference see."
+              title={t("admin.runtime.defaultLanguage")}
+              description={t("admin.runtime.defaultLanguageDesc")}
               htmlFor="runtime-default-language"
             >
               <SelectInput
@@ -300,13 +314,15 @@ export function PanelRuntimeSettings() {
                 disabled={isLocked("default_language")}
                 className="w-44"
               >
-                <SelectOption value="en-US">English</SelectOption>
+                <SelectOption value="en-US">
+                  {t("admin.runtime.english")}
+                </SelectOption>
                 <SelectOption value="pt-BR">Português (Brasil)</SelectOption>
               </SelectInput>
             </SettingsRow>
             <SettingsRow
-              title="Client allocations"
-              description="Allow clients to add allocations."
+              title={t("admin.runtime.clientAllocations")}
+              description={t("admin.runtime.clientAllocationsDesc")}
               htmlFor="runtime-client-allocations"
             >
               <Switch
@@ -319,8 +335,8 @@ export function PanelRuntimeSettings() {
               />
             </SettingsRow>
             <SettingsRow
-              title="Client databases"
-              description="Allow clients to manage databases."
+              title={t("admin.runtime.clientDatabases")}
+              description={t("admin.runtime.clientDatabasesDesc")}
               htmlFor="runtime-client-databases"
             >
               <Switch
@@ -333,8 +349,8 @@ export function PanelRuntimeSettings() {
               />
             </SettingsRow>
             <SettingsRow
-              title="Allocation creation"
-              description="Allow clients to create allocations in the configured range."
+              title={t("admin.runtime.allocationCreation")}
+              description={t("admin.runtime.allocationCreationDesc")}
               htmlFor="runtime-allocation-creation"
             >
               <Switch
@@ -347,8 +363,8 @@ export function PanelRuntimeSettings() {
               />
             </SettingsRow>
             <SettingsRow
-              title="Allocation port range"
-              description="First and last port offered to clients."
+              title={t("admin.runtime.portRange")}
+              description={t("admin.runtime.portRangeDesc")}
               htmlFor="runtime-port-range-start"
             >
               <div className="flex items-center gap-2">
@@ -362,9 +378,11 @@ export function PanelRuntimeSettings() {
                     update({ portRangeStart: event.target.value })
                   }
                 />
-                <span className="text-sm text-muted-foreground">to</span>
+                <span className="text-sm text-muted-foreground">
+                  {t("admin.runtime.to")}
+                </span>
                 <Input
-                  aria-label="Last port"
+                  aria-label={t("admin.runtime.lastPort")}
                   type="number"
                   className="w-24"
                   value={draft.portRangeEnd}
@@ -376,8 +394,8 @@ export function PanelRuntimeSettings() {
               </div>
             </SettingsRow>
             <SettingsRow
-              title="Editable server descriptions"
-              description="Allow owners to edit server descriptions."
+              title={t("admin.runtime.editableDescriptions")}
+              description={t("admin.runtime.editableDescriptionsDesc")}
               htmlFor="runtime-editable-descriptions"
             >
               <Switch
@@ -390,8 +408,8 @@ export function PanelRuntimeSettings() {
               />
             </SettingsRow>
             <SettingsRow
-              title="File edit limit"
-              description="Largest file readable in the file manager, in bytes."
+              title={t("admin.runtime.fileEditLimit")}
+              description={t("admin.runtime.fileEditLimitDesc")}
               htmlFor="runtime-file-edit-limit"
             >
               <Input
@@ -406,8 +424,8 @@ export function PanelRuntimeSettings() {
               />
             </SettingsRow>
             <SettingsRow
-              title="Transfer batch timeout"
-              description="Minutes a batch item may wait before failing."
+              title={t("admin.runtime.transferTimeout")}
+              description={t("admin.runtime.transferTimeoutDesc")}
               htmlFor="runtime-transfer-timeout"
             >
               <Input
@@ -424,35 +442,39 @@ export function PanelRuntimeSettings() {
           </SettingsGroup>
 
           <SettingsGroup
-            title="Mail notifications"
-            description="Which events send notification mail."
+            title={t("admin.runtime.mail")}
+            description={t("admin.runtime.mailDesc")}
           >
             {(
               [
-                ["enabled", "Master toggle", "mail_notifications.enabled"],
+                [
+                  "enabled",
+                  t("admin.runtime.mail.master"),
+                  "mail_notifications.enabled",
+                ],
                 [
                   "accountCreated",
-                  "Account created",
+                  t("admin.runtime.mail.accountCreated"),
                   "mail_notifications.account_created",
                 ],
                 [
                   "subuserAdded",
-                  "Subuser added",
+                  t("admin.runtime.mail.subuserAdded"),
                   "mail_notifications.subuser_added",
                 ],
                 [
                   "subuserRemoved",
-                  "Subuser removed",
+                  t("admin.runtime.mail.subuserRemoved"),
                   "mail_notifications.subuser_removed",
                 ],
                 [
                   "installCompleted",
-                  "Install completed",
+                  t("admin.runtime.mail.installCompleted"),
                   "mail_notifications.install_completed",
                 ],
                 [
                   "reinstallCompleted",
-                  "Reinstall completed",
+                  t("admin.runtime.mail.reinstallCompleted"),
                   "mail_notifications.reinstall_completed",
                 ],
               ] as const
@@ -473,12 +495,12 @@ export function PanelRuntimeSettings() {
           </SettingsGroup>
 
           <SettingsGroup
-            title="Backup throttling"
-            description="Limit backup creations per period."
+            title={t("admin.runtime.backupThrottling")}
+            description={t("admin.runtime.backupThrottlingDesc")}
           >
             <SettingsRow
-              title="Throttle limit"
-              description="Backups allowed in the period; zero disables the throttle."
+              title={t("admin.runtime.throttleLimit")}
+              description={t("admin.runtime.throttleLimitDesc")}
               htmlFor="runtime-backup-limit"
             >
               <Input
@@ -493,8 +515,8 @@ export function PanelRuntimeSettings() {
               />
             </SettingsRow>
             <SettingsRow
-              title="Throttle period"
-              description="Throttle window in minutes."
+              title={t("admin.runtime.throttlePeriod")}
+              description={t("admin.runtime.throttlePeriodDesc")}
               htmlFor="runtime-backup-period"
             >
               <Input
@@ -511,12 +533,12 @@ export function PanelRuntimeSettings() {
           </SettingsGroup>
 
           <SettingsGroup
-            title="Avatar and captcha"
-            description="Avatar source and captcha provider."
+            title={t("admin.runtime.avatarCaptcha")}
+            description={t("admin.runtime.avatarCaptchaDesc")}
           >
             <SettingsRow
-              title="Avatar provider"
-              description="Where user avatars come from."
+              title={t("admin.runtime.avatarProvider")}
+              description={t("admin.runtime.avatarProviderDesc")}
               htmlFor="runtime-avatar-provider"
             >
               <SelectInput
@@ -536,8 +558,8 @@ export function PanelRuntimeSettings() {
               </SelectInput>
             </SettingsRow>
             <SettingsRow
-              title="Captcha"
-              description="Require captcha on sign-in and registration."
+              title={t("admin.runtime.captcha")}
+              description={t("admin.runtime.captchaDesc")}
               htmlFor="runtime-captcha-enabled"
             >
               <Switch
@@ -550,8 +572,8 @@ export function PanelRuntimeSettings() {
               />
             </SettingsRow>
             <SettingsRow
-              title="Captcha provider"
-              description="Provider used when captcha is enabled."
+              title={t("admin.runtime.captchaProvider")}
+              description={t("admin.runtime.captchaProviderDesc")}
               htmlFor="runtime-captcha-provider"
             >
               <SelectInput
@@ -573,12 +595,12 @@ export function PanelRuntimeSettings() {
           </SettingsGroup>
 
           <SettingsGroup
-            title="Operations"
-            description="Activity retention, webhook delivery, and the dashboard update entry."
+            title={t("admin.runtime.operations")}
+            description={t("admin.runtime.operationsDesc")}
           >
             <SettingsRow
-              title="Activity retention"
-              description="Days activity records are kept."
+              title={t("admin.runtime.activityRetention")}
+              description={t("admin.runtime.activityRetentionDesc")}
               htmlFor="runtime-activity-retention"
             >
               <Input
@@ -593,8 +615,8 @@ export function PanelRuntimeSettings() {
               />
             </SettingsRow>
             <SettingsRow
-              title="Hide administrator activity"
-              description="Hide administrator actions from server feeds."
+              title={t("admin.runtime.hideAdmin")}
+              description={t("admin.runtime.hideAdminDesc")}
               htmlFor="runtime-hide-admin"
             >
               <Switch
@@ -607,8 +629,8 @@ export function PanelRuntimeSettings() {
               />
             </SettingsRow>
             <SettingsRow
-              title="Webhook retention"
-              description="Days webhook delivery records are kept."
+              title={t("admin.runtime.webhookRetention")}
+              description={t("admin.runtime.webhookRetentionDesc")}
               htmlFor="runtime-webhook-retention"
             >
               <Input
@@ -623,8 +645,8 @@ export function PanelRuntimeSettings() {
               />
             </SettingsRow>
             <SettingsRow
-              title="Webhook timeout"
-              description="Seconds a delivery may take."
+              title={t("admin.runtime.webhookTimeout")}
+              description={t("admin.runtime.webhookTimeoutDesc")}
               htmlFor="runtime-webhook-timeout"
             >
               <Input
@@ -639,8 +661,8 @@ export function PanelRuntimeSettings() {
               />
             </SettingsRow>
             <SettingsRow
-              title="Dashboard update entry"
-              description="Show panel update controls on the admin dashboard."
+              title={t("admin.runtime.dashboardUpdate")}
+              description={t("admin.runtime.dashboardUpdateDesc")}
               htmlFor="runtime-dashboard-update"
             >
               <Switch
@@ -656,21 +678,21 @@ export function PanelRuntimeSettings() {
 
           {Object.keys(draft.rateLimits).length > 0 ? (
             <SettingsGroup
-              title="Rate limits"
-              description="Requests allowed per action and rolling window."
+              title={t("admin.runtime.rateLimits")}
+              description={t("admin.runtime.rateLimitsDesc")}
             >
               {Object.entries(draft.rateLimits).map(([action, value]) => (
                 <SettingsRow
                   key={action}
                   title={action}
-                  description="Limit and period in seconds."
+                  description={t("admin.runtime.rateLimitDesc")}
                   htmlFor={`runtime-rate-${action}`}
                 >
                   <div className="flex items-center gap-2">
                     <Input
                       id={`runtime-rate-${action}`}
                       type="number"
-                      aria-label={`${action} limit`}
+                      aria-label={t("admin.runtime.limit", { action })}
                       className="w-24"
                       value={value.limit}
                       disabled={isLocked(`rate_limits.${action}.limit`)}
@@ -680,7 +702,9 @@ export function PanelRuntimeSettings() {
                     />
                     <Input
                       type="number"
-                      aria-label={`${action} period seconds`}
+                      aria-label={t("admin.runtime.periodSeconds", {
+                        action,
+                      })}
                       className="w-24"
                       value={value.periodSeconds}
                       disabled={isLocked(
@@ -704,12 +728,16 @@ export function PanelRuntimeSettings() {
               disabled={environmentLocked || save.isPending}
               onClick={() => save.mutate(draft)}
             >
-              {save.isPending ? "Saving..." : "Save panel settings"}
+              {save.isPending
+                ? t("common.savingDots")
+                : t("admin.runtime.save")}
             </Button>
           </div>
         </>
       ) : (
-        <p className="text-sm text-muted-foreground">Loading settings</p>
+        <p className="text-sm text-muted-foreground">
+          {t("admin.runtime.loading")}
+        </p>
       )}
     </div>
   )

@@ -31,6 +31,7 @@ import {
 } from "@/features/admin/kit"
 import { errorMessage } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
+import { useTranslation } from "@/lib/i18n"
 import { ExtensionSettingsForm } from "./extension-settings-form"
 
 /// Every discovered extension, optionally filtered by category.
@@ -75,6 +76,7 @@ function UpdateArchiveButton({
 }) {
   const input = useRef<HTMLInputElement>(null)
   const name = extension.name ?? extension.id
+  const { t } = useTranslation()
 
   return (
     <>
@@ -82,7 +84,7 @@ function UpdateArchiveButton({
         ref={input}
         type="file"
         className="sr-only"
-        aria-label={`Update ${name} from archive`}
+        aria-label={t("admin.extensions.updateFromArchive", { name })}
         accept=".zip,application/zip"
         onChange={(event) => {
           const file = event.target.files?.[0]
@@ -96,11 +98,11 @@ function UpdateArchiveButton({
         type="button"
         variant="outline"
         size="sm"
-        aria-label={`Update ${name} archive`}
+        aria-label={t("admin.extensions.updateArchiveLabel", { name })}
         disabled={disabled}
         onClick={() => input.current?.click()}
       >
-        Update archive
+        {t("admin.extensions.updateArchive")}
       </Button>
     </>
   )
@@ -114,6 +116,7 @@ function ExtensionSettingsPanel({
   canUpdate: boolean
 }) {
   const queryClient = useQueryClient()
+  const { t } = useTranslation()
   const form = useQuery({
     queryKey: ["admin", "extensions", extension.id, "settings"],
     queryFn: async () => {
@@ -144,7 +147,7 @@ function ExtensionSettingsPanel({
         ["admin", "extensions", extension.id, "settings"],
         data,
       )
-      toast.success("Extension settings saved.")
+      toast.success(t("admin.extensions.settingsSaved"))
       void queryClient.invalidateQueries({ queryKey: ["admin", "extensions"] })
     },
   })
@@ -169,7 +172,9 @@ function ExtensionSettingsPanel({
           onSave={(values) => save.mutate(values)}
         />
       ) : form.isPending ? (
-        <p className="text-sm text-muted-foreground">Loading settings...</p>
+        <p className="text-sm text-muted-foreground">
+          {t("admin.extensions.loadingSettings")}
+        </p>
       ) : null}
     </div>
   )
@@ -178,6 +183,7 @@ function ExtensionSettingsPanel({
 /// Installed extensions, their lifecycle actions, load order, and settings.
 export function ExtensionManagement({ canUpdate }: { canUpdate: boolean }) {
   const [category, setCategory] = useState("")
+  const { t } = useTranslation()
   const [importFile, setImportFile] = useState<File | null>(null)
   const [importChecksum, setImportChecksum] = useText()
   const [installUrl, setInstallUrl] = useText()
@@ -205,7 +211,9 @@ export function ExtensionManagement({ canUpdate }: { canUpdate: boolean }) {
         throwOnError: true,
       })
 
-      toast.success(`Imported ${data.name ?? data.id}.`)
+      toast.success(
+        t("admin.extensions.imported", { name: data.name ?? data.id }),
+      )
     },
     invalidate,
   )
@@ -220,7 +228,9 @@ export function ExtensionManagement({ canUpdate }: { canUpdate: boolean }) {
         throwOnError: true,
       })
 
-      toast.success(`Installed ${data.name ?? data.id}.`)
+      toast.success(
+        t("admin.extensions.installedToast", { name: data.name ?? data.id }),
+      )
     },
     invalidate,
   )
@@ -230,13 +240,21 @@ export function ExtensionManagement({ canUpdate }: { canUpdate: boolean }) {
         path: { id: extension.id },
         throwOnError: true,
       })
-      toast.success(`Disabled ${extension.name ?? extension.id}.`)
+      toast.success(
+        t("admin.extensions.disabledToast", {
+          name: extension.name ?? extension.id,
+        }),
+      )
     } else {
       await enableExtension({
         path: { id: extension.id },
         throwOnError: true,
       })
-      toast.success(`Enabled ${extension.name ?? extension.id}.`)
+      toast.success(
+        t("admin.extensions.enabledToast", {
+          name: extension.name ?? extension.id,
+        }),
+      )
     }
   }, invalidate)
   const updateFromHub = useAction(async (id: string) => {
@@ -245,7 +263,9 @@ export function ExtensionManagement({ canUpdate }: { canUpdate: boolean }) {
       throwOnError: true,
     })
 
-    toast.success(`Updated ${data.name ?? data.id}.`)
+    toast.success(
+      t("admin.extensions.updatedToast", { name: data.name ?? data.id }),
+    )
   }, invalidate)
   const updateArchive = useAction(
     async (input: { extension: ExtensionView; file: File }) => {
@@ -255,7 +275,9 @@ export function ExtensionManagement({ canUpdate }: { canUpdate: boolean }) {
         throwOnError: true,
       })
 
-      toast.success(`Updated ${data.name ?? data.id}.`)
+      toast.success(
+        t("admin.extensions.updatedToast", { name: data.name ?? data.id }),
+      )
     },
     invalidate,
   )
@@ -264,14 +286,18 @@ export function ExtensionManagement({ canUpdate }: { canUpdate: boolean }) {
       path: { id: extension.id },
       throwOnError: true,
     })
-    toast.success(`Uninstalled ${extension.name ?? extension.id}.`)
+    toast.success(
+      t("admin.extensions.uninstalledToast", {
+        name: extension.name ?? extension.id,
+      }),
+    )
     if (selectedId === extension.id) {
       setSelectedId(null)
     }
   }, invalidate)
   const reorder = useAction(async (ids: string[]) => {
     await reorderExtensions({ body: { ids }, throwOnError: true })
-    toast.success("Extension load order saved.")
+    toast.success(t("admin.extensions.orderSaved"))
   }, invalidate)
 
   function moveExtension(id: string, offset: number) {
@@ -302,27 +328,35 @@ export function ExtensionManagement({ canUpdate }: { canUpdate: boolean }) {
 
   return (
     <div className="flex flex-col gap-6">
-      <Section title="Installed extensions" error={listError}>
+      <Section title={t("admin.extensions.installed")} error={listError}>
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="extension-category-filter">Filter by category</Label>
+          <Label htmlFor="extension-category-filter">
+            {t("admin.extensions.filterCategory")}
+          </Label>
           <SelectInput
             id="extension-category-filter"
             value={category}
             onChange={setCategory}
             className="w-48"
           >
-            <SelectOption value="">All categories</SelectOption>
-            <SelectOption value="extension">Extensions</SelectOption>
-            <SelectOption value="language">Language packs</SelectOption>
+            <SelectOption value="">
+              {t("admin.extensions.allCategories")}
+            </SelectOption>
+            <SelectOption value="extension">
+              {t("admin.extensions.categoryExtension")}
+            </SelectOption>
+            <SelectOption value="language">
+              {t("admin.extensions.categoryLanguage")}
+            </SelectOption>
           </SelectInput>
         </div>
         <DataTable
           rows={extensions.data ?? []}
           rowKey={(row) => row.id}
-          empty="No extensions installed."
+          empty={t("admin.extensions.noInstalled")}
           columns={[
             {
-              header: "Name",
+              header: t("common.name"),
               render: (row) => (
                 <div className="flex flex-col">
                   <span className="font-medium">{row.name ?? row.id}</span>
@@ -333,24 +367,26 @@ export function ExtensionManagement({ canUpdate }: { canUpdate: boolean }) {
               ),
             },
             {
-              header: "Version",
+              header: t("common.version"),
               render: (row) => (
                 <span className="flex items-center gap-2">
-                  {row.version ?? "unknown"}
+                  {row.version ?? t("admin.extensions.unknown")}
                   {row.update_available ? (
                     <Badge variant="outline">
-                      update {row.update_available}
+                      {t("admin.extensions.updateAvailable", {
+                        version: row.update_available,
+                      })}
                     </Badge>
                   ) : null}
                 </span>
               ),
             },
             {
-              header: "Category",
-              render: (row) => row.category ?? "unknown",
+              header: t("admin.extensions.category"),
+              render: (row) => row.category ?? t("admin.extensions.unknown"),
             },
             {
-              header: "Status",
+              header: t("common.status"),
               render: (row) => (
                 <div className="flex flex-col gap-1">
                   <Badge variant={extensionStatusTone(row.status.state)}>
@@ -365,7 +401,7 @@ export function ExtensionManagement({ canUpdate }: { canUpdate: boolean }) {
               ),
             },
             {
-              header: "Order",
+              header: t("admin.extensions.order"),
               render: (row) => row.load_order,
             },
             {
@@ -390,22 +426,31 @@ export function ExtensionManagement({ canUpdate }: { canUpdate: boolean }) {
                           type="button"
                           variant="outline"
                           size="sm"
-                          aria-label={`${row.enabled ? "Disable" : "Enable"} ${name}`}
+                          aria-label={t(
+                            row.enabled
+                              ? "admin.extensions.disableName"
+                              : "admin.extensions.enableName",
+                            { name },
+                          )}
                           disabled={busy}
                           onClick={() => toggleEnabled.mutate(row)}
                         >
-                          {row.enabled ? "Disable" : "Enable"}
+                          {row.enabled
+                            ? t("common.disable")
+                            : t("common.enable")}
                         </Button>
                         {row.update_available ? (
                           <Button
                             type="button"
                             variant="outline"
                             size="sm"
-                            aria-label={`Update ${name}`}
+                            aria-label={t("admin.extensions.updateName", {
+                              name,
+                            })}
                             disabled={busy}
                             onClick={() => updateFromHub.mutate(row.id)}
                           >
-                            Update
+                            {t("admin.extensions.update")}
                           </Button>
                         ) : null}
                         <UpdateArchiveButton
@@ -421,10 +466,12 @@ export function ExtensionManagement({ canUpdate }: { canUpdate: boolean }) {
                       type="button"
                       variant="outline"
                       size="sm"
-                      aria-label={`Settings ${name}`}
+                      aria-label={t("admin.extensions.settingsName", {
+                        name,
+                      })}
                       onClick={() => setSelectedId(row.id)}
                     >
-                      Settings
+                      {t("admin.extensions.settings")}
                     </Button>
                     {canUpdate ? (
                       <>
@@ -432,33 +479,35 @@ export function ExtensionManagement({ canUpdate }: { canUpdate: boolean }) {
                           type="button"
                           variant="outline"
                           size="sm"
-                          aria-label={`Move ${name} up`}
+                          aria-label={t("admin.extensions.moveUp", { name })}
                           disabled={busy || index <= 0}
                           onClick={() => moveExtension(row.id, -1)}
                         >
-                          Up
+                          {t("admin.extensions.up")}
                         </Button>
                         <Button
                           type="button"
                           variant="outline"
                           size="sm"
-                          aria-label={`Move ${name} down`}
+                          aria-label={t("admin.extensions.moveDown", { name })}
                           disabled={
                             busy || index < 0 || index >= ordered.length - 1
                           }
                           onClick={() => moveExtension(row.id, 1)}
                         >
-                          Down
+                          {t("admin.extensions.down")}
                         </Button>
                         <Button
                           type="button"
                           variant="destructive"
                           size="sm"
-                          aria-label={`Uninstall ${name}`}
+                          aria-label={t("admin.extensions.uninstallName", {
+                            name,
+                          })}
                           disabled={busy}
                           onClick={() => uninstall.mutate(row)}
                         >
-                          Uninstall
+                          {t("admin.extensions.uninstall")}
                         </Button>
                       </>
                     ) : null}
@@ -472,13 +521,15 @@ export function ExtensionManagement({ canUpdate }: { canUpdate: boolean }) {
 
       {canUpdate ? (
         <Section
-          title="Import extension"
+          title={t("admin.extensions.importExtension")}
           error={importArchive.error ?? installFromUrl.error}
         >
           <div className="flex flex-col gap-4">
             <div className="flex flex-wrap items-end gap-3">
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="extension-import-file">Extension archive</Label>
+                <Label htmlFor="extension-import-file">
+                  {t("admin.extensions.extensionArchive")}
+                </Label>
                 <Input
                   id="extension-import-file"
                   type="file"
@@ -490,7 +541,7 @@ export function ExtensionManagement({ canUpdate }: { canUpdate: boolean }) {
               </div>
               <Field
                 id="extension-import-checksum"
-                label="Archive checksum"
+                label={t("admin.extensions.archiveChecksum")}
                 value={importChecksum}
                 onChange={setImportChecksum}
                 placeholder="SHA-256"
@@ -507,20 +558,22 @@ export function ExtensionManagement({ canUpdate }: { canUpdate: boolean }) {
                   }
                 }}
               >
-                {importArchive.isPending ? "Importing..." : "Import archive"}
+                {importArchive.isPending
+                  ? t("admin.extensions.importing")
+                  : t("admin.extensions.importArchive")}
               </Button>
             </div>
             <div className="flex flex-wrap items-end gap-3">
               <Field
                 id="extension-install-url"
-                label="Install URL"
+                label={t("admin.extensions.installUrl")}
                 value={installUrl}
                 onChange={setInstallUrl}
                 placeholder="https://..."
               />
               <Field
                 id="extension-install-checksum"
-                label="URL checksum"
+                label={t("admin.extensions.urlChecksum")}
                 value={installChecksum}
                 onChange={setInstallChecksum}
                 placeholder="SHA-256"
@@ -536,8 +589,8 @@ export function ExtensionManagement({ canUpdate }: { canUpdate: boolean }) {
                 }
               >
                 {installFromUrl.isPending
-                  ? "Installing..."
-                  : "Install from URL"}
+                  ? t("admin.extensions.installing")
+                  : t("admin.extensions.installFromUrl")}
               </Button>
             </div>
           </div>
@@ -553,7 +606,7 @@ export function ExtensionManagement({ canUpdate }: { canUpdate: boolean }) {
               size="sm"
               onClick={() => setSelectedId(null)}
             >
-              Close settings
+              {t("admin.extensions.closeSettings")}
             </Button>
           </div>
           <ExtensionSettingsPanel extension={selected} canUpdate={canUpdate} />

@@ -19,6 +19,7 @@ import {
 } from "@/features/admin/kit"
 import { errorMessage } from "@/features/sessions/hooks"
 import { ApiError, keys, toApiError } from "@/lib/api"
+import { useTranslation } from "@/lib/i18n"
 
 function splitList(value: string): string[] {
   return value
@@ -30,6 +31,7 @@ function splitList(value: string): string[] {
 /// Starting, inspecting, and cancelling a server transfer to another node.
 export function TransfersTab({ server }: { server: ServerView }) {
   const queryClient = useQueryClient()
+  const { t } = useTranslation()
   const [targetNode, setTargetNode] = useState("")
   const [allocations, setAllocations] = useText()
   const [backups, setBackups] = useText()
@@ -95,9 +97,9 @@ export function TransfersTab({ server }: { server: ServerView }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <Section title="Transfer server" error={failure}>
+      <Section title={t("servers.transfers.title")} error={failure}>
         <FormRow
-          submit="Start transfer"
+          submit={t("servers.transfers.start")}
           pending={start.isPending}
           onSubmit={() => start.mutate(undefined)}
         >
@@ -106,7 +108,7 @@ export function TransfersTab({ server }: { server: ServerView }) {
               htmlFor="transfer-target-node"
               className="text-sm font-medium"
             >
-              Target node
+              {t("servers.transfers.targetNode")}
             </label>
             <SelectInput
               id="transfer-target-node"
@@ -114,7 +116,9 @@ export function TransfersTab({ server }: { server: ServerView }) {
               onChange={setTargetNode}
               className="w-56"
             >
-              <SelectOption value="">Pick a node</SelectOption>
+              <SelectOption value="">
+                {t("servers.transfers.pickNode")}
+              </SelectOption>
               {(nodes.data ?? []).map((node) => (
                 <SelectOption key={node.id} value={node.id}>
                   {node.name}
@@ -124,31 +128,38 @@ export function TransfersTab({ server }: { server: ServerView }) {
           </div>
           <Field
             id="transfer-allocations"
-            label="Target allocation ids (comma-separated)"
+            label={t("servers.transfers.allocations")}
             value={allocations}
             onChange={setAllocations}
           />
           <Field
             id="transfer-backups"
-            label="Backup ids to move (comma-separated)"
+            label={t("servers.transfers.backups")}
             value={backups}
             onChange={setBackups}
           />
         </FormRow>
       </Section>
 
-      <Section title="Active transfer" error={transfer.error}>
+      <Section title={t("servers.transfers.active")} error={transfer.error}>
         {current ? (
           <div className="flex flex-col gap-2 text-sm">
             <p>
-              Status: {current.status} from {current.source_node} to{" "}
-              {current.target_node}
+              {t("servers.transfers.status", {
+                status: current.status,
+                source: current.source_node,
+                target: current.target_node,
+              })}
             </p>
             <p className="text-muted-foreground">
-              Allocations: {current.allocations.join(", ") || "none"}
+              {t("servers.transfers.allocationsLine", {
+                value: current.allocations.join(", ") || t("common.none"),
+              })}
             </p>
             <p className="text-muted-foreground">
-              Backups: {current.backups.join(", ") || "none"}
+              {t("servers.transfers.backupsLine", {
+                value: current.backups.join(", ") || t("common.none"),
+              })}
             </p>
             {current.error ? (
               <p role="alert" className="text-destructive">
@@ -163,13 +174,15 @@ export function TransfersTab({ server }: { server: ServerView }) {
                   disabled={cancel.isPending}
                   onClick={() => cancel.mutate(undefined)}
                 >
-                  Cancel transfer
+                  {t("servers.transfers.cancel")}
                 </Button>
               </div>
             ) : null}
           </div>
         ) : (
-          <p className="text-sm text-muted-foreground">No active transfer.</p>
+          <p className="text-sm text-muted-foreground">
+            {t("servers.transfers.none")}
+          </p>
         )}
       </Section>
     </div>

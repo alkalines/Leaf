@@ -18,6 +18,7 @@ import {
   useText,
 } from "@/features/admin/kit"
 import { useServerAccess } from "@/features/servers/access"
+import { useTranslation } from "@/lib/i18n"
 
 const DEFAULT_PERMISSIONS = "control.start, control.stop, control.restart"
 
@@ -31,6 +32,7 @@ function parsePermissions(text: string): string[] {
 /// Per-server subuser management.
 export function SubusersTab({ server }: { server: ServerView }) {
   const access = useServerAccess()
+  const { t } = useTranslation()
   const subusers = useList(["server", server.id, "subusers"], async () => {
     const { data } = await listSubusers({
       path: { id: server.id },
@@ -72,19 +74,19 @@ export function SubusersTab({ server }: { server: ServerView }) {
 
   return (
     <Section
-      title="Subusers"
-      description="Accounts granted access to this server."
+      title={t("servers.subusers.title")}
+      description={t("servers.subusers.description")}
       error={subusers.error ?? add.error ?? update.error ?? remove.error}
     >
       {access.can("user.create") ? (
         <FormRow
-          submit="Add subuser"
+          submit={t("servers.subusers.add")}
           pending={add.isPending}
           onSubmit={() => add.mutate(undefined)}
         >
           <Field
             id="subuser-email"
-            label="Email"
+            label={t("common.email")}
             type="email"
             value={email}
             onChange={setEmail}
@@ -92,7 +94,7 @@ export function SubusersTab({ server }: { server: ServerView }) {
           />
           <Field
             id="subuser-permissions"
-            label="Permissions (comma separated)"
+            label={t("servers.subusers.permissionsLabel")}
             value={permissions}
             onChange={setPermissions}
             required
@@ -103,14 +105,16 @@ export function SubusersTab({ server }: { server: ServerView }) {
         rows={subusers.data ?? []}
         rowKey={(row) => row.user_id}
         columns={[
-          { header: "Email", render: (row) => row.email },
+          { header: t("common.email"), render: (row) => row.email },
           {
-            header: "Permissions",
+            header: t("common.permissions"),
             render: (row) =>
               access.can("user.update") ? (
                 <span className="flex flex-wrap items-center gap-2">
                   <Input
-                    aria-label={`Permissions for ${row.email}`}
+                    aria-label={t("servers.subusers.permissionsFor", {
+                      email: row.email,
+                    })}
                     value={editing[row.user_id] ?? row.permissions.join(", ")}
                     onChange={(event) =>
                       setEditing((previous) => ({
@@ -132,7 +136,7 @@ export function SubusersTab({ server }: { server: ServerView }) {
                       })
                     }
                   >
-                    Update
+                    {t("servers.subusers.update")}
                   </Button>
                 </span>
               ) : (
@@ -149,7 +153,7 @@ export function SubusersTab({ server }: { server: ServerView }) {
                   disabled={remove.isPending}
                   onClick={() => remove.mutate(row.user_id)}
                 >
-                  Remove
+                  {t("common.remove")}
                 </Button>
               ) : null,
           },

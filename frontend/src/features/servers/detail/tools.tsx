@@ -38,10 +38,12 @@ import {
 } from "@/features/admin/kit"
 import { useServerAccess } from "@/features/servers/access"
 import { keys } from "@/lib/api"
+import { useTranslation } from "@/lib/i18n"
 import { ServerFileTools } from "./files"
 
 /// Docker and Podman containers on a server.
 export function ContainersTab({ server }: { server: ServerView }) {
+  const { t } = useTranslation()
   const containers = useList(["server", server.id, "containers"], async () => {
     const { data } = await listContainers({
       path: { id: server.id },
@@ -129,7 +131,7 @@ export function ContainersTab({ server }: { server: ServerView }) {
   return (
     <div className="flex flex-col gap-4">
       <Section
-        title="Containers"
+        title={t("servers.tools.containers")}
         error={
           containers.error ??
           start.error ??
@@ -141,20 +143,22 @@ export function ContainersTab({ server }: { server: ServerView }) {
         }
       >
         <FormRow
-          submit="Run container"
+          submit={t("servers.tools.runContainer")}
           pending={run.isPending}
           onSubmit={() => run.mutate(undefined)}
         >
           <Field
             id="container-name"
-            label="Name"
+            label={t("common.name")}
             value={name}
             onChange={setName}
             required
           />
           <div className="flex flex-col gap-1.5">
             <SelectInput id="container-image" value={image} onChange={setImage}>
-              <SelectOption value="">Pick an image</SelectOption>
+              <SelectOption value="">
+                {t("servers.tools.pickImage")}
+              </SelectOption>
               {(images.data ?? []).map((value) => (
                 <SelectOption key={value} value={value}>
                   {value}
@@ -164,7 +168,7 @@ export function ContainersTab({ server }: { server: ServerView }) {
           </div>
           <Field
             id="container-cores"
-            label="Cores"
+            label={t("common.cores")}
             type="number"
             value={cores}
             onChange={setCores}
@@ -172,7 +176,7 @@ export function ContainersTab({ server }: { server: ServerView }) {
           />
           <Field
             id="container-memory"
-            label="Memory MB"
+            label={t("servers.lifecycle.memoryMb")}
             type="number"
             value={memory}
             onChange={setMemory}
@@ -180,7 +184,7 @@ export function ContainersTab({ server }: { server: ServerView }) {
           />
           <Field
             id="container-restart"
-            label="Restart policy"
+            label={t("servers.tools.restartPolicy")}
             value={restartPolicy}
             onChange={setRestartPolicy}
           />
@@ -190,13 +194,13 @@ export function ContainersTab({ server }: { server: ServerView }) {
           rows={containers.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Image", render: (row) => row.image },
-            { header: "Status", render: (row) => row.status },
-            { header: "Cores", render: (row) => row.cores },
-            { header: "Memory", render: (row) => row.memory_mb },
+            { header: t("common.name"), render: (row) => row.name },
+            { header: t("common.image"), render: (row) => row.image },
+            { header: t("common.status"), render: (row) => row.status },
+            { header: t("common.cores"), render: (row) => row.cores },
+            { header: t("common.memory"), render: (row) => row.memory_mb },
             {
-              header: "Restart",
+              header: t("servers.tools.restart"),
               render: (row) => row.restart_policy,
             },
             {
@@ -209,7 +213,7 @@ export function ContainersTab({ server }: { server: ServerView }) {
                     disabled={start.isPending}
                     onClick={() => start.mutate(row.name)}
                   >
-                    Start
+                    {t("servers.tools.start")}
                   </Button>
                   <Button
                     variant="outline"
@@ -217,7 +221,7 @@ export function ContainersTab({ server }: { server: ServerView }) {
                     disabled={stop.isPending}
                     onClick={() => stop.mutate(row.name)}
                   >
-                    Stop
+                    {t("servers.tools.stop")}
                   </Button>
                   <Button
                     variant="outline"
@@ -231,7 +235,7 @@ export function ContainersTab({ server }: { server: ServerView }) {
                       })
                     }
                   >
-                    Toggle restart
+                    {t("servers.tools.toggleRestart")}
                   </Button>
                   <Button
                     variant="destructive"
@@ -239,7 +243,7 @@ export function ContainersTab({ server }: { server: ServerView }) {
                     disabled={remove.isPending}
                     onClick={() => remove.mutate(row.name)}
                   >
-                    Remove
+                    {t("common.remove")}
                   </Button>
                 </span>
               ),
@@ -248,21 +252,21 @@ export function ContainersTab({ server }: { server: ServerView }) {
         />
       </Section>
 
-      <Section title="Compose" error={deploy.error}>
+      <Section title={t("servers.tools.compose")} error={deploy.error}>
         <FormRow
-          submit="Deploy compose"
+          submit={t("servers.tools.deployCompose")}
           pending={deploy.isPending}
           onSubmit={() => deploy.mutate(undefined)}
         >
           <Field
             id="compose-name"
-            label="Project name"
+            label={t("servers.tools.projectName")}
             value={composeName}
             onChange={setComposeName}
           />
           <Field
             id="compose-yaml"
-            label="Compose YAML"
+            label={t("servers.tools.composeYaml")}
             value={compose}
             onChange={setCompose}
             required
@@ -276,6 +280,7 @@ export function ContainersTab({ server }: { server: ServerView }) {
 /// The file browser and file tools of a server.
 export function FilesTab({ server }: { server: ServerView }) {
   const access = useServerAccess()
+  const { t } = useTranslation()
   const files = useList(
     ["server", server.id, "files"],
     async () => {
@@ -331,7 +336,7 @@ export function FilesTab({ server }: { server: ServerView }) {
     <div className="flex flex-col gap-4">
       {access.can("file.read") ? (
         <Section
-          title="Files"
+          title={t("servers.tools.files")}
           error={
             files.error ??
             upload.error ??
@@ -342,27 +347,27 @@ export function FilesTab({ server }: { server: ServerView }) {
         >
           {access.can("file.create") ? (
             <FormRow
-              submit="Upload file"
+              submit={t("servers.tools.uploadFile")}
               pending={upload.isPending}
               onSubmit={() => upload.mutate(undefined)}
             >
               <Field
                 id="file-path"
-                label="Path"
+                label={t("common.path")}
                 value={path}
                 onChange={setPath}
                 required
               />
               <Field
                 id="file-content"
-                label="Content"
+                label={t("servers.tools.content")}
                 value={content}
                 onChange={setContent}
                 required
               />
               <Field
                 id="file-permissions"
-                label="Permissions"
+                label={t("common.permissions")}
                 value={permissions}
                 onChange={setPermissions}
               />
@@ -371,40 +376,40 @@ export function FilesTab({ server }: { server: ServerView }) {
           {access.can("file.update") ? (
             <>
               <FormRow
-                submit="Rename"
+                submit={t("servers.tools.rename")}
                 pending={rename.isPending}
                 onSubmit={() => rename.mutate(undefined)}
               >
                 <Field
                   id="rename-from"
-                  label="From"
+                  label={t("common.from")}
                   value={renameFrom}
                   onChange={setRenameFrom}
                   required
                 />
                 <Field
                   id="rename-to"
-                  label="To"
+                  label={t("common.to")}
                   value={renameTo}
                   onChange={setRenameTo}
                   required
                 />
               </FormRow>
               <FormRow
-                submit="Change permissions"
+                submit={t("servers.tools.changePermissions")}
                 pending={chmod.isPending}
                 onSubmit={() => chmod.mutate(undefined)}
               >
                 <Field
                   id="chmod-path"
-                  label="Path"
+                  label={t("common.path")}
                   value={chmodPath}
                   onChange={setChmodPath}
                   required
                 />
                 <Field
                   id="chmod-mode"
-                  label="Permissions"
+                  label={t("common.permissions")}
                   value={chmodMode}
                   onChange={setChmodMode}
                   required
@@ -416,13 +421,19 @@ export function FilesTab({ server }: { server: ServerView }) {
             rows={files.data ?? []}
             rowKey={(row) => row.path}
             columns={[
-              { header: "Path", render: (row) => row.path },
+              { header: t("common.path"), render: (row) => row.path },
               {
-                header: "Kind",
-                render: (row) => (row.is_dir ? "directory" : "file"),
+                header: t("common.kind"),
+                render: (row) =>
+                  row.is_dir
+                    ? t("servers.tools.directory")
+                    : t("servers.tools.file"),
               },
-              { header: "Size", render: (row) => row.size_bytes },
-              { header: "Permissions", render: (row) => row.permissions },
+              { header: t("common.size"), render: (row) => row.size_bytes },
+              {
+                header: t("common.permissions"),
+                render: (row) => row.permissions,
+              },
               {
                 header: "",
                 render: (row) =>
@@ -433,7 +444,7 @@ export function FilesTab({ server }: { server: ServerView }) {
                       disabled={remove.isPending}
                       onClick={() => remove.mutate(row.path)}
                     >
-                      Delete
+                      {t("common.delete")}
                     </Button>
                   ) : null,
               },
@@ -449,6 +460,7 @@ export function FilesTab({ server }: { server: ServerView }) {
 
 /// The web terminal, SFTP credentials, and installers.
 export function ToolsTab({ server }: { server: ServerView }) {
+  const { t } = useTranslation()
   const access = useServerAccess()
   const installers = useList(
     ["resource", "installers"],
@@ -514,15 +526,15 @@ export function ToolsTab({ server }: { server: ServerView }) {
   return (
     <div className="flex flex-col gap-4">
       {access.can("control.console") ? (
-        <Section title="Web terminal" error={openTerm.error}>
+        <Section title={t("servers.tools.webTerminal")} error={openTerm.error}>
           <FormRow
-            submit="Open terminal"
+            submit={t("servers.tools.openTerminal")}
             pending={openTerm.isPending}
             onSubmit={() => openTerm.mutate(undefined)}
           >
             <Field
               id="terminal-runtime"
-              label="Runtime"
+              label={t("servers.tools.runtime")}
               value={terminalRuntime}
               onChange={setTerminalRuntime}
               required
@@ -530,20 +542,20 @@ export function ToolsTab({ server }: { server: ServerView }) {
           </FormRow>
           {terminalSession !== "" ? (
             <p role="status" className="text-sm text-muted-foreground">
-              Terminal session opened: {terminalSession}
+              {t("servers.tools.terminalOpened", { id: terminalSession })}
             </p>
           ) : null}
         </Section>
       ) : null}
 
       {access.can("file.sftp") ? (
-        <Section title="SFTP" error={generateSftp.error}>
+        <Section title={t("servers.tools.sftp")} error={generateSftp.error}>
           <Button
             variant="outline"
             disabled={generateSftp.isPending}
             onClick={() => generateSftp.mutate(undefined)}
           >
-            Generate SFTP credentials
+            {t("servers.tools.generateSftp")}
           </Button>
           {sftp !== "" ? (
             <p
@@ -558,11 +570,11 @@ export function ToolsTab({ server }: { server: ServerView }) {
 
       {access.can("control.start") ? (
         <Section
-          title="Installers"
+          title={t("servers.tools.installers")}
           error={installers.error ?? install.error ?? installed.error}
         >
           <FormRow
-            submit="Install"
+            submit={t("servers.tools.install")}
             pending={install.isPending}
             onSubmit={() => install.mutate(undefined)}
           >
@@ -572,7 +584,9 @@ export function ToolsTab({ server }: { server: ServerView }) {
                 value={installer}
                 onChange={setInstaller}
               >
-                <SelectOption value="">Pick an installer</SelectOption>
+                <SelectOption value="">
+                  {t("servers.tools.pickInstaller")}
+                </SelectOption>
                 {(installers.data ?? []).map((item) => (
                   <SelectOption key={item.id} value={item.name}>
                     {item.name} ({item.kind})
@@ -582,7 +596,7 @@ export function ToolsTab({ server }: { server: ServerView }) {
             </div>
             <Field
               id="installer-os"
-              label="OS"
+              label={t("servers.tools.os")}
               value={os}
               onChange={setOs}
               required
@@ -592,9 +606,12 @@ export function ToolsTab({ server }: { server: ServerView }) {
             rows={installed.data ?? []}
             rowKey={(row) => row.installer}
             columns={[
-              { header: "Installer", render: (row) => row.installer },
               {
-                header: "Details",
+                header: t("servers.tools.installer"),
+                render: (row) => row.installer,
+              },
+              {
+                header: t("common.details"),
                 render: (row) =>
                   Object.entries(row.details)
                     .map(([key, value]) => `${key}=${value}`)
@@ -610,6 +627,7 @@ export function ToolsTab({ server }: { server: ServerView }) {
 
 /// Console settings: VNC keymap and password, and recorded sessions.
 export function ConsoleSettingsTab({ server }: { server: ServerView }) {
+  const { t } = useTranslation()
   const keymap = useList(["server", server.id, "vnc-keymap"], async () => {
     const { data } = await getServerVncKeymap({
       path: { id: server.id },
@@ -648,18 +666,23 @@ export function ConsoleSettingsTab({ server }: { server: ServerView }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <Section title="VNC keymap" error={keymap.error ?? saveKeymap.error}>
+      <Section
+        title={t("servers.tools.vncKeymap")}
+        error={keymap.error ?? saveKeymap.error}
+      >
         <p className="text-sm text-muted-foreground">
-          Current: {keymap.data?.[0]?.keymap ?? server.vnc_keymap}
+          {t("servers.tools.currentKeymap", {
+            keymap: keymap.data?.[0]?.keymap ?? server.vnc_keymap,
+          })}
         </p>
         <FormRow
-          submit="Save keymap"
+          submit={t("servers.tools.saveKeymap")}
           pending={saveKeymap.isPending}
           onSubmit={() => saveKeymap.mutate(undefined)}
         >
           <Field
             id="vnc-keymap"
-            label="Keymap"
+            label={t("servers.tools.keymap")}
             value={nextKeymap}
             onChange={setNextKeymap}
             required
@@ -667,15 +690,18 @@ export function ConsoleSettingsTab({ server }: { server: ServerView }) {
         </FormRow>
       </Section>
 
-      <Section title="VNC password" error={savePassword.error}>
+      <Section
+        title={t("servers.tools.vncPassword")}
+        error={savePassword.error}
+      >
         <FormRow
-          submit="Set VNC password"
+          submit={t("servers.tools.setVncPassword")}
           pending={savePassword.isPending}
           onSubmit={() => savePassword.mutate(undefined)}
         >
           <Field
             id="vnc-password"
-            label="Password"
+            label={t("servers.tools.password")}
             type="password"
             value={password}
             onChange={setPassword}
@@ -684,19 +710,25 @@ export function ConsoleSettingsTab({ server }: { server: ServerView }) {
         </FormRow>
       </Section>
 
-      <Section title="Console sessions" error={sessions.error}>
+      <Section
+        title={t("servers.tools.consoleSessions")}
+        error={sessions.error}
+      >
         <DataTable
           rows={sessions.data ?? []}
           rowKey={(row) => row.id}
           columns={[
-            { header: "Host", render: (row) => row.host },
-            { header: "Port", render: (row) => row.port },
-            { header: "Keymap", render: (row) => row.keymap },
+            { header: t("common.host"), render: (row) => row.host },
+            { header: t("common.port"), render: (row) => row.port },
+            { header: t("servers.tools.keymap"), render: (row) => row.keymap },
             {
-              header: "Duration",
+              header: t("servers.tools.duration"),
               render: (row) => `${row.duration_seconds}s`,
             },
-            { header: "Started", render: (row) => row.started_at },
+            {
+              header: t("servers.tools.started"),
+              render: (row) => row.started_at,
+            },
           ]}
         />
       </Section>

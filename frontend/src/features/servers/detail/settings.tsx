@@ -20,6 +20,7 @@ import {
 import { useServerAccess } from "@/features/servers/access"
 import { useSession } from "@/features/sessions/hooks"
 import { keys } from "@/lib/api"
+import { useTranslation } from "@/lib/i18n"
 
 function parseLimit(value: string): number | null {
   const parsed = Number.parseInt(value, 10)
@@ -31,6 +32,7 @@ function parseLimit(value: string): number | null {
 /// administrator-only limits, install state, and install logs.
 export function SettingsTab({ server }: { server: ServerView }) {
   const access = useServerAccess()
+  const { t } = useTranslation()
   const session = useSession()
   const isAdmin = session.data
     ? hasPermission(session.data, "server update")
@@ -119,16 +121,19 @@ export function SettingsTab({ server }: { server: ServerView }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <Section title="General" error={rename.error ?? describe.error}>
+      <Section
+        title={t("servers.settings.general")}
+        error={rename.error ?? describe.error}
+      >
         {access.can("settings.rename") ? (
           <FormRow
-            submit="Rename"
+            submit={t("servers.settings.rename")}
             pending={rename.isPending}
             onSubmit={() => rename.mutate(undefined)}
           >
             <Field
               id="server-name"
-              label="Name"
+              label={t("common.name")}
               value={name}
               onChange={setName}
               required
@@ -137,13 +142,13 @@ export function SettingsTab({ server }: { server: ServerView }) {
         ) : null}
         {access.can("settings.description") ? (
           <FormRow
-            submit="Save description"
+            submit={t("servers.settings.saveDescription")}
             pending={describe.isPending}
             onSubmit={() => describe.mutate(undefined)}
           >
             <Field
               id="server-description"
-              label="Description"
+              label={t("common.description")}
               value={description}
               onChange={setDescription}
             />
@@ -151,7 +156,10 @@ export function SettingsTab({ server }: { server: ServerView }) {
         ) : null}
       </Section>
 
-      <Section title="Current usage" error={readUsage.error}>
+      <Section
+        title={t("servers.settings.currentUsage")}
+        error={readUsage.error}
+      >
         <div className="flex flex-wrap items-center gap-3">
           <Button
             variant="outline"
@@ -159,7 +167,7 @@ export function SettingsTab({ server }: { server: ServerView }) {
             disabled={readUsage.isPending}
             onClick={() => readUsage.mutate(undefined)}
           >
-            Read usage
+            {t("servers.settings.readUsage")}
           </Button>
           {usage === "" ? null : (
             <p role="status" className="text-sm text-muted-foreground">
@@ -172,48 +180,48 @@ export function SettingsTab({ server }: { server: ServerView }) {
       {isAdmin ? (
         <>
           <Section
-            title="Limits"
-            description="Swap, IO weight, CPU percentage, and feature quotas. Zero feature limits block the feature."
+            title={t("servers.settings.limits")}
+            description={t("servers.settings.limitsDescription")}
             error={saveLimits.error}
           >
             <FormRow
-              submit="Save limits"
+              submit={t("servers.settings.saveLimits")}
               pending={saveLimits.isPending}
               onSubmit={() => saveLimits.mutate(undefined)}
             >
               <Field
                 id="limit-swap"
-                label="Swap (MB, -1 unlimited)"
+                label={t("servers.settings.swap")}
                 value={swap}
                 onChange={setSwap}
               />
               <Field
                 id="limit-io"
-                label="IO weight"
+                label={t("servers.settings.ioWeight")}
                 value={ioWeight}
                 onChange={setIoWeight}
               />
               <Field
                 id="limit-cpu"
-                label="CPU percent"
+                label={t("servers.settings.cpuPercent")}
                 value={cpuPercent}
                 onChange={setCpuPercent}
               />
               <Field
                 id="limit-databases"
-                label="Databases"
+                label={t("servers.settings.databases")}
                 value={databaseLimit}
                 onChange={setDatabaseLimit}
               />
               <Field
                 id="limit-allocations"
-                label="Allocations"
+                label={t("servers.settings.allocations")}
                 value={allocationLimit}
                 onChange={setAllocationLimit}
               />
               <Field
                 id="limit-backups"
-                label="Backups"
+                label={t("servers.settings.backups")}
                 value={backupLimit}
                 onChange={setBackupLimit}
               />
@@ -221,11 +229,15 @@ export function SettingsTab({ server }: { server: ServerView }) {
           </Section>
 
           <Section
-            title="Installation"
+            title={t("servers.settings.installation")}
             description={
               server.installed
-                ? `Installed${server.install_time ? ` on ${server.install_time}` : ""}.`
-                : "Not installed. User operations are blocked until it is reinstalled."
+                ? server.install_time
+                  ? t("servers.settings.installedOn", {
+                      time: server.install_time,
+                    })
+                  : `${t("servers.settings.installed")}.`
+                : t("servers.settings.notInstalled")
             }
             error={
               setInstalled.error ?? skipScripts.error ?? readInstallLogs.error
@@ -238,7 +250,9 @@ export function SettingsTab({ server }: { server: ServerView }) {
                 disabled={setInstalled.isPending}
                 onClick={() => setInstalled.mutate(!server.installed)}
               >
-                {server.installed ? "Mark uninstalled" : "Mark installed"}
+                {server.installed
+                  ? t("servers.settings.markUninstalled")
+                  : t("servers.settings.markInstalled")}
               </Button>
               <Button
                 variant="outline"
@@ -247,8 +261,8 @@ export function SettingsTab({ server }: { server: ServerView }) {
                 onClick={() => skipScripts.mutate(!server.skip_install_scripts)}
               >
                 {server.skip_install_scripts
-                  ? "Run install scripts on reinstall"
-                  : "Skip install scripts on reinstall"}
+                  ? t("servers.settings.runScripts")
+                  : t("servers.settings.skipScripts")}
               </Button>
               <Button
                 variant="outline"
@@ -256,7 +270,7 @@ export function SettingsTab({ server }: { server: ServerView }) {
                 disabled={readInstallLogs.isPending}
                 onClick={() => readInstallLogs.mutate(undefined)}
               >
-                Show install logs
+                {t("servers.settings.showLogs")}
               </Button>
             </div>
             {installLogs === "" ? null : (

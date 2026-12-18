@@ -20,10 +20,12 @@ import {
 import { useServerAccess } from "@/features/servers/access"
 import { errorMessage } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
+import { useTranslation } from "@/lib/i18n"
 
 /// A server's startup command, Docker image, and variables.
 export function StartupTab({ server }: { server: ServerView }) {
   const access = useServerAccess()
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [image, setImage] = useState("")
   const [startup, setStartup] = useState("")
@@ -104,16 +106,16 @@ export function StartupTab({ server }: { server: ServerView }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <Section title="Startup" error={failure}>
+      <Section title={t("servers.startup.title")} error={failure}>
         {data ? (
           <>
             <p className="text-sm">
-              Resolved command:{" "}
+              {t("servers.startup.resolved")}{" "}
               <code className="text-xs">{data.resolved_startup}</code>
             </p>
             <div className="flex flex-col gap-1.5">
               <label htmlFor="startup-image" className="text-sm font-medium">
-                Docker image
+                {t("servers.startup.dockerImage")}
               </label>
               <div className="flex flex-wrap items-end gap-2">
                 <SelectInput
@@ -134,14 +136,14 @@ export function StartupTab({ server }: { server: ServerView }) {
                     disabled={saveImage.isPending}
                     onClick={() => saveImage.mutate(undefined)}
                   >
-                    Save image
+                    {t("servers.startup.saveImage")}
                   </Button>
                 ) : null}
               </div>
             </div>
             <div className="flex flex-col gap-1.5">
               <label htmlFor="startup-command" className="text-sm font-medium">
-                Startup command
+                {t("servers.startup.command")}
               </label>
               <div className="flex flex-wrap items-end gap-2">
                 <SelectInput
@@ -160,7 +162,7 @@ export function StartupTab({ server }: { server: ServerView }) {
                   <>
                     <Field
                       id="startup-egg-id"
-                      label="Egg id (admin, optional)"
+                      label={t("servers.startup.eggId")}
                       value={eggId}
                       onChange={setEggId}
                     />
@@ -169,7 +171,7 @@ export function StartupTab({ server }: { server: ServerView }) {
                       disabled={saveStartup.isPending}
                       onClick={() => saveStartup.mutate(undefined)}
                     >
-                      Save startup
+                      {t("servers.startup.saveStartup")}
                     </Button>
                   </>
                 ) : null}
@@ -178,40 +180,43 @@ export function StartupTab({ server }: { server: ServerView }) {
             <DataTable
               rows={data.variables}
               rowKey={(row) => row.env_variable}
-              empty="No user-viewable variables."
+              empty={t("servers.startup.noVariables")}
               columns={[
-                { header: "Name", render: (row) => row.name },
+                { header: t("common.name"), render: (row) => row.name },
                 {
-                  header: "Environment",
+                  header: t("common.environment"),
                   render: (row) => row.env_variable,
                 },
-                { header: "Value", render: (row) => row.value },
+                { header: t("common.value"), render: (row) => row.value },
                 {
-                  header: "Editable",
-                  render: (row) => (row.user_editable ? "yes" : "no"),
+                  header: t("servers.startup.editable"),
+                  render: (row) =>
+                    row.user_editable ? t("common.yes") : t("common.no"),
                 },
               ]}
             />
           </>
         ) : (
-          <p className="text-sm text-muted-foreground">Loading startup</p>
+          <p className="text-sm text-muted-foreground">
+            {t("servers.startup.loading")}
+          </p>
         )}
         {access.can("startup.update") ? (
           <FormRow
-            submit="Update variable"
+            submit={t("servers.startup.updateVariable")}
             pending={saveVariable.isPending}
             onSubmit={() => saveVariable.mutate(undefined)}
           >
             <Field
               id="startup-variable-key"
-              label="Variable environment name"
+              label={t("servers.startup.variableEnv")}
               value={variableKey}
               onChange={setVariableKey}
               required
             />
             <Field
               id="startup-variable-value"
-              label="Value"
+              label={t("common.value")}
               value={variableValue}
               onChange={setVariableValue}
             />
