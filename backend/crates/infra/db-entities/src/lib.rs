@@ -12,6 +12,7 @@ pub mod organization;
 pub mod parity;
 pub mod power_action;
 pub mod role;
+pub mod schedules;
 pub mod server;
 pub mod session;
 pub mod settings;

@@ -22,7 +22,7 @@ use app_nodes::NodeService;
 use app_operations::OperationsService;
 use app_organizations::OrganizationService;
 use app_platform::{PanelPorts, PanelService, PlatformService, ToolsService};
-use app_servers::ServerService;
+use app_servers::{ScheduleService, ServerService};
 use app_settings::SettingsService;
 use app_sso::fakes::{
     FakeOAuthClient, FakeOidcClient, FakeSessionIssuer, FakeWebauthnEngine, FixedSecretKey,
@@ -59,7 +59,7 @@ use domain_platform::ports::{
     InMemoryPanelSettingsRepository, InMemoryPassthroughDeviceRepository, InMemoryRecipeRepository,
     InMemoryServerGroupRepository, InMemoryUserPlanRepository, InMemoryVpsPlanRepository,
 };
-use domain_servers::fakes::{FakeJobQueue, InMemoryServerRepository};
+use domain_servers::fakes::{FakeJobQueue, InMemoryScheduleRepository, InMemoryServerRepository};
 use domain_sessions::fakes::InMemorySessionRepository;
 use domain_storage::fakes::{
     InMemoryDiskRepository, InMemoryPoolRepository, InMemoryStorageServerRepository,
@@ -427,6 +427,12 @@ impl Harness {
             jobs.clone(),
             Arc::new(InMemoryTaskRepository::default()),
         ));
+        let schedules = Arc::new(ScheduleService::new(
+            Arc::new(InMemoryScheduleRepository::default()),
+            servers.clone(),
+            activity_service.clone(),
+            Arc::clone(&clock),
+        ));
         let operations = Arc::new(OperationsService::new(
             Arc::new(InMemoryTaskRepository::default()),
             audit_logs.clone(),
@@ -565,6 +571,7 @@ impl Harness {
                 mounts,
                 firewall,
                 backups,
+                schedules,
                 operations,
                 activity: activity_service,
                 webhooks: webhook_service,

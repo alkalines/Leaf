@@ -6,12 +6,14 @@ pub mod advanced;
 pub mod allocation;
 pub mod bandwidth;
 pub mod console;
+pub mod cron;
 pub mod job;
 pub mod kind;
 pub mod limits;
 pub mod owner;
 pub mod power;
 pub mod repository;
+pub mod schedule;
 pub mod server;
 pub mod shutdown;
 pub mod spec;
@@ -36,6 +38,10 @@ pub use limits::{FeatureLimits, ResourceLimits};
 pub use owner::ServerOwner;
 pub use power::{PowerAction, PowerActionRecord, PowerActionStatus};
 pub use repository::ServerRepository;
+pub use schedule::{
+    MAX_TASK_OFFSET_SECONDS, NewSchedule, NewScheduleTask, Schedule, ScheduleChanges,
+    ScheduleRepository, ScheduleTask, StoredSchedule,
+};
 pub use server::{Server, validate_rebuild_password};
 pub use shutdown::SelfShutdown;
 pub use spec::ServerSpec;

@@ -4,7 +4,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{AllocationId, NodeId, OrganizationId, ServerId, TransferId, UserId};
+use leaf_kernel::id::{
+    AllocationId, NodeId, OrganizationId, ScheduleId, ServerId, TransferId, UserId,
+};
 use uuid::Uuid;
 
 use crate::allocation::Allocation;
@@ -13,6 +15,7 @@ use crate::job::{Job, JobQueue};
 use crate::owner::ServerOwner;
 use crate::power::{PowerAction, PowerActionRecord, PowerActionStatus};
 use crate::repository::ServerRepository;
+use crate::schedule::{Schedule, ScheduleRepository, ScheduleTask};
 use crate::server::Server;
 use crate::transfer::{Transfer, TransferRepository};
 
@@ -374,5 +377,94 @@ impl TransferRepository for InMemoryTransferRepository {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone())
+    }
+}
+
+/// The in-memory state behind [`InMemoryScheduleRepository`].
+#[derive(Debug, Default)]
+struct ScheduleStore {
+    schedules: Vec<Schedule>,
+    tasks: Vec<ScheduleTask>,
+}
+
+/// A [`ScheduleRepository`] that keeps schedules and tasks in memory.
+#[derive(Debug, Default)]
+pub struct InMemoryScheduleRepository {
+    store: Mutex<ScheduleStore>,
+}
+
+#[async_trait]
+impl ScheduleRepository for InMemoryScheduleRepository {
+    async fn create(&self, schedule: &Schedule) -> Result<(), DomainError> {
+        self.store
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .schedules
+            .push(schedule.clone());
+        Ok(())
+    }
+
+    async fn update(&self, schedule: &Schedule) -> Result<(), DomainError> {
+        let mut store = self.store.lock().unwrap_or_else(PoisonError::into_inner);
+        let existing = store
+            .schedules
+            .iter_mut()
+            .find(|item| item.id() == schedule.id())
+            .ok_or_else(|| DomainError::not_found("schedule"))?;
+        *existing = schedule.clone();
+        Ok(())
+    }
+
+    async fn find_by_id(&self, id: ScheduleId) -> Result<Option<Schedule>, DomainError> {
+        Ok(self
+            .store
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .schedules
+            .iter()
+            .find(|item| item.id() == id)
+            .cloned())
+    }
+
+    async fn list_by_server(&self, server_id: ServerId) -> Result<Vec<Schedule>, DomainError> {
+        Ok(self
+            .store
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .schedules
+            .iter()
+            .filter(|item| item.server_id() == server_id)
+            .cloned()
+            .collect())
+    }
+
+    async fn delete(&self, id: ScheduleId) -> Result<(), DomainError> {
+        let mut store = self.store.lock().unwrap_or_else(PoisonError::into_inner);
+        store.schedules.retain(|item| item.id() != id);
+        store.tasks.retain(|task| task.schedule_id() != id);
+        Ok(())
+    }
+
+    async fn create_task(&self, task: &ScheduleTask) -> Result<(), DomainError> {
+        self.store
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .tasks
+            .push(task.clone());
+        Ok(())
+    }
+
+    async fn list_tasks(&self, schedule_id: ScheduleId) -> Result<Vec<ScheduleTask>, DomainError> {
+        let mut tasks: Vec<ScheduleTask> = self
+            .store
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .tasks
+            .iter()
+            .filter(|task| task.schedule_id() == schedule_id)
+            .cloned()
+            .collect();
+        tasks.sort_by_key(ScheduleTask::sequence);
+        Ok(tasks)
     }
 }

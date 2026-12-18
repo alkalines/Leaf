@@ -20,6 +20,7 @@ pub mod node;
 pub mod organization;
 pub mod parity;
 pub mod role;
+pub mod schedule;
 pub mod security;
 pub mod server;
 pub mod session;
@@ -47,6 +48,7 @@ pub use node::PgNodeRepository;
 pub use organization::PgOrganizationRepository;
 pub use parity::*;
 pub use role::PgRoleRepository;
+pub use schedule::PgScheduleRepository;
 pub use security::{
     PgAuthSettingsRepository, PgContainerRepository, PgFileRepository,
     PgInstalledApplicationRepository, PgSftpCredentialRepository, PgVirtAiOverrideRepository,

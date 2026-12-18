@@ -26,7 +26,7 @@ use app_nodes::NodeService;
 use app_operations::OperationsService;
 use app_organizations::OrganizationService;
 use app_platform::{PanelPorts, PanelService, PlatformService, ToolsService};
-use app_servers::ServerService;
+use app_servers::{ScheduleService, ServerService};
 use app_settings::SettingsService;
 use app_sso::{SsoPorts, SsoService};
 use app_storage::StorageService;
@@ -60,11 +60,11 @@ use persistence::{
     PgNetworkOperationsRepository, PgNodeGroupRepository, PgNodeRepository, PgNoticeRepository,
     PgOrganizationRepository, PgPanelSettingsRepository, PgPasskeyRepository,
     PgPassthroughDeviceRepository, PgPoolRepository, PgRecipeRepository, PgRoleRepository,
-    PgSecurityGroupRepository, PgServerFirewallRepository, PgServerGroupRepository,
-    PgServerRepository, PgSessionRepository, PgSettingsRepository, PgSftpCredentialRepository,
-    PgStorageServerRepository, PgSubuserRepository, PgTaskRepository, PgTemplateRepository,
-    PgTokenRepository, PgUserPlanRepository, PgUserRepository, PgVirtAiStore, PgVolumeRepository,
-    PgVpcRepository, PgVpsPlanRepository,
+    PgScheduleRepository, PgSecurityGroupRepository, PgServerFirewallRepository,
+    PgServerGroupRepository, PgServerRepository, PgSessionRepository, PgSettingsRepository,
+    PgSftpCredentialRepository, PgStorageServerRepository, PgSubuserRepository, PgTaskRepository,
+    PgTemplateRepository, PgTokenRepository, PgUserPlanRepository, PgUserRepository, PgVirtAiStore,
+    PgVolumeRepository, PgVpcRepository, PgVpsPlanRepository,
 };
 use pki::CertificateAuthority;
 use sea_orm::{Database, DatabaseConnection};
@@ -780,6 +780,12 @@ async fn build_state(
         queue.clone(),
         Arc::new(PgTaskRepository::new(connection.clone())),
     ));
+    let schedules = Arc::new(ScheduleService::new(
+        Arc::new(PgScheduleRepository::new(connection.clone())),
+        servers.clone(),
+        activity_service.clone(),
+        Arc::clone(&clock),
+    ));
     let operations = Arc::new(OperationsService::new(
         Arc::new(PgTaskRepository::new(connection.clone())),
         audit_logs.clone(),
@@ -884,6 +890,7 @@ async fn build_state(
         networking,
         firewall,
         backups,
+        schedules,
         operations,
         editable_descriptions: config.editable_descriptions,
         activity: activity_service,

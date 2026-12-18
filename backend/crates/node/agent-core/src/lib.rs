@@ -4,6 +4,7 @@
 //! Transport-free on purpose: everything here is unit-tested without gRPC, and
 //! `agent-grpc` is the only crate that turns these calls into the protocol.
 
+pub mod backup_store;
 pub mod backups;
 pub mod console;
 pub mod exec;
@@ -29,6 +30,13 @@ pub mod mock;
 pub use backups::{
     BackupArchive, BackupProgressSink, BackupProvider, BackupStatus, BackupStore,
     CreateBackupRequest, DeleteBackupRequest, RestoreBackupRequest, STORE_NODE_LOCAL, STORE_S3,
+};
+
+pub use backup_store::{
+    BackupStoreAdapter, BackupStores, NODE_LOCAL_DIRECTORY, NodeLocalBackupStore,
+    ReqwestS3Transport, S3_ACCESS_KEY, S3_BUCKET, S3_DEFAULT_REGION, S3_ENDPOINT, S3_REGION,
+    S3_SECRET_KEY, S3_SESSION_TOKEN, S3BackupStore, S3Request, S3Response, S3Transport,
+    run_backup_store_contract,
 };
 pub use console::{ConsoleProvider, VncSession};
 pub use exec::{ExecOutput, ExecProvider};

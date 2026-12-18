@@ -116,6 +116,10 @@ identifier! {
     EggId,
     /// Identifier of an egg variable.
     EggVariableId,
+    /// Identifier of a server schedule.
+    ScheduleId,
+    /// Identifier of one task in a server schedule.
+    ScheduleTaskId,
 }
 
 #[cfg(test)]

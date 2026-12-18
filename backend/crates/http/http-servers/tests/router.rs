@@ -11,10 +11,12 @@ use axum::response::Response;
 use domain_access::{ServerPermissionSet, Subuser, SubuserId, SubuserRepository};
 use domain_media::IsoRepository;
 use domain_nodes::NodeRepository;
-use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec};
+use domain_servers::{
+    NewScheduleTask, ScheduleTask, Server, ServerKind, ServerOwner, ServerRepository, ServerSpec,
+};
 use futures::{SinkExt, StreamExt};
 use http_core::testing::Harness;
-use leaf_kernel::id::{NodeId, OrganizationId, ServerId, UserId};
+use leaf_kernel::id::{NodeId, OrganizationId, ScheduleTaskId, ServerId, UserId};
 use tokio_tungstenite::tungstenite::Message;
 use tower::ServiceExt;
 use tower_sessions::SessionManagerLayer;
@@ -2519,4 +2521,300 @@ async fn batch_transfers_refuse_conflicts_capacity_and_cancel() {
     ))
     .await;
     assert_eq!(no_capacity.status(), StatusCode::NOT_ACCEPTABLE);
+}
+
+async fn schedule_call(
+    app: &Router,
+    method: &str,
+    cookie: &str,
+    path: &str,
+    body: Option<serde_json::Value>,
+) -> Response {
+    let builder = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("cookie", cookie)
+        .header("content-type", "application/json");
+    let body = body.map_or_else(Body::empty, |value| Body::from(value.to_string()));
+    send(app, builder.body(body).expect("a valid request")).await
+}
+
+async fn schedule_json(response: Response) -> serde_json::Value {
+    let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("the body reads");
+    serde_json::from_slice(&bytes).expect("a JSON document")
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the schedule scenario covers creation, validation, update, timezone, deletion, and activity"
+)]
+async fn schedules_crud_validate_cron_and_compute_next_run() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let base = format!("/api/v1/servers/{}/schedules", fixture.server);
+
+    let created = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &base,
+        Some(serde_json::json!({
+            "name": "daily",
+            "minute": "0",
+            "hour": "4",
+            "day_of_month": "*",
+            "month": "*",
+            "day_of_week": "*",
+            "timezone": "UTC",
+            "active": true,
+            "online_only": false
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created = schedule_json(created).await;
+    assert_eq!(created["name"], "daily");
+    assert_eq!(created["next_run_at"], "2026-12-16T04:00:00Z");
+    assert_eq!(created["active"], true);
+    assert_eq!(created["online_only"], false);
+    assert_eq!(created["tasks"].as_array().map(Vec::len), Some(0));
+    let schedule_id = created["id"].as_str().expect("the schedule id").to_owned();
+
+    let listed = schedule_call(&app, "GET", &fixture.owner, &base, None).await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    assert_eq!(
+        schedule_json(listed).await.as_array().map(Vec::len),
+        Some(1)
+    );
+
+    let invalid = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &base,
+        Some(serde_json::json!({
+            "name": "broken",
+            "minute": "61",
+            "hour": "4",
+            "day_of_month": "*",
+            "month": "*",
+            "day_of_week": "*",
+            "timezone": "UTC"
+        })),
+    )
+    .await;
+    assert_eq!(invalid.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let listed = schedule_call(&app, "GET", &fixture.owner, &base, None).await;
+    assert_eq!(
+        schedule_json(listed).await.as_array().map(Vec::len),
+        Some(1),
+        "an invalid schedule is not saved"
+    );
+
+    let one = format!("{base}/{schedule_id}");
+    let updated = schedule_call(
+        &app,
+        "PATCH",
+        &fixture.owner,
+        &one,
+        Some(serde_json::json!({ "hour": "6" })),
+    )
+    .await;
+    assert_eq!(updated.status(), StatusCode::OK);
+    let updated = schedule_json(updated).await;
+    assert_eq!(updated["hour"], "6");
+    assert_eq!(updated["next_run_at"], "2026-12-16T06:00:00Z");
+
+    let zoned = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &base,
+        Some(serde_json::json!({
+            "name": "new-york",
+            "minute": "0",
+            "hour": "4",
+            "day_of_month": "*",
+            "month": "*",
+            "day_of_week": "*",
+            "timezone": "America/New_York"
+        })),
+    )
+    .await;
+    assert_eq!(zoned.status(), StatusCode::CREATED);
+    assert_eq!(
+        schedule_json(zoned).await["next_run_at"],
+        "2026-12-16T09:00:00Z"
+    );
+
+    let fetched = schedule_call(&app, "GET", &fixture.owner, &one, None).await;
+    assert_eq!(fetched.status(), StatusCode::OK);
+    assert_eq!(schedule_json(fetched).await["name"], "daily");
+
+    let removed = schedule_call(&app, "DELETE", &fixture.owner, &one, None).await;
+    assert_eq!(removed.status(), StatusCode::NO_CONTENT);
+    let missing = schedule_call(&app, "GET", &fixture.owner, &one, None).await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+
+    let records = fixture
+        .harness
+        .state
+        .activity
+        .list(&domain_operations::ActivityFilter {
+            subject: Some(domain_operations::ActivitySubject::server(fixture.server)),
+            ..domain_operations::ActivityFilter::default()
+        })
+        .await
+        .expect("activity lists");
+    for event in [
+        "server:schedule.create",
+        "server:schedule.update",
+        "server:schedule.delete",
+    ] {
+        assert!(
+            records.iter().any(|record| record.event() == event),
+            "a {event} activity record exists"
+        );
+    }
+}
+
+#[tokio::test]
+async fn deleting_a_schedule_cascades_its_tasks() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let base = format!("/api/v1/servers/{}/schedules", fixture.server);
+
+    let created = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &base,
+        Some(serde_json::json!({
+            "name": "daily",
+            "minute": "0",
+            "hour": "4",
+            "day_of_month": "*",
+            "month": "*",
+            "day_of_week": "*"
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created = schedule_json(created).await;
+    let schedule_id: leaf_kernel::id::ScheduleId = created["id"]
+        .as_str()
+        .expect("the schedule id")
+        .parse()
+        .expect("a valid schedule id");
+
+    let task = ScheduleTask::new(
+        ScheduleTaskId::new(),
+        NewScheduleTask {
+            schedule_id,
+            action: "power".to_owned(),
+            payload: "restart".to_owned(),
+            sequence: 1,
+            offset_seconds: 60,
+            queued: false,
+            continue_on_failure: false,
+        },
+    )
+    .expect("a valid task");
+    fixture
+        .harness
+        .state
+        .schedules
+        .schedules()
+        .create_task(&task)
+        .await
+        .expect("the task is stored");
+
+    let one = format!("{base}/{schedule_id}");
+    let removed = schedule_call(&app, "DELETE", &fixture.owner, &one, None).await;
+    assert_eq!(removed.status(), StatusCode::NO_CONTENT);
+    assert!(
+        fixture
+            .harness
+            .state
+            .schedules
+            .schedules()
+            .list_tasks(schedule_id)
+            .await
+            .expect("listing tasks succeeds")
+            .is_empty(),
+        "deleting a schedule removes its tasks"
+    );
+    let missing = schedule_call(&app, "GET", &fixture.owner, &one, None).await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn schedule_endpoints_enforce_server_permissions() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let base = format!("/api/v1/servers/{}/schedules", fixture.server);
+    let body = serde_json::json!({
+        "name": "daily",
+        "minute": "0",
+        "hour": "4",
+        "day_of_month": "*",
+        "month": "*",
+        "day_of_week": "*"
+    });
+
+    let stranger_list = schedule_call(&app, "GET", &fixture.stranger, &base, None).await;
+    assert_eq!(stranger_list.status(), StatusCode::NOT_FOUND);
+    let stranger_create =
+        schedule_call(&app, "POST", &fixture.stranger, &base, Some(body.clone())).await;
+    assert_eq!(stranger_create.status(), StatusCode::NOT_FOUND);
+
+    let reader = subuser_cookie(&fixture, "schedule-reader@example.com", &["schedule.read"]).await;
+    let reader_list = schedule_call(&app, "GET", &reader, &base, None).await;
+    assert_eq!(reader_list.status(), StatusCode::OK);
+    let reader_create = schedule_call(&app, "POST", &reader, &base, Some(body.clone())).await;
+    assert_eq!(reader_create.status(), StatusCode::FORBIDDEN);
+
+    let creator = subuser_cookie(
+        &fixture,
+        "schedule-creator@example.com",
+        &["schedule.create"],
+    )
+    .await;
+    let created = schedule_call(&app, "POST", &creator, &base, Some(body)).await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created = schedule_json(created).await;
+    let one = format!(
+        "{base}/{}",
+        created["id"].as_str().expect("the schedule id")
+    );
+    let creator_update = schedule_call(
+        &app,
+        "PATCH",
+        &creator,
+        &one,
+        Some(serde_json::json!({ "hour": "5" })),
+    )
+    .await;
+    assert_eq!(creator_update.status(), StatusCode::FORBIDDEN);
+
+    let manager = subuser_cookie(
+        &fixture,
+        "schedule-manager@example.com",
+        &["schedule.update", "schedule.delete"],
+    )
+    .await;
+    let updated = schedule_call(
+        &app,
+        "PATCH",
+        &manager,
+        &one,
+        Some(serde_json::json!({ "hour": "5" })),
+    )
+    .await;
+    assert_eq!(updated.status(), StatusCode::OK);
+    let removed = schedule_call(&app, "DELETE", &manager, &one, None).await;
+    assert_eq!(removed.status(), StatusCode::NO_CONTENT);
 }

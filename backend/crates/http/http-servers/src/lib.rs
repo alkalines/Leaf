@@ -6,6 +6,8 @@ pub mod console;
 
 pub mod lifecycle;
 
+pub mod schedules;
+
 use std::sync::Arc;
 
 use app_servers::service::{Actor, NewServer};
@@ -2840,6 +2842,7 @@ pub fn router() -> Router<AppState> {
         )
         .merge(lifecycle::router())
         .merge(console::router())
+        .merge(schedules::router())
 }
 
 /// The `OpenAPI` paths this crate owns.
@@ -2906,7 +2909,12 @@ pub fn document() -> utoipa::openapi::OpenApi {
             console::set_keymap,
             console::set_password,
             console::open_session,
-            console::list_sessions
+            console::list_sessions,
+            schedules::list,
+            schedules::create,
+            schedules::get,
+            schedules::update,
+            schedules::remove
         ),
         components(schemas(
             ServerView,
@@ -2954,7 +2962,11 @@ pub fn document() -> utoipa::openapi::OpenApi {
             console::KeymapRequest,
             console::VncPasswordRequest,
             console::VncSessionView,
-            console::ConsoleSessionView
+            console::ConsoleSessionView,
+            schedules::CreateSchedule,
+            schedules::UpdateSchedule,
+            schedules::ScheduleView,
+            schedules::ScheduleTaskView
         ))
     )]
     struct Document;

@@ -23,6 +23,8 @@ pub const SERVER_EVENTS: &[(&str, &str)] = &[
     ("server:subuser.update", "Subuser updated"),
     ("server:subuser.delete", "Subuser removed"),
     ("server:schedule.create", "Schedule created"),
+    ("server:schedule.update", "Schedule updated"),
+    ("server:schedule.delete", "Schedule deleted"),
     ("server:schedule.execute", "Schedule executed"),
     ("server:startup.update", "Startup updated"),
     ("server:settings.update", "Settings updated"),

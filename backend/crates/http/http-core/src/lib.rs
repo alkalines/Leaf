@@ -78,6 +78,8 @@ pub struct AppState {
     pub firewall: Arc<FirewallService>,
     /// Backup destinations, plans, records, and restores.
     pub backups: Arc<BackupService>,
+    /// Server schedules and their tasks.
+    pub schedules: Arc<app_servers::ScheduleService>,
     /// Tasks, audit logs, and monitoring.
     pub operations: Arc<OperationsService>,
     /// Node groups, server groups, and high availability.

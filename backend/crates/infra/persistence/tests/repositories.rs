@@ -61,6 +61,8 @@ async fn clear(connection: &DatabaseConnection) {
         "sso_challenges",
         "power_actions",
         "allocations",
+        "schedule_tasks",
+        "schedules",
         "servers",
         "nodes",
         "settings",
@@ -692,4 +694,35 @@ async fn sso_seed(connection: &DatabaseConnection) -> domain_sso::SsoSeed {
         .await
         .expect("inserting the contract organization");
     seed
+}
+
+#[tokio::test]
+async fn pg_schedule_repository_honours_the_contract() {
+    use domain_servers::schedule::Seed;
+    use leaf_kernel::id::{NodeId, ServerId, UserId};
+    use persistence::PgScheduleRepository;
+
+    let connection = connect_locked().await;
+
+    domain_servers::schedule::run_contract(|| {
+        let connection = connection.clone();
+
+        async move {
+            clear(&connection).await;
+            let owner = UserId::new();
+            let node = NodeId::new();
+            insert_user(&connection, owner).await;
+            insert_node(&connection, node).await;
+            let seed = Seed {
+                server: ServerId::new(),
+                other_server: ServerId::new(),
+            };
+            insert_server(&connection, seed.server, owner, node).await;
+            insert_server(&connection, seed.other_server, owner, node).await;
+            let repository: Arc<dyn domain_servers::ScheduleRepository> =
+                Arc::new(PgScheduleRepository::new(connection));
+            (repository, seed)
+        }
+    })
+    .await;
 }
