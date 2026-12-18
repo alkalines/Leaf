@@ -89,6 +89,9 @@ members = [
     "crates/domain/domain-notifications",
     "crates/app/app-notifications",
     "crates/http/http-notifications",
+    "crates/domain/domain-installer",
+    "crates/app/app-installer",
+    "crates/http/http-installer",
 ]
 
 [workspace.package]
@@ -163,6 +166,9 @@ http-mounts = { path = "crates/http/http-mounts" }
 domain-notifications = { path = "crates/domain/domain-notifications" }
 app-notifications = { path = "crates/app/app-notifications" }
 http-notifications = { path = "crates/http/http-notifications" }
+domain-installer = { path = "crates/domain/domain-installer" }
+app-installer = { path = "crates/app/app-installer" }
+http-installer = { path = "crates/http/http-installer" }
 domain-sessions = { path = "crates/domain/domain-sessions" }
 domain-organizations = { path = "crates/domain/domain-organizations" }
 domain-api-keys = { path = "crates/domain/domain-api-keys" }

@@ -89,7 +89,7 @@ Personal and organization API keys and bearer authentication were delivered by `
 - [ ] 9.6 Add health checks (debug, environment, cache, database, database driver extension, runtime version and extensions, queue, scheduler, disk, writable paths, migrations, installation marker, Root Admin, encryption key, version, node versions) with page, endpoint, secret protection, and refresh, and verify check, incompatible-node, no-node, and protected-endpoint scenarios
 - [ ] 9.7 Add the log viewer (list, tail, download, delete), panel log upload, and node diagnostics with redaction, and verify listing, deletion-permission, download, upload, collect, and unreachable scenarios
 - [ ] 9.8 Implement the panel updater flow (Root Admin only, preflight for extension compatibility, backup confirmation, archive checksum and path validation, steps, maintenance with bypass, rollback-failed status, status endpoint and dashboard progress) as an external handoff, and verify refusal, flow, failure, bypass, rollback, and status-visibility scenarios
-- [ ] 9.9 Implement the first-run web installer (availability, steps, validation, completion, failure recovery, egg selection), and verify availability, missing-requirement, database-step, completion, and failure scenarios
+- [x] 9.9 Implement the first-run web installer (availability, steps, validation, completion, failure recovery, egg selection), and verify availability, missing-requirement, database-step, completion, and failure scenarios
 
 ## 10. Account security, sessions, and notifications
 

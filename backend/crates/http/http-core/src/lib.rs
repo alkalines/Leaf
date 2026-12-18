@@ -13,6 +13,7 @@ use app_backups::BackupService;
 use app_clustering::ClusteringService;
 use app_databases::DatabaseService;
 use app_firewall::FirewallService;
+use app_installer::InstallerService;
 use app_media::MediaService;
 use app_networking::NetworkingService;
 use app_nodes::NodeService;
@@ -129,6 +130,8 @@ pub struct AppState {
     pub api_keys: Option<Arc<app_api_keys::ApiKeyService>>,
     /// The clock, for session expiry checks.
     pub clock: Arc<dyn leaf_kernel::clock::Clock>,
+    /// First-run installer flow.
+    pub installer: Arc<InstallerService>,
 }
 
 impl AppState {

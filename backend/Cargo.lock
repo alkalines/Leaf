@@ -477,6 +477,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "app-installer"
+version = "0.1.0"
+dependencies = [
+ "app-access",
+ "app-auth",
+ "domain-installer",
+ "domain-users",
+ "leaf-kernel",
+ "tokio",
+ "workspace-hack",
+]
+
+[[package]]
 name = "app-media"
 version = "0.1.0"
 dependencies = [
@@ -2368,6 +2381,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "domain-installer"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-installer",
+ "domain-users",
+ "jiff 1.1.1",
+ "leaf-kernel",
+ "serde",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+ "workspace-hack",
+]
+
+[[package]]
 name = "domain-media"
 version = "0.1.0"
 dependencies = [
@@ -3466,6 +3495,7 @@ dependencies = [
  "app-dns",
  "app-eggs",
  "app-firewall",
+ "app-installer",
  "app-media",
  "app-mounts",
  "app-networking",
@@ -3486,6 +3516,7 @@ dependencies = [
  "domain-databases",
  "domain-eggs",
  "domain-firewall",
+ "domain-installer",
  "domain-media",
  "domain-mounts",
  "domain-networking",
@@ -3581,6 +3612,25 @@ dependencies = [
  "tower",
  "tower-sessions",
  "tracing",
+ "utoipa",
+ "workspace-hack",
+]
+
+[[package]]
+name = "http-installer"
+version = "0.1.0"
+dependencies = [
+ "app-installer",
+ "axum",
+ "domain-installer",
+ "http-core",
+ "http-sessions",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower",
+ "tower-sessions",
  "utoipa",
  "workspace-hack",
 ]
@@ -4671,6 +4721,7 @@ dependencies = [
  "app-dns",
  "app-eggs",
  "app-firewall",
+ "app-installer",
  "app-media",
  "app-mounts",
  "app-networking",
@@ -4689,9 +4740,11 @@ dependencies = [
  "chacha20poly1305",
  "crypto",
  "db-entities",
+ "db-migration",
  "domain-access",
  "domain-api-keys",
  "domain-databases",
+ "domain-installer",
  "domain-mounts",
  "domain-nodes",
  "domain-notifications",
@@ -4710,6 +4763,7 @@ dependencies = [
  "http-databases",
  "http-eggs",
  "http-firewall",
+ "http-installer",
  "http-media",
  "http-mounts",
  "http-networking",
@@ -4739,6 +4793,9 @@ dependencies = [
  "russh",
  "russh-sftp",
  "sea-orm",
+ "sea-orm-migration",
+ "serde",
+ "serde_json",
  "sqlx",
  "sysinfo",
  "tokio",

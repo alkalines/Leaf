@@ -52,6 +52,12 @@ pub struct ApiConfig {
     pub demo_mode: bool,
     /// Whether the configuration source marks runtime settings read-only.
     pub settings_read_only: bool,
+    /// Where the installer keeps its installation marker file.
+    pub installer_marker_path: String,
+    /// Where the installer writes the environment configuration.
+    pub installer_environment_file: String,
+    /// The egg catalog document the installer's content step offers.
+    pub installer_egg_catalog_file: String,
     /// Outbound mail settings.
     pub mail: MailConfig,
 }
@@ -95,6 +101,9 @@ impl Default for ApiConfig {
             editable_descriptions: true,
             demo_mode: false,
             settings_read_only: false,
+            installer_marker_path: "./data/installed".to_owned(),
+            installer_environment_file: "./.env".to_owned(),
+            installer_egg_catalog_file: "./data/egg-catalog.json".to_owned(),
             mail: MailConfig::default(),
         }
     }

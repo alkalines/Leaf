@@ -31,6 +31,7 @@ testing = [
     "domain-eggs/fakes",
     "domain-mounts/fakes",
     "domain-notifications/fakes",
+    "domain-installer/fakes",
 ]
 
 [dependencies]
@@ -54,6 +55,7 @@ app-databases.workspace = true
 app-operations.workspace = true
 app-clustering.workspace = true
 app-platform.workspace = true
+app-installer.workspace = true
 app-dns.workspace = true
 domain-access.workspace = true
 domain-api-keys.workspace = true
@@ -74,6 +76,7 @@ domain-databases.workspace = true
 domain-sessions.workspace = true
 domain-settings.workspace = true
 domain-organizations.workspace = true
+domain-installer.workspace = true
 domain-sso.workspace = true
 leaf-kernel.workspace = true
 axum.workspace = true

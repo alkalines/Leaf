@@ -17,6 +17,7 @@ use app_databases::DatabaseService;
 use app_dns::{DnsService, LocalDnsBackend};
 use app_eggs::EggService;
 use app_firewall::FirewallService;
+use app_installer::{InstallerPorts, InstallerService};
 use app_media::MediaService;
 use app_networking::NetworkingService;
 use app_nodes::NodeService;
@@ -44,6 +45,10 @@ use domain_databases::fakes::{
 };
 use domain_eggs::fakes::{InMemoryEggRepository, InMemoryEggUsage, InMemoryEggVariableRepository};
 use domain_firewall::fakes::{InMemoryFirewallPlanRepository, InMemoryServerFirewallRepository};
+use domain_installer::fakes::{
+    FakeDatabaseProvisioner, FakeRequirementsProbe, InMemoryEggCatalog, InMemoryInstallationMarker,
+    RecordingEnvironmentWriter,
+};
 use domain_media::fakes::{
     InMemoryDistributionRepository, InMemoryIsoRepository, InMemoryMediaGroupRepository,
     InMemoryTemplateRepository,
@@ -294,6 +299,16 @@ pub struct Harness {
     pub notification_preferences: Arc<InMemoryNotificationPreferenceRepository>,
     /// The installation mail notification settings.
     pub notification_settings: Arc<InMemoryNotificationSettings>,
+    /// The installer's installation marker.
+    pub installer_marker: Arc<InMemoryInstallationMarker>,
+    /// The installer's requirement checks.
+    pub installer_requirements: Arc<FakeRequirementsProbe>,
+    /// The installer's database provisioner.
+    pub installer_database: Arc<FakeDatabaseProvisioner>,
+    /// The installer's environment writer.
+    pub installer_environment: Arc<RecordingEnvironmentWriter>,
+    /// The installer's egg catalog.
+    pub installer_eggs: Arc<InMemoryEggCatalog>,
 }
 
 impl Harness {
@@ -606,6 +621,23 @@ impl Harness {
         let mounts = Arc::new(app_mounts::MountService::new(Arc::new(
             domain_mounts::fakes::InMemoryMountRepository::default(),
         )));
+        let installer_marker = Arc::new(InMemoryInstallationMarker::default());
+        let installer_requirements = Arc::new(FakeRequirementsProbe::default());
+        let installer_database = Arc::new(FakeDatabaseProvisioner::default());
+        let installer_environment = Arc::new(RecordingEnvironmentWriter::default());
+        let installer_eggs = Arc::new(InMemoryEggCatalog::default());
+        let installer = Arc::new(InstallerService::new(
+            InstallerPorts {
+                marker: installer_marker.clone(),
+                requirements: installer_requirements.clone(),
+                database: installer_database.clone(),
+                environment: installer_environment.clone(),
+                eggs: installer_eggs.clone(),
+                auth: auth.clone(),
+                access: access.clone(),
+            },
+            false,
+        ));
         Self {
             state: AppState {
                 auth,
@@ -650,6 +682,7 @@ impl Harness {
                 two_factor_requirement: leaf_kernel::policy::TwoFactorRequirement::None,
                 api_keys: Some(api_keys),
                 clock: clock.clone(),
+                installer,
             },
             users,
             roles,
@@ -677,6 +710,11 @@ impl Harness {
             notifications,
             notification_preferences,
             notification_settings,
+            installer_marker,
+            installer_requirements,
+            installer_database,
+            installer_environment,
+            installer_eggs,
             store: MemoryStore::default(),
             clock,
             fixed_clock,

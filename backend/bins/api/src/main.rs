@@ -83,6 +83,7 @@ use tower_sessions::SessionManagerLayer;
 use tower_sessions::SessionStore;
 use tower_sessions_sqlx_store::PostgresStore;
 
+mod installer;
 mod sftp;
 
 #[tokio::main]
@@ -140,6 +141,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     document.merge(http_eggs::document());
     document.merge(http_platform::document());
     document.merge(http_notifications::document());
+    document.merge(http_installer::document());
 
     document
 }
@@ -641,6 +643,11 @@ async fn build_state(
         session_policy,
     ));
     let access = Arc::new(AccessService::new(roles.clone(), users.clone()));
+    let installer_service = Arc::new(installer::build_installer(
+        config,
+        auth.clone(),
+        access.clone(),
+    ));
     let node_service = Arc::new(NodeService::new(
         nodes.clone(),
         servers.clone(),
@@ -972,6 +979,7 @@ async fn build_state(
         stats_interval: Duration::from_millis(config.stats_interval_ms),
         two_factor_requirement,
         api_keys: Some(api_key_service),
+        installer: installer_service,
         clock,
     };
     state
@@ -1101,6 +1109,7 @@ fn app(
         .merge(http_eggs::router())
         .merge(http_mounts::router())
         .merge(http_notifications::router())
+        .merge(http_installer::router())
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             http_core::maintenance_guard,
