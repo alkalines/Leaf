@@ -5,6 +5,7 @@ import { OrganizationSwitcher } from "@/components/auth/organization/organizatio
 import { UserButton } from "@/components/auth/user/user-button"
 import { BrandingFooter, Brandmark } from "@/lib/branding"
 import { useTranslation } from "@/lib/i18n"
+import { RenderHook } from "@/lib/render-hooks"
 
 const navClass =
   "flex shrink-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm whitespace-nowrap text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[status=active]:bg-muted data-[status=active]:font-medium data-[status=active]:text-foreground"
@@ -45,16 +46,25 @@ export function AppShell({ children }: { children: ReactNode }) {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-end gap-2 border-b bg-background/95 px-4 backdrop-blur">
-          <UserButton />
+        <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between gap-2 border-b bg-background/95 px-4 backdrop-blur">
+          <div className="flex min-w-0 items-center gap-2">
+            <RenderHook position="header-widgets" />
+          </div>
+          <div className="flex items-center gap-2">
+            <RenderHook position="header-actions" />
+            <UserButton />
+          </div>
         </header>
 
         <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
           <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
+            <RenderHook position="page-components" />
             {children}
           </div>
         </main>
+        <RenderHook position="footer-start" />
         <BrandingFooter className="border-t px-4 py-3 text-xs text-muted-foreground sm:px-6" />
+        <RenderHook position="footer-end" />
       </div>
     </div>
   )

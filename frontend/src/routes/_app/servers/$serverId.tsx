@@ -30,6 +30,7 @@ import {
 import { StatsChart } from "@/features/servers/stats-chart"
 import { errorMessage, useSession } from "@/features/sessions/hooks"
 import { keys, toApiError } from "@/lib/api"
+import { RenderHook } from "@/lib/render-hooks"
 import { connect, socketUrl } from "@/lib/socket"
 
 export const Route = createFileRoute("/_app/servers/$serverId")({
@@ -254,6 +255,7 @@ function ServerDetail() {
           <TabsTrigger value="console-settings">VNC</TabsTrigger>
           <TabsTrigger value="subusers">Subusers</TabsTrigger>
           <TabsTrigger value="history">Power history</TabsTrigger>
+          <RenderHook position="server-tabs" serverId={serverId} />
         </TabsList>
 
         <TabsContent value="overview" className="flex flex-col gap-4">
@@ -342,12 +344,13 @@ function ServerDetail() {
             <CardHeader>
               <CardTitle>Console</CardTitle>
             </CardHeader>
-            <CardContent>
+            <CardContent className="flex flex-col gap-3">
               <Console
                 serverId={serverId}
                 kind={detail.kind}
                 running={isRunning}
               />
+              <RenderHook position="console-widgets" serverId={serverId} />
             </CardContent>
           </Card>
         </TabsContent>

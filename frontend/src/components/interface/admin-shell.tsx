@@ -29,6 +29,7 @@ import { UserButton } from "@/components/auth/user/user-button"
 import { buttonVariants } from "@/components/ui/button"
 import { useSession } from "@/features/sessions/hooks"
 import { BrandingFooter, Brandmark } from "@/lib/branding"
+import { RenderHook } from "@/lib/render-hooks"
 
 const sectionIcons: Record<AdminSection["key"], typeof Shield> = {
   nodes: Cpu,
@@ -182,18 +183,27 @@ export function AdminShell({ children }: { children: ReactNode }) {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between gap-3 border-b bg-background/95 px-4 backdrop-blur">
-          <span className="truncate text-sm text-muted-foreground">
-            Administration
-          </span>
-          <UserButton inAdmin />
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="truncate text-sm text-muted-foreground">
+              Administration
+            </span>
+            <RenderHook position="header-widgets" />
+          </div>
+          <div className="flex items-center gap-2">
+            <RenderHook position="header-actions" />
+            <UserButton inAdmin />
+          </div>
         </header>
 
         <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
           <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
+            <RenderHook position="page-components" />
             {children}
           </div>
         </main>
+        <RenderHook position="footer-start" />
         <BrandingFooter className="border-t px-4 py-3 text-xs text-muted-foreground sm:px-6" />
+        <RenderHook position="footer-end" />
       </div>
     </div>
   )

@@ -8,6 +8,7 @@ import type { ReactNode } from "react"
 import { Toaster } from "@/components/ui/sonner"
 import { BrandingProvider, useBranding } from "@/lib/branding"
 import { LanguageProvider, useTranslation } from "@/lib/i18n"
+import { RenderHookProvider } from "@/lib/render-hooks"
 import { PanelThemeProvider } from "@/lib/theme"
 
 /// What every route receives: the query client, so the guard reads the session
@@ -25,10 +26,12 @@ function RootLayout() {
   return (
     <BrandingProvider>
       <LanguageProvider>
-        <ThemedShell>
-          <Outlet />
-          <Toaster />
-        </ThemedShell>
+        <RenderHookProvider>
+          <ThemedShell>
+            <Outlet />
+            <Toaster />
+          </ThemedShell>
+        </RenderHookProvider>
       </LanguageProvider>
     </BrandingProvider>
   )
