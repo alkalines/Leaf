@@ -69,7 +69,7 @@ pub use provider::{
 pub use registry::ProviderRegistry;
 pub use spec::InstanceSpec;
 pub use state::InstanceState;
-pub use stats::{InstanceStats, NodeStats};
+pub use stats::{InstanceStats, NodeStats, StoragePoolUsage};
 pub use storage::{
     DiskResizeResult, OrphanedDiskInfo, PoolInfo, RaidArrayInfo, SmartDiskInfo, StorageProvider,
     VolumeInfo,

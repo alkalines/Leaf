@@ -181,6 +181,13 @@ fn service_over(provider: Arc<MockProvider>) -> NodeAgentService {
             memory_total_mb: 8_000,
             disk_used_gb: 40,
             disk_total_gb: 200,
+            rx_bytes: 1_024,
+            tx_bytes: 2_048,
+            storage_pools: vec![agent_core::StoragePoolUsage {
+                name: "default".to_owned(),
+                total_bytes: 100_000,
+                used_bytes: 40_000,
+            }],
         }),
         Arc::new(TestSystem::default()),
     )
@@ -276,6 +283,10 @@ async fn node_stats_stream_repeats_readings() {
         .expect("no error");
 
     assert_eq!(first.memory_total_mb, 8_000);
+    assert_eq!(first.rx_bytes, 1_024);
+    assert_eq!(first.tx_bytes, 2_048);
+    assert_eq!(first.storage_pools.len(), 1);
+    assert_eq!(first.storage_pools[0].name, "default");
     assert_eq!(second.memory_used_mb, 2_000);
 }
 
@@ -392,6 +403,8 @@ async fn instance_stats_stream_repeats_readings_for_a_created_instance() {
 
     assert_eq!(first.provider_id, provider_id);
     assert_eq!(first.memory_limit_mb, 512);
+    assert_eq!(first.rx_bytes, 1_024);
+    assert_eq!(first.tx_bytes, 2_048);
     assert_eq!(second.disk_used_gb, 2);
 }
 
@@ -761,6 +774,9 @@ async fn an_unsupported_operation_is_unimplemented() {
             memory_total_mb: 0,
             disk_used_gb: 0,
             disk_total_gb: 0,
+            rx_bytes: 0,
+            tx_bytes: 0,
+            storage_pools: Vec::new(),
         }),
         Arc::new(TestSystem::default()),
     );
@@ -1483,6 +1499,9 @@ async fn invalid_backup_requests_and_unsupported_providers_are_reported() {
             memory_total_mb: 0,
             disk_used_gb: 0,
             disk_total_gb: 0,
+            rx_bytes: 0,
+            tx_bytes: 0,
+            storage_pools: Vec::new(),
         }),
         Arc::new(TestSystem::default()),
     );

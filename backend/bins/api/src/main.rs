@@ -370,13 +370,27 @@ async fn user_command() -> anyhow::Result<()> {
         Arc::new(persistence::PgActivityRepository::new(connection.clone())),
         Arc::new(SystemClock),
     ));
+    let panel_settings = Arc::new(PgPanelSettingsRepository::new(connection.clone()));
+    let cipher: Arc<dyn SecretCipher> =
+        Arc::new(AeadCipher::new(&config.secret_key).context("building the secret cipher")?);
+    let mail_overrides =
+        SettingsEnvironment::from_process(config.demo_mode, config.settings_read_only)
+            .mail_overrides();
+    let email_templates: Arc<dyn domain_platform::EmailTemplateRepository> =
+        Arc::new(PgEmailTemplateRepository::new(connection.clone()));
+    let auth_mailer: Arc<dyn app_auth::Mailer> = Arc::new(
+        leaf_mailer::SmtpMailer::new(config.mail.clone(), panel_settings, cipher.clone())
+            .with_overrides(mail_overrides)
+            .with_templates(email_templates),
+    );
     let auth = build_auth_service(
-        &config,
         &connection,
         repositories.users.clone(),
         None,
         activity.clone(),
-    )?;
+        auth_mailer,
+        cipher,
+    );
     let access = AccessService::new(
         repositories.roles.clone(),
         repositories.users.clone(),
@@ -694,13 +708,19 @@ async fn build_state(
         Arc::new(persistence::PgActivityRepository::new(connection.clone())),
         Arc::clone(&clock),
     ));
+    let auth_mailer: Arc<dyn app_auth::Mailer> = Arc::new(
+        leaf_mailer::SmtpMailer::new(config.mail.clone(), panel_settings.clone(), cipher.clone())
+            .with_overrides(mail_overrides.clone())
+            .with_templates(email_templates.clone()),
+    );
     let auth = build_auth_service(
-        config,
         connection,
         users.clone(),
         Some(notifications.clone()),
         activity_service.clone(),
-    )?;
+        auth_mailer,
+        cipher.clone(),
+    );
     let session_policy = leaf_kernel::policy::SessionPolicy {
         inactivity_seconds: config.session_inactivity_seconds,
         remember_me_seconds: config.session_remember_me_seconds,
@@ -750,17 +770,20 @@ async fn build_state(
     let extension_compatibility: Arc<dyn domain_extensions::ExtensionCompatibility> =
         extension_host.clone();
     let extension_service = Arc::new(ExtensionService::new(extension_host_port));
-    let networking = Arc::new(NetworkingService::new(
-        Arc::new(PgIpPoolRepository::new(connection.clone())),
-        Arc::new(PgIpv6SubnetRepository::new(connection.clone())),
-        Arc::new(PgVpcRepository::new(connection.clone())),
-        Arc::new(PgSecurityGroupRepository::new(connection.clone())),
-        Arc::new(PgNetworkOperationsRepository::new(connection.clone())),
-        servers.clone(),
-        gateway.clone(),
-        audit_logs.clone(),
-        Arc::new(PgVpsPlanRepository::new(connection.clone())),
-    ));
+    let networking = Arc::new(
+        NetworkingService::new(
+            Arc::new(PgIpPoolRepository::new(connection.clone())),
+            Arc::new(PgIpv6SubnetRepository::new(connection.clone())),
+            Arc::new(PgVpcRepository::new(connection.clone())),
+            Arc::new(PgSecurityGroupRepository::new(connection.clone())),
+            Arc::new(PgNetworkOperationsRepository::new(connection.clone())),
+            servers.clone(),
+            gateway.clone(),
+            audit_logs.clone(),
+            Arc::new(PgVpsPlanRepository::new(connection.clone())),
+        )
+        .with_template_mailer(notifications.clone()),
+    );
     let transfer_signer = Arc::new(leaf_kernel::transfer::TransferSigner::new(
         config.signed_url_secret.clone().into_bytes(),
         Arc::clone(&clock),
@@ -835,7 +858,8 @@ async fn build_state(
             databases.clone(),
             Arc::new(PgTaskRepository::new(connection.clone())),
         )
-        .with_clock(Arc::clone(&clock)),
+        .with_clock(Arc::clone(&clock))
+        .with_template_mailer(notifications.clone()),
     );
     let sftp_credentials = Arc::new(PgSftpCredentialRepository::new(connection.clone()));
     let sftp_sessions = Arc::new(sftp::SftpSessions::new(sftp_credentials.clone()));
@@ -985,12 +1009,15 @@ async fn build_state(
         .with_task_limit(config.schedule_task_limit)
         .with_task_types(task_types),
     );
-    let operations = Arc::new(OperationsService::new(
-        Arc::new(PgTaskRepository::new(connection.clone())),
-        audit_logs.clone(),
-        Arc::new(PgMonitoringRepository::new(connection.clone())),
-        servers.clone(),
-    ));
+    let operations = Arc::new(
+        OperationsService::new(
+            Arc::new(PgTaskRepository::new(connection.clone())),
+            audit_logs.clone(),
+            Arc::new(PgMonitoringRepository::new(connection.clone())),
+            servers.clone(),
+        )
+        .with_template_mailer(notifications.clone()),
+    );
     let clustering = Arc::new(ClusteringService::new(
         Arc::new(PgNodeGroupRepository::new(connection.clone())),
         Arc::new(PgServerGroupRepository::new(connection.clone())),
@@ -1273,18 +1300,13 @@ fn build_sso(
 
 /// Assemble the auth service over the Postgres-backed adapters.
 fn build_auth_service(
-    config: &ApiConfig,
     connection: &DatabaseConnection,
     users: Arc<PgUserRepository>,
     notifier: Option<Arc<dyn Notifier>>,
     activity: Arc<dyn app_operations::ActivitySink>,
-) -> anyhow::Result<Arc<AuthService>> {
-    let mailer = leaf_mailer::SmtpMailer::from_config(config.mail.clone())
-        .context("building the mailer")?
-        .with_templates(Arc::new(PgEmailTemplateRepository::new(connection.clone())));
-    let cipher: Arc<dyn SecretCipher> =
-        Arc::new(AeadCipher::new(&config.secret_key).context("building the secret cipher")?);
-
+    mailer: Arc<dyn app_auth::Mailer>,
+    cipher: Arc<dyn SecretCipher>,
+) -> Arc<AuthService> {
     let mut service = AuthService::new(AuthPorts {
         users,
         tokens: Arc::new(PgTokenRepository::new(connection.clone())),
@@ -1293,7 +1315,7 @@ fn build_auth_service(
         hasher: Arc::new(Argon2Hasher),
         totp: Arc::new(TotpCode::default()),
         secrets: Arc::new(crypto::SecureSecrets),
-        mailer: Arc::new(mailer),
+        mailer,
         captcha: Arc::new(app_auth::NoCaptcha),
         directory: Arc::new(LdapDirectoryAuthenticator::new(cipher.clone())),
         settings: Arc::new(PgAuthSettingsRepository::new(connection.clone())),
@@ -1304,7 +1326,7 @@ fn build_auth_service(
     if let Some(notifier) = notifier {
         service = service.with_notifier(notifier);
     }
-    Ok(Arc::new(service))
+    Arc::new(service)
 }
 
 /// Open the sqlx pool the session store reads through.

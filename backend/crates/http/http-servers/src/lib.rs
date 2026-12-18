@@ -410,6 +410,10 @@ pub struct StatsMessage {
     pub memory_limit_display: String,
     /// Disk in use, in gigabytes.
     pub disk_used_gb: u64,
+    /// Bytes received by the instance.
+    pub rx_bytes: u64,
+    /// Bytes transmitted by the instance.
+    pub tx_bytes: u64,
 }
 
 /// One network address a server holds.
@@ -1404,6 +1408,8 @@ async fn stream_stats(mut socket: WebSocket, state: AppState, server: Server) {
                     .display_units()
                     .format_memory_mb(reading.memory_limit_mb),
                 disk_used_gb: reading.disk_used_gb,
+                rx_bytes: reading.rx_bytes,
+                tx_bytes: reading.tx_bytes,
             },
             Err(error) => {
                 let _ = socket.close().await;
@@ -1842,6 +1848,8 @@ pub async fn resources(
         memory_limit_mb: reading.memory_limit_mb,
         memory_limit_display: display_units.format_memory_mb(reading.memory_limit_mb),
         disk_used_gb: reading.disk_used_gb,
+        rx_bytes: reading.rx_bytes,
+        tx_bytes: reading.tx_bytes,
     }))
 }
 

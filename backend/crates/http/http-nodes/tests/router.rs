@@ -1134,7 +1134,7 @@ async fn bulk_allocations_create_ranges_skip_duplicates_and_refuse_bound_deletes
             .header("cookie", &cookie)
             .header("content-type", "application/json")
             .body(Body::from(
-                r#"{"address":"203.0.113.10:27015-27017","alias":"game"}"#,
+                r#"{"address":"203.0.113.10:27015-27017","alias":"game","locked":true}"#,
             ))
             .expect("a valid request"),
     )
@@ -1146,6 +1146,7 @@ async fn bulk_allocations_create_ranges_skip_duplicates_and_refuse_bound_deletes
     let allocations: Vec<serde_json::Value> = serde_json::from_slice(&bytes).expect("json");
     assert_eq!(allocations.len(), 3);
     assert_eq!(allocations[0]["alias"], "game");
+    assert_eq!(allocations[0]["locked"], true);
     let first_id: leaf_kernel::id::AllocationId = allocations[0]["id"]
         .as_str()
         .expect("id")

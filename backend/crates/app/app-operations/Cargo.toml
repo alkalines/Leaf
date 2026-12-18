@@ -10,6 +10,7 @@ domain-operations.workspace = true
 domain-extensions.workspace = true
 domain-nodes.workspace = true
 domain-servers.workspace = true
+domain-platform.workspace = true
 leaf-kernel.workspace = true
 serde.workspace = true
 thiserror.workspace = true
@@ -20,6 +21,7 @@ jiff.workspace = true
 serde_json.workspace = true
 reqwest.workspace = true
 tokio.workspace = true
+tracing.workspace = true
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 [dev-dependencies]
@@ -27,6 +29,9 @@ domain-operations = { path = "../../domain/domain-operations", features = ["fake
 domain-nodes = { path = "../../domain/domain-nodes", features = ["fakes"] }
 domain-servers = { path = "../../domain/domain-servers", features = ["fakes"] }
 leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
+app-notifications.workspace = true
+domain-notifications = { workspace = true, features = ["fakes"] }
+domain-users = { workspace = true, features = ["fakes"] }
 tokio.workspace = true
 
 [lints]

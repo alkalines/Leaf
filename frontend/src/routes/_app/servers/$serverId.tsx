@@ -43,7 +43,7 @@ import {
 } from "@/features/servers/detail/tools"
 import { TransfersTab } from "@/features/servers/detail/transfers"
 import { WebhooksTab } from "@/features/servers/detail/webhooks"
-import { StatsChart } from "@/features/servers/stats-chart"
+import { type Reading, StatsChart } from "@/features/servers/stats-chart"
 import { errorMessage, useSession } from "@/features/sessions/hooks"
 import { keys, toApiError } from "@/lib/api"
 import { useTranslation } from "@/lib/i18n"
@@ -60,9 +60,7 @@ function ServerDetail() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const session = useSession()
-  const [readings, setReadings] = useState<{ cpu: number; memory: number }[]>(
-    [],
-  )
+  const [readings, setReadings] = useState<Reading[]>([])
   const socket = useRef<ReturnType<typeof connect> | null>(null)
 
   const server = useQuery({
@@ -168,12 +166,19 @@ function ServerDetail() {
           const reading = JSON.parse(data) as {
             cpu_centi: number
             memory_used_mb: number
+            rx_bytes: number
+            tx_bytes: number
           }
 
           setReadings((previous) =>
             [
               ...previous,
-              { cpu: reading.cpu_centi / 100, memory: reading.memory_used_mb },
+              {
+                cpu: reading.cpu_centi / 100,
+                memory: reading.memory_used_mb,
+                rx: reading.rx_bytes / (1024 * 1024),
+                tx: reading.tx_bytes / (1024 * 1024),
+              },
             ].slice(-60),
           )
         } catch {

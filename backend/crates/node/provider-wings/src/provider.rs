@@ -648,6 +648,8 @@ impl InstanceProvider for WingsProvider {
             memory_used_mb: server.utilization.memory_bytes / (1024 * 1024),
             memory_limit_mb: limit.max(1),
             disk_used_gb: server.utilization.disk_bytes / (1024 * 1024 * 1024),
+            rx_bytes: server.utilization.network.rx_bytes,
+            tx_bytes: server.utilization.network.tx_bytes,
         })
     }
 

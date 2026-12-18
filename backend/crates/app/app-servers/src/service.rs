@@ -5,6 +5,7 @@ use domain_backups::{
     BackupId, BackupRepository, RestoreId, RestoreRecord, RestoreRepository, RestoreStatus,
 };
 use domain_nodes::{NodeGateway, NodeRepository, NodeStatus};
+use domain_platform::{EmailTemplateKind, TemplateMailer};
 use domain_servers::job::{Job, JobQueue};
 use domain_servers::{
     PowerAction, PowerActionRecord, Server, ServerAddressAllocator, ServerConfiguration,
@@ -207,6 +208,7 @@ pub struct ServerService {
     pub(crate) tasks: Arc<dyn domain_operations::TaskRepository>,
     pub(crate) databases: Arc<app_databases::DatabaseService>,
     pub(crate) clock: Arc<dyn Clock>,
+    template_mailer: Option<Arc<dyn TemplateMailer>>,
     /// The latest container status a node reported, with its arrival instant.
     reported: std::sync::Mutex<BTreeMap<ServerId, (ServerStatus, jiff::Timestamp)>>,
     /// One admission gate per destination node, so capacity checks and the
@@ -260,6 +262,7 @@ impl ServerService {
             databases,
             activity,
             clock: Arc::new(SystemClock),
+            template_mailer: None,
             reported: std::sync::Mutex::default(),
             migration_gates: std::sync::Mutex::default(),
         }
@@ -270,6 +273,51 @@ impl ServerService {
     pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
         self.clock = clock;
         self
+    }
+
+    /// Attach the mailer that renders and sends server lifecycle messages.
+    #[must_use]
+    pub fn with_template_mailer(mut self, mailer: Arc<dyn TemplateMailer>) -> Self {
+        self.template_mailer = Some(mailer);
+        self
+    }
+
+    async fn primary_ip(&self, server: &Server) -> String {
+        match self.servers.list_allocations(server.node_id()).await {
+            Ok(allocations) => allocations
+                .into_iter()
+                .filter(|allocation| allocation.server_id() == Some(server.id()))
+                .min_by_key(|allocation| (u8::from(!allocation.is_primary()), allocation.port()))
+                .map_or_else(String::new, |allocation| allocation.ip().to_string()),
+            Err(error) => {
+                tracing::warn!(
+                    server = %server.id(),
+                    error = %error,
+                    "could not read the server allocation for a template email"
+                );
+                String::new()
+            }
+        }
+    }
+
+    pub(crate) async fn send_server_template(&self, server: &Server, kind: EmailTemplateKind) {
+        let Some(mailer) = &self.template_mailer else {
+            return;
+        };
+        let ServerOwner::User(owner) = server.owner() else {
+            return;
+        };
+        let mut variables = BTreeMap::new();
+        variables.insert(
+            "hostname".to_owned(),
+            server
+                .hostname()
+                .unwrap_or_else(|| server.name())
+                .to_owned(),
+        );
+        variables.insert("name".to_owned(), server.name().to_owned());
+        variables.insert("ip".to_owned(), self.primary_ip(server).await);
+        mailer.send_template(owner, kind, variables).await;
     }
 
     /// The admission gate for one destination node. Idle entries (map-only,
@@ -646,6 +694,8 @@ impl ServerService {
         .await?;
 
         placement.release().await?;
+        self.send_server_template(&server, EmailTemplateKind::ServerCreated)
+            .await;
         Ok(server)
     }
 

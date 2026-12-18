@@ -179,6 +179,7 @@ fn registry_for(config: &AgentConfig) -> anyhow::Result<ProviderRegistry> {
 fn node_stats() -> agent_core::NodeStats {
     let memory_total_mb = read_meminfo("MemTotal").unwrap_or(0);
     let memory_used_mb = memory_total_mb.saturating_sub(read_meminfo("MemAvailable").unwrap_or(0));
+    let (rx_bytes, tx_bytes) = read_network_bytes().unwrap_or_default();
 
     agent_core::NodeStats {
         cpu_percent: read_cpu_percent().unwrap_or_default(),
@@ -186,7 +187,33 @@ fn node_stats() -> agent_core::NodeStats {
         memory_total_mb,
         disk_used_gb: 0,
         disk_total_gb: 0,
+        rx_bytes,
+        tx_bytes,
+        storage_pools: Vec::new(),
     }
+}
+
+/// Total bytes received and transmitted across the host's interfaces.
+fn read_network_bytes() -> Option<(u64, u64)> {
+    let contents = std::fs::read_to_string("/proc/net/dev").ok()?;
+    let mut rx_bytes = 0u64;
+    let mut tx_bytes = 0u64;
+    for line in contents.lines().skip(2) {
+        let Some((_, counters)) = line.split_once(':') else {
+            continue;
+        };
+        let fields: Vec<&str> = counters.split_whitespace().collect();
+        let Some(rx) = fields.first().and_then(|value| value.parse::<u64>().ok()) else {
+            continue;
+        };
+        let Some(tx) = fields.get(8).and_then(|value| value.parse::<u64>().ok()) else {
+            continue;
+        };
+        rx_bytes = rx_bytes.saturating_add(rx);
+        tx_bytes = tx_bytes.saturating_add(tx);
+    }
+
+    Some((rx_bytes, tx_bytes))
 }
 
 /// One `MemTotal`-style field from `/proc/meminfo`, in megabytes.

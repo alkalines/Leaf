@@ -15,6 +15,10 @@ export type Reading = {
   cpu: number
   /// Memory in use, in megabytes.
   memory: number
+  /// Bytes received, in megabytes.
+  rx: number
+  /// Bytes transmitted, in megabytes.
+  tx: number
 }
 
 /// The live chart on a server's overview.
@@ -22,9 +26,9 @@ export type Reading = {
 /// Recharts is the chart library shadcn's chart components wrap, so the panel
 /// uses it directly here rather than carrying a second charting dependency.
 ///
-/// CPU and memory are drawn as two charts, not two lines in one: cores and
-/// megabytes share no scale, and a single axis would either flatten one of them
-/// or put both on a number the reader has to translate.
+/// Each measure is drawn as its own chart: cores, megabytes, and network
+/// share no scale, and a single axis would either flatten one of them or put
+/// them on a number the reader has to translate.
 export function StatsChart({ readings }: { readings: Reading[] }) {
   const { t } = useTranslation()
   if (readings.length === 0) {
@@ -48,6 +52,18 @@ export function StatsChart({ readings }: { readings: Reading[] }) {
         dataKey="memory"
         label={t("servers.stats.memory")}
         stroke="var(--c2, #f59e0b)"
+      />
+      <Reading
+        readings={readings}
+        dataKey="rx"
+        label={t("servers.stats.networkRx")}
+        stroke="var(--c3, #10b981)"
+      />
+      <Reading
+        readings={readings}
+        dataKey="tx"
+        label={t("servers.stats.networkTx")}
+        stroke="var(--c4, #8b5cf6)"
       />
     </div>
   )

@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use app_notifications::NotificationService;
 use app_servers::{
     Actor, NewServer, NewServerFromBackup, NewServerFromConfiguration, ProvisioningService,
     ServerService,
@@ -18,14 +19,21 @@ use domain_databases::{DatabaseHost, DatabaseHostId, ServerDatabase, ServerDatab
 use domain_nodes::fakes::{FakeNodeGateway, InMemoryNodeRepository};
 use domain_nodes::{Node, NodeRepository, NodeStatus};
 use domain_organizations::MemberRole;
+use domain_platform::ports::InMemoryEmailTemplateRepository;
+use domain_platform::{
+    EmailTemplate, EmailTemplateId, EmailTemplateKind, EmailTemplateRepository as _,
+};
 use domain_servers::fakes::{FakeJobQueue, InMemoryServerRepository};
 use domain_servers::job::Job;
 use domain_servers::{
     Allocation, FeatureLimits, PowerAction, PowerActionStatus, Server, ServerConfiguration,
     ServerKind, ServerOwner, ServerRepository, ServerSpec, ServerStatus,
 };
+use domain_users::fakes::InMemoryUserRepository;
+use domain_users::{PasswordHash, User, UserRepository as _};
 use leaf_kernel::cipher::SecretCipher as _;
 use leaf_kernel::error::DomainError;
+use leaf_kernel::fakes::RecordingMailer;
 use leaf_kernel::id::{AllocationId, EggId, NodeId, OrganizationId, ServerId, UserId};
 
 fn spec() -> ServerSpec {
@@ -102,6 +110,9 @@ struct Fixture {
     logs: Arc<domain_operations::fakes::InMemoryAuditLogRepository>,
     passthrough: Arc<domain_platform::ports::InMemoryPassthroughDeviceRepository>,
     notifier: Arc<domain_notifications::fakes::RecordingNotifier>,
+    users: Arc<InMemoryUserRepository>,
+    mailer: Arc<RecordingMailer>,
+    templates: Arc<InMemoryEmailTemplateRepository>,
     activity: Arc<domain_operations::fakes::InMemoryActivityRepository>,
     activity_service: Arc<app_operations::ActivityService>,
     database_hosts: Arc<domain_databases::fakes::InMemoryDatabaseHostRepository>,
@@ -134,6 +145,16 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
     let hosts = Arc::new(domain_backups::fakes::InMemoryBackupHostRepository::default());
 
     let notifier = Arc::new(domain_notifications::fakes::RecordingNotifier::default());
+    let users = Arc::new(InMemoryUserRepository::default());
+    let mailer = Arc::new(RecordingMailer::default());
+    let templates = Arc::new(InMemoryEmailTemplateRepository::default());
+    let notifications = Arc::new(NotificationService::new(
+        users.clone(),
+        Arc::new(domain_notifications::fakes::InMemoryNotificationPreferenceRepository::default()),
+        Arc::new(domain_notifications::fakes::InMemoryNotificationSettings::default()),
+        mailer.clone(),
+        templates.clone(),
+    ));
     let activity = Arc::new(domain_operations::fakes::InMemoryActivityRepository::default());
     let activity_service = Arc::new(app_operations::ActivityService::new(
         activity.clone(),
@@ -181,7 +202,8 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         restores.clone(),
         databases.clone(),
         tasks.clone(),
-    );
+    )
+    .with_template_mailer(notifications);
     let provisioning = ProvisioningService::new(
         servers.clone(),
         nodes.clone(),
@@ -214,6 +236,9 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         logs,
         passthrough,
         notifier,
+        users,
+        mailer,
+        templates,
         activity,
         activity_service,
         database_hosts,
@@ -3738,4 +3763,75 @@ async fn rescue_iso_template_and_disk_operations_record_tasks() {
         "{:?}",
         fixture.gateway.calls()
     );
+}
+
+#[tokio::test]
+async fn server_lifecycle_messages_render_edited_templates_with_variables() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let mut user = User::new(
+        actor.user_id,
+        "owner@example.test".parse().expect("a valid email"),
+        PasswordHash::from_encoded("$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$ZGlnZXN0")
+            .expect("a valid hash"),
+        false,
+    );
+    user.verify_email();
+    fixture.users.create(&user).await.expect("user stored");
+    for (kind, subject, body) in [
+        (
+            EmailTemplateKind::ServerCreated,
+            "Created {{name}}",
+            "{{name}} at {{ip}} on {{hostname}}",
+        ),
+        (
+            EmailTemplateKind::ServerSuspended,
+            "Suspended {{name}}",
+            "{{name}} at {{ip}} suspended",
+        ),
+        (
+            EmailTemplateKind::ServerUnsuspended,
+            "Unsuspended {{name}}",
+            "{{name}} at {{ip}} unsuspended",
+        ),
+    ] {
+        let template = EmailTemplate::new(
+            EmailTemplateId::new(),
+            kind,
+            subject.to_owned(),
+            body.to_owned(),
+        )
+        .expect("valid template");
+        fixture
+            .templates
+            .create(&template)
+            .await
+            .expect("template stored");
+    }
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let created = fixture
+        .service
+        .create(actor, new_server(node))
+        .await
+        .expect("created");
+    fixture
+        .service
+        .suspend(admin(), created.id())
+        .await
+        .expect("suspended");
+    fixture
+        .service
+        .unsuspend(admin(), created.id())
+        .await
+        .expect("unsuspended");
+
+    let messages = fixture.mailer.messages();
+    assert_eq!(messages.len(), 3);
+    assert_eq!(messages[0].to, "owner@example.test");
+    assert_eq!(messages[0].subject, "Created mine");
+    assert_eq!(messages[0].body, "mine at 10.0.0.5 on mine");
+    assert_eq!(messages[1].subject, "Suspended mine");
+    assert_eq!(messages[1].body, "mine at 10.0.0.5 suspended");
+    assert_eq!(messages[2].subject, "Unsuspended mine");
+    assert_eq!(messages[2].body, "mine at 10.0.0.5 unsuspended");
 }

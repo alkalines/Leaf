@@ -1183,6 +1183,8 @@ pub struct BulkAllocationRequest {
     pub alias: Option<String>,
     /// The optional notes for every created allocation.
     pub notes: Option<String>,
+    /// Whether an administrator locks every created allocation.
+    pub locked: Option<bool>,
     /// Whether the ports are shown publicly.
     pub show_port: Option<bool>,
 }
@@ -1230,6 +1232,9 @@ pub async fn create_bulk_allocations(
         allocation.set_alias(request.alias.clone());
         if let Some(notes) = &request.notes {
             allocation.set_notes(notes.clone());
+        }
+        if let Some(locked) = request.locked {
+            allocation.set_locked(locked);
         }
         if let Some(show) = request.show_port {
             allocation.set_show_port(show);

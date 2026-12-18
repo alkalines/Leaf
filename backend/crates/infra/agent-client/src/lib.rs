@@ -13,7 +13,7 @@ use async_trait::async_trait;
 use domain_nodes::config::NodeConfig;
 use domain_nodes::gateway::{
     ConsoleFrame, InstanceRequest, InstanceStats, NodeDiagnostics, NodeGateway, NodeInfo,
-    NodeStats, NodeSystemInfo, PowerAction,
+    NodeStats, NodeSystemInfo, PowerAction, StoragePoolReading,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
@@ -268,6 +268,17 @@ impl NodeGateway for AgentPool {
             memory_total_mb: reading.memory_total_mb,
             disk_used_gb: reading.disk_used_gb,
             disk_total_gb: reading.disk_total_gb,
+            rx_bytes: reading.rx_bytes,
+            tx_bytes: reading.tx_bytes,
+            storage_pools: reading
+                .storage_pools
+                .into_iter()
+                .map(|pool| StoragePoolReading {
+                    name: pool.name,
+                    total_bytes: pool.total_bytes,
+                    used_bytes: pool.used_bytes,
+                })
+                .collect(),
         })
     }
 
@@ -581,6 +592,8 @@ impl AgentPool {
             memory_used_mb: reading.memory_used_mb,
             memory_limit_mb: reading.memory_limit_mb,
             disk_used_gb: reading.disk_used_gb,
+            rx_bytes: reading.rx_bytes,
+            tx_bytes: reading.tx_bytes,
         })
     }
 }

@@ -42,6 +42,18 @@ pub struct Model {
     pub description: Option<String>,
     /// Deployment tags, as jsonb.
     pub tags: Json,
+    /// CPU load, as hundredths of a percent.
+    pub cpu_load_centi: i32,
+    /// Memory in use, in megabytes.
+    pub memory_used_mb: i64,
+    /// Disk in use, in gigabytes.
+    pub disk_used_gb: i64,
+    /// Storage pool capacities, as jsonb.
+    pub storage_pools: Json,
+    /// Bytes received by the node's network interfaces.
+    pub bandwidth_rx_bytes: i64,
+    /// Bytes transmitted by the node's network interfaces.
+    pub bandwidth_tx_bytes: i64,
 }
 
 /// A node hosts servers; the panel reads them through `servers.node_id`, so no

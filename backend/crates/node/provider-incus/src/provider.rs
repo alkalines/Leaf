@@ -300,6 +300,8 @@ impl InstanceProvider for IncusProvider {
                 _ => 0,
             },
             disk_used_gb: 0,
+            rx_bytes: 0,
+            tx_bytes: 0,
         })
     }
 

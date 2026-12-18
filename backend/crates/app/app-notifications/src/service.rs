@@ -9,7 +9,7 @@ use domain_notifications::{
     NotificationEvent, NotificationKind, NotificationPreference, NotificationPreferenceRepository,
     NotificationSettings, Notifier,
 };
-use domain_platform::{EmailTemplate, EmailTemplateKind, EmailTemplateRepository};
+use domain_platform::{EmailTemplate, EmailTemplateKind, EmailTemplateRepository, TemplateMailer};
 use domain_users::UserRepository;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{ServerId, UserId};
@@ -135,6 +135,26 @@ impl NotificationService {
         }
         kind.default_template()
     }
+
+    async fn deliver_template(
+        &self,
+        recipient: UserId,
+        kind: EmailTemplateKind,
+        variables: BTreeMap<String, String>,
+    ) -> Result<(), DomainError> {
+        let Some(user) = self.users.find_by_id(recipient).await? else {
+            return Ok(());
+        };
+        let template = self.template_for(kind).await?;
+        let rendered = template.render(&variables);
+        let mail = OutgoingMail::new(
+            user.email().as_str().to_owned(),
+            rendered.subject,
+            rendered.body,
+        )?;
+        self.mailer.send(&mail).await?;
+        Ok(())
+    }
 }
 
 fn template_kind(event: &NotificationEvent) -> EmailTemplateKind {
@@ -210,6 +230,25 @@ impl Notifier for NotificationService {
                 kind,
                 error = %error,
                 "notification delivery failed"
+            );
+        }
+    }
+}
+
+#[async_trait]
+impl TemplateMailer for NotificationService {
+    async fn send_template(
+        &self,
+        recipient: UserId,
+        kind: EmailTemplateKind,
+        variables: BTreeMap<String, String>,
+    ) {
+        if let Err(error) = self.deliver_template(recipient, kind, variables).await {
+            tracing::warn!(
+                %recipient,
+                kind = kind.as_str(),
+                error = %error,
+                "template mail delivery failed"
             );
         }
     }

@@ -2,7 +2,9 @@
 
 use async_trait::async_trait;
 use db_entities::node;
-use domain_nodes::{Node, NodeRepository, NodeScheme, NodeStatus};
+use domain_nodes::{
+    Node, NodeReadings, NodeRepository, NodeScheme, NodeStatus, StoragePoolReading,
+};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
 use sea_orm::entity::prelude::DateTimeWithTimeZone;
@@ -60,6 +62,12 @@ impl NodeRepository for PgNodeRepository {
             public: Set(node.is_public()),
             description: Set(node.description().map(str::to_owned)),
             tags: Set(tags_to_json(node)),
+            cpu_load_centi: Set(i32::try_from(node.readings().load_centi).unwrap_or(i32::MAX)),
+            memory_used_mb: Set(to_db_capacity(node.readings().memory_used_mb)),
+            disk_used_gb: Set(to_db_capacity(node.readings().disk_used_gb)),
+            storage_pools: Set(storage_pools_to_json(node.readings())),
+            bandwidth_rx_bytes: Set(to_db_capacity(node.readings().rx_bytes)),
+            bandwidth_tx_bytes: Set(to_db_capacity(node.readings().tx_bytes)),
         }
         .insert(&self.connection)
         .await
@@ -126,7 +134,12 @@ impl NodeRepository for PgNodeRepository {
         active.public = Set(node.is_public());
         active.description = Set(node.description().map(str::to_owned));
         active.tags = Set(tags_to_json(node));
-
+        active.cpu_load_centi = Set(i32::try_from(node.readings().load_centi).unwrap_or(i32::MAX));
+        active.memory_used_mb = Set(to_db_capacity(node.readings().memory_used_mb));
+        active.disk_used_gb = Set(to_db_capacity(node.readings().disk_used_gb));
+        active.storage_pools = Set(storage_pools_to_json(node.readings()));
+        active.bandwidth_rx_bytes = Set(to_db_capacity(node.readings().rx_bytes));
+        active.bandwidth_tx_bytes = Set(to_db_capacity(node.readings().tx_bytes));
         active
             .update(&self.connection)
             .await
@@ -224,6 +237,16 @@ fn to_domain(row: node::Model) -> Result<Node, DomainError> {
         row.memory_overallocate_percent,
         row.disk_overallocate_percent,
     )?;
+    let storage_pools =
+        serde_json::from_value::<Vec<StoragePoolReading>>(row.storage_pools).unwrap_or_default();
+    node.record_readings(NodeReadings {
+        load_centi: u32::try_from(row.cpu_load_centi).unwrap_or(0),
+        memory_used_mb: row.memory_used_mb.max(0).cast_unsigned(),
+        disk_used_gb: row.disk_used_gb.max(0).cast_unsigned(),
+        storage_pools,
+        rx_bytes: row.bandwidth_rx_bytes.max(0).cast_unsigned(),
+        tx_bytes: row.bandwidth_tx_bytes.max(0).cast_unsigned(),
+    });
     Ok(node)
 }
 
@@ -249,6 +272,12 @@ fn tags_to_json(node: &Node) -> serde_json::Value {
 /// Decode a json array of strings.
 fn from_string_json(value: &serde_json::Value) -> Vec<String> {
     serde_json::from_value(value.clone()).unwrap_or_default()
+}
+
+/// Encode the storage pool readings as a json array.
+fn storage_pools_to_json(readings: &NodeReadings) -> serde_json::Value {
+    serde_json::to_value(&readings.storage_pools)
+        .unwrap_or_else(|_| serde_json::Value::Array(Vec::new()))
 }
 
 fn to_db_upload_size(value: u64) -> Result<i64, DomainError> {

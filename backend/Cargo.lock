@@ -562,12 +562,15 @@ dependencies = [
 name = "app-networking"
 version = "0.1.0"
 dependencies = [
+ "app-notifications",
  "async-trait",
  "domain-networking",
  "domain-nodes",
+ "domain-notifications",
  "domain-operations",
  "domain-platform",
  "domain-servers",
+ "domain-users",
  "futures",
  "jiff 1.1.1",
  "leaf-kernel",
@@ -575,6 +578,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "uuid",
  "workspace-hack",
 ]
@@ -618,11 +622,15 @@ dependencies = [
 name = "app-operations"
 version = "0.1.0"
 dependencies = [
+ "app-notifications",
  "async-trait",
  "domain-extensions",
  "domain-nodes",
+ "domain-notifications",
  "domain-operations",
+ "domain-platform",
  "domain-servers",
+ "domain-users",
  "futures",
  "jiff 1.1.1",
  "leaf-kernel",
@@ -631,6 +639,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "uuid",
  "workspace-hack",
 ]
@@ -705,6 +714,7 @@ version = "0.1.0"
 dependencies = [
  "app-databases",
  "app-mounts",
+ "app-notifications",
  "app-operations",
  "async-trait",
  "domain-access",
@@ -721,6 +731,7 @@ dependencies = [
  "domain-platform",
  "domain-servers",
  "domain-storage",
+ "domain-users",
  "futures",
  "jiff 1.1.1",
  "leaf-kernel",

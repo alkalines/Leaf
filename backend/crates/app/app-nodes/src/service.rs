@@ -9,7 +9,7 @@ use domain_nodes::gateway::{NodeDiagnostics, NodeGateway, NodeStats, NodeSystemI
 use domain_nodes::{
     ENROLLMENT_TOKEN_PREFIX, ENROLLMENT_TOKEN_TTL_SECONDS, NODE_CREDENTIAL_PREFIX,
     NODE_CREDENTIAL_TTL_SECONDS, NODE_READ_SCOPE, Node, NodeCertificateAuthority, NodeConfig,
-    NodeCredentialGrant, NodeRepository, NodeScheme, NodeStatus, REDACTED_VALUE,
+    NodeCredentialGrant, NodeReadings, NodeRepository, NodeScheme, NodeStatus, REDACTED_VALUE,
 };
 use domain_servers::ServerRepository;
 use jiff::Timestamp;
@@ -250,7 +250,7 @@ pub struct NodeService {
     servers: Arc<dyn ServerRepository>,
     gateway: Arc<dyn NodeGateway>,
     clock: Arc<dyn Clock>,
-    deployment: NodeDeploymentPorts,
+    deployment: Option<NodeDeploymentPorts>,
 }
 
 impl NodeService {
@@ -268,8 +268,31 @@ impl NodeService {
             servers,
             gateway,
             clock,
-            deployment,
+            deployment: Some(deployment),
         }
+    }
+
+    /// Build a service for the heartbeat loop, which never issues credentials.
+    #[must_use]
+    pub fn for_heartbeat(
+        nodes: Arc<dyn NodeRepository>,
+        servers: Arc<dyn ServerRepository>,
+        gateway: Arc<dyn NodeGateway>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        Self {
+            nodes,
+            servers,
+            gateway,
+            clock,
+            deployment: None,
+        }
+    }
+
+    fn deployment_ports(&self) -> Result<&NodeDeploymentPorts, DomainError> {
+        self.deployment
+            .as_ref()
+            .ok_or_else(|| DomainError::unavailable("node deployment is not configured"))
     }
 
     /// The node repository behind this service, which the HTTP layer reads
@@ -519,14 +542,16 @@ impl NodeService {
         self.nodes.delete(id).await
     }
 
-    /// Record a report from a node's agent.
+    /// Probe a node's agent and record the report.
     ///
-    /// The status follows the report: a node that answers is online, unless an
-    /// administrator parked it in maintenance, which only they can lift.
+    /// A node that answers is online, unless an administrator parked it in
+    /// maintenance, and its resource readings refresh. A node that does not
+    /// answer reads offline; maintenance stays until an administrator lifts it.
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::NotFound`] for an unknown node.
+    /// Returns [`DomainError::NotFound`] for an unknown node and propagates
+    /// storage failures.
     pub async fn heartbeat(&self, id: NodeId) -> Result<Node, DomainError> {
         let mut node = self
             .nodes
@@ -534,15 +559,40 @@ impl NodeService {
             .await?
             .ok_or_else(|| DomainError::not_found("node"))?;
 
-        node.record_heartbeat(self.clock.as_ref());
-
-        if node.status() != NodeStatus::Maintenance {
-            node.set_status(NodeStatus::Online);
+        match self.gateway.info(id).await {
+            Ok(_) => {
+                node.record_report(self.clock.as_ref());
+                if let Ok(stats) = self.gateway.stats(id).await {
+                    node.record_readings(NodeReadings {
+                        load_centi: stats.load_centi,
+                        memory_used_mb: stats.memory_used_mb,
+                        disk_used_gb: stats.disk_used_gb,
+                        storage_pools: stats.storage_pools,
+                        rx_bytes: stats.rx_bytes,
+                        tx_bytes: stats.tx_bytes,
+                    });
+                }
+            }
+            Err(_) => node.mark_unreachable(),
         }
 
         self.nodes.update(&node).await?;
 
         Ok(node)
+    }
+
+    /// Probe every node once.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first storage failure; an unreachable agent is recorded on
+    /// its node rather than failing the sweep.
+    pub async fn heartbeat_all(&self) -> Result<(), DomainError> {
+        for node in self.nodes.list().await? {
+            self.heartbeat(node.id()).await?;
+        }
+
+        Ok(())
     }
 
     /// Read a node's resource usage.
@@ -717,7 +767,7 @@ impl NodeService {
             public: node.is_public(),
             description: node.description().map(str::to_owned),
             tags: node.tags().iter().cloned().collect(),
-            panel_url: self.deployment.panel_url.clone(),
+            panel_url: self.deployment_ports()?.panel_url.clone(),
             credential,
             credential_scope: credential_active.then(|| NODE_READ_SCOPE.to_owned()),
             credential_expires_at: if credential_active {
@@ -731,7 +781,7 @@ impl NodeService {
             } else {
                 None
             },
-            ca_certificate: self.deployment.authority.ca_pem(),
+            ca_certificate: self.deployment_ports()?.authority.ca_pem(),
         })
     }
 
@@ -754,14 +804,18 @@ impl NodeService {
 
         let credential = match (node.credential_ciphertext(), node.credential_expires_at()) {
             (Some(ciphertext), Some(expires_at)) if expires_at > now => {
-                self.deployment.cipher.decrypt(ciphertext)?
+                self.deployment_ports()?.cipher.decrypt(ciphertext)?
             }
             _ => self.issue_credential(&mut node)?.token,
         };
         let enrollment = self.issue_enrollment(&mut node)?;
         self.nodes.update(&node).await?;
 
-        let panel_url = self.deployment.panel_url.trim_end_matches('/').to_owned();
+        let panel_url = self
+            .deployment_ports()?
+            .panel_url
+            .trim_end_matches('/')
+            .to_owned();
         let command = format!(
             "leaf-agent enroll --panel-url {panel_url} --node-id {} --credential {credential} \
              --credential-scope {NODE_READ_SCOPE} --enrollment-token {}",
@@ -851,7 +905,7 @@ impl NodeService {
         if expires_at <= now {
             return Err(DomainError::Forbidden);
         }
-        let stored = self.deployment.cipher.decrypt(ciphertext)?;
+        let stored = self.deployment_ports()?.cipher.decrypt(ciphertext)?;
         if !constant_time_eq(token, &stored) {
             return Err(DomainError::Forbidden);
         }
@@ -894,13 +948,13 @@ impl NodeService {
         if expires_at <= now {
             return Err(DomainError::Forbidden);
         }
-        let stored = self.deployment.cipher.decrypt(ciphertext)?;
+        let stored = self.deployment_ports()?.cipher.decrypt(ciphertext)?;
         if !constant_time_eq(token, &stored) {
             return Err(DomainError::Forbidden);
         }
 
         let certificate_pem = self
-            .deployment
+            .deployment_ports()?
             .authority
             .sign_node_csr(node.name(), csr_pem)
             .await?;
@@ -909,7 +963,7 @@ impl NodeService {
 
         Ok(EnrollmentResult {
             certificate_pem,
-            ca_pem: self.deployment.authority.ca_pem(),
+            ca_pem: self.deployment_ports()?.authority.ca_pem(),
         })
     }
 
@@ -917,7 +971,7 @@ impl NodeService {
     fn issue_credential(&self, node: &mut Node) -> Result<NodeCredential, DomainError> {
         let token = random_token(NODE_CREDENTIAL_PREFIX);
         let expires_at = expiry_after(self.clock.now(), NODE_CREDENTIAL_TTL_SECONDS)?;
-        let ciphertext = self.deployment.cipher.encrypt(&token)?;
+        let ciphertext = self.deployment_ports()?.cipher.encrypt(&token)?;
         node.set_credential(ciphertext, expires_at)?;
 
         Ok(NodeCredential {
@@ -931,7 +985,7 @@ impl NodeService {
     fn issue_enrollment(&self, node: &mut Node) -> Result<EnrollmentToken, DomainError> {
         let token = random_token(ENROLLMENT_TOKEN_PREFIX);
         let expires_at = expiry_after(self.clock.now(), ENROLLMENT_TOKEN_TTL_SECONDS)?;
-        let ciphertext = self.deployment.cipher.encrypt(&token)?;
+        let ciphertext = self.deployment_ports()?.cipher.encrypt(&token)?;
         node.set_enrollment_token(ciphertext, expires_at)?;
 
         Ok(EnrollmentToken { token, expires_at })
@@ -940,7 +994,7 @@ impl NodeService {
     /// Decrypt a stored secret, when present.
     fn decrypt(&self, ciphertext: Option<&str>) -> Result<Option<String>, DomainError> {
         match ciphertext {
-            Some(text) => self.deployment.cipher.decrypt(text).map(Some),
+            Some(text) => self.deployment_ports()?.cipher.decrypt(text).map(Some),
             None => Ok(None),
         }
     }

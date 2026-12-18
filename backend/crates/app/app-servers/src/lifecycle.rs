@@ -1061,6 +1061,8 @@ impl ServerService {
         }
         self.record_activity(&actor, "server:suspend", id, serde_json::json!({}))
             .await?;
+        self.send_server_template(&server, domain_platform::EmailTemplateKind::ServerSuspended)
+            .await;
         Ok(server)
     }
 
@@ -1091,6 +1093,11 @@ impl ServerService {
         }
         self.record_activity(&actor, "server:unsuspend", id, serde_json::json!({}))
             .await?;
+        self.send_server_template(
+            &server,
+            domain_platform::EmailTemplateKind::ServerUnsuspended,
+        )
+        .await;
         Ok(server)
     }
 

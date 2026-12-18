@@ -5,6 +5,7 @@
 //! meet: a month's usage over the limit suspends the server's network, and
 //! unsuspending clears the flag.
 
+use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 
@@ -17,7 +18,10 @@ use domain_networking::{
 };
 use domain_nodes::NodeGateway;
 use domain_operations::{AuditLogEntry, AuditLogId, AuditLogKind, AuditLogRepository};
-use domain_servers::{BandwidthLimitGb, ServerRepository, SpeedCapMbps, SpeedCaps};
+use domain_platform::TemplateMailer;
+use domain_servers::{
+    BandwidthLimitGb, Server, ServerOwner, ServerRepository, SpeedCapMbps, SpeedCaps,
+};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
 
@@ -43,6 +47,7 @@ pub struct NetworkingService {
     gateway: Arc<dyn NodeGateway>,
     logs: Arc<dyn AuditLogRepository>,
     plans: Arc<dyn domain_platform::VpsPlanRepository>,
+    template_mailer: Option<Arc<dyn TemplateMailer>>,
 }
 
 impl NetworkingService {
@@ -73,9 +78,64 @@ impl NetworkingService {
             gateway,
             logs,
             plans,
+            template_mailer: None,
         }
     }
 
+    /// Attach the mailer that renders and sends bandwidth overuse notices.
+    #[must_use]
+    pub fn with_template_mailer(mut self, mailer: Arc<dyn TemplateMailer>) -> Self {
+        self.template_mailer = Some(mailer);
+        self
+    }
+
+    async fn send_bandwidth_overuse(&self, server: &Server) {
+        let Some(mailer) = &self.template_mailer else {
+            return;
+        };
+        let ServerOwner::User(owner) = server.owner() else {
+            return;
+        };
+        let ip = match self.servers.list_allocations(server.node_id()).await {
+            Ok(allocations) => allocations
+                .into_iter()
+                .filter(|allocation| allocation.server_id() == Some(server.id()))
+                .min_by_key(|allocation| (u8::from(!allocation.is_primary()), allocation.port()))
+                .map_or_else(String::new, |allocation| allocation.ip().to_string()),
+            Err(error) => {
+                tracing::warn!(
+                    server = %server.id(),
+                    error = %error,
+                    "could not read the server allocation for a template email"
+                );
+                String::new()
+            }
+        };
+        let usage = server
+            .bandwidth_usage()
+            .percent_of(server.bandwidth_limit())
+            .map_or_else(
+                || format!("{} bytes", server.bandwidth_usage().used_bytes()),
+                |percent| format!("{percent:.0}%"),
+            );
+        let mut variables = BTreeMap::new();
+        variables.insert(
+            "hostname".to_owned(),
+            server
+                .hostname()
+                .unwrap_or_else(|| server.name())
+                .to_owned(),
+        );
+        variables.insert("ip".to_owned(), ip);
+        variables.insert("usage".to_owned(), usage);
+        mailer
+            .send_template(
+                owner,
+                domain_platform::EmailTemplateKind::BandwidthOveruse,
+                variables,
+            )
+            .await;
+    }
     /// Create an IPv4 pool.
     ///
     /// # Errors
@@ -583,6 +643,7 @@ impl NetworkingService {
                 now,
             )?;
             self.logs.append(&entry).await?;
+            self.send_bandwidth_overuse(&server_record).await;
         } else {
             self.servers.update(&server_record).await?;
         }

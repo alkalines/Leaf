@@ -48,6 +48,8 @@ domain-databases = { path = "../../domain/domain-databases", features = ["fakes"
 domain-eggs = { path = "../../domain/domain-eggs", features = ["fakes"] }
 domain-mounts = { path = "../../domain/domain-mounts", features = ["fakes"] }
 leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
+app-notifications.workspace = true
+domain-users = { workspace = true, features = ["fakes"] }
 tokio.workspace = true
 
 [lints]

@@ -34,8 +34,8 @@ pub use panel::{
     CloudSetup, EmailSettings, EmailTemplate, EmailTemplateKind, HookPoint, HookRegistration,
     HookValues, LicenseInfo, MailTransport, NodeVirtualization, Notice, NoticeAudience,
     PanelCertificate, PanelOperations, PanelSetting, Recipe, RenderedEmail, SearchHit, SearchQuery,
-    SearchableServer, SupportGrant, VirtualizationKind, WriteRefusal, ordered_hooks,
-    visible_servers,
+    SearchableServer, SupportGrant, TemplateMailer, VirtualizationKind, WriteRefusal,
+    ordered_hooks, visible_servers,
 };
 pub use plans::{
     DnsPlan, PlanFeatures, PlanResources, RequestedResources, UserPlan, UserPlanCaps, UserUsage,

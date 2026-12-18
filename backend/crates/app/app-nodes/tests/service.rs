@@ -224,11 +224,7 @@ async fn removing_an_empty_node_deletes_it() {
 #[tokio::test]
 async fn a_heartbeat_refreshes_the_stamp_and_brings_the_node_online() {
     let clock = ManualClock::at("2026-12-15T10:00:00Z");
-    let (service, _, _) = node_service(clock.clone());
-    let node = service
-        .register(new_node("node-a"))
-        .await
-        .expect("registers");
+    let (service, _, node) = service_with_node_at("node-a", clock.clone()).await;
 
     let reported = service.heartbeat(node.id()).await.expect("the node exists");
 
@@ -241,13 +237,36 @@ async fn a_heartbeat_refreshes_the_stamp_and_brings_the_node_online() {
 }
 
 #[tokio::test]
+async fn a_heartbeat_refreshes_the_node_readings_from_stats() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let (service, _, node) = service_with_node_at("node-a", clock).await;
+
+    let reported = service.heartbeat(node.id()).await.expect("the node exists");
+
+    assert_eq!(reported.readings().load_centi, 12);
+    assert_eq!(reported.readings().memory_used_mb, 512);
+    assert_eq!(reported.readings().disk_used_gb, 20);
+    assert_eq!(reported.readings().storage_pools.len(), 1);
+    assert_eq!(reported.readings().storage_pools[0].name, "default");
+    assert_eq!(reported.readings().rx_bytes, 1_024);
+    assert_eq!(reported.readings().tx_bytes, 2_048);
+}
+
+#[tokio::test]
+async fn an_unreachable_agent_marks_the_node_offline() {
+    let (service, gateway, node) = service_with_node("node-a").await;
+    gateway.set_unreachable("connection refused");
+
+    let reported = service.heartbeat(node.id()).await.expect("the node exists");
+
+    assert_eq!(reported.status(), NodeStatus::Offline);
+    assert_eq!(reported.last_seen(), None);
+}
+
+#[tokio::test]
 async fn a_silent_node_reads_offline() {
     let clock = ManualClock::at("2026-12-15T10:00:00Z");
-    let (service, _, _) = node_service(clock.clone());
-    let node = service
-        .register(new_node("node-a"))
-        .await
-        .expect("registers");
+    let (service, _, node) = service_with_node_at("node-a", clock.clone()).await;
     service.heartbeat(node.id()).await.expect("the node exists");
 
     clock.advance(LIVENESS_WINDOW_SECONDS + 1);
@@ -259,11 +278,7 @@ async fn a_silent_node_reads_offline() {
 #[tokio::test]
 async fn a_heartbeat_inside_the_window_keeps_the_node_online() {
     let clock = ManualClock::at("2026-12-15T10:00:00Z");
-    let (service, _, _) = node_service(clock.clone());
-    let node = service
-        .register(new_node("node-a"))
-        .await
-        .expect("registers");
+    let (service, _, node) = service_with_node_at("node-a", clock.clone()).await;
     service.heartbeat(node.id()).await.expect("the node exists");
 
     clock.advance(LIVENESS_WINDOW_SECONDS);
@@ -275,11 +290,7 @@ async fn a_heartbeat_inside_the_window_keeps_the_node_online() {
 #[tokio::test]
 async fn maintenance_survives_a_heartbeat() {
     let clock = ManualClock::at("2026-12-15T10:00:00Z");
-    let (service, _, _) = node_service(clock);
-    let node = service
-        .register(new_node("node-a"))
-        .await
-        .expect("registers");
+    let (service, _, node) = service_with_node_at("node-a", clock.clone()).await;
     service
         .update(
             node.id(),
@@ -294,12 +305,33 @@ async fn maintenance_survives_a_heartbeat() {
     let reported = service.heartbeat(node.id()).await.expect("the node exists");
 
     assert_eq!(reported.status(), NodeStatus::Maintenance);
+    assert_eq!(reported.last_seen(), Some(clock.now()));
     assert!(
         !service
             .is_available(node.id())
             .await
             .expect("the node exists")
     );
+}
+
+#[tokio::test]
+async fn maintenance_survives_an_unreachable_heartbeat() {
+    let (service, gateway, node) = service_with_node("node-a").await;
+    service
+        .update(
+            node.id(),
+            NodeChanges {
+                status: Some(NodeStatus::Maintenance),
+                ..NodeChanges::default()
+            },
+        )
+        .await
+        .expect("updates");
+    gateway.set_unreachable("connection refused");
+
+    let reported = service.heartbeat(node.id()).await.expect("the node exists");
+
+    assert_eq!(reported.status(), NodeStatus::Maintenance);
 }
 
 #[tokio::test]
@@ -516,7 +548,13 @@ async fn viable_nodes_return_public_nodes_matching_every_requested_tag() {
 }
 
 async fn service_with_node(name: &str) -> (NodeService, Arc<FakeNodeGateway>, Node) {
-    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    service_with_node_at(name, ManualClock::at("2026-12-15T10:00:00Z")).await
+}
+
+async fn service_with_node_at(
+    name: &str,
+    clock: Arc<ManualClock>,
+) -> (NodeService, Arc<FakeNodeGateway>, Node) {
     let nodes = Arc::new(InMemoryNodeRepository::default());
     let servers = Arc::new(InMemoryServerRepository::default());
     let node = Node::new(

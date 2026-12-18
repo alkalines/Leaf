@@ -585,7 +585,8 @@ impl Harness {
                 databases.clone(),
                 tasks.clone(),
             )
-            .with_clock(Arc::clone(&clock)),
+            .with_clock(Arc::clone(&clock))
+            .with_template_mailer(notifications.clone()),
         );
         let rate_limiter = Arc::new(app_access::RateLimiter::new(
             app_access::RateLimitPolicies::default(),
@@ -627,17 +628,20 @@ impl Harness {
             tasks.clone(),
         ));
         let ip_pools = Arc::new(InMemoryIpPoolRepository::default());
-        let networking = Arc::new(NetworkingService::new(
-            ip_pools.clone(),
-            Arc::new(InMemoryIpv6SubnetRepository::default()),
-            Arc::new(InMemoryVpcRepository::default()),
-            Arc::new(InMemorySecurityGroupRepository::default()),
-            Arc::new(InMemoryNetworkOperationsRepository::default()),
-            servers.clone(),
-            gateway.clone(),
-            audit_logs.clone(),
-            Arc::new(InMemoryVpsPlanRepository::default()),
-        ));
+        let networking = Arc::new(
+            NetworkingService::new(
+                ip_pools.clone(),
+                Arc::new(InMemoryIpv6SubnetRepository::default()),
+                Arc::new(InMemoryVpcRepository::default()),
+                Arc::new(InMemorySecurityGroupRepository::default()),
+                Arc::new(InMemoryNetworkOperationsRepository::default()),
+                servers.clone(),
+                gateway.clone(),
+                audit_logs.clone(),
+                Arc::new(InMemoryVpsPlanRepository::default()),
+            )
+            .with_template_mailer(notifications.clone()),
+        );
         let firewall = Arc::new(FirewallService::new(
             Arc::new(InMemoryFirewallPlanRepository::default()),
             Arc::new(InMemoryServerFirewallRepository::default()),
@@ -685,12 +689,15 @@ impl Harness {
             )
             .with_task_types(task_types),
         );
-        let operations = Arc::new(OperationsService::new(
-            tasks.clone(),
-            audit_logs.clone(),
-            Arc::new(InMemoryMonitoringRepository::default()),
-            servers.clone(),
-        ));
+        let operations = Arc::new(
+            OperationsService::new(
+                tasks.clone(),
+                audit_logs.clone(),
+                Arc::new(InMemoryMonitoringRepository::default()),
+                servers.clone(),
+            )
+            .with_template_mailer(notifications.clone()),
+        );
         let clustering = Arc::new(ClusteringService::new(
             Arc::new(InMemoryNodeGroupRepository::default()),
             Arc::new(InMemoryServerGroupRepository::default()),

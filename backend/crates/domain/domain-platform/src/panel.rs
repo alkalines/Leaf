@@ -597,6 +597,21 @@ fn substitute(template: &str, variables: &BTreeMap<String, String>) -> String {
     rendered
 }
 
+/// Renders a system message from its editable template and delivers it.
+#[async_trait::async_trait]
+pub trait TemplateMailer: Send + Sync {
+    /// Render `kind` with `variables` and deliver it to `recipient`.
+    ///
+    /// Delivery failures are logged, never returned: a system message must not
+    /// fail the action that triggered it.
+    async fn send_template(
+        &self,
+        recipient: UserId,
+        kind: EmailTemplateKind,
+        variables: BTreeMap<String, String>,
+    );
+}
+
 /// A post-installation script.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Recipe {

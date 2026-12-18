@@ -13,6 +13,7 @@ use anyhow::Context;
 use apalis::prelude::WorkerBuilder;
 use app_backups::BackupService;
 use app_extensions::BackgroundTaskRunner;
+use app_nodes::NodeService;
 use app_operations::{ActivityService, HttpWebhookDispatcher, WebhookService};
 use app_servers::transfer::TransferService;
 use app_servers::{ProvisioningService, ScheduleRunner, TokioSleeper};
@@ -70,8 +71,13 @@ async fn main() -> anyhow::Result<()> {
         .context("loading the panel's certificate material")?;
     let lookup = node_lookup(Arc::clone(&nodes));
     let gateway: Arc<dyn NodeGateway> = Arc::new(AgentPool::new(material, lookup));
-
     let node_repository: Arc<dyn domain_nodes::NodeRepository> = nodes.clone();
+    let heartbeat_service = Arc::new(NodeService::for_heartbeat(
+        Arc::clone(&node_repository),
+        Arc::clone(&servers),
+        Arc::clone(&gateway),
+        Arc::new(SystemClock),
+    ));
     let backups: Arc<dyn domain_backups::BackupRepository> =
         Arc::new(persistence::PgBackupRepository::new(connection.clone()));
     let restores: Arc<dyn domain_backups::RestoreRepository> =
@@ -205,8 +211,7 @@ async fn main() -> anyhow::Result<()> {
         interval: Duration::from_secs(config.retention_prune_seconds.max(1)),
     });
     spawn_background(
-        nodes,
-        gateway,
+        heartbeat_service,
         Arc::clone(&schedule_runner),
         Arc::clone(&backup),
         Arc::clone(&transfers),
@@ -279,8 +284,7 @@ async fn run_job_worker(
     reason = "the worker spawns every background loop from one place"
 )]
 fn spawn_background(
-    nodes: Arc<PgNodeRepository>,
-    gateway: Arc<dyn NodeGateway>,
+    heartbeat: Arc<NodeService>,
     schedule_runner: Arc<ScheduleRunner>,
     backup: Arc<BackupService>,
     transfers: Arc<app_servers::transfer::TransferService>,
@@ -290,9 +294,7 @@ fn spawn_background(
     config: &WorkerConfig,
 ) {
     let heartbeat = Arc::new(Heartbeat {
-        nodes,
-        gateway,
-        clock: Arc::new(SystemClock),
+        service: heartbeat,
         interval: Duration::from_secs(config.heartbeat_seconds),
     });
     tokio::spawn({
@@ -719,12 +721,11 @@ impl RetentionPruner {
         Ok(())
     }
 }
-/// The node heartbeat: every tick, ask each node's agent who it is and record
-/// the answer, which is what turns a node `online`.
+/// The node heartbeat: every tick, probe each node's agent and record the
+/// answer through the node service, which keeps maintenance and updates
+/// resource readings.
 struct Heartbeat {
-    nodes: Arc<PgNodeRepository>,
-    gateway: Arc<dyn NodeGateway>,
-    clock: Arc<dyn Clock>,
+    service: Arc<NodeService>,
     interval: Duration,
 }
 
@@ -742,25 +743,8 @@ impl Heartbeat {
     }
 
     /// Probe every node once.
-    ///
-    /// A node whose agent refuses is marked offline; a node in maintenance is
-    /// left alone, because only an administrator lifts that.
     async fn beat(&self) -> Result<(), leaf_kernel::error::DomainError> {
-        let nodes = NodeRepository::list(self.nodes.as_ref()).await?;
-
-        for mut node in nodes {
-            match self.gateway.info(node.id()).await {
-                Ok(_) => {
-                    node.record_heartbeat(self.clock.as_ref());
-                    node.set_status(domain_nodes::NodeStatus::Online);
-                }
-                Err(_) => node.set_status(domain_nodes::NodeStatus::Offline),
-            }
-
-            NodeRepository::update(self.nodes.as_ref(), &node).await?;
-        }
-
-        Ok(())
+        self.service.heartbeat_all().await
     }
 }
 

@@ -9,8 +9,26 @@ use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
 use serde::{Deserialize, Serialize};
 
+use crate::gateway::StoragePoolReading;
 use crate::scheme::NodeScheme;
 use crate::status::NodeStatus;
+
+/// The resource readings a node reported in its latest heartbeat.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct NodeReadings {
+    /// CPU load, as hundredths of a percent.
+    pub load_centi: u32,
+    /// Memory in use, in megabytes.
+    pub memory_used_mb: u64,
+    /// Disk in use, in gigabytes.
+    pub disk_used_gb: u64,
+    /// Storage pool capacities reported by the node.
+    pub storage_pools: Vec<StoragePoolReading>,
+    /// Bytes received by the node's network interfaces.
+    pub rx_bytes: u64,
+    /// Bytes transmitted by the node's network interfaces.
+    pub tx_bytes: u64,
+}
 
 /// A node the panel can place servers on.
 ///
@@ -93,6 +111,9 @@ pub struct Node {
     /// Tags used to match deployment requests.
     #[serde(default)]
     tags: BTreeSet<String>,
+    /// The latest resource readings reported by the node.
+    #[serde(default)]
+    readings: NodeReadings,
 }
 
 impl Node {
@@ -154,6 +175,7 @@ impl Node {
             public: default_public(),
             description: None,
             tags: BTreeSet::new(),
+            readings: NodeReadings::default(),
         })
     }
 
@@ -326,6 +348,38 @@ impl Node {
     /// report, never the first.
     pub fn record_heartbeat(&mut self, clock: &dyn Clock) {
         self.last_seen = Some(clock.now());
+    }
+
+    /// Record a report from the node's agent.
+    ///
+    /// Liveness is stamped and the node becomes online, unless an administrator
+    /// parked it in maintenance, which only they can lift.
+    pub fn record_report(&mut self, clock: &dyn Clock) {
+        self.record_heartbeat(clock);
+        if self.status != NodeStatus::Maintenance {
+            self.status = NodeStatus::Online;
+        }
+    }
+
+    /// Mark the node unreachable after its agent failed to answer.
+    ///
+    /// Maintenance is an administrator's decision, so an unreachable node keeps
+    /// that status until it is lifted.
+    pub fn mark_unreachable(&mut self) {
+        if self.status != NodeStatus::Maintenance {
+            self.status = NodeStatus::Offline;
+        }
+    }
+
+    /// The latest resource readings reported by the node.
+    #[must_use]
+    pub fn readings(&self) -> &NodeReadings {
+        &self.readings
+    }
+
+    /// Replace the node's resource readings.
+    pub fn record_readings(&mut self, readings: NodeReadings) {
+        self.readings = readings;
     }
 
     /// Record the fingerprint of the certificate the node presented.
@@ -876,6 +930,52 @@ mod tests {
             node.last_seen(),
             Some("2026-12-15T10:00:30Z".parse().expect("valid"))
         );
+    }
+
+    #[test]
+    fn report_keeps_maintenance_and_stamps_liveness() {
+        let clock = FixedClock::new("2026-12-15T10:00:00Z".parse().expect("valid"));
+        let mut node = node();
+        node.set_status(NodeStatus::Maintenance);
+
+        node.record_report(&clock);
+
+        assert_eq!(node.status(), NodeStatus::Maintenance);
+        assert_eq!(
+            node.last_seen(),
+            Some("2026-12-15T10:00:00Z".parse().expect("valid"))
+        );
+    }
+
+    #[test]
+    fn unreachable_keeps_maintenance() {
+        let mut node = node();
+        node.set_status(NodeStatus::Maintenance);
+
+        node.mark_unreachable();
+
+        assert_eq!(node.status(), NodeStatus::Maintenance);
+    }
+
+    #[test]
+    fn readings_round_trip_through_the_record() {
+        let mut node = node();
+        let readings = NodeReadings {
+            load_centi: 1_250,
+            memory_used_mb: 2_048,
+            disk_used_gb: 40,
+            storage_pools: vec![StoragePoolReading {
+                name: "default".to_owned(),
+                total_bytes: 100,
+                used_bytes: 40,
+            }],
+            rx_bytes: 4_096,
+            tx_bytes: 8_192,
+        };
+
+        node.record_readings(readings.clone());
+
+        assert_eq!(node.readings(), &readings);
     }
 
     #[test]

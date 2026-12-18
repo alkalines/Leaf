@@ -19,6 +19,7 @@ futures.workspace = true
 uuid.workspace = true
 jiff.workspace = true
 serde_json.workspace = true
+tracing.workspace = true
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 [dev-dependencies]
@@ -28,6 +29,9 @@ domain-servers = { path = "../../domain/domain-servers", features = ["fakes"] }
 leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
 domain-platform = { path = "../../domain/domain-platform", features = ["fakes"] }
 domain-operations = { path = "../../domain/domain-operations", features = ["fakes"] }
+app-notifications.workspace = true
+domain-notifications = { workspace = true, features = ["fakes"] }
+domain-users = { workspace = true, features = ["fakes"] }
 tokio.workspace = true
 
 [lints]

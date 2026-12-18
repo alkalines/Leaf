@@ -20,9 +20,9 @@ pub use gateway::{
     FileContent, FileEntry, FirewallRuleSpec, InstanceState, MediaEntry, MigrateDiskSpec,
     MigrateSpec, NodeDiagnostics, NodeGateway, NodeGatewayParity, NodeInfo, NodeStats,
     NodeSystemInfo, OrphanedDiskInfo, PassthroughDeviceInfo, PoolInfo, RaidArrayInfo,
-    SmartDiskInfo, VncSessionInfo, VolumeInfo,
+    SmartDiskInfo, StoragePoolReading, VncSessionInfo, VolumeInfo,
 };
-pub use node::Node;
+pub use node::{Node, NodeReadings};
 pub use repository::NodeRepository;
 pub use scheme::NodeScheme;
 pub use status::NodeStatus;

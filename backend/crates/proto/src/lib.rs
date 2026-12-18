@@ -109,6 +109,13 @@ mod tests {
             disk_used_gb: 40,
             disk_total_gb: 200,
             observed_at_unix_ms: 1_766_000_000_000,
+            rx_bytes: 1024,
+            tx_bytes: 2048,
+            storage_pools: vec![v1::StoragePoolUsage {
+                name: "default".to_owned(),
+                total_bytes: 100_000,
+                used_bytes: 20_000,
+            }],
         });
         round_trip(&v1::InstanceStats {
             provider_id: "abc123".to_owned(),
@@ -117,6 +124,8 @@ mod tests {
             memory_limit_mb: 4096,
             disk_used_gb: 8,
             observed_at_unix_ms: 1_766_000_000_000,
+            rx_bytes: 4096,
+            tx_bytes: 8192,
         });
         round_trip(&v1::NodeSystemInfo {
             hostname: "node-1".to_owned(),

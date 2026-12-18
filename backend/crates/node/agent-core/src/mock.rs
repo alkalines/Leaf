@@ -342,6 +342,8 @@ impl InstanceProvider for MockProvider {
             memory_used_mb: instance.spec.memory_mb() / 2,
             memory_limit_mb: instance.spec.memory_mb(),
             disk_used_gb: instance.spec.disk_gb() / 2,
+            rx_bytes: 1_024,
+            tx_bytes: 2_048,
         })
     }
 

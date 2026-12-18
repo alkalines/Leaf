@@ -225,6 +225,15 @@ message NodeStats {
   uint64 disk_used_gb = 4;
   uint64 disk_total_gb = 5;
   int64 observed_at_unix_ms = 6;
+  uint64 rx_bytes = 7;
+  uint64 tx_bytes = 8;
+  repeated StoragePoolUsage storage_pools = 9;
+}
+
+message StoragePoolUsage {
+  string name = 1;
+  uint64 total_bytes = 2;
+  uint64 used_bytes = 3;
 }
 
 message NodeSystemInfoRequest {}
@@ -264,6 +273,8 @@ message InstanceStats {
   uint64 memory_limit_mb = 4;
   uint64 disk_used_gb = 5;
   int64 observed_at_unix_ms = 6;
+  uint64 rx_bytes = 7;
+  uint64 tx_bytes = 8;
 }
 
 message CreateInstanceRequest {

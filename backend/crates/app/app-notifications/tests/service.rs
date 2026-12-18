@@ -14,7 +14,7 @@ use domain_notifications::{
 use domain_platform::ports::InMemoryEmailTemplateRepository;
 use domain_platform::{
     EmailSettings, EmailTemplate, EmailTemplateId, EmailTemplateKind, EmailTemplateRepository as _,
-    MailTransport, PanelSettingsRepository as _,
+    MailTransport, PanelSettingsRepository as _, TemplateMailer as _,
 };
 use domain_settings::fakes::InMemorySettingsRepository;
 use domain_settings::{MailNotificationsUpdate, PanelSettingsUpdate, SettingsRepository as _};
@@ -616,4 +616,101 @@ async fn panel_settings_backup_and_restore_toggles_gate_notifications() {
         )
         .await;
     assert_eq!(mailer.messages().len(), 1);
+}
+
+#[tokio::test]
+async fn system_template_mail_renders_edited_templates_with_variables() {
+    let fixture = fixture();
+    let recipient = user(&fixture, "owner@example.test", false).await;
+    let cases = vec![
+        (
+            EmailTemplateKind::ServerCreated,
+            vec![
+                ("hostname", "web-1"),
+                ("ip", "10.0.0.10"),
+                ("name", "web-1"),
+            ],
+        ),
+        (
+            EmailTemplateKind::ServerSuspended,
+            vec![
+                ("hostname", "web-1"),
+                ("ip", "10.0.0.10"),
+                ("name", "web-1"),
+            ],
+        ),
+        (
+            EmailTemplateKind::ServerUnsuspended,
+            vec![
+                ("hostname", "web-1"),
+                ("ip", "10.0.0.10"),
+                ("name", "web-1"),
+            ],
+        ),
+        (
+            EmailTemplateKind::BandwidthOveruse,
+            vec![
+                ("hostname", "web-1"),
+                ("ip", "10.0.0.10"),
+                ("usage", "105%"),
+            ],
+        ),
+        (
+            EmailTemplateKind::AutoSuspendWarning,
+            vec![("hostname", "web-1"), ("usage", "95%")],
+        ),
+        (
+            EmailTemplateKind::AutoSuspended,
+            vec![("hostname", "web-1"), ("usage", "95%")],
+        ),
+        (
+            EmailTemplateKind::TaskFailure,
+            vec![
+                ("name", "install"),
+                ("status", "failed"),
+                ("error", "disk full"),
+            ],
+        ),
+    ];
+
+    for (kind, values) in &cases {
+        let subject = format!("Edited {} subject", kind.as_str());
+        let body = kind
+            .variables()
+            .iter()
+            .map(|variable| format!("{variable}={{{{{variable}}}}}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let template = EmailTemplate::new(EmailTemplateId::new(), *kind, subject, body)
+            .expect("valid template");
+        fixture
+            .templates
+            .create(&template)
+            .await
+            .expect("template stored");
+        let variables = values
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect();
+        fixture
+            .service
+            .send_template(recipient.id(), *kind, variables)
+            .await;
+    }
+
+    let messages = fixture.mailer.messages();
+    assert_eq!(messages.len(), cases.len());
+    for (message, (kind, values)) in messages.iter().zip(cases.iter()) {
+        assert_eq!(message.to, "owner@example.test");
+        assert_eq!(message.subject, format!("Edited {} subject", kind.as_str()));
+        for (name, value) in values {
+            assert!(
+                message.body.contains(&format!("{name}={value}")),
+                "{}: {}",
+                kind.as_str(),
+                message.body
+            );
+        }
+        assert!(!message.body.contains("{{"), "{}", message.body);
+    }
 }

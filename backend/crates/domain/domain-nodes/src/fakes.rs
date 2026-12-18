@@ -12,7 +12,7 @@ use crate::gateway::{
     BackupArchive, BackupStore, CloneSpec, ConsoleFrame, CreateBackupSpec, FileContent, FileEntry,
     InstanceConfiguration, InstanceRequest, InstanceState, InstanceStats, MediaEntry, MigrateSpec,
     NodeDiagnostics, NodeGateway, NodeGatewayParity, NodeInfo, NodeStats, NodeSystemInfo,
-    PowerAction,
+    PowerAction, StoragePoolReading,
 };
 use crate::node::Node;
 use crate::repository::NodeRepository;
@@ -124,6 +124,13 @@ impl FakeNodeGateway {
                 memory_total_mb: 4096,
                 disk_used_gb: 20,
                 disk_total_gb: 100,
+                rx_bytes: 1_024,
+                tx_bytes: 2_048,
+                storage_pools: vec![StoragePoolReading {
+                    name: "default".to_owned(),
+                    total_bytes: 100 * 1024 * 1024 * 1024,
+                    used_bytes: 20 * 1024 * 1024 * 1024,
+                }],
             },
             system_info: NodeSystemInfo {
                 hostname: "node.example.com".to_owned(),
@@ -550,7 +557,7 @@ impl NodeGateway for FakeNodeGateway {
     async fn stats(&self, node: NodeId) -> Result<NodeStats, DomainError> {
         self.ensure_known(node)?;
         self.ensure_reachable()?;
-        Ok(self.stats)
+        Ok(self.stats.clone())
     }
 
     async fn update_config(&self, node: NodeId, config: &NodeConfig) -> Result<(), DomainError> {
@@ -657,6 +664,8 @@ impl NodeGateway for FakeNodeGateway {
                 .lock()
                 .expect("the stats lock is not poisoned"),
             disk_used_gb: 2,
+            rx_bytes: 4_096,
+            tx_bytes: 2_048,
         })
     }
 

@@ -359,6 +359,8 @@ fn instance_stats_to_proto(stats: &InstanceStats) -> v1::InstanceStats {
         memory_limit_mb: stats.memory_limit_mb,
         disk_used_gb: stats.disk_used_gb,
         observed_at_unix_ms: jiff::Timestamp::now().as_millisecond(),
+        rx_bytes: stats.rx_bytes,
+        tx_bytes: stats.tx_bytes,
     }
 }
 
@@ -435,6 +437,17 @@ impl NodeAgent for NodeAgentService {
                     disk_used_gb: reading.disk_used_gb,
                     disk_total_gb: reading.disk_total_gb,
                     observed_at_unix_ms: jiff::Timestamp::now().as_millisecond(),
+                    rx_bytes: reading.rx_bytes,
+                    tx_bytes: reading.tx_bytes,
+                    storage_pools: reading
+                        .storage_pools
+                        .iter()
+                        .map(|pool| v1::StoragePoolUsage {
+                            name: pool.name.clone(),
+                            total_bytes: pool.total_bytes,
+                            used_bytes: pool.used_bytes,
+                        })
+                        .collect(),
                 };
 
                 if tx.send(Ok(message)).await.is_err() {

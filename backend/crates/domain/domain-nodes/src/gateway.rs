@@ -24,8 +24,19 @@ pub struct NodeInfo {
     pub software_versions: BTreeMap<String, String>,
 }
 
+/// A storage pool capacity reported by a node.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoragePoolReading {
+    /// The pool name.
+    pub name: String,
+    /// Total capacity in bytes.
+    pub total_bytes: u64,
+    /// Used capacity in bytes.
+    pub used_bytes: u64,
+}
+
 /// Resource usage the agent reports for its node.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NodeStats {
     /// CPU load, as hundredths of a percent.
     pub load_centi: u32,
@@ -37,6 +48,12 @@ pub struct NodeStats {
     pub disk_used_gb: u64,
     /// Total disk, in gigabytes.
     pub disk_total_gb: u64,
+    /// Bytes received by the node's network interfaces.
+    pub rx_bytes: u64,
+    /// Bytes transmitted by the node's network interfaces.
+    pub tx_bytes: u64,
+    /// Storage pool capacities reported by the node.
+    pub storage_pools: Vec<StoragePoolReading>,
 }
 
 /// System information the agent reports about its host.
@@ -199,6 +216,10 @@ pub struct InstanceStats {
     pub memory_limit_mb: u64,
     /// Disk in use, in gigabytes.
     pub disk_used_gb: u64,
+    /// Bytes received by the instance.
+    pub rx_bytes: u64,
+    /// Bytes transmitted by the instance.
+    pub tx_bytes: u64,
 }
 
 /// One console frame travelling in either direction.
