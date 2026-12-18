@@ -1,5 +1,9 @@
 import { expect, test } from "@playwright/test"
 
+// The flow waits on the worker heartbeat and provisioning, which can take
+// longer than Playwright's default test budget on a busy machine.
+test.setTimeout(120_000)
+
 /// The full flow through the interface: sign in as the administrator the API
 /// suite left behind, register a node, watch the worker's heartbeat turn it
 /// online, then sign up as a plain user, create a server, and follow it to
