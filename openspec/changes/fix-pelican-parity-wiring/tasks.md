@@ -47,3 +47,30 @@
 - [x] 7.7 Serialize deployment placement in the database
 - [x] 7.8 Allow daemon credentials on backup completion and failure endpoints and recover node restarts on a node reset report
 - [x] 7.9 Run backup, restore, and transfer tasks asynchronously through the worker queue
+
+## 8. Audit round 2
+
+- [ ] 8.1 Consume extension points at runtime in the frontend (language packs, render hooks, admin screens) and expose extension task types in the schedule UI
+- [ ] 8.2 Expose registered extension task types, execute them in the worker, make extension permissions grantable, and run extension background tasks
+- [ ] 8.3 Align the webhook event catalog with emitted event names and dispatch daemon activity webhooks asynchronously
+- [ ] 8.4 Filter administrative audit records out of server feeds and keep subuser records when hiding administrator activity
+- [ ] 8.5 Enforce per-resource rate limits on allocation creation, backup restore, database creation, and schedule creation
+- [ ] 8.6 Record the API key access token on service-level activity paths
+- [ ] 8.7 Refuse power and lifecycle actions while the node is in maintenance
+- [ ] 8.8 Drop server databases and reset allocation attributes on server deletion
+- [ ] 8.9 Reserve free target allocations and select backups in batch transfers and fix queued-item expiry timing
+- [ ] 8.10 Make worker retries idempotent for transfer, backup, and restore node requests
+- [ ] 8.11 Fail server creation when no free allocation exists
+- [ ] 8.12 Add the Suspended server state and transition the status on suspend and unsuspend
+- [ ] 8.13 Restrict the node deletion guard to running transfer batches and add node terminal and DHCP rebuild endpoints and node view allocation and version details
+- [ ] 8.14 Make allocation show_port hide the port in displayed addresses
+- [ ] 8.15 Complete provider transfer and configuration support: Wings transfer provider, Incus cancel_transfer and full update_config, and agent extension backup adapters
+- [ ] 8.16 Persist S3 multipart upload state across panel restarts
+- [ ] 8.17 Add a game-server reinstall endpoint and flow
+- [ ] 8.18 Wire the installer language choice to the installation default language
+- [ ] 8.19 Add the daemon remote routes to OpenAPI
+- [ ] 8.20 Write the scheduler heartbeat file and use the configured installer marker path in the health probe
+- [ ] 8.21 Use the override-aware mailer for notifications in the API and worker
+- [ ] 8.22 Honor the update entry setting and show update progress on the admin panel screen
+- [ ] 8.23 Add the files tab to server detail
+- [ ] 8.24 Load remaining interface strings from the language catalogs
