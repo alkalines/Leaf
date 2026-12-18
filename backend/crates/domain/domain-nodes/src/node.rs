@@ -27,6 +27,18 @@ pub struct Node {
     status: NodeStatus,
     last_seen: Option<Timestamp>,
     certificate_fingerprint: Option<String>,
+    /// Encrypted node credential, scoped to configuration reads.
+    #[serde(default)]
+    credential_ciphertext: Option<String>,
+    /// When the node credential expires.
+    #[serde(default)]
+    credential_expires_at: Option<Timestamp>,
+    /// Encrypted one-time enrollment token.
+    #[serde(default)]
+    enrollment_token_ciphertext: Option<String>,
+    /// When the enrollment token expires.
+    #[serde(default)]
+    enrollment_token_expires_at: Option<Timestamp>,
     /// Instance kinds the node serves; empty means every kind.
     #[serde(default)]
     kinds: Vec<String>,
@@ -120,6 +132,10 @@ impl Node {
             status,
             last_seen: None,
             certificate_fingerprint: None,
+            credential_ciphertext: None,
+            credential_expires_at: None,
+            enrollment_token_ciphertext: None,
+            enrollment_token_expires_at: None,
             kinds: default_kinds(),
             memory_total_mb: 0,
             disk_total_gb: 0,
@@ -315,6 +331,90 @@ impl Node {
     /// Record the fingerprint of the certificate the node presented.
     pub fn set_certificate_fingerprint(&mut self, fingerprint: Option<String>) {
         self.certificate_fingerprint = fingerprint;
+    }
+
+    /// The encrypted node credential, when one is stored.
+    #[must_use]
+    pub fn credential_ciphertext(&self) -> Option<&str> {
+        self.credential_ciphertext.as_deref()
+    }
+
+    /// When the node credential expires.
+    #[must_use]
+    pub fn credential_expires_at(&self) -> Option<Timestamp> {
+        self.credential_expires_at
+    }
+
+    /// Whether the node carries a credential.
+    #[must_use]
+    pub fn has_credential(&self) -> bool {
+        self.credential_ciphertext.is_some()
+    }
+
+    /// Store a freshly encrypted node credential and its expiry.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the ciphertext is blank.
+    pub fn set_credential(
+        &mut self,
+        ciphertext: String,
+        expires_at: Timestamp,
+    ) -> Result<(), DomainError> {
+        if ciphertext.trim().is_empty() {
+            return Err(DomainError::validation("credential", "blank"));
+        }
+        self.credential_ciphertext = Some(ciphertext);
+        self.credential_expires_at = Some(expires_at);
+        Ok(())
+    }
+
+    /// Remove the node credential.
+    pub fn clear_credential(&mut self) {
+        self.credential_ciphertext = None;
+        self.credential_expires_at = None;
+    }
+
+    /// The encrypted one-time enrollment token, when one is stored.
+    #[must_use]
+    pub fn enrollment_token_ciphertext(&self) -> Option<&str> {
+        self.enrollment_token_ciphertext.as_deref()
+    }
+
+    /// When the enrollment token expires.
+    #[must_use]
+    pub fn enrollment_token_expires_at(&self) -> Option<Timestamp> {
+        self.enrollment_token_expires_at
+    }
+
+    /// Whether the node carries an enrollment token.
+    #[must_use]
+    pub fn has_enrollment_token(&self) -> bool {
+        self.enrollment_token_ciphertext.is_some()
+    }
+
+    /// Store a freshly encrypted one-time enrollment token and its expiry.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the ciphertext is blank.
+    pub fn set_enrollment_token(
+        &mut self,
+        ciphertext: String,
+        expires_at: Timestamp,
+    ) -> Result<(), DomainError> {
+        if ciphertext.trim().is_empty() {
+            return Err(DomainError::validation("enrollment_token", "blank"));
+        }
+        self.enrollment_token_ciphertext = Some(ciphertext);
+        self.enrollment_token_expires_at = Some(expires_at);
+        Ok(())
+    }
+
+    /// Remove the enrollment token, consuming it.
+    pub fn clear_enrollment_token(&mut self) {
+        self.enrollment_token_ciphertext = None;
+        self.enrollment_token_expires_at = None;
     }
 
     /// Set the status an administrator or the liveness check derived.

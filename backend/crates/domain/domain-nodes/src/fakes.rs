@@ -7,6 +7,7 @@ use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
 
+use crate::config::{NodeCertificateAuthority, NodeConfig};
 use crate::gateway::{
     BackupArchive, BackupStore, CloneSpec, ConsoleFrame, CreateBackupSpec, FileContent, FileEntry,
     InstanceRequest, InstanceStats, MediaEntry, MigrateSpec, NodeGateway, NodeGatewayParity,
@@ -88,6 +89,7 @@ pub struct FakeNodeGateway {
     stats_memory_limit_mb: Arc<Mutex<u64>>,
     backup_archive: Arc<Mutex<Vec<u8>>>,
     files: Arc<Mutex<BTreeMap<(String, String), FakeFile>>>,
+    pushed_configs: Arc<Mutex<Vec<NodeConfig>>>,
 }
 
 impl FakeNodeGateway {
@@ -112,6 +114,7 @@ impl FakeNodeGateway {
             stats_memory_limit_mb: Arc::new(Mutex::new(1024)),
             backup_archive: Arc::new(Mutex::new(Vec::new())),
             files: Arc::new(Mutex::new(BTreeMap::new())),
+            pushed_configs: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -289,6 +292,7 @@ impl FakeNodeGateway {
     }
 
     /// The bytes stored at `path` on the fake node, when a file exists there.
+    /// The configurations the panel pushed to the agent, oldest first.
     ///
     /// # Panics
     ///
@@ -312,6 +316,13 @@ impl FakeNodeGateway {
     fn file_map(&self) -> std::sync::MutexGuard<'_, BTreeMap<(String, String), FakeFile>> {
         self.files.lock().expect("no test panics while holding it")
     }
+
+    pub fn pushed_configs(&self) -> Vec<NodeConfig> {
+        self.pushed_configs
+            .lock()
+            .expect("no test panics while holding it")
+            .clone()
+    }
 }
 
 #[async_trait]
@@ -324,6 +335,22 @@ impl NodeGateway for FakeNodeGateway {
     async fn stats(&self, node: NodeId) -> Result<NodeStats, DomainError> {
         self.ensure_known(node)?;
         Ok(self.stats)
+    }
+
+    async fn update_config(&self, node: NodeId, config: &NodeConfig) -> Result<(), DomainError> {
+        self.ensure_known(node)?;
+
+        if let Some(reason) = self.refusal() {
+            return Err(DomainError::unavailable(reason));
+        }
+
+        self.record(format!("config:{}", config.node_id));
+        self.pushed_configs
+            .lock()
+            .expect("no test panics while holding it")
+            .push(config.clone());
+
+        Ok(())
     }
 
     async fn create_instance(
@@ -1294,6 +1321,53 @@ struct FakeFile {
     permissions: String,
     editable: bool,
     archive: Option<Vec<(String, Vec<u8>, String)>>,
+}
+
+/// A [`NodeCertificateAuthority`] that records signing requests.
+#[derive(Debug, Clone, Default)]
+pub struct FakeNodeCertificateAuthority {
+    calls: Arc<Mutex<Vec<(String, String)>>>,
+}
+
+impl FakeNodeCertificateAuthority {
+    /// A CA that signs every non-blank CSR with the node's name.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The `(node_name, csr_pem)` pairs signed so far, oldest first.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding the internal lock.
+    #[must_use]
+    pub fn calls(&self) -> Vec<(String, String)> {
+        self.calls
+            .lock()
+            .expect("no test panics while holding it")
+            .clone()
+    }
+}
+
+#[async_trait]
+impl NodeCertificateAuthority for FakeNodeCertificateAuthority {
+    async fn sign_node_csr(&self, node_name: &str, csr_pem: &str) -> Result<String, DomainError> {
+        if csr_pem.trim().is_empty() {
+            return Err(DomainError::validation("csr_pem", "blank"));
+        }
+        self.calls
+            .lock()
+            .expect("no test panics while holding it")
+            .push((node_name.to_owned(), csr_pem.to_owned()));
+        Ok(format!(
+            "-----BEGIN CERTIFICATE-----\n{node_name}\n-----END CERTIFICATE-----"
+        ))
+    }
+
+    fn ca_pem(&self) -> String {
+        "-----BEGIN CERTIFICATE-----\nfake-ca\n-----END CERTIFICATE-----".to_owned()
+    }
 }
 
 /// Build a file entry for a fake gateway response.

@@ -16,6 +16,10 @@ pub struct Model {
     pub status: String,
     pub last_seen: Option<DateTimeWithTimeZone>,
     pub certificate_fingerprint: Option<String>,
+    pub credential_ciphertext: Option<String>,
+    pub credential_expires_at: Option<DateTimeWithTimeZone>,
+    pub enrollment_token_ciphertext: Option<String>,
+    pub enrollment_token_expires_at: Option<DateTimeWithTimeZone>,
     /// The instance kinds the node serves, as jsonb; null means every kind.
     pub kinds: Option<Json>,
     /// Total memory, in megabytes; zero means unknown.

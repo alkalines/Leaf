@@ -11,6 +11,8 @@ use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
 use serde::{Deserialize, Serialize};
 
+use crate::config::NodeConfig;
+
 /// What the agent reports about itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NodeInfo {
@@ -99,6 +101,9 @@ pub trait NodeGateway: NodeGatewayParity + Send + Sync {
 
     /// Read the node's resource usage.
     async fn stats(&self, node: NodeId) -> Result<NodeStats, DomainError>;
+
+    /// Push the node's configuration to its agent.
+    async fn update_config(&self, node: NodeId, config: &NodeConfig) -> Result<(), DomainError>;
 
     /// Create the instance a server describes, returning the provider's id.
     async fn create_instance(

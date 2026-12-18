@@ -2,14 +2,14 @@
 
 use std::sync::Arc;
 
-use app_nodes::{LIVENESS_WINDOW_SECONDS, NewNode, NodeChanges, NodeService};
-use domain_nodes::fakes::{FakeNodeGateway, InMemoryNodeRepository};
-use domain_nodes::{Node, NodeRepository, NodeScheme, NodeStatus};
+use app_nodes::{LIVENESS_WINDOW_SECONDS, NewNode, NodeChanges, NodeDeploymentPorts, NodeService};
+use domain_nodes::fakes::{FakeNodeCertificateAuthority, FakeNodeGateway, InMemoryNodeRepository};
+use domain_nodes::{Node, NodeCertificateAuthority, NodeRepository, NodeScheme, NodeStatus};
 use domain_servers::fakes::InMemoryServerRepository;
 use domain_servers::{Server, ServerKind, ServerRepository, ServerSpec};
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::fakes::FixedClock;
+use leaf_kernel::fakes::{FixedClock, ReverseCipher};
 use leaf_kernel::id::{NodeId, ServerId, UserId};
 
 /// A clock the test moves by hand.
@@ -47,11 +47,24 @@ fn node_service(
     let servers = Arc::new(InMemoryServerRepository::default());
     let gateway = Arc::new(FakeNodeGateway::answering_for(NodeId::new()));
 
-    let service = NodeService::new(nodes.clone(), servers.clone(), gateway, clock);
+    let service = NodeService::new(
+        nodes.clone(),
+        servers.clone(),
+        gateway,
+        clock,
+        deployment_ports(),
+    );
 
     (service, nodes, servers)
 }
 
+fn deployment_ports() -> NodeDeploymentPorts {
+    NodeDeploymentPorts {
+        authority: Arc::new(FakeNodeCertificateAuthority::new()),
+        cipher: Arc::new(ReverseCipher),
+        panel_url: "https://panel.example.com".to_owned(),
+    }
+}
 fn new_node(name: &str) -> NewNode {
     NewNode {
         name: name.to_owned(),
@@ -163,10 +176,10 @@ async fn updating_a_node_changes_only_what_was_given() {
         .await
         .expect("updates");
 
-    assert_eq!(updated.name(), "node-renamed");
-    assert_eq!(updated.location(), "rack-b");
-    assert_eq!(updated.hostname(), "10.0.0.5");
-    assert_eq!(updated.port(), 7171);
+    assert_eq!(updated.node.name(), "node-renamed");
+    assert_eq!(updated.node.location(), "rack-b");
+    assert_eq!(updated.node.hostname(), "10.0.0.5");
+    assert_eq!(updated.node.port(), 7171);
 }
 
 #[tokio::test]
@@ -299,6 +312,7 @@ async fn probing_a_node_asks_its_agent() {
         servers.clone(),
         Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
         clock.clone(),
+        deployment_ports(),
     );
     let node = service_for_registration
         .register(new_node("node-a"))
@@ -306,7 +320,7 @@ async fn probing_a_node_asks_its_agent() {
         .expect("registers");
 
     let gateway = Arc::new(FakeNodeGateway::answering_for(node.id()));
-    let service = NodeService::new(nodes, servers, gateway, clock);
+    let service = NodeService::new(nodes, servers, gateway, clock, deployment_ports());
 
     let info = service.probe(node.id()).await.expect("the agent answers");
 
@@ -437,8 +451,8 @@ async fn updating_a_node_behind_proxy_aligns_listen_and_connect_ports() {
         .await
         .expect("updates");
 
-    assert_eq!(updated.daemon_connect_port(), 9443);
-    assert_eq!(updated.daemon_listen_port(), 9443);
+    assert_eq!(updated.node.daemon_connect_port(), 9443);
+    assert_eq!(updated.node.daemon_listen_port(), 9443);
 
     let error = service
         .update(
@@ -496,4 +510,318 @@ async fn viable_nodes_return_public_nodes_matching_every_requested_tag() {
 #[allow(dead_code)]
 fn fixed(clock: &Arc<ManualClock>) -> FixedClock {
     FixedClock::new(clock.now())
+}
+
+fn service_with(
+    clock: Arc<ManualClock>,
+    gateway: Arc<FakeNodeGateway>,
+    authority: Arc<FakeNodeCertificateAuthority>,
+) -> (NodeService, Arc<InMemoryNodeRepository>) {
+    let nodes = Arc::new(InMemoryNodeRepository::default());
+    let servers = Arc::new(InMemoryServerRepository::default());
+    let service = NodeService::new(
+        nodes.clone(),
+        servers,
+        gateway,
+        clock,
+        NodeDeploymentPorts {
+            authority,
+            cipher: Arc::new(ReverseCipher),
+            panel_url: "https://panel.example.com".to_owned(),
+        },
+    );
+    (service, nodes)
+}
+
+fn node_with_base_directory(id: NodeId) -> Node {
+    let mut node = Node::new(
+        id,
+        "node-a".to_owned(),
+        "10.0.0.5".to_owned(),
+        7171,
+        "rack-a".to_owned(),
+        NodeStatus::Offline,
+    )
+    .expect("a valid node");
+    node.set_base_directory("/srv/leaf")
+        .expect("an absolute path");
+    node
+}
+
+#[tokio::test]
+async fn configuration_document_contains_address_ports_and_base_directory() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let node_id = NodeId::new();
+    let (service, nodes) = service_with(
+        clock,
+        Arc::new(FakeNodeGateway::answering_for(node_id)),
+        Arc::new(FakeNodeCertificateAuthority::new()),
+    );
+    nodes
+        .create(&node_with_base_directory(node_id))
+        .await
+        .expect("stored");
+
+    let document = service
+        .configuration(node_id, true)
+        .await
+        .expect("the document");
+
+    assert_eq!(document.hostname, "10.0.0.5");
+    assert_eq!(document.port, 7171);
+    assert_eq!(document.daemon_listen_port, 8080);
+    assert_eq!(document.daemon_connect_port, 8080);
+    assert_eq!(document.daemon_sftp_port, 2022);
+    assert_eq!(document.base_directory, "/srv/leaf");
+    assert_eq!(document.panel_url, "https://panel.example.com");
+    assert_ne!(document.ca_certificate, "");
+}
+
+#[tokio::test]
+async fn configuration_redacts_credentials_without_update_permission() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let (service, _) = service_with(
+        clock,
+        Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
+        Arc::new(FakeNodeCertificateAuthority::new()),
+    );
+    let node = service
+        .register(new_node("node-a"))
+        .await
+        .expect("registers");
+    let enrollment = service
+        .issue_enrollment_token(node.id())
+        .await
+        .expect("issued");
+
+    let full = service
+        .configuration(node.id(), true)
+        .await
+        .expect("the document");
+    let redacted = service
+        .configuration(node.id(), false)
+        .await
+        .expect("the redacted document");
+
+    let credential = full.credential.clone().expect("a credential");
+    assert!(credential.starts_with("leafnode_read_"));
+    assert_eq!(
+        full.enrollment_token.as_deref(),
+        Some(enrollment.token.as_str())
+    );
+    assert_eq!(
+        redacted.credential.as_deref(),
+        Some(domain_nodes::REDACTED_VALUE)
+    );
+    assert_eq!(
+        redacted.enrollment_token.as_deref(),
+        Some(domain_nodes::REDACTED_VALUE)
+    );
+    assert_ne!(redacted.credential.as_deref(), Some(credential.as_str()));
+    assert_eq!(redacted.credential_scope.as_deref(), Some("node-read"));
+}
+
+#[tokio::test]
+async fn deployment_command_carries_panel_url_node_id_and_node_read_credential() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let (service, _) = service_with(
+        clock.clone(),
+        Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
+        Arc::new(FakeNodeCertificateAuthority::new()),
+    );
+    let node = service
+        .register(new_node("node-a"))
+        .await
+        .expect("registers");
+
+    let deployment = service.deployment(node.id()).await.expect("deployed");
+
+    assert!(deployment.command.contains("https://panel.example.com"));
+    assert!(deployment.command.contains(&node.id().to_string()));
+    assert!(deployment.command.contains(&deployment.credential));
+    assert!(deployment.command.contains("node-read"));
+    assert!(deployment.credential.starts_with("leafnode_read_"));
+    assert!(deployment.enrollment_token.starts_with("leafenroll_"));
+    assert_eq!(deployment.credential_scope, "node-read");
+    assert!(deployment.credential_expires_at > clock.now());
+    assert!(deployment.enrollment_expires_at > clock.now());
+}
+
+#[tokio::test]
+async fn rotation_invalidates_the_previous_credential() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let (service, _) = service_with(
+        clock,
+        Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
+        Arc::new(FakeNodeCertificateAuthority::new()),
+    );
+    let node = service
+        .register(new_node("node-a"))
+        .await
+        .expect("registers");
+    let previous = service
+        .configuration(node.id(), true)
+        .await
+        .expect("the document")
+        .credential
+        .expect("a credential");
+    assert!(
+        service
+            .verify_credential(node.id(), &previous)
+            .await
+            .is_ok()
+    );
+
+    let rotated = service.rotate_credential(node.id()).await.expect("rotated");
+
+    assert_eq!(rotated.scope, "node-read");
+    assert_ne!(rotated.token, previous);
+    assert!(matches!(
+        service.verify_credential(node.id(), &previous).await,
+        Err(DomainError::Forbidden)
+    ));
+    let grant = service
+        .verify_credential(node.id(), &rotated.token)
+        .await
+        .expect("the new credential is accepted");
+    assert_eq!(grant.node_id(), node.id());
+    assert!(grant.allows("node-read"));
+}
+
+#[tokio::test]
+async fn an_expired_credential_is_rejected() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let (service, _) = service_with(
+        clock.clone(),
+        Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
+        Arc::new(FakeNodeCertificateAuthority::new()),
+    );
+    let node = service
+        .register(new_node("node-a"))
+        .await
+        .expect("registers");
+    let credential = service
+        .configuration(node.id(), true)
+        .await
+        .expect("the document")
+        .credential
+        .expect("a credential");
+
+    clock.advance(domain_nodes::NODE_CREDENTIAL_TTL_SECONDS + 1);
+
+    assert!(matches!(
+        service.verify_credential(node.id(), &credential).await,
+        Err(DomainError::Forbidden)
+    ));
+    let document = service
+        .configuration(node.id(), true)
+        .await
+        .expect("the document");
+    assert!(document.credential.is_none());
+}
+
+#[tokio::test]
+async fn enrollment_token_is_one_time_and_signs_a_csr() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let authority = Arc::new(FakeNodeCertificateAuthority::new());
+    let (service, _) = service_with(
+        clock,
+        Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
+        authority.clone(),
+    );
+    let node = service
+        .register(new_node("node-a"))
+        .await
+        .expect("registers");
+    let token = service
+        .issue_enrollment_token(node.id())
+        .await
+        .expect("issued");
+
+    let result = service
+        .enroll(
+            node.id(),
+            &token.token,
+            "-----BEGIN CERTIFICATE REQUEST-----\nfake\n-----END CERTIFICATE REQUEST-----",
+        )
+        .await
+        .expect("the CSR is signed");
+
+    assert!(result.certificate_pem.contains("node-a"));
+    assert_eq!(result.ca_pem, authority.ca_pem());
+    let calls = authority.calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, "node-a");
+
+    let reused = service.enroll(node.id(), &token.token, "another-csr").await;
+    assert!(matches!(reused, Err(DomainError::Forbidden)));
+}
+
+#[tokio::test]
+async fn node_update_pushes_configuration_to_the_agent() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let node_id = NodeId::new();
+    let gateway = Arc::new(FakeNodeGateway::answering_for(node_id));
+    let (service, nodes) = service_with(
+        clock,
+        gateway.clone(),
+        Arc::new(FakeNodeCertificateAuthority::new()),
+    );
+    nodes
+        .create(&node_with_base_directory(node_id))
+        .await
+        .expect("stored");
+
+    let outcome = service
+        .update(
+            node_id,
+            NodeChanges {
+                base_directory: Some("/srv/updated".to_owned()),
+                daemon_sftp_port: Some(2222),
+                ..NodeChanges::default()
+            },
+        )
+        .await
+        .expect("updates");
+
+    assert!(outcome.push_error.is_none());
+    let pushed = gateway.pushed_configs();
+    assert_eq!(pushed.len(), 1);
+    assert_eq!(pushed[0].base_directory, "/srv/updated");
+    assert_eq!(pushed[0].daemon_sftp_port, 2222);
+}
+
+#[tokio::test]
+async fn push_failure_still_saves_the_node_update() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let node_id = NodeId::new();
+    let (service, nodes) = service_with(
+        clock,
+        Arc::new(FakeNodeGateway::refusing(node_id, "agent unreachable")),
+        Arc::new(FakeNodeCertificateAuthority::new()),
+    );
+    nodes
+        .create(&node_with_base_directory(node_id))
+        .await
+        .expect("stored");
+
+    let outcome = service
+        .update(
+            node_id,
+            NodeChanges {
+                base_directory: Some("/srv/updated".to_owned()),
+                ..NodeChanges::default()
+            },
+        )
+        .await
+        .expect("the update is saved");
+
+    let error = outcome.push_error.expect("the push failure is reported");
+    assert!(error.contains("agent unreachable"), "{error}");
+    let saved = nodes
+        .find_by_id(node_id)
+        .await
+        .expect("lookup")
+        .expect("the node is present");
+    assert_eq!(saved.base_directory(), "/srv/updated");
 }

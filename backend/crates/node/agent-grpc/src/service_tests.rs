@@ -1261,3 +1261,45 @@ fn default_spec() -> InstanceSpec {
     )
     .expect("a valid spec")
 }
+
+#[tokio::test]
+async fn update_node_config_stores_the_pushed_configuration() {
+    let service = service();
+    let request = v1::UpdateNodeConfigRequest {
+        node_id: "node-1".to_owned(),
+        name: "node-a".to_owned(),
+        hostname: "10.0.0.5".to_owned(),
+        port: 7171,
+        scheme: "https".to_owned(),
+        behind_proxy: false,
+        daemon_listen_port: 8080,
+        daemon_connect_port: 8080,
+        daemon_sftp_port: 2022,
+        sftp_alias: "play.example.com".to_owned(),
+        base_directory: "/srv/leaf".to_owned(),
+        upload_size_bytes: 1024,
+        public: true,
+        description: "EU node".to_owned(),
+        tags: vec!["eu".to_owned(), "web".to_owned()],
+    };
+
+    service
+        .update_node_config(tonic::Request::new(request.clone()))
+        .await
+        .expect("the agent accepts the configuration");
+
+    assert_eq!(service.node_config(), Some(request));
+}
+
+#[tokio::test]
+async fn update_node_config_requires_a_node_id() {
+    let status = service()
+        .update_node_config(tonic::Request::new(v1::UpdateNodeConfigRequest {
+            node_id: String::new(),
+            ..v1::UpdateNodeConfigRequest::default()
+        }))
+        .await
+        .expect_err("a blank node id is refused");
+
+    assert_eq!(status.code(), tonic::Code::InvalidArgument);
+}

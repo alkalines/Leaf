@@ -4,7 +4,7 @@ use std::net::IpAddr;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::routing::get as route_get;
 use axum::{Json, Router};
@@ -116,6 +116,126 @@ pub struct NodeView {
     pub description: Option<String>,
     /// Tags used to match deployment requests.
     pub tags: Vec<String>,
+    /// The result of pushing the update to the agent, on update responses.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub push: Option<NodePushView>,
+}
+
+/// Whether a node update reached its agent.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct NodePushView {
+    /// Whether the configuration was pushed.
+    pub pushed: bool,
+    /// Why the push failed, when it did.
+    pub error: Option<String>,
+}
+
+/// A node's configuration document.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct NodeConfigurationView {
+    /// The node id.
+    pub id: String,
+    /// The operator-facing name.
+    pub name: String,
+    /// Host or IP the agent listens on.
+    pub hostname: String,
+    /// The agent's gRPC port.
+    pub port: u16,
+    /// Scheme the daemon API uses.
+    pub scheme: String,
+    /// Whether the daemon sits behind a TLS-terminating proxy.
+    pub behind_proxy: bool,
+    /// Port the daemon listens on.
+    pub daemon_listen_port: u16,
+    /// Port clients reach the daemon on.
+    pub daemon_connect_port: u16,
+    /// Port the SFTP service listens on.
+    pub daemon_sftp_port: u16,
+    /// Optional hostname advertised for SFTP.
+    pub sftp_alias: Option<String>,
+    /// Directory holding server volumes.
+    pub base_directory: String,
+    /// Upload size limit in bytes.
+    pub upload_size_bytes: u64,
+    /// Whether the node is offered for automatic deployment.
+    pub public: bool,
+    /// Optional operator description.
+    pub description: Option<String>,
+    /// Tags used to match deployment requests.
+    pub tags: Vec<String>,
+    /// The panel's public base URL.
+    pub panel_url: String,
+    /// The node credential, or its redaction marker.
+    pub credential: Option<String>,
+    /// The credential scope.
+    pub credential_scope: Option<String>,
+    /// When the credential expires.
+    pub credential_expires_at: Option<String>,
+    /// The one-time enrollment token, or its redaction marker.
+    pub enrollment_token: Option<String>,
+    /// When the enrollment token expires.
+    pub enrollment_token_expires_at: Option<String>,
+    /// The CA certificate nodes trust.
+    pub ca_certificate: String,
+}
+
+/// A copyable deployment command and the credentials it carries.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct NodeDeploymentView {
+    /// The shell command an operator runs on the node.
+    pub command: String,
+    /// The panel's public base URL.
+    pub panel_url: String,
+    /// The node id.
+    pub node_id: String,
+    /// The node credential.
+    pub credential: String,
+    /// The credential scope.
+    pub credential_scope: String,
+    /// When the credential expires.
+    pub credential_expires_at: String,
+    /// The one-time enrollment token.
+    pub enrollment_token: String,
+    /// When the enrollment token expires.
+    pub enrollment_expires_at: String,
+}
+
+/// A freshly issued node credential.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct NodeCredentialView {
+    /// The credential secret.
+    pub credential: String,
+    /// The credential scope.
+    pub scope: String,
+    /// When the credential expires.
+    pub expires_at: String,
+}
+
+/// A freshly issued one-time enrollment token.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct EnrollmentTokenView {
+    /// The enrollment token.
+    pub token: String,
+    /// When the token expires.
+    pub expires_at: String,
+}
+
+/// What a node posts to enroll its certificate.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct EnrollNode {
+    /// The one-time enrollment token.
+    pub token: String,
+    /// The certificate signing request, PEM encoded.
+    pub csr_pem: String,
+}
+
+/// The certificate material returned after enrollment.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct EnrollmentView {
+    /// The signed node certificate, PEM encoded.
+    pub certificate_pem: String,
+    /// The CA certificate, PEM encoded.
+    pub ca_pem: String,
 }
 
 /// What an administrator changes about a node.
@@ -339,7 +459,7 @@ pub async fn update(
 
     let before = state.nodes.get(target).await.map_err(ApiError::from)?;
     let before_json = node_audit_json(&before);
-    let node = state
+    let outcome = state
         .nodes
         .update(
             target,
@@ -371,6 +491,7 @@ pub async fn update(
         )
         .await
         .map_err(ApiError::from)?;
+    let node = outcome.node;
     let after_json = node_audit_json(&node);
     state
         .activity
@@ -384,7 +505,213 @@ pub async fn update(
         .await
         .map_err(ApiError::from)?;
 
-    Ok(Json(view(&node)))
+    Ok(Json(view_with_push(&node, outcome.push_error)))
+}
+
+/// `GET /nodes/{id}/configuration`: the node's configuration document.
+///
+/// Credentials are redacted unless the caller holds node update permission.
+///
+/// # Errors
+///
+/// Returns `403` without node view and `404` for an unknown or invisible node.
+#[utoipa::path(
+    get,
+    path = "/api/v1/nodes/{id}/configuration",
+    operation_id = "getNodeConfiguration",
+    params(("id" = String, description = "The node id")),
+    responses((status = 200, body = NodeConfigurationView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
+)]
+pub async fn configuration(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<NodeConfigurationView>, ApiError> {
+    actor.require(Permission::NodeView)?;
+    let id = parse_node(&id)?;
+    require_visible(&state, &actor, id).await?;
+    let include_credentials = actor.allows(Permission::NodeUpdate);
+    let document = state
+        .nodes
+        .configuration(id, include_credentials)
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(Json(configuration_view(document)))
+}
+
+/// `GET /node-agent/nodes/{id}/configuration`: a node reads its configuration
+/// with its node-read credential.
+///
+/// # Errors
+///
+/// Returns `401` for a missing, invalid, or expired credential.
+#[utoipa::path(
+    get,
+    path = "/api/v1/node-agent/nodes/{id}/configuration",
+    operation_id = "getNodeAgentConfiguration",
+    params(("id" = String, description = "The node id")),
+    responses((status = 200, body = NodeConfigurationView), (status = 401, description = "invalid credential"))
+)]
+pub async fn agent_configuration(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Json<NodeConfigurationView>, ApiError> {
+    let id = parse_node(&id)?;
+    let token = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .ok_or_else(ApiError::unauthorized)?;
+    match state.nodes.verify_credential(id, token).await {
+        Ok(_grant) => {}
+        Err(leaf_kernel::error::DomainError::Forbidden) => return Err(ApiError::unauthorized()),
+        Err(error) => return Err(ApiError::from(error)),
+    }
+    let document = state
+        .nodes
+        .configuration(id, false)
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(Json(configuration_view(document)))
+}
+
+/// `GET /nodes/{id}/deployment`: the copyable deployment command.
+///
+/// # Errors
+///
+/// Returns `403` without node update and `404` for an unknown or invisible
+/// node.
+#[utoipa::path(
+    get,
+    path = "/api/v1/nodes/{id}/deployment",
+    operation_id = "getNodeDeployment",
+    params(("id" = String, description = "The node id")),
+    responses((status = 200, body = NodeDeploymentView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
+)]
+pub async fn deployment(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<NodeDeploymentView>, ApiError> {
+    actor.require(Permission::NodeUpdate)?;
+    let id = parse_node(&id)?;
+    require_visible(&state, &actor, id).await?;
+    let deployment = state.nodes.deployment(id).await.map_err(ApiError::from)?;
+
+    Ok(Json(NodeDeploymentView {
+        command: deployment.command,
+        panel_url: deployment.panel_url,
+        node_id: deployment.node_id.to_string(),
+        credential: deployment.credential,
+        credential_scope: deployment.credential_scope,
+        credential_expires_at: deployment.credential_expires_at.to_string(),
+        enrollment_token: deployment.enrollment_token,
+        enrollment_expires_at: deployment.enrollment_expires_at.to_string(),
+    }))
+}
+
+/// `POST /nodes/{id}/rotate-credential`: rotate the node credential.
+///
+/// # Errors
+///
+/// Returns `403` without node update and `404` for an unknown or invisible
+/// node.
+#[utoipa::path(
+    post,
+    path = "/api/v1/nodes/{id}/rotate-credential",
+    operation_id = "rotateNodeCredential",
+    params(("id" = String, description = "The node id")),
+    responses((status = 200, body = NodeCredentialView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
+)]
+pub async fn rotate_credential(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<NodeCredentialView>, ApiError> {
+    actor.require(Permission::NodeUpdate)?;
+    let id = parse_node(&id)?;
+    require_visible(&state, &actor, id).await?;
+    let credential = state
+        .nodes
+        .rotate_credential(id)
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(Json(NodeCredentialView {
+        credential: credential.token,
+        scope: credential.scope,
+        expires_at: credential.expires_at.to_string(),
+    }))
+}
+
+/// `POST /nodes/{id}/enrollment-token`: issue a one-time enrollment token.
+///
+/// # Errors
+///
+/// Returns `403` without node update and `404` for an unknown or invisible
+/// node.
+#[utoipa::path(
+    post,
+    path = "/api/v1/nodes/{id}/enrollment-token",
+    operation_id = "issueNodeEnrollmentToken",
+    params(("id" = String, description = "The node id")),
+    responses((status = 200, body = EnrollmentTokenView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
+)]
+pub async fn issue_enrollment_token(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<EnrollmentTokenView>, ApiError> {
+    actor.require(Permission::NodeUpdate)?;
+    let id = parse_node(&id)?;
+    require_visible(&state, &actor, id).await?;
+    let token = state
+        .nodes
+        .issue_enrollment_token(id)
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(Json(EnrollmentTokenView {
+        token: token.token,
+        expires_at: token.expires_at.to_string(),
+    }))
+}
+
+/// `POST /nodes/{id}/enroll`: sign a node's CSR with a one-time token.
+///
+/// # Errors
+///
+/// Returns `401` for an invalid, expired, or already-used token and `422` for
+/// a malformed CSR.
+#[utoipa::path(
+    post,
+    path = "/api/v1/nodes/{id}/enroll",
+    operation_id = "enrollNode",
+    request_body = EnrollNode,
+    params(("id" = String, description = "The node id")),
+    responses((status = 200, body = EnrollmentView), (status = 401, description = "invalid token"), (status = 422, description = "malformed csr"))
+)]
+pub async fn enroll(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<EnrollNode>,
+) -> Result<Json<EnrollmentView>, ApiError> {
+    let id = parse_node(&id)?;
+    match state
+        .nodes
+        .enroll(id, &request.token, &request.csr_pem)
+        .await
+    {
+        Ok(result) => Ok(Json(EnrollmentView {
+            certificate_pem: result.certificate_pem,
+            ca_pem: result.ca_pem,
+        })),
+        Err(leaf_kernel::error::DomainError::Forbidden) => Err(ApiError::unauthorized()),
+        Err(error) => Err(ApiError::from(error)),
+    }
 }
 
 /// `DELETE /nodes/{id}`: remove a node.
@@ -886,6 +1213,45 @@ fn view(node: &domain_nodes::Node) -> NodeView {
         public: node.is_public(),
         description: node.description().map(str::to_owned),
         tags: node.tags().iter().cloned().collect(),
+        push: None,
+    }
+}
+
+fn view_with_push(node: &domain_nodes::Node, push_error: Option<String>) -> NodeView {
+    let mut rendered = view(node);
+    rendered.push = Some(NodePushView {
+        pushed: push_error.is_none(),
+        error: push_error,
+    });
+    rendered
+}
+
+fn configuration_view(document: app_nodes::NodeConfigDocument) -> NodeConfigurationView {
+    NodeConfigurationView {
+        id: document.id.to_string(),
+        name: document.name,
+        hostname: document.hostname,
+        port: document.port,
+        scheme: document.scheme.as_str().to_owned(),
+        behind_proxy: document.behind_proxy,
+        daemon_listen_port: document.daemon_listen_port,
+        daemon_connect_port: document.daemon_connect_port,
+        daemon_sftp_port: document.daemon_sftp_port,
+        sftp_alias: document.sftp_alias,
+        base_directory: document.base_directory,
+        upload_size_bytes: document.upload_size_bytes,
+        public: document.public,
+        description: document.description,
+        tags: document.tags,
+        panel_url: document.panel_url,
+        credential: document.credential,
+        credential_scope: document.credential_scope,
+        credential_expires_at: document.credential_expires_at.map(|at| at.to_string()),
+        enrollment_token: document.enrollment_token,
+        enrollment_token_expires_at: document
+            .enrollment_token_expires_at
+            .map(|at| at.to_string()),
+        ca_certificate: document.ca_certificate,
     }
 }
 
@@ -1121,6 +1487,21 @@ pub fn router() -> Router<AppState> {
             "/api/v1/nodes/{id}/bulk-power",
             axum::routing::post(bulk_power),
         )
+        .route("/api/v1/nodes/{id}/configuration", route_get(configuration))
+        .route("/api/v1/nodes/{id}/deployment", route_get(deployment))
+        .route(
+            "/api/v1/nodes/{id}/rotate-credential",
+            axum::routing::post(rotate_credential),
+        )
+        .route(
+            "/api/v1/nodes/{id}/enrollment-token",
+            axum::routing::post(issue_enrollment_token),
+        )
+        .route("/api/v1/nodes/{id}/enroll", axum::routing::post(enroll))
+        .route(
+            "/api/v1/node-agent/nodes/{id}/configuration",
+            route_get(agent_configuration),
+        )
         .route(
             "/api/v1/nodes/{id}",
             route_get(get).patch(update).delete(remove),
@@ -1159,7 +1540,13 @@ pub fn document() -> utoipa::openapi::OpenApi {
             create_allocation,
             create_bulk_allocations,
             get_allocation,
-            remove_allocation
+            remove_allocation,
+            configuration,
+            agent_configuration,
+            deployment,
+            rotate_credential,
+            issue_enrollment_token,
+            enroll
         ),
         components(schemas(
             NodeView,
@@ -1172,6 +1559,13 @@ pub fn document() -> utoipa::openapi::OpenApi {
             ProbeView,
             BulkPowerRequest,
             BulkPowerOutcome,
+            NodePushView,
+            NodeConfigurationView,
+            NodeDeploymentView,
+            NodeCredentialView,
+            EnrollmentTokenView,
+            EnrollNode,
+            EnrollmentView,
         ))
     )]
     struct Document;

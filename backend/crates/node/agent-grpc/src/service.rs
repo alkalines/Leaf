@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use agent_core::provider::ProgressSink;
 use agent_core::{
@@ -72,6 +72,7 @@ pub struct NodeAgentService {
     timing: StreamTiming,
     node_stats: Arc<dyn NodeStatsSource>,
     transfers: Option<Arc<TransferVerifier>>,
+    node_config: Arc<RwLock<Option<v1::UpdateNodeConfigRequest>>>,
 }
 
 impl NodeAgentService {
@@ -88,6 +89,7 @@ impl NodeAgentService {
             timing: StreamTiming::default(),
             node_stats,
             transfers: None,
+            node_config: Arc::new(RwLock::new(None)),
         }
     }
     /// Attach the verifier that guards signed file transfers.
@@ -109,6 +111,18 @@ impl NodeAgentService {
         &self.registry
     }
 
+    /// The configuration most recently pushed by the panel, when any.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if the config lock was poisoned by a panicking writer.
+    #[must_use]
+    pub fn node_config(&self) -> Option<v1::UpdateNodeConfigRequest> {
+        self.node_config
+            .read()
+            .expect("the node config lock is not poisoned")
+            .clone()
+    }
     /// The verifier that guards signed file transfers.
     ///
     /// # Errors
@@ -347,6 +361,22 @@ impl NodeAgent for NodeAgentService {
                 .map(str::to_owned)
                 .collect(),
         }))
+    }
+
+    async fn update_node_config(
+        &self,
+        request: tonic::Request<v1::UpdateNodeConfigRequest>,
+    ) -> Result<tonic::Response<v1::UpdateNodeConfigResponse>, tonic::Status> {
+        let config = request.into_inner();
+        if config.node_id.trim().is_empty() {
+            return Err(tonic::Status::invalid_argument("node_id is required"));
+        }
+        *self
+            .node_config
+            .write()
+            .expect("the node config lock is not poisoned") = Some(config);
+
+        Ok(tonic::Response::new(v1::UpdateNodeConfigResponse {}))
     }
 
     type StreamNodeStatsStream =

@@ -562,11 +562,13 @@ name = "app-nodes"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "domain-nodes",
  "domain-servers",
  "futures",
  "jiff 1.1.1",
  "leaf-kernel",
+ "rand 0.10.5",
  "serde",
  "thiserror 2.0.21",
  "tokio",
@@ -5917,6 +5919,7 @@ dependencies = [
  "db-migration",
  "domain-databases",
  "domain-eggs",
+ "domain-nodes",
  "domain-ops",
  "domain-platform",
  "domain-users",

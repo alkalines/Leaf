@@ -63,7 +63,7 @@ use domain_networking::fakes::{
     InMemoryIpPoolRepository, InMemoryIpv6SubnetRepository, InMemoryNetworkOperationsRepository,
     InMemorySecurityGroupRepository, InMemoryVpcRepository,
 };
-use domain_nodes::fakes::{FakeNodeGateway, InMemoryNodeRepository};
+use domain_nodes::fakes::{FakeNodeCertificateAuthority, FakeNodeGateway, InMemoryNodeRepository};
 use domain_notifications::fakes::{
     InMemoryNotificationPreferenceRepository, InMemoryNotificationSettings,
 };
@@ -409,6 +409,11 @@ impl Harness {
             servers.clone(),
             gateway.clone(),
             Arc::clone(&clock),
+            app_nodes::NodeDeploymentPorts {
+                authority: Arc::new(FakeNodeCertificateAuthority::new()),
+                cipher: Arc::new(FakeCipher),
+                panel_url: "https://panel.example.com".to_owned(),
+            },
         ));
         let audit_logs = Arc::new(InMemoryAuditLogRepository::default());
         let activity_service = Arc::new(app_operations::ActivityService::new(

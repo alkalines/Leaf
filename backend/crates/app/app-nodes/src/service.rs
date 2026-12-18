@@ -1,10 +1,18 @@
-//! `NodeService`: node administration and liveness.
+//! `NodeService`: node administration, liveness, configuration, and deployment.
 
 use std::sync::Arc;
 
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use domain_nodes::gateway::NodeGateway;
-use domain_nodes::{Node, NodeRepository, NodeScheme, NodeStatus};
+use domain_nodes::{
+    ENROLLMENT_TOKEN_PREFIX, ENROLLMENT_TOKEN_TTL_SECONDS, NODE_CREDENTIAL_PREFIX,
+    NODE_CREDENTIAL_TTL_SECONDS, NODE_READ_SCOPE, Node, NodeCertificateAuthority, NodeConfig,
+    NodeCredentialGrant, NodeRepository, NodeScheme, NodeStatus, REDACTED_VALUE,
+};
 use domain_servers::ServerRepository;
+use jiff::Timestamp;
+use leaf_kernel::cipher::SecretCipher;
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
@@ -102,12 +110,131 @@ pub struct NodeChanges {
 /// new servers quickly.
 pub const LIVENESS_WINDOW_SECONDS: i64 = 120;
 
-/// Node administration and liveness.
+/// The ports and public URL node configuration and deployment need.
+#[derive(Clone)]
+pub struct NodeDeploymentPorts {
+    /// Signs node certificate requests.
+    pub authority: Arc<dyn NodeCertificateAuthority>,
+    /// Encrypts credentials stored on the node record.
+    pub cipher: Arc<dyn SecretCipher>,
+    /// The panel's public base URL, embedded in deployment commands.
+    pub panel_url: String,
+}
+
+/// A node's configuration document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeConfigDocument {
+    /// The node id.
+    pub id: NodeId,
+    /// The operator-facing name.
+    pub name: String,
+    /// Host or IP the agent listens on.
+    pub hostname: String,
+    /// The agent's gRPC port.
+    pub port: u16,
+    /// Scheme the daemon API uses.
+    pub scheme: NodeScheme,
+    /// Whether the daemon sits behind a TLS-terminating proxy.
+    pub behind_proxy: bool,
+    /// Port the daemon listens on.
+    pub daemon_listen_port: u16,
+    /// Port clients reach the daemon on.
+    pub daemon_connect_port: u16,
+    /// Port the SFTP service listens on.
+    pub daemon_sftp_port: u16,
+    /// Optional hostname advertised for SFTP.
+    pub sftp_alias: Option<String>,
+    /// Directory holding server volumes.
+    pub base_directory: String,
+    /// Upload size limit in bytes.
+    pub upload_size_bytes: u64,
+    /// Whether the node is offered for automatic deployment.
+    pub public: bool,
+    /// Optional operator description.
+    pub description: Option<String>,
+    /// Tags used to match deployment requests.
+    pub tags: Vec<String>,
+    /// The panel's public base URL.
+    pub panel_url: String,
+    /// The node credential, or its redaction marker.
+    pub credential: Option<String>,
+    /// The credential scope.
+    pub credential_scope: Option<String>,
+    /// When the credential expires.
+    pub credential_expires_at: Option<Timestamp>,
+    /// The one-time enrollment token, or its redaction marker.
+    pub enrollment_token: Option<String>,
+    /// When the enrollment token expires.
+    pub enrollment_token_expires_at: Option<Timestamp>,
+    /// The CA certificate nodes trust.
+    pub ca_certificate: String,
+}
+
+/// A copyable deployment command and the credentials it carries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeDeployment {
+    /// The shell command an operator runs on the node.
+    pub command: String,
+    /// The panel's public base URL.
+    pub panel_url: String,
+    /// The node id.
+    pub node_id: NodeId,
+    /// The node credential.
+    pub credential: String,
+    /// The credential scope.
+    pub credential_scope: String,
+    /// When the credential expires.
+    pub credential_expires_at: Timestamp,
+    /// The one-time enrollment token.
+    pub enrollment_token: String,
+    /// When the enrollment token expires.
+    pub enrollment_expires_at: Timestamp,
+}
+
+/// A freshly issued node credential.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeCredential {
+    /// The credential secret.
+    pub token: String,
+    /// The credential scope.
+    pub scope: String,
+    /// When the credential expires.
+    pub expires_at: Timestamp,
+}
+
+/// A freshly issued one-time enrollment token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnrollmentToken {
+    /// The enrollment token.
+    pub token: String,
+    /// When the token expires.
+    pub expires_at: Timestamp,
+}
+
+/// The certificate material returned after signing a node's CSR.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnrollmentResult {
+    /// The signed node certificate, PEM encoded.
+    pub certificate_pem: String,
+    /// The CA certificate, PEM encoded.
+    pub ca_pem: String,
+}
+
+/// The outcome of a node update, including any push failure.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeUpdateOutcome {
+    /// The saved node.
+    pub node: Node,
+    /// Why the configuration could not be pushed, when it failed.
+    pub push_error: Option<String>,
+}
+/// Node administration, liveness, configuration, and deployment.
 pub struct NodeService {
     nodes: Arc<dyn NodeRepository>,
     servers: Arc<dyn ServerRepository>,
     gateway: Arc<dyn NodeGateway>,
     clock: Arc<dyn Clock>,
+    deployment: NodeDeploymentPorts,
 }
 
 impl NodeService {
@@ -118,12 +245,14 @@ impl NodeService {
         servers: Arc<dyn ServerRepository>,
         gateway: Arc<dyn NodeGateway>,
         clock: Arc<dyn Clock>,
+        deployment: NodeDeploymentPorts,
     ) -> Self {
         Self {
             nodes,
             servers,
             gateway,
             clock,
+            deployment,
         }
     }
 
@@ -179,6 +308,8 @@ impl NodeService {
         }
         node.set_tags(new.tags)?;
 
+        self.issue_credential(&mut node)?;
+
         self.nodes.create(&node).await?;
 
         Ok(node)
@@ -216,7 +347,11 @@ impl NodeService {
     ///
     /// Returns [`DomainError::NotFound`] for an unknown node and
     /// [`DomainError::Validation`] for a value the node rejects.
-    pub async fn update(&self, id: NodeId, changes: NodeChanges) -> Result<Node, DomainError> {
+    pub async fn update(
+        &self,
+        id: NodeId,
+        changes: NodeChanges,
+    ) -> Result<NodeUpdateOutcome, DomainError> {
         let mut node = self
             .nodes
             .find_by_id(id)
@@ -299,7 +434,15 @@ impl NodeService {
 
         self.nodes.update(&node).await?;
 
-        Ok(node)
+        let config = NodeConfig::from_node(&node);
+        let push_error = self
+            .gateway
+            .update_config(id, &config)
+            .await
+            .err()
+            .map(|error| error.to_string());
+
+        Ok(NodeUpdateOutcome { node, push_error })
     }
 
     /// Nodes that can host a server with the requested resources.
@@ -427,6 +570,295 @@ impl NodeService {
         Ok(node.status() == NodeStatus::Online)
     }
 
+    /// A node's configuration document.
+    ///
+    /// Credentials are redacted unless `include_credentials` is set, which the
+    /// HTTP layer does only for callers with node update permission.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown node and propagates
+    /// cipher failures.
+    pub async fn configuration(
+        &self,
+        id: NodeId,
+        include_credentials: bool,
+    ) -> Result<NodeConfigDocument, DomainError> {
+        let node = self.get(id).await?;
+        let now = self.clock.now();
+
+        let credential_active = node.has_credential()
+            && node
+                .credential_expires_at()
+                .is_some_and(|expires_at| expires_at > now);
+        let credential = if credential_active {
+            if include_credentials {
+                self.decrypt(node.credential_ciphertext())?
+            } else {
+                Some(REDACTED_VALUE.to_owned())
+            }
+        } else {
+            None
+        };
+
+        let enrollment_active = node.has_enrollment_token()
+            && node
+                .enrollment_token_expires_at()
+                .is_some_and(|expires_at| expires_at > now);
+        let enrollment_token = if enrollment_active {
+            if include_credentials {
+                self.decrypt(node.enrollment_token_ciphertext())?
+            } else {
+                Some(REDACTED_VALUE.to_owned())
+            }
+        } else {
+            None
+        };
+
+        Ok(NodeConfigDocument {
+            id: node.id(),
+            name: node.name().to_owned(),
+            hostname: node.hostname().to_owned(),
+            port: node.port(),
+            scheme: node.scheme(),
+            behind_proxy: node.is_behind_proxy(),
+            daemon_listen_port: node.daemon_listen_port(),
+            daemon_connect_port: node.daemon_connect_port(),
+            daemon_sftp_port: node.daemon_sftp_port(),
+            sftp_alias: node.sftp_alias().map(str::to_owned),
+            base_directory: node.base_directory().to_owned(),
+            upload_size_bytes: node.upload_size_bytes(),
+            public: node.is_public(),
+            description: node.description().map(str::to_owned),
+            tags: node.tags().iter().cloned().collect(),
+            panel_url: self.deployment.panel_url.clone(),
+            credential,
+            credential_scope: credential_active.then(|| NODE_READ_SCOPE.to_owned()),
+            credential_expires_at: if credential_active {
+                node.credential_expires_at()
+            } else {
+                None
+            },
+            enrollment_token,
+            enrollment_token_expires_at: if enrollment_active {
+                node.enrollment_token_expires_at()
+            } else {
+                None
+            },
+            ca_certificate: self.deployment.authority.ca_pem(),
+        })
+    }
+
+    /// Build the copyable deployment command for a node.
+    ///
+    /// The command carries the panel URL, the node id, a node-read credential,
+    /// and a freshly issued one-time enrollment token.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown node and propagates
+    /// cipher or storage failures.
+    pub async fn deployment(&self, id: NodeId) -> Result<NodeDeployment, DomainError> {
+        let mut node = self
+            .nodes
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("node"))?;
+        let now = self.clock.now();
+
+        let credential = match (node.credential_ciphertext(), node.credential_expires_at()) {
+            (Some(ciphertext), Some(expires_at)) if expires_at > now => {
+                self.deployment.cipher.decrypt(ciphertext)?
+            }
+            _ => self.issue_credential(&mut node)?.token,
+        };
+        let enrollment = self.issue_enrollment(&mut node)?;
+        self.nodes.update(&node).await?;
+
+        let panel_url = self.deployment.panel_url.trim_end_matches('/').to_owned();
+        let command = format!(
+            "leaf-agent enroll --panel-url {panel_url} --node-id {} --credential {credential} \
+             --credential-scope {NODE_READ_SCOPE} --enrollment-token {}",
+            node.id(),
+            enrollment.token
+        );
+        let credential_expires_at = node
+            .credential_expires_at()
+            .ok_or_else(|| DomainError::unavailable("node credential expiry"))?;
+
+        Ok(NodeDeployment {
+            command,
+            panel_url,
+            node_id: node.id(),
+            credential,
+            credential_scope: NODE_READ_SCOPE.to_owned(),
+            credential_expires_at,
+            enrollment_token: enrollment.token,
+            enrollment_expires_at: enrollment.expires_at,
+        })
+    }
+
+    /// Rotate a node's credential, invalidating the previous one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown node and propagates
+    /// cipher or storage failures.
+    pub async fn rotate_credential(&self, id: NodeId) -> Result<NodeCredential, DomainError> {
+        let mut node = self
+            .nodes
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("node"))?;
+        let credential = self.issue_credential(&mut node)?;
+        self.nodes.update(&node).await?;
+
+        Ok(credential)
+    }
+
+    /// Issue a fresh one-time enrollment token for a node.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown node and propagates
+    /// cipher or storage failures.
+    pub async fn issue_enrollment_token(&self, id: NodeId) -> Result<EnrollmentToken, DomainError> {
+        let mut node = self
+            .nodes
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("node"))?;
+        let token = self.issue_enrollment(&mut node)?;
+        self.nodes.update(&node).await?;
+
+        Ok(token)
+    }
+
+    /// Verify a node credential against the node's stored credential.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown node,
+    /// [`DomainError::Forbidden`] for a malformed, mismatched, or expired
+    /// credential, and propagates cipher failures.
+    pub async fn verify_credential(
+        &self,
+        id: NodeId,
+        token: &str,
+    ) -> Result<NodeCredentialGrant, DomainError> {
+        let node = self
+            .nodes
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("node"))?;
+        let now = self.clock.now();
+
+        if !token.starts_with(NODE_CREDENTIAL_PREFIX) {
+            return Err(DomainError::Forbidden);
+        }
+        let Some(ciphertext) = node.credential_ciphertext() else {
+            return Err(DomainError::Forbidden);
+        };
+        let Some(expires_at) = node.credential_expires_at() else {
+            return Err(DomainError::Forbidden);
+        };
+        if expires_at <= now {
+            return Err(DomainError::Forbidden);
+        }
+        let stored = self.deployment.cipher.decrypt(ciphertext)?;
+        if !constant_time_eq(token, &stored) {
+            return Err(DomainError::Forbidden);
+        }
+
+        Ok(NodeCredentialGrant::new(id, NODE_READ_SCOPE))
+    }
+
+    /// Sign a node's CSR after verifying its one-time enrollment token.
+    ///
+    /// A successful enrollment consumes the token; a failed signature leaves it
+    /// usable.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown node,
+    /// [`DomainError::Forbidden`] for a malformed, mismatched, expired, or
+    /// already-used token, and propagates CA, cipher, and storage failures.
+    pub async fn enroll(
+        &self,
+        id: NodeId,
+        token: &str,
+        csr_pem: &str,
+    ) -> Result<EnrollmentResult, DomainError> {
+        let mut node = self
+            .nodes
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("node"))?;
+        let now = self.clock.now();
+
+        if !token.starts_with(ENROLLMENT_TOKEN_PREFIX) {
+            return Err(DomainError::Forbidden);
+        }
+        let Some(ciphertext) = node.enrollment_token_ciphertext() else {
+            return Err(DomainError::Forbidden);
+        };
+        let Some(expires_at) = node.enrollment_token_expires_at() else {
+            return Err(DomainError::Forbidden);
+        };
+        if expires_at <= now {
+            return Err(DomainError::Forbidden);
+        }
+        let stored = self.deployment.cipher.decrypt(ciphertext)?;
+        if !constant_time_eq(token, &stored) {
+            return Err(DomainError::Forbidden);
+        }
+
+        let certificate_pem = self
+            .deployment
+            .authority
+            .sign_node_csr(node.name(), csr_pem)
+            .await?;
+        node.clear_enrollment_token();
+        self.nodes.update(&node).await?;
+
+        Ok(EnrollmentResult {
+            certificate_pem,
+            ca_pem: self.deployment.authority.ca_pem(),
+        })
+    }
+
+    /// Issue and store a new credential for `node`.
+    fn issue_credential(&self, node: &mut Node) -> Result<NodeCredential, DomainError> {
+        let token = random_token(NODE_CREDENTIAL_PREFIX);
+        let expires_at = expiry_after(self.clock.now(), NODE_CREDENTIAL_TTL_SECONDS)?;
+        let ciphertext = self.deployment.cipher.encrypt(&token)?;
+        node.set_credential(ciphertext, expires_at)?;
+
+        Ok(NodeCredential {
+            token,
+            scope: NODE_READ_SCOPE.to_owned(),
+            expires_at,
+        })
+    }
+
+    /// Issue and store a new one-time enrollment token for `node`.
+    fn issue_enrollment(&self, node: &mut Node) -> Result<EnrollmentToken, DomainError> {
+        let token = random_token(ENROLLMENT_TOKEN_PREFIX);
+        let expires_at = expiry_after(self.clock.now(), ENROLLMENT_TOKEN_TTL_SECONDS)?;
+        let ciphertext = self.deployment.cipher.encrypt(&token)?;
+        node.set_enrollment_token(ciphertext, expires_at)?;
+
+        Ok(EnrollmentToken { token, expires_at })
+    }
+
+    /// Decrypt a stored secret, when present.
+    fn decrypt(&self, ciphertext: Option<&str>) -> Result<Option<String>, DomainError> {
+        match ciphertext {
+            Some(text) => self.deployment.cipher.decrypt(text).map(Some),
+            None => Ok(None),
+        }
+    }
+
     /// Downgrade a node whose last report is older than the liveness window.
     fn apply_liveness(&self, node: &mut Node) {
         let Some(last_seen) = node.last_seen() else {
@@ -442,4 +874,30 @@ impl NodeService {
             node.set_status(NodeStatus::Offline);
         }
     }
+}
+
+/// A fresh random token with its scope prefix.
+fn random_token(prefix: &str) -> String {
+    let bytes: [u8; 32] = rand::random();
+    format!("{prefix}{}", URL_SAFE_NO_PAD.encode(bytes))
+}
+
+/// An instant `seconds` after `now`.
+fn expiry_after(now: Timestamp, seconds: i64) -> Result<Timestamp, DomainError> {
+    Timestamp::from_second(now.as_second() + seconds)
+        .map_err(|_| DomainError::unavailable("node credential expiry"))
+}
+
+/// Compare two secrets without short-circuiting on the first difference.
+fn constant_time_eq(left: &str, right: &str) -> bool {
+    let left = left.as_bytes();
+    let right = right.as_bytes();
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (a, b) in left.iter().zip(right) {
+        diff |= a ^ b;
+    }
+    diff == 0
 }

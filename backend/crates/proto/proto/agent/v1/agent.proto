@@ -9,6 +9,9 @@ service NodeAgent {
   // serves, and the versions of the software it runs.
   rpc GetNodeInfo(NodeInfoRequest) returns (NodeInfo);
 
+  // Push the node's configuration to the agent.
+  rpc UpdateNodeConfig(UpdateNodeConfigRequest) returns (UpdateNodeConfigResponse);
+
   // Node-level resource readings, repeated until the caller cancels.
   rpc StreamNodeStats(NodeStatsRequest) returns (stream NodeStats);
 
@@ -151,6 +154,26 @@ message InstanceSpec {
 }
 
 message NodeInfoRequest {}
+
+message UpdateNodeConfigRequest {
+  string node_id = 1;
+  string name = 2;
+  string hostname = 3;
+  int32 port = 4;
+  string scheme = 5;
+  bool behind_proxy = 6;
+  int32 daemon_listen_port = 7;
+  int32 daemon_connect_port = 8;
+  int32 daemon_sftp_port = 9;
+  string sftp_alias = 10;
+  string base_directory = 11;
+  int64 upload_size_bytes = 12;
+  bool public = 13;
+  string description = 14;
+  repeated string tags = 15;
+}
+
+message UpdateNodeConfigResponse {}
 
 message NodeInfo {
   string node_id = 1;

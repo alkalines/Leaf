@@ -1202,3 +1202,395 @@ async fn deployable_nodes_filter_by_public_flag_and_tags() {
     let nodes: Vec<serde_json::Value> = serde_json::from_slice(&bytes).expect("json");
     assert_eq!(nodes.len(), 2, "private nodes are not deployable");
 }
+
+#[tokio::test]
+async fn configuration_document_contains_address_ports_and_base_directory() {
+    let harness = Harness::new(NodeId::new());
+    let (app, cookie) = admin_cookie(&harness).await;
+    let created = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/nodes")
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"name":"node-a","hostname":"10.0.0.5","port":7171,"location":"rack-a","base_directory":"/srv/leaf","daemon_sftp_port":2222}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let node_id = node_json(created).await["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+
+    let response = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/nodes/{node_id}/configuration"))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let document = node_json(response).await;
+    assert_eq!(document["hostname"], "10.0.0.5");
+    assert_eq!(document["port"], 7171);
+    assert_eq!(document["daemon_listen_port"], 8080);
+    assert_eq!(document["daemon_connect_port"], 8080);
+    assert_eq!(document["daemon_sftp_port"], 2222);
+    assert_eq!(document["base_directory"], "/srv/leaf");
+    assert_eq!(document["panel_url"], "https://panel.example.com");
+    assert!(
+        document["credential"]
+            .as_str()
+            .expect("a credential")
+            .starts_with("leafnode_read_")
+    );
+}
+
+#[tokio::test]
+async fn configuration_redacts_credentials_without_update_permission() {
+    let harness = Harness::new(NodeId::new());
+    let (app, admin) = admin_cookie(&harness).await;
+    let created = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/nodes")
+            .header("cookie", &admin)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"name":"node-a","hostname":"10.0.0.5","port":7171,"location":"rack-a"}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    let node_id = node_json(created).await["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+
+    let viewer = harness
+        .state
+        .auth
+        .register("viewer@example.com", "pw")
+        .await
+        .expect("registers");
+    harness
+        .grant(viewer.id(), domain_access::Permission::NodeView)
+        .await;
+    let viewer_cookie = login(&app, "viewer@example.com", "pw").await;
+
+    let full = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/nodes/{node_id}/configuration"))
+            .header("cookie", &admin)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    let full = node_json(full).await;
+    let credential = full["credential"].as_str().expect("a credential");
+
+    let redacted = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/nodes/{node_id}/configuration"))
+            .header("cookie", &viewer_cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(redacted.status(), StatusCode::OK);
+    let redacted = node_json(redacted).await;
+    assert_eq!(redacted["credential"], "[redacted]");
+    assert_ne!(redacted["credential"], credential);
+    assert_eq!(redacted["credential_scope"], "node-read");
+}
+
+#[tokio::test]
+async fn deployment_command_includes_panel_url_node_id_and_node_read_credential() {
+    let harness = Harness::new(NodeId::new());
+    let (app, cookie) = admin_cookie(&harness).await;
+    let created = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/nodes")
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"name":"node-a","hostname":"10.0.0.5","port":7171,"location":"rack-a"}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    let node_id = node_json(created).await["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+
+    let response = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/nodes/{node_id}/deployment"))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let deployment = node_json(response).await;
+    let command = deployment["command"].as_str().expect("a command");
+    let credential = deployment["credential"].as_str().expect("a credential");
+    assert!(command.contains("https://panel.example.com"), "{command}");
+    assert!(command.contains(&node_id), "{command}");
+    assert!(command.contains(credential), "{command}");
+    assert!(command.contains("node-read"), "{command}");
+    assert!(credential.starts_with("leafnode_read_"));
+    assert_eq!(deployment["credential_scope"], "node-read");
+    assert!(
+        deployment["enrollment_token"]
+            .as_str()
+            .expect("a token")
+            .starts_with("leafenroll_")
+    );
+}
+
+#[tokio::test]
+async fn rotating_the_credential_invalidates_the_previous_one() {
+    let harness = Harness::new(NodeId::new());
+    let (app, cookie) = admin_cookie(&harness).await;
+    let created = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/nodes")
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"name":"node-a","hostname":"10.0.0.5","port":7171,"location":"rack-a"}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    let node_id = node_json(created).await["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let configuration = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/nodes/{node_id}/configuration"))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    let old = node_json(configuration).await["credential"]
+        .as_str()
+        .expect("a credential")
+        .to_owned();
+
+    let accepted = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/node-agent/nodes/{node_id}/configuration"))
+            .header("authorization", format!("Bearer {old}"))
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(accepted.status(), StatusCode::OK);
+
+    let rotated = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/nodes/{node_id}/rotate-credential"))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(rotated.status(), StatusCode::OK);
+    let rotated = node_json(rotated).await;
+    let new = rotated["credential"].as_str().expect("a credential");
+    assert_ne!(new, old);
+    assert_eq!(rotated["scope"], "node-read");
+
+    let rejected = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/node-agent/nodes/{node_id}/configuration"))
+            .header("authorization", format!("Bearer {old}"))
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(rejected.status(), StatusCode::UNAUTHORIZED);
+
+    let accepted = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/node-agent/nodes/{node_id}/configuration"))
+            .header("authorization", format!("Bearer {new}"))
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(accepted.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn enrollment_token_is_one_time_and_csr_is_signed() {
+    let harness = Harness::new(NodeId::new());
+    let (app, cookie) = admin_cookie(&harness).await;
+    let created = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/nodes")
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"name":"node-a","hostname":"10.0.0.5","port":7171,"location":"rack-a"}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    let node_id = node_json(created).await["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let token_response = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/nodes/{node_id}/enrollment-token"))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(token_response.status(), StatusCode::OK);
+    let token = node_json(token_response).await["token"]
+        .as_str()
+        .expect("a token")
+        .to_owned();
+
+    let bad_csr = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/nodes/{node_id}/enroll"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({"token": token, "csr_pem": ""}).to_string(),
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(bad_csr.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let enrolled = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/nodes/{node_id}/enroll"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "token": token,
+                    "csr_pem": "-----BEGIN CERTIFICATE REQUEST-----\nfake\n-----END CERTIFICATE REQUEST-----"
+                })
+                .to_string(),
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(enrolled.status(), StatusCode::OK);
+    let enrolled = node_json(enrolled).await;
+    assert!(
+        enrolled["certificate_pem"]
+            .as_str()
+            .expect("a certificate")
+            .contains("node-a")
+    );
+    assert!(
+        enrolled["ca_pem"]
+            .as_str()
+            .expect("the CA")
+            .contains("fake-ca")
+    );
+
+    let reused = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/nodes/{node_id}/enroll"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({"token": token, "csr_pem": "another-csr"}).to_string(),
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(reused.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn push_failure_still_saves_the_node_update() {
+    let harness = Harness::new(NodeId::new());
+    let (app, cookie) = admin_cookie(&harness).await;
+    let created = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/nodes")
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"name":"node-a","hostname":"10.0.0.5","port":7171,"location":"rack-a"}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    let node_id = node_json(created).await["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+
+    let updated = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!("/api/v1/nodes/{node_id}"))
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"base_directory":"/srv/updated"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(updated.status(), StatusCode::OK);
+    let updated = node_json(updated).await;
+    assert_eq!(updated["base_directory"], "/srv/updated");
+    assert_eq!(updated["push"]["pushed"], false);
+    assert!(updated["push"]["error"].as_str().is_some());
+
+    let saved = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/nodes/{node_id}"))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(node_json(saved).await["base_directory"], "/srv/updated");
+}

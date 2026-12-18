@@ -36,6 +36,12 @@ impl NodeRepository for PgNodeRepository {
             status: Set(node.status().as_str().to_owned()),
             last_seen: Set(node.last_seen().map(to_db_timestamp)),
             certificate_fingerprint: Set(node.certificate_fingerprint().map(str::to_owned)),
+            credential_ciphertext: Set(node.credential_ciphertext().map(str::to_owned)),
+            credential_expires_at: Set(node.credential_expires_at().map(to_db_timestamp)),
+            enrollment_token_ciphertext: Set(node.enrollment_token_ciphertext().map(str::to_owned)),
+            enrollment_token_expires_at: Set(node
+                .enrollment_token_expires_at()
+                .map(to_db_timestamp)),
             kinds: Set(Some(serde_json::json!(node.kinds()))),
             memory_total_mb: Set(to_db_capacity(node.memory_total_mb())),
             disk_total_gb: Set(to_db_capacity(node.disk_total_gb())),
@@ -96,6 +102,12 @@ impl NodeRepository for PgNodeRepository {
         active.status = Set(node.status().as_str().to_owned());
         active.last_seen = Set(node.last_seen().map(to_db_timestamp));
         active.certificate_fingerprint = Set(node.certificate_fingerprint().map(str::to_owned));
+        active.credential_ciphertext = Set(node.credential_ciphertext().map(str::to_owned));
+        active.credential_expires_at = Set(node.credential_expires_at().map(to_db_timestamp));
+        active.enrollment_token_ciphertext =
+            Set(node.enrollment_token_ciphertext().map(str::to_owned));
+        active.enrollment_token_expires_at =
+            Set(node.enrollment_token_expires_at().map(to_db_timestamp));
         active.kinds = Set(Some(serde_json::json!(node.kinds())));
         active.memory_total_mb = Set(to_db_capacity(node.memory_total_mb()));
         active.disk_total_gb = Set(to_db_capacity(node.disk_total_gb()));
@@ -179,6 +191,24 @@ fn to_domain(row: node::Model) -> Result<Node, DomainError> {
     node.set_description(row.description);
     node.set_tags(from_string_json(&row.tags))?;
     node.set_certificate_fingerprint(row.certificate_fingerprint);
+    if let Some(ciphertext) = row.credential_ciphertext {
+        let expires_at = row
+            .credential_expires_at
+            .map(from_db_timestamp)
+            .ok_or_else(|| {
+                DomainError::validation("credential_expires_at", "missing with credential")
+            })?;
+        node.set_credential(ciphertext, expires_at)?;
+    }
+    if let Some(ciphertext) = row.enrollment_token_ciphertext {
+        let expires_at = row
+            .enrollment_token_expires_at
+            .map(from_db_timestamp)
+            .ok_or_else(|| {
+                DomainError::validation("enrollment_token_expires_at", "missing with token")
+            })?;
+        node.set_enrollment_token(ciphertext, expires_at)?;
+    }
     node.set_last_seen(row.last_seen.map(from_db_timestamp));
     if let Some(kinds) = row
         .kinds

@@ -2,4 +2,8 @@
 
 pub mod service;
 
-pub use service::{LIVENESS_WINDOW_SECONDS, NewNode, NodeChanges, NodeService};
+pub use service::{
+    EnrollmentResult, EnrollmentToken, LIVENESS_WINDOW_SECONDS, NewNode, NodeChanges,
+    NodeConfigDocument, NodeCredential, NodeDeployment, NodeDeploymentPorts, NodeService,
+    NodeUpdateOutcome,
+};

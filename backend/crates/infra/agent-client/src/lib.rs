@@ -10,6 +10,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use domain_nodes::config::NodeConfig;
 use domain_nodes::gateway::{
     ConsoleFrame, InstanceRequest, InstanceStats, NodeGateway, NodeInfo, NodeStats, PowerAction,
 };
@@ -264,6 +265,38 @@ impl NodeGateway for AgentPool {
             memory_used_mb: reading.memory_used_mb,
             memory_total_mb: reading.memory_total_mb,
         })
+    }
+
+    async fn update_config(&self, node: NodeId, config: &NodeConfig) -> Result<(), DomainError> {
+        let request = v1::UpdateNodeConfigRequest {
+            node_id: config.node_id.to_string(),
+            name: config.name.clone(),
+            hostname: config.hostname.clone(),
+            port: i32::from(config.port),
+            scheme: config.scheme.as_str().to_owned(),
+            behind_proxy: config.behind_proxy,
+            daemon_listen_port: i32::from(config.daemon_listen_port),
+            daemon_connect_port: i32::from(config.daemon_connect_port),
+            daemon_sftp_port: i32::from(config.daemon_sftp_port),
+            sftp_alias: config.sftp_alias.clone().unwrap_or_default(),
+            base_directory: config.base_directory.clone(),
+            upload_size_bytes: i64::try_from(config.upload_size_bytes).unwrap_or(i64::MAX),
+            public: config.public,
+            description: config.description.clone().unwrap_or_default(),
+            tags: config.tags.clone(),
+        };
+
+        self.call(node, |mut client| {
+            let request = request.clone();
+            async move {
+                client
+                    .update_node_config(request)
+                    .await
+                    .map(tonic::Response::into_inner)
+            }
+        })
+        .await
+        .map(|_response| ())
     }
 
     async fn create_instance(

@@ -49,7 +49,7 @@ use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, RoleId, UserId};
 use panel_adapters::{
     AcmeChallenges, CertificateService, HttpEggCatalogSource, HttpEggUpdateSource,
-    HttpUpdateSource, LdapDirectoryAuthenticator, PgDatabaseMaintenance, SmtpMailer,
+    HttpUpdateSource, LdapDirectoryAuthenticator, NodePki, PgDatabaseMaintenance, SmtpMailer,
     SqlxDatabaseHost, SystemHealthProbe, SystemPanelHost,
 };
 use persistence::{
@@ -652,11 +652,18 @@ async fn build_state(
         auth.clone(),
         access.clone(),
     ));
+    let authority = CertificateAuthority::load(&config.pki_dir)
+        .with_context(|| format!("loading the certificate authority from {}", config.pki_dir))?;
     let node_service = Arc::new(NodeService::new(
         nodes.clone(),
         servers.clone(),
         gateway.clone(),
         Arc::clone(&clock),
+        app_nodes::NodeDeploymentPorts {
+            authority: Arc::new(NodePki::new(authority)),
+            cipher: cipher.clone(),
+            panel_url: config.mail.public_url.clone(),
+        },
     ));
 
     let audit_logs = Arc::new(PgAuditLogRepository::new(connection.clone()));

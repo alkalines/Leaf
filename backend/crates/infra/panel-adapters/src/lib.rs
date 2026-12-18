@@ -11,6 +11,7 @@ pub mod egg_updates;
 pub mod health;
 pub mod host;
 pub mod mail;
+pub mod node_pki;
 pub mod updates;
 
 pub use certificates::{AcmeChallenges, CertificateService};
@@ -22,4 +23,5 @@ pub use egg_updates::HttpEggUpdateSource;
 pub use health::SystemHealthProbe;
 pub use host::SystemPanelHost;
 pub use mail::SmtpMailer;
+pub use node_pki::NodePki;
 pub use updates::HttpUpdateSource;

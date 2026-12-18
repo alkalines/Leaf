@@ -171,6 +171,7 @@ mod tests {
             methods,
             [
                 "GetNodeInfo",
+                "UpdateNodeConfig",
                 "StreamNodeStats",
                 "StreamInstanceStats",
                 "CreateInstance",
@@ -257,6 +258,7 @@ mod tests {
             streaming,
             [
                 ("GetNodeInfo", false, false),
+                ("UpdateNodeConfig", false, false),
                 ("StreamNodeStats", true, false),
                 ("StreamInstanceStats", true, false),
                 ("CreateInstance", true, false),

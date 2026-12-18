@@ -49,6 +49,7 @@ where
     lists_every_node(build().await.as_ref()).await;
     reports_a_missing_node_as_absent(build().await.as_ref()).await;
     round_trips_kinds_and_capacity(build().await.as_ref()).await;
+    round_trips_credentials(build().await.as_ref()).await;
     round_trips_connection_and_service_fields(build().await.as_ref()).await;
 }
 
@@ -185,6 +186,37 @@ async fn round_trips_connection_and_service_fields(repository: &dyn NodeReposito
         .expect("the node is present");
     assert_eq!(updated, stored);
     assert_eq!(updated.daemon_listen_port(), 9555);
+}
+
+async fn round_trips_credentials(repository: &dyn NodeRepository) {
+    let mut stored = node("credentials");
+    let expires = "2026-12-16T10:00:00Z"
+        .parse::<jiff::Timestamp>()
+        .expect("a valid instant");
+    stored
+        .set_credential("cipher-credential".to_owned(), expires)
+        .expect("valid credential");
+    stored
+        .set_enrollment_token("cipher-enrollment".to_owned(), expires)
+        .expect("valid enrollment token");
+    repository.create(&stored).await.expect("create succeeds");
+
+    let found = repository
+        .find_by_id(stored.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the node is present");
+    assert_eq!(found, stored);
+
+    stored.clear_enrollment_token();
+    repository.update(&stored).await.expect("update succeeds");
+    let updated = repository
+        .find_by_id(stored.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the node is present");
+    assert_eq!(updated, stored);
+    assert!(!updated.has_enrollment_token());
 }
 
 async fn deletes_a_node(repository: &dyn NodeRepository) {
