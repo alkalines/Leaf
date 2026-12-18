@@ -1,13 +1,14 @@
 import { Link, useNavigate } from "@tanstack/react-router"
 import { cn } from "cn"
 import {
+  ArrowLeft,
   Briefcase,
   Globe,
   KeyRound,
-  LayoutDashboard,
   LogOut,
   Palette,
   Shield,
+  ShieldUser,
   User2,
 } from "lucide-react"
 import { useState } from "react"
@@ -35,8 +36,9 @@ export type UserButtonProps = {
 }
 
 /// The topbar account menu: the trigger is only the account icon, while the
-/// menu holds identity, account and settings links, theme and language, the
-/// administration entry for administrators, and sign out.
+/// menu holds identity, account and settings links, the administration entry
+/// (or the way out of the administration area), theme, API keys, language, and
+/// logout.
 export function UserButton({
   className,
   align = "end",
@@ -49,6 +51,7 @@ export function UserButton({
   const session = useSession()
   const account = session.data
   const [menuOpen, setMenuOpen] = useState(false)
+  const showAdminEntry = inAdmin || Boolean(account && canAccessAdmin(account))
 
   async function signOut() {
     try {
@@ -107,27 +110,31 @@ export function UserButton({
           </Link>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <ThemeToggleItem />
-        {!inAdmin && account && canAccessAdmin(account) ? (
-          <DropdownMenuItem asChild className="font-medium">
-            <Link to="/admin" onClick={() => setMenuOpen(false)}>
-              <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
-                <LayoutDashboard className="size-3.5" />
-              </span>
-              <span>Admin dashboard</span>
-              <span
-                aria-hidden="true"
-                className="ml-auto text-xs text-muted-foreground"
-              >
-                →
-              </span>
-            </Link>
-          </DropdownMenuItem>
+        {showAdminEntry ? (
+          <>
+            {inAdmin ? (
+              <DropdownMenuItem asChild>
+                <Link to="/" onClick={() => setMenuOpen(false)}>
+                  <ArrowLeft className="text-muted-foreground" />
+                  Leave Admin Dashboard
+                </Link>
+              </DropdownMenuItem>
+            ) : (
+              <DropdownMenuItem asChild>
+                <Link to="/admin" onClick={() => setMenuOpen(false)}>
+                  <ShieldUser className="text-muted-foreground" />
+                  Admin Dashboard
+                </Link>
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuSeparator />
+          </>
         ) : null}
+        <ThemeToggleItem />
         <DropdownMenuItem asChild>
           <Link to="/settings/security" onClick={() => setMenuOpen(false)}>
             <KeyRound className="text-muted-foreground" />
-            API keys
+            API Keys
           </Link>
         </DropdownMenuItem>
         <DropdownMenuItem asChild>
@@ -146,7 +153,7 @@ export function UserButton({
           onClick={() => void signOut()}
         >
           <LogOut className="text-muted-foreground" />
-          Sign out
+          Logout
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

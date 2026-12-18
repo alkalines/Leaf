@@ -26,7 +26,7 @@ test("capture the panel", async ({ page }) => {
 
   // A node, which the worker's heartbeat turns online.
   await page.getByRole("button", { name: "Account menu" }).click()
-  await page.getByRole("menuitem", { name: "Admin dashboard" }).click()
+  await page.getByRole("menuitem", { name: "Admin Dashboard" }).click()
   await page.getByRole("button", { name: "Infrastructure" }).click()
   await page.getByRole("link", { name: "Nodes", exact: true }).click()
   await page.locator("#node-name").fill("agent")
@@ -123,7 +123,7 @@ test("capture the panel", async ({ page }) => {
   await page.screenshot({ path: `${shots}/08-account.png` })
 
   await page.getByRole("button", { name: "Account menu" }).click()
-  await page.getByRole("menuitem", { name: "Admin dashboard" }).click()
+  await page.getByRole("menuitem", { name: "Admin Dashboard" }).click()
   await page.getByRole("button", { name: "Directory" }).click()
   await page.getByRole("link", { name: "Users", exact: true }).click()
   await expect(

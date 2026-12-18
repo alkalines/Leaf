@@ -25,7 +25,7 @@ test("an administrator manages media, storage, backups, and sees the parity sect
   // Every administration section the root administrator holds is in the
   // category navigation.
   await page.getByRole("button", { name: "Account menu" }).click()
-  await page.getByRole("menuitem", { name: "Admin dashboard" }).click()
+  await page.getByRole("menuitem", { name: "Admin Dashboard" }).click()
   for (const [category, links] of [
     ["Infrastructure", ["Nodes", "Storage", "Network", "Firewalls", "Backups"]],
     ["Monitoring", ["Monitoring", "Operations"]],
@@ -167,7 +167,7 @@ test("a non-root administrator without a grant sees only the permitted sections"
   expect(assigned.ok()).toBeTruthy()
 
   await page.getByRole("button", { name: "Account menu" }).click()
-  await page.getByRole("menuitem", { name: "Sign out" }).click()
+  await page.getByRole("menuitem", { name: "Logout" }).click()
   await page.goto("/auth/sign-in")
   await page.getByLabel("Email or username").fill(email)
   await page.getByLabel("Password", { exact: true }).fill(password)
@@ -178,7 +178,7 @@ test("a non-root administrator without a grant sees only the permitted sections"
 
   // Only the granted category and section are in the administration menu.
   await page.getByRole("button", { name: "Account menu" }).click()
-  await page.getByRole("menuitem", { name: "Admin dashboard" }).click()
+  await page.getByRole("menuitem", { name: "Admin Dashboard" }).click()
   await expect(
     page.getByRole("button", { name: "Infrastructure" }),
   ).toHaveCount(0)

@@ -15,6 +15,13 @@ import { renderApp } from "@/test/render"
 /// icon-only topbar user menu, and the dedicated administration shell.
 let panel: Panel
 
+/// Whether `first` precedes `second` in document order.
+function isBefore(first: Element, second: Element): boolean {
+  return Boolean(
+    first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING,
+  )
+}
+
 const admin = {
   id: "6a1c1f1e-0000-4000-8000-000000000001",
   email: "admin@example.com",
@@ -128,22 +135,66 @@ describe("the normal application shell", () => {
       "Security",
       "Appearance",
       "Organizations",
-      "Admin dashboard",
-      "Sign out",
+      "Admin Dashboard",
+      "API Keys",
+      "Language",
+      "Logout",
     ]) {
-      expect(screen.getByRole("menuitem", { name })).toBeInTheDocument()
+      expect(
+        screen.getByRole("menuitem", { name: new RegExp(name) }),
+      ).toBeInTheDocument()
     }
 
-    const labels = screen
-      .getAllByRole("menuitem")
-      .map((item) => item.textContent ?? "")
-    const themeIndex = labels.findIndex((label) => label.includes("Theme"))
-    const adminIndex = labels.findIndex((label) =>
-      label.includes("Admin dashboard"),
+    const items = screen.getAllByRole("menuitem")
+    const orderedLabels = [
+      "Account",
+      "Security",
+      "Appearance",
+      "Organizations",
+      "Admin Dashboard",
+      "Theme",
+      "API Keys",
+      "Language",
+      "Logout",
+    ]
+    let previous = -1
+    for (const label of orderedLabels) {
+      const index = items.findIndex((item) =>
+        (item.textContent ?? "").startsWith(label),
+      )
+      expect(index, label).toBeGreaterThan(previous)
+      previous = index
+    }
+
+    const organizations = screen.getByRole("menuitem", {
+      name: "Organizations",
+    })
+    const adminItem = screen.getByRole("menuitem", { name: "Admin Dashboard" })
+    const themeItem = items.find((item) =>
+      (item.textContent ?? "").startsWith("Theme"),
     )
-    const apiKeysIndex = labels.findIndex((label) => label.includes("API keys"))
-    expect(themeIndex).toBeLessThan(adminIndex)
-    expect(adminIndex).toBeLessThan(apiKeysIndex)
+    if (!themeItem) throw new Error("Theme menu item is missing")
+    const language = screen.getByRole("menuitem", { name: /Language/ })
+    const logout = screen.getByRole("menuitem", { name: "Logout" })
+    const separators = screen.getAllByRole("separator")
+    expect(
+      separators.some(
+        (separator) =>
+          isBefore(organizations, separator) && isBefore(separator, adminItem),
+      ),
+    ).toBe(true)
+    expect(
+      separators.some(
+        (separator) =>
+          isBefore(adminItem, separator) && isBefore(separator, themeItem),
+      ),
+    ).toBe(true)
+    expect(
+      separators.some(
+        (separator) =>
+          isBefore(language, separator) && isBefore(separator, logout),
+      ),
+    ).toBe(true)
   })
 
   it("summarizes the dashboard with stat cards and an empty state", async () => {
@@ -179,7 +230,10 @@ describe("the normal application shell", () => {
     )
 
     expect(
-      screen.queryByRole("menuitem", { name: "Admin dashboard" }),
+      screen.queryByRole("menuitem", { name: "Admin Dashboard" }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("menuitem", { name: "Leave Admin Dashboard" }),
     ).not.toBeInTheDocument()
   })
 
@@ -195,7 +249,7 @@ describe("the normal application shell", () => {
       await screen.findByRole("button", { name: "Account menu" }),
     )
     await userEvent.click(
-      screen.getByRole("menuitem", { name: "Admin dashboard" }),
+      screen.getByRole("menuitem", { name: "Admin Dashboard" }),
     )
 
     expect(
@@ -225,10 +279,14 @@ describe("the administration shell", () => {
       within(adminNav).queryByRole("link", { name: "Overview" }),
     ).not.toBeInTheDocument()
     const sidebar = screen.getByRole("complementary")
-    expect(within(sidebar).getByRole("link", { name: /Leaf/ })).toHaveAttribute(
-      "href",
-      "/admin",
-    )
+    const brandLink = within(sidebar).getByRole("link", { name: /Leaf/ })
+    expect(brandLink).toHaveAttribute("href", "/admin")
+    const backLink = within(sidebar).getByRole("link", {
+      name: "Back to dashboard",
+    })
+    expect(backLink).toHaveAttribute("href", "/")
+    expect(isBefore(brandLink, backLink)).toBe(true)
+    expect(isBefore(backLink, adminNav)).toBe(true)
 
     const infrastructure = within(adminNav).getByRole("button", {
       name: "Infrastructure",
@@ -293,9 +351,6 @@ describe("the administration shell", () => {
     ).toHaveAttribute("href", "/admin/audit-logs")
 
     expect(
-      within(sidebar).getByRole("link", { name: "Back to dashboard" }),
-    ).toHaveAttribute("href", "/")
-    expect(
       screen.getAllByRole("banner").every(
         (banner) =>
           within(banner).queryByRole("link", {
@@ -303,6 +358,29 @@ describe("the administration shell", () => {
           }) === null,
       ),
     ).toBe(true)
+  })
+
+  it("leaves the administration area from the account menu", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/nodes", () => json(page([node])))
+
+    renderApp("/admin/nodes")
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Account menu" }),
+    )
+
+    expect(
+      screen.queryByRole("menuitem", { name: "Admin Dashboard" }),
+    ).not.toBeInTheDocument()
+    const leave = screen.getByRole("menuitem", {
+      name: "Leave Admin Dashboard",
+    })
+    expect(leave).toHaveAttribute("href", "/")
+    await userEvent.click(leave)
+    expect(
+      await screen.findByRole("heading", { name: "Dashboard" }),
+    ).toBeInTheDocument()
   })
 
   it("shows operational metrics on the administration overview", async () => {

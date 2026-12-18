@@ -83,3 +83,5 @@
 
 - [x] 15.1 Render `ResourceTable` loading with skeleton rows, per-column skeleton cells, and pagination placeholders instead of a spinner; write a red component test first, then verify it passes.
 - [x] 15.2 Parse `page` and `per_page` from query strings in `SearchPageQuery` so flattened list queries accept them; add a red router test for `/api/v1/admin/servers` and `/api/v1/servers`.
+- [x] 15.3 Place Back to dashboard at the top of the administration sidebar directly below the brand link; write a red shell test first, then verify it passes.
+- [x] 15.4 Reorder the account menu to Account, Security, Appearance, Organizations, Admin Dashboard, Theme, API Keys, Language, and Logout with separators between the groups, replace the Admin Dashboard icon, and show Leave Admin Dashboard inside administration; write red shell tests first, then verify they pass.

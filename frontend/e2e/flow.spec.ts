@@ -33,7 +33,7 @@ test("an administrator brings a node online and a user runs a server on it", asy
   // A node, which the worker's heartbeat turns online. The name is the
   // certificate the mock agent serves, so it is the one the recipe issued.
   await page.getByRole("button", { name: "Account menu" }).click()
-  await page.getByRole("menuitem", { name: "Admin dashboard" }).click()
+  await page.getByRole("menuitem", { name: "Admin Dashboard" }).click()
   await page.getByRole("button", { name: "Infrastructure" }).click()
   await page.getByRole("link", { name: "Nodes", exact: true }).click()
   await page.locator("#node-name").fill("agent")
@@ -48,7 +48,7 @@ test("an administrator brings a node online and a user runs a server on it", asy
   })
 
   await page.getByRole("button", { name: "Account menu" }).click()
-  await page.getByRole("menuitem", { name: "Sign out" }).click()
+  await page.getByRole("menuitem", { name: "Logout" }).click()
 
   // The account that owns the server, registered through the screen.
   await page.goto("/auth/sign-up")

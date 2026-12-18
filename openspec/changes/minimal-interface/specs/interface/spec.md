@@ -37,11 +37,11 @@ Interface text SHALL be concise and direct: titles and labels name the thing or 
 - **THEN** the empty state states the reason and the next action without promotional wording
 
 ### Requirement: Administration shell navigation
-Administration routes SHALL render a dedicated shell that replaces the normal sidebar and organization switcher. The administration sidebar SHALL show the brand home link, permission-filtered categories whose headers are collapsible buttons with nested navigation links, a root Audit Logs link outside any category, and the link back to the normal dashboard; it SHALL NOT show an Overview navigation entry, and the back link SHALL NOT live in the topbar. A non-administrator SHALL be kept out.
+Administration routes SHALL render a dedicated shell replacing the normal sidebar and organization switcher. Its sidebar SHALL show the brand home link, the dashboard link directly below it, permission-filtered collapsible category buttons with nested section links, and a root Audit Logs link outside any category. It SHALL NOT show an Overview entry or put the back link in the topbar. A non-administrator SHALL be kept out.
 
 #### Scenario: Administration replaces the normal shell
 - **WHEN** an administrator opens an administration screen
-- **THEN** the normal sidebar and organization switcher are absent, the administration navigation is present, and Back to dashboard is in the sidebar
+- **THEN** the normal sidebar and organization switcher are absent, the administration navigation is present, and Back to dashboard sits directly below the brand link before the navigation
 
 #### Scenario: Brand link opens the administration overview
 - **WHEN** an administrator clicks the brand name or logo in the administration sidebar
@@ -125,6 +125,33 @@ Administration lists SHALL place row-specific actions in a per-row overflow menu
 - **THEN** that action is not offered in the row menu or the list header
 
 ## MODIFIED Requirements
+
+### Requirement: Authenticated application shell
+The authenticated interface outside administration SHALL render a sidebar with the brand home link, primary navigation, and the organization switcher at the bottom, alongside a topbar with an icon-only account menu trigger. The Dashboard SHALL NOT be a sidebar entry; the brand link opens it. The organization switcher SHALL NOT live in the account menu, and a regular member SHALL NOT see any administration entry.
+
+#### Scenario: Sidebar and topbar layout
+- **WHEN** a signed-in user opens the dashboard
+- **THEN** the sidebar lists Servers and Settings plus the organization switcher at the bottom, and the topbar shows the account icon
+
+#### Scenario: Brand link opens the dashboard
+- **WHEN** a user clicks the brand name or logo in the sidebar
+- **THEN** the Dashboard page opens
+
+#### Scenario: Account menu holds account actions
+- **WHEN** the user opens the account menu
+- **THEN** the menu lists Account, Security, Appearance, and Organizations, then Admin Dashboard for an administrator, then Theme, API Keys, and Language, then Logout, with separators between those groups, while the trigger shows only the account icon
+
+#### Scenario: Admin entry only for administrators
+- **WHEN** an administrator opens the account menu outside administration
+- **THEN** Admin Dashboard appears between Organizations and Theme, and a regular member does not see it
+
+#### Scenario: Admin entry leaves administration
+- **WHEN** an administrator opens the account menu inside administration
+- **THEN** Leave Admin Dashboard appears between Organizations and Theme and returns to the normal dashboard
+
+#### Scenario: Organization switcher lives in the sidebar
+- **WHEN** a user opens the organization switcher at the bottom of the sidebar
+- **THEN** Personal appears before the account's organizations, and creating or managing an organization is available
 
 ### Requirement: Shared interface primitives
 The interface SHALL build screens from shared primitives: a compact page header with a title, optional description, and actions; a flat neutral bordered surface; settings groups and rows with the label and description on the left and the control on the right; empty states with a centered icon, title, description, and optional action; and neutral summary cards whose color marks only the key value and status. Screens SHALL reuse these primitives rather than one-off styles.

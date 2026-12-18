@@ -35,7 +35,6 @@ import {
   visibleRootSections,
 } from "@/components/admin/permissions"
 import { UserButton } from "@/components/auth/user/user-button"
-import { buttonVariants } from "@/components/ui/button"
 import { useSession } from "@/features/sessions/hooks"
 import { BrandingFooter, Brandmark } from "@/lib/branding"
 
@@ -79,8 +78,8 @@ const subnavClass =
 
 /// The dedicated administration shell: it replaces the normal sidebar and
 /// organization switcher with category-based admin navigation, keeps the brand
-/// link as the administration home, and offers a sidebar link back to the
-/// normal dashboard.
+/// link as the administration home, and places the link back to the normal
+/// dashboard directly below the brand link.
 export function AdminShell({ children }: { children: ReactNode }) {
   const session = useSession()
   const categories = session.data ? visibleCategories(session.data) : []
@@ -128,6 +127,11 @@ export function AdminShell({ children }: { children: ReactNode }) {
           <span className="ml-auto rounded-md bg-muted px-1.5 py-0.5 text-[0.65rem] font-medium tracking-wide text-muted-foreground uppercase">
             Admin
           </span>
+        </Link>
+
+        <Link to="/" className={subnavClass}>
+          <ArrowLeft className="size-4" />
+          Back to dashboard
         </Link>
 
         <nav
@@ -199,19 +203,6 @@ export function AdminShell({ children }: { children: ReactNode }) {
             </div>
           ) : null}
         </nav>
-
-        <div className="mt-auto border-t pt-2">
-          <Link
-            to="/"
-            className={cn(
-              buttonVariants({ variant: "outline", size: "sm" }),
-              "w-full justify-start",
-            )}
-          >
-            <ArrowLeft />
-            Back to dashboard
-          </Link>
-        </div>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
