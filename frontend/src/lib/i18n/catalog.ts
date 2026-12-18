@@ -331,7 +331,7 @@ export const enUS = {
   "servers.subusers.title": "Subusers",
   "servers.subusers.description": "Accounts granted access to this server.",
   "servers.subusers.add": "Add subuser",
-  "servers.subusers.permissionsLabel": "Permissions (comma separated)",
+  "servers.subusers.permissionsLabel": "Permissions",
   "servers.subusers.permissionsFor": "Permissions for {email}",
   "servers.subusers.update": "Update",
   "servers.startup.title": "Startup",
@@ -1374,7 +1374,7 @@ export const ptBR = {
   "servers.subusers.description":
     "Contas com acesso concedido a este servidor.",
   "servers.subusers.add": "Adicionar subusuário",
-  "servers.subusers.permissionsLabel": "Permissões (separadas por vírgula)",
+  "servers.subusers.permissionsLabel": "Permissões",
   "servers.subusers.permissionsFor": "Permissões de {email}",
   "servers.subusers.update": "Atualizar",
   "servers.startup.title": "Inicialização",

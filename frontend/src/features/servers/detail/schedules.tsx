@@ -9,6 +9,7 @@ import {
   exportServerSchedule,
   importServerSchedule,
   listServerSchedules,
+  listTaskTypes,
   updateServerSchedule,
 } from "@/client"
 import { Button } from "@/components/ui/button"
@@ -24,7 +25,23 @@ import {
   useText,
 } from "@/features/admin/kit"
 import { useServerAccess } from "@/features/servers/access"
-import { useTranslation } from "@/lib/i18n"
+import { type MessageKey, useTranslation } from "@/lib/i18n"
+
+const TASK_ACTION_LABELS: Record<string, MessageKey> = {
+  power: "servers.schedules.action.power",
+  command: "servers.schedules.action.command",
+  delete_files: "servers.schedules.action.deleteFiles",
+  backup: "servers.schedules.action.backup",
+}
+
+function taskActionLabel(
+  t: (key: MessageKey) => string,
+  action: string,
+): string {
+  const key = TASK_ACTION_LABELS[action]
+
+  return key ? t(key) : action
+}
 
 /// Per-server cron schedules and their tasks.
 export function SchedulesTab({ server }: { server: ServerView }) {
@@ -35,6 +52,11 @@ export function SchedulesTab({ server }: { server: ServerView }) {
       path: { id: server.id },
       throwOnError: true,
     })
+
+    return data ?? []
+  })
+  const taskTypes = useList(["task-types"], async () => {
+    const { data } = await listTaskTypes({ throwOnError: true })
 
     return data ?? []
   })
@@ -55,6 +77,12 @@ export function SchedulesTab({ server }: { server: ServerView }) {
   const [taskOffset, setTaskOffset] = useText("0")
   const [importUrl, setImportUrl] = useText()
   const [exported, setExported] = useState("")
+  const registeredTaskTypes = taskTypes.data ?? []
+  const selectedTaskAction = registeredTaskTypes.some(
+    (type) => type.action === taskAction,
+  )
+    ? taskAction
+    : (registeredTaskTypes[0]?.action ?? taskAction)
 
   const invalidate = [["server", server.id, "schedules"]]
   const create = useAction(async () => {
@@ -118,7 +146,7 @@ export function SchedulesTab({ server }: { server: ServerView }) {
     await createServerScheduleTask({
       path: { id: server.id, schedule: selectedId },
       body: {
-        action: taskAction,
+        action: selectedTaskAction,
         payload: taskPayload,
         offset: Number(taskOffset),
       },
@@ -137,6 +165,7 @@ export function SchedulesTab({ server }: { server: ServerView }) {
 
   const failure =
     schedules.error ??
+    taskTypes.error ??
     create.error ??
     remove.error ??
     execute.error ??
@@ -330,22 +359,16 @@ export function SchedulesTab({ server }: { server: ServerView }) {
                 </label>
                 <SelectInput
                   id="schedule-task-action"
-                  value={taskAction}
+                  value={selectedTaskAction}
                   onChange={setTaskAction}
                   className="w-44"
                 >
-                  <SelectOption value="power">
-                    {t("servers.schedules.action.power")}
-                  </SelectOption>
-                  <SelectOption value="command">
-                    {t("servers.schedules.action.command")}
-                  </SelectOption>
-                  <SelectOption value="delete_files">
-                    {t("servers.schedules.action.deleteFiles")}
-                  </SelectOption>
-                  <SelectOption value="backup">
-                    {t("servers.schedules.action.backup")}
-                  </SelectOption>
+                  {registeredTaskTypes.map((type) => (
+                    <SelectOption key={type.action} value={type.action}>
+                      {taskActionLabel(t, type.action)}
+                      {type.extension ? ` (${type.extension})` : null}
+                    </SelectOption>
+                  ))}
                 </SelectInput>
               </div>
               <Field

@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react"
+import { screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
 import type {
@@ -7,8 +7,11 @@ import type {
   PublicBrandingView,
   ScheduleView,
   ServerDatabaseView,
+  ServerPermissionCatalogView,
   ServerView,
   StartupView,
+  SubuserView,
+  TaskTypeView,
   UserView,
 } from "@/client"
 import { installPanel, json, type Panel } from "@/test/panel"
@@ -168,6 +171,30 @@ beforeEach(() => {
     json({ full_access: true, permissions: [] }),
   )
   panel.on(`GET /api/v1/servers/${server.id}/addresses`, () => json([]))
+  panel.on("GET /api/v1/task-types", () =>
+    json([
+      {
+        action: "power",
+        permissions: ["control.start", "control.stop", "control.restart"],
+        extension: null,
+      },
+      {
+        action: "command",
+        permissions: ["control.console"],
+        extension: null,
+      },
+      {
+        action: "delete_files",
+        permissions: ["file.delete"],
+        extension: null,
+      },
+      {
+        action: "backup",
+        permissions: ["backup.create"],
+        extension: null,
+      },
+    ] satisfies TaskTypeView[]),
+  )
 })
 
 describe("the server detail parity tabs", () => {
@@ -216,5 +243,94 @@ describe("the server detail parity tabs", () => {
 
     await userEvent.click(screen.getByRole("tab", { name: "Activity" }))
     expect(await screen.findByText("server:power.start")).toBeInTheDocument()
+  })
+
+  it("offers extension task types and extension subuser permissions", {
+    timeout: 60_000,
+  }, async () => {
+    const taskTypes = [
+      {
+        action: "power",
+        permissions: ["control.start", "control.stop", "control.restart"],
+        extension: null,
+      },
+      {
+        action: "announce",
+        permissions: ["control.console"],
+        extension: "my-ext",
+      },
+    ] satisfies TaskTypeView[]
+    const permissionCatalog = {
+      groups: [
+        {
+          area: "control",
+          permissions: ["control.start", "control.stop", "control.restart"],
+        },
+        { area: "moderation", permissions: ["moderation.announce"] },
+      ],
+    } satisfies ServerPermissionCatalogView
+    const subuser = {
+      user_id: "subuser-1",
+      email: "new@example.com",
+      permissions: ["websocket.connect", "moderation.announce"],
+    } satisfies SubuserView
+    let addedTask: unknown
+    let addedSubuser: unknown
+
+    panel.on("GET /api/v1/task-types", () => json(taskTypes))
+    panel.on(`GET /api/v1/servers/${server.id}/schedules`, () =>
+      json([schedule]),
+    )
+    panel.on(
+      `POST /api/v1/servers/${server.id}/schedules/${schedule.id}/tasks`,
+      async (request) => {
+        addedTask = await request.json()
+
+        return json({}, 201)
+      },
+    )
+    panel.on(`GET /api/v1/servers/${server.id}/subusers`, () =>
+      json({ data: [], meta: { page: 1, per_page: 20, total: 0 } }),
+    )
+    panel.on("GET /api/v1/server-permissions", () => json(permissionCatalog))
+    panel.on(`POST /api/v1/servers/${server.id}/subusers`, async (request) => {
+      addedSubuser = await request.json()
+
+      return json(subuser, 201)
+    })
+
+    renderApp(`/servers/${server.id}`)
+
+    expect(
+      await screen.findByRole("heading", { name: "game-server" }, SLOW),
+    ).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole("tab", { name: "Schedules" }))
+    await userEvent.click(await screen.findByRole("button", { name: "Tasks" }))
+    await userEvent.click(screen.getByRole("combobox", { name: "Action" }))
+    expect(
+      await screen.findByRole("option", { name: "power" }),
+    ).toBeInTheDocument()
+    await userEvent.click(
+      await screen.findByRole("option", { name: "announce (my-ext)" }),
+    )
+    await userEvent.click(screen.getByRole("button", { name: "Add task" }))
+    await waitFor(() => {
+      expect(addedTask).toMatchObject({ action: "announce" })
+    })
+
+    await userEvent.click(screen.getByRole("tab", { name: "Subusers" }))
+    expect(await screen.findByText("moderation.announce")).toBeInTheDocument()
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "moderation.announce" }),
+    )
+    await userEvent.type(screen.getByLabelText("Email"), "new@example.com")
+    await userEvent.click(screen.getByRole("button", { name: "Add subuser" }))
+    await waitFor(() => {
+      expect(addedSubuser).toMatchObject({
+        email: "new@example.com",
+        permissions: expect.arrayContaining(["moderation.announce"]),
+      })
+    })
   })
 })

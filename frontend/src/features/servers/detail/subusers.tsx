@@ -1,13 +1,15 @@
 import { useState } from "react"
-import type { ServerView } from "@/client"
+import type { ServerPermissionGroupView, ServerView } from "@/client"
 import {
   addSubuser,
+  listServerPermissions,
   listSubusers,
   removeSubuser,
   updateSubuser,
 } from "@/client"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Label } from "@/components/ui/label"
 import {
   DataTable,
   Field,
@@ -20,13 +22,62 @@ import {
 import { useServerAccess } from "@/features/servers/access"
 import { useTranslation } from "@/lib/i18n"
 
-const DEFAULT_PERMISSIONS = "control.start, control.stop, control.restart"
+const DEFAULT_PERMISSIONS = ["control.start", "control.stop", "control.restart"]
 
-function parsePermissions(text: string): string[] {
-  return text
-    .split(",")
-    .map((value) => value.trim())
-    .filter((value) => value !== "")
+function togglePermission(permissions: string[], permission: string): string[] {
+  return permissions.includes(permission)
+    ? permissions.filter((item) => item !== permission)
+    : [...permissions, permission]
+}
+
+/// Grouped server permission checkboxes from the API catalog.
+function PermissionPicker({
+  idPrefix,
+  groups,
+  selected,
+  onToggle,
+  ariaLabel,
+}: {
+  idPrefix: string
+  groups: ServerPermissionGroupView[]
+  selected: string[]
+  onToggle: (permission: string) => void
+  ariaLabel?: string
+}) {
+  return (
+    <fieldset
+      aria-label={ariaLabel}
+      className="max-h-56 overflow-y-auto rounded-lg border p-2"
+    >
+      {groups.map((group) => (
+        <div key={group.area} className="mb-2">
+          <p className="text-xs font-medium text-muted-foreground">
+            {group.area}
+          </p>
+          <div className="flex flex-col gap-1">
+            {group.permissions.map((permission) => {
+              const id = `${idPrefix}-${permission}`
+
+              return (
+                <label
+                  key={permission}
+                  htmlFor={id}
+                  className="flex items-center gap-2 text-sm"
+                >
+                  <Checkbox
+                    id={id}
+                    checked={selected.includes(permission)}
+                    onCheckedChange={() => onToggle(permission)}
+                  />
+                  {permission}
+                </label>
+              )
+            })}
+          </div>
+        </div>
+      ))}
+    </fieldset>
+  )
 }
 
 /// Per-server subuser management.
@@ -41,16 +92,25 @@ export function SubusersTab({ server }: { server: ServerView }) {
 
     return data?.data ?? []
   })
+  const catalog = useList(["server-permissions"], async () => {
+    const { data } = await listServerPermissions({ throwOnError: true })
+
+    return data?.groups ?? []
+  })
   const invalidate = [["server", server.id, "subusers"]]
 
   const [email, setEmail] = useText()
-  const [permissions, setPermissions] = useText(DEFAULT_PERMISSIONS)
-  const [editing, setEditing] = useState<Record<string, string>>({})
+  const [permissions, setPermissions] = useState<string[]>(DEFAULT_PERMISSIONS)
+  const [editing, setEditing] = useState<Record<string, string[]>>({})
 
   const add = useAction(async () => {
+    if (permissions.length === 0) {
+      return
+    }
+
     await addSubuser({
       path: { id: server.id },
-      body: { email, permissions: parsePermissions(permissions) },
+      body: { email, permissions },
       throwOnError: true,
     })
   }, invalidate)
@@ -76,7 +136,13 @@ export function SubusersTab({ server }: { server: ServerView }) {
     <Section
       title={t("servers.subusers.title")}
       description={t("servers.subusers.description")}
-      error={subusers.error ?? add.error ?? update.error ?? remove.error}
+      error={
+        subusers.error ??
+        catalog.error ??
+        add.error ??
+        update.error ??
+        remove.error
+      }
     >
       {access.can("user.create") ? (
         <FormRow
@@ -92,13 +158,19 @@ export function SubusersTab({ server }: { server: ServerView }) {
             onChange={setEmail}
             required
           />
-          <Field
-            id="subuser-permissions"
-            label={t("servers.subusers.permissionsLabel")}
-            value={permissions}
-            onChange={setPermissions}
-            required
-          />
+          <div className="flex flex-col gap-1.5">
+            <Label>{t("servers.subusers.permissionsLabel")}</Label>
+            <PermissionPicker
+              idPrefix="subuser-permissions"
+              groups={catalog.data ?? []}
+              selected={permissions}
+              onToggle={(permission) =>
+                setPermissions((current) =>
+                  togglePermission(current, permission),
+                )
+              }
+            />
+          </div>
         </FormRow>
       ) : null}
       <DataTable
@@ -108,18 +180,28 @@ export function SubusersTab({ server }: { server: ServerView }) {
           { header: t("common.email"), render: (row) => row.email },
           {
             header: t("common.permissions"),
-            render: (row) =>
-              access.can("user.update") ? (
-                <span className="flex flex-wrap items-center gap-2">
-                  <Input
-                    aria-label={t("servers.subusers.permissionsFor", {
+            render: (row) => {
+              if (!access.can("user.update")) {
+                return row.permissions.join(", ")
+              }
+              const selected = editing[row.user_id] ?? row.permissions
+
+              return (
+                <div className="flex flex-col gap-2">
+                  <PermissionPicker
+                    idPrefix={`subuser-permissions-${row.user_id}`}
+                    groups={catalog.data ?? []}
+                    selected={selected}
+                    ariaLabel={t("servers.subusers.permissionsFor", {
                       email: row.email,
                     })}
-                    value={editing[row.user_id] ?? row.permissions.join(", ")}
-                    onChange={(event) =>
+                    onToggle={(permission) =>
                       setEditing((previous) => ({
                         ...previous,
-                        [row.user_id]: event.target.value,
+                        [row.user_id]: togglePermission(
+                          previous[row.user_id] ?? row.permissions,
+                          permission,
+                        ),
                       }))
                     }
                   />
@@ -130,18 +212,15 @@ export function SubusersTab({ server }: { server: ServerView }) {
                     onClick={() =>
                       update.mutate({
                         userId: row.user_id,
-                        permissions: parsePermissions(
-                          editing[row.user_id] ?? row.permissions.join(", "),
-                        ),
+                        permissions: selected,
                       })
                     }
                   >
                     {t("servers.subusers.update")}
                   </Button>
-                </span>
-              ) : (
-                row.permissions.join(", ")
-              ),
+                </div>
+              )
+            },
           },
           {
             header: "",
