@@ -238,33 +238,59 @@ describe("the administration shell", () => {
       within(adminNav).getByRole("link", { name: "Nodes" }),
     ).toHaveAttribute("href", "/admin/nodes")
 
-    // Settings, Platform, and Clustering share one collapsible category.
-    const system = within(adminNav).getByRole("button", { name: "System" })
-    expect(system).toHaveAttribute("aria-expanded", "false")
-    await userEvent.click(system)
-    expect(system).toHaveAttribute("aria-expanded", "true")
+    // System and Media are gone; the Settings and Servers categories replace them.
+    expect(
+      within(adminNav).queryByRole("button", { name: "System" }),
+    ).not.toBeInTheDocument()
+    expect(
+      within(adminNav).queryByRole("button", { name: "Media" }),
+    ).not.toBeInTheDocument()
 
+    const settings = within(adminNav).getByRole("button", { name: "Settings" })
+    expect(settings).toHaveAttribute("aria-expanded", "false")
+    await userEvent.click(settings)
+    expect(settings).toHaveAttribute("aria-expanded", "true")
     for (const [label, href] of [
-      ["General Settings", "/admin/settings"],
-      ["Platform", "/admin/platform"],
-      ["Clustering", "/admin/clustering"],
+      ["Panel Settings", "/admin/settings"],
+      ["Virtualization Settings", "/admin/settings/virtualization"],
+      ["Container Settings", "/admin/settings/containers"],
+      ["Access Controls", "/admin/settings/access-controls"],
     ]) {
       expect(
         within(adminNav).getByRole("link", { name: label }),
       ).toHaveAttribute("href", href)
     }
 
-    const media = within(adminNav).getByRole("button", { name: "Media" })
-    await userEvent.click(media)
+    const servers = within(adminNav).getByRole("button", { name: "Servers" })
+    await userEvent.click(servers)
     for (const [label, href] of [
-      ["OS Templates", "/admin/media/templates"],
-      ["ISOs", "/admin/media/isos"],
-      ["Media Groups", "/admin/media/groups"],
+      ["VMs", "/admin/servers/vms"],
+      ["Containers", "/admin/servers/containers"],
+      ["Docker Images", "/admin/servers/images"],
+      ["Operating Systems", "/admin/servers/operating-systems"],
     ]) {
       expect(
         within(adminNav).getByRole("link", { name: label }),
       ).toHaveAttribute("href", href)
     }
+
+    const directory = within(adminNav).getByRole("button", {
+      name: "Directory",
+    })
+    await userEvent.click(directory)
+    expect(
+      within(adminNav).getByRole("link", { name: "Users" }),
+    ).toHaveAttribute("href", "/admin/users")
+    expect(
+      within(adminNav).getByRole("link", { name: "Organizations" }),
+    ).toHaveAttribute("href", "/admin/organizations")
+    expect(
+      within(adminNav).queryByRole("link", { name: "Access Control" }),
+    ).not.toBeInTheDocument()
+
+    expect(
+      within(adminNav).getByRole("link", { name: "Audit Logs" }),
+    ).toHaveAttribute("href", "/admin/audit-logs")
 
     expect(
       within(sidebar).getByRole("link", { name: "Back to dashboard" }),
@@ -344,19 +370,28 @@ describe("the administration shell", () => {
       await within(adminNav).findByRole("link", { name: "Nodes" }),
     ).toBeInTheDocument()
     expect(
-      within(adminNav).queryByRole("button", { name: "Access" }),
+      within(adminNav).queryByRole("button", { name: "Directory" }),
+    ).not.toBeInTheDocument()
+    expect(
+      within(adminNav).queryByRole("button", { name: "Servers" }),
+    ).not.toBeInTheDocument()
+    expect(
+      within(adminNav).queryByRole("button", { name: "Billing" }),
+    ).not.toBeInTheDocument()
+    expect(
+      within(adminNav).queryByRole("link", { name: "Audit Logs" }),
     ).not.toBeInTheDocument()
 
-    // Clustering also accepts node list, so System stays reachable but only
-    // offers the sections the caller may actually use.
+    // Node list also reaches Virtualization Settings, so Settings stays
+    // reachable with only the permitted section.
     await userEvent.click(
-      within(adminNav).getByRole("button", { name: "System" }),
+      within(adminNav).getByRole("button", { name: "Settings" }),
     )
     expect(
-      within(adminNav).getByRole("link", { name: "Clustering" }),
+      within(adminNav).getByRole("link", { name: "Virtualization Settings" }),
     ).toBeInTheDocument()
     expect(
-      within(adminNav).queryByRole("link", { name: "General Settings" }),
+      within(adminNav).queryByRole("link", { name: "Panel Settings" }),
     ).not.toBeInTheDocument()
   })
 

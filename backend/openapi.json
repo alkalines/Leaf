@@ -2856,6 +2856,58 @@
         }
       }
     },
+    "/api/v1/ip-pools/{id}/addresses/range": {
+      "post": {
+        "tags": [],
+        "summary": "`POST /ip-pools/{id}/addresses/range`: add a contiguous range of addresses.",
+        "description": "# Errors\n\nReturns `403` for a non-administrator, `404` for an unknown pool, and `422`\nfor a malformed, inverted, out-of-subnet, or oversized range.",
+        "operationId": "addPoolAddressRange",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The pool id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddAddressRange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IpPoolView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          },
+          "422": {
+            "description": "validation"
+          }
+        }
+      }
+    },
     "/api/v1/ip-pools/{id}/allocate": {
       "post": {
         "tags": [],
@@ -3754,6 +3806,56 @@
       }
     },
     "/api/v1/media-groups/{id}": {
+      "put": {
+        "tags": [],
+        "summary": "`PUT /media-groups/{id}`: edit a media group.",
+        "description": "# Errors\n\nReturns `403` for a non-administrator, `404` for an unknown group, and\n`422` for a blank name.",
+        "operationId": "updateMediaGroup",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The media group id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMediaGroup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaGroupView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          },
+          "422": {
+            "description": "validation"
+          }
+        }
+      },
       "delete": {
         "tags": [],
         "summary": "`DELETE /media-groups/{id}`: delete a media group.",
@@ -13711,6 +13813,24 @@
           }
         }
       },
+      "AddAddressRange": {
+        "type": "object",
+        "description": "What an administrator posts to add a contiguous address range to a pool.",
+        "required": [
+          "first",
+          "last"
+        ],
+        "properties": {
+          "first": {
+            "type": "string",
+            "description": "First IPv4 address in the range."
+          },
+          "last": {
+            "type": "string",
+            "description": "Last IPv4 address in the range."
+          }
+        }
+      },
       "AddGroupMember": {
         "type": "object",
         "description": "What an administrator posts to add a member to a group.",
@@ -16097,6 +16217,13 @@
             "type": "string",
             "description": "The subnet in CIDR notation."
           },
+          "dns_servers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "DNS servers handed to servers in the pool; at most two."
+          },
           "gateway": {
             "type": "string",
             "description": "The gateway address inside the subnet."
@@ -16104,6 +16231,20 @@
           "name": {
             "type": "string",
             "description": "The pool name."
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Node ids the pool serves."
+          },
+          "server_groups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Server group ids associated with the pool."
           }
         }
       },
@@ -16143,6 +16284,13 @@
           "distribution": {
             "type": "string",
             "description": "The distribution."
+          },
+          "media_group": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The optional media group id."
           },
           "name": {
             "type": "string",
@@ -16200,6 +16348,13 @@
           "name"
         ],
         "properties": {
+          "artwork": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The artwork override URL or asset id."
+          },
           "name": {
             "type": "string",
             "description": "The group name."
@@ -16473,6 +16628,13 @@
           "format": {
             "type": "string",
             "description": "The image format."
+          },
+          "media_group": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The optional media group id."
           },
           "name": {
             "type": "string",
@@ -17988,6 +18150,7 @@
           "netmask",
           "dns_servers",
           "nodes",
+          "server_groups",
           "reverse_dns",
           "address_count"
         ],
@@ -18034,6 +18197,13 @@
           "reverse_dns": {
             "type": "boolean",
             "description": "Whether reverse DNS is enabled."
+          },
+          "server_groups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Associated server group ids."
           }
         }
       },
@@ -18090,6 +18260,13 @@
           "id": {
             "type": "string",
             "description": "The ISO id."
+          },
+          "media_group": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The media group restricting visibility, when set."
           },
           "name": {
             "type": "string",
@@ -18459,6 +18636,13 @@
           "member_count"
         ],
         "properties": {
+          "artwork": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The artwork override URL or asset id, when set."
+          },
           "id": {
             "type": "string",
             "description": "The group id."
@@ -20006,6 +20190,7 @@
                 "netmask",
                 "dns_servers",
                 "nodes",
+                "server_groups",
                 "reverse_dns",
                 "address_count"
               ],
@@ -20052,6 +20237,13 @@
                 "reverse_dns": {
                   "type": "boolean",
                   "description": "Whether reverse DNS is enabled."
+                },
+                "server_groups": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Associated server group ids."
                 }
               }
             },
@@ -20144,6 +20336,13 @@
                 "id": {
                   "type": "string",
                   "description": "The ISO id."
+                },
+                "media_group": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The media group restricting visibility, when set."
                 },
                 "name": {
                   "type": "string",
@@ -20272,6 +20471,13 @@
                 "member_count"
               ],
               "properties": {
+                "artwork": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The artwork override URL or asset id, when set."
+                },
                 "id": {
                   "type": "string",
                   "description": "The group id."
@@ -21337,6 +21543,13 @@
                 "id": {
                   "type": "string",
                   "description": "The template id."
+                },
+                "media_group": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The media group restricting visibility, when set."
                 },
                 "name": {
                   "type": "string",
@@ -24726,6 +24939,13 @@
             "type": "string",
             "description": "The template id."
           },
+          "media_group": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The media group restricting visibility, when set."
+          },
           "name": {
             "type": "string",
             "description": "The display name."
@@ -24900,6 +25120,26 @@
           }
         }
       },
+      "UpdateMediaGroup": {
+        "type": "object",
+        "description": "What an administrator changes about a media group.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "artwork": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The artwork override URL or asset id, or `null` to clear it."
+          },
+          "name": {
+            "type": "string",
+            "description": "The group name."
+          }
+        }
+      },
       "UpdateNode": {
         "type": "object",
         "description": "What an administrator changes about a node.",
@@ -25068,6 +25308,13 @@
               "null"
             ],
             "description": "A new distribution."
+          },
+          "media_group": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A new media group id; an empty string clears it."
           },
           "name": {
             "type": [

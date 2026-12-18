@@ -9,7 +9,8 @@ See `proposal.md` for motivation. Current state that shapes the approach:
 - Both shells use `bg-background/95 backdrop-blur` on the sticky header; the admin shell adds an uppercase "Admin" pill.
 - `components/ui/*` are copied shadcn components with `shadow-md`/`shadow-lg` popovers and slide/zoom animations from `tw-animate-css`.
 - `lib/branding.tsx` writes `--primary`, `--primary-foreground`, `--accent`, and `--accent-foreground` onto `:root` from installation branding, so those tokens are owned by branding and must stay the only accent colors.
-- Behavior is pinned by `openspec/specs/interface/spec.md`, `openspec/specs/themes/spec.md`, and component tests under `frontend/src/features/`.
+- `frontend/src/components/admin/permissions.ts` defines five admin categories: Infrastructure (Nodes, Servers, Storage, Network, DNS, Firewall, Backups), Access (Users, Access Control, Organizations), Operations (Operations, Audit Logs), Media (OS Templates, ISOs, Media Groups), and System (General Settings, Platform, Clustering, Panel). Routes live under `frontend/src/routes/_app/admin/`.
+- Behavior is pinned by `openspec/specs/interface/spec.md`, `openspec/specs/admin-console/spec.md`, `openspec/specs/themes/spec.md`, and component tests under `frontend/src/features/`.
 
 ## Goals / Non-Goals
 
@@ -17,13 +18,14 @@ See `proposal.md` for motivation. Current state that shapes the approach:
 - One visual base owned by `index.css` tokens and the shared primitives, inherited by every screen.
 - Flat, neutral, compact, typographic presentation; color only for status and key values.
 - Fine-tuning happens on tokens (palette, radius, density) without touching screens.
+- One administration information architecture: every screen has a domain category, placeholders are explicit and inert, and legacy routes redirect.
 - Keep every functional behavior and existing test expectation about structure, roles, and copy meaning.
 
 **Non-Goals:**
-- Changing navigation, routes, permissions, or shells' information architecture.
+- Implementing detailed monitoring, containers/Docker images, or billing; those are placeholders here and owned by `add-node-monitoring`, `add-pelican-parity`, and a future billing change.
 - Replacing shadcn, ReUI data grid, or the theme/branding providers.
-- Adding a webfont, icon set, or any dependency.
-- Backend or API changes.
+- Adding a webfont, icon set, or chart dependency; ReUI chart components arrive with the monitoring change.
+- Backend or API changes beyond IP groups and media group artwork.
 
 ## Decisions
 
@@ -71,15 +73,15 @@ Replace `bg-background/95 backdrop-blur` with solid `bg-background` on both head
 
 ### 5. Copy is tightened in place
 
-Sweep screen titles, descriptions, and empty states to remove filler and duplicated labels; keep field labels and helper text that explain behavior. No change to routes, form fields, or actions.
+Sweep screen titles, descriptions, and empty states to remove filler and duplicated labels; keep field labels and helper text that explain behavior. No change to routes, form fields, or actions except the navigation reorganization below.
 
 - **Why:** the spec makes copy part of the visual language; short text is most of what makes a panel feel calm.
 
 ### 6. Verification is behavior-first
 
-- Existing component tests (`bun run test`) must stay green; update only assertions that pinned the old visual structure (e.g., tinted stat card expectations) with the new neutral behavior.
+- Existing component tests (`bun run test`) must stay green; update only assertions that pinned the old visual structure (e.g., tinted stat card expectations) with the new neutral behavior, and update navigation tests for the new categories.
 - `bun run lint` and `just verify` gate the change.
-- Visual check in a browser at desktop and narrow widths in light and dark, covering dashboard, servers, settings, and the admin shell.
+- Visual check in a browser at desktop and narrow widths in light and dark, covering dashboard, servers, settings, admin categories, placeholders, Operating Systems, and Network.
 - Because styling is not unit-testable, the guard against drift is the token + primitive ownership rule in the agent design contract (Decision 7), enforced by a lint check.
 
 ### 7. Agent-facing design contract in `docs/agents/interface-design.md`, enforced by lint
@@ -97,14 +99,105 @@ Other agents must be able to follow the language without reading this change. Th
 - **Why:** prose rules drift and `design.md` is archived with the change; a normative doc plus a machine check is what makes other agents strictly follow the language.
 - **Alternative rejected:** putting the rules in `openspec/specs/interface/spec.md`. Implementation choices belong in agent docs and design, never in a behavior spec.
 
+### 8. Administration navigation model
+
+Replace `ADMIN_CATEGORIES`/`ADMIN_SECTIONS` in `frontend/src/components/admin/permissions.ts` and restructure routes under `frontend/src/routes/_app/admin/`:
+
+| Category | Section | Route | Permission gate |
+|---|---|---|---|
+| Infrastructure | Network | `/admin/network` | `network list`, `ip-pool list`, `dns list` |
+| Infrastructure | Firewalls | `/admin/firewall` | `firewall list` |
+| Infrastructure | Storage | `/admin/storage` | `storage list`, `volume list` |
+| Infrastructure | Nodes | `/admin/nodes` | `node list` |
+| Infrastructure | Backups | `/admin/backups` | `backup list` |
+| Monitoring | Monitoring | `/admin/monitoring` | `monitoring view` (placeholder) |
+| Monitoring | Operations | `/admin/operations` | `monitoring view`, `log list` |
+| Servers | VMs | `/admin/servers/vms` | `server list` |
+| Servers | Containers | `/admin/servers/containers` | `root admin` (placeholder) |
+| Servers | Docker Images | `/admin/servers/images` | `root admin` (placeholder) |
+| Servers | Operating Systems | `/admin/servers/operating-systems` | `media list` |
+| Directory | Users | `/admin/users` | `user list` |
+| Directory | Organizations | `/admin/organizations` | `organization list` |
+| Settings | Panel Settings | `/admin/settings` | `settings view`, `settings list`, `panel view`, `panel update` |
+| Settings | Virtualization Settings | `/admin/settings/virtualization` | `plan list`, `recipe list`, `clustering list`, `import list`, `baremetal list`, `load-balancer list`, `passthrough list`, `node list` |
+| Settings | Container Settings | `/admin/settings/containers` | `root admin` (placeholder) |
+| Settings | Access Controls | `/admin/settings/access-controls` | `role list` |
+| Billing | Invoices | `/admin/billing/invoices` | `root admin` (placeholder) |
+| Billing | Expenses | `/admin/billing/expenses` | `root admin` (placeholder) |
+| Billing | Products | `/admin/billing/products` | `root admin` (placeholder) |
+| Billing | Payment Gateways | `/admin/billing/payment-gateways` | `root admin` (placeholder) |
+| Billing | Custom Integrations | `/admin/billing/integrations` | `root admin` (placeholder) |
+| Root link | Audit Logs | `/admin/audit-logs` | `log list` |
+
+- The category formerly named Access is renamed **Directory**: it contains only Users and Organizations; admin role management moves to Settings > Access Controls.
+- Audit Logs is a root navigation link outside every category, shown only with `log list`.
+- Old paths redirect to their new homes: `/admin/servers` -> `/admin/servers/vms`, `/admin/media/templates|isos|groups` -> `/admin/servers/operating-systems`, `/admin/dns` -> `/admin/network`, `/admin/panel` -> `/admin/settings`, `/admin/platform` and `/admin/clustering` -> `/admin/settings/virtualization`, `/admin/access` -> `/admin/settings/access-controls`, and `/admin/networking`/`/admin/volumes` keep their existing redirects.
+- Route files for `/admin/servers` and `/admin/settings` become layout routes with an `index` redirect and child routes, matching TanStack file routing.
+- Placeholders carry `root admin` until their owning capability defines a permission; Monitoring uses the existing `monitoring view` permission. This keeps every navigation entry permission-gated without inventing permissions ahead of the API.
+- **Why:** the sidebar should mirror the product's domains: low-level infrastructure, servers, monitoring, identity, configuration, billing, and audit.
+- **Alternative rejected:** keeping the old categories and only relabeling sections. The mixed placement (Servers/DNS under Infrastructure, roles under Access, media in its own category) is the problem being fixed.
+
+### 9. To-be-constructed areas are inert placeholders
+
+Add a shared `AdminPlaceholder` built on `EmptyState` in `components/admin/common.tsx`: icon, title naming the area, one sentence stating it is under construction, and no controls or API calls. Use it for Monitoring, Containers, Docker Images, Container Settings, and every Billing section.
+
+- Monitoring: the placeholder is the only Monitoring surface in this change; the detailed node-exporter monitoring, history, and charts are planned in the separate `add-node-monitoring` change. Existing Operations (tasks and alerts) stays reachable under Monitoring.
+- Containers, Docker Images, and Container Settings: owned by `add-pelican-parity`; the placeholder disappears when that change lands.
+- Billing: only the sidebar mock is planned; the future billing change replaces the placeholder routes.
+- The "no control without a backend" rule gains an explicit, narrow exception for declared placeholders: they render only an empty state, make no API calls, and expose no controls. Every placeholder is listed in the admin-console spec and is removed or replaced when its capability lands.
+- **Why:** the user wants the navigation skeleton visible now without faking behavior or calling missing endpoints.
+- **Alternative rejected:** hiding the future sections until their backends land. That loses the agreed information architecture and makes the sidebar churn twice.
+
+### 10. Servers category and Operating Systems
+
+- VMs (`/admin/servers/vms`) renders the existing admin servers data grid filtered to VM servers; with containers absent today it lists every server.
+- Containers and Docker Images are placeholders until `add-pelican-parity` delivers containers and eggs.
+- Operating Systems (`/admin/servers/operating-systems`) combines OS Templates and ISOs as stacked sections in one screen (no page-level tabs). Media Groups are managed from a dialog opened on the page, not a navigation section.
+- The Operating Systems data grid uses the shared ReUI `DataGridCard`; its identity column shows operating-system artwork instead of a user avatar:
+  1. Media group artwork override, when the template or ISO belongs to a media group with an override.
+  2. Distribution logo/artwork, chosen automatically from the template's distribution.
+  3. A generic OS fallback image.
+- Backend additions: expose distribution artwork (already part of the distribution model per `images` spec) and add an optional artwork override to media groups (per `isos` spec); regenerate the OpenAPI client with `just gen-api`.
+- **Why:** templates and ISOs are both operating-system media, and Media Groups are a visibility/organization concern, not a top-level admin domain.
+- **Alternative rejected:** keeping three Media sections. The user explicitly folded them into Operating Systems with Media Groups as a dialog.
+
+### 11. Settings category
+
+Rename System to Settings and reduce it to four sections:
+
+- **Panel Settings** (`/admin/settings`): merges General Settings and Panel, plus the panel-level Platform groups. Stacked sections for branding, colors, theme defaults, mode enablement, naming, favicon, attribution, avatar provider, authentication providers, LDAP, login throttling, support access, panel hostname, maintenance, updates, certificate, license, cloud setup, database operations, service actions, notices, email, hooks, and API credentials. No page-level tabs.
+- **Virtualization Settings** (`/admin/settings/virtualization`): merges the virtualization parts of Platform and Clustering as stacked sections: VPS/user plans, VirtAI, recipes, node groups, server groups, imports, baremetal, load balancers, and passthrough devices.
+- **Container Settings** (`/admin/settings/containers`): placeholder owned by `add-pelican-parity`.
+- **Access Controls** (`/admin/settings/access-controls`): the current admin Access Control screen (admin roles, permissions, node restrictions, role assignment). Organization roles stay in organization settings (`/organization/$slug/roles`), not in the admin Settings category.
+- **Why:** settings pages are configuration, not a catch-all System bucket; separating admin roles from organization roles matches the two authorization scopes.
+- **Alternative rejected:** keeping Platform and Clustering as top-level sections. The user specified Settings contains only those four sections.
+
+### 12. Network IP groups and per-location DNS
+
+- The Network section (`/admin/network`) owns IP Groups, IPv6 subnets, VPCs, security groups, and DNS management (PowerDNS servers, zones, plans, domain forwarding) as stacked sections; `/admin/dns` redirects to `/admin/network`. DNS is no longer a separate Infrastructure section.
+- The IP Group form has: name, address family (IPv4/IPv6), gateway, netmask/prefix, nameserver 1 and optional nameserver 2, node/region scope, and an address entry mode:
+  - **Range:** First IP and Last IP; the panel adds every missing address between the endpoints, skipping addresses already present (fills gaps) and rejecting inverted or out-of-subnet ranges. Apply the existing 5000-address generation cap to IPv6 ranges.
+  - **Manual:** add a single IP address at a time.
+- An IP group is associated with nodes (or node groups/regions); server provisioning selects the group matching the server's node/region, so the server receives that location's gateway, netmask, and nameservers. This is the per-region DNS optimization the user described.
+- Backend: extend the IP pool domain/app/HTTP resource (still internally `ip-pools`) with create/update fields for nameservers, nodes/server groups, and range-add (`POST /api/v1/ip-pools/{id}/addresses/range` with first and last); keep individual add. The UI labels the resource "IP Groups".
+- **Why:** a single global DNS/gateway setting is wrong on a multi-node, multi-region fleet; IP groups carry the local network parameters.
+- **Alternative rejected:** a separate global DNS setting or a UI-only range filler that loops one request per address. A range endpoint is atomic and idempotent for large ranges.
+
 ## Risks / Trade-offs
 
-- [Re-adding shadcn components overwrites `components/ui` restyles] → Keep the styling in tokens where possible, and note in `docs/agents/interface.md` that `components/ui` is customized.
+- [Re-adding shadcn components overwrites `components/ui` restyles] → Keep the styling in tokens where possible, note in `docs/agents/interface.md` that `components/ui` is customized, and install the ReUI chart components from `add-node-monitoring` after this base lands, re-checking the token mapping.
 - [Branding colors can break the neutral calm] → Accent applies only to primary actions and selection; verify contrast with light/dark and a saturated brand color.
 - [Removing tinted stat cards reduces at-a-glance scanning] → Keep semantic color on the value and a small status icon; revisit if the user wants stronger emphasis.
 - [ReUI data grid carries its own shadows and radii] → Map its CSS variables to the tokens; do not fork its source.
 - [Lint guard flags a legitimate utility] → The per-line escape comment requires a reason; keep the forbidden list narrow (only the decorative utilities the language bans) and never widen it to catch-all classes.
+- [Placeholders conflict with no-control-without-a-backend] → Placeholders are declared in the spec, render only an inert empty state, call no API, and are gated by `root admin` or the existing feature permission.
+- [Merged settings pages become long] → Stacked sections with clear section titles; no page-level tabs per the interface spec.
+- [Route moves break bookmarks] → Redirect stubs for every moved route.
+- [Range add can create thousands of rows] → Enforce the 5000-address cap, validate bounds, and make range add idempotent by filling only missing addresses.
+- [Media group artwork override needs a schema/API change] → Add the optional field with a migration and regenerate the client; fall back to distribution artwork and then the generic image.
 
 ## Open Questions
 
 - Exact radius (`0.25rem` vs `0.375rem`) and density are tuning knobs; the user will fine-tune during implementation without changing specs or tasks.
+- The Access category is rebranded to **Directory** in this plan; alternatives are Identity, Tenancy, or Accounts. Renaming later is a label/key change in `ADMIN_CATEGORIES` and the navigation tests.
+- Monitoring metric storage, collection boundary, and retention are decided in `add-node-monitoring`.

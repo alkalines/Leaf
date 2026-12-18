@@ -1,0 +1,245 @@
+# Spec Delta
+
+## ADDED Requirements
+
+### Requirement: Administration navigation categories
+The administration navigation SHALL show permission-filtered categories as collapsible buttons with nested section links. A category with no permitted sections SHALL be hidden. The categories SHALL be Infrastructure, Monitoring, Servers, Directory, Settings, and Billing, and Audit Logs SHALL appear as a root navigation link outside any category.
+
+#### Scenario: Admin categories are collapsible buttons
+- **WHEN** an administrator opens the administration navigation
+- **THEN** categories are buttons that expand and collapse their nested section links, and the active section's category is open
+
+#### Scenario: Related sections share a category
+- **WHEN** an administrator opens the Settings category
+- **THEN** Panel Settings, Virtualization Settings, Container Settings, and Access Controls are listed together
+
+#### Scenario: Servers category groups server sections
+- **WHEN** an administrator opens the Servers category
+- **THEN** VMs, Containers, Docker Images, and Operating Systems are listed together
+
+#### Scenario: Section gated by permission
+- **WHEN** an administrator lacks permission for a section
+- **THEN** that section is not offered in navigation, and a category with no permitted sections is hidden
+
+#### Scenario: Audit Logs is a root link
+- **WHEN** an administrator holds `log list`
+- **THEN** Audit Logs appears outside the categories
+
+### Requirement: Infrastructure category sections
+The Infrastructure category SHALL contain Network, Firewalls, Storage, Nodes, and Backups. Servers SHALL NOT appear under Infrastructure, and DNS SHALL NOT be a separate administration section.
+
+#### Scenario: Infrastructure lists low-level resources
+- **WHEN** an administrator opens the Infrastructure category
+- **THEN** Network, Firewalls, Storage, Nodes, and Backups appear as its sections
+
+#### Scenario: Servers are not under Infrastructure
+- **WHEN** an administrator opens the Infrastructure category
+- **THEN** no Servers section appears
+
+#### Scenario: DNS is not a separate section
+- **WHEN** an administrator opens the Infrastructure category
+- **THEN** no DNS section appears and DNS management is reached from Network
+
+### Requirement: Servers category sections
+The Servers category SHALL contain VMs, Containers, Docker Images, and Operating Systems. Containers and Docker Images SHALL be to-be-constructed entries until the Pelican parity capability lands.
+
+#### Scenario: Servers category lists server management
+- **WHEN** an administrator opens the Servers category
+- **THEN** VMs, Containers, Docker Images, and Operating Systems appear as its sections
+
+#### Scenario: Containers and Docker Images are placeholders
+- **WHEN** an administrator opens Containers or Docker Images
+- **THEN** a to-be-constructed empty state appears without API calls or controls
+
+### Requirement: Directory category sections
+The Directory category SHALL contain only Users and Organizations. It SHALL NOT contain admin role management, which lives under Settings.
+
+#### Scenario: Directory lists users and organizations
+- **WHEN** an administrator opens the Directory category
+- **THEN** Users and Organizations appear as its sections
+
+#### Scenario: Admin roles are not under Directory
+- **WHEN** an administrator opens the Directory category
+- **THEN** Access Control is not listed
+
+### Requirement: Settings category sections
+The Settings category SHALL contain Panel Settings, Virtualization Settings, Container Settings, and Access Controls. No System category SHALL be offered.
+
+#### Scenario: Settings lists configuration sections
+- **WHEN** an administrator opens the Settings category
+- **THEN** Panel Settings, Virtualization Settings, Container Settings, and Access Controls appear as its sections
+
+#### Scenario: System category is gone
+- **WHEN** an administrator opens the administration navigation
+- **THEN** no System category is offered
+
+### Requirement: Billing category sidebar mock
+The Billing category SHALL list Invoices, Expenses, Products, Payment Gateways, and Custom Integrations as to-be-constructed sidebar entries. Each entry SHALL render an inert empty state until the billing capability lands.
+
+#### Scenario: Billing lists its sections
+- **WHEN** an administrator opens the Billing category
+- **THEN** Invoices, Expenses, Products, Payment Gateways, and Custom Integrations appear as its sections
+
+#### Scenario: Billing pages are inert
+- **WHEN** an administrator opens a Billing section
+- **THEN** a to-be-constructed empty state appears without API calls or controls
+
+### Requirement: Audit Logs root navigation
+Audit Logs SHALL be a root administration navigation link outside every category, gated by the `log list` permission.
+
+#### Scenario: Audit Logs is a root link
+- **WHEN** an administrator holds `log list`
+- **THEN** Audit Logs appears outside the categories and opens the audit log screen
+
+#### Scenario: Audit Logs hidden without permission
+- **WHEN** an administrator lacks `log list`
+- **THEN** the Audit Logs link is not offered
+
+### Requirement: Monitoring category sections
+The Monitoring category SHALL contain Monitoring and Operations. Monitoring SHALL render a to-be-constructed empty state until the detailed monitoring capability is integrated; Operations SHALL remain reachable.
+
+#### Scenario: Monitoring placeholder
+- **WHEN** an administrator opens Monitoring
+- **THEN** a to-be-constructed empty state appears without API calls or controls
+
+#### Scenario: Operations remains reachable
+- **WHEN** an administrator opens Operations under Monitoring
+- **THEN** the tasks and alerts screen renders
+
+### Requirement: To-be-constructed navigation entries
+Declared to-be-constructed navigation entries SHALL render only an empty state explaining that the area is under construction, SHALL NOT call an API or expose controls, and SHALL be permission-gated. An entry SHALL be removed or replaced when its capability lands.
+
+#### Scenario: Placeholder is inert
+- **WHEN** an administrator opens a to-be-constructed entry
+- **THEN** only the empty state renders with no API calls and no controls
+
+#### Scenario: Placeholder respects permissions
+- **WHEN** an administrator lacks the permission for a placeholder
+- **THEN** the entry is not offered in navigation
+
+### Requirement: Operating Systems screen
+The Operating Systems screen SHALL combine OS Templates and ISOs as stacked sections without page-level tabs and SHALL manage Media Groups from a dialog opened on the screen. Its shared data grid SHALL show operating-system artwork using media group artwork first, distribution artwork second, and a generic fallback last.
+
+#### Scenario: Templates and ISOs share the screen
+- **WHEN** an administrator opens Operating Systems
+- **THEN** OS Templates and ISOs are both reachable without a tab bar
+
+#### Scenario: Media groups open in a dialog
+- **WHEN** an administrator chooses to manage media groups from Operating Systems
+- **THEN** a dialog opens for creating, editing, and deleting media groups
+
+#### Scenario: Artwork falls back to generic
+- **WHEN** a template or ISO has no distribution artwork and no media group artwork
+- **THEN** the row shows the generic operating-system image
+
+### Requirement: Panel Settings screen
+Panel Settings SHALL expose branding, colors, theme defaults, mode enablement, naming, favicon, attribution, avatar provider, authentication providers, LDAP, login throttling, support access, panel hostname, maintenance, updates, certificate, license, cloud setup, database operations, service actions, notices, email, hooks, and API credentials as stacked settings groups. It SHALL NOT use page-level tabs.
+
+#### Scenario: Save general settings
+- **WHEN** an administrator saves branding or appearance settings
+- **THEN** the settings persist and apply across the panel
+
+#### Scenario: Settings groups stay visible
+- **WHEN** an administrator opens Panel Settings
+- **THEN** branding, authentication, LDAP, login throttling, support access, and panel operations are reachable without switching tabs
+
+#### Scenario: Panel operations are available
+- **WHEN** an administrator opens Panel Settings with panel permission
+- **THEN** hostname, maintenance, updates, certificate, license, database, and service controls are available
+
+### Requirement: Virtualization Settings screen
+Virtualization Settings SHALL expose plans, VirtAI, recipes, node groups, server groups, imports, baremetal, load balancers, and passthrough devices as stacked sections without page-level tabs.
+
+#### Scenario: Virtualization sections stay visible
+- **WHEN** an administrator opens Virtualization Settings
+- **THEN** plans, VirtAI, recipes, clustering groups, imports, baremetal, load balancers, and passthrough are reachable without switching tabs
+
+### Requirement: Access Controls screen
+Access Controls under Settings SHALL manage admin roles, their permissions and node restrictions, and role assignment to users. Organization roles SHALL remain managed from organization settings and SHALL NOT appear in the admin Settings category.
+
+#### Scenario: Create admin role
+- **WHEN** an administrator creates an admin role with permissions and node restrictions
+- **THEN** the role appears and can be assigned to users
+
+#### Scenario: Organization roles stay in organization settings
+- **WHEN** a member opens organization settings
+- **THEN** organization roles are managed there and not from the admin Settings category
+
+### Requirement: Container Settings placeholder
+Container Settings SHALL render a to-be-constructed empty state owned by the Pelican parity capability.
+
+#### Scenario: Container Settings placeholder
+- **WHEN** an administrator opens Container Settings
+- **THEN** a to-be-constructed empty state appears without API calls or controls
+
+### Requirement: Network management screen
+The admin Network screen SHALL manage IP groups, IPv6 subnets, VPCs, security groups, and DNS servers, zones, plans, and domain forwarding as stacked sections without page-level tabs. IP groups SHALL support gateway, netmask, nameservers, node or region scope, and range or manual address entry as defined by the IP management specification. DNS SHALL NOT be a separate administration section.
+
+#### Scenario: Network sections are visible
+- **WHEN** an administrator opens Network
+- **THEN** IP groups, IPv6 subnets, VPCs, security groups, and DNS sections appear without a tab bar
+
+#### Scenario: Manage IP group
+- **WHEN** an administrator creates an IP group and adds an IP range
+- **THEN** the group appears with its gateway, netmask, nameservers, and the missing addresses from the range
+
+#### Scenario: DNS management lives under Network
+- **WHEN** an administrator opens Network
+- **THEN** DNS servers, zones, plans, and domain forwarding are reachable from the same screen
+
+### Requirement: Monitoring placeholder screen
+The admin Monitoring screen SHALL show node and fleet health, resource utilization, and alerts once the detailed monitoring capability is integrated, and SHALL show a to-be-constructed empty state with no API calls or controls until then.
+
+#### Scenario: Monitoring placeholder before integration
+- **WHEN** the detailed monitoring capability is not yet available
+- **THEN** the Monitoring section shows a to-be-constructed empty state
+
+#### Scenario: View node utilization
+- **WHEN** the monitoring capability is available and an administrator opens Monitoring
+- **THEN** current node utilization is shown
+
+## MODIFIED Requirements
+
+### Requirement: Server management screen
+The admin Servers category SHALL provide a VMs screen that lists VM servers with owner, organization, node, and state and allows inspecting and acting on a VM as an administrator. Containers and Docker Images SHALL be to-be-constructed entries until the Pelican parity capability lands.
+
+#### Scenario: List all servers
+- **WHEN** an administrator opens the VMs screen
+- **THEN** VM servers from every owner appear
+
+#### Scenario: Filter by owner or organization
+- **WHEN** an administrator filters VMs by owner or organization
+- **THEN** only matching VMs appear
+
+#### Scenario: Containers and Docker Images are placeholders
+- **WHEN** an administrator opens Containers or Docker Images
+- **THEN** a to-be-constructed empty state appears without API calls or controls
+
+### Requirement: No control without a backend
+The interface SHALL NOT render a control, action, or navigation entry whose backing API endpoint is unavailable, except for declared to-be-constructed navigation entries that render only an empty state, make no API calls, and expose no controls. Features whose backend arrives in another change SHALL remain hidden until integrated or appear only as a declared to-be-constructed entry.
+
+#### Scenario: Unavailable feature hidden
+- **WHEN** a capability's backend is not yet present and no placeholder is declared
+- **THEN** its controls and navigation entries do not render
+
+#### Scenario: Declared placeholder renders inert entry
+- **WHEN** a capability is declared as a to-be-constructed navigation entry
+- **THEN** the entry renders and its page shows only a to-be-constructed empty state without calling the API or offering controls
+
+## REMOVED Requirements
+
+### Requirement: Admin navigation categories
+**Reason**: Replaced by the Administration navigation categories requirement with the reorganized categories, root Audit Logs link, and placeholder entries.
+**Migration**: Use the Administration navigation categories requirement; old routes redirect to their new homes.
+
+### Requirement: Networking management screen
+**Reason**: Replaced by the Network management screen requirement covering IP groups, DNS folded into Network, and stacked sections.
+**Migration**: Use Network at `/admin/network`; `/admin/dns` redirects there.
+
+### Requirement: Monitoring screen
+**Reason**: Replaced by the Monitoring placeholder screen requirement until the detailed monitoring capability lands.
+**Migration**: Use the Monitoring placeholder at `/admin/monitoring`; Operations remains under Monitoring.
+
+### Requirement: General settings screen
+**Reason**: Replaced by the Panel Settings screen under the Settings category, which merges general and panel settings.
+**Migration**: Use Panel Settings at `/admin/settings`; `/admin/panel` redirects there.

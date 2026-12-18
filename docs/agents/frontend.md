@@ -23,8 +23,8 @@ src/
 - `src/components/interface/primitives.tsx` owns the visual building blocks; do not fork one-off styles for the same patterns.
 - `src/components/interface/app-shell.tsx` renders the normal sidebar with the brand home link, bottom organization switcher, and icon-only account menu; Dashboard is reached through the brand link, not a sidebar entry.
 - `src/components/interface/admin-shell.tsx` renders the dedicated administration shell with collapsible category buttons, the brand link as the admin home, and Back to dashboard in the sidebar.
-- `src/components/admin/permissions.ts` owns the permission-filtered admin sections and categories; General Settings, Platform, Clustering, and Panel share the System category, and Media has its own category for OS Templates, ISOs, and Media Groups.
-- `src/components/data-grid.tsx` and `DataTable` in `src/features/admin/kit.tsx` are the shared ReUI data grids; account and organization member rows show avatars.
+- `src/components/admin/permissions.ts` owns the permission-filtered admin sections, categories, and root links. Categories are Infrastructure, Monitoring, Servers, Directory, Settings, and Billing; Audit Logs is a root link, and declared placeholders are inert.
+- `src/components/data-grid.tsx` and `DataTable` in `src/features/admin/kit.tsx` are the shared ReUI data grids; account and organization member rows show avatars, and Operating Systems rows show OS artwork with a media group override.
 
 ## Routes
 
@@ -36,8 +36,8 @@ src/
 - `_app/servers/$serverId.tsx`: tabs Overview (power + charts via WS), Console (xterm via WS; VM shows the noVNC placeholder), Settings, and lifecycle/infrastructure tools
 - `_app/settings/*`: account, security, appearance, and organizations views with link navigation (no tabs)
 - `_app/organization/$slug/$view.tsx`: organization settings, people, and roles with link navigation (no tabs)
-- `_app/admin.tsx` and `_app/admin/*`: dedicated admin shell guarded by permissions; the admin overview shows operational metrics, General Settings and Platform use stacked sections instead of tabs, and Media splits into `/admin/media/templates`, `/admin/media/isos`, and `/admin/media/groups`
-- `_app/account.tsx`, `_app/organization/index.tsx`, `_app/admin/volumes.tsx`, `_app/admin/media/index.tsx`: redirects kept for old links
+- `_app/admin.tsx` and `_app/admin/*`: dedicated admin shell guarded by permissions; the admin overview shows operational metrics, Panel Settings and Virtualization Settings use stacked sections instead of tabs, Servers holds VMs, Containers, Docker Images, and Operating Systems, and Directory holds Users and Organizations
+- `_app/account.tsx`, `_app/organization/index.tsx`, `_app/admin/volumes.tsx`, `_app/admin/networking.tsx`, `_app/admin/media/*`, `_app/admin/dns.tsx`, `_app/admin/access.tsx`, `_app/admin/panel.tsx`, `_app/admin/platform.tsx`, and `_app/admin/clustering.tsx`: redirects kept for old links
 
 ## Testing
 

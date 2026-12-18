@@ -1,10 +1,9 @@
-import { createFileRoute } from "@tanstack/react-router"
-import { requireAdminPermission } from "@/components/admin/guard"
-import { AdminMediaGroupsScreen } from "@/components/admin/media/groups"
+import { createFileRoute, redirect } from "@tanstack/react-router"
 
+/// Media groups are managed from the Operating Systems screen dialog.
 export const Route = createFileRoute("/_app/admin/media/groups")({
-  beforeLoad: async ({ context }) => {
-    await requireAdminPermission(context.queryClient, ["media list"])
+  beforeLoad: () => {
+    throw redirect({ to: "/admin/servers/operating-systems" })
   },
-  component: AdminMediaGroupsScreen,
+  component: () => null,
 })

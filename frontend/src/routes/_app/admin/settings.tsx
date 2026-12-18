@@ -1,13 +1,10 @@
-import { createFileRoute } from "@tanstack/react-router"
-import { requireAdminPermission } from "@/components/admin/guard"
-import { AdminSettingsScreen } from "@/components/admin/settings"
+import { createFileRoute, Outlet } from "@tanstack/react-router"
 
+/// The Settings category layout; each child guards its own permissions.
 export const Route = createFileRoute("/_app/admin/settings")({
-  beforeLoad: async ({ context }) => {
-    await requireAdminPermission(context.queryClient, [
-      "settings view",
-      "settings list",
-    ])
-  },
-  component: AdminSettingsScreen,
+  component: SettingsLayout,
 })
+
+function SettingsLayout() {
+  return <Outlet />
+}

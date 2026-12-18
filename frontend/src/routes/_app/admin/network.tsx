@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router"
 import { useState } from "react"
 import {
   addPoolAddress,
+  addPoolAddressRange,
   addSecurityRule,
   addVpcSubnet,
   allocateIp,
@@ -22,7 +23,9 @@ import {
   setPoolPtr,
 } from "@/client"
 import { AdminPageHeader } from "@/components/admin/common"
+import { AdminDnsSections } from "@/components/admin/dns-sections"
 import { requireAdminPermission } from "@/components/admin/guard"
+import { hasPermission } from "@/components/admin/permissions"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -36,18 +39,23 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { useSession } from "@/features/sessions/hooks"
 
 export const Route = createFileRoute("/_app/admin/network")({
   beforeLoad: async ({ context }) => {
     await requireAdminPermission(context.queryClient, [
       "network list",
       "ip-pool list",
+      "dns list",
     ])
   },
   component: NetworkScreen,
 })
 
 function NetworkScreen() {
+  const session = useSession()
+  const account = session.data
+  const canDns = account ? hasPermission(account, "dns list") : false
   const pools = useList(["network", "pools"], async () => {
     const { data } = await listIpPools({ throwOnError: true })
 
@@ -93,13 +101,69 @@ function NetworkScreen() {
   )
 
   const [poolName, setPoolName] = useText()
+  const [poolFamily, setPoolFamily] = useState("ipv4")
   const [poolCidr, setPoolCidr] = useText()
   const [poolGateway, setPoolGateway] = useText()
+  const [poolDns1, setPoolDns1] = useText()
+  const [poolDns2, setPoolDns2] = useText()
+  const [poolNodes, setPoolNodes] = useText()
+  const [poolServerGroups, setPoolServerGroups] = useText()
+  const [poolEntryMode, setPoolEntryMode] = useState("range")
+  const [poolFirstIp, setPoolFirstIp] = useText()
+  const [poolLastIp, setPoolLastIp] = useText()
+  const [poolManualIp, setPoolManualIp] = useText()
   const createPool = useAction(async () => {
-    await createIpPool({
-      body: { name: poolName, cidr: poolCidr, gateway: poolGateway },
+    if (poolFamily === "ipv6") {
+      await createIpv6Subnet({
+        body: { cidr: poolCidr, gateway: poolGateway },
+        throwOnError: true,
+      })
+      return
+    }
+
+    const { data: created } = await createIpPool({
+      body: {
+        name: poolName,
+        cidr: poolCidr,
+        gateway: poolGateway,
+        dns_servers: [poolDns1, poolDns2]
+          .map((server) => server.trim())
+          .filter((server) => server !== ""),
+        nodes: poolNodes
+          .split(",")
+          .map((id) => id.trim())
+          .filter((id) => id !== ""),
+        server_groups: poolServerGroups
+          .split(",")
+          .map((id) => id.trim())
+          .filter((id) => id !== ""),
+      },
       throwOnError: true,
     })
+
+    if (created === undefined) {
+      return
+    }
+
+    if (
+      poolEntryMode === "range" &&
+      poolFirstIp.trim() !== "" &&
+      poolLastIp.trim() !== ""
+    ) {
+      await addPoolAddressRange({
+        path: { id: created.id },
+        body: { first: poolFirstIp.trim(), last: poolLastIp.trim() },
+        throwOnError: true,
+      })
+    }
+
+    if (poolEntryMode === "manual" && poolManualIp.trim() !== "") {
+      await addPoolAddress({
+        path: { id: created.id },
+        body: { address: poolManualIp.trim() },
+        throwOnError: true,
+      })
+    }
   }, invalidate)
 
   const [addressValue, setAddressValue] = useText()
@@ -129,15 +193,6 @@ function NetworkScreen() {
       throwOnError: true,
     })
   }, [...invalidate, ["network", "pool-addresses", selectedPool]])
-
-  const [subnetCidr, setSubnetCidr] = useText()
-  const [subnetGateway, setSubnetGateway] = useText()
-  const createSubnet = useAction(async () => {
-    await createIpv6Subnet({
-      body: { cidr: subnetCidr, gateway: subnetGateway },
-      throwOnError: true,
-    })
-  }, invalidate)
 
   const [vpcName, setVpcName] = useText()
   const [vpcGroup, setVpcGroup] = useText()
@@ -228,12 +283,18 @@ function NetworkScreen() {
     <div className="flex flex-col gap-4">
       <AdminPageHeader
         title="Network"
-        description="IP pools, subnets, VPCs, and network resources."
+        description="IP groups, subnets, VPCs, security groups, and DNS resources."
       />
 
-      <Section title="IP pools" error={pools.error ?? createPool.error}>
+      <Section
+        title="IP Groups"
+        description="Named IP groups with gateway, netmask, nameservers, node scope, and address ranges."
+        error={pools.error ?? createPool.error}
+      >
         <FormRow
-          submit="Create pool"
+          submit={
+            poolFamily === "ipv6" ? "Create IPv6 group" : "Create IP group"
+          }
           pending={createPool.isPending}
           onSubmit={() => createPool.mutate(undefined)}
         >
@@ -242,11 +303,21 @@ function NetworkScreen() {
             label="Name"
             value={poolName}
             onChange={setPoolName}
-            required
+            required={poolFamily === "ipv4"}
           />
+          <div className="flex flex-col gap-1.5">
+            <SelectInput
+              id="pool-family"
+              value={poolFamily}
+              onChange={setPoolFamily}
+            >
+              <SelectOption value="ipv4">IPv4</SelectOption>
+              <SelectOption value="ipv6">IPv6</SelectOption>
+            </SelectInput>
+          </div>
           <Field
             id="pool-cidr"
-            label="CIDR"
+            label="Network (CIDR)"
             value={poolCidr}
             onChange={setPoolCidr}
             required
@@ -258,6 +329,71 @@ function NetworkScreen() {
             onChange={setPoolGateway}
             required
           />
+          {poolFamily === "ipv4" ? (
+            <>
+              <Field
+                id="pool-dns-1"
+                label="Nameserver 1"
+                value={poolDns1}
+                onChange={setPoolDns1}
+              />
+              <Field
+                id="pool-dns-2"
+                label="Nameserver 2"
+                value={poolDns2}
+                onChange={setPoolDns2}
+              />
+              <Field
+                id="pool-nodes"
+                label="Node IDs (comma-separated)"
+                value={poolNodes}
+                onChange={setPoolNodes}
+              />
+              <Field
+                id="pool-server-groups"
+                label="Server group IDs (comma-separated)"
+                value={poolServerGroups}
+                onChange={setPoolServerGroups}
+              />
+              <div className="flex flex-col gap-1.5">
+                <SelectInput
+                  id="pool-entry-mode"
+                  value={poolEntryMode}
+                  onChange={setPoolEntryMode}
+                >
+                  <SelectOption value="range">IP range</SelectOption>
+                  <SelectOption value="manual">Manual IP</SelectOption>
+                </SelectInput>
+              </div>
+              {poolEntryMode === "range" ? (
+                <>
+                  <Field
+                    id="pool-first-ip"
+                    label="First IP"
+                    value={poolFirstIp}
+                    onChange={setPoolFirstIp}
+                  />
+                  <Field
+                    id="pool-last-ip"
+                    label="Last IP"
+                    value={poolLastIp}
+                    onChange={setPoolLastIp}
+                  />
+                </>
+              ) : (
+                <Field
+                  id="pool-manual-ip"
+                  label="IP address"
+                  value={poolManualIp}
+                  onChange={setPoolManualIp}
+                />
+              )}
+            </>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              IPv6 groups allocate addresses automatically.
+            </p>
+          )}
         </FormRow>
         <DataTable
           rows={pools.data ?? []}
@@ -267,6 +403,11 @@ function NetworkScreen() {
             { header: "CIDR", render: (row) => row.cidr },
             { header: "Gateway", render: (row) => row.gateway },
             { header: "Netmask", render: (row) => row.netmask },
+            {
+              header: "Nameservers",
+              render: (row) => row.dns_servers.join(", "),
+            },
+            { header: "Nodes", render: (row) => row.nodes.join(", ") },
             { header: "Addresses", render: (row) => row.address_count },
             {
               header: "",
@@ -364,27 +505,7 @@ function NetworkScreen() {
         </Section>
       ) : null}
 
-      <Section title="IPv6 subnets" error={subnets.error ?? createSubnet.error}>
-        <FormRow
-          submit="Add IPv6 subnet"
-          pending={createSubnet.isPending}
-          onSubmit={() => createSubnet.mutate(undefined)}
-        >
-          <Field
-            id="subnet-cidr"
-            label="CIDR"
-            value={subnetCidr}
-            onChange={setSubnetCidr}
-            required
-          />
-          <Field
-            id="subnet-gateway"
-            label="Gateway"
-            value={subnetGateway}
-            onChange={setSubnetGateway}
-            required
-          />
-        </FormRow>
+      <Section title="IPv6 subnets" error={subnets.error}>
         <DataTable
           rows={subnets.data ?? []}
           rowKey={(row) => row.id}
@@ -672,6 +793,7 @@ function NetworkScreen() {
           />
         </FormRow>
       </Section>
+      {canDns ? <AdminDnsSections /> : null}
     </div>
   )
 }

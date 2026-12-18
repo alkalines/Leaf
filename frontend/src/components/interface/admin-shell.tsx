@@ -7,24 +7,32 @@ import {
   Boxes,
   Building2,
   ChevronDown,
+  Container,
   Cpu,
-  Globe,
+  CreditCard,
   HardDrive,
   Image,
   KeyRound,
   LayoutGrid,
+  ListChecks,
+  Monitor,
   Network,
+  Package,
+  Plug,
+  Receipt,
   ScrollText,
   Server,
   Settings,
   Shield,
   Users,
+  Wallet,
 } from "lucide-react"
 import { type ReactNode, useEffect, useState } from "react"
 import {
   type AdminCategory,
   type AdminSection,
   visibleCategories,
+  visibleRootSections,
 } from "@/components/admin/permissions"
 import { UserButton } from "@/components/auth/user/user-button"
 import { buttonVariants } from "@/components/ui/button"
@@ -32,33 +40,38 @@ import { useSession } from "@/features/sessions/hooks"
 import { BrandingFooter, Brandmark } from "@/lib/branding"
 
 const sectionIcons: Record<AdminSection["key"], typeof Shield> = {
-  nodes: Cpu,
-  users: Users,
-  access: KeyRound,
-  organizations: Building2,
-  servers: Server,
-  settings: Settings,
-  "media-templates": Image,
-  "media-isos": Image,
-  "media-groups": Image,
-  storage: HardDrive,
   network: Network,
-  dns: Globe,
   firewall: Shield,
+  storage: HardDrive,
+  nodes: Cpu,
   backups: Archive,
-  operations: Activity,
+  monitoring: Activity,
+  operations: ListChecks,
+  vms: Server,
+  containers: Container,
+  "docker-images": Image,
+  "operating-systems": Monitor,
+  users: Users,
+  organizations: Building2,
+  "panel-settings": Settings,
+  "virtualization-settings": LayoutGrid,
+  "container-settings": Container,
+  "access-controls": KeyRound,
+  "billing-invoices": Receipt,
+  "billing-expenses": Wallet,
+  "billing-products": Package,
+  "billing-payment-gateways": CreditCard,
+  "billing-integrations": Plug,
   "audit-logs": ScrollText,
-  clustering: Boxes,
-  platform: LayoutGrid,
-  panel: Settings,
 }
 
 const categoryIcons: Record<AdminCategory["key"], typeof Shield> = {
   infrastructure: Server,
-  access: Users,
-  operations: Activity,
-  media: Image,
-  system: Settings,
+  monitoring: Activity,
+  servers: Boxes,
+  directory: Users,
+  settings: Settings,
+  billing: CreditCard,
 }
 
 const subnavClass =
@@ -71,6 +84,7 @@ const subnavClass =
 export function AdminShell({ children }: { children: ReactNode }) {
   const session = useSession()
   const categories = session.data ? visibleCategories(session.data) : []
+  const rootSections = session.data ? visibleRootSections(session.data) : []
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   })
@@ -166,6 +180,24 @@ export function AdminShell({ children }: { children: ReactNode }) {
               </div>
             )
           })}
+
+          {rootSections.length > 0 ? (
+            <div className="flex flex-col gap-0.5 border-t pt-2 md:mt-2">
+              {rootSections.map((section) => {
+                const SectionIcon = sectionIcons[section.key]
+                return (
+                  <Link
+                    key={section.key}
+                    to={section.to}
+                    className={subnavClass}
+                  >
+                    <SectionIcon className="size-4" />
+                    {section.label}
+                  </Link>
+                )
+              })}
+            </div>
+          ) : null}
         </nav>
 
         <div className="mt-auto border-t pt-2">

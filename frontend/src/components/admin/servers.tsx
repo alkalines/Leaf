@@ -124,8 +124,8 @@ export function AdminServersScreen() {
   return (
     <div className="flex flex-col gap-6">
       <AdminPageHeader
-        title="Servers"
-        description="Every server in the installation, across owners and organizations."
+        title="VMs"
+        description="Virtual machines across owners and organizations."
       />
       <form
         className="flex flex-wrap items-end gap-3 rounded-xl border bg-card p-4"
@@ -161,7 +161,7 @@ export function AdminServersScreen() {
       <ErrorAlert error={servers.error} />
 
       <DataGridCard
-        title="Server inventory"
+        title="VM inventory"
         description="Filter by owner or organization to narrow the list."
         columns={columns}
         data={servers.data ?? []}

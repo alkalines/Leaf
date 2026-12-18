@@ -124,7 +124,7 @@ test("capture the panel", async ({ page }) => {
 
   await page.getByRole("button", { name: "Account menu" }).click()
   await page.getByRole("menuitem", { name: "Admin dashboard" }).click()
-  await page.getByRole("button", { name: "Access" }).click()
+  await page.getByRole("button", { name: "Directory" }).click()
   await page.getByRole("link", { name: "Users", exact: true }).click()
   await expect(
     page.getByRole("heading", { name: "Users", exact: true }),

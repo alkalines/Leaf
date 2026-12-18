@@ -36,13 +36,52 @@ Interface text SHALL be concise and direct: titles and labels name the thing or 
 - **WHEN** a screen has nothing to show
 - **THEN** the empty state states the reason and the next action without promotional wording
 
+### Requirement: Administration shell navigation
+Administration routes SHALL render a dedicated shell that replaces the normal sidebar and organization switcher. The administration sidebar SHALL show the brand home link, permission-filtered categories whose headers are collapsible buttons with nested navigation links, a root Audit Logs link outside any category, and the link back to the normal dashboard; it SHALL NOT show an Overview navigation entry, and the back link SHALL NOT live in the topbar. A non-administrator SHALL be kept out.
+
+#### Scenario: Administration replaces the normal shell
+- **WHEN** an administrator opens an administration screen
+- **THEN** the normal sidebar and organization switcher are absent, the administration navigation is present, and Back to dashboard is in the sidebar
+
+#### Scenario: Brand link opens the administration overview
+- **WHEN** an administrator clicks the brand name or logo in the administration sidebar
+- **THEN** the administration overview opens
+
+#### Scenario: No Overview navigation entry
+- **WHEN** an administrator opens the administration navigation
+- **THEN** Overview is not listed and the brand link is the way back to the administration overview
+
+#### Scenario: Categories are collapsible buttons
+- **WHEN** an administrator opens the administration navigation
+- **THEN** categories are buttons that expand and collapse their nested section links, and the active section's category is open
+
+#### Scenario: Categories group related sections
+- **WHEN** an administrator opens the Settings category
+- **THEN** Panel Settings, Virtualization Settings, Container Settings, and Access Controls appear together under that category
+
+#### Scenario: Servers category groups server sections
+- **WHEN** an administrator opens the Servers category
+- **THEN** VMs, Containers, Docker Images, and Operating Systems appear as its sections
+
+#### Scenario: Categories follow permissions
+- **WHEN** an administrator lacks permission for every section of a category
+- **THEN** that category is not offered, and categories only list the sections the caller may use
+
+#### Scenario: Audit Logs is a root link
+- **WHEN** an administrator holds `log list`
+- **THEN** Audit Logs appears as a navigation link outside every category
+
+#### Scenario: Non-admin kept out
+- **WHEN** a non-administrator navigates to an administration route
+- **THEN** the interface redirects them to the normal dashboard without rendering the administration shell
+
 ## MODIFIED Requirements
 
 ### Requirement: Shared interface primitives
 The interface SHALL build screens from shared primitives: a compact page header with a title, optional description, and actions; a flat neutral bordered surface; settings groups and rows with the label and description on the left and the control on the right; empty states with a centered icon, title, description, and optional action; and neutral summary cards whose color marks only the key value and status. Screens SHALL reuse these primitives rather than one-off styles.
 
 #### Scenario: Settings rows align controls
-- **WHEN** an administrator opens General Settings
+- **WHEN** an administrator opens Panel Settings
 - **THEN** branding and appearance settings appear as grouped rows with labels and descriptions on the left and controls on the right
 
 #### Scenario: Empty state explains the next action
@@ -52,3 +91,51 @@ The interface SHALL build screens from shared primitives: a compact page header 
 #### Scenario: Key details carry color
 - **WHEN** the dashboard summarizes servers, running servers, and failing servers
 - **THEN** each summary card presents its value with a distinct semantic tone while the card surface stays neutral
+
+### Requirement: Page-level navigation avoids tabs
+Screens SHALL NOT use tab bars for page-level navigation. Settings and organization navigation SHALL use vertical navigation link lists, administration navigation SHALL use collapsible category buttons, and long settings pages SHALL use stacked sections, so related controls remain reachable without switching tabs or tab-like horizontal strips.
+
+#### Scenario: General Settings has no tabs
+- **WHEN** an administrator opens Panel Settings
+- **THEN** branding, authentication providers, LDAP, login throttling, support access, and panel operations are all reachable without a tab bar
+
+#### Scenario: Platform has no tabs
+- **WHEN** an administrator opens Virtualization Settings
+- **THEN** plans, VirtAI, recipes, clustering groups, imports, baremetal, load balancers, and passthrough appear as stacked sections without a tab bar
+
+#### Scenario: Settings navigation uses links
+- **WHEN** a user opens account settings
+- **THEN** account, security, appearance, and organizations appear as a vertical navigation link list rather than tabs
+
+#### Scenario: Operating Systems has no tabs
+- **WHEN** an administrator opens Operating Systems
+- **THEN** OS Templates and ISOs are reachable without a tab bar and Media Groups open in a dialog
+
+### Requirement: Consistent data grids and user identity
+Administration data lists SHALL use the shared ReUI data grid instead of ad hoc table styles, and rows representing accounts or organization members SHALL show the user's avatar beside their identity. Rows representing operating systems SHALL show operating-system artwork instead of an avatar, chosen automatically from the distribution with a generic fallback and overridden by a media group when one is set.
+
+#### Scenario: Users appear with avatars
+- **WHEN** an administrator opens the users screen
+- **THEN** each account row shows its user avatar next to the email and username
+
+#### Scenario: Organization members show avatars
+- **WHEN** an administrator inspects an organization
+- **THEN** member rows show the user's avatar and account email instead of only a raw user id
+
+#### Scenario: Nodes and roles use the data grid
+- **WHEN** an administrator opens the nodes or access control screen
+- **THEN** the node and role lists render in the shared data grid
+
+#### Scenario: Operating systems show artwork
+- **WHEN** an administrator opens the Operating Systems screen
+- **THEN** each template and ISO row shows operating-system artwork instead of a user avatar
+
+#### Scenario: Media group overrides artwork
+- **WHEN** an operating system belongs to a media group with artwork
+- **THEN** the row shows the media group artwork instead of the distribution artwork or generic fallback
+
+## REMOVED Requirements
+
+### Requirement: Dedicated administration shell
+**Reason**: Replaced by the Administration shell navigation requirement with the reorganized administration categories and the root Audit Logs link.
+**Migration**: Use the new administration categories and route redirects; the shell behavior is unchanged apart from the categories and root Audit Logs link.

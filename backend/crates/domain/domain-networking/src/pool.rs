@@ -312,6 +312,57 @@ impl IpPool {
         Ok(())
     }
 
+    /// Add every missing address between two inclusive endpoints.
+    ///
+    /// Endpoints must be ordered, lie inside the subnet, and the inclusive
+    /// span must not exceed `max`. Existing addresses are skipped, so
+    /// repeating the same range adds nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the range is inverted, an
+    /// endpoint is outside the subnet, or the span exceeds `max`.
+    pub fn add_address_range(
+        &mut self,
+        first: Ipv4Addr,
+        last: Ipv4Addr,
+        max: usize,
+    ) -> Result<usize, DomainError> {
+        if first > last {
+            return Err(DomainError::validation(
+                "range",
+                "first address must not follow last",
+            ));
+        }
+        if !self.cidr.contains(first) {
+            return Err(DomainError::validation("first", "outside the pool subnet"));
+        }
+        if !self.cidr.contains(last) {
+            return Err(DomainError::validation("last", "outside the pool subnet"));
+        }
+
+        let span = u64::from(u32::from(last) - u32::from(first)) + 1;
+        let cap = u64::try_from(max).unwrap_or(u64::MAX);
+        if span > cap {
+            return Err(DomainError::validation(
+                "range",
+                format!("at most {max} addresses"),
+            ));
+        }
+
+        let mut added = 0;
+        for value in u32::from(first)..=u32::from(last) {
+            let address = Ipv4Addr::from(value);
+            if self.addresses.iter().any(|ip| ip.address() == address) {
+                continue;
+            }
+            self.addresses
+                .push(PoolIp::new(IpAddressId::new(), address));
+            added += 1;
+        }
+        Ok(added)
+    }
+
     /// Find an address by identifier.
     #[must_use]
     pub fn find_address(&self, id: IpAddressId) -> Option<&PoolIp> {
@@ -748,5 +799,118 @@ mod tests {
             .set_ptr(Ipv4Addr::new(10, 0, 0, 99), "x".to_owned())
             .expect_err("unknown address");
         assert!(matches!(missing, DomainError::NotFound { .. }));
+    }
+
+    #[test]
+    fn add_address_range_fills_gaps_between_endpoints() {
+        let mut pool = pool();
+        pool.add_address(PoolIp::new(IpAddressId::new(), Ipv4Addr::new(10, 0, 0, 12)))
+            .expect("valid");
+
+        let added = pool
+            .add_address_range(
+                Ipv4Addr::new(10, 0, 0, 10),
+                Ipv4Addr::new(10, 0, 0, 13),
+                100,
+            )
+            .expect("valid range");
+
+        assert_eq!(added, 3);
+        assert_eq!(pool.addresses().len(), 4);
+        for last in 10..=13 {
+            assert!(
+                pool.find_address_by_value(Ipv4Addr::new(10, 0, 0, last))
+                    .is_some()
+            );
+        }
+    }
+
+    #[test]
+    fn add_address_range_skips_existing_addresses_and_is_idempotent() {
+        let mut pool = pool();
+        for last in 10..=12 {
+            pool.add_address(PoolIp::new(
+                IpAddressId::new(),
+                Ipv4Addr::new(10, 0, 0, last),
+            ))
+            .expect("valid");
+        }
+
+        let added = pool
+            .add_address_range(
+                Ipv4Addr::new(10, 0, 0, 10),
+                Ipv4Addr::new(10, 0, 0, 13),
+                100,
+            )
+            .expect("valid range");
+        assert_eq!(added, 1);
+        assert_eq!(pool.addresses().len(), 4);
+
+        let repeated = pool
+            .add_address_range(
+                Ipv4Addr::new(10, 0, 0, 10),
+                Ipv4Addr::new(10, 0, 0, 13),
+                100,
+            )
+            .expect("idempotent range");
+        assert_eq!(repeated, 0);
+        assert_eq!(pool.addresses().len(), 4);
+    }
+
+    #[test]
+    fn add_address_range_rejects_an_inverted_range() {
+        let mut pool = pool();
+        let error = pool
+            .add_address_range(
+                Ipv4Addr::new(10, 0, 0, 13),
+                Ipv4Addr::new(10, 0, 0, 10),
+                100,
+            )
+            .expect_err("inverted range");
+
+        assert!(matches!(error, DomainError::Validation { field, .. } if field == "range"));
+        assert_eq!(pool.addresses().len(), 0);
+    }
+
+    #[test]
+    fn add_address_range_rejects_endpoints_outside_the_subnet() {
+        let mut pool = pool();
+        let outside_first = pool
+            .add_address_range(
+                Ipv4Addr::new(9, 255, 255, 255),
+                Ipv4Addr::new(10, 0, 0, 10),
+                100,
+            )
+            .expect_err("first outside the subnet");
+        assert!(matches!(outside_first, DomainError::Validation { field, .. } if field == "first"));
+
+        let outside_last = pool
+            .add_address_range(Ipv4Addr::new(10, 0, 0, 10), Ipv4Addr::new(10, 0, 1, 1), 100)
+            .expect_err("last outside the subnet");
+        assert!(matches!(outside_last, DomainError::Validation { field, .. } if field == "last"));
+        assert_eq!(pool.addresses().len(), 0);
+    }
+
+    #[test]
+    fn add_address_range_rejects_a_span_over_the_cap_without_overflowing() {
+        let mut pool = pool();
+        let error = pool
+            .add_address_range(Ipv4Addr::new(10, 0, 0, 0), Ipv4Addr::new(10, 0, 0, 10), 10)
+            .expect_err("eleven addresses over a cap of ten");
+        assert!(matches!(error, DomainError::Validation { field, .. } if field == "range"));
+        assert_eq!(pool.addresses().len(), 0);
+
+        let mut full = IpPool::new(
+            IpPoolId::new(),
+            "all".to_owned(),
+            Ipv4Cidr::parse("0.0.0.0/0").expect("valid"),
+            Ipv4Addr::UNSPECIFIED,
+        )
+        .expect("valid pool");
+        let huge = full
+            .add_address_range(Ipv4Addr::UNSPECIFIED, Ipv4Addr::BROADCAST, 5000)
+            .expect_err("the whole IPv4 space is over the cap");
+        assert!(matches!(huge, DomainError::Validation { field, .. } if field == "range"));
+        assert_eq!(full.addresses().len(), 0);
     }
 }

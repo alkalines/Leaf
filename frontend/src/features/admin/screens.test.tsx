@@ -5,7 +5,9 @@ import type {
   AuditEntryView,
   BrandingView,
   InvitationView,
+  IsoView,
   LinkedIdentityView,
+  MediaGroupView,
   MemberView,
   NodeView,
   OrganizationView,
@@ -17,6 +19,7 @@ import type {
   PublicBrandingView,
   RoleView,
   ServerView,
+  TemplateView,
   UserView,
 } from "@/client"
 import { installPanel, json, type Panel, problem } from "@/test/panel"
@@ -93,6 +96,36 @@ function mockAdminSettingsReads() {
   panel.on("GET /api/v1/panel/support-access", () => json(null))
 }
 
+/// The reads the merged Panel Settings screen makes on mount.
+function mockPanelSettingsReads() {
+  mockAdminSettingsReads()
+  panel.on("GET /api/v1/panel/hostname", () => json(null))
+  panel.on("GET /api/v1/panel/info", () => json(null))
+  panel.on("GET /api/v1/panel/operations", () => json(null))
+  panel.on("GET /api/v1/panel/certificate", () => json(null))
+  panel.on("GET /api/v1/panel/license", () => json(null))
+  panel.on("GET /api/v1/panel/cloud-setup", () => json(null))
+  panel.on("GET /api/v1/api-credentials", () => json([]))
+  panel.on("GET /api/v1/notices", () => json([]))
+  panel.on("GET /api/v1/email/templates", () => json([]))
+  panel.on("GET /api/v1/email/settings", () => json(null))
+  panel.on("GET /api/v1/hooks", () => json([]))
+}
+
+/// The reads the Virtualization Settings screen makes on mount.
+function mockVirtualizationReads() {
+  panel.on("GET /api/v1/plans/vps", () => json(page([])))
+  panel.on("GET /api/v1/plans/user", () => json(page([])))
+  panel.on("GET /api/v1/virtai/settings", () => json(null))
+  panel.on("GET /api/v1/recipes", () => json(page([])))
+  panel.on("GET /api/v1/node-groups", () => json([]))
+  panel.on("GET /api/v1/server-groups", () => json([]))
+  panel.on("GET /api/v1/imports", () => json([]))
+  panel.on("GET /api/v1/baremetal", () => json(page([])))
+  panel.on("GET /api/v1/load-balancers", () => json(page([])))
+  panel.on("GET /api/v1/passthrough", () => json([]))
+}
+
 /// The reads the security settings cards make on mount.
 function mockSecurityReads() {
   panel.on("GET /api/v1/passkeys", () => json([] satisfies PasskeyView[]))
@@ -164,17 +197,27 @@ describe("the admin navigation", () => {
       await within(nav).findByRole("link", { name: "Nodes" }),
     ).toHaveAttribute("href", "/admin/nodes")
 
-    await userEvent.click(within(nav).getByRole("button", { name: "System" }))
+    await userEvent.click(within(nav).getByRole("button", { name: "Settings" }))
     for (const [label, href] of [
-      ["General Settings", "/admin/settings"],
-      ["Platform", "/admin/platform"],
-      ["Clustering", "/admin/clustering"],
+      ["Panel Settings", "/admin/settings"],
+      ["Virtualization Settings", "/admin/settings/virtualization"],
+      ["Container Settings", "/admin/settings/containers"],
+      ["Access Controls", "/admin/settings/access-controls"],
     ]) {
       expect(within(nav).getByRole("link", { name: label })).toHaveAttribute(
         "href",
         href,
       )
     }
+    expect(
+      within(nav).queryByRole("button", { name: "System" }),
+    ).not.toBeInTheDocument()
+    expect(
+      within(nav).queryByRole("button", { name: "Media" }),
+    ).not.toBeInTheDocument()
+    expect(
+      within(nav).getByRole("link", { name: "Audit Logs" }),
+    ).toHaveAttribute("href", "/admin/audit-logs")
   })
 
   it("shows only the administration categories the caller may use", async () => {
@@ -199,15 +242,15 @@ describe("the admin navigation", () => {
       within(nav).queryByRole("link", { name: "Users" }),
     ).not.toBeInTheDocument()
     expect(
-      within(nav).queryByRole("button", { name: "Access" }),
+      within(nav).queryByRole("button", { name: "Directory" }),
     ).not.toBeInTheDocument()
 
-    await userEvent.click(within(nav).getByRole("button", { name: "System" }))
+    await userEvent.click(within(nav).getByRole("button", { name: "Settings" }))
     expect(
-      within(nav).getByRole("link", { name: "Clustering" }),
+      within(nav).getByRole("link", { name: "Virtualization Settings" }),
     ).toBeInTheDocument()
     expect(
-      within(nav).queryByRole("link", { name: "General Settings" }),
+      within(nav).queryByRole("link", { name: "Panel Settings" }),
     ).not.toBeInTheDocument()
   })
 })
@@ -360,7 +403,7 @@ describe("the admin access control screen", () => {
     panel.on("GET /api/v1/roles", () => json(page([role])))
     panel.on("GET /api/v1/users", () => json(page([admin, plain])))
 
-    renderApp("/admin/access")
+    renderApp("/admin/settings/access-controls")
 
     expect(
       await screen.findByRole("heading", { name: "Access Control" }),
@@ -419,8 +462,83 @@ describe("the admin organizations screen", () => {
   })
 })
 
-describe("the admin media screens", () => {
-  it("splits ISOs, OS templates, and media groups into their own screens", async () => {
+describe("the admin operating systems screen", () => {
+  it("combines templates and ISOs with artwork and a media groups dialog", async () => {
+    const group = {
+      id: "group-1",
+      name: "Staff",
+      artwork: "https://example.com/art.png",
+      member_count: 1,
+    } satisfies MediaGroupView
+    const template = {
+      id: "t1",
+      name: "Ubuntu 24.04",
+      description: "",
+      distribution: "Ubuntu",
+      version: "24.04",
+      architecture: "x86_64",
+      format: "qcow2",
+      status: "ready",
+      enabled: true,
+      available: true,
+      media_group: null,
+    } satisfies TemplateView
+    const customTemplate = {
+      ...template,
+      id: "t2",
+      name: "Custom",
+      distribution: "Unknown",
+      media_group: group.id,
+    } satisfies TemplateView
+    const iso = {
+      id: "i1",
+      name: "Debian 12",
+      distribution: "Debian",
+      architecture: "x86_64",
+      status: "ready",
+      personal: false,
+      size_bytes: 1,
+      media_group: null,
+    } satisfies IsoView
+
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/templates", () =>
+      json(page([template, customTemplate])),
+    )
+    panel.on("GET /api/v1/isos", () => json(page([iso])))
+    panel.on("GET /api/v1/distributions", () => json(page([])))
+    panel.on("GET /api/v1/media-groups", () => json(page([group])))
+
+    renderApp("/admin/servers/operating-systems")
+
+    expect(
+      await screen.findByRole("heading", { name: "Operating Systems" }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("heading", { name: "OS Templates" }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole("heading", { name: "ISOs" })).toBeInTheDocument()
+    expect(screen.queryByRole("tab")).not.toBeInTheDocument()
+    await waitFor(
+      () => {
+        expect(screen.getByAltText("Ubuntu artwork")).toBeInTheDocument()
+        expect(screen.getByAltText("Media group artwork")).toHaveAttribute(
+          "src",
+          "https://example.com/art.png",
+        )
+        expect(screen.getByAltText("Debian artwork")).toBeInTheDocument()
+      },
+      { timeout: 3000 },
+    )
+
+    await userEvent.click(screen.getByRole("button", { name: "Media groups" }))
+    const dialog = await screen.findByRole("dialog")
+    expect(
+      within(dialog).getByRole("heading", { name: "Media groups" }),
+    ).toBeInTheDocument()
+  })
+
+  it("redirects old media routes to Operating Systems", async () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
     panel.on("GET /api/v1/templates", () => json(page([])))
     panel.on("GET /api/v1/isos", () => json(page([])))
@@ -428,25 +546,9 @@ describe("the admin media screens", () => {
     panel.on("GET /api/v1/media-groups", () => json(page([])))
 
     renderApp("/admin/media/templates")
-    expect(
-      await screen.findByRole("heading", { name: "OS Templates" }),
-    ).toBeInTheDocument()
-  })
 
-  it("opens the ISOs screen and the Media Groups screen", async () => {
-    panel.on("GET /api/v1/users/me", () => json(admin))
-    panel.on("GET /api/v1/isos", () => json(page([])))
-
-    const first = renderApp("/admin/media/isos")
     expect(
-      await screen.findByRole("heading", { name: "ISOs" }),
-    ).toBeInTheDocument()
-    first.unmount()
-
-    panel.on("GET /api/v1/media-groups", () => json(page([])))
-    renderApp("/admin/media/groups")
-    expect(
-      await screen.findByRole("heading", { name: "Media Groups" }),
+      await screen.findByRole("heading", { name: "Operating Systems" }),
     ).toBeInTheDocument()
   })
 })
@@ -495,13 +597,30 @@ describe("the admin servers screen", () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
     panel.on("GET /api/v1/admin/servers", () => json(page([server])))
 
-    renderApp("/admin/servers")
+    renderApp("/admin/servers/vms")
 
     expect(
-      await screen.findByRole("heading", { name: "Servers" }),
+      await screen.findByRole("heading", { name: "VMs" }),
     ).toBeInTheDocument()
     expect(await screen.findByText("alpha")).toBeInTheDocument()
     expect(screen.getByText("running")).toBeInTheDocument()
+  })
+
+  it("shows inert placeholders for containers and Docker images", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+
+    const containers = renderApp("/admin/servers/containers")
+    expect(
+      await screen.findByRole("heading", { name: "Containers" }),
+    ).toBeInTheDocument()
+    expect(screen.getByText("To be constructed")).toBeInTheDocument()
+    containers.unmount()
+
+    renderApp("/admin/servers/images")
+    expect(
+      await screen.findByRole("heading", { name: "Docker Images" }),
+    ).toBeInTheDocument()
+    expect(screen.getByText("To be constructed")).toBeInTheDocument()
   })
 })
 
@@ -532,7 +651,7 @@ describe("the admin general settings screen", () => {
       organization_id: null,
     } satisfies ProviderView
 
-    mockAdminSettingsReads()
+    mockPanelSettingsReads()
     panel.on("GET /api/v1/users/me", () => json(admin))
     panel.on("GET /api/v1/settings/branding", () => json(settings))
     panel.on("GET /api/v1/sso/providers", () => json(page([provider])))
@@ -540,7 +659,7 @@ describe("the admin general settings screen", () => {
     renderApp("/admin/settings")
 
     expect(
-      await screen.findByRole("heading", { name: "General Settings" }),
+      await screen.findByRole("heading", { name: "Panel Settings" }),
     ).toBeInTheDocument()
     expect(await screen.findByLabelText("Site name")).toHaveValue("Leaf")
     expect(await screen.findByText("github")).toBeInTheDocument()
@@ -573,7 +692,7 @@ describe("the admin general settings screen", () => {
 
     let updateBody: Record<string, unknown> | undefined
 
-    mockAdminSettingsReads()
+    mockPanelSettingsReads()
     panel.on("GET /api/v1/users/me", () => json(admin))
     panel.on("GET /api/v1/settings/branding", () => json(settings))
     panel.on("GET /api/v1/sso/providers", () => json(page([])))
@@ -614,33 +733,27 @@ describe("the admin general settings screen", () => {
   })
 })
 
-describe("the admin platform screen", () => {
-  it("stacks the platform sections without tabs", async () => {
+describe("the admin virtualization settings screen", () => {
+  it("stacks the virtualization sections without tabs", async () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
-    panel.on("GET /api/v1/plans/vps", () => json(page([])))
-    panel.on("GET /api/v1/plans/user", () => json(page([])))
-    panel.on("GET /api/v1/api-credentials", () => json(page([])))
-    panel.on("GET /api/v1/notices", () => json([]))
-    panel.on("GET /api/v1/email/templates", () => json([]))
-    panel.on("GET /api/v1/email/settings", () => json(null))
-    panel.on("GET /api/v1/virtai/settings", () => json(null))
-    panel.on("GET /api/v1/recipes", () => json(page([])))
-    panel.on("GET /api/v1/hooks", () => json([]))
+    mockVirtualizationReads()
 
-    renderApp("/admin/platform")
+    renderApp("/admin/settings/virtualization")
 
     expect(
-      await screen.findByRole("heading", { name: "Platform" }),
+      await screen.findByRole("heading", { name: "Virtualization Settings" }),
     ).toBeInTheDocument()
     expect(screen.queryByRole("tab")).not.toBeInTheDocument()
     for (const heading of [
       "VPS plans",
-      "API credentials",
-      "Notices",
-      "Email templates",
       "VirtAI",
       "Recipes",
-      "Hooks",
+      "Node groups",
+      "Server groups",
+      "Import sources",
+      "Baremetal",
+      "Load balancers",
+      "Passthrough devices",
     ]) {
       expect(screen.getByRole("heading", { name: heading })).toBeInTheDocument()
     }
@@ -1016,5 +1129,132 @@ describe("the admin operations screen", () => {
     expect(panel.calls.some((call) => call.url.includes("/api/v1/logs"))).toBe(
       false,
     )
+  })
+})
+
+describe("the admin placeholders", () => {
+  it("renders inert placeholders for Monitoring, Container Settings, and Billing", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+
+    const monitoring = renderApp("/admin/monitoring")
+    expect(
+      await screen.findByRole("heading", { name: "Monitoring" }),
+    ).toBeInTheDocument()
+    expect(screen.getByText("To be constructed")).toBeInTheDocument()
+    monitoring.unmount()
+
+    const containers = renderApp("/admin/settings/containers")
+    expect(
+      await screen.findByRole("heading", { name: "Container Settings" }),
+    ).toBeInTheDocument()
+    expect(screen.getByText("To be constructed")).toBeInTheDocument()
+    containers.unmount()
+
+    renderApp("/admin/billing/invoices")
+    expect(
+      await screen.findByRole("heading", { name: "Invoices" }),
+    ).toBeInTheDocument()
+    expect(screen.getByText("To be constructed")).toBeInTheDocument()
+  })
+})
+
+describe("the admin network screen", () => {
+  it("creates an IP group with nameservers and a range", async () => {
+    let createBody: Record<string, unknown> | undefined
+    let rangeBody: Record<string, unknown> | undefined
+
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/ip-pools", () => json(page([])))
+    panel.on("GET /api/v1/ipv6-subnets", () => json(page([])))
+    panel.on("GET /api/v1/vpcs", () => json(page([])))
+    panel.on("GET /api/v1/security-groups", () => json(page([])))
+    panel.on("GET /api/v1/dns-servers", () => json(page([])))
+    panel.on("GET /api/v1/dns-zones", () => json(page([])))
+    panel.on("GET /api/v1/dns-plans", () => json(page([])))
+    panel.on("GET /api/v1/domain-forwardings", () => json(page([])))
+    panel.on("POST /api/v1/ip-pools", async (request) => {
+      createBody = (await request.json()) as Record<string, unknown>
+
+      return json(
+        {
+          id: "pool-1",
+          name: "public",
+          cidr: "203.0.113.0/28",
+          gateway: "203.0.113.1",
+          netmask: "255.255.255.240",
+          dns_servers: ["1.1.1.1"],
+          nodes: ["node-1"],
+          server_groups: [],
+          reverse_dns: false,
+          address_count: 0,
+        },
+        201,
+      )
+    })
+    panel.on(
+      "POST /api/v1/ip-pools/pool-1/addresses/range",
+      async (request) => {
+        rangeBody = (await request.json()) as Record<string, unknown>
+
+        return json({
+          id: "pool-1",
+          name: "public",
+          cidr: "203.0.113.0/28",
+          gateway: "203.0.113.1",
+          netmask: "255.255.255.240",
+          dns_servers: ["1.1.1.1"],
+          nodes: ["node-1"],
+          server_groups: [],
+          reverse_dns: false,
+          address_count: 3,
+        })
+      },
+    )
+
+    renderApp("/admin/network")
+
+    expect(
+      await screen.findByRole("heading", { name: "Network" }),
+    ).toBeInTheDocument()
+    const nameInput = document.getElementById("pool-name")
+    if (!(nameInput instanceof HTMLInputElement)) {
+      throw new Error("missing pool name input")
+    }
+    await userEvent.type(nameInput, "public")
+    await userEvent.type(
+      screen.getByLabelText("Network (CIDR)"),
+      "203.0.113.0/28",
+    )
+    await userEvent.type(
+      document.getElementById("pool-gateway") as HTMLInputElement,
+      "203.0.113.1",
+    )
+    await userEvent.type(screen.getByLabelText("Nameserver 1"), "1.1.1.1")
+    await userEvent.type(
+      screen.getByLabelText("Node IDs (comma-separated)"),
+      "node-1",
+    )
+    await userEvent.type(screen.getByLabelText("First IP"), "203.0.113.2")
+    await userEvent.type(screen.getByLabelText("Last IP"), "203.0.113.4")
+    await userEvent.click(
+      screen.getByRole("button", { name: "Create IP group" }),
+    )
+
+    await waitFor(() => {
+      expect(createBody).toBeDefined()
+    })
+    expect(createBody).toMatchObject({
+      name: "public",
+      cidr: "203.0.113.0/28",
+      gateway: "203.0.113.1",
+      dns_servers: ["1.1.1.1"],
+      nodes: ["node-1"],
+    })
+    await waitFor(() => {
+      expect(rangeBody).toEqual({
+        first: "203.0.113.2",
+        last: "203.0.113.4",
+      })
+    })
   })
 })

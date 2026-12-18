@@ -34,6 +34,13 @@ async fn json(response: Response) -> serde_json::Value {
     serde_json::from_slice(&bytes).expect("a JSON body")
 }
 
+fn assert_null_field(value: &serde_json::Value, field: &str, context: &str) {
+    assert!(
+        value.get(field).is_some_and(serde_json::Value::is_null),
+        "{context}: field `{field}` is missing or not null: {value}"
+    );
+}
+
 async fn login(app: &Router, email: &str, password: &str) -> String {
     let body = format!(r#"{{"identifier":"{email}","password":"{password}"}}"#);
     let response = send(
@@ -168,6 +175,7 @@ async fn templates_are_admin_managed_and_refuse_duplicates_and_bad_fields() {
     assert_eq!(template["name"], "ubuntu.qcow2");
     assert_eq!(template["status"], "pending");
     assert_eq!(template["available"], false);
+    assert_null_field(&template, "media_group", "no media group by default");
     let id = template["id"].as_str().expect("an id");
 
     let duplicate = call(
@@ -328,10 +336,16 @@ async fn isos_are_personal_for_end_users_and_delete_requires_visibility() {
     assert_eq!(created.status(), StatusCode::CREATED);
     let iso = json(created).await;
     assert_eq!(iso["personal"], true);
+    assert_null_field(&iso, "media_group", "no media group by default");
     let id = iso["id"].as_str().expect("an id");
 
     let mine = json(call(&app, "GET", &fixture.owner, "/api/v1/isos", None).await).await;
     assert_eq!(mine["data"].as_array().expect("a page").len(), 1);
+    assert_null_field(
+        &mine["data"][0],
+        "media_group",
+        "no media group in the list",
+    );
 
     let theirs = json(call(&app, "GET", &fixture.stranger, "/api/v1/isos", None).await).await;
     assert_eq!(theirs["data"].as_array().expect("a page").len(), 0);
@@ -440,6 +454,7 @@ async fn media_groups_and_distributions_are_admin_managed() {
     assert_eq!(group.status(), StatusCode::CREATED);
     let group = json(group).await;
     assert_eq!(group["member_count"], 0);
+    assert_null_field(&group, "artwork", "no artwork by default");
     let group_id = group["id"].as_str().expect("an id");
 
     let blank_group = call(
@@ -609,4 +624,178 @@ async fn a_list_permission_reads_media_groups_but_cannot_create_them() {
     )
     .await;
     assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn media_group_artwork_can_be_created_updated_listed_and_cleared() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let created = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/media-groups",
+        Some(serde_json::json!({
+            "name": "staff",
+            "artwork": "https://example.test/staff.png"
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created = json(created).await;
+    assert_eq!(created["artwork"], "https://example.test/staff.png");
+    let group_id = created["id"].as_str().expect("an id");
+
+    let listed = json(call(&app, "GET", &fixture.admin, "/api/v1/media-groups", None).await).await;
+    assert_eq!(
+        listed["data"][0]["artwork"],
+        "https://example.test/staff.png"
+    );
+
+    let updated = call(
+        &app,
+        "PUT",
+        &fixture.admin,
+        &format!("/api/v1/media-groups/{group_id}"),
+        Some(serde_json::json!({
+            "name": "support",
+            "artwork": "https://example.test/support.png"
+        })),
+    )
+    .await;
+    assert_eq!(updated.status(), StatusCode::OK);
+    let updated = json(updated).await;
+    assert_eq!(updated["name"], "support");
+    assert_eq!(updated["artwork"], "https://example.test/support.png");
+
+    let listed = json(call(&app, "GET", &fixture.admin, "/api/v1/media-groups", None).await).await;
+    assert_eq!(listed["data"][0]["name"], "support");
+    assert_eq!(
+        listed["data"][0]["artwork"],
+        "https://example.test/support.png"
+    );
+
+    let refused = call(
+        &app,
+        "PUT",
+        &fixture.owner,
+        &format!("/api/v1/media-groups/{group_id}"),
+        Some(serde_json::json!({ "name": "mine" })),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+
+    let cleared = call(
+        &app,
+        "PUT",
+        &fixture.admin,
+        &format!("/api/v1/media-groups/{group_id}"),
+        Some(serde_json::json!({ "name": "support" })),
+    )
+    .await;
+    assert_eq!(cleared.status(), StatusCode::OK);
+    let cleared = json(cleared).await;
+    assert_null_field(&cleared, "artwork", "artwork is cleared");
+
+    let listed = json(call(&app, "GET", &fixture.admin, "/api/v1/media-groups", None).await).await;
+    assert_null_field(&listed["data"][0], "artwork", "listed artwork is cleared");
+}
+
+#[tokio::test]
+async fn media_groups_can_be_assigned_to_templates_and_isos() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let group = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/media-groups",
+        Some(serde_json::json!({ "name": "staff" })),
+    )
+    .await;
+    assert_eq!(group.status(), StatusCode::CREATED);
+    let group_id = json(group).await["id"].as_str().expect("an id").to_owned();
+
+    let mut template = template_body("ubuntu.qcow2");
+    template["media_group"] = group_id.clone().into();
+    let created = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/templates",
+        Some(template),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let template = json(created).await;
+    assert_eq!(template["media_group"], group_id.as_str());
+    let template_id = template["id"].as_str().expect("an id");
+
+    let listed = json(call(&app, "GET", &fixture.admin, "/api/v1/templates", None).await).await;
+    assert_eq!(listed["data"][0]["media_group"], group_id.as_str());
+
+    let cleared = call(
+        &app,
+        "PATCH",
+        &fixture.admin,
+        &format!("/api/v1/templates/{template_id}"),
+        Some(serde_json::json!({ "media_group": "" })),
+    )
+    .await;
+    assert_eq!(cleared.status(), StatusCode::OK);
+    let cleared = json(cleared).await;
+    assert_null_field(&cleared, "media_group", "media group is cleared");
+    let listed = json(call(&app, "GET", &fixture.admin, "/api/v1/templates", None).await).await;
+    assert_null_field(
+        &listed["data"][0],
+        "media_group",
+        "listed media group is cleared",
+    );
+
+    let set = call(
+        &app,
+        "PATCH",
+        &fixture.admin,
+        &format!("/api/v1/templates/{template_id}"),
+        Some(serde_json::json!({ "media_group": group_id })),
+    )
+    .await;
+    assert_eq!(set.status(), StatusCode::OK);
+    let set = json(set).await;
+    assert_eq!(set["media_group"], group_id.as_str());
+
+    let unchanged = call(
+        &app,
+        "PATCH",
+        &fixture.admin,
+        &format!("/api/v1/templates/{template_id}"),
+        Some(serde_json::json!({ "description": "keeps the group" })),
+    )
+    .await;
+    assert_eq!(unchanged.status(), StatusCode::OK);
+    assert_eq!(json(unchanged).await["media_group"], group_id.as_str());
+
+    let created = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/isos",
+        Some(serde_json::json!({
+            "name": "debian-13.iso",
+            "distribution": "Debian",
+            "architecture": "x86_64",
+            "source": "https://example.test/debian.iso",
+            "source_kind": "url",
+            "media_group": group_id
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let iso = json(created).await;
+    assert_eq!(iso["media_group"], group_id.as_str());
+
+    let listed = json(call(&app, "GET", &fixture.admin, "/api/v1/isos", None).await).await;
+    assert_eq!(listed["data"][0]["media_group"], group_id.as_str());
 }

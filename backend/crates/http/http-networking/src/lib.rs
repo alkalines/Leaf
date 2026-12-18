@@ -18,7 +18,7 @@ use domain_networking::{
 };
 use http_core::{Actor, ApiError, AppState, CurrentUser, Page, PageQuery};
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::ServerId;
+use leaf_kernel::id::{NodeId, ServerId};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -39,6 +39,8 @@ pub struct IpPoolView {
     pub dns_servers: Vec<String>,
     /// Associated node ids.
     pub nodes: Vec<String>,
+    /// Associated server group ids.
+    pub server_groups: Vec<String>,
     /// Whether reverse DNS is enabled.
     pub reverse_dns: bool,
     /// Number of addresses in the pool.
@@ -71,6 +73,15 @@ pub struct CreateIpPool {
     pub cidr: String,
     /// The gateway address inside the subnet.
     pub gateway: String,
+    /// DNS servers handed to servers in the pool; at most two.
+    #[serde(default)]
+    pub dns_servers: Vec<String>,
+    /// Node ids the pool serves.
+    #[serde(default)]
+    pub nodes: Vec<String>,
+    /// Server group ids associated with the pool.
+    #[serde(default)]
+    pub server_groups: Vec<String>,
 }
 
 /// What an administrator posts to add an address to a pool.
@@ -78,6 +89,15 @@ pub struct CreateIpPool {
 pub struct AddAddress {
     /// The IPv4 address.
     pub address: String,
+}
+
+/// What an administrator posts to add a contiguous address range to a pool.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct AddAddressRange {
+    /// First IPv4 address in the range.
+    pub first: String,
+    /// Last IPv4 address in the range.
+    pub last: String,
 }
 
 /// What a caller posts to allocate an address.
@@ -391,12 +411,39 @@ pub async fn create_pool(
         .gateway
         .parse()
         .map_err(|_| ApiError::from(DomainError::validation("gateway", "not an ipv4 address")))?;
+    let mut dns_servers = Vec::with_capacity(request.dns_servers.len());
+    for value in request.dns_servers {
+        let address: IpAddr = value.parse().map_err(|_| {
+            ApiError::from(DomainError::validation("dns_servers", "not an ip address"))
+        })?;
+        dns_servers.push(address);
+    }
+    let mut nodes = Vec::with_capacity(request.nodes.len());
+    for value in request.nodes {
+        let node: NodeId = value
+            .parse()
+            .map_err(|_| ApiError::from(DomainError::validation("nodes", "not a node id")))?;
+        nodes.push(node);
+    }
+    let mut server_groups = Vec::with_capacity(request.server_groups.len());
+    for value in request.server_groups {
+        let group: ServerGroupId = value.parse().map_err(|_| {
+            ApiError::from(DomainError::validation(
+                "server_groups",
+                "not a server group id",
+            ))
+        })?;
+        server_groups.push(group);
+    }
     let pool = state
         .networking
         .create_pool(NewIpPool {
             name: request.name,
             cidr: request.cidr,
             gateway,
+            dns_servers,
+            nodes,
+            server_groups,
         })
         .await
         .map_err(ApiError::from)?;
@@ -432,6 +479,44 @@ pub async fn add_address(
     let pool = state
         .networking
         .add_address(id, address)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(pool_view(&pool)))
+}
+
+/// `POST /ip-pools/{id}/addresses/range`: add a contiguous range of addresses.
+///
+/// # Errors
+///
+/// Returns `403` for a non-administrator, `404` for an unknown pool, and `422`
+/// for a malformed, inverted, out-of-subnet, or oversized range.
+#[utoipa::path(
+    post,
+    path = "/api/v1/ip-pools/{id}/addresses/range",
+    operation_id = "addPoolAddressRange",
+    request_body = AddAddressRange,
+    params(("id" = String, description = "The pool id")),
+    responses((status = 200, body = IpPoolView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation"))
+)]
+pub async fn add_address_range(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<AddAddressRange>,
+) -> Result<Json<IpPoolView>, ApiError> {
+    actor.require(Permission::IpPoolUpdate)?;
+    let id: IpPoolId = id.parse().map_err(ApiError::from)?;
+    let first: Ipv4Addr = request
+        .first
+        .parse()
+        .map_err(|_| ApiError::from(DomainError::validation("first", "not an ipv4 address")))?;
+    let last: Ipv4Addr = request
+        .last
+        .parse()
+        .map_err(|_| ApiError::from(DomainError::validation("last", "not an ipv4 address")))?;
+    let pool = state
+        .networking
+        .add_address_range(id, first, last)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(pool_view(&pool)))
@@ -1370,6 +1455,11 @@ pub(crate) fn pool_view(pool: &IpPool) -> IpPoolView {
         netmask: pool.netmask().to_string(),
         dns_servers: pool.dns_servers().iter().map(ToString::to_string).collect(),
         nodes: pool.nodes().iter().map(ToString::to_string).collect(),
+        server_groups: pool
+            .server_groups()
+            .iter()
+            .map(ToString::to_string)
+            .collect(),
         reverse_dns: pool.reverse_dns_enabled(),
         address_count: pool.addresses().len(),
     }
@@ -1508,6 +1598,10 @@ pub fn router() -> Router<AppState> {
             "/api/v1/ip-pools/{id}/addresses",
             route_get(list_addresses).post(add_address),
         )
+        .route(
+            "/api/v1/ip-pools/{id}/addresses/range",
+            route_post(add_address_range),
+        )
         .route("/api/v1/ip-pools/{id}/allocate", route_post(allocate))
         .route("/api/v1/ip-pools/{id}/ptr", route_post(set_ptr))
         .route("/api/v1/ip-logs", route_get(list_ip_logs))
@@ -1571,6 +1665,10 @@ pub fn router() -> Router<AppState> {
 
 /// The `OpenAPI` paths this crate owns.
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the OpenAPI document enumerates every path and schema this crate owns"
+)]
 pub fn document() -> utoipa::openapi::OpenApi {
     #[derive(utoipa::OpenApi)]
     #[openapi(
@@ -1578,6 +1676,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             list_pools,
             create_pool,
             add_address,
+            add_address_range,
             list_addresses,
             allocate,
             set_ptr,
@@ -1627,6 +1726,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             PoolIpView,
             CreateIpPool,
             AddAddress,
+            AddAddressRange,
             AllocateRequest,
             SetPtr,
             Ipv6SubnetView,
@@ -1669,8 +1769,6 @@ pub fn document() -> utoipa::openapi::OpenApi {
         ))
     )]
     struct Document;
-
     use utoipa::OpenApi as _;
-
     Document::openapi()
 }

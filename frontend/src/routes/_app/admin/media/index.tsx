@@ -1,10 +1,9 @@
 import { createFileRoute, redirect } from "@tanstack/react-router"
 
-/// The media area opens on OS Templates; ISOs and Media Groups are their own
-/// administration screens under the Media category.
+/// Media now lives under Servers > Operating Systems.
 export const Route = createFileRoute("/_app/admin/media/")({
   beforeLoad: () => {
-    throw redirect({ to: "/admin/media/templates" })
+    throw redirect({ to: "/admin/servers/operating-systems" })
   },
   component: () => null,
 })

@@ -25,7 +25,7 @@
 
 - [ ] 5.1 Apply the primitives and remove one-off decorative styles across dashboard, servers, settings, organization, auth, and admin screens; verify each screen's existing component tests pass.
 - [ ] 5.2 Tighten titles, descriptions, and empty-state copy on the swept screens per the concise copy requirement; verify no filler or duplicated labels remain.
-- [ ] 5.3 Update `docs/agents/interface.md` to point at the design contract and note that `components/ui` is customized and ReUI variables map to the neutral tokens.
+- [ ] 5.3 Update `docs/agents/interface.md` to point at the design contract, note that `components/ui` is customized, map ReUI variables to the neutral tokens, and document the new administration categories and placeholder policy.
 
 ## 6. Design contract and enforcement
 
@@ -33,7 +33,38 @@
 - [ ] 6.2 Add `frontend/scripts/check-interface-style.ts` rejecting the forbidden utilities with a per-line `// interface-style: allowed — <reason>` escape, wire it into the frontend `lint` script, and verify `bun run lint` fails on a seeded violation and passes after reverting it.
 - [ ] 6.3 Update `AGENTS.md` Conventions and Read before to make the minimal visual language and `docs/agents/interface-design.md` mandatory for interface work; verify the references resolve.
 
-## 7. Verification
+## 7. Admin navigation model
 
-- [ ] 7.1 Run `just verify` and confirm it is green.
-- [ ] 7.2 Review the dashboard, servers, settings, and admin screens in a browser in light and dark at desktop and narrow widths; verify flat surfaces, single accent, opaque chrome, and readable contrast.
+- [x] 7.1 Replace `ADMIN_SECTIONS` and `ADMIN_CATEGORIES` in `frontend/src/components/admin/permissions.ts` with Infrastructure (Network, Firewalls, Storage, Nodes, Backups), Monitoring (Monitoring, Operations), Servers (VMs, Containers, Docker Images, Operating Systems), Directory (Users, Organizations), Settings (Panel Settings, Virtualization Settings, Container Settings, Access Controls), and Billing (Invoices, Expenses, Products, Payment Gateways, Custom Integrations); add the root Audit Logs entry gated by `log list`; update `admin-shell.tsx` icons and root link; update `frontend/src/features/interface/shell.test.tsx` and `frontend/src/features/admin/screens.test.tsx`; verify those tests pass.
+- [x] 7.2 Restructure admin route files into layouts for `/admin/servers/*`, `/admin/settings/*`, and `/admin/billing/*`; add redirects from `/admin/servers`, `/admin/media/templates`, `/admin/media/isos`, `/admin/media/groups`, `/admin/dns`, `/admin/access`, `/admin/panel`, `/admin/platform`, and `/admin/clustering` to their new routes; verify each redirect and its permission guard.
+
+## 8. To-be-constructed areas
+
+- [x] 8.1 Add an inert `AdminPlaceholder` built on `EmptyState` in `frontend/src/components/admin/common.tsx`; add placeholder routes for Monitoring (`/admin/monitoring`), Containers, Docker Images, and Container Settings with no API calls or controls; write red component tests first, then verify they pass.
+- [x] 8.2 Add the Billing sidebar mock routes for Invoices, Expenses, Products, Payment Gateways, and Custom Integrations, each rendering the inert placeholder; verify navigation and placeholder tests pass.
+
+## 9. Servers category
+
+- [x] 9.1 Move the admin servers screen to the VMs route (`/admin/servers/vms`), keep owner/organization filters, and add Containers and Docker Images placeholder routes; update the server screen tests.
+- [x] 9.2 Add the optional media group artwork override to the `isos` backend domain, app, persistence, and HTTP layers with red tests first; run the focused backend tests and regenerate the OpenAPI client with `just gen-api`.
+- [x] 9.3 Build the Operating Systems screen (`/admin/servers/operating-systems`) combining OS Templates and ISOs as stacked sections, a Media Groups management dialog, and the shared ReUI data grid whose identity column shows OS artwork with generic fallback and media group override; write red component tests first, then verify they pass.
+
+## 10. Settings category
+
+- [x] 10.1 Merge General Settings and Panel into Panel Settings (`/admin/settings`) with stacked sections for branding, appearance, authentication, LDAP, throttling, support access, panel hostname, maintenance, updates, certificate, license, database operations, notices, email, hooks, and API credentials; redirect `/admin/panel`; update the settings tests.
+- [x] 10.2 Merge Platform virtualization groups and Clustering into Virtualization Settings (`/admin/settings/virtualization`) with stacked sections for plans, VirtAI, recipes, node groups, server groups, imports, baremetal, load balancers, and passthrough; redirect `/admin/platform` and `/admin/clustering`; update the platform and clustering tests.
+- [x] 10.3 Move admin Access Control to Settings > Access Controls (`/admin/settings/access-controls`), keep organization roles under organization settings, and add the Container Settings placeholder route; update the access-control and organization tests.
+
+## 11. Directory rebrand
+
+- [x] 11.1 Rename the Access category to Directory with Users and Organizations only; update category labels, icons, and navigation tests so admin roles no longer appear under Directory.
+
+## 12. Network IP groups and DNS
+
+- [x] 12.1 Extend the IP pool domain, app, persistence, and HTTP layers with nameserver 1/2, node/server-group scope, and an idempotent range-add endpoint (`POST /api/v1/ip-pools/{id}/addresses/range` with first and last IP) that fills only missing addresses, validates bounds and subnet membership, and enforces the 5000-address cap; write red backend tests first, verify focused tests, and regenerate the client with `just gen-api`.
+- [x] 12.2 Build the IP Groups UI in Network (name, IPv4/IPv6, gateway, netmask, nameservers, node/region scope, First IP/Last IP range or manual add) and fold DNS servers, zones, plans, and domain forwarding into Network as stacked sections; redirect `/admin/dns`; write red component tests first, then verify they pass.
+
+## 13. Verification
+
+- [x] 13.1 Run `just verify` and confirm it is green.
+- [ ] 13.2 Review the dashboard, servers, settings, admin navigation, placeholders, Operating Systems, Directory, Network IP groups, and Billing in a browser in light and dark at desktop and narrow widths; verify flat surfaces, single accent, opaque chrome, readable contrast, no page-level tabs, and inert placeholders.

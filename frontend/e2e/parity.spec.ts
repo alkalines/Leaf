@@ -27,24 +27,47 @@ test("an administrator manages media, storage, backups, and sees the parity sect
   await page.getByRole("button", { name: "Account menu" }).click()
   await page.getByRole("menuitem", { name: "Admin dashboard" }).click()
   for (const [category, links] of [
+    ["Infrastructure", ["Nodes", "Storage", "Network", "Firewalls", "Backups"]],
+    ["Monitoring", ["Monitoring", "Operations"]],
+    ["Servers", ["VMs", "Containers", "Docker Images", "Operating Systems"]],
+    ["Directory", ["Users", "Organizations"]],
     [
-      "Infrastructure",
-      ["Nodes", "Servers", "Storage", "Network", "DNS", "Firewall", "Backups"],
+      "Settings",
+      [
+        "Panel Settings",
+        "Virtualization Settings",
+        "Container Settings",
+        "Access Controls",
+      ],
     ],
-    ["Access", ["Users", "Access Control", "Organizations"]],
-    ["Operations", ["Operations", "Audit Logs"]],
-    ["Media", ["OS Templates", "ISOs", "Media Groups"]],
-    ["System", ["General Settings", "Platform", "Clustering", "Panel"]],
+    [
+      "Billing",
+      [
+        "Invoices",
+        "Expenses",
+        "Products",
+        "Payment Gateways",
+        "Custom Integrations",
+      ],
+    ],
   ] as const) {
     await page.getByRole("button", { name: category }).click()
     for (const name of links) {
       await expect(page.getByRole("link", { name, exact: true })).toBeVisible()
     }
   }
+  await expect(
+    page.getByRole("link", { name: "Audit Logs", exact: true }),
+  ).toBeVisible()
 
-  // Media: a template created through the screen appears in the table, with the
-  // architecture wire value the API accepts.
-  await page.getByRole("link", { name: "OS Templates", exact: true }).click()
+  // Operating Systems: a template created through the screen appears in the
+  // grid, with the architecture wire value the API accepts.
+  await page
+    .getByRole("link", { name: "Operating Systems", exact: true })
+    .click()
+  await expect(
+    page.getByRole("heading", { name: "Operating Systems", exact: true }),
+  ).toBeVisible()
   await expect(
     page.getByRole("heading", { name: "OS Templates", exact: true }),
   ).toBeVisible()
@@ -96,7 +119,7 @@ test("an administrator manages media, storage, backups, and sees the parity sect
 
   // Firewall, Network, Operations, and Audit Logs open without an API error.
   for (const [link, heading] of [
-    ["Firewall", "Firewall"],
+    ["Firewalls", "Firewall"],
     ["Network", "Network"],
     ["Operations", "Operations"],
     ["Audit Logs", "Audit Logs"],
@@ -159,21 +182,30 @@ test("a non-root administrator without a grant sees only the permitted sections"
   await expect(
     page.getByRole("button", { name: "Infrastructure" }),
   ).toHaveCount(0)
-  await expect(page.getByRole("button", { name: "Access" })).toHaveCount(0)
-  await expect(page.getByRole("button", { name: "Operations" })).toHaveCount(0)
-  await expect(page.getByRole("button", { name: "System" })).toHaveCount(0)
-  await page.getByRole("button", { name: "Media" }).click()
-  for (const name of ["OS Templates", "ISOs", "Media Groups"]) {
-    await expect(page.getByRole("link", { name, exact: true })).toBeVisible()
-  }
+  await expect(page.getByRole("button", { name: "Directory" })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Monitoring" })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Settings" })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Billing" })).toHaveCount(0)
   await expect(
-    page.getByRole("link", { name: "DNS", exact: true }),
+    page.getByRole("link", { name: "Audit Logs", exact: true }),
+  ).toHaveCount(0)
+  await page.getByRole("button", { name: "Servers" }).click()
+  await expect(
+    page.getByRole("link", { name: "Operating Systems", exact: true }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole("link", { name: "VMs", exact: true }),
+  ).toHaveCount(0)
+  await expect(
+    page.getByRole("link", { name: "Containers", exact: true }),
   ).toHaveCount(0)
 
   // The granted screen opens; an ungranted one redirects to the admin overview.
-  await page.getByRole("link", { name: "OS Templates", exact: true }).click()
+  await page
+    .getByRole("link", { name: "Operating Systems", exact: true })
+    .click()
   await expect(
-    page.getByRole("heading", { name: "OS Templates", exact: true }),
+    page.getByRole("heading", { name: "Operating Systems", exact: true }),
   ).toBeVisible()
 
   await page.goto("/admin/dns")

@@ -1,7 +1,7 @@
 //! Networking use cases: plan features, IP allocations, and bandwidth
 //! overuse suspension.
 
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 
 use app_networking::{NetworkingService, NewIpPool};
@@ -169,6 +169,9 @@ async fn allocating_and_releasing_an_ip_records_actor_subject_and_changes() {
             name: "public".to_owned(),
             cidr: "10.0.0.0/24".to_owned(),
             gateway: Ipv4Addr::new(10, 0, 0, 1),
+            dns_servers: Vec::new(),
+            nodes: Vec::new(),
+            server_groups: Vec::new(),
         })
         .await
         .expect("pool");
@@ -257,6 +260,9 @@ async fn updating_ptr_records_previous_and_new_and_unchanged_ptr_records_nothing
             name: "public".to_owned(),
             cidr: "10.0.0.0/24".to_owned(),
             gateway: Ipv4Addr::new(10, 0, 0, 1),
+            dns_servers: Vec::new(),
+            nodes: Vec::new(),
+            server_groups: Vec::new(),
         })
         .await
         .expect("pool");
@@ -359,4 +365,123 @@ async fn bandwidth_overuse_suspends_the_network_and_records_system_entries() {
         .expect("status change");
     assert_eq!(change.previous(), Some(&json!("active")));
     assert_eq!(change.current(), Some(&json!("suspended")));
+}
+
+#[tokio::test]
+async fn creating_a_pool_stores_dns_servers_nodes_and_server_groups() {
+    let fixture = fixture();
+    let node = NodeId::new();
+    let group = ServerGroupId::new();
+    let dns_servers: Vec<IpAddr> = vec![
+        "1.1.1.1".parse().expect("dns"),
+        "2606:4700:4700::1111".parse().expect("dns"),
+    ];
+
+    let pool = fixture
+        .service
+        .create_pool(NewIpPool {
+            name: "public".to_owned(),
+            cidr: "10.0.0.0/24".to_owned(),
+            gateway: Ipv4Addr::new(10, 0, 0, 1),
+            dns_servers: dns_servers.clone(),
+            nodes: vec![node],
+            server_groups: vec![group],
+        })
+        .await
+        .expect("pool");
+
+    assert_eq!(pool.dns_servers(), dns_servers.as_slice());
+    assert!(pool.nodes().contains(&node));
+    assert!(pool.server_groups().contains(&group));
+}
+
+#[tokio::test]
+async fn creating_a_pool_rejects_more_than_two_dns_servers() {
+    let fixture = fixture();
+    let error = fixture
+        .service
+        .create_pool(NewIpPool {
+            name: "public".to_owned(),
+            cidr: "10.0.0.0/24".to_owned(),
+            gateway: Ipv4Addr::new(10, 0, 0, 1),
+            dns_servers: vec![
+                "1.1.1.1".parse().expect("dns"),
+                "8.8.8.8".parse().expect("dns"),
+                "9.9.9.9".parse().expect("dns"),
+            ],
+            nodes: Vec::new(),
+            server_groups: Vec::new(),
+        })
+        .await
+        .expect_err("three dns servers");
+
+    assert!(matches!(error, DomainError::Validation { field, .. } if field == "dns_servers"));
+    assert_eq!(fixture.service.list_pools().await.expect("list").len(), 0);
+}
+
+#[tokio::test]
+async fn adding_an_address_range_fills_missing_addresses_and_enforces_the_cap() {
+    let fixture = fixture();
+    let pool = fixture
+        .service
+        .create_pool(NewIpPool {
+            name: "public".to_owned(),
+            cidr: "10.0.0.0/24".to_owned(),
+            gateway: Ipv4Addr::new(10, 0, 0, 1),
+            dns_servers: Vec::new(),
+            nodes: Vec::new(),
+            server_groups: Vec::new(),
+        })
+        .await
+        .expect("pool");
+    fixture
+        .service
+        .add_address(pool.id(), Ipv4Addr::new(10, 0, 0, 12))
+        .await
+        .expect("address");
+
+    let updated = fixture
+        .service
+        .add_address_range(
+            pool.id(),
+            Ipv4Addr::new(10, 0, 0, 10),
+            Ipv4Addr::new(10, 0, 0, 13),
+        )
+        .await
+        .expect("range");
+    assert_eq!(updated.addresses().len(), 4);
+
+    let repeated = fixture
+        .service
+        .add_address_range(
+            pool.id(),
+            Ipv4Addr::new(10, 0, 0, 10),
+            Ipv4Addr::new(10, 0, 0, 13),
+        )
+        .await
+        .expect("idempotent range");
+    assert_eq!(repeated.addresses().len(), 4);
+
+    let big = fixture
+        .service
+        .create_pool(NewIpPool {
+            name: "big".to_owned(),
+            cidr: "10.10.0.0/16".to_owned(),
+            gateway: Ipv4Addr::new(10, 10, 0, 1),
+            dns_servers: Vec::new(),
+            nodes: Vec::new(),
+            server_groups: Vec::new(),
+        })
+        .await
+        .expect("big pool");
+    let over = fixture
+        .service
+        .add_address_range(
+            big.id(),
+            Ipv4Addr::new(10, 10, 0, 0),
+            Ipv4Addr::new(10, 10, 20, 0),
+        )
+        .await
+        .expect_err("over the cap");
+    assert!(matches!(over, DomainError::Validation { field, .. } if field == "range"));
 }

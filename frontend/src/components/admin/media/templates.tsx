@@ -1,3 +1,4 @@
+import type { ColumnDef } from "@tanstack/react-table"
 import { useState } from "react"
 import {
   createDistribution,
@@ -6,8 +7,12 @@ import {
   deleteTemplate,
   listDistributions,
   listTemplates,
+  type MediaGroupView,
+  type TemplateView,
 } from "@/client"
-import { AdminPageHeader } from "@/components/admin/common"
+import { DataGridCard } from "@/components/data-grid"
+import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
+import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -15,13 +20,20 @@ import {
   Field,
   FormRow,
   Section,
+  SelectInput,
+  SelectOption,
   useAction,
   useList,
   useText,
 } from "@/features/admin/kit"
+import { OsArtwork } from "./os-artwork"
 
-/// OS templates and their distributions.
-export function AdminMediaTemplatesScreen() {
+/// OS templates and their distributions, stacked without a page header.
+export function AdminMediaTemplatesSections({
+  groups,
+}: {
+  groups: MediaGroupView[]
+}) {
   const templates = useList(["media", "templates"], async () => {
     const { data } = await listTemplates({ throwOnError: true })
 
@@ -53,6 +65,7 @@ export function AdminMediaTemplatesScreen() {
   const [templateArch, setTemplateArch] = useState("x86_64")
   const [templateFormat, setTemplateFormat] = useState("qcow2")
   const [templateSource, setTemplateSource] = useState("")
+  const [templateGroup, setTemplateGroup] = useState("")
 
   const createTemplateAction = useAction(async () => {
     await createTemplate({
@@ -64,6 +77,7 @@ export function AdminMediaTemplatesScreen() {
         format: templateFormat,
         source: templateSource,
         source_kind: "url",
+        media_group: templateGroup === "" ? null : templateGroup,
       },
       throwOnError: true,
     })
@@ -85,15 +99,119 @@ export function AdminMediaTemplatesScreen() {
     })
   }, invalidate)
 
-  return (
-    <div className="flex flex-col gap-6">
-      <AdminPageHeader
-        title="OS Templates"
-        description="Templates and distributions used to create and rebuild servers."
-      />
+  const columns: ColumnDef<DataGridFeatures, TemplateView>[] = [
+    {
+      accessorKey: "name",
+      id: "name",
+      header: ({ column }) => (
+        <DataGridColumnHeader title="Name" column={column} visibility />
+      ),
+      cell: ({ row }) => (
+        <div className="flex items-center gap-2">
+          <OsArtwork
+            distribution={row.original.distribution}
+            mediaGroupArtwork={
+              groups.find((group) => group.id === row.original.media_group)
+                ?.artwork
+            }
+          />
+          <span className="font-medium">{row.original.name}</span>
+        </div>
+      ),
+      minSize: 180,
+      enableSorting: true,
+      enableHiding: false,
+      enableResizing: true,
+    },
+    {
+      id: "distribution",
+      header: ({ column }) => (
+        <DataGridColumnHeader title="Distribution" column={column} visibility />
+      ),
+      cell: ({ row }) => row.original.distribution,
+      enableSorting: false,
+      enableHiding: true,
+      enableResizing: false,
+    },
+    {
+      id: "version",
+      header: ({ column }) => (
+        <DataGridColumnHeader title="Version" column={column} visibility />
+      ),
+      cell: ({ row }) => row.original.version,
+      enableSorting: false,
+      enableHiding: true,
+      enableResizing: false,
+    },
+    {
+      id: "architecture",
+      header: ({ column }) => (
+        <DataGridColumnHeader title="Architecture" column={column} visibility />
+      ),
+      cell: ({ row }) => row.original.architecture,
+      enableSorting: false,
+      enableHiding: true,
+      enableResizing: false,
+    },
+    {
+      id: "format",
+      header: ({ column }) => (
+        <DataGridColumnHeader title="Format" column={column} visibility />
+      ),
+      cell: ({ row }) => row.original.format,
+      enableSorting: false,
+      enableHiding: true,
+      enableResizing: false,
+    },
+    {
+      id: "media-group",
+      header: ({ column }) => (
+        <DataGridColumnHeader title="Media group" column={column} visibility />
+      ),
+      cell: ({ row }) =>
+        groups.find((group) => group.id === row.original.media_group)?.name ??
+        "—",
+      enableSorting: false,
+      enableHiding: true,
+      enableResizing: false,
+    },
+    {
+      id: "status",
+      header: ({ column }) => (
+        <DataGridColumnHeader title="Status" column={column} visibility />
+      ),
+      cell: ({ row }) => (
+        <Badge variant={row.original.enabled ? "default" : "outline"}>
+          {row.original.status}
+        </Badge>
+      ),
+      enableSorting: false,
+      enableHiding: true,
+      enableResizing: false,
+    },
+    {
+      id: "actions",
+      header: "",
+      cell: ({ row }) => (
+        <Button
+          variant="destructive"
+          size="sm"
+          disabled={removeTemplate.isPending}
+          onClick={() => removeTemplate.mutate(row.original.id)}
+        >
+          Delete
+        </Button>
+      ),
+      enableSorting: false,
+      enableHiding: true,
+      enableResizing: false,
+    },
+  ]
 
+  return (
+    <>
       <Section
-        title="Templates"
+        title="OS Templates"
         description="OS templates used to create and rebuild servers."
         error={
           templates.error ?? createTemplateAction.error ?? removeTemplate.error
@@ -146,38 +264,27 @@ export function AdminMediaTemplatesScreen() {
             onChange={setTemplateSource}
             required
           />
+          <div className="flex flex-col gap-1.5">
+            <SelectInput
+              id="template-media-group"
+              value={templateGroup}
+              onChange={setTemplateGroup}
+            >
+              <SelectOption value="">No media group</SelectOption>
+              {groups.map((group) => (
+                <SelectOption key={group.id} value={group.id}>
+                  {group.name}
+                </SelectOption>
+              ))}
+            </SelectInput>
+          </div>
         </FormRow>
-        <DataTable
-          rows={templates.data ?? []}
-          rowKey={(row) => row.id}
-          columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Distribution", render: (row) => row.distribution },
-            { header: "Version", render: (row) => row.version },
-            { header: "Architecture", render: (row) => row.architecture },
-            { header: "Format", render: (row) => row.format },
-            {
-              header: "Status",
-              render: (row) => (
-                <Badge variant={row.enabled ? "default" : "outline"}>
-                  {row.status}
-                </Badge>
-              ),
-            },
-            {
-              header: "",
-              render: (row) => (
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  disabled={removeTemplate.isPending}
-                  onClick={() => removeTemplate.mutate(row.id)}
-                >
-                  Delete
-                </Button>
-              ),
-            },
-          ]}
+        <DataGridCard
+          title="Template library"
+          description="OS templates with automatic artwork and media group overrides."
+          columns={columns}
+          data={templates.data ?? []}
+          getRowId={(row) => row.id}
         />
       </Section>
 
@@ -246,6 +353,6 @@ export function AdminMediaTemplatesScreen() {
           ]}
         />
       </Section>
-    </div>
+    </>
   )
 }

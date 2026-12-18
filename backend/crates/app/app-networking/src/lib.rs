@@ -35,7 +35,16 @@ pub struct NewIpPool {
     pub cidr: String,
     /// The gateway address inside the subnet.
     pub gateway: Ipv4Addr,
+    /// DNS servers handed to servers in the pool.
+    pub dns_servers: Vec<IpAddr>,
+    /// Nodes the pool serves.
+    pub nodes: Vec<NodeId>,
+    /// Server groups associated with the pool.
+    pub server_groups: Vec<ServerGroupId>,
 }
+
+/// The most addresses one range request may add.
+const MAX_POOL_ADDRESS_RANGE: usize = 5000;
 
 /// IP pool, VPC, security group, peering, and bandwidth use cases.
 pub struct NetworkingService {
@@ -85,11 +94,24 @@ impl NetworkingService {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::Validation`] for a blank name, malformed CIDR, or
-    /// gateway outside the subnet.
+    /// Returns [`DomainError::Validation`] for a blank name, malformed CIDR,
+    /// gateway outside the subnet, or more than two DNS servers.
     pub async fn create_pool(&self, new: NewIpPool) -> Result<IpPool, DomainError> {
+        if new.dns_servers.len() > 2 {
+            return Err(DomainError::validation(
+                "dns_servers",
+                "at most two dns servers",
+            ));
+        }
         let cidr = Ipv4Cidr::parse(&new.cidr)?;
-        let pool = IpPool::new(IpPoolId::new(), new.name, cidr, new.gateway)?;
+        let mut pool = IpPool::new(IpPoolId::new(), new.name, cidr, new.gateway)?;
+        pool.set_dns_servers(new.dns_servers);
+        for node in new.nodes {
+            pool.add_node(node);
+        }
+        for group in new.server_groups {
+            pool.add_server_group(group);
+        }
         self.pools.create(&pool).await?;
         Ok(pool)
     }
@@ -130,6 +152,29 @@ impl NetworkingService {
             .await?
             .ok_or_else(|| DomainError::not_found("ip pool"))?;
         pool.add_address(PoolIp::new(domain_networking::IpAddressId::new(), address))?;
+        self.pools.update(&pool).await?;
+        Ok(pool)
+    }
+
+    /// Add every missing address between two inclusive endpoints.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown pool,
+    /// [`DomainError::Validation`] for an inverted or out-of-subnet range or
+    /// one longer than 5000 addresses, and propagates storage failures.
+    pub async fn add_address_range(
+        &self,
+        id: IpPoolId,
+        first: Ipv4Addr,
+        last: Ipv4Addr,
+    ) -> Result<IpPool, DomainError> {
+        let mut pool = self
+            .pools
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("ip pool"))?;
+        pool.add_address_range(first, last, MAX_POOL_ADDRESS_RANGE)?;
         self.pools.update(&pool).await?;
         Ok(pool)
     }

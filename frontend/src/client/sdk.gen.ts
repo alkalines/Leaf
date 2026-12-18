@@ -32,6 +32,9 @@ import type {
   AddOrganizationMemberResponses,
   AddPoolAddressData,
   AddPoolAddressErrors,
+  AddPoolAddressRangeData,
+  AddPoolAddressRangeErrors,
+  AddPoolAddressRangeResponses,
   AddPoolAddressResponses,
   AddSecurityRuleData,
   AddSecurityRuleErrors,
@@ -1059,6 +1062,9 @@ import type {
   UpdateEmailTemplateErrors,
   UpdateEmailTemplateResponses,
   UpdateMeData,
+  UpdateMediaGroupData,
+  UpdateMediaGroupErrors,
+  UpdateMediaGroupResponses,
   UpdateMeErrors,
   UpdateMeResponses,
   UpdateNodeData,
@@ -2904,6 +2910,34 @@ export const addPoolAddress = <ThrowOnError extends boolean = false>(
   });
 
 /**
+ * `POST /ip-pools/{id}/addresses/range`: add a contiguous range of addresses.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` for an unknown pool, and `422`
+ * for a malformed, inverted, out-of-subnet, or oversized range.
+ */
+export const addPoolAddressRange = <ThrowOnError extends boolean = false>(
+  options: Options<AddPoolAddressRangeData, ThrowOnError>,
+): RequestResult<
+  AddPoolAddressRangeResponses,
+  AddPoolAddressRangeErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    AddPoolAddressRangeResponses,
+    AddPoolAddressRangeErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/ip-pools/{id}/addresses/range",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
  * `POST /ip-pools/{id}/allocate`: allocate an address to a server.
  *
  * # Errors
@@ -3311,6 +3345,34 @@ export const deleteMediaGroup = <ThrowOnError extends boolean = false>(
     DeleteMediaGroupErrors,
     ThrowOnError
   >({ url: "/api/v1/media-groups/{id}", ...options });
+
+/**
+ * `PUT /media-groups/{id}`: edit a media group.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` for an unknown group, and
+ * `422` for a blank name.
+ */
+export const updateMediaGroup = <ThrowOnError extends boolean = false>(
+  options: Options<UpdateMediaGroupData, ThrowOnError>,
+): RequestResult<
+  UpdateMediaGroupResponses,
+  UpdateMediaGroupErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    UpdateMediaGroupResponses,
+    UpdateMediaGroupErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/media-groups/{id}",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
 
 /**
  * `GET /node-groups`: every node group.

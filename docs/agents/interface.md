@@ -6,11 +6,11 @@ The panel's shared interface patterns live in `frontend/src/components/interface
 
 `frontend/src/routes/_app.tsx` chooses the shell from the pathname. Normal screens render inside `AppShell` (`components/interface/app-shell.tsx`): a sidebar with the brand home link, primary navigation (Servers and Settings) and the organization switcher at the bottom, a topbar with the icon-only account menu, and the page body. The Dashboard is not a sidebar entry; clicking the brand name or logo opens it. Administrators reach the administration area from the Admin dashboard item in the account menu, placed between Theme and API keys. Administration routes (`/admin` and `/admin/*`) render inside `AdminShell` (`components/interface/admin-shell.tsx`), which replaces the normal sidebar and organization switcher with category-based admin navigation, uses the brand link as the administration home, and places Back to dashboard at the bottom of the sidebar.
 
-Do not render a second sidebar inside a page, add an Overview entry to the admin sidebar, or put an administration link in the topbar. Add admin sections to `ADMIN_SECTIONS` and place them in a category in `ADMIN_CATEGORIES` in `components/admin/permissions.ts`; the shell filters both by the caller's permissions. The Dashboard and administration overview are operational metric pages, not category summaries.
+Do not render a second sidebar inside a page, add an Overview entry to the admin sidebar, or put an administration link in the topbar. Add admin sections to `ADMIN_SECTIONS` and place them in a category in `ADMIN_CATEGORIES` in `components/admin/permissions.ts`; root links such as Audit Logs go in `ADMIN_ROOT_SECTIONS`. The shell filters all three by the caller's permissions. Categories are Infrastructure (Network, Firewalls, Storage, Nodes, Backups), Monitoring (Monitoring, Operations), Servers (VMs, Containers, Docker Images, Operating Systems), Directory (Users, Organizations), Settings (Panel Settings, Virtualization Settings, Container Settings, Access Controls), and Billing (Invoices, Expenses, Products, Payment Gateways, Custom Integrations). The Dashboard and administration overview are operational metric pages, not category summaries.
 
 ## Data grids and identity
 
-Use the shared ReUI data grid (`components/data-grid.tsx` `DataGridCard` for card-framed lists, and `DataTable` from `features/admin/kit.tsx` for simple lists inside a section surface) instead of plain tables. Rows for accounts and organization members show `UserAvatar` beside the identity; do not render raw user ids when the account is available.
+Use the shared ReUI data grid (`components/data-grid.tsx` `DataGridCard` for card-framed lists, and `DataTable` from `features/admin/kit.tsx` for simple lists inside a section surface) instead of plain tables. Rows for accounts and organization members show `UserAvatar` beside the identity; do not render raw user ids when the account is available. Operating Systems rows show OS artwork instead of avatars: media group artwork wins, then automatic distribution artwork, then the generic fallback.
 
 ## Shared primitives
 
@@ -26,19 +26,19 @@ Keep most surfaces neutral and use color for status, primary values, and key act
 
 ## Navigation and tabs
 
-Do not use `Tabs` or tab-like horizontal strips for page-level navigation. Use vertical navigation link lists for settings and organization views, stacked sections for a long settings page (General Settings and Platform), and collapsible category buttons with nested links in the administration sidebar. Tabs remain only for in-context view switching such as the server detail screen.
+Do not use `Tabs` or tab-like horizontal strips for page-level navigation. Use vertical navigation link lists for settings and organization views, stacked sections for a long settings page (Panel Settings and Virtualization Settings), and collapsible category buttons with nested links in the administration sidebar. Tabs remain only for in-context view switching such as the server detail screen.
 
 ## Customization
 
-Branding is fetched before authentication by `BrandingProvider` and applied to both shells and the sign-in view. Administrators change site name, logo, favicon, colors, default and forced themes, light and dark availability, avatar provider, and attribution visibility from General Settings. Never hard-code the site name, logo, or colors in a screen; read them from `useBranding()` or the CSS tokens.
+Branding is fetched before authentication by `BrandingProvider` and applied to both shells and the sign-in view. Administrators change site name, logo, favicon, colors, default and forced themes, light and dark availability, avatar provider, and attribution visibility from Panel Settings. Never hard-code the site name, logo, or colors in a screen; read them from `useBranding()` or the CSS tokens.
 
 ## Adding a screen
 
 1. Decide whether the screen belongs to the normal shell or the administration shell; use the existing route layout and guard.
 2. Start with `PageHeader` and compose the body from `Surface`, `SettingsGroup`/`SettingsRow`, `EmptyState`, and `StatCard` as appropriate.
-3. Gate admin sections and controls by the caller's permissions and do not render controls whose backend endpoint does not exist.
+3. Gate admin sections and controls by the caller's permissions and do not render controls whose backend endpoint does not exist. Declared to-be-constructed areas use `AdminPlaceholder`: an inert `EmptyState` with no API calls and no controls.
 4. Add a browser-level or component test covering the observable behavior, update the owning OpenSpec capability when behavior changes, and run `just verify`.
 
 ## Audit views
 
-Administrators with `log list` reach the Audit Logs screen under the Operations admin category (`/admin/audit-logs`); the Operations screen itself has no audit table or prune form. The screen uses server-side filters, the shared data grid, cursor navigation, and an entry detail view showing actor, organization, subjects, changes, properties, address, token, correlation id, and outcome. Organization settings provide an Audit Log link for members (owners and admins see the full log; regular members see their own entries as filtered by the API), and account settings provide an Activity view backed by `/me/audit-logs`. No audit view renders delete, prune, or edit controls.
+Administrators with `log list` reach the Audit Logs screen from the root Audit Logs navigation link outside the admin categories (`/admin/audit-logs`); the Operations screen itself has no audit table or prune form. The screen uses server-side filters, the shared data grid, cursor navigation, and an entry detail view showing actor, organization, subjects, changes, properties, address, token, correlation id, and outcome. Organization settings provide an Audit Log link for members (owners and admins see the full log; regular members see their own entries as filtered by the API), and account settings provide an Activity view backed by `/me/audit-logs`. No audit view renders delete, prune, or edit controls.

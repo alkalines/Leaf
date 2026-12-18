@@ -1071,3 +1071,199 @@ async fn a_list_permission_reads_ip_pools_but_cannot_create_them() {
     .await;
     assert_eq!(refused.status(), StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn creating_a_pool_accepts_dns_servers_nodes_and_server_groups() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let node = NodeId::new().to_string();
+    let group = ServerGroupId::new().to_string();
+
+    let created = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/ip-pools",
+        Some(serde_json::json!({
+            "name": "public",
+            "cidr": "203.0.113.0/28",
+            "gateway": "203.0.113.1",
+            "dns_servers": ["1.1.1.1", "2606:4700:4700::1111"],
+            "nodes": [node],
+            "server_groups": [group]
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let pool = json(created).await;
+    assert_eq!(pool["dns_servers"][0], "1.1.1.1");
+    assert_eq!(pool["dns_servers"][1], "2606:4700:4700::1111");
+    assert_eq!(pool["nodes"][0], node.as_str());
+    assert_eq!(pool["server_groups"][0], group.as_str());
+
+    let bad_node = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/ip-pools",
+        Some(serde_json::json!({
+            "name": "broken",
+            "cidr": "203.0.113.0/28",
+            "gateway": "203.0.113.1",
+            "nodes": ["not-a-node"]
+        })),
+    )
+    .await;
+    assert_eq!(bad_node.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let too_many_dns = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/ip-pools",
+        Some(serde_json::json!({
+            "name": "broken",
+            "cidr": "203.0.113.0/28",
+            "gateway": "203.0.113.1",
+            "dns_servers": ["1.1.1.1", "8.8.8.8", "9.9.9.9"]
+        })),
+    )
+    .await;
+    assert_eq!(too_many_dns.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn ip_pool_address_ranges_fill_and_skip_duplicates() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let created = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/ip-pools",
+        Some(serde_json::json!({
+            "name": "public",
+            "cidr": "203.0.113.0/28",
+            "gateway": "203.0.113.1"
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let pool = json(created).await;
+    let id = pool["id"].as_str().expect("an id");
+    let range_path = format!("/api/v1/ip-pools/{id}/addresses/range");
+
+    let existing = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &format!("/api/v1/ip-pools/{id}/addresses"),
+        Some(serde_json::json!({ "address": "203.0.113.12" })),
+    )
+    .await;
+    assert_eq!(existing.status(), StatusCode::OK);
+
+    let filled = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &range_path,
+        Some(serde_json::json!({
+            "first": "203.0.113.10",
+            "last": "203.0.113.13"
+        })),
+    )
+    .await;
+    assert_eq!(filled.status(), StatusCode::OK);
+    assert_eq!(json(filled).await["address_count"], 4);
+
+    let repeated = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &range_path,
+        Some(serde_json::json!({
+            "first": "203.0.113.10",
+            "last": "203.0.113.13"
+        })),
+    )
+    .await;
+    assert_eq!(repeated.status(), StatusCode::OK);
+    assert_eq!(json(repeated).await["address_count"], 4);
+}
+
+#[tokio::test]
+async fn ip_pool_address_ranges_reject_inverted_outside_and_oversized_ranges() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let created = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/ip-pools",
+        Some(serde_json::json!({
+            "name": "public",
+            "cidr": "203.0.113.0/28",
+            "gateway": "203.0.113.1"
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let pool = json(created).await;
+    let id = pool["id"].as_str().expect("an id");
+    let range_path = format!("/api/v1/ip-pools/{id}/addresses/range");
+
+    let inverted = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &range_path,
+        Some(serde_json::json!({
+            "first": "203.0.113.13",
+            "last": "203.0.113.10"
+        })),
+    )
+    .await;
+    assert_eq!(inverted.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let outside = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &range_path,
+        Some(serde_json::json!({
+            "first": "198.51.100.0",
+            "last": "198.51.100.5"
+        })),
+    )
+    .await;
+    assert_eq!(outside.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let big = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/ip-pools",
+        Some(serde_json::json!({
+            "name": "big",
+            "cidr": "10.10.0.0/16",
+            "gateway": "10.10.0.1"
+        })),
+    )
+    .await;
+    assert_eq!(big.status(), StatusCode::CREATED);
+    let big = json(big).await;
+    let big_id = big["id"].as_str().expect("an id");
+    let over_cap = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &format!("/api/v1/ip-pools/{big_id}/addresses/range"),
+        Some(serde_json::json!({
+            "first": "10.10.0.0",
+            "last": "10.10.20.0"
+        })),
+    )
+    .await;
+    assert_eq!(over_cap.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}

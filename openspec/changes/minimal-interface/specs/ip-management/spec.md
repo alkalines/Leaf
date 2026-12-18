@@ -1,0 +1,94 @@
+# Spec Delta
+
+## ADDED Requirements
+
+### Requirement: IP group address range entry
+An administrator SHALL add addresses to an IP group by entering a first IP and a last IP. The panel SHALL add only the addresses missing between the endpoints, skip addresses already present, reject an inverted range, reject endpoints outside the group subnet, and enforce the same 5000-address generation cap used for IPv6 subnets. Manual single-address entry SHALL remain available.
+
+#### Scenario: Range fills missing addresses
+- **WHEN** an administrator adds a first IP and last IP range to an IP group
+- **THEN** every missing address between the endpoints is added to the group
+
+#### Scenario: Range skips existing addresses
+- **WHEN** a range includes an address already present in the group
+- **THEN** the existing address is left unchanged and no duplicate is created
+
+#### Scenario: Inverted range rejected
+- **WHEN** an administrator submits a first IP greater than the last IP
+- **THEN** the response is 422
+
+#### Scenario: Range outside subnet rejected
+- **WHEN** an administrator submits a range endpoint outside the group subnet
+- **THEN** the response is 422
+
+#### Scenario: Range over the generation cap rejected
+- **WHEN** an administrator submits a range that would add more than 5000 addresses
+- **THEN** the response is 422
+
+#### Scenario: Manual address entry still works
+- **WHEN** an administrator adds a single address manually
+- **THEN** the address appears as free in the group
+
+### Requirement: Per-location IP group selection
+An IP group SHALL carry the gateway, netmask, and nameservers used by servers allocated from it and SHALL be associated with nodes or regions. Server creation SHALL select the group matching the server's node or region so each location receives its own gateway, netmask, and DNS servers.
+
+#### Scenario: Server receives local group settings
+- **WHEN** a server is created on a node associated with an IP group
+- **THEN** the server receives that group's gateway, netmask, and nameservers
+
+#### Scenario: Moving a server uses the destination group
+- **WHEN** a server moves to a node associated with another IP group
+- **THEN** the server is reallocated from the destination node's group
+
+## MODIFIED Requirements
+
+### Requirement: IPv4 IP pools
+An administrator SHALL manage IP pools (surfaced as IP groups) with a name, network, gateway, netmask, DNS servers, optional NAT, routing, internal, VLAN, MTU, and associated nodes and server groups. The panel SHALL list pool IPs with their status (free, assigned, locked, reserved) and SHALL allow adding, editing, and removing individual IPs.
+
+#### Scenario: Create IP pool
+- **WHEN** an administrator adds an IP pool with a subnet and gateway
+- **THEN** the pool appears and its IPs are listed as free
+
+#### Scenario: Create IP group with nameservers and nodes
+- **WHEN** an administrator adds an IP group with nameservers and associated nodes
+- **THEN** the group stores the nameservers and node associations
+
+#### Scenario: Add IP to pool
+- **WHEN** an administrator adds an IP to a pool
+- **THEN** the IP appears as free in the pool
+
+#### Scenario: Assigned IP cannot be removed
+- **WHEN** an administrator removes an IP assigned to a server
+- **THEN** the response is 409
+
+#### Scenario: Missing pool fields rejected
+- **WHEN** an administrator adds a pool without a type, name, gateway, netmask, or nameserver
+- **THEN** the response is 422
+
+#### Scenario: Invalid netmask rejected
+- **WHEN** an administrator submits a netmask outside 1 to 128
+- **THEN** the response is 422
+
+#### Scenario: VLAN tag range validated
+- **WHEN** an administrator submits a VLAN tag of 0 or 5000
+- **THEN** the response is 422
+
+#### Scenario: Internal pool assigned to user rejected
+- **WHEN** an administrator creates an internal pool owned by a user
+- **THEN** the response is 422
+
+#### Scenario: Internal pool missing bridge rejected
+- **WHEN** an administrator creates an internal pool without a bridge
+- **THEN** the response is 422
+
+#### Scenario: NAT with multiple servers rejected
+- **WHEN** an administrator creates a NAT pool targeting two servers
+- **THEN** the response is 422
+
+#### Scenario: IPv6 NAT rejected
+- **WHEN** an administrator creates an IPv6 pool with NAT or routing enabled
+- **THEN** the response is 422
+
+#### Scenario: IPv6 generation limit enforced
+- **WHEN** an administrator requests more than 5000 IPv6 addresses at once
+- **THEN** the response is 422

@@ -53,7 +53,7 @@ import { Switch } from "@/components/ui/switch"
 import { DataTable } from "@/features/admin/kit"
 import { useSession } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
-import { AdminPageHeader, ErrorAlert } from "./common"
+import { ErrorAlert } from "./common"
 import { hasPermission } from "./permissions"
 import { adminKeys } from "./query-keys"
 import {
@@ -173,7 +173,7 @@ function BrandingColorField({
   )
 }
 
-export function AdminSettingsScreen() {
+export function AdminGeneralSettingsSections() {
   const queryClient = useQueryClient()
   const session = useSession()
   const account = session.data
@@ -327,11 +327,6 @@ export function AdminSettingsScreen() {
 
   return (
     <div className="flex flex-col gap-8">
-      <AdminPageHeader
-        title="General Settings"
-        description="Branding, themes, naming, attribution, and authentication providers."
-      />
-
       <ErrorAlert error={failure} />
 
       {draft ? (

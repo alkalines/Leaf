@@ -35,6 +35,20 @@ export type AddAddress = {
 };
 
 /**
+ * What an administrator posts to add a contiguous address range to a pool.
+ */
+export type AddAddressRange = {
+  /**
+   * First IPv4 address in the range.
+   */
+  first: string;
+  /**
+   * Last IPv4 address in the range.
+   */
+  last: string;
+};
+
+/**
  * What an administrator posts to add a member to a group.
  */
 export type AddGroupMember = {
@@ -1684,6 +1698,10 @@ export type CreateIpPool = {
    */
   cidr: string;
   /**
+   * DNS servers handed to servers in the pool; at most two.
+   */
+  dns_servers?: Array<string>;
+  /**
    * The gateway address inside the subnet.
    */
   gateway: string;
@@ -1691,6 +1709,14 @@ export type CreateIpPool = {
    * The pool name.
    */
   name: string;
+  /**
+   * Node ids the pool serves.
+   */
+  nodes?: Array<string>;
+  /**
+   * Server group ids associated with the pool.
+   */
+  server_groups?: Array<string>;
 };
 
 /**
@@ -1719,6 +1745,10 @@ export type CreateIso = {
    * The distribution.
    */
   distribution: string;
+  /**
+   * The optional media group id.
+   */
+  media_group?: string | null;
   /**
    * The display name.
    */
@@ -1763,6 +1793,10 @@ export type CreateLoadBalancer = {
  * What an administrator posts to create a media group.
  */
 export type CreateMediaGroup = {
+  /**
+   * The artwork override URL or asset id.
+   */
+  artwork?: string | null;
   /**
    * The group name.
    */
@@ -1965,6 +1999,10 @@ export type CreateTemplate = {
    * The image format.
    */
   format: string;
+  /**
+   * The optional media group id.
+   */
+  media_group?: string | null;
   /**
    * The display name.
    */
@@ -3128,6 +3166,10 @@ export type IpPoolView = {
    * Whether reverse DNS is enabled.
    */
   reverse_dns: boolean;
+  /**
+   * Associated server group ids.
+   */
+  server_groups: Array<string>;
 };
 
 /**
@@ -3168,6 +3210,10 @@ export type IsoView = {
    * The ISO id.
    */
   id: string;
+  /**
+   * The media group restricting visibility, when set.
+   */
+  media_group?: string | null;
   /**
    * The display name.
    */
@@ -3429,6 +3475,10 @@ export type MailSentView = {
  * One media group as the API renders it.
  */
 export type MediaGroupView = {
+  /**
+   * The artwork override URL or asset id, when set.
+   */
+  artwork?: string | null;
   /**
    * The group id.
    */
@@ -4566,6 +4616,10 @@ export type PageOfIpPoolView = {
      * Whether reverse DNS is enabled.
      */
     reverse_dns: boolean;
+    /**
+     * Associated server group ids.
+     */
+    server_groups: Array<string>;
   }>;
   /**
    * Where this page sits in the whole.
@@ -4632,6 +4686,10 @@ export type PageOfIsoView = {
      * The ISO id.
      */
     id: string;
+    /**
+     * The media group restricting visibility, when set.
+     */
+    media_group?: string | null;
     /**
      * The display name.
      */
@@ -4722,6 +4780,10 @@ export type PageOfMediaGroupView = {
    * The items on this page.
    */
   data: Array<{
+    /**
+     * The artwork override URL or asset id, when set.
+     */
+    artwork?: string | null;
     /**
      * The group id.
      */
@@ -5457,6 +5519,10 @@ export type PageOfTemplateView = {
      * The template id.
      */
     id: string;
+    /**
+     * The media group restricting visibility, when set.
+     */
+    media_group?: string | null;
     /**
      * The display name.
      */
@@ -7845,6 +7911,10 @@ export type TemplateView = {
    */
   id: string;
   /**
+   * The media group restricting visibility, when set.
+   */
+  media_group?: string | null;
+  /**
    * The display name.
    */
   name: string;
@@ -7975,6 +8045,20 @@ export type UpdateCredential = {
 };
 
 /**
+ * What an administrator changes about a media group.
+ */
+export type UpdateMediaGroup = {
+  /**
+   * The artwork override URL or asset id, or `null` to clear it.
+   */
+  artwork?: string | null;
+  /**
+   * The group name.
+   */
+  name: string;
+};
+
+/**
  * What an administrator changes about a node.
  */
 export type UpdateNode = {
@@ -8078,6 +8162,10 @@ export type UpdateTemplate = {
    * A new distribution.
    */
   distribution?: string | null;
+  /**
+   * A new media group id; an empty string clears it.
+   */
+  media_group?: string | null;
   /**
    * A new name.
    */
@@ -10929,6 +11017,44 @@ export type AddPoolAddressResponses = {
 export type AddPoolAddressResponse =
   AddPoolAddressResponses[keyof AddPoolAddressResponses];
 
+export type AddPoolAddressRangeData = {
+  body: AddAddressRange;
+  path: {
+    /**
+     * The pool id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/ip-pools/{id}/addresses/range";
+};
+
+export type AddPoolAddressRangeErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type AddPoolAddressRangeResponses = {
+  200: IpPoolView;
+};
+
+export type AddPoolAddressRangeResponse =
+  AddPoolAddressRangeResponses[keyof AddPoolAddressRangeResponses];
+
 export type AllocateIpData = {
   body: AllocateRequest;
   path: {
@@ -11614,6 +11740,44 @@ export type DeleteMediaGroupResponses = {
 
 export type DeleteMediaGroupResponse =
   DeleteMediaGroupResponses[keyof DeleteMediaGroupResponses];
+
+export type UpdateMediaGroupData = {
+  body: UpdateMediaGroup;
+  path: {
+    /**
+     * The media group id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/media-groups/{id}";
+};
+
+export type UpdateMediaGroupErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type UpdateMediaGroupResponses = {
+  200: MediaGroupView;
+};
+
+export type UpdateMediaGroupResponse =
+  UpdateMediaGroupResponses[keyof UpdateMediaGroupResponses];
 
 export type ListNodeGroupsData = {
   body?: never;

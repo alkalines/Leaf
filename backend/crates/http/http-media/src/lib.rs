@@ -39,6 +39,8 @@ pub struct TemplateView {
     pub enabled: bool,
     /// Whether the template is available on any node.
     pub available: bool,
+    /// The media group restricting visibility, when set.
+    pub media_group: Option<String>,
 }
 
 /// What an administrator posts to register a template.
@@ -61,6 +63,9 @@ pub struct CreateTemplate {
     /// The optional description.
     #[serde(default)]
     pub description: String,
+    /// The optional media group id.
+    #[serde(default)]
+    pub media_group: Option<String>,
 }
 
 /// What an administrator changes about a template.
@@ -76,6 +81,9 @@ pub struct UpdateTemplate {
     pub version: Option<String>,
     /// A new architecture.
     pub architecture: Option<String>,
+    /// A new media group id; an empty string clears it.
+    #[serde(default)]
+    pub media_group: Option<String>,
 }
 
 /// One ISO as the API renders it.
@@ -95,6 +103,8 @@ pub struct IsoView {
     pub personal: bool,
     /// The size in bytes once known.
     pub size_bytes: u64,
+    /// The media group restricting visibility, when set.
+    pub media_group: Option<String>,
 }
 
 /// What a caller posts to register an ISO.
@@ -110,6 +120,9 @@ pub struct CreateIso {
     pub source: String,
     /// Whether the source is a URL (`url`) or a file (`file`).
     pub source_kind: String,
+    /// The optional media group id.
+    #[serde(default)]
+    pub media_group: Option<String>,
 }
 
 /// One media group as the API renders it.
@@ -119,6 +132,8 @@ pub struct MediaGroupView {
     pub id: String,
     /// The group name.
     pub name: String,
+    /// The artwork override URL or asset id, when set.
+    pub artwork: Option<String>,
     /// The number of members.
     pub member_count: usize,
 }
@@ -128,6 +143,19 @@ pub struct MediaGroupView {
 pub struct CreateMediaGroup {
     /// The group name.
     pub name: String,
+    /// The artwork override URL or asset id.
+    #[serde(default)]
+    pub artwork: Option<String>,
+}
+
+/// What an administrator changes about a media group.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct UpdateMediaGroup {
+    /// The group name.
+    pub name: String,
+    /// The artwork override URL or asset id, or `null` to clear it.
+    #[serde(default)]
+    pub artwork: Option<String>,
 }
 
 /// One distribution as the API renders it.
@@ -233,6 +261,7 @@ pub async fn create_template(
     Json(request): Json<CreateTemplate>,
 ) -> Result<(StatusCode, Json<TemplateView>), ApiError> {
     actor.require(Permission::MediaCreate)?;
+    let media_group = parse_media_group(request.media_group)?;
     let template = state
         .media
         .create_template(NewTemplate {
@@ -246,7 +275,7 @@ pub async fn create_template(
                 .map_err(ApiError::from)?,
             source: parse_source(&request.source_kind, request.source)?,
             description: request.description,
-            media_group: None,
+            media_group,
             distribution_id: None,
         })
         .await
@@ -289,7 +318,7 @@ pub async fn update_template(
         Some(text) => text.parse().map_err(ApiError::from)?,
         None => current.architecture(),
     };
-    let template = state
+    let mut template = state
         .media
         .edit_template(
             id,
@@ -307,6 +336,14 @@ pub async fn update_template(
         )
         .await
         .map_err(ApiError::from)?;
+    if let Some(media_group) = changes.media_group {
+        let media_group = parse_media_group(Some(media_group))?;
+        template = state
+            .media
+            .set_template_media_group(id, media_group)
+            .await
+            .map_err(ApiError::from)?;
+    }
 
     Ok(Json(template_view(&template)))
 }
@@ -407,6 +444,7 @@ pub async fn create_iso(
     } else {
         Some(actor.user_id)
     };
+    let media_group = parse_media_group(request.media_group)?;
     let iso = state
         .media
         .create_iso(NewIso {
@@ -415,6 +453,7 @@ pub async fn create_iso(
             distribution: request.distribution,
             architecture: request.architecture.parse().map_err(ApiError::from)?,
             owner,
+            media_group,
         })
         .await
         .map_err(ApiError::from)?;
@@ -515,11 +554,42 @@ pub async fn create_media_group(
     actor.require(Permission::MediaCreate)?;
     let group = state
         .media
-        .create_group(request.name)
+        .create_group(request.name, request.artwork)
         .await
         .map_err(ApiError::from)?;
 
     Ok((StatusCode::CREATED, Json(group_view(&group))))
+}
+
+/// `PUT /media-groups/{id}`: edit a media group.
+///
+/// # Errors
+///
+/// Returns `403` for a non-administrator, `404` for an unknown group, and
+/// `422` for a blank name.
+#[utoipa::path(
+    put,
+    path = "/api/v1/media-groups/{id}",
+    operation_id = "updateMediaGroup",
+    request_body = UpdateMediaGroup,
+    params(("id" = String, description = "The media group id")),
+    responses((status = 200, body = MediaGroupView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation"))
+)]
+pub async fn update_media_group(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<UpdateMediaGroup>,
+) -> Result<Json<MediaGroupView>, ApiError> {
+    actor.require(Permission::MediaUpdate)?;
+    let id: MediaGroupId = id.parse().map_err(ApiError::from)?;
+    let group = state
+        .media
+        .update_group(id, request.name, request.artwork)
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(Json(group_view(&group)))
 }
 
 /// `DELETE /media-groups/{id}`: delete a media group.
@@ -645,6 +715,20 @@ fn parse_source(kind: &str, source: String) -> Result<MediaSource, ApiError> {
     }
 }
 
+fn parse_media_group(value: Option<String>) -> Result<Option<MediaGroupId>, ApiError> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    value
+        .parse::<MediaGroupId>()
+        .map(Some)
+        .map_err(ApiError::from)
+}
+
 fn template_view(template: &Template) -> TemplateView {
     TemplateView {
         id: template.id().to_string(),
@@ -657,6 +741,7 @@ fn template_view(template: &Template) -> TemplateView {
         status: status_name(template.status()),
         enabled: template.is_enabled(),
         available: !template.available_on().is_empty(),
+        media_group: template.media_group().map(|id| id.to_string()),
     }
 }
 
@@ -669,6 +754,7 @@ fn iso_view(iso: &Iso) -> IsoView {
         status: status_name(iso.status()),
         personal: iso.is_personal(),
         size_bytes: iso.size_bytes(),
+        media_group: iso.media_group().map(|id| id.to_string()),
     }
 }
 
@@ -676,6 +762,7 @@ fn group_view(group: &MediaGroup) -> MediaGroupView {
     MediaGroupView {
         id: group.id().to_string(),
         name: group.name().to_owned(),
+        artwork: group.artwork().map(str::to_owned),
         member_count: group.members().len(),
     }
 }
@@ -719,7 +806,7 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/api/v1/media-groups/{id}",
-            axum::routing::delete(delete_media_group),
+            axum::routing::put(update_media_group).delete(delete_media_group),
         )
         .route(
             "/api/v1/distributions",
@@ -779,6 +866,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             delete_iso,
             list_media_groups,
             create_media_group,
+            update_media_group,
             delete_media_group,
             list_distributions,
             create_distribution,
@@ -793,7 +881,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             CreateIso,
             MediaGroupView,
             CreateMediaGroup,
-            DistributionView,
+            UpdateMediaGroup,
             CreateDistribution
         ))
     )]

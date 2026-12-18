@@ -4,6 +4,8 @@
 
 The panel works, but its interface reads as generic template UI: default shadcn styling, translucent blurred headers, tinted metric cards with colored icon chips, pill badges, oversized and mixed corner radii, and verbose copy. It is noisy to scan and does not look like a deliberate hosting panel. This change establishes a minimal, flat, typographic visual base that every screen inherits, so later work builds on one consistent language instead of one-off styles.
 
+The administration navigation has also outgrown its categories: Servers and DNS sit under Infrastructure, OS Templates, ISOs, and Media Groups have their own Media category, settings are split across System and Panel, Access mixes users and organizations with role management, and there is no place for Monitoring or Billing. Reorganizing the administration area around its domains gives every screen one home and reserves explicit space for areas still under construction.
+
 ## What Changes
 
 - **Visual language:** neutral grayscale surfaces separated by 1px borders, one brand accent reserved for primary actions and selection, semantic color (`success`, `warning`, `info`, `destructive`) reserved for status indicators and key values, opaque chrome, and one radius and type scale.
@@ -12,13 +14,22 @@ The panel works, but its interface reads as generic template UI: default shadcn 
 - **Base components:** bring the shared `components/ui` components (button, badge, card, input, select, dialog, dropdown, table, tabs, empty) onto the same tokens. Badges become compact status labels instead of filled pills.
 - **Motion and copy:** keep brief opacity/color feedback only; remove decorative slide and zoom animations. Tighten copy so labels name the thing and descriptions state what the control does, with no marketing prose.
 - **Design contract for agents:** add a normative `docs/agents/interface-design.md` (token roles, allowed primitives, forbidden utilities, composition rules, review checklist), reference it from `AGENTS.md`, and enforce the forbidden-utility list with a lint guard wired into `just lint` so future agents cannot drift back to the old styling.
-- **Out of scope:** navigation structure, routes, permissions, API, generated client, and any functional behavior defined by existing specs.
+- **Admin information architecture:** replace the admin categories with Infrastructure (Network, Firewalls, Storage, Nodes, Backups), Monitoring (Monitoring placeholder and Operations), Servers (VMs, Containers placeholder, Docker Images placeholder, Operating Systems), Directory (Users, Organizations), Settings (Panel Settings, Virtualization Settings, Container Settings placeholder, Access Controls), and Billing (sidebar mock: Invoices, Expenses, Products, Payment Gateways, Custom Integrations), with Audit Logs as a root link outside any category.
+- **To-be-constructed areas:** declared placeholders for Monitoring, Containers, Docker Images, Container Settings, and Billing render an inert empty state with no API calls or controls and are permission-gated.
+- **Servers category:** VMs lists VM servers, Containers and Docker Images are placeholders, and Operating Systems combines OS Templates and ISOs in one screen with Media Groups managed in a dialog and a data grid showing OS artwork (automatic, generic fallback, media group override).
+- **Settings category:** Panel Settings merges general and panel settings, Virtualization Settings merges plans, VirtAI, recipes, and clustering, Container Settings is a placeholder, and Access Controls manages admin roles and permissions only; organization roles stay in organization settings.
+- **Network IP groups and per-location DNS:** Network manages IP groups with name, address family, gateway, netmask, nameservers, node/region scope, and address entry by first-to-last range (filling gaps) or manual add, so gateway and DNS follow the server's location; DNS management folds into Network and is no longer a separate section.
+- **Out of scope:** detailed node-exporter monitoring collection, history, and charts are planned in the separate `add-node-monitoring` change; container and Docker image (egg) behavior comes from `add-pelican-parity`; billing behavior is a future change and only its sidebar mock is planned here.
 
 ## Capabilities
 
 ### Modified Capabilities
-- `interface`: adds the minimal visual language and concise copy requirements, and updates the shared interface primitives requirement to a flat neutral style.
+- `interface`: adds the minimal visual language and concise copy requirements, updates the shared interface primitives, administration shell categories, page-level navigation, and data-grid identity for operating systems.
+- `admin-console`: replaces the administration navigation categories, defines the to-be-constructed placeholder policy, and updates the Servers, Settings, Directory, Network, Monitoring, Billing, and Audit Logs screens.
+- `ip-management`: extends IPv4 pools into IP groups with nameservers, node/region scope, and range or manual address entry.
+- `images`: uses distribution artwork automatically in the Operating Systems grid with a generic fallback.
+- `isos`: adds media group artwork overrides and organization visibility.
 
 ## Impact
 
-`frontend/src/index.css`, `frontend/src/components/interface/*`, `frontend/src/components/ui/*`, screens under `frontend/src/routes` and `frontend/src/components/{admin,auth,settings,organization}`, `docs/agents/interface.md`, `docs/agents/interface-design.md`, `AGENTS.md`, `frontend/package.json`, the new interface-style lint guard, and the frontend component tests that assert on the affected primitives. No backend, API, or generated client changes.
+`frontend/src/index.css`, `frontend/src/components/interface/*`, `frontend/src/components/ui/*`, `frontend/src/components/admin/*`, screens under `frontend/src/routes`, `frontend/src/features/*`, `docs/agents/interface.md`, `docs/agents/interface-design.md`, `AGENTS.md`, `frontend/package.json`, the interface-style lint guard, backend crates for IP groups and media group artwork, the generated client, and the frontend, backend, and E2E tests that assert on the affected navigation, routes, and forms. No monitoring collection or billing backend.

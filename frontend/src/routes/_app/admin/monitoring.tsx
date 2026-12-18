@@ -1,9 +1,19 @@
-import { createFileRoute, redirect } from "@tanstack/react-router"
+import { createFileRoute } from "@tanstack/react-router"
+import { AdminPlaceholder } from "@/components/admin/common"
+import { requireAdminPermission } from "@/components/admin/guard"
 
-/// Operations supersedes the old monitoring placeholder.
 export const Route = createFileRoute("/_app/admin/monitoring")({
-  beforeLoad: () => {
-    throw redirect({ to: "/admin/operations" })
+  beforeLoad: async ({ context }) => {
+    await requireAdminPermission(context.queryClient, ["monitoring view"])
   },
-  component: () => null,
+  component: MonitoringScreen,
 })
+
+function MonitoringScreen() {
+  return (
+    <AdminPlaceholder
+      title="Monitoring"
+      description="Detailed node and server monitoring is planned in the add-node-monitoring change."
+    />
+  )
+}
