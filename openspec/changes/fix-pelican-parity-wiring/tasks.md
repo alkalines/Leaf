@@ -86,3 +86,21 @@
 - [x] 9.7 Record the new permission set in the subuser change activity record
 - [x] 9.8 Implement backup creation, deletion, restore, and download for Incus instances
 - [x] 9.9 Drop the extension backup adapter from the node protocol requirement; the agent supports node-local and S3 stores only
+
+## 10. Audit round 4
+
+- [ ] 10.1 Read mail notification toggles from the panel settings document, add backup and restore event toggles, and apply the panel backup throttle to hosted and scheduled backups
+- [ ] 10.2 Seed default email templates, render notification and account emails through the templates with variables, and keep reset working
+- [ ] 10.3 Show notice titles and content to addressed users with dismissal and allow addressing selected users
+- [ ] 10.4 Add backup plan scheme, process and I/O priority, I/O speed limit, chain rotation counts, and backup host targets with 422 on missing scheme and strict cron validation
+- [ ] 10.5 Run plan-driven scheduled backups in the worker, skip and record suspended servers, and rotate hosted backups with chain awareness
+- [ ] 10.6 Create a task and restoring state for hosted, S3, and URL restores
+- [ ] 10.7 Back up server databases and the panel database to a reported location, require confirmation and log panel restores, encrypt backup server credentials, and expose credentials in the admin form
+- [ ] 10.8 Page, filter, and sort the remaining collection endpoints with the data and meta envelope
+- [ ] 10.9 Rate limit only the login route and return problem+json on 429
+- [ ] 10.10 Document health and WebSocket routes in the OpenAPI document
+- [ ] 10.11 Exclude private nodes from automatic placement
+- [ ] 10.12 Check incompatible extensions in the update preflight through the loaded extension host and replace the installation through the external updater
+- [ ] 10.13 Give the worker webhook service the extension points so extension webhook types keep templates and retries
+- [ ] 10.14 Create tasks for provisioning and lifecycle operations and pass template and ISO selection to the node
+- [ ] 10.15 Refuse rename, description, image, and icon changes with 409 while a server is in a conflict state
