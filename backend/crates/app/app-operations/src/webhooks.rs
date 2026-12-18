@@ -57,6 +57,9 @@ pub trait WebhookDispatcher: Send + Sync {
         headers: &BTreeMap<String, String>,
         body: Vec<u8>,
     ) -> SendOutcome;
+
+    /// Apply a delivery timeout to transports that enforce one per request.
+    fn set_timeout(&self, _timeout: Duration) {}
 }
 
 /// A dispatcher that never succeeds; useful when delivery is disabled.
@@ -82,21 +85,35 @@ impl WebhookDispatcher for DisabledDispatcher {
 /// An HTTP dispatcher over `reqwest`.
 pub struct HttpWebhookDispatcher {
     client: reqwest::Client,
+    timeout_ms: std::sync::atomic::AtomicU64,
 }
 
 impl HttpWebhookDispatcher {
     /// Build a dispatcher with the configured timeout.
+    ///
+    /// The timeout is applied around each request so a later
+    /// [`WebhookService::set_timeout`] changes it without rebuilding the client.
     ///
     /// # Errors
     ///
     /// Returns [`DomainError::Unavailable`] when the client cannot be built.
     pub fn new(timeout: Duration) -> Result<Self, DomainError> {
         let client = reqwest::Client::builder()
-            .timeout(timeout)
             .build()
             .map_err(|_| DomainError::unavailable("building the webhook client"))?;
-        Ok(Self { client })
+        Ok(Self {
+            client,
+            timeout_ms: std::sync::atomic::AtomicU64::new(millis(timeout)),
+        })
     }
+
+    fn timeout(&self) -> Duration {
+        Duration::from_millis(self.timeout_ms.load(std::sync::atomic::Ordering::SeqCst))
+    }
+}
+
+fn millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 #[async_trait]
@@ -114,8 +131,8 @@ impl WebhookDispatcher for HttpWebhookDispatcher {
         for (key, value) in headers {
             request = request.header(key, value);
         }
-        match request.body(body).send().await {
-            Ok(response) => {
+        match tokio::time::timeout(self.timeout(), request.body(body).send()).await {
+            Ok(Ok(response)) => {
                 let status = response.status().as_u16();
                 SendOutcome {
                     status: Some(status),
@@ -123,12 +140,22 @@ impl WebhookDispatcher for HttpWebhookDispatcher {
                     error: (!response.status().is_success()).then(|| format!("status {status}")),
                 }
             }
-            Err(error) => SendOutcome {
+            Ok(Err(error)) => SendOutcome {
                 status: None,
                 success: false,
                 error: Some(error.without_url().to_string()),
             },
+            Err(_) => SendOutcome {
+                status: None,
+                success: false,
+                error: Some("timed out".to_owned()),
+            },
         }
+    }
+
+    fn set_timeout(&self, timeout: Duration) {
+        self.timeout_ms
+            .store(millis(timeout), std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -170,7 +197,7 @@ impl WebhookService {
                 },
             ],
             extension_points: None,
-            timeout: std::sync::atomic::AtomicU64::new(5),
+            timeout: std::sync::atomic::AtomicU64::new(5_000),
             retention_days: std::sync::atomic::AtomicI64::new(30),
         }
     }
@@ -192,13 +219,14 @@ impl WebhookService {
     /// Set the delivery timeout at runtime.
     pub fn set_timeout(&self, timeout: Duration) {
         self.timeout
-            .store(timeout.as_secs(), std::sync::atomic::Ordering::SeqCst);
+            .store(millis(timeout), std::sync::atomic::Ordering::SeqCst);
+        self.dispatcher.set_timeout(timeout);
     }
 
     /// The delivery timeout.
     #[must_use]
     pub fn timeout(&self) -> Duration {
-        Duration::from_secs(self.timeout.load(std::sync::atomic::Ordering::SeqCst))
+        Duration::from_millis(self.timeout.load(std::sync::atomic::Ordering::SeqCst))
     }
 
     /// Set the delivery retention in days.
@@ -347,12 +375,18 @@ impl WebhookService {
         Ok(copy)
     }
 
-    /// Deliver a test payload to one configuration.
+    /// Queue a test payload for one configuration.
+    ///
+    /// The returned delivery is the queued placeholder; the attempt runs in
+    /// the background and records its own delivery rows.
     ///
     /// # Errors
     ///
     /// Returns [`DomainError::NotFound`] when absent.
-    pub async fn test_delivery(&self, id: WebhookId) -> Result<WebhookDelivery, DomainError> {
+    pub async fn test_delivery(
+        self: &Arc<Self>,
+        id: WebhookId,
+    ) -> Result<WebhookDelivery, DomainError> {
         let webhook = self.get(id).await?;
         let event = webhook
             .events()
@@ -363,7 +397,22 @@ impl WebhookService {
             "event": event,
             "data": { "test": true, "message": "Test delivery" }
         });
-        Ok(self.deliver(&webhook, &event, &payload).await)
+        let queued = WebhookDelivery {
+            id: WebhookDeliveryId::new(),
+            webhook_id: webhook.id(),
+            event: event.clone(),
+            endpoint_host: endpoint_host(webhook.endpoint()),
+            payload: payload.clone(),
+            success: false,
+            status: None,
+            error: Some("queued".to_owned()),
+            attempted_at: self.clock.now(),
+        };
+        let service = Arc::clone(self);
+        tokio::spawn(async move {
+            service.deliver(&webhook, &event, &payload).await;
+        });
+        Ok(queued)
     }
 
     /// Deliver an event to every matching webhook. Failures are recorded and
@@ -529,6 +578,34 @@ mod tests {
         }
     }
 
+    /// A dispatcher that holds every attempt until the test releases it.
+    #[derive(Default)]
+    struct GatedDispatcher {
+        started: tokio::sync::Notify,
+        release: tokio::sync::Notify,
+        attempts: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait]
+    impl WebhookDispatcher for GatedDispatcher {
+        async fn send(
+            &self,
+            _endpoint: &str,
+            _headers: &BTreeMap<String, String>,
+            _body: Vec<u8>,
+        ) -> SendOutcome {
+            self.attempts
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.started.notify_waiters();
+            self.release.notified().await;
+            SendOutcome {
+                status: Some(204),
+                success: true,
+                error: None,
+            }
+        }
+    }
+
     fn new_webhook(scope: WebhookScope, server: Option<ServerId>) -> NewWebhook {
         NewWebhook {
             name: "hook".to_owned(),
@@ -549,7 +626,7 @@ mod tests {
     }
 
     fn service() -> (
-        WebhookService,
+        Arc<WebhookService>,
         Arc<RecordingDispatcher>,
         Arc<InMemoryWebhookRepository>,
     ) {
@@ -559,7 +636,11 @@ mod tests {
             "2026-12-17T12:00:00Z".parse().expect("instant"),
         ));
         (
-            WebhookService::new(repository.clone(), clock, dispatcher.clone()),
+            Arc::new(WebhookService::new(
+                repository.clone(),
+                clock,
+                dispatcher.clone(),
+            )),
             dispatcher,
             repository,
         )
@@ -604,18 +685,13 @@ mod tests {
             .await
             .expect("created");
 
-        let delivery = service.test_delivery(webhook.id()).await.expect("tested");
+        service.test_delivery(webhook.id()).await.expect("tested");
+        wait_for_deliveries(&service, webhook.id(), 3).await;
 
-        assert!(delivery.success);
         assert_eq!(dispatcher.attempts.lock().expect("lock").len(), 3);
-        assert_eq!(
-            service
-                .deliveries(webhook.id())
-                .await
-                .expect("listed")
-                .len(),
-            3
-        );
+        let deliveries = service.deliveries(webhook.id()).await.expect("listed");
+        assert_eq!(deliveries.len(), 3);
+        assert!(deliveries[2].success);
     }
 
     #[tokio::test]
@@ -627,6 +703,7 @@ mod tests {
         let webhook = service.create(new).await.expect("created");
 
         service.test_delivery(webhook.id()).await.expect("tested");
+        wait_for_deliveries(&service, webhook.id(), 1).await;
 
         let attempts = dispatcher.attempts.lock().expect("lock");
         assert_eq!(
@@ -644,6 +721,7 @@ mod tests {
             .await
             .expect("created");
         service.test_delivery(webhook.id()).await.expect("tested");
+        wait_for_deliveries(&service, webhook.id(), 1).await;
 
         service.delete(webhook.id()).await.expect("deleted");
         let listed = service.list(false).await.expect("listed");
@@ -689,7 +767,11 @@ mod tests {
 
     #[tokio::test]
     async fn extension_registers_a_selectable_webhook_type() {
-        let (service, dispatcher, _) = service();
+        let repository = Arc::new(InMemoryWebhookRepository::default());
+        let dispatcher = Arc::new(RecordingDispatcher::default());
+        let clock = Arc::new(FixedClock::new(
+            "2026-12-17T12:00:00Z".parse().expect("instant"),
+        ));
         let registry = Arc::new(ExtensionPointRegistry::new());
         registry
             .register(
@@ -704,7 +786,10 @@ mod tests {
                 },
             )
             .expect("extension points register");
-        let service = service.with_extension_points(registry);
+        let service = Arc::new(
+            WebhookService::new(repository, clock, dispatcher.clone())
+                .with_extension_points(registry),
+        );
 
         assert!(service.types().iter().any(|kind| kind.name == "slack"));
         let mut new = new_webhook(WebhookScope::Global, None);
@@ -714,8 +799,121 @@ mod tests {
             .await
             .expect("extension webhook type is selectable");
         service.test_delivery(webhook.id()).await.expect("delivers");
+        wait_for_deliveries(&service, webhook.id(), 1).await;
 
         let attempts = dispatcher.attempts.lock().expect("lock");
         assert!(attempts[0].2.contains(r#""text":"activity.logged""#));
+    }
+
+    async fn wait_for_deliveries(service: &Arc<WebhookService>, id: WebhookId, count: usize) {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let deliveries = service.deliveries(id).await.expect("listed");
+                if deliveries.len() >= count {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the delivery is recorded");
+    }
+
+    #[tokio::test]
+    async fn test_delivery_is_queued_and_returns_before_the_endpoint_answers() {
+        let repository = Arc::new(InMemoryWebhookRepository::default());
+        let dispatcher = Arc::new(GatedDispatcher::default());
+        let clock = Arc::new(FixedClock::new(
+            "2026-12-17T12:00:00Z".parse().expect("instant"),
+        ));
+        let service = Arc::new(WebhookService::new(repository, clock, dispatcher.clone()));
+        let webhook = service
+            .create(new_webhook(WebhookScope::Global, None))
+            .await
+            .expect("created");
+
+        let queued = service.test_delivery(webhook.id()).await.expect("queued");
+
+        assert_eq!(queued.error.as_deref(), Some("queued"));
+        tokio::time::timeout(Duration::from_secs(1), dispatcher.started.notified())
+            .await
+            .expect("the delivery started in the background");
+        assert_eq!(
+            dispatcher
+                .attempts
+                .load(std::sync::atomic::Ordering::SeqCst),
+            1
+        );
+        assert_eq!(
+            service
+                .deliveries(webhook.id())
+                .await
+                .expect("listed")
+                .len(),
+            0
+        );
+
+        dispatcher.release.notify_one();
+        wait_for_deliveries(&service, webhook.id(), 1).await;
+        let deliveries = service.deliveries(webhook.id()).await.expect("listed");
+        assert!(deliveries[0].success);
+    }
+
+    #[tokio::test]
+    async fn configured_timeout_bounds_the_http_dispatcher() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("binds");
+        let address = listener.local_addr().expect("address");
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buffer = [0u8; 1024];
+                    let _ = tokio::io::AsyncReadExt::read(&mut socket, &mut buffer).await;
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                });
+            }
+        });
+
+        let dispatcher =
+            Arc::new(HttpWebhookDispatcher::new(Duration::from_secs(5)).expect("dispatcher"));
+        let repository = Arc::new(InMemoryWebhookRepository::default());
+        let clock = Arc::new(FixedClock::new(
+            "2026-12-17T12:00:00Z".parse().expect("instant"),
+        ));
+        let service = WebhookService::new(repository, clock, dispatcher);
+        service.set_timeout(Duration::from_millis(100));
+        let webhook = service
+            .create(NewWebhook {
+                name: "slow".to_owned(),
+                description: None,
+                endpoint: format!("http://{address}/hook"),
+                events: vec!["activity.logged".to_owned()],
+                webhook_type: "generic".to_owned(),
+                payload_template: None,
+                headers: BTreeMap::new(),
+                secret: "s3cret".to_owned(),
+                scope: WebhookScope::Global,
+                server_id: None,
+            })
+            .await
+            .expect("created");
+
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            service.dispatch("activity.logged", None, serde_json::json!({})),
+        )
+        .await
+        .expect("the configured timeout ends the request")
+        .expect("dispatched");
+
+        let deliveries = service.deliveries(webhook.id()).await.expect("listed");
+        let first = deliveries.first().expect("a failed delivery");
+        assert!(!first.success);
+        assert_eq!(first.error.as_deref(), Some("timed out"));
+        server.abort();
     }
 }

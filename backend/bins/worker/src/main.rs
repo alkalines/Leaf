@@ -12,13 +12,14 @@ use agent_client::{AgentPool, NodeAddress, NodeLookup, PkiMaterial};
 use anyhow::Context;
 use apalis::prelude::WorkerBuilder;
 use app_backups::BackupService;
-use app_operations::ActivityService;
+use app_operations::{ActivityService, HttpWebhookDispatcher, WebhookService};
 use app_servers::{ProvisioningService, ScheduleRunner, TokioSleeper};
 use app_settings::SettingsService;
 use domain_backups::ScheduledBackup;
 use domain_nodes::{NodeGateway, NodeRepository};
 use domain_servers::job::Job;
 use domain_servers::{JobQueue, ServerRepository};
+use domain_settings::SettingsRepository;
 use leaf_config::WorkerConfig;
 use leaf_kernel::clock::Clock;
 use leaf_kernel::clock::SystemClock;
@@ -26,8 +27,9 @@ use leaf_kernel::id::NodeId;
 use leaf_kernel::transfer::TransferSigner;
 use persistence::{
     PgActivityRepository, PgBackupHostRepository, PgBackupPlanRepository, PgBackupServerRepository,
-    PgBackupSettingsRepository, PgNodeRepository, PgScheduleRepository, PgServerRepository,
-    PgSettingsRepository, PgTaskRepository, PgTransferBatchRepository, PgTransferRepository,
+    PgBackupSettingsRepository, PgNodeRepository, PgPanelSettingsRepository, PgScheduleRepository,
+    PgServerRepository, PgSettingsRepository, PgTaskRepository, PgTransferBatchRepository,
+    PgTransferRepository, PgWebhookRepository,
 };
 use sea_orm::Database;
 
@@ -75,9 +77,13 @@ async fn main() -> anyhow::Result<()> {
     let cipher: Arc<dyn leaf_kernel::cipher::SecretCipher> = Arc::new(
         crypto::AeadCipher::new(&config.secret_key).context("building the secret cipher")?,
     );
-    let panel_settings = Arc::new(persistence::PgPanelSettingsRepository::new(
-        connection.clone(),
-    ));
+    let panel_settings = Arc::new(PgPanelSettingsRepository::new(connection.clone()));
+    let settings_repository: Arc<dyn SettingsRepository> =
+        Arc::new(PgSettingsRepository::new(connection.clone()));
+    let current_settings = settings_repository
+        .load_panel_settings()
+        .await
+        .context("loading panel settings")?;
     let mailer: Arc<dyn leaf_kernel::mail::Mailer> = Arc::new(panel_adapters::SmtpMailer::new(
         panel_settings.clone(),
         Arc::clone(&cipher),
@@ -89,17 +95,30 @@ async fn main() -> anyhow::Result<()> {
                 connection.clone(),
             )),
             Arc::new(app_notifications::PanelNotificationSettings::new(
-                panel_settings,
+                panel_settings.clone(),
             )),
             mailer,
         ));
-    let activity: Arc<dyn app_operations::ActivitySink> = Arc::new(ActivityService::new(
+    let activity_service = Arc::new(ActivityService::new(
         Arc::new(PgActivityRepository::new(connection.clone())),
         Arc::new(SystemClock),
     ));
     let settings = Arc::new(SettingsService::new(Arc::new(PgSettingsRepository::new(
         connection.clone(),
     ))));
+    let webhook_service = Arc::new(WebhookService::new(
+        Arc::new(PgWebhookRepository::new(connection.clone())),
+        Arc::new(SystemClock),
+        Arc::new(
+            HttpWebhookDispatcher::new(Duration::from_secs(u64::from(
+                current_settings.webhook_timeout_seconds(),
+            )))
+            .context("building the webhook dispatcher")?,
+        ),
+    ));
+    webhook_service.set_retention(i64::from(current_settings.webhook_retention_days()));
+    activity_service.set_webhooks(Arc::clone(&webhook_service));
+    let activity: Arc<dyn app_operations::ActivitySink> = activity_service.clone();
     let ports = WorkerPorts {
         connection,
         servers,
@@ -137,6 +156,12 @@ async fn main() -> anyhow::Result<()> {
         Arc::new(SystemClock),
     ));
 
+    let retention = Arc::new(RetentionPruner {
+        activity: activity_service,
+        webhooks: webhook_service,
+        settings: settings_repository,
+        interval: Duration::from_secs(config.retention_prune_seconds.max(1)),
+    });
     spawn_background(
         nodes,
         gateway,
@@ -144,6 +169,7 @@ async fn main() -> anyhow::Result<()> {
         backup,
         transfers,
         settings,
+        retention,
         &config,
     );
 
@@ -151,6 +177,7 @@ async fn main() -> anyhow::Result<()> {
         heartbeat_seconds = config.heartbeat_seconds,
         schedule_poll_seconds = config.schedule_poll_seconds,
         job_poll_interval_ms = config.job_poll_interval_ms,
+        retention_prune_seconds = config.retention_prune_seconds,
         "leaf-worker serving"
     );
 
@@ -205,6 +232,7 @@ fn spawn_background(
     backup: Arc<BackupService>,
     transfers: Arc<app_servers::transfer::TransferService>,
     settings: Arc<SettingsService>,
+    retention: Arc<RetentionPruner>,
     config: &WorkerConfig,
 ) {
     let heartbeat = Arc::new(Heartbeat {
@@ -246,6 +274,7 @@ fn spawn_background(
 
         async move { batch_driver.run().await }
     });
+    tokio::spawn(async move { retention.run().await });
 }
 
 /// The repositories and adapters every worker service shares.
@@ -416,6 +445,50 @@ impl TransferBatchTicker {
         }
     }
 }
+
+/// The retention pruner: every tick, drop activity records and webhook
+/// deliveries older than the configured retention.
+struct RetentionPruner {
+    activity: Arc<ActivityService>,
+    webhooks: Arc<WebhookService>,
+    settings: Arc<dyn SettingsRepository>,
+    interval: Duration,
+}
+
+impl RetentionPruner {
+    async fn run(&self) {
+        let mut tick = tokio::time::interval(self.interval);
+
+        loop {
+            tick.tick().await;
+
+            if let Err(error) = self.prune_once().await {
+                tracing::warn!(%error, "the retention pruner failed");
+            }
+        }
+    }
+
+    async fn prune_once(&self) -> Result<(), leaf_kernel::error::DomainError> {
+        let settings = self.settings.load_panel_settings().await?;
+        self.webhooks.set_timeout(Duration::from_secs(u64::from(
+            settings.webhook_timeout_seconds(),
+        )));
+        let webhook_days = i64::from(settings.webhook_retention_days());
+        self.webhooks.set_retention(webhook_days);
+        let deliveries = self.webhooks.prune().await?;
+        let activity_days = i64::from(settings.activity_retention_days());
+        let records = self.activity.prune(activity_days).await?;
+
+        if deliveries > 0 || records > 0 {
+            tracing::info!(
+                deliveries,
+                records,
+                "pruned webhook deliveries and activity records"
+            );
+        }
+        Ok(())
+    }
+}
 /// The node heartbeat: every tick, ask each node's agent who it is and record
 /// the answer, which is what turns a node `online`.
 struct Heartbeat {
@@ -476,4 +549,116 @@ fn node_lookup(nodes: Arc<PgNodeRepository>) -> Arc<dyn Fn(NodeId) -> NodeLookup
             }))
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use domain_operations::fakes::{InMemoryActivityRepository, InMemoryWebhookRepository};
+    use domain_operations::{
+        ActivityFilter, ActivityId, ActivityRecord, ActivityRepository, ActivitySubject,
+        WebhookDelivery, WebhookDeliveryId, WebhookId, WebhookRepository,
+    };
+    use domain_settings::fakes::InMemorySettingsRepository;
+    use domain_settings::{PanelSettings, PanelSettingsUpdate};
+    use leaf_kernel::clock::FixedClock;
+    use leaf_kernel::id::ServerId;
+    use std::net::{IpAddr, Ipv4Addr};
+
+    #[tokio::test]
+    async fn retention_pruner_uses_configured_retention_for_activity_and_deliveries() {
+        let now = "2026-12-17T12:00:00Z".parse().expect("instant");
+        let clock: Arc<dyn Clock> = Arc::new(FixedClock::new(now));
+        let settings = Arc::new(InMemorySettingsRepository::default());
+        let updated = PanelSettings::default()
+            .apply(&PanelSettingsUpdate {
+                activity_retention_days: Some(30),
+                webhook_retention_days: Some(7),
+                ..PanelSettingsUpdate::default()
+            })
+            .expect("valid settings");
+        settings.save_panel_settings(&updated).await.expect("saved");
+
+        let activity_repo = Arc::new(InMemoryActivityRepository::default());
+        let old_record = ActivityRecord::new(
+            ActivityId::new(),
+            "server:start".to_owned(),
+            "2026-11-01T12:00:00Z".parse().expect("instant"),
+            None,
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            None,
+            serde_json::Value::Null,
+            None,
+            vec![ActivitySubject::server(ServerId::new())],
+        )
+        .expect("valid record");
+        let new_record = ActivityRecord::new(
+            ActivityId::new(),
+            "server:stop".to_owned(),
+            "2026-12-16T12:00:00Z".parse().expect("instant"),
+            None,
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            None,
+            serde_json::Value::Null,
+            None,
+            vec![ActivitySubject::server(ServerId::new())],
+        )
+        .expect("valid record");
+        activity_repo.append(&old_record).await.expect("appended");
+        activity_repo.append(&new_record).await.expect("appended");
+
+        let webhook_repo = Arc::new(InMemoryWebhookRepository::default());
+        let webhook_id = WebhookId::new();
+        let delivery = |attempted_at: &str| WebhookDelivery {
+            id: WebhookDeliveryId::new(),
+            webhook_id,
+            event: "activity.logged".to_owned(),
+            endpoint_host: "example.com".to_owned(),
+            payload: serde_json::json!({}),
+            success: true,
+            status: Some(204),
+            error: None,
+            attempted_at: attempted_at.parse().expect("instant"),
+        };
+        webhook_repo
+            .record_delivery(&delivery("2026-12-01T12:00:00Z"))
+            .await
+            .expect("recorded");
+        webhook_repo
+            .record_delivery(&delivery("2026-12-16T12:00:00Z"))
+            .await
+            .expect("recorded");
+
+        let activity = Arc::new(ActivityService::new(activity_repo.clone(), clock.clone()));
+        let webhooks = Arc::new(WebhookService::new(
+            webhook_repo.clone(),
+            clock,
+            Arc::new(app_operations::DisabledDispatcher),
+        ));
+        let pruner = RetentionPruner {
+            activity,
+            webhooks: webhooks.clone(),
+            settings,
+            interval: Duration::from_secs(3600),
+        };
+
+        pruner.prune_once().await.expect("pruned");
+
+        assert_eq!(webhooks.retention_days(), 7);
+        let records = activity_repo
+            .list(&ActivityFilter::default())
+            .await
+            .expect("listed");
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].event(), "server:stop");
+        let deliveries = webhook_repo
+            .list_deliveries(webhook_id)
+            .await
+            .expect("listed");
+        assert_eq!(deliveries.len(), 1);
+        assert_eq!(
+            deliveries[0].attempted_at.to_string(),
+            "2026-12-16T12:00:00Z"
+        );
+    }
 }

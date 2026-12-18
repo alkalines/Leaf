@@ -209,6 +209,9 @@ pub struct WorkerConfig {
     pub schedule_poll_seconds: u64,
     /// How often the worker prunes stale in-progress backups, in seconds.
     pub backup_prune_seconds: u64,
+    /// How often the worker prunes activity records and webhook deliveries,
+    /// in seconds.
+    pub retention_prune_seconds: u64,
     /// Secret used to decrypt stored credentials, shared with the panel.
     pub secret_key: String,
     /// Where the worker writes its log files.
@@ -224,6 +227,7 @@ impl Default for WorkerConfig {
             job_poll_interval_ms: 500,
             schedule_poll_seconds: 15,
             backup_prune_seconds: 60,
+            retention_prune_seconds: 3600,
             secret_key: "leaf-development-secret".to_owned(),
             log_dir: "./data/logs".to_owned(),
         }
@@ -278,6 +282,7 @@ mod tests {
         assert!(config.database_url.starts_with("postgres://"));
         assert_eq!(config.heartbeat_seconds, 30);
         assert_eq!(config.job_poll_interval_ms, 500);
+        assert_eq!(config.retention_prune_seconds, 3600);
     }
 
     #[test]

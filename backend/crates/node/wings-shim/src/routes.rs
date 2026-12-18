@@ -479,11 +479,50 @@ async fn reset(State(shim): State<Shim>, headers: HeaderMap) -> Result<StatusCod
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// One activity record Wings posts.
+#[derive(Debug, Deserialize)]
+struct WingsActivity {
+    #[serde(default)]
+    user: Option<String>,
+    #[serde(default)]
+    server: String,
+    #[serde(default)]
+    event: String,
+    #[serde(default)]
+    metadata: Value,
+    #[serde(default)]
+    ip: String,
+}
+
+/// The activity batch Wings posts.
+#[derive(Debug, Deserialize)]
+struct ActivityBatch {
+    #[serde(default)]
+    data: Vec<WingsActivity>,
+}
+
 async fn post_activity(
     State(shim): State<Shim>,
     headers: HeaderMap,
+    Json(batch): Json<ActivityBatch>,
 ) -> Result<StatusCode, Failure> {
     let _caller = authorize(&shim, &headers)?;
+    for item in batch.data {
+        if item.event.is_empty() || item.server.is_empty() {
+            continue;
+        }
+        shim.record_activity(crate::ActivityEvent {
+            event: item.event,
+            server: item.server,
+            user: item.user.filter(|user| !user.is_empty()),
+            ip: (!item.ip.is_empty()).then_some(item.ip),
+            properties: if item.metadata.is_null() {
+                json!({})
+            } else {
+                item.metadata
+            },
+        });
+    }
     shim.record("activity", "recorded");
 
     Ok(StatusCode::NO_CONTENT)

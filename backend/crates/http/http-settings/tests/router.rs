@@ -457,6 +457,24 @@ async fn saving_settings_takes_effect_for_requests_background_work_and_audit() {
         .test_delivery(webhook.id())
         .await
         .expect("delivered");
+    harness.webhook_dispatcher.wait_for_attempts(1).await;
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            if !harness
+                .state
+                .webhooks
+                .deliveries(webhook.id())
+                .await
+                .expect("listed")
+                .is_empty()
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the queued test delivery is recorded");
     harness.fixed_clock.advance(10 * 24 * 60 * 60);
     let admin_cookie = login(&app, "admin@example.com", "pw").await;
 

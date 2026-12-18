@@ -747,10 +747,22 @@ async fn archive_transfer_reset_and_activity_are_recorded() {
         &app,
         "POST",
         "/api/remote/activity",
-        Some(r#"{ "data": [] }"#),
+        Some(
+            r#"{ "data": [{ "user": "user-1", "server": "srv-1", "event": "server:file.delete", "metadata": { "path": "/world" }, "ip": "10.0.0.7" }] }"#,
+        ),
     )
     .await;
     assert_eq!(activity.status(), StatusCode::NO_CONTENT);
+    assert!(shim.activity().iter().any(|event| {
+        event.event == "server:file.delete"
+            && event.server == "srv-1"
+            && event.user.as_deref() == Some("user-1")
+            && event.ip.as_deref() == Some("10.0.0.7")
+            && event.properties["path"] == "/world"
+    }));
+    let drained = shim.take_activity();
+    assert_eq!(drained.len(), 1);
+    assert_eq!(shim.activity().len(), 0);
 
     let reports = shim.reports();
     assert!(reports.iter().any(|(what, _)| what.contains("archive")));

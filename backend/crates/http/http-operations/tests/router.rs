@@ -5,6 +5,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
+use domain_nodes::{Node, NodeRepository, NodeStatus};
 use domain_operations::{Alert, AlertId, AlertKind, AlertSeverity, TaskId};
 use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec};
 use http_core::testing::Harness;
@@ -73,6 +74,28 @@ async fn call(
         .header("content-type", "application/json");
     let body = body.map_or_else(Body::empty, |value| Body::from(value.to_string()));
     send(app, builder.body(body).expect("a valid request")).await
+}
+
+async fn post_node_activity(
+    app: &Router,
+    node: NodeId,
+    authorization: Option<&str>,
+    body: serde_json::Value,
+) -> Response {
+    let mut builder = Request::builder()
+        .method("POST")
+        .uri(format!("/api/v1/nodes/{node}/activity"))
+        .header("content-type", "application/json");
+    if let Some(authorization) = authorization {
+        builder = builder.header("authorization", authorization);
+    }
+    send(
+        app,
+        builder
+            .body(Body::from(body.to_string()))
+            .expect("a valid request"),
+    )
+    .await
 }
 
 fn server(owner: UserId, node: NodeId, name: &str) -> Server {
@@ -889,12 +912,62 @@ async fn activity_feeds_filter_visibility_and_hide_administrator_actions() {
 }
 
 #[tokio::test]
-async fn daemon_ingestion_keeps_only_owned_server_events() {
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario covers node registration, credential refusals, and batch ingestion"
+)]
+async fn daemon_ingestion_requires_the_node_credential() {
     let fixture = fixture().await;
     let app = app(&fixture.harness);
+    let node = Node::new(
+        fixture.node,
+        "activity-node".to_owned(),
+        "10.0.0.5".to_owned(),
+        7171,
+        "rack-a".to_owned(),
+        NodeStatus::Offline,
+    )
+    .expect("a valid node");
+    fixture
+        .harness
+        .nodes
+        .create(&node)
+        .await
+        .expect("stores the node");
+    let credential = fixture
+        .harness
+        .state
+        .nodes
+        .rotate_credential(node.id())
+        .await
+        .expect("issues a credential")
+        .token;
+    let foreign = Node::new(
+        NodeId::new(),
+        "foreign-node".to_owned(),
+        "10.0.0.6".to_owned(),
+        7171,
+        "rack-b".to_owned(),
+        NodeStatus::Offline,
+    )
+    .expect("a valid node");
+    fixture
+        .harness
+        .nodes
+        .create(&foreign)
+        .await
+        .expect("stores the foreign node");
+    let foreign_credential = fixture
+        .harness
+        .state
+        .nodes
+        .rotate_credential(foreign.id())
+        .await
+        .expect("issues a foreign credential")
+        .token;
     let own = server(fixture.owner_id, fixture.node, "owned-srv");
-    let foreign = server(fixture.owner_id, NodeId::new(), "foreign-srv");
-    for server in [&own, &foreign] {
+    let foreign_server = server(fixture.owner_id, NodeId::new(), "foreign-srv");
+    for server in [&own, &foreign_server] {
         fixture
             .harness
             .state
@@ -904,20 +977,46 @@ async fn daemon_ingestion_keeps_only_owned_server_events() {
             .await
             .expect("creates the server");
     }
+    let batch = serde_json::json!({
+        "events": [
+            { "event": "server:file.write", "server": own.id().to_string(), "timestamp": "2026-12-01T00:00:00Z" },
+            { "event": "server:file.write", "server": foreign_server.id().to_string() },
+            { "event": "node:heartbeat", "server": own.id().to_string() },
+            { "event": "server:file.read", "server": own.id().to_string(), "timestamp": "garbage" }
+        ]
+    });
 
-    let response = call(
+    let admin_session = call(
         &app,
         "POST",
         &fixture.admin,
         &format!("/api/v1/nodes/{}/activity", fixture.node),
-        Some(serde_json::json!({
-            "events": [
-                { "event": "server:file.write", "server": own.id().to_string(), "timestamp": "2026-12-01T00:00:00Z" },
-                { "event": "server:file.write", "server": foreign.id().to_string() },
-                { "event": "node:heartbeat", "server": own.id().to_string() },
-                { "event": "server:file.read", "server": own.id().to_string(), "timestamp": "garbage" }
-            ]
-        })),
+        Some(batch.clone()),
+    )
+    .await;
+    assert_eq!(admin_session.status(), StatusCode::FORBIDDEN);
+    let foreign_credential = post_node_activity(
+        &app,
+        fixture.node,
+        Some(&format!("Bearer {foreign_credential}")),
+        batch.clone(),
+    )
+    .await;
+    assert_eq!(foreign_credential.status(), StatusCode::FORBIDDEN);
+    let wrong_credential = post_node_activity(
+        &app,
+        fixture.node,
+        Some("Bearer leafnode_read_wrong"),
+        batch.clone(),
+    )
+    .await;
+    assert_eq!(wrong_credential.status(), StatusCode::FORBIDDEN);
+
+    let response = post_node_activity(
+        &app,
+        fixture.node,
+        Some(&format!("Bearer {credential}")),
+        batch,
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -1020,7 +1119,33 @@ async fn webhooks_validate_create_test_and_keep_history_after_delete() {
     )
     .await;
     assert_eq!(tested.status(), StatusCode::ACCEPTED);
-    assert_eq!(json(tested).await["endpoint_host"], "example.com");
+    let queued = json(tested).await;
+    assert_eq!(queued["endpoint_host"], "example.com");
+    assert_eq!(queued["error"], "queued");
+    fixture
+        .harness
+        .webhook_dispatcher
+        .wait_for_attempts(1)
+        .await;
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            let response = call(
+                &app,
+                "GET",
+                &fixture.admin,
+                &format!("/api/v1/webhooks/{id}/deliveries"),
+                None,
+            )
+            .await;
+            let deliveries = json(response).await;
+            if !deliveries.as_array().expect("array").is_empty() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the queued test delivery is recorded");
 
     let replicated = call(
         &app,
@@ -1128,4 +1253,92 @@ async fn extension_webhook_type_is_listed_and_selectable() {
     .await;
     assert_eq!(created.status(), StatusCode::CREATED);
     assert_eq!(json(created).await["type"], "slack");
+}
+
+#[tokio::test]
+async fn panel_activity_dispatches_matching_webhooks() {
+    use app_operations::{ActivityDraft, ActivitySubject};
+
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let server = server(fixture.owner_id, fixture.node, "dispatch-srv");
+    fixture
+        .harness
+        .state
+        .servers
+        .servers()
+        .create(&server)
+        .await
+        .expect("creates the server");
+    let server_hook = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/webhooks",
+        Some(serde_json::json!({
+            "name": "power hook",
+            "endpoint": "https://power.example.test/hook",
+            "events": ["server:power.start"],
+            "secret": "s3cret",
+            "scope": "server",
+            "server_id": server.id().to_string()
+        })),
+    )
+    .await;
+    assert_eq!(server_hook.status(), StatusCode::CREATED);
+    let global_hook = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/webhooks",
+        Some(serde_json::json!({
+            "name": "activity hook",
+            "endpoint": "https://activity.example.test/hook",
+            "events": ["activity.logged"],
+            "secret": "s3cret",
+            "scope": "global"
+        })),
+    )
+    .await;
+    assert_eq!(global_hook.status(), StatusCode::CREATED);
+
+    fixture
+        .harness
+        .state
+        .activity
+        .record(
+            ActivityDraft::new(
+                "server:power.start",
+                vec![ActivitySubject::server(server.id())],
+            )
+            .with_actor(fixture.owner_id),
+        )
+        .await
+        .expect("records activity");
+
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            let endpoints = fixture.harness.webhook_dispatcher.endpoints();
+            let has_power = endpoints
+                .iter()
+                .any(|endpoint| endpoint == "https://power.example.test/hook");
+            let has_activity = endpoints
+                .iter()
+                .any(|endpoint| endpoint == "https://activity.example.test/hook");
+            if has_power && has_activity {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("both matching hooks are attempted");
+    let endpoints = fixture.harness.webhook_dispatcher.endpoints();
+    assert_eq!(
+        endpoints
+            .iter()
+            .filter(|endpoint| endpoint.as_str() == "https://power.example.test/hook")
+            .count(),
+        1
+    );
 }

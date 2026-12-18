@@ -94,6 +94,7 @@ tower-sessions.workspace = true
 async-trait.workspace = true
 tracing.workspace = true
 jiff.workspace = true
+tokio.workspace = true
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 [lints]

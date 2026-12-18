@@ -51,6 +51,7 @@ pub fn registry(config: &AgentConfig) -> anyhow::Result<ProviderRegistry> {
     // (`remote: http://<host>:<port>` in `/etc/pelican/config.yml`). It runs in
     // this process: the agent is the panel's stand-in on the node.
     let shim = wings_shim::Shim::new(credentials(config));
+    spawn_activity_reporter(config, &shim);
     let transport: Arc<dyn WingsTransport> = Arc::new(HttpTransport::new(config));
     registry
         .register_with_capabilities(Arc::new(provider_wings::WingsProvider::new(
@@ -79,6 +80,45 @@ pub fn registry(config: &AgentConfig) -> anyhow::Result<ProviderRegistry> {
     });
 
     Ok(registry)
+}
+
+/// Forward the shim's activity records to the panel when a credential is set.
+fn spawn_activity_reporter(config: &AgentConfig, shim: &wings_shim::Shim) {
+    if config.panel_url.trim().is_empty() || config.credential.trim().is_empty() {
+        return;
+    }
+    let client = agent_core::ActivityClient::new(
+        config.panel_url.clone(),
+        config.node_id.clone(),
+        config.credential.clone(),
+    );
+    let shim = shim.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));
+        loop {
+            tick.tick().await;
+            let events = shim.take_activity();
+            if events.is_empty() {
+                continue;
+            }
+            let reports: Vec<agent_core::ActivityReport> = events
+                .iter()
+                .map(|event| agent_core::ActivityReport {
+                    event: event.event.clone(),
+                    server: event.server.clone(),
+                    timestamp: None,
+                    actor_id: event.user.clone(),
+                    ip: event.ip.clone(),
+                    description: None,
+                    properties: event.properties.clone(),
+                })
+                .collect();
+            if let Err(error) = client.report(&reports).await {
+                tracing::warn!(%error, "reporting node activity failed");
+                shim.requeue_activity(events);
+            }
+        }
+    });
 }
 
 /// The transport the Wings provider uses: HTTP and WebSocket to the fork on

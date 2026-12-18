@@ -1025,16 +1025,16 @@ async fn build_state(
             Arc::new(persistence::PgWebhookRepository::new(connection.clone())),
             Arc::clone(&clock),
             Arc::new(
-                app_operations::HttpWebhookDispatcher::new(std::time::Duration::from_secs(5))
-                    .context("building the webhook dispatcher")?,
+                app_operations::HttpWebhookDispatcher::new(std::time::Duration::from_secs(
+                    u64::from(effective_panel_settings.webhook_timeout_seconds()),
+                ))
+                .context("building the webhook dispatcher")?,
             ),
         )
         .with_extension_points(Arc::clone(&extensions)),
     );
     webhook_service.set_retention(i64::from(effective_panel_settings.webhook_retention_days()));
-    webhook_service.set_timeout(std::time::Duration::from_secs(u64::from(
-        effective_panel_settings.webhook_timeout_seconds(),
-    )));
+    activity_service.set_webhooks(Arc::clone(&webhook_service));
     let health = Arc::new(HealthService::new(HealthPorts {
         probe: Arc::new(SystemHealthProbe::new(
             connection.clone(),

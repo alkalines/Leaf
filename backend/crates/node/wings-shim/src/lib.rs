@@ -743,6 +743,27 @@ impl Shim {
             .clone()
     }
 
+    /// Drain the activity records waiting to be reported to the panel.
+    pub fn take_activity(&self) -> Vec<ActivityEvent> {
+        std::mem::take(
+            &mut *self
+                .activity
+                .write()
+                .unwrap_or_else(PoisonError::into_inner),
+        )
+    }
+
+    /// Put activity records back at the front after a failed report.
+    pub fn requeue_activity(&self, events: Vec<ActivityEvent>) {
+        let mut activity = self
+            .activity
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut combined = events;
+        combined.append(&mut activity);
+        *activity = combined;
+    }
+
     pub(crate) fn record(&self, what: &str, outcome: &str) {
         self.reports
             .write()

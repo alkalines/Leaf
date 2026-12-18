@@ -15,10 +15,10 @@
 
 ## 3. Webhooks
 
-- [ ] 3.1 Dispatch webhook deliveries for panel-originated activity events across services
-- [ ] 3.2 Authenticate daemon activity ingestion with a node credential instead of an admin session
-- [ ] 3.3 Prune webhook deliveries and activity records on a worker schedule using the configured retention
-- [ ] 3.4 Apply the configured webhook timeout to the HTTP client and deliver test webhooks asynchronously
+- [x] 3.1 Dispatch webhook deliveries for panel-originated activity events across services
+- [x] 3.2 Authenticate daemon activity ingestion with a node credential instead of an admin session
+- [x] 3.3 Prune webhook deliveries and activity records on a worker schedule using the configured retention
+- [x] 3.4 Apply the configured webhook timeout to the HTTP client and deliver test webhooks asynchronously
 
 ## 4. Agent protocol and servers
 

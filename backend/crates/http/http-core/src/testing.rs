@@ -100,6 +100,78 @@ use tower_sessions::MemoryStore;
 
 use crate::AppState;
 
+/// One recorded webhook attempt: endpoint, headers, and body.
+type RecordedAttempt = (String, std::collections::BTreeMap<String, String>, Vec<u8>);
+
+/// A webhook dispatcher that records every attempt and wakes waiting tests.
+#[derive(Debug, Default)]
+pub struct RecordingWebhookDispatcher {
+    attempts: std::sync::Mutex<Vec<RecordedAttempt>>,
+    notify: tokio::sync::Notify,
+}
+
+impl RecordingWebhookDispatcher {
+    /// How many attempts have been sent.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if the attempt log mutex is poisoned.
+    #[must_use]
+    pub fn attempts(&self) -> usize {
+        self.attempts
+            .lock()
+            .expect("the attempt log is not poisoned")
+            .len()
+    }
+
+    /// The endpoints attempted so far.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if the attempt log mutex is poisoned.
+    #[must_use]
+    pub fn endpoints(&self) -> Vec<String> {
+        self.attempts
+            .lock()
+            .expect("the attempt log is not poisoned")
+            .iter()
+            .map(|(endpoint, _, _)| endpoint.clone())
+            .collect()
+    }
+
+    /// Wait until at least `count` attempts have been sent.
+    pub async fn wait_for_attempts(&self, count: usize) {
+        loop {
+            let notified = self.notify.notified();
+            if self.attempts() >= count {
+                return;
+            }
+            notified.await;
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl app_operations::WebhookDispatcher for RecordingWebhookDispatcher {
+    async fn send(
+        &self,
+        endpoint: &str,
+        headers: &std::collections::BTreeMap<String, String>,
+        body: Vec<u8>,
+    ) -> app_operations::SendOutcome {
+        self.attempts
+            .lock()
+            .expect("the attempt log is not poisoned")
+            .push((endpoint.to_owned(), headers.clone(), body));
+        self.notify.notify_waiters();
+        app_operations::SendOutcome {
+            status: Some(204),
+            success: true,
+            error: None,
+        }
+    }
+}
+
 /// A hasher that stores the password verbatim.
 ///
 /// The real one is Argon2, which costs milliseconds per call and would only make
@@ -343,6 +415,8 @@ pub struct Harness {
     pub panel_logs: Arc<InMemoryPanelLogStore>,
     /// The support endpoint fake behind the log service.
     pub log_uploader: Arc<FakePanelLogUploader>,
+    /// The webhook dispatcher behind the service.
+    pub webhook_dispatcher: Arc<RecordingWebhookDispatcher>,
 }
 
 impl Harness {
@@ -712,14 +786,16 @@ impl Harness {
             activity_service.clone(),
         ));
 
+        let webhook_dispatcher = Arc::new(RecordingWebhookDispatcher::default());
         let webhook_service = Arc::new(
             app_operations::WebhookService::new(
                 Arc::new(domain_operations::fakes::InMemoryWebhookRepository::default()),
                 Arc::clone(&clock),
-                Arc::new(app_operations::DisabledDispatcher),
+                webhook_dispatcher.clone(),
             )
             .with_extension_points(Arc::clone(&extensions)),
         );
+        activity_service.set_webhooks(webhook_service.clone());
         let mount_repo = Arc::new(domain_mounts::fakes::InMemoryMountRepository::default());
         let mounts = Arc::new(app_mounts::MountService::new(mount_repo.clone()));
         let configuration = Arc::new(
@@ -868,6 +944,7 @@ impl Harness {
             restores,
             panel_logs,
             log_uploader,
+            webhook_dispatcher,
         }
     }
 

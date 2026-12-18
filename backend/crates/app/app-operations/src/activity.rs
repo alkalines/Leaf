@@ -7,11 +7,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use async_trait::async_trait;
 use domain_operations::{
     ActivityFilter, ActivityId, ActivityRecord, ActivityRepository, ActivitySubject,
+    ActivitySubjectKind,
 };
 use domain_servers::Server;
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{ApiKeyId, NodeId, ServerId, UserId};
+
+use crate::webhooks::WebhookService;
 
 /// A request to record one activity event.
 #[derive(Debug, Clone)]
@@ -100,6 +103,7 @@ pub struct ActivityService {
     repository: Arc<dyn ActivityRepository>,
     clock: Arc<dyn Clock>,
     hide_admin_activity: AtomicBool,
+    webhooks: std::sync::OnceLock<Arc<WebhookService>>,
 }
 
 impl ActivityService {
@@ -110,7 +114,16 @@ impl ActivityService {
             repository,
             clock,
             hide_admin_activity: AtomicBool::new(false),
+            webhooks: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Deliver matching webhooks when activity is recorded.
+    ///
+    /// The hook runs every delivery in the background, so a slow or failing
+    /// endpoint never blocks or fails the action that recorded the activity.
+    pub fn set_webhooks(&self, webhooks: Arc<WebhookService>) {
+        let _ = self.webhooks.set(webhooks);
     }
 
     /// Whether server feeds hide administrator actions by non-owners.
@@ -180,6 +193,7 @@ impl ActivityService {
                 vec![ActivitySubject::server(server.id())],
             )?;
             self.repository.append(&record).await?;
+            self.notify_webhooks(&record);
             stored += 1;
         }
         Ok(stored)
@@ -231,7 +245,33 @@ impl ActivityService {
             draft.subjects,
         )?;
         self.repository.append(&record).await?;
+        self.notify_webhooks(&record);
         Ok(record)
+    }
+
+    fn notify_webhooks(&self, record: &ActivityRecord) {
+        let Some(webhooks) = self.webhooks.get() else {
+            return;
+        };
+        let server = record.subjects().iter().find_map(|subject| {
+            if subject.kind() != ActivitySubjectKind::Server {
+                return None;
+            }
+            subject.id().parse::<ServerId>().ok()
+        });
+        let event = record.event().to_owned();
+        let properties = record.properties().clone();
+        let webhooks = Arc::clone(webhooks);
+        tokio::spawn(async move {
+            let _ = webhooks.dispatch(&event, server, properties.clone()).await;
+            let _ = webhooks
+                .dispatch(
+                    "activity.logged",
+                    server,
+                    serde_json::json!({ "event": event, "properties": properties }),
+                )
+                .await;
+        });
     }
 
     /// List records matching `filter`, oldest first.
@@ -351,6 +391,7 @@ fn changed_fields(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use domain_operations::WebhookScope;
     use domain_operations::fakes::InMemoryActivityRepository;
     use leaf_kernel::clock::FixedClock;
 
@@ -550,5 +591,219 @@ mod tests {
             .await
             .expect("checked");
         assert!(unchanged.is_none());
+    }
+
+    struct ChannelDispatcher {
+        tx: tokio::sync::mpsc::UnboundedSender<(String, String)>,
+        success: bool,
+    }
+
+    #[async_trait]
+    impl crate::webhooks::WebhookDispatcher for ChannelDispatcher {
+        async fn send(
+            &self,
+            endpoint: &str,
+            _headers: &std::collections::BTreeMap<String, String>,
+            body: Vec<u8>,
+        ) -> crate::webhooks::SendOutcome {
+            let _ = self.tx.send((
+                endpoint.to_owned(),
+                String::from_utf8_lossy(&body).into_owned(),
+            ));
+            crate::webhooks::SendOutcome {
+                status: Some(if self.success { 204 } else { 500 }),
+                success: self.success,
+                error: (!self.success).then(|| "status 500".to_owned()),
+            }
+        }
+    }
+
+    fn webhooks_with_channel(
+        success: bool,
+    ) -> (
+        Arc<WebhookService>,
+        tokio::sync::mpsc::UnboundedReceiver<(String, String)>,
+    ) {
+        let repository = Arc::new(domain_operations::fakes::InMemoryWebhookRepository::default());
+        let clock = Arc::new(FixedClock::new(
+            "2026-12-17T12:00:00Z".parse().expect("instant"),
+        ));
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let service = Arc::new(WebhookService::new(
+            repository,
+            clock,
+            Arc::new(ChannelDispatcher { tx, success }),
+        ));
+        (service, rx)
+    }
+
+    async fn register_hook(
+        service: &WebhookService,
+        event: &str,
+        scope: WebhookScope,
+        server: Option<ServerId>,
+        endpoint: &str,
+    ) {
+        service
+            .create(domain_operations::NewWebhook {
+                name: format!("hook-{event}"),
+                description: None,
+                endpoint: endpoint.to_owned(),
+                events: vec![event.to_owned()],
+                webhook_type: "generic".to_owned(),
+                payload_template: None,
+                headers: std::collections::BTreeMap::new(),
+                secret: "s3cret".to_owned(),
+                scope,
+                server_id: server,
+            })
+            .await
+            .expect("webhook created");
+    }
+
+    async fn next_attempt(
+        rx: &mut tokio::sync::mpsc::UnboundedReceiver<(String, String)>,
+    ) -> (String, String) {
+        tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+            .await
+            .expect("a delivery attempt")
+            .expect("the channel stays open")
+    }
+
+    #[tokio::test]
+    async fn panel_activity_dispatches_the_event_and_activity_logged() {
+        let (service, _) = service_at("2026-12-17T12:00:00Z");
+        let (webhooks, mut rx) = webhooks_with_channel(true);
+        let server = ServerId::new();
+        register_hook(
+            &webhooks,
+            "server:power.start",
+            WebhookScope::Server,
+            Some(server),
+            "https://start.example/hook",
+        )
+        .await;
+        register_hook(
+            &webhooks,
+            "activity.logged",
+            WebhookScope::Global,
+            None,
+            "https://logged.example/hook",
+        )
+        .await;
+        register_hook(
+            &webhooks,
+            "server:power.stop",
+            WebhookScope::Server,
+            Some(server),
+            "https://stop.example/hook",
+        )
+        .await;
+        service.set_webhooks(webhooks);
+
+        service
+            .record(
+                ActivityDraft::new("server:power.start", vec![ActivitySubject::server(server)])
+                    .with_properties(serde_json::json!({ "force": true })),
+            )
+            .await
+            .expect("recorded");
+
+        let first = next_attempt(&mut rx).await;
+        let second = next_attempt(&mut rx).await;
+        let attempts = [first, second];
+        assert!(attempts.iter().any(|(endpoint, body)| {
+            endpoint == "https://start.example/hook"
+                && body.contains("\"event\":\"server:power.start\"")
+                && body.contains("\"force\":true")
+        }));
+        assert!(attempts.iter().any(|(endpoint, body)| {
+            endpoint == "https://logged.example/hook"
+                && body.contains("\"event\":\"activity.logged\"")
+                && body.contains("\"event\":\"server:power.start\"")
+        }));
+        tokio::task::yield_now().await;
+        assert!(rx.try_recv().is_err(), "the unwatched webhook is skipped");
+    }
+
+    #[tokio::test]
+    async fn admin_change_dispatches_and_webhook_failure_does_not_fail_the_action() {
+        let (service, repository) = service_at("2026-12-17T12:00:00Z");
+        let (webhooks, mut rx) = webhooks_with_channel(false);
+        let actor = UserId::new();
+        register_hook(
+            &webhooks,
+            "admin:node.update",
+            WebhookScope::Global,
+            None,
+            "https://admin.example/hook",
+        )
+        .await;
+        service.set_webhooks(webhooks);
+
+        let record = service
+            .record_admin_change(
+                actor,
+                "admin:node.update",
+                ActivitySubject::user(actor),
+                &serde_json::json!({ "memory": 1024 }),
+                &serde_json::json!({ "memory": 2048 }),
+            )
+            .await
+            .expect("the failed webhook does not fail the action")
+            .expect("a change");
+
+        let (endpoint, body) = next_attempt(&mut rx).await;
+        assert_eq!(endpoint, "https://admin.example/hook");
+        assert!(body.contains("\"new\":2048"));
+        assert!(body.contains("\"old\":1024"));
+        assert_eq!(
+            repository
+                .list(&ActivityFilter::default())
+                .await
+                .expect("list")
+                .len(),
+            1
+        );
+        assert_eq!(record.event(), "admin:node.update");
+    }
+
+    #[tokio::test]
+    async fn daemon_ingestion_dispatches_a_matching_server_webhook() {
+        let (service, _) = service_at("2026-12-17T12:00:00Z");
+        let (webhooks, mut rx) = webhooks_with_channel(true);
+        let node = NodeId::new();
+        let server = server_on(node);
+        register_hook(
+            &webhooks,
+            "server:file.delete",
+            WebhookScope::Server,
+            Some(server.id()),
+            "https://files.example/hook",
+        )
+        .await;
+        service.set_webhooks(webhooks);
+
+        service
+            .ingest_node_events(
+                node,
+                std::slice::from_ref(&server),
+                vec![NodeActivityEvent {
+                    event: "server:file.delete".to_owned(),
+                    server_id: server.id(),
+                    timestamp: None,
+                    actor: None,
+                    ip: None,
+                    description: None,
+                    properties: serde_json::json!({ "path": "/world" }),
+                }],
+            )
+            .await
+            .expect("ingested");
+
+        let (endpoint, body) = next_attempt(&mut rx).await;
+        assert_eq!(endpoint, "https://files.example/hook");
+        assert!(body.contains("\"event\":\"server:file.delete\""));
+        assert!(body.contains("\"path\":\"/world\""));
     }
 }
