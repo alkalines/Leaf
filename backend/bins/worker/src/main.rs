@@ -28,9 +28,9 @@ use leaf_kernel::id::NodeId;
 use leaf_kernel::transfer::TransferSigner;
 use persistence::{
     PgActivityRepository, PgBackupHostRepository, PgBackupPlanRepository, PgBackupServerRepository,
-    PgBackupSettingsRepository, PgNodeRepository, PgPanelSettingsRepository, PgScheduleRepository,
-    PgServerRepository, PgSettingsRepository, PgTaskRepository, PgTransferBatchRepository,
-    PgTransferRepository, PgWebhookRepository,
+    PgBackupSettingsRepository, PgNodeRepository, PgPanelSettingsRepository,
+    PgPendingUploadRepository, PgScheduleRepository, PgServerRepository, PgSettingsRepository,
+    PgTaskRepository, PgTransferBatchRepository, PgTransferRepository, PgWebhookRepository,
 };
 use sea_orm::Database;
 
@@ -323,6 +323,7 @@ fn build_backup_service(ports: &WorkerPorts) -> Arc<BackupService> {
                 900,
             )),
             Arc::new(SystemClock),
+            Arc::new(PgPendingUploadRepository::new(ports.connection.clone())),
         )
         .with_notifier(Arc::clone(&ports.notifications))
         .with_host_resolver(Arc::new(panel_adapters::SystemHostResolver)),

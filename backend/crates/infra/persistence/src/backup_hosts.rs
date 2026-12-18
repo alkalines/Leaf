@@ -2,10 +2,12 @@
 
 use async_trait::async_trait;
 use db_entities::backup_hosts::{self as row_backup_host, backup_setting as row_backup_setting};
+use db_entities::pending_uploads as row_pending_upload;
 use db_entities::restores as row_restore;
 use domain_backups::{
-    BackupHost, BackupHostId, BackupHostRepository, BackupSettings, BackupSettingsRepository,
-    RestoreId, RestoreRecord, RestoreRepository,
+    BackupHost, BackupHostId, BackupHostRepository, BackupId, BackupSettings,
+    BackupSettingsRepository, PendingUpload, PendingUploadRepository, RestoreId, RestoreRecord,
+    RestoreRepository,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::ServerId;
@@ -216,5 +218,65 @@ impl RestoreRepository for PgRestoreRepository {
             .collect::<Result<_, _>>()?;
         restores.sort_by_key(RestoreRecord::created_at);
         Ok(restores)
+    }
+}
+
+/// `pending_uploads` behind `PendingUploadRepository`.
+#[derive(Debug, Clone)]
+pub struct PgPendingUploadRepository {
+    connection: DatabaseConnection,
+}
+
+impl PgPendingUploadRepository {
+    /// Wrap an open connection.
+    #[must_use]
+    pub fn new(connection: DatabaseConnection) -> Self {
+        Self { connection }
+    }
+}
+
+#[async_trait]
+impl PendingUploadRepository for PgPendingUploadRepository {
+    async fn save(&self, upload: &PendingUpload) -> Result<(), DomainError> {
+        let payload = encode(upload)?;
+        let existing = row_pending_upload::Entity::find_by_id(upload.backup_id().as_uuid())
+            .one(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+        if existing.is_some() {
+            let active = row_pending_upload::ActiveModel {
+                backup_id: Unchanged(upload.backup_id().as_uuid()),
+                payload: Set(payload),
+            };
+            active
+                .update(&self.connection)
+                .await
+                .map_err(crate::error::from_db_err)?;
+        } else {
+            row_pending_upload::ActiveModel {
+                backup_id: Set(upload.backup_id().as_uuid()),
+                payload: Set(payload),
+            }
+            .insert(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+        }
+        Ok(())
+    }
+
+    async fn find_by_id(&self, id: BackupId) -> Result<Option<PendingUpload>, DomainError> {
+        let row = row_pending_upload::Entity::find_by_id(id.as_uuid())
+            .one(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+        row.map(|row| decode(&row.payload)).transpose()
+    }
+
+    async fn delete(&self, id: BackupId) -> Result<(), DomainError> {
+        row_pending_upload::Entity::delete_by_id(id.as_uuid())
+            .exec(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+        Ok(())
     }
 }

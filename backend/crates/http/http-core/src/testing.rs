@@ -42,7 +42,7 @@ use domain_access::{Permission, RoleRepository};
 use domain_backups::fakes::{
     FakeHostResolver, InMemoryBackupHostRepository, InMemoryBackupPlanRepository,
     InMemoryBackupRepository, InMemoryBackupServerRepository, InMemoryBackupSettingsRepository,
-    InMemoryRestoreRepository, RecordingBackupArchiveTransport,
+    InMemoryPendingUploadRepository, InMemoryRestoreRepository, RecordingBackupArchiveTransport,
 };
 use domain_databases::fakes::{
     FakeDatabaseHost, InMemoryDatabaseHostRepository, InMemoryServerDatabaseRepository,
@@ -634,6 +634,7 @@ impl Harness {
                 activity_service.clone(),
                 transfer_signer.clone(),
                 Arc::clone(&clock),
+                Arc::new(InMemoryPendingUploadRepository::default()),
             )
             .with_archive_transport(archive_transport.clone())
             .with_notifier(notifications.clone())

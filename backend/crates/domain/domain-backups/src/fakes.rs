@@ -15,10 +15,12 @@ use crate::destination::{
 use crate::host::{BackupHost, BackupSettings};
 use crate::ports::{
     BackupArchiveTransport, BackupHostRepository, BackupPlanRepository, BackupRepository,
-    BackupServerRepository, BackupSettingsRepository, RestoreRepository, ScheduledBackup,
+    BackupServerRepository, BackupSettingsRepository, PendingUploadRepository, RestoreRepository,
+    ScheduledBackup,
 };
 use crate::restore::RestoreRecord;
 use crate::source::HostResolver;
+use crate::upload::PendingUpload;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -340,6 +342,29 @@ impl RestoreRepository for InMemoryRestoreRepository {
         let mut restores = lock(&self.restores).clone();
         restores.sort_by_key(RestoreRecord::created_at);
         Ok(restores)
+    }
+}
+
+/// A [`PendingUploadRepository`] that keeps records in memory.
+#[derive(Debug, Default)]
+pub struct InMemoryPendingUploadRepository {
+    uploads: Mutex<BTreeMap<BackupId, PendingUpload>>,
+}
+
+#[async_trait]
+impl PendingUploadRepository for InMemoryPendingUploadRepository {
+    async fn save(&self, upload: &PendingUpload) -> Result<(), DomainError> {
+        lock(&self.uploads).insert(upload.backup_id(), upload.clone());
+        Ok(())
+    }
+
+    async fn find_by_id(&self, id: BackupId) -> Result<Option<PendingUpload>, DomainError> {
+        Ok(lock(&self.uploads).get(&id).cloned())
+    }
+
+    async fn delete(&self, id: BackupId) -> Result<(), DomainError> {
+        lock(&self.uploads).remove(&id);
+        Ok(())
     }
 }
 

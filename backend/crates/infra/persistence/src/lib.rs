@@ -40,7 +40,10 @@ pub use active_organization::PgActiveOrganizationStore;
 pub use activity::PgActivityRepository;
 pub use api_key::PgApiKeyRepository;
 pub use auth::PgTokenRepository;
-pub use backup_hosts::{PgBackupHostRepository, PgBackupSettingsRepository, PgRestoreRepository};
+pub use backup_hosts::{
+    PgBackupHostRepository, PgBackupSettingsRepository, PgPendingUploadRepository,
+    PgRestoreRepository,
+};
 pub use challenge::PgChallengeStore;
 pub use databases::{PgDatabaseHostRepository, PgServerDatabaseRepository};
 pub use email_log::PgEmailChangeLog;

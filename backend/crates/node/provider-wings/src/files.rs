@@ -354,7 +354,7 @@ fn create_symlink(_target: &str, _destination: &Path, path: &RootPath) -> Result
 }
 
 /// One entry captured for an archive.
-enum ArchiveEntry {
+pub(crate) enum ArchiveEntry {
     /// A directory.
     Directory {
         /// Path inside the archive.
@@ -387,25 +387,30 @@ enum ArchiveEntry {
 }
 
 /// One entry read out of an archive.
-struct ExtractedEntry {
+pub(crate) struct ExtractedEntry {
     /// Path inside the server root, normalized.
-    path: RootPath,
+    pub(crate) path: RootPath,
     /// What kind of entry it is.
-    kind: ExtractedKind,
+    pub(crate) kind: ExtractedKind,
     /// Octal mode text.
-    mode: String,
+    pub(crate) mode: String,
 }
 
 /// What an archive entry carries.
-enum ExtractedKind {
+pub(crate) enum ExtractedKind {
     /// A directory.
     Directory,
     /// A regular file.
-    File { content: Vec<u8> },
+    File {
+        /// The file bytes.
+        content: Vec<u8>,
+    },
     /// A symbolic link.
-    Symlink { target: String },
+    Symlink {
+        /// The link target.
+        target: String,
+    },
 }
-
 /// Whether the requested archive format compresses with gzip.
 fn gzip_requested(format: &str, destination: &RootPath) -> Result<bool, FileError> {
     match format {
@@ -424,7 +429,7 @@ fn mode_bits(mode: &str) -> u32 {
 }
 
 /// Build a tar or tar.gz archive from the captured entries.
-fn build_archive(entries: &[ArchiveEntry], gzip: bool) -> Result<Vec<u8>, FileError> {
+pub(crate) fn build_archive(entries: &[ArchiveEntry], gzip: bool) -> Result<Vec<u8>, FileError> {
     let mut tar_bytes = Vec::new();
     {
         let mut builder = Builder::new(&mut tar_bytes);
@@ -495,7 +500,7 @@ fn build_archive(entries: &[ArchiveEntry], gzip: bool) -> Result<Vec<u8>, FileEr
 }
 
 /// Read the entries of a tar or tar.gz archive.
-fn read_archive(bytes: &[u8]) -> Result<Vec<ExtractedEntry>, FileError> {
+pub(crate) fn read_archive(bytes: &[u8]) -> Result<Vec<ExtractedEntry>, FileError> {
     let reader: Box<dyn Read + '_> = if bytes.starts_with(&[0x1f, 0x8b]) {
         Box::new(GzDecoder::new(bytes))
     } else {
@@ -1000,6 +1005,77 @@ impl FileProvider for WingsProvider {
         }
         self.write_entry(id, path, content, "644")
     }
+}
+
+/// Capture every entry under `root` as archive entries under `prefix`.
+pub(crate) fn archive_tree(
+    root: &Path,
+    prefix: &str,
+    entries: &mut Vec<ArchiveEntry>,
+) -> Result<(), FileError> {
+    if !root.exists() {
+        return Err(FileError::NotFound("/".to_owned()));
+    }
+    let root_path = RootPath::parse("/")?;
+    for entry in fs::read_dir(root).map_err(|error| io_error(&root_path, &error))? {
+        let entry = entry.map_err(|error| FileError::Provider(error.to_string()))?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let path = RootPath::parse(&format!("/{name}"))?;
+        collect_archive(&entry.path(), format!("{prefix}/{name}"), &path, entries)?;
+    }
+    Ok(())
+}
+
+/// Extract archive entries into `root`, optionally clearing it first.
+pub(crate) fn extract_entries(
+    root: &Path,
+    entries: &[ExtractedEntry],
+    truncate: bool,
+) -> Result<(), FileError> {
+    fs::create_dir_all(root).map_err(|error| FileError::Provider(error.to_string()))?;
+    let root = fs::canonicalize(root).map_err(|error| FileError::Provider(error.to_string()))?;
+    if truncate {
+        for entry in fs::read_dir(&root).map_err(|error| FileError::Provider(error.to_string()))? {
+            let entry = entry.map_err(|error| FileError::Provider(error.to_string()))?;
+            remove_entry(&entry.path(), &RootPath::parse("/")?)?;
+        }
+    }
+    for entry in entries {
+        let target = &entry.path;
+        if target.is_root() {
+            continue;
+        }
+        match &entry.kind {
+            ExtractedKind::Directory => ensure_directory(&root, target)?,
+            ExtractedKind::File { content } => {
+                let parent = target
+                    .parent()
+                    .ok_or_else(|| FileError::InvalidPath(target.as_str().to_owned()))?;
+                ensure_directory(&root, &parent)?;
+                let path = resolve_write(&root, target)?;
+                fs::write(&path, content).map_err(|error| io_error(target, &error))?;
+                set_mode(&path, &entry.mode).map_err(|error| io_error(target, &error))?;
+            }
+            ExtractedKind::Symlink { target: link } => {
+                if !safe_link_target(link) {
+                    return Err(FileError::InvalidPath(format!(
+                        "{} points outside the server root",
+                        target.as_str()
+                    )));
+                }
+                let parent = target
+                    .parent()
+                    .ok_or_else(|| FileError::InvalidPath(target.as_str().to_owned()))?;
+                ensure_directory(&root, &parent)?;
+                let path = resolve_write(&root, target)?;
+                create_symlink(link, &path, target)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Capture one filesystem entry and its contents for an archive.

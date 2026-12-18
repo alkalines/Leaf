@@ -31,6 +31,8 @@ type Recorded = (String, String, Option<serde_json::Value>);
 struct FakeIncus {
     requests: Arc<Mutex<Vec<Recorded>>>,
     instance: Arc<Mutex<serde_json::Value>>,
+    export_started: Option<Arc<tokio::sync::Notify>>,
+    export_release: Option<Arc<tokio::sync::Notify>>,
 }
 
 impl Default for FakeIncus {
@@ -40,6 +42,8 @@ impl Default for FakeIncus {
             instance: Arc::new(Mutex::new(serde_json::json!({
                 "metadata": { "status": "Running", "config": {} },
             }))),
+            export_started: None,
+            export_release: None,
         }
     }
 }
@@ -185,6 +189,12 @@ impl IncusTransport for FakeIncus {
     ) -> Result<IncusFileResponse, IncusError> {
         self.record(method, path, None);
         if method == "GET" && path.ends_with("/export") {
+            if let Some(started) = &self.export_started {
+                started.notify_one();
+            }
+            if let Some(release) = &self.export_release {
+                release.notified().await;
+            }
             Ok(IncusFileResponse {
                 headers: BTreeMap::new(),
                 body: b"archive-bytes".to_vec(),
@@ -719,4 +729,126 @@ async fn transfer_exports_a_backup_archive_and_imports_it() {
             .any(|(method, path, _)| method == "POST" && path == "/instances"),
         "{recorded:?}"
     );
+}
+
+#[tokio::test]
+async fn configuration_update_applies_every_part_of_the_configuration() {
+    let fake = FakeIncus::default().with_instance(serde_json::json!({
+        "metadata": {
+            "status": "Running",
+            "config": {},
+            "devices": { "leaf-mount-9": { "type": "disk", "path": "/old" } },
+        },
+    }));
+    let provider = provider_with(fake.clone());
+    provider
+        .update_config(
+            &ExternalId::new("abc"),
+            agent_core::lifecycle::InstanceConfiguration {
+                cores: 2,
+                memory_mb: 2048,
+                disk_gb: 20,
+                image: "images:alpine/3.22".to_owned(),
+                environment: BTreeMap::from([("SERVER_MEMORY".to_owned(), "2048".to_owned())]),
+                startup: "java -jar server.jar".to_owned(),
+                allocations: vec![agent_core::lifecycle::InstanceAllocation {
+                    id: "allocation-1".to_owned(),
+                    ip: "10.0.0.5".to_owned(),
+                    port: 25565,
+                    primary: true,
+                }],
+                mounts: vec![agent_core::lifecycle::InstanceMount {
+                    source: "/srv/data".to_owned(),
+                    target: "/data".to_owned(),
+                    read_only: true,
+                }],
+                process_configuration:
+                    r#"{"startup":{"done":["Done"]},"stop":{"type":"command","value":"stop"}}"#
+                        .to_owned(),
+            },
+        )
+        .await
+        .expect("the configuration applies");
+
+    let recorded = fake.recorded();
+    let (_, path, body) = recorded
+        .iter()
+        .find(|(method, path, _)| method == "PATCH" && path == "/instances/leaf-abc")
+        .expect("the instance is patched");
+    assert_eq!(path, "/instances/leaf-abc");
+    let body = body.as_ref().expect("a body");
+    assert_eq!(body["config"]["limits.cpu"], "2");
+    assert_eq!(body["config"]["limits.memory"], "2048MiB");
+    assert_eq!(body["config"]["environment.SERVER_MEMORY"], "2048");
+    assert_eq!(body["config"]["user.leaf.image"], "images:alpine/3.22");
+    assert_eq!(body["config"]["user.leaf.startup"], "java -jar server.jar");
+    assert!(
+        body["config"]["user.leaf.process_configuration"]
+            .as_str()
+            .is_some_and(|value| value.contains("Done"))
+    );
+    let allocations: serde_json::Value = serde_json::from_str(
+        body["config"]["user.leaf.allocations"]
+            .as_str()
+            .expect("allocations are JSON text"),
+    )
+    .expect("allocations parse");
+    assert_eq!(allocations[0]["port"], 25565);
+    assert_eq!(allocations[0]["primary"], true);
+    assert_eq!(body["devices"]["root"]["size"], "20GiB");
+    assert_eq!(body["devices"]["leaf-mount-0"]["source"], "/srv/data");
+    assert_eq!(body["devices"]["leaf-mount-0"]["path"], "/data");
+    assert_eq!(body["devices"]["leaf-mount-0"]["readonly"], true);
+    assert_eq!(body["devices"]["leaf-mount-9"], serde_json::Value::Null);
+}
+
+#[tokio::test]
+async fn cancel_transfer_stops_an_active_export_and_discards_its_backup() {
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let fake = FakeIncus {
+        export_started: Some(started.clone()),
+        export_release: Some(release.clone()),
+        ..FakeIncus::default()
+    };
+    let provider = provider_with(fake.clone());
+    let exporting = Clone::clone(&provider);
+    let export = tokio::spawn(async move {
+        exporting
+            .export_instance(
+                &ExternalId::new("abc"),
+                ExportRequest {
+                    target_node: "node-b".to_owned(),
+                    allocations: Vec::new(),
+                },
+                Box::new(RecordingSink::default()),
+            )
+            .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .expect("the export reached the backup download");
+
+    provider
+        .cancel_transfer(&ExternalId::new("abc"))
+        .await
+        .expect("the active transfer cancels");
+    release.notify_one();
+    let result = export.await.expect("the export task joins");
+    assert!(
+        matches!(result, Err(DomainError::Conflict(_))),
+        "the cancelled export reports a conflict: {result:?}"
+    );
+
+    let recorded = fake.recorded();
+    assert!(
+        recorded.iter().any(|(method, path, _)| {
+            method == "DELETE" && path.starts_with("/instances/leaf-abc/backups/")
+        }),
+        "the temporary backup is discarded: {recorded:?}"
+    );
+    provider
+        .cancel_transfer(&ExternalId::new("abc"))
+        .await
+        .expect("cancelling an idle instance is a no-op");
 }

@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use domain_backups::fakes::{
     FakeHostResolver, InMemoryBackupHostRepository, InMemoryBackupPlanRepository,
     InMemoryBackupRepository, InMemoryBackupServerRepository, InMemoryBackupSettingsRepository,
-    InMemoryRestoreRepository,
+    InMemoryPendingUploadRepository, InMemoryRestoreRepository,
 };
 use domain_backups::{
     Backup, BackupId, BackupRepository, BackupServerId, BackupStatus, BackupType,
@@ -94,6 +94,7 @@ fn fixture() -> Fixture {
         activity,
         signer,
         clock,
+        Arc::new(InMemoryPendingUploadRepository::default()),
     )
     .with_notifier(notifier.clone())
     .with_host_resolver(Arc::new(FakeHostResolver::default()));
@@ -326,6 +327,7 @@ async fn restore_enqueue_failure_notifies_the_owner_with_the_reason() {
         activity,
         signer,
         clock,
+        Arc::new(InMemoryPendingUploadRepository::default()),
     )
     .with_notifier(notifier.clone())
     .with_host_resolver(Arc::new(FakeHostResolver::default()));

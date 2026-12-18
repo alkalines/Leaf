@@ -508,13 +508,12 @@ impl IncusApi {
             .map(|_| ())
     }
 
-    /// Export one instance as a backup archive and return its bytes.
+    /// Create a backup of one instance and return its name.
     ///
     /// # Errors
     ///
     /// Returns [`IncusError`] when Incus refuses or cannot be reached.
-    pub async fn export_backup(&self, name: &str) -> Result<Vec<u8>, IncusError> {
-        let backup = format!("leaf-transfer-{}", uuid::Uuid::now_v7());
+    pub async fn create_backup(&self, name: &str, backup: &str) -> Result<(), IncusError> {
         self.request(
             "POST",
             &format!("/instances/{name}/backups"),
@@ -524,32 +523,52 @@ impl IncusApi {
                 "optimized_storage": false,
             })),
         )
-        .await?;
-        let exported = self
-            .transport
+        .await
+        .map(|_| ())
+    }
+
+    /// Download one instance backup archive.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IncusError`] when Incus refuses or cannot be reached.
+    pub async fn export_backup_file(
+        &self,
+        name: &str,
+        backup: &str,
+    ) -> Result<Vec<u8>, IncusError> {
+        self.transport
             .file_request(
                 "GET",
                 &format!("/instances/{name}/backups/{backup}/export"),
                 &[],
                 None,
             )
-            .await;
-        let _ = self
-            .request(
-                "DELETE",
-                &format!("/instances/{name}/backups/{backup}"),
-                None,
-            )
-            .await;
-        Ok(exported?.body)
+            .await
+            .map(|response| response.body)
     }
 
-    /// Import a backup archive as an instance and wait for Incus to finish.
+    /// Delete one instance backup.
     ///
     /// # Errors
     ///
     /// Returns [`IncusError`] when Incus refuses or cannot be reached.
-    pub async fn import_backup(&self, archive: &[u8]) -> Result<(), IncusError> {
+    pub async fn delete_backup(&self, name: &str, backup: &str) -> Result<(), IncusError> {
+        self.request(
+            "DELETE",
+            &format!("/instances/{name}/backups/{backup}"),
+            None,
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Upload a backup archive as an instance and return the operation id to wait on.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IncusError`] when Incus refuses or cannot be reached.
+    pub async fn start_import(&self, archive: &[u8]) -> Result<Option<String>, IncusError> {
         let headers = vec![(
             "Content-Type".to_owned(),
             "application/octet-stream".to_owned(),
@@ -558,16 +577,34 @@ impl IncusApi {
             .transport
             .file_request("POST", "/instances", &headers, Some(archive.to_vec()))
             .await?;
-        if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&response.body)
-            && let Some(url) = value
+        let value = serde_json::from_slice::<serde_json::Value>(&response.body).ok();
+        Ok(value.and_then(|value| {
+            value
                 .get("operation")
                 .and_then(serde_json::Value::as_str)
                 .filter(|url| !url.is_empty())
-        {
-            let id = url.rsplit('/').next().unwrap_or_default();
-            self.transport.wait(id).await?;
-        }
-        Ok(())
+                .map(|url| url.rsplit('/').next().unwrap_or_default().to_owned())
+        }))
+    }
+
+    /// Wait for one Incus operation to finish.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IncusError`] when the operation fails or cannot be read.
+    pub async fn wait(&self, operation: &str) -> Result<(), IncusError> {
+        self.transport.wait(operation).await
+    }
+
+    /// Ask Incus to cancel one operation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IncusError`] when Incus refuses or cannot be reached.
+    pub async fn cancel_operation(&self, operation: &str) -> Result<(), IncusError> {
+        self.request("DELETE", &format!("/operations/{operation}"), None)
+            .await
+            .map(|_| ())
     }
 }
 

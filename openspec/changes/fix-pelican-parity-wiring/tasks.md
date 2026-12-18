@@ -64,8 +64,8 @@
 - [ ] 8.12 Add the Suspended server state and transition the status on suspend and unsuspend
 - [ ] 8.13 Restrict the node deletion guard to running transfer batches and add node terminal and DHCP rebuild endpoints and node view allocation and version details
 - [ ] 8.14 Make allocation show_port hide the port in displayed addresses
-- [ ] 8.15 Complete provider transfer and configuration support: Wings transfer provider, Incus cancel_transfer and full update_config, and agent extension backup adapters
-- [ ] 8.16 Persist S3 multipart upload state across panel restarts
+- [x] 8.15 Complete provider transfer and configuration support: Wings transfer provider, Incus cancel_transfer and full update_config, and agent extension backup adapters
+- [x] 8.16 Persist S3 multipart upload state across panel restarts
 - [ ] 8.17 Add a game-server reinstall endpoint and flow
 - [x] 8.18 Wire the installer language choice to the installation default language
 - [ ] 8.19 Add the daemon remote routes to OpenAPI

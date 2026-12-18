@@ -67,13 +67,14 @@ use persistence::{
     PgLoadBalancerRepository, PgMediaGroupRepository, PgMonitoringRepository, PgMountRepository,
     PgNetworkOperationsRepository, PgNodeGroupRepository, PgNodeRepository, PgNoticeRepository,
     PgNotificationPreferenceRepository, PgOrganizationRepository, PgPanelSettingsRepository,
-    PgPasskeyRepository, PgPassthroughDeviceRepository, PgPoolRepository, PgRecipeRepository,
-    PgRestoreRepository, PgRoleRepository, PgScheduleRepository, PgSecurityGroupRepository,
-    PgServerDatabaseRepository, PgServerFirewallRepository, PgServerGroupRepository,
-    PgServerRepository, PgSessionRepository, PgSettingsRepository, PgSftpCredentialRepository,
-    PgStorageServerRepository, PgSubuserRepository, PgTaskRepository, PgTemplateRepository,
-    PgTokenRepository, PgTransferBatchRepository, PgUserPlanRepository, PgUserRepository,
-    PgVirtAiStore, PgVolumeRepository, PgVpcRepository, PgVpsPlanRepository,
+    PgPasskeyRepository, PgPassthroughDeviceRepository, PgPendingUploadRepository,
+    PgPoolRepository, PgRecipeRepository, PgRestoreRepository, PgRoleRepository,
+    PgScheduleRepository, PgSecurityGroupRepository, PgServerDatabaseRepository,
+    PgServerFirewallRepository, PgServerGroupRepository, PgServerRepository, PgSessionRepository,
+    PgSettingsRepository, PgSftpCredentialRepository, PgStorageServerRepository,
+    PgSubuserRepository, PgTaskRepository, PgTemplateRepository, PgTokenRepository,
+    PgTransferBatchRepository, PgUserPlanRepository, PgUserRepository, PgVirtAiStore,
+    PgVolumeRepository, PgVpcRepository, PgVpsPlanRepository,
 };
 use pki::CertificateAuthority;
 use plugin_host::{ExtensionHostAdapter, HostConfig};
@@ -917,6 +918,7 @@ async fn build_state(
             activity_service.clone(),
             transfer_signer.clone(),
             Arc::clone(&clock),
+            Arc::new(PgPendingUploadRepository::new(connection.clone())),
         )
         .with_archive_transport(Arc::new(panel_adapters::S3BackupTransport))
         .with_notifier(notifications.clone())

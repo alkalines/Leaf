@@ -9,6 +9,7 @@ use crate::destination::{
 };
 use crate::host::{BackupHost, BackupSettings};
 use crate::restore::{RestoreRecord, RestoreStatus};
+use crate::upload::PendingUpload;
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::ServerId;
@@ -189,6 +190,19 @@ pub trait RestoreRepository: Send + Sync {
 
     /// Every restore record, oldest first.
     async fn list_all(&self) -> Result<Vec<RestoreRecord>, DomainError>;
+}
+
+/// Storage for pending S3 multipart uploads.
+#[async_trait]
+pub trait PendingUploadRepository: Send + Sync {
+    /// Store a new pending upload, replacing any record for the same backup.
+    async fn save(&self, upload: &PendingUpload) -> Result<(), DomainError>;
+
+    /// Find the pending upload for a backup.
+    async fn find_by_id(&self, id: BackupId) -> Result<Option<PendingUpload>, DomainError>;
+
+    /// Remove the pending upload for a backup.
+    async fn delete(&self, id: BackupId) -> Result<(), DomainError>;
 }
 
 /// Run the [`BackupServerRepository`] contract against one implementation.
@@ -411,4 +425,55 @@ pub async fn run_restore_contract(build: impl Fn() -> Arc<dyn RestoreRepository>
         vec![restore.clone()]
     );
     assert_eq!(repository.list_all().await.expect("list"), vec![restore]);
+}
+
+/// Run the [`PendingUploadRepository`] contract against one implementation.
+///
+/// # Panics
+///
+/// Panics when the implementation under test breaks the contract.
+pub async fn run_pending_upload_contract(build: impl Fn() -> Arc<dyn PendingUploadRepository>) {
+    let repository = build();
+    let backup_id = BackupId::new();
+    let upload = PendingUpload::new(
+        backup_id,
+        "upload-1".to_owned(),
+        5 * 1024 * 1024,
+        3,
+        "server/backup.tar.gz".to_owned(),
+    )
+    .expect("valid");
+
+    assert_eq!(
+        repository.find_by_id(backup_id).await.expect("lookup"),
+        None
+    );
+    repository.save(&upload).await.expect("save succeeds");
+    assert_eq!(
+        repository.find_by_id(backup_id).await.expect("lookup"),
+        Some(upload.clone())
+    );
+
+    let replacement = PendingUpload::new(
+        backup_id,
+        "upload-2".to_owned(),
+        5 * 1024 * 1024,
+        2,
+        "server/backup.tar.gz".to_owned(),
+    )
+    .expect("valid");
+    repository
+        .save(&replacement)
+        .await
+        .expect("replacement succeeds");
+    assert_eq!(
+        repository.find_by_id(backup_id).await.expect("lookup"),
+        Some(replacement)
+    );
+
+    repository.delete(backup_id).await.expect("delete succeeds");
+    assert_eq!(
+        repository.find_by_id(backup_id).await.expect("lookup"),
+        None
+    );
 }

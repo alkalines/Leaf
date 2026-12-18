@@ -4,7 +4,9 @@
 //! one provider serves both. Incus reports what actually happened, and the
 //! provider asks it rather than tracking state of its own.
 
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 
 use agent_core::kind::InstanceKind;
 use agent_core::provider::{
@@ -25,12 +27,37 @@ use crate::files::{HttpFetcher, UrlFetcher};
 /// instances are never mistaken for the panel's.
 const PREFIX: &str = "leaf-";
 
+/// One transfer the provider is running for an instance.
+#[derive(Clone)]
+pub(crate) struct ActiveTransfer {
+    /// What the transfer is doing and what state it has staged.
+    pub(crate) kind: TransferKind,
+    /// Set when the panel asks for cancellation.
+    pub(crate) cancelled: Arc<AtomicBool>,
+}
+
+/// The staged state of one active transfer.
+#[derive(Clone)]
+pub(crate) enum TransferKind {
+    /// An export with its temporary backup name.
+    Export {
+        /// The temporary backup name.
+        backup: String,
+    },
+    /// An import with its Incus operation, once Incus reported it.
+    Import {
+        /// The operation id to cancel, once Incus reported it.
+        operation: Option<String>,
+    },
+}
+
 /// The provider that hosts containers and virtual machines on Incus.
 #[derive(Clone)]
 pub struct IncusProvider {
     api: Arc<IncusApi>,
     vnc_host: String,
     fetcher: Arc<dyn UrlFetcher>,
+    transfers: Arc<Mutex<BTreeMap<String, ActiveTransfer>>>,
 }
 
 impl IncusProvider {
@@ -42,7 +69,15 @@ impl IncusProvider {
             api,
             vnc_host: "127.0.0.1".to_owned(),
             fetcher: Arc::new(HttpFetcher),
+            transfers: Arc::new(Mutex::new(BTreeMap::new())),
         }
+    }
+
+    /// The active transfer state for an instance, when one is running.
+    pub(crate) fn transfers(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, ActiveTransfer>> {
+        self.transfers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Replace the HTTP client used to pull remote files into an instance.

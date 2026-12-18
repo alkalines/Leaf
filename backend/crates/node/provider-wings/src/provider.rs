@@ -34,15 +34,20 @@ use agent_core::storage::{
     DiskResizeResult, OrphanedDiskInfo, PoolInfo, RaidArrayInfo, SmartDiskInfo, StorageProvider,
     VolumeInfo,
 };
-use agent_core::transfer::TransferProvider;
+use agent_core::transfer::{ExportRequest, ImportRequest, TransferProvider};
 use agent_core::{BackupStoreAdapter, BackupStores, S3BackupStore};
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use wings_shim::{BackupRecord, InstallScript, RestoreRecord, ServerRecord, Shim};
 
-use crate::files::{HttpFetcher, UrlFetcher};
+use crate::files::{
+    ArchiveEntry, ExtractedEntry, ExtractedKind, HttpFetcher, UrlFetcher, archive_tree,
+    build_archive, extract_entries, read_archive,
+};
 use crate::{WingsClient, WingsError};
+use agent_core::files::{FileError, RootPath};
 
 /// The default directory Wings keeps server files in.
 const DEFAULT_DATA_DIRECTORY: &str = "/var/lib/pelican/volumes";
@@ -58,6 +63,7 @@ pub struct WingsProvider {
     shim: Shim,
     data_directory: PathBuf,
     fetcher: Arc<dyn UrlFetcher>,
+    backup_stores: BackupStores,
     servers: Arc<Mutex<BTreeMap<String, ServerState>>>,
 }
 
@@ -79,6 +85,7 @@ impl WingsProvider {
             shim,
             data_directory: PathBuf::from(DEFAULT_DATA_DIRECTORY),
             fetcher: Arc::new(HttpFetcher),
+            backup_stores: BackupStores::new(),
             servers: Arc::new(Mutex::new(BTreeMap::new())),
         }
     }
@@ -97,6 +104,170 @@ impl WingsProvider {
         self
     }
 
+    /// Replace the backup store registry, for example with extension adapters.
+    #[must_use]
+    pub fn with_backup_stores(mut self, stores: BackupStores) -> Self {
+        self.backup_stores = stores;
+        self
+    }
+}
+
+/// Turn a file operation failure into the domain's vocabulary.
+fn transfer_error(error: &FileError) -> DomainError {
+    match error {
+        FileError::NotFound(_) => DomainError::not_found("instance"),
+        FileError::InvalidPath(_) | FileError::InvalidPermissions(_) => {
+            DomainError::validation("archive", error.to_string())
+        }
+        other => DomainError::unavailable(other.to_string()),
+    }
+}
+
+/// Whether a backup store schema is served by an extension adapter.
+fn is_extension_schema(schema: &str) -> bool {
+    schema != STORE_NODE_LOCAL && schema != STORE_S3
+}
+
+/// The metadata entry at the root of a transfer archive.
+const TRANSFER_METADATA: &str = "leaf-transfer.json";
+/// The directory prefix under which transfer archives carry the server files.
+const TRANSFER_DATA_PREFIX: &str = "data";
+
+/// Encode the server's spec and shim record as transfer metadata.
+fn transfer_metadata(spec: &InstanceSpec, record: &ServerRecord) -> Value {
+    let extras = spec
+        .extras()
+        .iter()
+        .map(|(key, value)| (key.clone(), Value::String(value.clone())))
+        .collect::<serde_json::Map<_, _>>();
+    json!({
+        "version": 1,
+        "spec": {
+            "cores": spec.cores(),
+            "memory_mb": spec.memory_mb(),
+            "disk_gb": spec.disk_gb(),
+            "image": spec.image(),
+            "extras": Value::Object(extras),
+        },
+        "record": {
+            "settings": record.settings,
+            "process_configuration": record.process_configuration,
+            "install": {
+                "container_image": record.install.container_image,
+                "entrypoint": record.install.entrypoint,
+                "script": record.install.script,
+            },
+        },
+    })
+}
+
+/// Rebuild the spec and shim record from transfer metadata.
+fn parse_transfer_metadata(
+    uuid: &str,
+    metadata: &Value,
+) -> Result<(InstanceSpec, ServerRecord), DomainError> {
+    let spec = metadata
+        .get("spec")
+        .and_then(Value::as_object)
+        .ok_or_else(|| DomainError::validation("archive", "missing the server spec"))?;
+    let number = |key: &str| {
+        spec.get(key)
+            .and_then(Value::as_u64)
+            .ok_or_else(|| DomainError::validation("archive", format!("missing spec.{key}")))
+    };
+    let cores = u32::try_from(number("cores")?)
+        .map_err(|_| DomainError::validation("archive", "cores is out of range"))?;
+    let memory_mb = number("memory_mb")?;
+    let disk_gb = number("disk_gb")?;
+    let image = spec
+        .get("image")
+        .and_then(Value::as_str)
+        .ok_or_else(|| DomainError::validation("archive", "missing spec.image"))?
+        .to_owned();
+    let extras = spec
+        .get("extras")
+        .and_then(Value::as_object)
+        .map_or_default(|extras| {
+            extras
+                .iter()
+                .filter_map(|(key, value)| {
+                    value.as_str().map(|value| (key.clone(), value.to_owned()))
+                })
+                .collect::<BTreeMap<_, _>>()
+        });
+    let spec = InstanceSpec::new(InstanceKind::Game, cores, memory_mb, disk_gb, image, extras)?;
+
+    let record = metadata
+        .get("record")
+        .and_then(Value::as_object)
+        .ok_or_else(|| DomainError::validation("archive", "missing the server record"))?;
+    let settings = record
+        .get("settings")
+        .cloned()
+        .filter(Value::is_object)
+        .ok_or_else(|| DomainError::validation("archive", "missing the server settings"))?;
+    let process_configuration = record
+        .get("process_configuration")
+        .cloned()
+        .unwrap_or(Value::Null);
+    let install = record
+        .get("install")
+        .and_then(Value::as_object)
+        .ok_or_else(|| DomainError::validation("archive", "missing the install script"))?;
+    let text = |key: &str| {
+        install
+            .get(key)
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned)
+            .ok_or_else(|| DomainError::validation("archive", format!("missing install.{key}")))
+    };
+    let record = ServerRecord {
+        uuid: uuid.to_owned(),
+        settings,
+        process_configuration,
+        install: InstallScript {
+            container_image: text("container_image")?,
+            entrypoint: text("entrypoint")?,
+            script: text("script")?,
+        },
+        state: InstanceState::Stopped,
+    };
+    Ok((spec, record))
+}
+
+/// Split an archive's server files from its transfer metadata.
+fn split_transfer_archive(
+    entries: Vec<ExtractedEntry>,
+) -> Result<(Option<Value>, Vec<ExtractedEntry>), DomainError> {
+    let mut metadata = None;
+    let mut files = Vec::new();
+    let metadata_path = format!("/{TRANSFER_METADATA}");
+    let data_prefix = format!("/{TRANSFER_DATA_PREFIX}/");
+    for entry in entries {
+        let path = entry.path.as_str();
+        if path == metadata_path {
+            if let ExtractedKind::File { content } = &entry.kind {
+                metadata = Some(
+                    serde_json::from_slice::<Value>(content)
+                        .map_err(|error| DomainError::validation("archive", error.to_string()))?,
+                );
+            }
+            continue;
+        }
+        let Some(rest) = path.strip_prefix(&data_prefix) else {
+            continue;
+        };
+        files.push(ExtractedEntry {
+            path: RootPath::parse(rest)
+                .map_err(|error| DomainError::validation("archive", error.to_string()))?,
+            kind: entry.kind,
+            mode: entry.mode,
+        });
+    }
+    Ok((metadata, files))
+}
+
+impl WingsProvider {
     /// The base directory for one server's files.
     pub(crate) fn server_root(&self, id: &ExternalId) -> PathBuf {
         self.data_directory.join(id.as_str())
@@ -512,6 +683,9 @@ impl agent_core::BackupProvider for WingsProvider {
             .await
             .map_err(|error| domain_error(&error))?;
 
+        if is_extension_schema(request.store.schema()) {
+            return self.create_extension_backup(id, request, progress).await;
+        }
         let adapter = backup_adapter(request.store.schema())?;
         let location = if request.store.location().trim().is_empty() {
             format!("{uuid}/{}.tar.gz", request.backup_id)
@@ -617,6 +791,10 @@ impl agent_core::BackupProvider for WingsProvider {
                 let store = S3BackupStore::from_store(&request.store)?;
                 store.delete(location).await
             }
+            other if is_extension_schema(other) => {
+                let adapter = self.backup_stores.open(&request.store)?;
+                adapter.delete(location).await
+            }
             other => Err(DomainError::unsupported(format!(
                 "backup store schema `{other}`"
             ))),
@@ -634,6 +812,9 @@ impl agent_core::BackupProvider for WingsProvider {
             .await
             .map_err(|error| domain_error(&error))?;
 
+        if is_extension_schema(request.store.schema()) {
+            return self.restore_extension_backup(id, request).await;
+        }
         let adapter = backup_adapter(request.store.schema())?;
         let location = request.store.require_location()?;
         if request.backup_id.is_empty() && request.store.schema() != STORE_S3 {
@@ -682,7 +863,7 @@ impl agent_core::BackupProvider for WingsProvider {
         request: DownloadBackupRequest,
     ) -> Result<Vec<u8>, DomainError> {
         request.store.require_location()?;
-        let adapter = BackupStores::new().open(&request.store)?;
+        let adapter = self.backup_stores.open(&request.store)?;
         adapter.get(request.store.location()).await
     }
 }
@@ -726,6 +907,67 @@ impl WingsProvider {
                 "wings did not report the restore in time",
             )),
         }
+    }
+
+    /// Archive a game server's files into an extension backup store.
+    async fn create_extension_backup(
+        &self,
+        id: &ExternalId,
+        request: CreateBackupRequest,
+        mut progress: Box<dyn BackupProgressSink>,
+    ) -> Result<BackupArchive, DomainError> {
+        let uuid = uuid_of(id);
+        let location = if request.store.location().trim().is_empty() {
+            format!("{uuid}/{}.tar.gz", request.backup_id)
+        } else {
+            request.store.location().to_owned()
+        };
+        let adapter = self.backup_stores.open(&request.store)?;
+        progress.step("archiving the server files", Some(30)).await;
+        let root = self.server_root(id);
+        let mut entries = Vec::new();
+        archive_tree(&root, TRANSFER_DATA_PREFIX, &mut entries)
+            .map_err(|error| transfer_error(&error))?;
+        if !request.configuration.is_empty() {
+            entries.push(ArchiveEntry::File {
+                path: "leaf-configuration.json".to_owned(),
+                mode: "644".to_owned(),
+                modified_at_unix_ms: 0,
+                content: request.configuration.clone(),
+            });
+        }
+        let archive = build_archive(&entries, true).map_err(|error| transfer_error(&error))?;
+        let mut checksum = String::with_capacity(64);
+        for byte in Sha256::digest(&archive) {
+            use std::fmt::Write as _;
+            let _ = write!(checksum, "{byte:02x}");
+        }
+        let size_bytes = u64::try_from(archive.len()).unwrap_or(u64::MAX);
+        adapter.put(&location, &archive).await?;
+        progress.step("the backup completed", Some(100)).await;
+        Ok(BackupArchive {
+            backup_id: request.backup_id,
+            status: BackupStatus::Successful,
+            size_bytes,
+            checksum,
+            location,
+            completed_at_unix_ms: now_unix_ms(),
+        })
+    }
+
+    /// Restore a game server's files from an extension backup store.
+    async fn restore_extension_backup(
+        &self,
+        id: &ExternalId,
+        request: RestoreBackupRequest,
+    ) -> Result<(), DomainError> {
+        let location = request.store.require_location()?;
+        let adapter = self.backup_stores.open(&request.store)?;
+        let archive = adapter.get(location).await?;
+        let entries = read_archive(&archive).map_err(|error| transfer_error(&error))?;
+        let (_, files) = split_transfer_archive(entries)?;
+        let root = self.server_root(id);
+        extract_entries(&root, &files, request.truncate).map_err(|error| transfer_error(&error))
     }
 }
 
@@ -1057,7 +1299,82 @@ impl LifecycleProvider for WingsProvider {
 }
 
 #[async_trait]
-impl TransferProvider for WingsProvider {}
+impl TransferProvider for WingsProvider {
+    fn supports_transfers(&self) -> bool {
+        true
+    }
+
+    async fn export_instance(
+        &self,
+        id: &ExternalId,
+        _request: ExportRequest,
+        mut progress: Box<dyn ProgressSink>,
+    ) -> Result<Vec<u8>, DomainError> {
+        let uuid = uuid_of(id);
+        let (spec, record) = {
+            let servers = self.servers();
+            let state = servers
+                .get(uuid)
+                .ok_or_else(|| DomainError::not_found("instance"))?;
+            (state.spec.clone(), state.record.clone())
+        };
+        progress.step("archiving the server files", Some(30)).await;
+        let root = self.server_root(id);
+        let mut entries = Vec::new();
+        archive_tree(&root, TRANSFER_DATA_PREFIX, &mut entries)
+            .map_err(|error| transfer_error(&error))?;
+        let metadata = transfer_metadata(&spec, &record);
+        entries.push(ArchiveEntry::File {
+            path: TRANSFER_METADATA.to_owned(),
+            mode: "644".to_owned(),
+            modified_at_unix_ms: 0,
+            content: serde_json::to_vec(&metadata)
+                .map_err(|error| DomainError::unavailable(error.to_string()))?,
+        });
+        let archive = build_archive(&entries, true).map_err(|error| transfer_error(&error))?;
+        progress.step("exported", Some(100)).await;
+        Ok(archive)
+    }
+
+    async fn import_instance(
+        &self,
+        id: &ExternalId,
+        _request: ImportRequest,
+        archive: &[u8],
+        mut progress: Box<dyn ProgressSink>,
+    ) -> Result<(), DomainError> {
+        let uuid = uuid_of(id);
+        progress
+            .step("reading the exported archive", Some(20))
+            .await;
+        let entries = read_archive(archive).map_err(|error| transfer_error(&error))?;
+        let (metadata, files) = split_transfer_archive(entries)?;
+        let metadata = metadata
+            .ok_or_else(|| DomainError::validation("archive", "missing transfer metadata"))?;
+        let (spec, record) = parse_transfer_metadata(uuid, &metadata)?;
+        progress.step("restoring the server files", Some(50)).await;
+        let root = self.server_root(id);
+        extract_entries(&root, &files, true).map_err(|error| transfer_error(&error))?;
+        self.shim.put(record.clone());
+        progress
+            .step("registering the server with wings", Some(80))
+            .await;
+        if let Err(error) = self.client.create(uuid, false).await {
+            self.shim.remove(uuid);
+            return Err(domain_error(&error));
+        }
+        self.servers().insert(
+            uuid.to_owned(),
+            ServerState {
+                spec,
+                record,
+                install_logs: String::new(),
+            },
+        );
+        progress.step("imported", Some(100)).await;
+        Ok(())
+    }
+}
 
 #[async_trait]
 impl NetworkProvider for WingsProvider {
@@ -2047,6 +2364,232 @@ mod tests {
         .await
         .expect("the archive downloads");
         assert_eq!(bytes, b"archive-bytes");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[tokio::test]
+    async fn transfer_archives_files_and_configuration_and_imports_on_another_node() {
+        let source_directory = temp_directory("transfer-source");
+        let target_directory = temp_directory("transfer-target");
+        let source = provider_with_directory(FakeFork::default(), source_directory.clone());
+        let extras = BTreeMap::from([
+            ("uuid".to_owned(), "game-1".to_owned()),
+            ("name".to_owned(), "Mine".to_owned()),
+            ("port".to_owned(), "25565".to_owned()),
+            ("invocation".to_owned(), "java -jar server.jar".to_owned()),
+        ]);
+        let id = source
+            .create(game_spec(extras), Box::new(RecordingSink::default()))
+            .await
+            .expect("created");
+        let world = source.server_root(&id).join("world");
+        std::fs::create_dir_all(&world).expect("the world directory");
+        std::fs::write(world.join("level.dat"), b"level-bytes").expect("the level file");
+
+        let archive = source
+            .export_instance(
+                &id,
+                ExportRequest {
+                    target_node: "node-b".to_owned(),
+                    allocations: vec!["alloc-1".to_owned()],
+                },
+                Box::new(RecordingSink::default()),
+            )
+            .await
+            .expect("the server exports");
+        assert_ne!(archive, Vec::<u8>::new());
+
+        let target_fake = FakeFork::default();
+        let target = provider_with_directory(target_fake.clone(), target_directory.clone());
+        target
+            .import_instance(
+                &id,
+                ImportRequest {
+                    source_node: "node-a".to_owned(),
+                    target_node: "node-b".to_owned(),
+                    allocations: vec!["alloc-1".to_owned()],
+                },
+                &archive,
+                Box::new(RecordingSink::default()),
+            )
+            .await
+            .expect("the archive imports");
+
+        assert_eq!(
+            std::fs::read(target.server_root(&id).join("world/level.dat"))
+                .expect("the imported file"),
+            b"level-bytes"
+        );
+        {
+            let servers = target.servers();
+            let state = servers.get(id.as_str()).expect("the server is tracked");
+            assert_eq!(state.record.settings["meta"]["name"], "Mine");
+            assert_eq!(state.record.settings["invocation"], "java -jar server.jar");
+            assert_eq!(
+                state.record.settings["container"]["image"],
+                "pelican:vanilla"
+            );
+            assert_eq!(state.record.settings["environment"]["SERVER_PORT"], "25565");
+            assert_eq!(state.spec.cores(), 1);
+        }
+        assert_eq!(
+            target_fake
+                .lock()
+                .servers
+                .get(id.as_str())
+                .map(String::as_str),
+            Some("offline"),
+            "the imported server is created stopped"
+        );
+        let _ = std::fs::remove_dir_all(&source_directory);
+        let _ = std::fs::remove_dir_all(&target_directory);
+    }
+
+    #[derive(Clone, Default)]
+    struct FakeExtensionStore {
+        archives: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
+    }
+
+    #[async_trait]
+    impl BackupStoreAdapter for FakeExtensionStore {
+        async fn put(&self, location: &str, bytes: &[u8]) -> Result<(), DomainError> {
+            self.archives
+                .lock()
+                .expect("not poisoned")
+                .insert(location.to_owned(), bytes.to_vec());
+            Ok(())
+        }
+
+        async fn get(&self, location: &str) -> Result<Vec<u8>, DomainError> {
+            self.archives
+                .lock()
+                .expect("not poisoned")
+                .get(location)
+                .cloned()
+                .ok_or_else(|| DomainError::not_found("backup"))
+        }
+
+        async fn delete(&self, location: &str) -> Result<(), DomainError> {
+            self.archives.lock().expect("not poisoned").remove(location);
+            Ok(())
+        }
+
+        async fn list(&self, prefix: &str) -> Result<Vec<String>, DomainError> {
+            Ok(self
+                .archives
+                .lock()
+                .expect("not poisoned")
+                .keys()
+                .filter(|key| key.starts_with(prefix))
+                .cloned()
+                .collect())
+        }
+    }
+
+    #[tokio::test]
+    async fn extension_backup_adapter_round_trips_through_the_provider() {
+        let directory = temp_directory("extension-backup");
+        let adapter = FakeExtensionStore::default();
+        let adapter_store = adapter.clone();
+        let mut stores = BackupStores::new();
+        stores
+            .register("backblaze-b2", move |_store| {
+                Ok(Arc::new(adapter_store.clone()) as Arc<dyn BackupStoreAdapter>)
+            })
+            .expect("the extension adapter registers");
+        let provider = provider_with_directory(FakeFork::default(), directory.clone())
+            .with_backup_stores(stores);
+        let id = provider
+            .create(
+                game_spec(BTreeMap::from([("uuid".to_owned(), "game-ext".to_owned())])),
+                Box::new(RecordingSink::default()),
+            )
+            .await
+            .expect("created");
+        let root = provider.server_root(&id);
+        std::fs::write(root.join("server.properties"), b"level-name=world")
+            .expect("the server file");
+
+        let store = agent_core::BackupStore::new(
+            "backblaze-b2",
+            BTreeMap::from([("bucket".to_owned(), "leaf".to_owned())]),
+            "game-ext/one.tar.gz",
+        )
+        .expect("a valid store");
+        let created = agent_core::BackupProvider::create_backup(
+            &provider,
+            &id,
+            agent_core::CreateBackupRequest {
+                backup_id: "backup-ext".to_owned(),
+                name: "nightly".to_owned(),
+                ignored_files: Vec::new(),
+                include_configuration: true,
+                configuration: br#"{"name":"Mine"}"#.to_vec(),
+                store: store.clone(),
+            },
+            Box::new(agent_core::backups::RecordingBackupSink::default()),
+        )
+        .await
+        .expect("the extension backup is created");
+        assert_eq!(created.status, BackupStatus::Successful);
+        assert_eq!(
+            created.location, "game-ext/one.tar.gz",
+            "the backup reports its location"
+        );
+        assert!(
+            adapter
+                .archives
+                .lock()
+                .expect("not poisoned")
+                .contains_key("game-ext/one.tar.gz")
+        );
+
+        std::fs::write(root.join("server.properties"), b"changed").expect("changed file");
+        agent_core::BackupProvider::restore_backup(
+            &provider,
+            &id,
+            agent_core::RestoreBackupRequest {
+                backup_id: "backup-ext".to_owned(),
+                store: store.clone(),
+                truncate: true,
+            },
+        )
+        .await
+        .expect("the extension backup restores");
+        assert_eq!(
+            std::fs::read(root.join("server.properties")).expect("the restored file"),
+            b"level-name=world"
+        );
+
+        let downloaded = agent_core::BackupProvider::download_backup(
+            &provider,
+            &id,
+            agent_core::DownloadBackupRequest {
+                backup_id: "backup-ext".to_owned(),
+                store: store.clone(),
+            },
+        )
+        .await
+        .expect("the extension backup downloads");
+        assert_ne!(downloaded, Vec::<u8>::new());
+
+        agent_core::BackupProvider::delete_backup(
+            &provider,
+            &id,
+            agent_core::DeleteBackupRequest {
+                backup_id: "backup-ext".to_owned(),
+                store,
+            },
+        )
+        .await
+        .expect("the extension backup is deleted");
+        assert!(
+            !adapter
+                .archives
+                .lock()
+                .expect("not poisoned")
+                .contains_key("game-ext/one.tar.gz")
+        );
         let _ = std::fs::remove_dir_all(&directory);
     }
 }

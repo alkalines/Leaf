@@ -13,7 +13,7 @@ use app_operations::ActivityService;
 use domain_backups::fakes::{
     FakeHostResolver, InMemoryBackupHostRepository, InMemoryBackupPlanRepository,
     InMemoryBackupRepository, InMemoryBackupServerRepository, InMemoryBackupSettingsRepository,
-    InMemoryRestoreRepository,
+    InMemoryPendingUploadRepository, InMemoryRestoreRepository,
 };
 use domain_backups::{
     Backup, BackupHost, BackupId, BackupRepository as _, BackupSettings, BackupStatus,
@@ -37,6 +37,10 @@ struct Fixture {
     service: BackupService,
     backups: Arc<InMemoryBackupRepository>,
     servers: Arc<InMemoryServerRepository>,
+    hosts: Arc<InMemoryBackupHostRepository>,
+    settings: Arc<InMemoryBackupSettingsRepository>,
+    pending_uploads: Arc<InMemoryPendingUploadRepository>,
+    archive_transport: Arc<domain_backups::fakes::RecordingBackupArchiveTransport>,
     gateway: Arc<FakeNodeGateway>,
     activity: Arc<ActivityService>,
     clock: Arc<FixedClock>,
@@ -55,6 +59,9 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
     let servers = Arc::new(InMemoryServerRepository::default());
     let hosts = Arc::new(InMemoryBackupHostRepository::default());
     let settings = Arc::new(InMemoryBackupSettingsRepository::default());
+    let pending_uploads = Arc::new(InMemoryPendingUploadRepository::default());
+    let archive_transport =
+        Arc::new(domain_backups::fakes::RecordingBackupArchiveTransport::default());
     let gateway = Arc::new(gateway);
     let clock = Arc::new(FixedClock::new(
         "2026-12-17T12:00:00Z".parse().expect("a valid instant"),
@@ -87,7 +94,9 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
         activity.clone(),
         signer,
         clock_dyn,
+        pending_uploads.clone(),
     )
+    .with_archive_transport(archive_transport.clone())
     .with_notifier(notifier.clone())
     .with_extension_points(Arc::clone(&extensions))
     .with_host_resolver(resolver.clone());
@@ -96,6 +105,10 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
         jobs,
         backups,
         servers,
+        hosts,
+        settings,
+        pending_uploads,
+        archive_transport,
         gateway,
         activity,
         clock,
@@ -105,6 +118,38 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
         node,
         owner: UserId::new(),
     }
+}
+
+/// Build a fresh service over the same repositories, as a panel restart would.
+fn restarted_service(fixture: &Fixture) -> BackupService {
+    let clock: Arc<dyn Clock> = fixture.clock.clone();
+    let signer = Arc::new(TransferSigner::new(
+        b"test-backup-secret".to_vec(),
+        Arc::clone(&clock),
+        900,
+    ));
+    let activity = Arc::new(ActivityService::new(
+        Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
+        Arc::clone(&clock),
+    ));
+    BackupService::new(
+        Arc::new(InMemoryBackupServerRepository::default()),
+        Arc::new(InMemoryBackupPlanRepository::default()),
+        fixture.backups.clone(),
+        Arc::new(InMemoryRestoreRepository::default()),
+        fixture.servers.clone(),
+        Arc::new(FakeJobQueue::default()),
+        Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
+        fixture.hosts.clone(),
+        fixture.settings.clone(),
+        fixture.gateway.clone(),
+        Arc::new(ReverseCipher),
+        activity,
+        signer,
+        clock,
+        fixture.pending_uploads.clone(),
+    )
+    .with_archive_transport(fixture.archive_transport.clone())
 }
 
 async fn run_jobs(fixture: &Fixture) {
@@ -1614,4 +1659,103 @@ async fn host_updates_audit_changed_fields_and_redact_configuration() {
     assert_eq!(properties["configuration"]["old"], "[redacted]");
     assert_eq!(properties["configuration"]["new"], "[redacted]");
     assert!(properties.get("schema").is_none());
+}
+
+#[tokio::test]
+async fn multipart_upload_state_survives_a_panel_restart() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    let host = create_host(&fixture, vec![fixture.node]).await;
+    let mut backup = Backup::new_hosted(
+        BackupId::new(),
+        server.id(),
+        host.id(),
+        "nightly".to_owned(),
+        Some(fixture.owner),
+        fixture.clock.now(),
+    )
+    .expect("a valid backup");
+    backup.set_node_id(Some(fixture.node));
+    fixture.backups.create(&backup).await.expect("stored");
+
+    let parts = fixture
+        .service
+        .remote_upload_parts(fixture.node, backup.id(), 10 * 1024 * 1024)
+        .await
+        .expect("parts are presigned");
+    assert_eq!(parts.parts.len(), 2);
+    assert_eq!(fixture.archive_transport.started().len(), 1);
+
+    let completed = restarted_service(&fixture)
+        .remote_report_backup(
+            fixture.node,
+            backup.id(),
+            app_backups::RemoteBackupReport {
+                checksum: "abc".to_owned(),
+                checksum_type: "sha1".to_owned(),
+                size: 2048,
+                successful: true,
+                parts: vec![
+                    app_backups::RemoteBackupPart {
+                        etag: "\"e1\"".to_owned(),
+                        part_number: 1,
+                    },
+                    app_backups::RemoteBackupPart {
+                        etag: "\"e2\"".to_owned(),
+                        part_number: 2,
+                    },
+                ],
+            },
+        )
+        .await
+        .expect("the report completes the upload after a restart");
+    assert_eq!(completed.status(), &BackupStatus::Successful);
+    assert!(
+        fixture
+            .archive_transport
+            .completed()
+            .iter()
+            .any(|(_, upload, parts)| upload == "upload-1" && parts.len() == 2),
+        "{:?}",
+        fixture.archive_transport.completed()
+    );
+
+    let mut failing = Backup::new_hosted(
+        BackupId::new(),
+        server.id(),
+        host.id(),
+        "failing".to_owned(),
+        Some(fixture.owner),
+        fixture.clock.now(),
+    )
+    .expect("a valid backup");
+    failing.set_node_id(Some(fixture.node));
+    fixture.backups.create(&failing).await.expect("stored");
+    fixture
+        .service
+        .remote_upload_parts(fixture.node, failing.id(), 1024)
+        .await
+        .expect("parts are presigned");
+    assert_eq!(fixture.archive_transport.started().len(), 2);
+
+    restarted_service(&fixture)
+        .remote_report_backup(
+            fixture.node,
+            failing.id(),
+            app_backups::RemoteBackupReport {
+                successful: false,
+                ..app_backups::RemoteBackupReport::default()
+            },
+        )
+        .await
+        .expect("the failure aborts the upload after a restart");
+    assert!(
+        fixture
+            .archive_transport
+            .aborted()
+            .iter()
+            .any(|(_, upload)| upload == "upload-2"),
+        "{:?}",
+        fixture.archive_transport.aborted()
+    );
 }

@@ -6,6 +6,7 @@ pub mod host;
 pub mod ports;
 pub mod restore;
 pub mod source;
+pub mod upload;
 
 #[cfg(feature = "fakes")]
 pub mod fakes;
@@ -23,10 +24,12 @@ pub use host::{
 };
 pub use ports::{
     BackupArchiveTransport, BackupHostRepository, BackupPlanRepository, BackupRepository,
-    BackupServerRepository, BackupSettingsRepository, RestoreRepository, ScheduledBackup,
+    BackupServerRepository, BackupSettingsRepository, PendingUploadRepository, RestoreRepository,
+    ScheduledBackup,
 };
 pub use restore::{RestoreRecord, RestoreStatus};
 pub use source::{ArchiveUrl, HostResolver, is_public_address};
+pub use upload::PendingUpload;
 
 #[cfg(feature = "fakes")]
 #[cfg(test)]
@@ -36,13 +39,13 @@ mod contract_tests {
     use super::fakes::{
         InMemoryBackupHostRepository, InMemoryBackupPlanRepository, InMemoryBackupRepository,
         InMemoryBackupServerRepository, InMemoryBackupSettingsRepository,
-        InMemoryRestoreRepository,
+        InMemoryPendingUploadRepository, InMemoryRestoreRepository,
     };
     use super::ports::{
         BackupHostRepository, BackupPlanRepository, BackupRepository, BackupServerRepository,
-        BackupSettingsRepository, RestoreRepository, run_backup_contract, run_backup_host_contract,
-        run_backup_plan_contract, run_backup_server_contract, run_backup_settings_contract,
-        run_restore_contract,
+        BackupSettingsRepository, PendingUploadRepository, RestoreRepository, run_backup_contract,
+        run_backup_host_contract, run_backup_plan_contract, run_backup_server_contract,
+        run_backup_settings_contract, run_pending_upload_contract, run_restore_contract,
     };
 
     #[tokio::test]
@@ -90,6 +93,14 @@ mod contract_tests {
     async fn in_memory_restore_repository_honours_the_contract() {
         run_restore_contract(|| {
             Arc::new(InMemoryRestoreRepository::default()) as Arc<dyn RestoreRepository>
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn in_memory_pending_upload_repository_honours_the_contract() {
+        run_pending_upload_contract(|| {
+            Arc::new(InMemoryPendingUploadRepository::default()) as Arc<dyn PendingUploadRepository>
         })
         .await;
     }

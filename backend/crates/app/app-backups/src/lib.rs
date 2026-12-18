@@ -11,8 +11,9 @@ use domain_backups::{
     BackupHostId, BackupHostRepository, BackupHostSchema, BackupId, BackupPlan, BackupPlanId,
     BackupPlanRepository, BackupRepository, BackupServer, BackupServerId, BackupServerKind,
     BackupServerRepository, BackupSettings, BackupSettingsRepository, BackupStatus, BackupThrottle,
-    BackupType, HostResolver, PanelDatabaseBackup, RestoreId, RestoreRecord, RestoreRepository,
-    RestoreStatus, eligible_hosts, is_public_address, plan_rotation, redact_configuration,
+    BackupType, HostResolver, PanelDatabaseBackup, PendingUpload, PendingUploadRepository,
+    RestoreId, RestoreRecord, RestoreRepository, RestoreStatus, eligible_hosts, is_public_address,
+    plan_rotation, redact_configuration,
 };
 use domain_extensions::ExtensionPointRegistry;
 use domain_nodes::{BackupStore, CreateBackupSpec, NodeGateway, NodeGatewayParity};
@@ -219,15 +220,6 @@ pub struct UploadParts {
     pub max_concurrent_uploads: u32,
 }
 
-/// One multipart upload the panel started for a node.
-#[derive(Debug, Clone)]
-struct PendingUpload {
-    upload_id: String,
-    part_size: u64,
-    part_count: u32,
-    location: String,
-}
-/// Backup destination, plan, record, host, and restore use cases.
 pub struct BackupService {
     destinations: Arc<dyn BackupServerRepository>,
     plans: Arc<dyn BackupPlanRepository>,
@@ -249,7 +241,7 @@ pub struct BackupService {
     throttle_windows: Mutex<BTreeMap<ServerId, Vec<jiff::Timestamp>>>,
     create_gates: Mutex<BTreeMap<ServerId, Arc<tokio::sync::Mutex<()>>>>,
     archive_transport: Option<Arc<dyn BackupArchiveTransport>>,
-    pending_uploads: Mutex<BTreeMap<BackupId, PendingUpload>>,
+    pending_uploads: Arc<dyn PendingUploadRepository>,
 }
 impl BackupService {
     /// Build the service over its ports.
@@ -273,6 +265,7 @@ impl BackupService {
         activity: Arc<dyn ActivitySink>,
         signer: Arc<TransferSigner>,
         clock: Arc<dyn Clock>,
+        pending_uploads: Arc<dyn PendingUploadRepository>,
     ) -> Self {
         Self {
             destinations,
@@ -295,7 +288,7 @@ impl BackupService {
             throttle_windows: Mutex::new(BTreeMap::new()),
             create_gates: Mutex::new(BTreeMap::new()),
             archive_transport: None,
-            pending_uploads: Mutex::new(BTreeMap::new()),
+            pending_uploads,
         }
     }
 
@@ -2520,59 +2513,39 @@ impl BackupService {
         let location = archive_location(&backup, &server);
         let configuration = self.decrypt_configuration(&host)?;
 
-        let existing = {
-            let uploads = self
-                .pending_uploads
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            uploads
-                .get(&id)
-                .filter(|upload| {
-                    upload.part_size == part_size
-                        && upload.part_count == part_count
-                        && upload.location == location
-                })
-                .cloned()
-        };
+        let existing = self.pending_uploads.find_by_id(id).await?.filter(|upload| {
+            upload.part_size() == part_size
+                && upload.part_count() == part_count
+                && upload.location() == location.as_str()
+        });
         let upload = if let Some(upload) = existing {
             upload
         } else {
-            let previous = self
-                .pending_uploads
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&id);
-            if let Some(previous) = previous {
+            if let Some(previous) = self.pending_uploads.find_by_id(id).await? {
                 let _ = transport
-                    .abort_multipart(&configuration, &previous.location, &previous.upload_id)
+                    .abort_multipart(&configuration, previous.location(), previous.upload_id())
                     .await;
+                self.pending_uploads.delete(id).await?;
             }
             let upload_id = transport.start_multipart(&configuration, &location).await?;
-            let upload = PendingUpload {
-                upload_id,
-                part_size,
-                part_count,
-                location: location.clone(),
-            };
-            self.pending_uploads
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(id, upload.clone());
+            let upload =
+                PendingUpload::new(id, upload_id, part_size, part_count, location.clone())?;
+            self.pending_uploads.save(&upload).await?;
             upload
         };
-        let mut parts = Vec::with_capacity(usize::try_from(upload.part_count).unwrap_or(0));
-        for part_number in 1..=upload.part_count {
+        let mut parts = Vec::with_capacity(usize::try_from(upload.part_count()).unwrap_or(0));
+        for part_number in 1..=upload.part_count() {
             parts.push(transport.presign_upload_part(
                 &configuration,
-                &upload.location,
-                &upload.upload_id,
+                upload.location(),
+                upload.upload_id(),
                 part_number,
                 PART_URL_EXPIRY_SECONDS,
             )?);
         }
         Ok(UploadParts {
             parts,
-            part_size: upload.part_size,
+            part_size: upload.part_size(),
             max_concurrent_uploads: MAX_CONCURRENT_UPLOADS,
         })
     }
@@ -2602,11 +2575,7 @@ impl BackupService {
             return Err(DomainError::conflict("the backup is already completed"));
         }
         let location = archive_location(&backup, &server);
-        let pending = self
-            .pending_uploads
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&id);
+        let pending = self.pending_uploads.find_by_id(id).await?;
         if let Some(upload) = pending {
             let host_id = backup
                 .host_id()
@@ -2628,13 +2597,19 @@ impl BackupService {
                     .map(|part| (part.part_number, part.etag.clone()))
                     .collect();
                 transport
-                    .complete_multipart(&configuration, &upload.location, &upload.upload_id, &parts)
+                    .complete_multipart(
+                        &configuration,
+                        upload.location(),
+                        upload.upload_id(),
+                        &parts,
+                    )
                     .await?;
             } else {
                 let _ = transport
-                    .abort_multipart(&configuration, &upload.location, &upload.upload_id)
+                    .abort_multipart(&configuration, upload.location(), upload.upload_id())
                     .await;
             }
+            self.pending_uploads.delete(id).await?;
         }
         self.report_completion(
             id,
