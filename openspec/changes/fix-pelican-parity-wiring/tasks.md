@@ -29,8 +29,8 @@
 
 ## 5. Wings shim
 
-- [ ] 5.1 Expose the daemon-facing remote endpoints from the panel with node credential authentication
-- [ ] 5.2 Apply panel-side effects: transient state reset, interrupted restore recovery, transfer callbacks, backup moves, notifications, and SFTP denial activity
+- [x] 5.1 Expose the daemon-facing remote endpoints from the panel with node credential authentication
+- [x] 5.2 Apply panel-side effects: transient state reset, interrupted restore recovery, transfer callbacks, backup moves, notifications, and SFTP denial activity
 
 ## 6. Console UI
 

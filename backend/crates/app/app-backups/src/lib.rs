@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use app_operations::{ActivityDraft, ActivitySink};
 use domain_access::{ServerAccess, ServerPermission};
 use domain_backups::{
-    ArchiveUrl, Backup, BackupCredentials, BackupHistoryEntry, BackupHost, BackupHostId,
-    BackupHostRepository, BackupHostSchema, BackupId, BackupPlan, BackupPlanId,
+    ArchiveUrl, Backup, BackupArchiveTransport, BackupCredentials, BackupHistoryEntry, BackupHost,
+    BackupHostId, BackupHostRepository, BackupHostSchema, BackupId, BackupPlan, BackupPlanId,
     BackupPlanRepository, BackupRepository, BackupServer, BackupServerId, BackupServerKind,
     BackupServerRepository, BackupSettings, BackupSettingsRepository, BackupStatus, BackupThrottle,
     BackupType, HostResolver, PanelDatabaseBackup, RestoreId, RestoreRecord, RestoreRepository,
@@ -18,7 +18,7 @@ use domain_extensions::ExtensionPointRegistry;
 use domain_nodes::{BackupStore, CreateBackupSpec, NodeGateway, NodeGatewayParity};
 use domain_notifications::{NotificationEvent, Notifier};
 use domain_servers::job::{Job, JobQueue};
-use domain_servers::{Server, ServerConfiguration, ServerOwner, ServerRepository};
+use domain_servers::{Server, ServerConfiguration, ServerOwner, ServerRepository, ServerStatus};
 use leaf_kernel::cipher::SecretCipher;
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
@@ -166,6 +166,67 @@ pub struct BackupDownloadLink {
     pub expires_at: jiff::Timestamp,
 }
 
+/// The smallest part S3 accepts for a multipart upload.
+pub const MIN_PART_SIZE: u64 = 5 * 1024 * 1024;
+/// The largest part S3 accepts.
+pub const MAX_PART_SIZE: u64 = 5 * 1024 * 1024 * 1024;
+/// The most parts one S3 multipart upload may contain.
+pub const MAX_PARTS: u64 = 10_000;
+/// The concurrent uploads the panel lets a node run at once.
+pub const MAX_CONCURRENT_UPLOADS: u32 = 5;
+/// How long a presigned part URL stays valid.
+pub const PART_URL_EXPIRY_SECONDS: u64 = 900;
+
+/// One part a node uploaded, as its completion report names it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+pub struct RemoteBackupPart {
+    /// The `ETag` S3 answered for the part.
+    #[serde(default)]
+    pub etag: String,
+    /// The part's one-based number.
+    #[serde(default)]
+    pub part_number: u32,
+}
+
+/// What a node reports after a backup finishes.
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Deserialize)]
+pub struct RemoteBackupReport {
+    /// The archive checksum.
+    #[serde(default)]
+    pub checksum: String,
+    /// The checksum algorithm, such as `sha1`.
+    #[serde(default)]
+    pub checksum_type: String,
+    /// The archive size in bytes.
+    #[serde(default)]
+    pub size: u64,
+    /// Whether the backup succeeded.
+    #[serde(default)]
+    pub successful: bool,
+    /// The parts uploaded to S3, for a multipart upload.
+    #[serde(default)]
+    pub parts: Vec<RemoteBackupPart>,
+}
+
+/// The presigned upload parts and limits a node reads.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct UploadParts {
+    /// One presigned URL per part, in part order.
+    pub parts: Vec<String>,
+    /// The size of every part except the last.
+    pub part_size: u64,
+    /// The maximum number of concurrent uploads.
+    pub max_concurrent_uploads: u32,
+}
+
+/// One multipart upload the panel started for a node.
+#[derive(Debug, Clone)]
+struct PendingUpload {
+    upload_id: String,
+    part_size: u64,
+    part_count: u32,
+    location: String,
+}
 /// Backup destination, plan, record, host, and restore use cases.
 pub struct BackupService {
     destinations: Arc<dyn BackupServerRepository>,
@@ -187,6 +248,8 @@ pub struct BackupService {
     extension_points: Option<Arc<ExtensionPointRegistry>>,
     throttle_windows: Mutex<BTreeMap<ServerId, Vec<jiff::Timestamp>>>,
     create_gates: Mutex<BTreeMap<ServerId, Arc<tokio::sync::Mutex<()>>>>,
+    archive_transport: Option<Arc<dyn BackupArchiveTransport>>,
+    pending_uploads: Mutex<BTreeMap<BackupId, PendingUpload>>,
 }
 impl BackupService {
     /// Build the service over its ports.
@@ -231,6 +294,8 @@ impl BackupService {
             extension_points: None,
             throttle_windows: Mutex::new(BTreeMap::new()),
             create_gates: Mutex::new(BTreeMap::new()),
+            archive_transport: None,
+            pending_uploads: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -238,6 +303,13 @@ impl BackupService {
     #[must_use]
     pub fn with_extension_points(mut self, registry: Arc<ExtensionPointRegistry>) -> Self {
         self.extension_points = Some(registry);
+        self
+    }
+
+    /// Attach the transport that presigns and completes S3 multipart uploads.
+    #[must_use]
+    pub fn with_archive_transport(mut self, transport: Arc<dyn BackupArchiveTransport>) -> Self {
+        self.archive_transport = Some(transport);
         self
     }
 
@@ -1644,6 +1716,15 @@ impl BackupService {
         }
         let actor = backup.created_by();
         if report.success {
+            if let Some(host_id) = backup.host_id()
+                && let Some(host) = self.hosts.find_by_id(host_id).await?
+                && *host.schema() == BackupHostSchema::S3
+                && backup.configuration().is_none()
+                && let Some(server) = self.servers.find_by_id(backup.server_id()).await?
+            {
+                backup
+                    .set_configuration(Some(ServerConfiguration::from_server(&server).to_json()?));
+            }
             let completed_at = report.completed_at.unwrap_or_else(|| self.clock.now());
             backup.complete_success(
                 report.location,
@@ -2390,6 +2471,345 @@ impl BackupService {
             })
             .collect())
     }
+
+    /// The presigned upload parts for an in-progress S3 backup of `node`'s
+    /// server.
+    ///
+    /// # Errors
+    ///
+    /// Returns `403` for a foreign node, `404` for an unknown backup or host,
+    /// `409` for a completed backup, `400` for a non-S3 host, and storage or
+    /// store failures.
+    pub async fn remote_upload_parts(
+        &self,
+        node: NodeId,
+        id: BackupId,
+        size: u64,
+    ) -> Result<UploadParts, DomainError> {
+        let backup = self.backup_record(id).await?;
+        let server = self
+            .servers
+            .find_by_id(backup.server_id())
+            .await?
+            .ok_or_else(|| DomainError::not_found("server"))?;
+        if server.node_id() != node {
+            return Err(DomainError::Forbidden);
+        }
+        if !backup.is_in_progress() {
+            return Err(DomainError::conflict("the backup is already completed"));
+        }
+        let host_id = backup
+            .host_id()
+            .ok_or_else(|| DomainError::validation("backup", "not an S3 host"))?;
+        let host = self
+            .hosts
+            .find_by_id(host_id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("backup host"))?;
+        if *host.schema() != BackupHostSchema::S3 {
+            return Err(DomainError::validation("backup", "not an S3 host"));
+        }
+        let transport = self
+            .archive_transport
+            .clone()
+            .ok_or_else(|| DomainError::unavailable("backup archive transport"))?;
+        let (part_size, part_count) = upload_plan(size)?;
+        let location = archive_location(&backup, &server);
+        let configuration = self.decrypt_configuration(&host)?;
+
+        let existing = {
+            let uploads = self
+                .pending_uploads
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            uploads
+                .get(&id)
+                .filter(|upload| {
+                    upload.part_size == part_size
+                        && upload.part_count == part_count
+                        && upload.location == location
+                })
+                .cloned()
+        };
+        let upload = if let Some(upload) = existing {
+            upload
+        } else {
+            let previous = self
+                .pending_uploads
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&id);
+            if let Some(previous) = previous {
+                let _ = transport
+                    .abort_multipart(&configuration, &previous.location, &previous.upload_id)
+                    .await;
+            }
+            let upload_id = transport.start_multipart(&configuration, &location).await?;
+            let upload = PendingUpload {
+                upload_id,
+                part_size,
+                part_count,
+                location: location.clone(),
+            };
+            self.pending_uploads
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(id, upload.clone());
+            upload
+        };
+        let mut parts = Vec::with_capacity(usize::try_from(upload.part_count).unwrap_or(0));
+        for part_number in 1..=upload.part_count {
+            parts.push(transport.presign_upload_part(
+                &configuration,
+                &upload.location,
+                &upload.upload_id,
+                part_number,
+                PART_URL_EXPIRY_SECONDS,
+            )?);
+        }
+        Ok(UploadParts {
+            parts,
+            part_size: upload.part_size,
+            max_concurrent_uploads: MAX_CONCURRENT_UPLOADS,
+        })
+    }
+
+    /// Record a node's backup completion report and finish its S3 upload.
+    ///
+    /// # Errors
+    ///
+    /// Returns `403` for a foreign node, `404` for an unknown backup, `409`
+    /// when the backup already has an outcome, and store failures.
+    pub async fn remote_report_backup(
+        &self,
+        node: NodeId,
+        id: BackupId,
+        report: RemoteBackupReport,
+    ) -> Result<Backup, DomainError> {
+        let backup = self.backup_record(id).await?;
+        let server = self
+            .servers
+            .find_by_id(backup.server_id())
+            .await?
+            .ok_or_else(|| DomainError::not_found("server"))?;
+        if server.node_id() != node {
+            return Err(DomainError::Forbidden);
+        }
+        if !backup.is_in_progress() {
+            return Err(DomainError::conflict("the backup is already completed"));
+        }
+        let location = archive_location(&backup, &server);
+        let pending = self
+            .pending_uploads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&id);
+        if let Some(upload) = pending {
+            let host_id = backup
+                .host_id()
+                .ok_or_else(|| DomainError::validation("backup", "not an S3 host"))?;
+            let host = self
+                .hosts
+                .find_by_id(host_id)
+                .await?
+                .ok_or_else(|| DomainError::not_found("backup host"))?;
+            let configuration = self.decrypt_configuration(&host)?;
+            let transport = self
+                .archive_transport
+                .clone()
+                .ok_or_else(|| DomainError::unavailable("backup archive transport"))?;
+            if report.successful {
+                let parts: Vec<(u32, String)> = report
+                    .parts
+                    .iter()
+                    .map(|part| (part.part_number, part.etag.clone()))
+                    .collect();
+                transport
+                    .complete_multipart(&configuration, &upload.location, &upload.upload_id, &parts)
+                    .await?;
+            } else {
+                let _ = transport
+                    .abort_multipart(&configuration, &upload.location, &upload.upload_id)
+                    .await;
+            }
+        }
+        self.report_completion(
+            id,
+            BackupCompletionReport {
+                success: report.successful,
+                size_bytes: report.size,
+                checksum: report.checksum,
+                location,
+                completed_at: None,
+                reason: None,
+            },
+        )
+        .await
+    }
+
+    /// Record a node's restore report and update the restore, server, and
+    /// backup.
+    ///
+    /// # Errors
+    ///
+    /// Returns `403` for a foreign node, `404` for an unknown backup or
+    /// server, and propagates storage failures.
+    pub async fn remote_report_restore(
+        &self,
+        node: NodeId,
+        id: BackupId,
+        successful: bool,
+    ) -> Result<(), DomainError> {
+        let backup = self.backup_record(id).await?;
+        let mut records = self.restores.list_all().await?;
+        records.retain(|record| record.backup_id() == Some(id));
+        records.sort_by_key(domain_backups::RestoreRecord::created_at);
+        let restore = records
+            .iter()
+            .rev()
+            .find(|record| record.is_in_progress())
+            .or_else(|| records.last())
+            .cloned();
+        let server_id = restore
+            .as_ref()
+            .map_or(backup.server_id(), domain_backups::RestoreRecord::server_id);
+        let mut server = self
+            .servers
+            .find_by_id(server_id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("server"))?;
+        if server.node_id() != node {
+            return Err(DomainError::Forbidden);
+        }
+        let now = self.clock.now();
+        if successful {
+            let outcome = if server.status() == ServerStatus::RestoringBackup {
+                server.complete_restore()
+            } else {
+                Ok(())
+            };
+            if let Err(error) = &outcome {
+                let _ = server.fail_restore(error.to_string());
+            }
+            self.servers.update(&server).await?;
+            if let Some(mut restore) = restore {
+                if restore.status() == domain_backups::RestoreStatus::Pending {
+                    let _ = restore.start(now);
+                }
+                let _ = restore.complete(now);
+                self.restores.update(&restore).await?;
+            }
+            let mut backup = backup;
+            backup.mark_restored();
+            self.backups.update(&backup).await?;
+            self.record_activity(
+                None,
+                "backup:restore.complete",
+                server.id(),
+                serde_json::json!({ "backup": backup.id().to_string() }),
+            )
+            .await?;
+            self.notify_restore(&server, outcome.map_err(|error| error.to_string()))
+                .await;
+        } else {
+            let reason = "the node reported a failed restore".to_owned();
+            if server.status() == ServerStatus::RestoringBackup {
+                let _ = server.fail_restore(reason.clone());
+                self.servers.update(&server).await?;
+            }
+            if let Some(mut restore) = restore {
+                let _ = restore.fail(reason.clone(), now);
+                self.restores.update(&restore).await?;
+            }
+            self.record_activity(
+                None,
+                "backup:restore.fail",
+                server.id(),
+                serde_json::json!({
+                    "backup": backup.id().to_string(),
+                    "reason": reason,
+                }),
+            )
+            .await?;
+            self.notify_restore(&server, Err(reason)).await;
+        }
+        Ok(())
+    }
+
+    /// Move listed backups with a transferred server and delete the unlisted
+    /// backups the old node holds, asking it to delete its archive copy.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn settle_transfer_backups(
+        &self,
+        server_id: ServerId,
+        old_node: NodeId,
+        new_node: NodeId,
+        listed: &[String],
+    ) -> Result<(), DomainError> {
+        let server = self.servers.find_by_id(server_id).await?;
+        for backup in self.backups.list_by_server(server_id).await? {
+            if listed.iter().any(|id| id == &backup.id().to_string()) {
+                continue;
+            }
+            let mut held_by_old_node = false;
+            if let Some(host_id) = backup.host_id()
+                && let Some(host) = self.hosts.find_by_id(host_id).await?
+            {
+                held_by_old_node =
+                    host.associates_node(old_node) && !host.associates_node(new_node);
+            } else if let Some(destination_id) = backup.destination_id()
+                && let Some(destination) = self.destinations.find_by_id(destination_id).await?
+            {
+                held_by_old_node = destination.nodes().contains(&old_node)
+                    && !destination.nodes().contains(&new_node);
+            }
+            if !held_by_old_node {
+                continue;
+            }
+            if let Some(host_id) = backup.host_id()
+                && let Some(archive_path) = backup.archive_path()
+                && let Some(host) = self.hosts.find_by_id(host_id).await?
+                && let Some(server) = &server
+                && let Some(provider_id) = server.provider_id()
+            {
+                let store = self.backup_store(&host, archive_path)?;
+                let gateway = self.gateway.clone();
+                let parity: &dyn NodeGatewayParity = gateway.as_ref();
+                let _ = parity
+                    .delete_backup(old_node, provider_id, &backup.id().to_string(), &store)
+                    .await;
+            }
+            self.backups.delete(backup.id()).await?;
+        }
+        Ok(())
+    }
+}
+
+/// The archive location of a backup, defaulting to the node's path convention.
+fn archive_location(backup: &Backup, server: &Server) -> String {
+    backup.archive_path().map_or_else(
+        || format!("{}/{}.tar.gz", server.id(), backup.id()),
+        ToOwned::to_owned,
+    )
+}
+
+/// The part size and count for an archive of `size` bytes.
+fn upload_plan(size: u64) -> Result<(u64, u32), DomainError> {
+    let needed = size.max(1).div_ceil(MAX_PARTS);
+    let part_size = needed.max(MIN_PART_SIZE);
+    if part_size > MAX_PART_SIZE {
+        return Err(DomainError::validation(
+            "size",
+            "the archive is too large for a multipart upload",
+        ));
+    }
+    let part_count = size.max(1).div_ceil(part_size);
+    let part_count = u32::try_from(part_count)
+        .map_err(|_| DomainError::validation("size", "the archive needs too many upload parts"))?;
+    Ok((part_size, part_count))
 }
 
 fn restore_properties(restore: &RestoreRecord) -> serde_json::Value {

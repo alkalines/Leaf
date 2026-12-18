@@ -39,6 +39,7 @@ members = [
     "crates/http/http-sessions",
     "crates/http/http-users",
     "crates/http/http-nodes",
+    "crates/http/http-remote",
     "crates/http/http-servers",
     "crates/node/agent-core",
     "crates/node/agent-grpc",
@@ -208,6 +209,7 @@ http-sso = { path = "crates/http/http-sso" }
 http-sessions = { path = "crates/http/http-sessions" }
 http-users = { path = "crates/http/http-users" }
 http-nodes = { path = "crates/http/http-nodes" }
+http-remote = { path = "crates/http/http-remote" }
 http-servers = { path = "crates/http/http-servers" }
 agent-core = { path = "crates/node/agent-core" }
 agent-grpc = { path = "crates/node/agent-grpc" }

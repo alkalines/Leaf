@@ -773,23 +773,26 @@ async fn build_state(
         Arc::new(PgEggCatalogCache::new(connection.clone())),
         Arc::new(JsonEggDocumentImporter),
     ));
-    let server_service = Arc::new(ServerService::new(
-        servers.clone(),
-        nodes.clone(),
-        queue.clone(),
-        gateway.clone(),
-        Arc::new(PgConsoleSessionRepository::new(connection.clone())),
-        cipher.clone(),
-        networking.clone(),
-        Arc::new(PgVpsPlanRepository::new(connection.clone())),
-        Arc::new(PgVolumeRepository::new(connection.clone())),
-        Arc::new(PgVpcRepository::new(connection.clone())),
-        audit_logs.clone(),
-        Arc::new(PgPassthroughDeviceRepository::new(connection.clone())),
-        activity_service.clone(),
-        Arc::new(PgBackupRepository::new(connection.clone())),
-        Arc::new(PgRestoreRepository::new(connection.clone())),
-    ));
+    let server_service = Arc::new(
+        ServerService::new(
+            servers.clone(),
+            nodes.clone(),
+            queue.clone(),
+            gateway.clone(),
+            Arc::new(PgConsoleSessionRepository::new(connection.clone())),
+            cipher.clone(),
+            networking.clone(),
+            Arc::new(PgVpsPlanRepository::new(connection.clone())),
+            Arc::new(PgVolumeRepository::new(connection.clone())),
+            Arc::new(PgVpcRepository::new(connection.clone())),
+            audit_logs.clone(),
+            Arc::new(PgPassthroughDeviceRepository::new(connection.clone())),
+            activity_service.clone(),
+            Arc::new(PgBackupRepository::new(connection.clone())),
+            Arc::new(PgRestoreRepository::new(connection.clone())),
+        )
+        .with_clock(Arc::clone(&clock)),
+    );
     let sftp_credentials = Arc::new(PgSftpCredentialRepository::new(connection.clone()));
     let sftp_sessions = Arc::new(sftp::SftpSessions::new(sftp_credentials.clone()));
     let rate_limiter = Arc::new(app_access::RateLimiter::new(
@@ -807,6 +810,7 @@ async fn build_state(
             rate_limiter.clone(),
             activity_service.clone(),
         )
+        .with_clock(Arc::clone(&clock))
         .with_notifier(notifications.clone()),
     );
     let tools = Arc::new(ToolsService::new(
@@ -911,6 +915,7 @@ async fn build_state(
             transfer_signer.clone(),
             Arc::clone(&clock),
         )
+        .with_archive_transport(Arc::new(panel_adapters::S3BackupTransport))
         .with_notifier(notifications.clone())
         .with_extension_points(Arc::clone(&extensions))
         .with_host_resolver(Arc::new(panel_adapters::SystemHostResolver)),
@@ -1271,6 +1276,7 @@ fn app(
         .merge(http_sessions::router().layer(GovernorLayer::new(governor)))
         .merge(http_users::router())
         .merge(http_nodes::router())
+        .merge(http_remote::router())
         .merge(http_servers::router())
         .merge(http_access::router())
         .merge(http_settings::router())

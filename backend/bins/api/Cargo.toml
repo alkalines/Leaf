@@ -72,6 +72,7 @@ http-sso.workspace = true
 http-sessions.workspace = true
 http-users.workspace = true
 http-nodes.workspace = true
+http-remote.workspace = true
 http-servers.workspace = true
 http-media.workspace = true
 http-ops.workspace = true

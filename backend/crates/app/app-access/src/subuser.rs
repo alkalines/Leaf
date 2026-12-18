@@ -1,7 +1,9 @@
 //! `SubuserService`: server subuser management and the server permission
 //! catalog.
 
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::net::{IpAddr, Ipv4Addr};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use app_auth::PasswordHasher;
 use domain_access::{
@@ -10,15 +12,55 @@ use domain_access::{
 };
 use domain_notifications::{NotificationEvent, Notifier};
 use domain_servers::{Server, ServerOwner, ServerRepository};
-use domain_users::{Email, User, UserRepository};
+use domain_users::{Email, User, UserRepository, Username};
+use jiff::{SignedDuration, Timestamp};
+use leaf_kernel::clock::{Clock, SystemClock};
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{ServerId, UserId};
+use leaf_kernel::id::{NodeId, ServerId, UserId};
 
 use crate::ratelimit::{RateLimitAction, RateLimitRequest, RateLimitSubject, RateLimiter};
-use app_operations::{ActivityDraft, ActivitySink};
+use app_operations::{ActivityDraft, ActivitySink, ActivitySubject};
 use rand::distr::{Alphanumeric, SampleString};
 
 use crate::actor::Actor;
+
+/// How many failed SFTP logins inside the window trigger throttling.
+pub const SFTP_FAILURE_LIMIT: usize = 5;
+/// The window in which failed SFTP logins count toward throttling, in seconds.
+pub const SFTP_FAILURE_WINDOW_SECS: i64 = 60;
+
+/// What Wings posts to authenticate an SFTP login.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SftpLoginRequest {
+    /// `password` or `public_key`.
+    pub kind: String,
+    /// `user.server` with the server's full or short identifier.
+    pub username: String,
+    /// The password, or the authorized key line for `public_key`.
+    pub password: String,
+    /// The client address, when reported.
+    pub ip: Option<String>,
+}
+
+/// The outcome of one SFTP login attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SftpLoginOutcome {
+    /// The login was accepted with the server and effective permissions.
+    Accepted {
+        /// The server the login reaches.
+        server: ServerId,
+        /// The account username.
+        user: String,
+        /// The effective permission names.
+        permissions: Vec<String>,
+    },
+    /// The username, server, password, or key did not match.
+    InvalidCredentials,
+    /// The account exists but lacks `file.sftp`.
+    Denied,
+    /// Too many failures inside the throttle window.
+    Throttled,
+}
 
 /// A subuser assignment together with the account's email address.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +82,8 @@ pub struct SubuserService {
     rate_limiter: Arc<RateLimiter>,
     activity: Arc<dyn ActivitySink>,
     notifier: Option<Arc<dyn Notifier>>,
+    clock: Arc<dyn Clock>,
+    sftp_failures: Mutex<BTreeMap<String, Vec<Timestamp>>>,
 }
 
 impl SubuserService {
@@ -69,7 +113,16 @@ impl SubuserService {
             rate_limiter,
             activity,
             notifier: None,
+            clock: Arc::new(SystemClock),
+            sftp_failures: Mutex::default(),
         }
+    }
+
+    /// Read time from `clock` instead of the system clock.
+    #[must_use]
+    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+        self.clock = clock;
+        self
     }
 
     /// Attach the notifier used for subuser and account events.
@@ -498,6 +551,157 @@ impl SubuserService {
             .await?
             .ok_or_else(|| DomainError::not_found("server"))
     }
+    /// Validate one SFTP login from a node for a server on that node.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn authenticate_sftp(
+        &self,
+        node: NodeId,
+        request: &SftpLoginRequest,
+    ) -> Result<SftpLoginOutcome, DomainError> {
+        let now = self.clock.now();
+        if self.sftp_throttled(&request.username, now) {
+            return Ok(SftpLoginOutcome::Throttled);
+        }
+        let outcome = self.validate_sftp(node, request).await?;
+        match outcome {
+            SftpLoginOutcome::Accepted { .. } => {
+                self.sftp_failures
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&request.username);
+            }
+            SftpLoginOutcome::InvalidCredentials | SftpLoginOutcome::Denied => {
+                self.record_sftp_failure(&request.username, now);
+            }
+            SftpLoginOutcome::Throttled => {}
+        }
+        Ok(outcome)
+    }
+
+    async fn validate_sftp(
+        &self,
+        node: NodeId,
+        request: &SftpLoginRequest,
+    ) -> Result<SftpLoginOutcome, DomainError> {
+        let Some((username_text, server_ref)) = request.username.rsplit_once('.') else {
+            return Ok(SftpLoginOutcome::InvalidCredentials);
+        };
+        let Ok(username) = username_text.parse::<Username>() else {
+            return Ok(SftpLoginOutcome::InvalidCredentials);
+        };
+        let Some(server) = self
+            .servers
+            .list_by_node(node)
+            .await?
+            .into_iter()
+            .find(|server| {
+                server.id().to_string() == server_ref || server.short_id() == server_ref
+            })
+        else {
+            return Ok(SftpLoginOutcome::InvalidCredentials);
+        };
+        let Some(user) = self.users.find_by_username(&username).await? else {
+            return Ok(SftpLoginOutcome::InvalidCredentials);
+        };
+
+        let authenticated = match request.kind.as_str() {
+            "public_key" => registered_ssh_keys(&user)
+                .iter()
+                .any(|key| key.trim() == request.password.trim()),
+            "password" => self.hasher.verify(&request.password, user.password_hash()),
+            _ => false,
+        };
+        if !authenticated {
+            return Ok(SftpLoginOutcome::InvalidCredentials);
+        }
+
+        if user.is_admin()
+            || matches!(server.owner(), ServerOwner::User(owner) if owner == user.id())
+        {
+            return Ok(SftpLoginOutcome::Accepted {
+                server: server.id(),
+                user: username_text.to_owned(),
+                permissions: vec!["*".to_owned()],
+            });
+        }
+        let Some(subuser) = self
+            .subusers
+            .find_by_server_and_user(server.id(), user.id())
+            .await?
+        else {
+            return Ok(SftpLoginOutcome::InvalidCredentials);
+        };
+        if !subuser.permissions().contains(ServerPermission::FileSftp) {
+            let ip = request
+                .ip
+                .as_deref()
+                .and_then(|text| text.parse::<IpAddr>().ok())
+                .unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+            self.activity
+                .record(
+                    ActivityDraft::new(
+                        "server:sftp.deny",
+                        vec![ActivitySubject::server(server.id())],
+                    )
+                    .with_actor(user.id())
+                    .with_ip(ip)
+                    .with_properties(serde_json::json!({
+                        "reason": "the user lacks file.sftp",
+                        "user": username_text,
+                    })),
+                )
+                .await?;
+            return Ok(SftpLoginOutcome::Denied);
+        }
+        Ok(SftpLoginOutcome::Accepted {
+            server: server.id(),
+            user: username_text.to_owned(),
+            permissions: subuser
+                .permissions()
+                .iter()
+                .map(|permission| permission.as_str().to_owned())
+                .collect(),
+        })
+    }
+
+    fn sftp_throttled(&self, key: &str, now: Timestamp) -> bool {
+        let mut failures = self
+            .sftp_failures
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(entries) = failures.get_mut(key) else {
+            return false;
+        };
+        let cutoff = now - SignedDuration::from_secs(SFTP_FAILURE_WINDOW_SECS);
+        entries.retain(|at| *at > cutoff);
+        entries.len() >= SFTP_FAILURE_LIMIT
+    }
+
+    fn record_sftp_failure(&self, key: &str, now: Timestamp) {
+        self.sftp_failures
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(key.to_owned())
+            .or_default()
+            .push(now);
+    }
+}
+
+/// The SSH public keys registered in a user's profile customization.
+fn registered_ssh_keys(user: &User) -> Vec<String> {
+    user.profile()
+        .customization()
+        .and_then(|value| value.get("ssh_keys"))
+        .and_then(serde_json::Value::as_array)
+        .map_or_default(|keys| {
+            keys.iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(ToOwned::to_owned)
+                .collect()
+        })
 }
 
 fn build_access(

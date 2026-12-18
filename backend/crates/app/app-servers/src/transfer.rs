@@ -402,6 +402,47 @@ impl TransferService {
         Ok(())
     }
 
+    /// Fail every active transfer involving `node` and release its reserved
+    /// allocations.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn fail_for_node(
+        &self,
+        node: NodeId,
+        reason: &str,
+    ) -> Result<Vec<Transfer>, DomainError> {
+        let mut failed = Vec::new();
+        for mut transfer in self.transfers.list().await? {
+            if !transfer.is_active()
+                || (transfer.source_node() != node && transfer.target_node() != node)
+            {
+                continue;
+            }
+            transfer.fail(reason.to_owned(), self.clock.now());
+            self.transfers.update(&transfer).await?;
+            for claimed in transfer.allocations() {
+                let _ = self.servers.release_allocation(*claimed).await;
+            }
+            if let Some(mut server) = self.servers.find_by_id(transfer.server_id()).await? {
+                server.fail_migrate(reason);
+                self.servers.update(&server).await?;
+            }
+            self.record_activity(
+                None,
+                "server:transfer.fail",
+                vec![app_operations::ActivitySubject::server(
+                    transfer.server_id(),
+                )],
+                serde_json::json!({ "reason": reason }),
+            )
+            .await?;
+            failed.push(transfer);
+        }
+        Ok(failed)
+    }
+
     /// Cancel an active transfer.
     ///
     /// # Errors

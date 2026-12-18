@@ -13,6 +13,63 @@ use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::ServerId;
 
+/// The S3 multipart operations a backup store transport serves.
+///
+/// The panel keeps the host configuration and presigns the parts Wings uploads;
+/// the adapter talks to the S3-compatible endpoint.
+#[async_trait]
+pub trait BackupArchiveTransport: Send + Sync {
+    /// Start a multipart upload for `location`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unavailable`] when the store cannot be reached.
+    async fn start_multipart(
+        &self,
+        configuration: &std::collections::BTreeMap<String, String>,
+        location: &str,
+    ) -> Result<String, DomainError>;
+
+    /// Presign the URL for one upload part.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for an unsafe location.
+    fn presign_upload_part(
+        &self,
+        configuration: &std::collections::BTreeMap<String, String>,
+        location: &str,
+        upload_id: &str,
+        part_number: u32,
+        expires_seconds: u64,
+    ) -> Result<String, DomainError>;
+
+    /// Complete a multipart upload with the uploaded parts.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unavailable`] when the store refuses or cannot be
+    /// reached.
+    async fn complete_multipart(
+        &self,
+        configuration: &std::collections::BTreeMap<String, String>,
+        location: &str,
+        upload_id: &str,
+        parts: &[(u32, String)],
+    ) -> Result<(), DomainError>;
+
+    /// Abort a multipart upload.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unavailable`] when the store cannot be reached.
+    async fn abort_multipart(
+        &self,
+        configuration: &std::collections::BTreeMap<String, String>,
+        location: &str,
+        upload_id: &str,
+    ) -> Result<(), DomainError>;
+}
 /// Creates a backup for a server when a schedule fires.
 #[async_trait]
 pub trait ScheduledBackup: Send + Sync {

@@ -24,7 +24,7 @@ use domain_nodes::gateway::ConsoleFrame;
 use domain_organizations::MemberRole;
 use domain_servers::{
     Allocation, PowerAction, PowerActionRecord, PowerActionStatus, Server, ServerKind, ServerOwner,
-    ServerSpec,
+    ServerSpec, ServerStatus,
 };
 use futures::{SinkExt, StreamExt};
 use http_core::{ApiError, AppState, CurrentUser, Page, PageQuery};
@@ -440,7 +440,12 @@ pub async fn list(
         .collect();
 
     Ok(Json(
-        query.page.paginate(matching.iter().map(view).collect()),
+        query.page.paginate(
+            matching
+                .iter()
+                .map(|server| view_with_status(server, state.servers.effective_status(server)))
+                .collect(),
+        ),
     ))
 }
 
@@ -487,7 +492,12 @@ pub async fn admin_list(
         .map_err(ApiError::from)?;
 
     Ok(Json(
-        query.page.paginate(servers.iter().map(view).collect()),
+        query.page.paginate(
+            servers
+                .iter()
+                .map(|server| view_with_status(server, state.servers.effective_status(server)))
+                .collect(),
+        ),
     ))
 }
 
@@ -885,7 +895,10 @@ pub async fn get(
     let (server, _) =
         actor_for_server(&state, user.id, user.permissions, user.is_admin, id, &[]).await?;
 
-    Ok(Json(view(&server)))
+    Ok(Json(view_with_status(
+        &server,
+        state.servers.effective_status(&server),
+    )))
 }
 
 /// `PATCH /servers/{id}`: rename a server.
@@ -1443,6 +1456,10 @@ fn parse_owner(owner_type: &str, owner_id: &str) -> Result<ServerOwner, ApiError
 }
 
 pub(crate) fn view(server: &Server) -> ServerView {
+    view_with_status(server, server.status())
+}
+
+pub(crate) fn view_with_status(server: &Server, status: ServerStatus) -> ServerView {
     let spec = server.spec();
     let caps = server.speed_caps();
     let advanced = server.advanced();
@@ -1467,7 +1484,7 @@ pub(crate) fn view(server: &Server) -> ServerView {
         docker_labels: server.docker_labels().clone(),
         name: server.name().to_string(),
         kind: server.kind().as_str().to_owned(),
-        status: server.status().as_str().to_owned(),
+        status: status.as_str().to_owned(),
         error_reason: server.error_reason().map(std::borrow::ToOwned::to_owned),
         cores: spec.cores(),
         memory_mb: spec.memory_mb(),

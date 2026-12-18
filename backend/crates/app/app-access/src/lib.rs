@@ -14,4 +14,4 @@ pub use ratelimit::{
     RateLimiter,
 };
 pub use service::{AccessService, NewRole, RoleChanges};
-pub use subuser::{SubuserEntry, SubuserService};
+pub use subuser::{SftpLoginOutcome, SftpLoginRequest, SubuserEntry, SubuserService};

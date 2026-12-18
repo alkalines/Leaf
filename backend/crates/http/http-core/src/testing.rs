@@ -42,7 +42,7 @@ use domain_access::{Permission, RoleRepository};
 use domain_backups::fakes::{
     FakeHostResolver, InMemoryBackupHostRepository, InMemoryBackupPlanRepository,
     InMemoryBackupRepository, InMemoryBackupServerRepository, InMemoryBackupSettingsRepository,
-    InMemoryRestoreRepository,
+    InMemoryRestoreRepository, RecordingBackupArchiveTransport,
 };
 use domain_databases::fakes::{
     FakeDatabaseHost, InMemoryDatabaseHostRepository, InMemoryServerDatabaseRepository,
@@ -71,7 +71,8 @@ use domain_notifications::fakes::{
     InMemoryNotificationPreferenceRepository, InMemoryNotificationSettings,
 };
 use domain_operations::fakes::{
-    InMemoryAuditLogRepository, InMemoryMonitoringRepository, InMemoryTaskRepository,
+    InMemoryActivityRepository, InMemoryAuditLogRepository, InMemoryMonitoringRepository,
+    InMemoryTaskRepository,
 };
 use domain_ops::HealthConfig;
 use domain_ops::fakes::{FakeHealthProbe, FakePanelLogUploader, InMemoryPanelLogStore};
@@ -401,18 +402,21 @@ pub struct Harness {
     pub catalog_source: Arc<FakeEggCatalogSource>,
     /// The egg catalog cache.
     pub catalog_cache: Arc<InMemoryEggCatalogCache>,
+    /// The backup records the service stores.
+    pub backup_records: Arc<InMemoryBackupRepository>,
+    /// The activity records the services append.
+    pub activities: Arc<InMemoryActivityRepository>,
+    /// The S3 multipart transport fake behind the backup service.
+    pub archive_transport: Arc<RecordingBackupArchiveTransport>,
     /// The backup hosts the service stores.
     pub backup_hosts: Arc<InMemoryBackupHostRepository>,
     /// The backup settings the service reads.
     pub backup_settings: Arc<InMemoryBackupSettingsRepository>,
-    /// The mounts the service stores.
     pub mounts: Arc<domain_mounts::fakes::InMemoryMountRepository>,
     /// The restore lifecycle records the service stores.
     pub restores: Arc<InMemoryRestoreRepository>,
     /// The transfer batches the service stores.
     pub transfer_batches: Arc<domain_servers::fakes::InMemoryTransferBatchRepository>,
-    /// The backup records the service stores.
-    pub backup_records: Arc<InMemoryBackupRepository>,
     /// The panel log files behind the log service.
     pub panel_logs: Arc<InMemoryPanelLogStore>,
     /// The support endpoint fake behind the log service.
@@ -472,8 +476,9 @@ impl Harness {
         let revoker = Arc::new(RecordingSftpRevoker::default());
         let access_events = Arc::new(InMemoryAccessEvents::default());
 
+        let activities = Arc::new(InMemoryActivityRepository::default());
         let activity_service = Arc::new(app_operations::ActivityService::new(
-            Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
+            activities.clone(),
             Arc::clone(&clock),
         ));
         let auth = Arc::new(
@@ -535,23 +540,26 @@ impl Harness {
             transfer_signer.clone(),
         ));
         let restores = Arc::new(InMemoryRestoreRepository::default());
-        let server_service = Arc::new(ServerService::new(
-            servers.clone(),
-            nodes.clone(),
-            jobs.clone(),
-            gateway.clone(),
-            Arc::new(domain_servers::fakes::InMemoryConsoleSessionRepository::default()),
-            Arc::new(FakeCipher),
-            Arc::new(domain_servers::addresses::FakeAddressAllocator::new()),
-            Arc::new(InMemoryVpsPlanRepository::default()),
-            Arc::new(InMemoryVolumeRepository::default()),
-            Arc::new(InMemoryVpcRepository::default()),
-            audit_logs.clone(),
-            Arc::new(InMemoryPassthroughDeviceRepository::default()),
-            activity_service.clone(),
-            backup_records.clone(),
-            restores.clone(),
-        ));
+        let server_service = Arc::new(
+            ServerService::new(
+                servers.clone(),
+                nodes.clone(),
+                jobs.clone(),
+                gateway.clone(),
+                Arc::new(domain_servers::fakes::InMemoryConsoleSessionRepository::default()),
+                Arc::new(FakeCipher),
+                Arc::new(domain_servers::addresses::FakeAddressAllocator::new()),
+                Arc::new(InMemoryVpsPlanRepository::default()),
+                Arc::new(InMemoryVolumeRepository::default()),
+                Arc::new(InMemoryVpcRepository::default()),
+                audit_logs.clone(),
+                Arc::new(InMemoryPassthroughDeviceRepository::default()),
+                activity_service.clone(),
+                backup_records.clone(),
+                restores.clone(),
+            )
+            .with_clock(Arc::clone(&clock)),
+        );
         let rate_limiter = Arc::new(app_access::RateLimiter::new(
             app_access::RateLimitPolicies::default(),
             Arc::clone(&clock),
@@ -567,6 +575,7 @@ impl Harness {
                 rate_limiter.clone(),
                 activity_service.clone(),
             )
+            .with_clock(Arc::clone(&clock))
             .with_notifier(notifications.clone()),
         );
         let templates = Arc::new(InMemoryTemplateRepository::default());
@@ -608,6 +617,7 @@ impl Harness {
         ));
         let backup_hosts = Arc::new(InMemoryBackupHostRepository::default());
         let backup_settings = Arc::new(InMemoryBackupSettingsRepository::default());
+        let archive_transport = Arc::new(RecordingBackupArchiveTransport::default());
         let backups = Arc::new(
             BackupService::new(
                 Arc::new(InMemoryBackupServerRepository::default()),
@@ -625,6 +635,7 @@ impl Harness {
                 transfer_signer.clone(),
                 Arc::clone(&clock),
             )
+            .with_archive_transport(archive_transport.clone())
             .with_notifier(notifications.clone())
             .with_extension_points(Arc::clone(&extensions))
             .with_host_resolver(Arc::new(FakeHostResolver::default())),
@@ -946,6 +957,8 @@ impl Harness {
             clock,
             fixed_clock,
             transfer_batches,
+            activities,
+            archive_transport,
             backup_hosts,
             backup_settings,
             mounts: mount_repo,

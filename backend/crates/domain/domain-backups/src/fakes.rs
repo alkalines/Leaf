@@ -14,8 +14,8 @@ use crate::destination::{
 };
 use crate::host::{BackupHost, BackupSettings};
 use crate::ports::{
-    BackupHostRepository, BackupPlanRepository, BackupRepository, BackupServerRepository,
-    BackupSettingsRepository, RestoreRepository, ScheduledBackup,
+    BackupArchiveTransport, BackupHostRepository, BackupPlanRepository, BackupRepository,
+    BackupServerRepository, BackupSettingsRepository, RestoreRepository, ScheduledBackup,
 };
 use crate::restore::RestoreRecord;
 use crate::source::HostResolver;
@@ -363,5 +363,84 @@ impl HostResolver for FakeHostResolver {
             .get(&host.to_ascii_lowercase())
             .cloned()
             .ok_or_else(|| DomainError::validation("url", "the URL host could not be resolved"))
+    }
+}
+
+/// One completed upload the fake transport recorded.
+type CompletedUpload = (String, String, Vec<(u32, String)>);
+
+/// A [`BackupArchiveTransport`] that records every multipart operation.
+#[derive(Debug, Default)]
+pub struct RecordingBackupArchiveTransport {
+    started: Mutex<Vec<(String, String)>>,
+    completed: Mutex<Vec<CompletedUpload>>,
+    aborted: Mutex<Vec<(String, String)>>,
+}
+
+impl RecordingBackupArchiveTransport {
+    /// The `(location, upload_id)` pairs started so far.
+    #[must_use]
+    pub fn started(&self) -> Vec<(String, String)> {
+        lock(&self.started).clone()
+    }
+
+    /// The `(location, upload_id, parts)` completions so far.
+    #[must_use]
+    pub fn completed(&self) -> Vec<CompletedUpload> {
+        lock(&self.completed).clone()
+    }
+
+    /// The `(location, upload_id)` aborts so far.
+    #[must_use]
+    pub fn aborted(&self) -> Vec<(String, String)> {
+        lock(&self.aborted).clone()
+    }
+}
+
+#[async_trait]
+impl BackupArchiveTransport for RecordingBackupArchiveTransport {
+    async fn start_multipart(
+        &self,
+        _configuration: &BTreeMap<String, String>,
+        location: &str,
+    ) -> Result<String, DomainError> {
+        let mut started = lock(&self.started);
+        let upload_id = format!("upload-{}", started.len() + 1);
+        started.push((location.to_owned(), upload_id.clone()));
+        Ok(upload_id)
+    }
+
+    fn presign_upload_part(
+        &self,
+        _configuration: &BTreeMap<String, String>,
+        location: &str,
+        upload_id: &str,
+        part_number: u32,
+        expires_seconds: u64,
+    ) -> Result<String, DomainError> {
+        Ok(format!(
+            "https://s3.example/{location}?uploadId={upload_id}&partNumber={part_number}&X-Amz-Expires={expires_seconds}&X-Amz-Signature=test"
+        ))
+    }
+
+    async fn complete_multipart(
+        &self,
+        _configuration: &BTreeMap<String, String>,
+        location: &str,
+        upload_id: &str,
+        parts: &[(u32, String)],
+    ) -> Result<(), DomainError> {
+        lock(&self.completed).push((location.to_owned(), upload_id.to_owned(), parts.to_vec()));
+        Ok(())
+    }
+
+    async fn abort_multipart(
+        &self,
+        _configuration: &BTreeMap<String, String>,
+        location: &str,
+        upload_id: &str,
+    ) -> Result<(), DomainError> {
+        lock(&self.aborted).push((location.to_owned(), upload_id.to_owned()));
+        Ok(())
     }
 }

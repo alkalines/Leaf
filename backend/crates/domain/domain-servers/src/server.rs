@@ -727,6 +727,29 @@ impl Server {
         Ok(())
     }
 
+    /// Record an install or reinstall failure, choosing the failed state from
+    /// the report's own reinstall flag.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when no install is running.
+    pub fn fail_install_marked(
+        &mut self,
+        reinstall: bool,
+        reason: impl Into<String>,
+    ) -> Result<(), DomainError> {
+        if self.status != ServerStatus::Installing {
+            return Err(Self::rejected(self.status, ServerStatus::Installing));
+        }
+        self.status = if reinstall {
+            ServerStatus::ReinstallFailed
+        } else {
+            ServerStatus::InstallFailed
+        };
+        self.error_reason = Some(reason.into());
+        Ok(())
+    }
+
     /// Whether the server is in a conflict state that refuses user actions.
     #[must_use]
     pub fn is_conflict(&self) -> bool {

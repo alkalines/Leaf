@@ -4192,6 +4192,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "http-remote"
+version = "0.1.0"
+dependencies = [
+ "app-access",
+ "app-backups",
+ "app-eggs",
+ "app-nodes",
+ "app-operations",
+ "app-servers",
+ "axum",
+ "domain-access",
+ "domain-backups",
+ "domain-eggs",
+ "domain-nodes",
+ "domain-notifications",
+ "domain-operations",
+ "domain-servers",
+ "domain-users",
+ "http-core",
+ "http-servers",
+ "http-sessions",
+ "http-users",
+ "jiff 1.1.1",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower",
+ "tower-sessions",
+ "workspace-hack",
+]
+
+[[package]]
 name = "http-servers"
 version = "0.1.0"
 dependencies = [
@@ -5106,6 +5139,7 @@ dependencies = [
  "http-ops",
  "http-organizations",
  "http-platform",
+ "http-remote",
  "http-servers",
  "http-sessions",
  "http-settings",
@@ -6017,6 +6051,7 @@ dependencies = [
  "domain-platform",
  "domain-users",
  "flate2",
+ "hmac 0.13.0",
  "instant-acme",
  "jiff 1.1.1",
  "ldap3",
@@ -6030,11 +6065,13 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_yaml",
+ "sha2 0.11.3",
  "sqlx",
  "sysinfo",
  "tar",
  "tokio",
  "tracing",
+ "url",
  "workspace-hack",
  "x509-parser",
 ]
