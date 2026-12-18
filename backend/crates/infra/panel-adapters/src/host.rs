@@ -2,7 +2,7 @@
 
 use std::process::Command;
 
-use domain_platform::{HostInfo, PanelHost, ServiceState};
+use domain_platform::{HostInfo, PanelHost, ServiceState, UpdateReadiness};
 use leaf_kernel::error::DomainError;
 
 /// Reads host facts from `sysinfo` and reports panel services through
@@ -161,4 +161,77 @@ impl PanelHost for SystemPanelHost {
             .map(|_child| ())
             .map_err(|error| DomainError::unavailable(format!("scheduling the restart: {error}")))
     }
+
+    fn update_readiness(&self) -> Result<UpdateReadiness, DomainError> {
+        let tools_available =
+            tool_available("systemctl", &["--version"]) && tool_available("sh", &["-c", "true"]);
+        let disks = sysinfo::Disks::new_with_refreshed_list()
+            .map_err(|error| DomainError::unavailable(format!("host disks: {error}")))?;
+        let free_disk_gb = disks
+            .iter()
+            .map(sysinfo::Disk::available_space)
+            .max()
+            .unwrap_or(0)
+            / (1024 * 1024 * 1024);
+        Ok(UpdateReadiness {
+            tools_available,
+            free_disk_gb,
+        })
+    }
+
+    fn install_dependencies(&self, _version: &str) -> Result<(), DomainError> {
+        // The panel binary is self-contained; the external updater stages any
+        // package-specific dependencies during replacement.
+        Ok(())
+    }
+
+    fn incompatible_enabled_extensions(
+        &self,
+        _target_version: &str,
+    ) -> Result<Vec<String>, DomainError> {
+        // No extension runtime is loaded in this build, so no enabled
+        // extension can declare an incompatibility yet.
+        Ok(Vec::new())
+    }
+
+    fn store_update_backup(&self, version: &str, backup: &[u8]) -> Result<(), DomainError> {
+        Self::validate_version(version)?;
+        std::fs::create_dir_all(&self.updates_dir)
+            .map_err(|error| DomainError::unavailable(format!("update directory: {error}")))?;
+        let path = std::path::Path::new(&self.updates_dir).join(format!("{version}.backup"));
+        std::fs::write(&path, backup).map_err(|error| {
+            DomainError::unavailable(format!("storing the update backup: {error}"))
+        })
+    }
+
+    fn rollback(&self, version: &str) -> Result<(), DomainError> {
+        Self::validate_version(version)?;
+        let root = std::path::Path::new(&self.updates_dir);
+        let package = root.join(format!("{version}.pkg"));
+        if let Err(error) = std::fs::remove_file(&package)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(DomainError::unavailable(format!(
+                "removing the staged update: {error}"
+            )));
+        }
+        let directory = root.join(version);
+        if let Err(error) = std::fs::remove_dir_all(&directory)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(DomainError::unavailable(format!(
+                "removing the staged update: {error}"
+            )));
+        }
+        Ok(())
+    }
+}
+
+fn tool_available(program: &str, args: &[&str]) -> bool {
+    Command::new(program)
+        .args(args)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }

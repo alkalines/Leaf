@@ -425,6 +425,21 @@ impl PlatformService {
         Self::refuse_write(&operations, actor_is_admin)
     }
 
+    /// Whether `presented` matches the active maintenance bypass credential.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn maintenance_bypass_valid(&self, presented: &str) -> Result<bool, DomainError> {
+        let Some(setting) = self.settings.find("panel.maintenance_bypass").await? else {
+            return Ok(false);
+        };
+        Ok(constant_time_eq(
+            setting.value().as_bytes(),
+            presented.as_bytes(),
+        ))
+    }
+
     // --- Notices, email ------------------------------------------------------
 
     /// Create a notice.
@@ -957,3 +972,14 @@ fn device_kind_name(kind: DeviceKind) -> &'static str {
 
 /// Reference a server group id type so the import stays used.
 const _: fn(ServerGroupId) = |_| {};
+
+/// Compare two secrets without short-circuiting on the first differing byte.
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.is_empty() || left.len() != right.len() {
+        return false;
+    }
+    left.iter()
+        .zip(right)
+        .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+        == 0
+}

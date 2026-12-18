@@ -58,3 +58,34 @@ fn apply_update_refuses_a_version_that_escapes_the_update_directory() {
     assert!(refused.is_err());
     assert!(!root.exists());
 }
+
+#[test]
+fn store_update_backup_writes_the_dump_next_to_the_package() {
+    let root = std::env::temp_dir().join(format!("leaf-update-backup-{}", std::process::id()));
+    let host = SystemPanelHost::new("0.1.0", vec!["leaf-api".to_owned()])
+        .with_updates_dir(root.to_string_lossy());
+
+    host.store_update_backup("0.2.0", b"database-dump")
+        .expect("stored");
+
+    assert_eq!(
+        std::fs::read(root.join("0.2.0.backup")).expect("backup written"),
+        b"database-dump"
+    );
+    std::fs::remove_dir_all(&root).expect("cleanup");
+}
+
+#[test]
+fn rollback_removes_the_staged_package_and_directory() {
+    let root = std::env::temp_dir().join(format!("leaf-update-rollback-{}", std::process::id()));
+    let host = SystemPanelHost::new("0.1.0", vec!["leaf-api".to_owned()])
+        .with_updates_dir(root.to_string_lossy());
+    let payload = package(&[("bin/leaf-api", b"new-binary")]);
+    host.apply_update("0.2.0", &payload).expect("applied");
+
+    host.rollback("0.2.0").expect("rolled back");
+
+    assert!(!root.join("0.2.0.pkg").exists());
+    assert!(!root.join("0.2.0").exists());
+    std::fs::remove_dir_all(&root).expect("cleanup");
+}

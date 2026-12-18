@@ -12,10 +12,11 @@ use domain_operations::{AuditLogEntry, AuditLogId, AuditLogKind, AuditLogReposit
 use domain_platform::PanelCertificate;
 use domain_platform::{
     CertificateIssuer, CloudSetup, DatabaseMaintenance, EmailTemplate, EmailTemplateId,
-    EmailTemplateKind, EmailTemplateRepository, HostInfo, LicenseInfo, NodeGroupId,
-    NodeVirtualization, PanelHost, PanelSetting, PanelSettingsRepository, SearchHit, SearchQuery,
-    SearchableServer, ServiceState, SupportGrant, UpdateManifest, UpdateSource, VirtualizationKind,
-    visible_servers,
+    EmailTemplateKind, EmailTemplateRepository, HostInfo, LicenseInfo, MINIMUM_UPDATE_FREE_DISK_GB,
+    NodeGroupId, NodeVirtualization, PanelHost, PanelSetting, PanelSettingsRepository, SearchHit,
+    SearchQuery, SearchableServer, ServiceState, StepState, SupportGrant, UpdateManifest,
+    UpdateRequest, UpdateSource, UpdateState, UpdateStatus, UpdateStep, VirtualizationKind,
+    is_newer, validate_update_archive, visible_servers,
 };
 use domain_servers::ServerRepository;
 use domain_users::UserRepository;
@@ -25,6 +26,13 @@ use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, UserId};
 use leaf_kernel::mail::{Mailer, OutgoingMail};
 use serde::{Deserialize, Serialize};
+
+const PANEL_VERSION_KEY: &str = "panel.version";
+const UPDATE_RUNNING_KEY: &str = "panel.update_running";
+const UPDATE_STATUS_KEY: &str = "panel.update_status";
+const MAINTENANCE_KEY: &str = "panel.maintenance";
+const MAINTENANCE_BYPASS_KEY: &str = "panel.maintenance_bypass";
+const DASHBOARD_UPDATE_ENTRY_KEY: &str = "panel.dashboard_update_entry";
 
 /// The ports the panel-level use cases need.
 pub struct PanelPorts {
@@ -203,51 +211,464 @@ impl PanelService {
         self.updates.latest().await
     }
 
-    /// Apply the available update after verifying its signature.
+    /// The recorded state and steps of the running or last update.
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::Validation`] when the signature does not verify
-    /// and [`DomainError::NotFound`] when no update is available.
-    pub async fn apply_update(&self, actor: UserId) -> Result<String, DomainError> {
+    /// Propagates storage failures and returns [`DomainError::Validation`]
+    /// when the stored record is malformed.
+    pub async fn update_status(&self) -> Result<Option<UpdateStatus>, DomainError> {
+        let Some(setting) = self.settings.find(UPDATE_STATUS_KEY).await? else {
+            return Ok(None);
+        };
+        if setting.value().trim().is_empty() {
+            return Ok(None);
+        }
+        serde_json::from_str(setting.value())
+            .map(Some)
+            .map_err(|error| DomainError::validation("update_status", error.to_string()))
+    }
+
+    /// Whether the admin dashboard shows update controls and progress.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn dashboard_update_entry_enabled(&self) -> Result<bool, DomainError> {
+        Ok(self
+            .settings
+            .find(DASHBOARD_UPDATE_ENTRY_KEY)
+            .await?
+            .is_none_or(|setting| setting.value() != "false"))
+    }
+
+    /// Enable or disable the dashboard update entry.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn set_dashboard_update_entry(&self, enabled: bool) -> Result<(), DomainError> {
+        self.settings
+            .save(&PanelSetting::new(
+                DASHBOARD_UPDATE_ENTRY_KEY.to_owned(),
+                enabled.to_string(),
+                false,
+            )?)
+            .await
+    }
+
+    /// The current maintenance bypass credential, when maintenance is on.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn maintenance_bypass(&self) -> Result<Option<String>, DomainError> {
+        Ok(self
+            .settings
+            .find(MAINTENANCE_BYPASS_KEY)
+            .await?
+            .map(|setting| setting.value().to_owned())
+            .filter(|value| !value.is_empty()))
+    }
+
+    /// Set or clear the maintenance bypass credential.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn set_maintenance_bypass(&self, token: Option<String>) -> Result<(), DomainError> {
+        match token {
+            Some(token) if !token.is_empty() => {
+                self.settings
+                    .save(&PanelSetting::new(
+                        MAINTENANCE_BYPASS_KEY.to_owned(),
+                        token,
+                        false,
+                    )?)
+                    .await
+            }
+            _ => self.settings.delete(MAINTENANCE_BYPASS_KEY).await,
+        }
+    }
+
+    /// Run the preflight checks and start an update.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] when no update is available,
+    /// [`DomainError::Conflict`] when an update is already running or a
+    /// rollback is unresolved, [`DomainError::Validation`] when a preflight
+    /// check refuses the update, and the failure of the step that failed.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the ordered update flow records every step in one place"
+    )]
+    pub async fn apply_update(
+        &self,
+        actor: UserId,
+        request: UpdateRequest,
+    ) -> Result<String, DomainError> {
+        let current = self.panel_version().await?;
+        if self.update_running().await? {
+            return Err(DomainError::conflict("a panel update is already running"));
+        }
+        if self
+            .update_status()
+            .await?
+            .is_some_and(|status| status.state() == UpdateState::RollbackFailed)
+        {
+            return Err(DomainError::conflict(
+                "a previous panel update failed to roll back; resolve it before starting another",
+            ));
+        }
+
         let manifest = self
             .updates
             .latest()
             .await?
             .ok_or_else(|| DomainError::not_found("update"))?;
+        if let Some(requested) = &request.target_version {
+            if !is_newer(requested, &current) {
+                return Err(DomainError::validation(
+                    "version",
+                    format!(
+                        "the target version {requested} is not newer than the current version {current}"
+                    ),
+                ));
+            }
+            if requested != &manifest.version {
+                return Err(DomainError::validation(
+                    "version",
+                    format!(
+                        "the requested version {requested} is not the available update {}",
+                        manifest.version
+                    ),
+                ));
+            }
+        }
+        if !is_newer(&manifest.version, &current) {
+            return Err(DomainError::validation(
+                "version",
+                format!(
+                    "the target version {} is not newer than the current version {current}",
+                    manifest.version
+                ),
+            ));
+        }
+        manifest.verify(&self.update_key)?;
+        manifest.verify_checksum()?;
+        validate_update_archive(&manifest.payload)?;
+
+        if !request.force {
+            let incompatible = self
+                .host
+                .incompatible_enabled_extensions(&manifest.version)?;
+            if !incompatible.is_empty() {
+                return Err(DomainError::validation(
+                    "extension",
+                    format!(
+                        "enabled extensions incompatible with {}: {}",
+                        manifest.version,
+                        incompatible.join(", ")
+                    ),
+                ));
+            }
+        }
+
+        let backup_tool = self.database.backup_tool_available();
+        if !request.skip_backup && !backup_tool && !request.confirm_backup {
+            return Err(DomainError::validation(
+                "backup",
+                "the database backup tool is unavailable; confirm the backup or explicitly skip it before updating",
+            ));
+        }
+
+        let readiness = self.host.update_readiness()?;
+        if !readiness.tools_available {
+            return Err(DomainError::validation(
+                "tools",
+                "the tools required for a panel update are not installed",
+            ));
+        }
+        if readiness.free_disk_gb < MINIMUM_UPDATE_FREE_DISK_GB {
+            return Err(DomainError::validation(
+                "disk",
+                format!(
+                    "the panel needs at least {MINIMUM_UPDATE_FREE_DISK_GB} GB of free disk space to update"
+                ),
+            ));
+        }
+
+        let mut status =
+            UpdateStatus::running(current.clone(), manifest.version.clone(), self.clock.now());
         self.set_update_running(true).await?;
-        if let Err(error) = manifest.verify(&self.update_key) {
-            self.set_update_running(false).await?;
-            self.audit(actor, "apply update", Some(manifest.version), false)
-                .await?;
-            return Err(error);
+        self.save_update_status(&status).await?;
+
+        let mut backup: Option<Vec<u8>> = None;
+        let outcome: Result<(), (UpdateStep, DomainError)> = 'flow: {
+            if let Err(error) = self
+                .record_step(&mut status, UpdateStep::Download, StepState::Running, None)
+                .await
+            {
+                break 'flow Err((UpdateStep::Download, error));
+            }
+            if let Err(error) = self
+                .record_step(
+                    &mut status,
+                    UpdateStep::Download,
+                    StepState::Succeeded,
+                    None,
+                )
+                .await
+            {
+                break 'flow Err((UpdateStep::Download, error));
+            }
+
+            if let Err(error) = self
+                .record_step(
+                    &mut status,
+                    UpdateStep::InstallDependencies,
+                    StepState::Running,
+                    None,
+                )
+                .await
+            {
+                break 'flow Err((UpdateStep::InstallDependencies, error));
+            }
+            if let Err(error) = self.host.install_dependencies(&manifest.version) {
+                break 'flow Err((UpdateStep::InstallDependencies, error));
+            }
+            if let Err(error) = self
+                .record_step(
+                    &mut status,
+                    UpdateStep::InstallDependencies,
+                    StepState::Succeeded,
+                    None,
+                )
+                .await
+            {
+                break 'flow Err((UpdateStep::InstallDependencies, error));
+            }
+
+            if let Err(error) = self
+                .record_step(
+                    &mut status,
+                    UpdateStep::Maintenance,
+                    StepState::Running,
+                    None,
+                )
+                .await
+            {
+                break 'flow Err((UpdateStep::Maintenance, error));
+            }
+            if let Err(error) = self.set_maintenance_flag(true).await {
+                break 'flow Err((UpdateStep::Maintenance, error));
+            }
+            let token = hex::encode(rand::random::<[u8; 32]>());
+            if let Err(error) = self.set_maintenance_bypass(Some(token)).await {
+                break 'flow Err((UpdateStep::Maintenance, error));
+            }
+            if let Err(error) = self
+                .record_step(
+                    &mut status,
+                    UpdateStep::Maintenance,
+                    StepState::Succeeded,
+                    None,
+                )
+                .await
+            {
+                break 'flow Err((UpdateStep::Maintenance, error));
+            }
+
+            if let Err(error) = self
+                .record_step(&mut status, UpdateStep::Backup, StepState::Running, None)
+                .await
+            {
+                break 'flow Err((UpdateStep::Backup, error));
+            }
+            if request.skip_backup {
+                if let Err(error) = self
+                    .record_step(
+                        &mut status,
+                        UpdateStep::Backup,
+                        StepState::Skipped,
+                        Some("skipped by the administrator".to_owned()),
+                    )
+                    .await
+                {
+                    break 'flow Err((UpdateStep::Backup, error));
+                }
+            } else if backup_tool {
+                let bytes = match self.database.backup().await {
+                    Ok(bytes) => bytes,
+                    Err(error) => break 'flow Err((UpdateStep::Backup, error)),
+                };
+                if let Err(error) = self.host.store_update_backup(&manifest.version, &bytes) {
+                    break 'flow Err((UpdateStep::Backup, error));
+                }
+                backup = Some(bytes);
+                if let Err(error) = self
+                    .record_step(&mut status, UpdateStep::Backup, StepState::Succeeded, None)
+                    .await
+                {
+                    break 'flow Err((UpdateStep::Backup, error));
+                }
+            } else if let Err(error) = self
+                .record_step(
+                    &mut status,
+                    UpdateStep::Backup,
+                    StepState::Skipped,
+                    Some("the database backup tool is unavailable; confirmed".to_owned()),
+                )
+                .await
+            {
+                break 'flow Err((UpdateStep::Backup, error));
+            }
+
+            if let Err(error) = self
+                .record_step(&mut status, UpdateStep::Replace, StepState::Running, None)
+                .await
+            {
+                break 'flow Err((UpdateStep::Replace, error));
+            }
+            if let Err(error) = self.host.apply_update(&manifest.version, &manifest.payload) {
+                break 'flow Err((UpdateStep::Replace, error));
+            }
+            if let Err(error) = self
+                .record_step(&mut status, UpdateStep::Replace, StepState::Succeeded, None)
+                .await
+            {
+                break 'flow Err((UpdateStep::Replace, error));
+            }
+
+            if let Err(error) = self
+                .record_step(&mut status, UpdateStep::Migrate, StepState::Running, None)
+                .await
+            {
+                break 'flow Err((UpdateStep::Migrate, error));
+            }
+            if let Err(error) = self.database.migrate().await {
+                break 'flow Err((UpdateStep::Migrate, error));
+            }
+            if let Err(error) = self
+                .record_step(&mut status, UpdateStep::Migrate, StepState::Succeeded, None)
+                .await
+            {
+                break 'flow Err((UpdateStep::Migrate, error));
+            }
+
+            Ok(())
+        };
+
+        match outcome {
+            Ok(()) => {
+                self.settings
+                    .save(&PanelSetting::new(
+                        PANEL_VERSION_KEY.to_owned(),
+                        manifest.version.clone(),
+                        false,
+                    )?)
+                    .await?;
+                status.succeed(self.clock.now());
+                self.save_update_status(&status).await?;
+                self.set_update_running(false).await?;
+                self.set_maintenance_flag(false).await?;
+                self.set_maintenance_bypass(None).await?;
+                self.audit(actor, "apply update", Some(manifest.version.clone()), true)
+                    .await?;
+                self.host.schedule_restart()?;
+                Ok(manifest.version)
+            }
+            Err((step, error)) => {
+                let reason = error.to_string();
+                status.fail_step(step, reason, self.clock.now());
+                self.save_update_status(&status).await?;
+                let rollback = self.rollback_update(&current, backup.as_deref()).await;
+                if let Err(rollback_error) = rollback {
+                    status.rollback_failed(self.clock.now());
+                    self.save_update_status(&status).await?;
+                    self.set_update_running(false).await?;
+                    self.set_maintenance_flag(false).await?;
+                    self.set_maintenance_bypass(None).await?;
+                    self.audit(actor, "apply update", Some(manifest.version.clone()), false)
+                        .await?;
+                    return Err(DomainError::unavailable(format!(
+                        "rollback failed after {}: {rollback_error}",
+                        step.as_str()
+                    )));
+                }
+                self.set_update_running(false).await?;
+                self.set_maintenance_flag(false).await?;
+                self.set_maintenance_bypass(None).await?;
+                self.audit(actor, "apply update", Some(manifest.version.clone()), false)
+                    .await?;
+                Err(error)
+            }
         }
-        if let Err(error) = self.host.apply_update(&manifest.version, &manifest.payload) {
-            self.set_update_running(false).await?;
-            self.audit(actor, "apply update", Some(manifest.version), false)
-                .await?;
-            return Err(error);
-        }
+    }
+
+    async fn update_running(&self) -> Result<bool, DomainError> {
+        Ok(self
+            .settings
+            .find(UPDATE_RUNNING_KEY)
+            .await?
+            .is_some_and(|setting| setting.value() == "true"))
+    }
+
+    async fn save_update_status(&self, status: &UpdateStatus) -> Result<(), DomainError> {
+        let value = serde_json::to_string(status)
+            .map_err(|error| DomainError::validation("update_status", error.to_string()))?;
         self.settings
             .save(&PanelSetting::new(
-                "panel.version".to_owned(),
-                manifest.version.clone(),
+                UPDATE_STATUS_KEY.to_owned(),
+                value,
                 false,
             )?)
-            .await?;
-        self.set_update_running(false).await?;
-        self.audit(actor, "apply update", Some(manifest.version.clone()), true)
-            .await?;
-        // The restart runs detached so this response is sent first; the
-        // version, maintenance flag, and audit are already recorded.
-        self.host.schedule_restart()?;
-        Ok(manifest.version)
+            .await
+    }
+
+    async fn record_step(
+        &self,
+        status: &mut UpdateStatus,
+        step: UpdateStep,
+        state: StepState,
+        reason: Option<String>,
+    ) -> Result<(), DomainError> {
+        match state {
+            StepState::Running => status.start_step(step),
+            StepState::Succeeded => status.succeed_step(step),
+            StepState::Skipped => status.skip_step(step, reason),
+            StepState::Failed | StepState::Pending => {}
+        }
+        self.save_update_status(status).await
+    }
+
+    async fn set_maintenance_flag(&self, enabled: bool) -> Result<(), DomainError> {
+        self.settings
+            .save(&PanelSetting::new(
+                MAINTENANCE_KEY.to_owned(),
+                enabled.to_string(),
+                false,
+            )?)
+            .await
+    }
+
+    async fn rollback_update(
+        &self,
+        previous_version: &str,
+        backup: Option<&[u8]>,
+    ) -> Result<(), DomainError> {
+        self.host.rollback(previous_version)?;
+        if let Some(bytes) = backup {
+            self.database.restore(bytes).await?;
+        }
+        Ok(())
     }
 
     async fn set_update_running(&self, running: bool) -> Result<(), DomainError> {
         self.settings
             .save(&PanelSetting::new(
-                "panel.update_running".to_owned(),
+                UPDATE_RUNNING_KEY.to_owned(),
                 running.to_string(),
                 false,
             )?)

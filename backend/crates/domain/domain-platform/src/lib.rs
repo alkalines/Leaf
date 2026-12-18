@@ -10,12 +10,13 @@ pub mod plans;
 pub mod ports;
 pub mod tools;
 pub mod tools_ports;
+pub mod updater;
 pub mod workloads;
 
 pub use access::{ApiCredential, CredentialScope};
 pub use host_ports::{
     CertificateIssuer, DatabaseMaintenance, HostInfo, IssuedCertificate, PanelHost, ServiceState,
-    UpdateManifest, UpdateSource,
+    UpdateManifest, UpdateReadiness, UpdateSource,
 };
 pub use ids::{
     ApiCredentialId, BaremetalId, DatacenterId, DnsPlanId, EmailTemplateId, FloorId,
@@ -54,5 +55,9 @@ pub use tools::{
 };
 pub use tools_ports::{
     ApplicationStore, ContainerStore, FileStore, SftpCredentialStore, VirtAiStore,
+};
+pub use updater::{
+    MINIMUM_UPDATE_FREE_DISK_GB, StepState, UpdateRequest, UpdateState, UpdateStatus, UpdateStep,
+    UpdateStepStatus, compare_versions, is_newer, sha256_hex, validate_update_archive,
 };
 pub use workloads::{EffectiveVirtAi, VirtAiOverride, VirtAiSettings};

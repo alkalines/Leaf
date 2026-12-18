@@ -197,9 +197,10 @@ async fn hostname_changes_and_panel_info_reports_the_host() {
 #[tokio::test]
 async fn updates_are_signature_verified_and_block_configuration_while_running() {
     let (harness, app, root, _user) = fixture().await;
+    let payload = update_archive(&[("bin/leaf-api", b"new-binary")]);
 
     // A forged package is refused and the version does not move.
-    let forged = UpdateManifest::sign("0.2.0".to_owned(), b"payload".to_vec(), "wrong-key");
+    let forged = UpdateManifest::sign("0.2.0".to_owned(), payload.clone(), "wrong-key");
     harness.updates.set(Some(forged));
     let refused = call(&app, "POST", "/api/v1/panel/update/apply", &root, None).await;
     assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
@@ -207,12 +208,13 @@ async fn updates_are_signature_verified_and_block_configuration_while_running() 
     assert_eq!(version, env!("CARGO_PKG_VERSION"));
 
     // A signed package advances the version and reports success.
-    let signed = UpdateManifest::sign("0.2.0".to_owned(), b"payload".to_vec(), "test-update-key");
+    let signed = UpdateManifest::sign("0.2.0".to_owned(), payload.clone(), "test-update-key");
     harness.updates.set(Some(signed));
     let checked = call(&app, "GET", "/api/v1/panel/update-check", &root, None).await;
     let checked = json(checked).await;
     assert_eq!(checked["available"], true);
     assert_eq!(checked["version"], "0.2.0");
+    assert_eq!(checked["current_version"], env!("CARGO_PKG_VERSION"));
 
     let applied = call(&app, "POST", "/api/v1/panel/update/apply", &root, None).await;
     assert_eq!(applied.status(), StatusCode::OK);
@@ -223,13 +225,533 @@ async fn updates_are_signature_verified_and_block_configuration_while_running() 
     );
     assert_eq!(
         harness.host.applied(),
-        Some(("0.2.0".to_owned(), b"payload".to_vec())),
+        Some(("0.2.0".to_owned(), payload)),
         "the host installs the verified package"
     );
     assert!(
         harness.host.restart_scheduled(),
         "the host schedules the restart after the version is recorded"
     );
+}
+
+#[tokio::test]
+async fn non_root_administrators_are_refused_update_start_and_status() {
+    let (harness, app, root, user) = fixture().await;
+    let user_id = account_id(&harness, "user@example.com").await;
+    harness
+        .grant(user_id, domain_access::Permission::PanelUpdate)
+        .await;
+    harness.updates.set(Some(signed_update(
+        "0.2.0",
+        &update_archive(&[("bin/leaf-api", b"new-binary")]),
+    )));
+
+    let refused = call(
+        &app,
+        "POST",
+        "/api/v1/panel/update/apply",
+        &user,
+        Some(serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+
+    let refused = call(&app, "GET", "/api/v1/panel/update/status", &user, None).await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+
+    let allowed = call(&app, "GET", "/api/v1/panel/update/status", &root, None).await;
+    assert_eq!(allowed.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn preflight_refuses_a_version_that_is_not_newer() {
+    let (harness, app, root, _user) = fixture().await;
+    let current = harness.state.panel.panel_version().await.expect("reads");
+    harness.updates.set(Some(signed_update(
+        &current,
+        &update_archive(&[("bin/leaf-api", b"new-binary")]),
+    )));
+
+    let refused = call(
+        &app,
+        "POST",
+        "/api/v1/panel/update/apply",
+        &root,
+        Some(serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = json(refused).await;
+    assert!(
+        body["detail"]
+            .as_str()
+            .expect("a detail")
+            .contains("not newer"),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn preflight_refuses_a_concurrent_update() {
+    let (harness, app, root, _user) = fixture().await;
+    harness.updates.set(Some(signed_update(
+        "0.2.0",
+        &update_archive(&[("bin/leaf-api", b"new-binary")]),
+    )));
+    let running = call(
+        &app,
+        "PUT",
+        "/api/v1/panel/update",
+        &root,
+        Some(serde_json::json!({ "running": true })),
+    )
+    .await;
+    assert_eq!(running.status(), StatusCode::OK);
+
+    let refused = call(
+        &app,
+        "POST",
+        "/api/v1/panel/update/apply",
+        &root,
+        Some(serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+    let body = json(refused).await;
+    assert!(
+        body["detail"]
+            .as_str()
+            .expect("a detail")
+            .contains("running"),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn incompatible_extension_blocks_the_update_unless_forced() {
+    let (harness, app, root, _user) = fixture().await;
+    harness
+        .host
+        .mark_extension_incompatible("backup-plus", "0.2.0");
+    harness.updates.set(Some(signed_update(
+        "0.2.0",
+        &update_archive(&[("bin/leaf-api", b"new-binary")]),
+    )));
+
+    let refused = call(
+        &app,
+        "POST",
+        "/api/v1/panel/update/apply",
+        &root,
+        Some(serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = json(refused).await;
+    assert!(
+        body["detail"]
+            .as_str()
+            .expect("a detail")
+            .contains("backup-plus"),
+        "{body}"
+    );
+
+    let forced = call(
+        &app,
+        "POST",
+        "/api/v1/panel/update/apply",
+        &root,
+        Some(serde_json::json!({ "force": true })),
+    )
+    .await;
+    assert_eq!(forced.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn backup_confirmation_is_required_when_the_backup_tool_is_missing() {
+    let (harness, app, root, _user) = fixture().await;
+    harness.database.set_backup_tool_available(false);
+    harness.updates.set(Some(signed_update(
+        "0.2.0",
+        &update_archive(&[("bin/leaf-api", b"new-binary")]),
+    )));
+
+    let refused = call(
+        &app,
+        "POST",
+        "/api/v1/panel/update/apply",
+        &root,
+        Some(serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = json(refused).await;
+    assert!(
+        body["detail"]
+            .as_str()
+            .expect("a detail")
+            .contains("confirm"),
+        "{body}"
+    );
+
+    let confirmed = call(
+        &app,
+        "POST",
+        "/api/v1/panel/update/apply",
+        &root,
+        Some(serde_json::json!({ "confirm_backup": true })),
+    )
+    .await;
+    assert_eq!(confirmed.status(), StatusCode::OK);
+    assert_eq!(harness.database.backups_taken(), 0);
+    let status = json(call(&app, "GET", "/api/v1/panel/update/status", &root, None).await).await;
+    assert_eq!(status["state"], "succeeded");
+    let backup = status["steps"]
+        .as_array()
+        .expect("steps")
+        .iter()
+        .find(|step| step["step"] == "backup")
+        .expect("backup step");
+    assert_eq!(backup["state"], "skipped");
+}
+
+#[tokio::test]
+async fn unsafe_archive_and_checksum_mismatch_are_rejected() {
+    let (harness, app, root, _user) = fixture().await;
+
+    harness
+        .updates
+        .set(Some(signed_update("0.2.0", &traversal_archive())));
+    let refused = call(
+        &app,
+        "POST",
+        "/api/v1/panel/update/apply",
+        &root,
+        Some(serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = json(refused).await;
+    assert!(
+        body["detail"]
+            .as_str()
+            .expect("a detail")
+            .contains("escapes"),
+        "{body}"
+    );
+
+    let mut mismatched =
+        signed_update("0.2.0", &update_archive(&[("bin/leaf-api", b"new-binary")]));
+    mismatched.checksum = "00".repeat(32);
+    harness.updates.set(Some(mismatched));
+    let refused = call(
+        &app,
+        "POST",
+        "/api/v1/panel/update/apply",
+        &root,
+        Some(serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let body = json(refused).await;
+    assert!(
+        body["detail"]
+            .as_str()
+            .expect("a detail")
+            .contains("checksum"),
+        "{body}"
+    );
+    assert_eq!(
+        harness.state.panel.panel_version().await.expect("reads"),
+        env!("CARGO_PKG_VERSION")
+    );
+}
+
+#[tokio::test]
+async fn update_success_records_every_step_and_reports_progress() {
+    let (harness, app, root, _user) = fixture().await;
+    harness.database.set_backup(b"database-dump".to_vec());
+    let payload = update_archive(&[("bin/leaf-api", b"new-binary")]);
+    harness.updates.set(Some(signed_update("0.2.0", &payload)));
+
+    let applied = call(
+        &app,
+        "POST",
+        "/api/v1/panel/update/apply",
+        &root,
+        Some(serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(applied.status(), StatusCode::OK);
+    assert_eq!(json(applied).await["version"], "0.2.0");
+    assert_eq!(
+        harness.state.panel.panel_version().await.expect("reads"),
+        "0.2.0"
+    );
+    assert_eq!(
+        harness.host.installed_dependencies(),
+        vec!["0.2.0".to_owned()]
+    );
+    assert_eq!(
+        harness.host.stored_backup("0.2.0"),
+        Some(b"database-dump".to_vec())
+    );
+    assert!(harness.database.migrated());
+    assert_eq!(harness.database.backups_taken(), 1);
+    assert!(harness.host.restart_scheduled());
+
+    let status = call(&app, "GET", "/api/v1/panel/update/status", &root, None).await;
+    assert_eq!(status.status(), StatusCode::OK);
+    let status = json(status).await;
+    assert_eq!(status["current_version"], "0.2.0");
+    assert_eq!(status["state"], "succeeded");
+    assert_eq!(status["target_version"], "0.2.0");
+    assert_eq!(status["failed_step"], serde_json::Value::Null);
+    assert_eq!(status["reason"], serde_json::Value::Null);
+    assert_eq!(status["dashboard_entry_enabled"], true);
+    assert_eq!(status["maintenance_bypass"], serde_json::Value::Null);
+    let steps = status["steps"].as_array().expect("steps");
+    assert_eq!(steps.len(), 6);
+    for step in steps {
+        assert_eq!(step["state"], "succeeded", "{step}");
+    }
+    assert_eq!(steps[0]["step"], "download");
+    assert_eq!(steps[5]["step"], "migrate");
+}
+
+#[tokio::test]
+async fn a_failed_step_reports_the_step_and_reason_and_rolls_back() {
+    let (harness, app, root, _user) = fixture().await;
+    harness.host.set_fail_apply(true);
+    harness.updates.set(Some(signed_update(
+        "0.2.0",
+        &update_archive(&[("bin/leaf-api", b"new-binary")]),
+    )));
+
+    let failed = call(
+        &app,
+        "POST",
+        "/api/v1/panel/update/apply",
+        &root,
+        Some(serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(failed.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+    let status = json(call(&app, "GET", "/api/v1/panel/update/status", &root, None).await).await;
+    assert_eq!(status["state"], "failed");
+    assert_eq!(status["failed_step"], "replace");
+    assert!(
+        status["reason"]
+            .as_str()
+            .expect("a reason")
+            .contains("replacement"),
+        "{status}"
+    );
+    let replace = status["steps"]
+        .as_array()
+        .expect("steps")
+        .iter()
+        .find(|step| step["step"] == "replace")
+        .expect("replace step");
+    assert_eq!(replace["state"], "failed");
+    assert_eq!(
+        harness.host.rolled_back(),
+        vec![env!("CARGO_PKG_VERSION").to_owned()]
+    );
+    assert_eq!(
+        harness.state.panel.panel_version().await.expect("reads"),
+        env!("CARGO_PKG_VERSION")
+    );
+    let operations = json(call(&app, "GET", "/api/v1/panel/operations", &root, None).await).await;
+    assert_eq!(operations["maintenance"], false);
+    assert_eq!(operations["update_running"], false);
+}
+
+#[tokio::test]
+async fn a_failed_rollback_reports_rollback_failed_and_blocks_another_update() {
+    let (harness, app, root, _user) = fixture().await;
+    harness.host.set_fail_apply(true);
+    harness.host.set_fail_rollback(true);
+    harness.updates.set(Some(signed_update(
+        "0.2.0",
+        &update_archive(&[("bin/leaf-api", b"new-binary")]),
+    )));
+
+    let failed = call(
+        &app,
+        "POST",
+        "/api/v1/panel/update/apply",
+        &root,
+        Some(serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(failed.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let status = json(call(&app, "GET", "/api/v1/panel/update/status", &root, None).await).await;
+    assert_eq!(status["state"], "rollback_failed");
+    assert_eq!(status["failed_step"], "replace");
+
+    let retry = call(
+        &app,
+        "POST",
+        "/api/v1/panel/update/apply",
+        &root,
+        Some(serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(retry.status(), StatusCode::CONFLICT);
+    let body = json(retry).await;
+    assert!(
+        body["detail"]
+            .as_str()
+            .expect("a detail")
+            .contains("roll back"),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn a_maintenance_bypass_credential_serves_requests_during_an_update() {
+    let (harness, app, root, _user) = fixture().await;
+    let enabled = call(
+        &app,
+        "PUT",
+        "/api/v1/panel/maintenance",
+        &root,
+        Some(serde_json::json!({ "enabled": true })),
+    )
+    .await;
+    assert_eq!(enabled.status(), StatusCode::OK);
+    let running = call(
+        &app,
+        "PUT",
+        "/api/v1/panel/update",
+        &root,
+        Some(serde_json::json!({ "running": true })),
+    )
+    .await;
+    assert_eq!(running.status(), StatusCode::OK);
+    harness
+        .state
+        .panel
+        .set_maintenance_bypass(Some("bypass-secret".to_owned()))
+        .await
+        .expect("sets the bypass");
+
+    let refused = call(
+        &app,
+        "PUT",
+        "/api/v1/panel/hostname",
+        &root,
+        Some(serde_json::json!({ "hostname": "blocked.example.com" })),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+
+    let wrong = send(
+        &app,
+        Request::builder()
+            .method("PUT")
+            .uri("/api/v1/panel/hostname")
+            .header("cookie", &root)
+            .header("content-type", "application/json")
+            .header("x-maintenance-bypass", "wrong-secret")
+            .body(Body::from(
+                serde_json::json!({ "hostname": "blocked.example.com" }).to_string(),
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(wrong.status(), StatusCode::CONFLICT);
+
+    let bypassed = send(
+        &app,
+        Request::builder()
+            .method("PUT")
+            .uri("/api/v1/panel/hostname")
+            .header("cookie", &root)
+            .header("content-type", "application/json")
+            .header("x-maintenance-bypass", "bypass-secret")
+            .body(Body::from(
+                serde_json::json!({ "hostname": "bypass.example.com" }).to_string(),
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(bypassed.status(), StatusCode::OK);
+    assert_eq!(json(bypassed).await["hostname"], "bypass.example.com");
+
+    let status = json(call(&app, "GET", "/api/v1/panel/update/status", &root, None).await).await;
+    assert_eq!(status["maintenance_bypass"], "bypass-secret");
+}
+
+#[tokio::test]
+async fn a_disabled_dashboard_entry_hides_controls_but_the_status_endpoint_answers_root() {
+    let (harness, app, root, user) = fixture().await;
+    harness
+        .state
+        .panel
+        .set_dashboard_update_entry(false)
+        .await
+        .expect("disables the entry");
+
+    let status = call(&app, "GET", "/api/v1/panel/update/status", &root, None).await;
+    assert_eq!(status.status(), StatusCode::OK);
+    let status = json(status).await;
+    assert_eq!(status["dashboard_entry_enabled"], false);
+
+    let refused = call(&app, "GET", "/api/v1/panel/update/status", &user, None).await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+}
+
+async fn account_id(harness: &Harness, email: &str) -> leaf_kernel::id::UserId {
+    harness
+        .users
+        .list()
+        .await
+        .expect("lists")
+        .into_iter()
+        .find(|account| account.email().as_str() == email)
+        .expect("the account")
+        .id()
+}
+
+fn signed_update(version: &str, payload: &[u8]) -> UpdateManifest {
+    UpdateManifest::sign(version.to_owned(), payload.to_vec(), "test-update-key")
+}
+
+fn update_archive(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut builder = tar::Builder::new(Vec::new());
+    for (path, content) in files {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(content.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, path, *content)
+            .expect("append");
+    }
+    gzip(&builder.into_inner().expect("finish"))
+}
+
+fn traversal_archive() -> Vec<u8> {
+    let mut header = tar::Header::new_gnu();
+    header.set_size(4);
+    header.set_mode(0o644);
+    let name = b"../escape.txt";
+    header.as_old_mut().name[..name.len()].copy_from_slice(name);
+    header.set_cksum();
+    let mut builder = tar::Builder::new(Vec::new());
+    builder.append(&header, &b"data"[..]).expect("append");
+    gzip(&builder.into_inner().expect("finish"))
+}
+
+fn gzip(bytes: &[u8]) -> Vec<u8> {
+    use std::io::Write as _;
+
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(bytes).expect("gzip");
+    encoder.finish().expect("finish")
 }
 
 #[tokio::test]

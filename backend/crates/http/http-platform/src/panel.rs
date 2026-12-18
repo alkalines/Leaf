@@ -6,12 +6,16 @@ use std::collections::BTreeMap;
 
 use base64::Engine as _;
 
+use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get as route_get, patch as route_patch, post as route_post};
 use axum::{Json, Router};
 use domain_access::Permission;
-use domain_platform::{EmailTemplateId, LicenseInfo, NodeGroupId, VirtualizationKind};
+use domain_platform::{
+    EmailTemplateId, LicenseInfo, NodeGroupId, UpdateRequest, UpdateStatus, VirtualizationKind,
+    is_newer,
+};
 use http_core::{Actor, ApiError, AppState};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, UserId};
@@ -71,6 +75,8 @@ pub struct UpdateView {
     pub available: bool,
     /// The target version, when available.
     pub version: Option<String>,
+    /// The current panel version.
+    pub current_version: String,
 }
 
 /// The applied version.
@@ -78,6 +84,59 @@ pub struct UpdateView {
 pub struct UpdateAppliedView {
     /// The version applied.
     pub version: String,
+}
+
+/// What a Root Admin posts to start an update.
+#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
+pub struct ApplyUpdate {
+    /// The target version, when the caller names one.
+    #[serde(default)]
+    pub version: Option<String>,
+    /// Proceed despite incompatible enabled extensions.
+    #[serde(default)]
+    pub force: bool,
+    /// Acknowledge updating without a backup when the backup tool is missing.
+    #[serde(default)]
+    pub confirm_backup: bool,
+    /// Skip the database backup.
+    #[serde(default)]
+    pub skip_backup: bool,
+}
+
+/// One recorded update step.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct UpdateStepView {
+    /// The step name.
+    pub step: String,
+    /// Where the step stands.
+    pub state: String,
+    /// Why the step was skipped or failed.
+    pub reason: Option<String>,
+}
+
+/// The panel update status as the admin area renders it.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct UpdateStatusView {
+    /// The current panel version.
+    pub current_version: String,
+    /// The overall update state, when an update has run.
+    pub state: Option<String>,
+    /// The target version, when an update has run.
+    pub target_version: Option<String>,
+    /// Every step in execution order.
+    pub steps: Vec<UpdateStepView>,
+    /// The step that failed, when one did.
+    pub failed_step: Option<String>,
+    /// The failure reason, when the update failed.
+    pub reason: Option<String>,
+    /// When the update started.
+    pub started_at: Option<String>,
+    /// When the update finished.
+    pub finished_at: Option<String>,
+    /// Whether the admin dashboard shows update controls and progress.
+    pub dashboard_entry_enabled: bool,
+    /// The maintenance bypass credential while maintenance is active.
+    pub maintenance_bypass: Option<String>,
 }
 
 /// A certificate as reads render it; the key is never returned.
@@ -363,10 +422,15 @@ pub async fn check_update(
     if state.settings.demo_mode() {
         return Err(ApiError::forbidden());
     }
+    let current_version = state.panel.panel_version().await.map_err(ApiError::from)?;
     let manifest = state.panel.check_update().await.map_err(ApiError::from)?;
+    let target = manifest.and_then(|manifest| {
+        is_newer(&manifest.version, &current_version).then_some(manifest.version)
+    });
     Ok(Json(UpdateView {
-        available: manifest.is_some(),
-        version: manifest.map(|manifest| manifest.version),
+        available: target.is_some(),
+        version: target,
+        current_version,
     }))
 }
 
@@ -374,23 +438,70 @@ pub async fn check_update(
 ///
 /// # Errors
 ///
-/// Returns `403` for a non-administrator, `404` when no update is available,
-/// and `422` when the package signature does not verify.
-#[utoipa::path(post, path = "/api/v1/panel/update/apply", operation_id = "applyPanelUpdate", responses((status = 200, body = UpdateAppliedView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation")))]
+/// Returns `403` for a non-root administrator, `404` when no update is
+/// available, `409` when an update is running or a rollback is unresolved,
+/// and `422` when a preflight check refuses the update.
+#[utoipa::path(post, path = "/api/v1/panel/update/apply", operation_id = "applyPanelUpdate", request_body = ApplyUpdate, responses((status = 200, body = UpdateAppliedView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"), (status = 422, description = "validation")))]
 pub async fn apply_update(
     actor: Actor,
     State(state): State<AppState>,
+    body: Bytes,
 ) -> Result<Json<UpdateAppliedView>, ApiError> {
-    actor.require(Permission::PanelUpdate)?;
+    actor.require(Permission::RootAdmin)?;
     if state.settings.demo_mode() {
         return Err(ApiError::forbidden());
     }
+    let request: ApplyUpdate = if body.is_empty() {
+        ApplyUpdate::default()
+    } else {
+        serde_json::from_slice(&body)
+            .map_err(|error| ApiError::bad_request(format!("invalid update request: {error}")))?
+    };
     let version = state
         .panel
-        .apply_update(actor.user_id)
+        .apply_update(
+            actor.user_id,
+            UpdateRequest {
+                target_version: request.version,
+                force: request.force,
+                confirm_backup: request.confirm_backup,
+                skip_backup: request.skip_backup,
+            },
+        )
         .await
         .map_err(ApiError::from)?;
     Ok(Json(UpdateAppliedView { version }))
+}
+
+/// `GET /panel/update/status`.
+///
+/// # Errors
+///
+/// Returns `403` for a non-root administrator.
+#[utoipa::path(get, path = "/api/v1/panel/update/status", operation_id = "getPanelUpdateStatus", responses((status = 200, body = UpdateStatusView), (status = 401, description = "no session"), (status = 403, description = "refused")))]
+pub async fn update_status(
+    actor: Actor,
+    State(state): State<AppState>,
+) -> Result<Json<UpdateStatusView>, ApiError> {
+    actor.require(Permission::RootAdmin)?;
+    let current_version = state.panel.panel_version().await.map_err(ApiError::from)?;
+    let status = state.panel.update_status().await.map_err(ApiError::from)?;
+    let dashboard_entry_enabled = state
+        .panel
+        .dashboard_update_entry_enabled()
+        .await
+        .map_err(ApiError::from)?;
+    let maintenance_bypass = state
+        .panel
+        .maintenance_bypass()
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(update_status_view(
+        current_version,
+        status.as_ref(),
+        dashboard_entry_enabled,
+        maintenance_bypass,
+    )))
 }
 
 /// `GET /panel/certificate`.
@@ -926,6 +1037,48 @@ fn certificate_view(certificate: &domain_platform::PanelCertificate) -> Certific
     }
 }
 
+fn update_status_view(
+    current_version: String,
+    status: Option<&UpdateStatus>,
+    dashboard_entry_enabled: bool,
+    maintenance_bypass: Option<String>,
+) -> UpdateStatusView {
+    let Some(status) = status else {
+        return UpdateStatusView {
+            current_version,
+            state: None,
+            target_version: None,
+            steps: Vec::new(),
+            failed_step: None,
+            reason: None,
+            started_at: None,
+            finished_at: None,
+            dashboard_entry_enabled,
+            maintenance_bypass,
+        };
+    };
+    UpdateStatusView {
+        current_version,
+        state: Some(status.state().as_str().to_owned()),
+        target_version: Some(status.target_version().to_owned()),
+        steps: status
+            .steps()
+            .iter()
+            .map(|step| UpdateStepView {
+                step: step.step.as_str().to_owned(),
+                state: step.state.as_str().to_owned(),
+                reason: step.reason.clone(),
+            })
+            .collect(),
+        failed_step: status.failed_step().map(|step| step.as_str().to_owned()),
+        reason: status.reason().map(ToOwned::to_owned),
+        started_at: Some(status.started_at().to_string()),
+        finished_at: status.finished_at().map(|time| time.to_string()),
+        dashboard_entry_enabled,
+        maintenance_bypass,
+    }
+}
+
 fn license_view(info: &LicenseInfo, now: jiff::Timestamp) -> LicenseView {
     LicenseView {
         valid: info.is_valid(),
@@ -949,6 +1102,7 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/v1/panel/update-check", route_get(check_update))
         .route("/api/v1/panel/update/apply", route_post(apply_update))
+        .route("/api/v1/panel/update/status", route_get(update_status))
         .route(
             "/api/v1/panel/certificate",
             route_get(get_certificate).post(install_certificate),

@@ -906,6 +906,22 @@ pub async fn maintenance_guard(
             .run(axum::extract::Request::from_parts(parts, body))
             .await;
     }
+    let bypass = parts
+        .headers
+        .get("x-maintenance-bypass")
+        .and_then(|value| value.to_str().ok())
+        .map(ToOwned::to_owned);
+    if let Some(token) = bypass
+        && state
+            .platform
+            .maintenance_bypass_valid(&token)
+            .await
+            .is_ok_and(|valid| valid)
+    {
+        return next
+            .run(axum::extract::Request::from_parts(parts, body))
+            .await;
+    }
     let is_admin = matches!(
         CurrentUser::from_request_parts(&mut parts, &state).await,
         Ok(user) if user.is_admin

@@ -14,6 +14,7 @@ pub struct HttpUpdateSource {
 #[derive(Debug, Deserialize)]
 struct ManifestDocument {
     version: String,
+    checksum: String,
     signature: String,
     payload_base64: String,
 }
@@ -56,6 +57,7 @@ impl UpdateSource for HttpUpdateSource {
             .map_err(|error| DomainError::validation("update", error.to_string()))?;
         Ok(Some(UpdateManifest {
             version: document.version,
+            checksum: document.checksum,
             signature: document.signature,
             payload,
         }))

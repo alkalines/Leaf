@@ -92,4 +92,21 @@ impl DatabaseMaintenance for PgDatabaseMaintenance {
             .map_err(|error| DomainError::unavailable(format!("vacuum: {error}")))?;
         Ok("vacuum analyze completed".to_owned())
     }
+
+    fn backup_tool_available(&self) -> bool {
+        std::process::Command::new("pg_dump")
+            .arg("--version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+
+    async fn migrate(&self) -> Result<(), DomainError> {
+        use sea_orm_migration::MigratorTrait as _;
+
+        db_migration::Migrator::up(&self.connection, None)
+            .await
+            .map_err(|error| DomainError::unavailable(format!("migration: {error}")))
+    }
 }
