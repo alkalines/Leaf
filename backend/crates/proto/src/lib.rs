@@ -229,6 +229,10 @@ mod tests {
                 "SetHostname",
                 "SetRootPassword",
                 "RestoreBackup",
+                "UpdateInstanceConfig",
+                "RunInstallScript",
+                "SetInstanceSuspended",
+                "GetInstallLogs",
                 "ApplyFirewall",
                 "RemoveFirewall",
                 "ConfigureVpcSubnet",
@@ -258,6 +262,7 @@ mod tests {
                 "UploadFile",
                 "CreateBackup",
                 "DeleteBackup",
+                "DownloadBackup",
                 "ExecInstance",
             ]
         );
@@ -321,6 +326,10 @@ mod tests {
                 ("SetHostname", false, false),
                 ("SetRootPassword", false, false),
                 ("RestoreBackup", false, false),
+                ("UpdateInstanceConfig", false, false),
+                ("RunInstallScript", true, false),
+                ("SetInstanceSuspended", false, false),
+                ("GetInstallLogs", false, false),
                 ("ApplyFirewall", false, false),
                 ("RemoveFirewall", false, false),
                 ("ConfigureVpcSubnet", false, false),
@@ -350,6 +359,7 @@ mod tests {
                 ("UploadFile", false, false),
                 ("CreateBackup", true, false),
                 ("DeleteBackup", false, false),
+                ("DownloadBackup", false, false),
                 ("ExecInstance", false, false),
             ]
         );

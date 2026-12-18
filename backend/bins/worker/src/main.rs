@@ -224,6 +224,10 @@ async fn run_job_worker(
 
 /// Start the node heartbeat, the schedule ticker, the backup pruner, and the
 /// transfer batch driver.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the worker spawns every background loop from one place"
+)]
 fn spawn_background(
     nodes: Arc<PgNodeRepository>,
     gateway: Arc<dyn NodeGateway>,
