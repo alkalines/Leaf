@@ -32,7 +32,6 @@ const UPDATE_RUNNING_KEY: &str = "panel.update_running";
 const UPDATE_STATUS_KEY: &str = "panel.update_status";
 const MAINTENANCE_KEY: &str = "panel.maintenance";
 const MAINTENANCE_BYPASS_KEY: &str = "panel.maintenance_bypass";
-const DASHBOARD_UPDATE_ENTRY_KEY: &str = "panel.dashboard_update_entry";
 
 /// The ports the panel-level use cases need.
 pub struct PanelPorts {
@@ -227,34 +226,6 @@ impl PanelService {
         serde_json::from_str(setting.value())
             .map(Some)
             .map_err(|error| DomainError::validation("update_status", error.to_string()))
-    }
-
-    /// Whether the admin dashboard shows update controls and progress.
-    ///
-    /// # Errors
-    ///
-    /// Propagates storage failures.
-    pub async fn dashboard_update_entry_enabled(&self) -> Result<bool, DomainError> {
-        Ok(self
-            .settings
-            .find(DASHBOARD_UPDATE_ENTRY_KEY)
-            .await?
-            .is_none_or(|setting| setting.value() != "false"))
-    }
-
-    /// Enable or disable the dashboard update entry.
-    ///
-    /// # Errors
-    ///
-    /// Propagates storage failures.
-    pub async fn set_dashboard_update_entry(&self, enabled: bool) -> Result<(), DomainError> {
-        self.settings
-            .save(&PanelSetting::new(
-                DASHBOARD_UPDATE_ENTRY_KEY.to_owned(),
-                enabled.to_string(),
-                false,
-            )?)
-            .await
     }
 
     /// The current maintenance bypass credential, when maintenance is on.

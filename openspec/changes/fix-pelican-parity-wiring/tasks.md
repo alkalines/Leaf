@@ -67,10 +67,10 @@
 - [ ] 8.15 Complete provider transfer and configuration support: Wings transfer provider, Incus cancel_transfer and full update_config, and agent extension backup adapters
 - [ ] 8.16 Persist S3 multipart upload state across panel restarts
 - [ ] 8.17 Add a game-server reinstall endpoint and flow
-- [ ] 8.18 Wire the installer language choice to the installation default language
+- [x] 8.18 Wire the installer language choice to the installation default language
 - [ ] 8.19 Add the daemon remote routes to OpenAPI
 - [ ] 8.20 Write the scheduler heartbeat file and use the configured installer marker path in the health probe
 - [ ] 8.21 Use the override-aware mailer for notifications in the API and worker
-- [ ] 8.22 Honor the update entry setting and show update progress on the admin panel screen
+- [x] 8.22 Honor the update entry setting and show update progress on the admin panel screen
 - [ ] 8.23 Add the files tab to server detail
 - [ ] 8.24 Load remaining interface strings from the language catalogs

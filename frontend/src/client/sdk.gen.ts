@@ -648,6 +648,9 @@ import type {
   GetPanelSettingsData,
   GetPanelSettingsErrors,
   GetPanelSettingsResponses,
+  GetPanelUpdateStatusData,
+  GetPanelUpdateStatusErrors,
+  GetPanelUpdateStatusResponses,
   GetPublicBrandingData,
   GetPublicBrandingResponses,
   GetRestoreData,
@@ -5811,9 +5814,13 @@ export const updateNode = <ThrowOnError extends boolean = false>(
 /**
  * `POST /nodes/{id}/activity`: ingest a daemon activity batch.
  *
+ * The node authenticates with its own credential, sent as a bearer token; a
+ * panel session is not accepted here.
+ *
  * # Errors
  *
- * Returns `403` without node update permission and `422` for a malformed id.
+ * Returns `403` without a valid node credential for this node and `422` for
+ * a malformed id.
  */
 export const ingestNodeActivity = <ThrowOnError extends boolean = false>(
   options: Options<IngestNodeActivityData, ThrowOnError>,
@@ -7397,6 +7404,26 @@ export const applyPanelUpdate = <ThrowOnError extends boolean = false>(
       ...options.headers,
     },
   });
+
+/**
+ * `GET /panel/update/status`.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-root administrator.
+ */
+export const getPanelUpdateStatus = <ThrowOnError extends boolean = false>(
+  options?: Options<GetPanelUpdateStatusData, ThrowOnError>,
+): RequestResult<
+  GetPanelUpdateStatusResponses,
+  GetPanelUpdateStatusErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    GetPanelUpdateStatusResponses,
+    GetPanelUpdateStatusErrors,
+    ThrowOnError
+  >({ url: "/api/v1/panel/update/status", ...options });
 
 /**
  * `GET /passkeys`: the caller's registered passkeys.

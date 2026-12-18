@@ -487,10 +487,9 @@ pub async fn update_status(
     let current_version = state.panel.panel_version().await.map_err(ApiError::from)?;
     let status = state.panel.update_status().await.map_err(ApiError::from)?;
     let dashboard_entry_enabled = state
-        .panel
-        .dashboard_update_entry_enabled()
-        .await
-        .map_err(ApiError::from)?;
+        .settings
+        .current_panel_settings()
+        .dashboard_update_entry();
     let maintenance_bypass = state
         .panel
         .maintenance_bypass()

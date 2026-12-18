@@ -27,7 +27,7 @@ const status = {
     { id: "environment", title: "Environment" },
     { id: "database", title: "Database" },
   ],
-  languages: ["en"],
+  languages: ["en-US", "pt-BR"],
   requirements: {
     passed: true,
     missing: [],
@@ -77,7 +77,7 @@ describe("the installer screen", () => {
       expect(environmentBody).toMatchObject({
         panel_name: "Leaf",
         environment: "production",
-        language: "en",
+        language: "en-US",
       })
     })
     expect(

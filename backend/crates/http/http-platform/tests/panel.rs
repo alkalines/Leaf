@@ -687,13 +687,16 @@ async fn a_maintenance_bypass_credential_serves_requests_during_an_update() {
 
 #[tokio::test]
 async fn a_disabled_dashboard_entry_hides_controls_but_the_status_endpoint_answers_root() {
-    let (harness, app, root, user) = fixture().await;
-    harness
-        .state
-        .panel
-        .set_dashboard_update_entry(false)
-        .await
-        .expect("disables the entry");
+    let (_harness, app, root, user) = fixture().await;
+    let saved = call(
+        &app,
+        "PUT",
+        "/api/v1/settings",
+        &root,
+        Some(serde_json::json!({ "dashboard_update_entry": false })),
+    )
+    .await;
+    assert_eq!(saved.status(), StatusCode::OK);
 
     let status = call(&app, "GET", "/api/v1/panel/update/status", &root, None).await;
     assert_eq!(status.status(), StatusCode::OK);

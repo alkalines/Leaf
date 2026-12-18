@@ -347,7 +347,7 @@ async fn user_command() -> anyhow::Result<()> {
     let connection = Database::connect(&config.database_url)
         .await
         .context("connecting to the database")?;
-    let repositories = Repositories::new(&connection);
+    let repositories = Repositories::new(&connection, &config.default_language);
     let activity = Arc::new(app_operations::ActivityService::new(
         Arc::new(persistence::PgActivityRepository::new(connection.clone())),
         Arc::new(SystemClock),
@@ -539,7 +539,7 @@ async fn serve() -> anyhow::Result<()> {
         .await
         .context("connecting to the database")?;
 
-    let repositories = Repositories::new(&connection);
+    let repositories = Repositories::new(&connection, &config.default_language);
     let material = PkiMaterial::load(std::path::Path::new(&config.pki_dir))
         .context("loading the panel's certificate material")?;
     let lookup = node_lookup(Arc::clone(&repositories.nodes));
@@ -604,7 +604,7 @@ struct Repositories {
 }
 
 impl Repositories {
-    fn new(connection: &DatabaseConnection) -> Self {
+    fn new(connection: &DatabaseConnection, default_language: &str) -> Self {
         Self {
             users: Arc::new(PgUserRepository::new(connection.clone())),
             nodes: Arc::new(PgNodeRepository::new(connection.clone())),
@@ -613,7 +613,10 @@ impl Repositories {
             sessions: Arc::new(PgSessionRepository::new(connection.clone())),
             organizations: Arc::new(PgOrganizationRepository::new(connection.clone())),
             api_keys: Arc::new(PgApiKeyRepository::new(connection.clone())),
-            settings: Arc::new(PgSettingsRepository::new(connection.clone())),
+            settings: Arc::new(
+                PgSettingsRepository::new(connection.clone())
+                    .with_default_language(default_language),
+            ),
         }
     }
 }

@@ -614,6 +614,14 @@ pub const PANEL_SETTING_KEYS: &[&str] = &[
 ];
 
 impl PanelSettings {
+    /// The default runtime settings with the installation default language
+    /// applied.
+    #[must_use]
+    pub fn with_default_language(mut self, language: impl Into<String>) -> Self {
+        self.default_language = language.into();
+        self
+    }
+
     /// The display units.
     #[must_use]
     pub fn display_units(&self) -> DisplayUnits {

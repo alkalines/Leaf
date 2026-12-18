@@ -30,7 +30,7 @@ export function InstallerWizard() {
   const [environment, setEnvironment] = useState("production")
   const [debug, setDebug] = useState(false)
   const [timezone, setTimezone] = useState("UTC")
-  const [language, setLanguage] = useState("en")
+  const [language, setLanguage] = useState("en-US")
   const [dbHost, setDbHost] = useState("localhost")
   const [dbPort, setDbPort] = useState("5432")
   const [dbName, setDbName] = useState("leaf")

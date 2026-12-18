@@ -17,13 +17,25 @@ const PANEL_KEY: &str = "panel";
 #[derive(Debug, Clone)]
 pub struct PgSettingsRepository {
     connection: DatabaseConnection,
+    default_language: String,
 }
 
 impl PgSettingsRepository {
     /// Wrap an open connection.
     #[must_use]
     pub fn new(connection: DatabaseConnection) -> Self {
-        Self { connection }
+        Self {
+            connection,
+            default_language: leaf_kernel::language::DEFAULT_LANGUAGE.to_owned(),
+        }
+    }
+
+    /// Use the installation default language for panel settings that do not
+    /// exist yet.
+    #[must_use]
+    pub fn with_default_language(mut self, language: impl Into<String>) -> Self {
+        self.default_language = language.into();
+        self
     }
 }
 
@@ -53,7 +65,9 @@ impl SettingsRepository for PgSettingsRepository {
 
         match row {
             Some(row) => Ok(serde_json::from_value(row.value).unwrap_or_default()),
-            None => Ok(PanelSettings::default()),
+            None => {
+                Ok(PanelSettings::default().with_default_language(self.default_language.clone()))
+            }
         }
     }
 

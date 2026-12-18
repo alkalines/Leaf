@@ -79,8 +79,10 @@ async fn main() -> anyhow::Result<()> {
         crypto::AeadCipher::new(&config.secret_key).context("building the secret cipher")?,
     );
     let panel_settings = Arc::new(PgPanelSettingsRepository::new(connection.clone()));
-    let settings_repository: Arc<dyn SettingsRepository> =
-        Arc::new(PgSettingsRepository::new(connection.clone()));
+    let settings_repository: Arc<dyn SettingsRepository> = Arc::new(
+        PgSettingsRepository::new(connection.clone())
+            .with_default_language(config.default_language.clone()),
+    );
     let current_settings = settings_repository
         .load_panel_settings()
         .await
@@ -104,9 +106,10 @@ async fn main() -> anyhow::Result<()> {
         Arc::new(PgActivityRepository::new(connection.clone())),
         Arc::new(SystemClock),
     ));
-    let settings = Arc::new(SettingsService::new(Arc::new(PgSettingsRepository::new(
-        connection.clone(),
-    ))));
+    let settings = Arc::new(SettingsService::new(Arc::new(
+        PgSettingsRepository::new(connection.clone())
+            .with_default_language(config.default_language.clone()),
+    )));
     let webhook_service = Arc::new(WebhookService::new(
         Arc::new(PgWebhookRepository::new(connection.clone())),
         Arc::new(SystemClock),

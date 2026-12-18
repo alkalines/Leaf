@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 /// The languages the installer offers as the installation default.
-pub const SUPPORTED_LANGUAGES: &[&str] = &["en"];
+pub const SUPPORTED_LANGUAGES: &[&str] = leaf_kernel::language::SUPPORTED_LANGUAGES;
 
 /// The longest panel name the installer accepts.
 const MAX_PANEL_NAME_LENGTH: usize = 100;
@@ -234,7 +234,7 @@ impl EnvironmentConfig {
             .map_err(|_| DomainError::validation("timezone", "unknown timezone"))?;
 
         let language = language.into().trim().to_owned();
-        if !SUPPORTED_LANGUAGES.contains(&language.as_str()) {
+        if !leaf_kernel::language::is_supported_language(&language) {
             return Err(DomainError::validation(
                 "language",
                 format!("no catalog for `{language}`"),
@@ -933,9 +933,40 @@ mod tests {
     }
 
     #[test]
+    fn the_installer_offers_the_panel_language_catalogs() {
+        assert_eq!(SUPPORTED_LANGUAGES, ["en-US", "pt-BR"]);
+        for language in ["en-US", "pt-BR"] {
+            assert!(
+                EnvironmentConfig::new(
+                    "Leaf",
+                    "https://panel.example.com",
+                    "production",
+                    false,
+                    "UTC",
+                    language
+                )
+                .is_ok(),
+                "{language}"
+            );
+        }
+        assert!(
+            EnvironmentConfig::new(
+                "Leaf",
+                "https://panel.example.com",
+                "production",
+                false,
+                "UTC",
+                "en"
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn an_environment_rejects_a_malformed_url_and_unknown_timezone() {
         assert!(
-            EnvironmentConfig::new("Leaf", "not a url", "production", false, "UTC", "en").is_err()
+            EnvironmentConfig::new("Leaf", "not a url", "production", false, "UTC", "en-US")
+                .is_err()
         );
         assert!(
             EnvironmentConfig::new(
@@ -944,7 +975,7 @@ mod tests {
                 "production",
                 false,
                 "Mars/Olympus",
-                "en"
+                "en-US"
             )
             .is_err()
         );
@@ -989,7 +1020,7 @@ mod tests {
             environment: "production".to_owned(),
             debug: false,
             timezone: "UTC".to_owned(),
-            language: "en".to_owned(),
+            language: "en-US".to_owned(),
             database_url: "postgres://leaf:leaf@localhost:5432/leaf".to_owned(),
             cache_driver: "database".to_owned(),
             cache_host: None,
@@ -1006,5 +1037,6 @@ mod tests {
         assert!(rendered.contains("PANEL_NAME=\"Leaf Panel\"\n"));
         assert!(rendered.contains("APP_DEBUG=false\n"));
         assert!(rendered.contains("SESSION_LIFETIME_MINUTES=120\n"));
+        assert!(rendered.contains("APP_LANGUAGE=en-US\n"));
     }
 }

@@ -106,7 +106,7 @@ fn environment() -> serde_json::Value {
         "environment": "production",
         "debug": false,
         "timezone": "UTC",
-        "language": "en"
+        "language": "en-US"
     })
 }
 
@@ -166,7 +166,7 @@ async fn a_fresh_install_offers_the_requirements_step() {
     assert_eq!(status["steps"][0]["id"], "requirements");
     assert_eq!(status["steps"][1]["id"], "environment");
     assert_eq!(status["requirements"]["passed"], true);
-    assert_eq!(status["languages"], serde_json::json!(["en"]));
+    assert_eq!(status["languages"], serde_json::json!(["en-US", "pt-BR"]));
 }
 
 #[tokio::test]
@@ -352,6 +352,41 @@ async fn completion_installs_the_panel_and_the_first_admin_can_log_in() {
 }
 
 #[tokio::test]
+async fn the_chosen_language_is_written_to_the_environment_document() {
+    let (harness, app) = ready_harness();
+    let mut body = complete_body(&[]);
+    body["environment"]["language"] = serde_json::json!("pt-BR");
+
+    let response = post(&app, "/api/v1/installer/complete", body).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let document = harness
+        .installer_environment
+        .document()
+        .expect("the environment configuration was written");
+    assert_eq!(document.language, "pt-BR");
+    assert!(document.to_dotenv().contains("APP_LANGUAGE=pt-BR\n"));
+}
+
+#[tokio::test]
+async fn an_environment_without_a_language_defaults_to_the_built_in_default() {
+    let (_, app) = ready_harness();
+
+    let response = post(
+        &app,
+        "/api/v1/installer/steps/environment",
+        serde_json::json!({
+            "panel_name": "Leaf",
+            "panel_url": "https://panel.example.com",
+            "environment": "production",
+            "timezone": "UTC"
+        }),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
 async fn the_installer_is_gone_once_the_panel_is_installed() {
     let (_, app) = ready_harness();
     let completed = post(&app, "/api/v1/installer/complete", complete_body(&[])).await;
@@ -458,7 +493,7 @@ async fn each_configured_step_rejects_an_invalid_configuration() {
         "environment": "production",
         "debug": false,
         "timezone": "UTC",
-        "language": "en"
+        "language": "en-US"
     }))
     .expect("deserializes");
     let error = harness

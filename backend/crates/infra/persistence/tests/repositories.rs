@@ -378,6 +378,41 @@ async fn pg_settings_repository_honours_the_contract() {
     .await;
 }
 
+#[tokio::test]
+async fn pg_settings_repository_applies_the_installation_default_language_to_new_settings() {
+    use domain_settings::SettingsRepository as _;
+    use persistence::PgSettingsRepository;
+
+    let connection = connect_locked().await;
+    clear(&connection).await;
+    let repository = PgSettingsRepository::new(connection).with_default_language("pt-BR");
+
+    let settings = repository
+        .load_panel_settings()
+        .await
+        .expect("the defaults load");
+    assert_eq!(settings.default_language(), "pt-BR");
+
+    let changed = settings
+        .apply(&domain_settings::PanelSettingsUpdate {
+            default_language: Some("en-US".to_owned()),
+            ..domain_settings::PanelSettingsUpdate::default()
+        })
+        .expect("a valid update");
+    repository
+        .save_panel_settings(&changed)
+        .await
+        .expect("saves");
+    assert_eq!(
+        repository
+            .load_panel_settings()
+            .await
+            .expect("the settings reload")
+            .default_language(),
+        "en-US"
+    );
+}
+
 /// The token contract cases, seeded with a real user: `auth_tokens.user_id`
 /// is a foreign key, and the shared contract builds tokens for a fresh
 /// random user id, so the seeded variant runs the same cases here.

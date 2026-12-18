@@ -10,6 +10,7 @@ import {
   getPanelHostname,
   getPanelInfo,
   getPanelOperations,
+  getPanelUpdateStatus,
   issuePanelCertificate,
   repairPanelDatabase,
   restartPanelServices,
@@ -23,6 +24,7 @@ import {
 } from "@/client"
 import { AdminPageHeader } from "@/components/admin/common"
 import { requireAdminPermission } from "@/components/admin/guard"
+import { isRootAdmin } from "@/components/admin/permissions"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -36,6 +38,7 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { useSession } from "@/features/sessions/hooks"
 
 export const Route = createFileRoute("/_app/admin/panel")({
   beforeLoad: async ({ context }) => {
@@ -50,6 +53,8 @@ export const Route = createFileRoute("/_app/admin/panel")({
 })
 
 function PanelScreen() {
+  const session = useSession()
+  const root = session.data ? isRootAdmin(session.data) : false
   const hostname = useList(["panel", "hostname"], async () => {
     const { data } = await getPanelHostname({ throwOnError: true })
 
@@ -65,6 +70,15 @@ function PanelScreen() {
 
     return data ? [data] : []
   })
+  const updateStatus = useList(
+    ["panel", "update-status"],
+    async () => {
+      const { data } = await getPanelUpdateStatus({ throwOnError: true })
+
+      return data ? [data] : []
+    },
+    root,
+  )
   const certificate = useList(["panel", "certificate"], async () => {
     try {
       const { data } = await getPanelCertificate({ throwOnError: true })
@@ -96,6 +110,7 @@ function PanelScreen() {
     ["panel", "certificate"],
     ["panel", "license"],
     ["panel", "cloud"],
+    ["panel", "update-status"],
   ]
 
   const [hostnameValue, setHostnameValue] = useText(
@@ -109,6 +124,11 @@ function PanelScreen() {
   }, invalidate)
 
   const current = operations.data?.[0]
+  const updateStatusRecord = updateStatus.data?.[0]
+  const updateEntryEnabled =
+    updateStatusRecord?.dashboard_entry_enabled ??
+    current?.update_entry_enabled ??
+    true
   const toggleMaintenance = useAction(async () => {
     await setMaintenance({
       body: { enabled: !(current?.maintenance ?? false) },
@@ -260,7 +280,8 @@ function PanelScreen() {
           toggleMaintenance.error ??
           toggleUpdate.error ??
           checkUpdate.error ??
-          applyUpdate.error
+          applyUpdate.error ??
+          updateStatus.error
         }
       >
         {current ? (
@@ -268,11 +289,18 @@ function PanelScreen() {
             Maintenance:{" "}
             <Badge variant={current.maintenance ? "secondary" : "outline"}>
               {current.maintenance ? "on" : "off"}
-            </Badge>{" "}
-            Update running:{" "}
-            <Badge variant={current.update_running ? "secondary" : "outline"}>
-              {current.update_running ? "yes" : "no"}
             </Badge>
+            {updateEntryEnabled ? (
+              <>
+                {" "}
+                Update running:{" "}
+                <Badge
+                  variant={current.update_running ? "secondary" : "outline"}
+                >
+                  {current.update_running ? "yes" : "no"}
+                </Badge>
+              </>
+            ) : null}
           </p>
         ) : null}
         <div className="flex flex-wrap gap-2">
@@ -286,33 +314,81 @@ function PanelScreen() {
               ? "Disable maintenance"
               : "Enable maintenance"}
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={toggleUpdate.isPending}
-            onClick={() => toggleUpdate.mutate(undefined)}
-          >
-            {current?.update_running ? "Finish update" : "Start update"}
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={checkUpdate.isPending}
-            onClick={() => checkUpdate.mutate(undefined)}
-          >
-            Check update
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={applyUpdate.isPending}
-            onClick={() => applyUpdate.mutate(undefined)}
-          >
-            Apply update
-          </Button>
+          {updateEntryEnabled ? (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={toggleUpdate.isPending}
+                onClick={() => toggleUpdate.mutate(undefined)}
+              >
+                {current?.update_running ? "Finish update" : "Start update"}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={checkUpdate.isPending}
+                onClick={() => checkUpdate.mutate(undefined)}
+              >
+                Check update
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={applyUpdate.isPending}
+                onClick={() => applyUpdate.mutate(undefined)}
+              >
+                Apply update
+              </Button>
+            </>
+          ) : null}
         </div>
-        {updateAvailable ? (
+        {updateEntryEnabled && updateAvailable ? (
           <p className="text-sm text-muted-foreground">{updateAvailable}</p>
+        ) : null}
+        {updateEntryEnabled && updateStatusRecord ? (
+          <div className="flex flex-col gap-2 text-sm">
+            <p className="text-muted-foreground">
+              Update {updateStatusRecord.state ?? "idle"}:{" "}
+              {updateStatusRecord.current_version}
+              {updateStatusRecord.target_version
+                ? ` -> ${updateStatusRecord.target_version}`
+                : ""}
+            </p>
+            {updateStatusRecord.steps.length > 0 ? (
+              <ul className="flex flex-col gap-1">
+                {updateStatusRecord.steps.map((step) => (
+                  <li key={step.step} className="flex items-center gap-2">
+                    <Badge
+                      variant={
+                        step.state === "failed"
+                          ? "destructive"
+                          : step.state === "running"
+                            ? "secondary"
+                            : "outline"
+                      }
+                    >
+                      {step.state}
+                    </Badge>
+                    <span>{step.step}</span>
+                    {step.reason ? (
+                      <span className="text-muted-foreground">
+                        {step.reason}
+                      </span>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {updateStatusRecord.failed_step ? (
+              <p className="text-destructive">
+                Failed at {updateStatusRecord.failed_step}
+                {updateStatusRecord.reason
+                  ? `: ${updateStatusRecord.reason}`
+                  : ""}
+              </p>
+            ) : null}
+          </div>
         ) : null}
       </Section>
 

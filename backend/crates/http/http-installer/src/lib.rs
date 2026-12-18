@@ -220,7 +220,7 @@ pub struct InstallerCompletionView {
 }
 
 fn default_language() -> String {
-    "en".to_owned()
+    leaf_kernel::language::DEFAULT_LANGUAGE.to_owned()
 }
 
 fn default_session_lifetime() -> u32 {

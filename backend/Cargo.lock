@@ -5191,6 +5191,7 @@ name = "leaf-config"
 version = "0.1.0"
 dependencies = [
  "figment",
+ "leaf-kernel",
  "serde",
  "workspace-hack",
 ]

@@ -7126,7 +7126,7 @@
           "activity"
         ],
         "summary": "`POST /nodes/{id}/activity`: ingest a daemon activity batch.",
-        "description": "# Errors\n\nReturns `403` without node update permission and `422` for a malformed id.",
+        "description": "The node authenticates with its own credential, sent as a bearer token; a\npanel session is not accepted here.\n\n# Errors\n\nReturns `403` without a valid node credential for this node and `422` for\na malformed id.",
         "operationId": "ingestNodeActivity",
         "parameters": [
           {
@@ -9656,6 +9656,33 @@
           },
           "422": {
             "description": "validation"
+          }
+        }
+      }
+    },
+    "/api/v1/panel/update/status": {
+      "get": {
+        "tags": [
+          "panel"
+        ],
+        "summary": "`GET /panel/update/status`.",
+        "description": "# Errors\n\nReturns `403` for a non-root administrator.",
+        "operationId": "getPanelUpdateStatus",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateStatusView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
           }
         }
       }
@@ -39664,6 +39691,106 @@
           "value": {
             "type": "string",
             "description": "The new value."
+          }
+        }
+      },
+      "UpdateStatusView": {
+        "type": "object",
+        "description": "The panel update status as the admin area renders it.",
+        "required": [
+          "current_version",
+          "steps",
+          "dashboard_entry_enabled"
+        ],
+        "properties": {
+          "current_version": {
+            "type": "string",
+            "description": "The current panel version."
+          },
+          "dashboard_entry_enabled": {
+            "type": "boolean",
+            "description": "Whether the admin dashboard shows update controls and progress."
+          },
+          "failed_step": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The step that failed, when one did."
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the update finished."
+          },
+          "maintenance_bypass": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The maintenance bypass credential while maintenance is active."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The failure reason, when the update failed."
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When the update started."
+          },
+          "state": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The overall update state, when an update has run."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UpdateStepView"
+            },
+            "description": "Every step in execution order."
+          },
+          "target_version": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The target version, when an update has run."
+          }
+        }
+      },
+      "UpdateStepView": {
+        "type": "object",
+        "description": "One recorded update step.",
+        "required": [
+          "step",
+          "state"
+        ],
+        "properties": {
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the step was skipped or failed."
+          },
+          "state": {
+            "type": "string",
+            "description": "Where the step stands."
+          },
+          "step": {
+            "type": "string",
+            "description": "The step name."
           }
         }
       },

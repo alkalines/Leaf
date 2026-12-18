@@ -12925,6 +12925,70 @@ export type UpdateStartupVariableRequest = {
 };
 
 /**
+ * The panel update status as the admin area renders it.
+ */
+export type UpdateStatusView = {
+  /**
+   * The current panel version.
+   */
+  current_version: string;
+  /**
+   * Whether the admin dashboard shows update controls and progress.
+   */
+  dashboard_entry_enabled: boolean;
+  /**
+   * The step that failed, when one did.
+   */
+  failed_step?: string | null;
+  /**
+   * When the update finished.
+   */
+  finished_at?: string | null;
+  /**
+   * The maintenance bypass credential while maintenance is active.
+   */
+  maintenance_bypass?: string | null;
+  /**
+   * The failure reason, when the update failed.
+   */
+  reason?: string | null;
+  /**
+   * When the update started.
+   */
+  started_at?: string | null;
+  /**
+   * The overall update state, when an update has run.
+   */
+  state?: string | null;
+  /**
+   * Every step in execution order.
+   */
+  steps: Array<UpdateStepView>;
+  /**
+   * The target version, when an update has run.
+   */
+  target_version?: string | null;
+};
+
+/**
+ * One recorded update step.
+ */
+export type UpdateStepView = {
+  /**
+   * Why the step was skipped or failed.
+   */
+  reason?: string | null;
+  /**
+   * Where the step stands.
+   */
+  state: string;
+  /**
+   * The step name.
+   */
+  step: string;
+};
+
+/**
  * What a manager sends to change a subuser's permissions.
  */
 export type UpdateSubuser = {
@@ -21661,6 +21725,31 @@ export type ApplyPanelUpdateResponses = {
 
 export type ApplyPanelUpdateResponse =
   ApplyPanelUpdateResponses[keyof ApplyPanelUpdateResponses];
+
+export type GetPanelUpdateStatusData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/panel/update/status";
+};
+
+export type GetPanelUpdateStatusErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+};
+
+export type GetPanelUpdateStatusResponses = {
+  200: UpdateStatusView;
+};
+
+export type GetPanelUpdateStatusResponse =
+  GetPanelUpdateStatusResponses[keyof GetPanelUpdateStatusResponses];
 
 export type ListPasskeysData = {
   body?: never;
