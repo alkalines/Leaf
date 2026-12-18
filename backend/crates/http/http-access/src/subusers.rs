@@ -225,7 +225,8 @@ async fn access_actor(state: &AppState, actor: Actor) -> Result<app_access::Acto
 
     Ok(
         app_access::Actor::new(actor.user_id, actor.permissions, allowed_nodes)
-            .with_read_only(state.settings.demo_mode()),
+            .with_read_only(state.settings.demo_mode())
+            .with_access_token(actor.access_token),
     )
 }
 

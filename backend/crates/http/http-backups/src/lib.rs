@@ -580,6 +580,7 @@ pub async fn create_destination(
         .backups
         .create_destination(
             actor.user_id,
+            actor.access_token,
             NewBackupServer {
                 name: request.name,
                 kind,
@@ -616,7 +617,7 @@ pub async fn delete_destination(
     let id: BackupServerId = id.parse().map_err(ApiError::from)?;
     state
         .backups
-        .delete_destination(actor.user_id, id)
+        .delete_destination(actor.user_id, actor.access_token, id)
         .await
         .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)
@@ -706,6 +707,7 @@ pub async fn create_plan(
         .backups
         .create_plan(
             actor.user_id,
+            actor.access_token,
             NewBackupPlan {
                 name: request.name,
                 backup_type,
@@ -744,7 +746,7 @@ pub async fn delete_plan(
     let id: BackupPlanId = id.parse().map_err(ApiError::from)?;
     state
         .backups
-        .delete_plan(actor.user_id, id)
+        .delete_plan(actor.user_id, actor.access_token, id)
         .await
         .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)
@@ -775,7 +777,7 @@ pub async fn create_backup(
     let _ = state
         .servers
         .get(
-            server_actor(&state, actor.user_id, actor.is_admin()).await?,
+            server_actor(&state, actor.user_id, actor.is_admin(), actor.access_token).await?,
             server,
         )
         .await
@@ -814,6 +816,7 @@ pub async fn create_backup(
             plan,
             backup_type,
             Some(actor.user_id),
+            actor.access_token,
             state.clock.now(),
         )
         .await
@@ -1062,6 +1065,7 @@ pub async fn restore_backup(
             &state,
             actor.user_id,
             actor.is_admin(),
+            actor.access_token,
             &actor.permissions,
             record.server_id(),
         )
@@ -1083,7 +1087,7 @@ pub async fn restore_backup(
     let server = state
         .servers
         .get(
-            server_actor(&state, actor.user_id, actor.is_admin()).await?,
+            server_actor(&state, actor.user_id, actor.is_admin(), actor.access_token).await?,
             record.server_id(),
         )
         .await
@@ -1091,7 +1095,11 @@ pub async fn restore_backup(
     if server.owner() != domain_servers::ServerOwner::User(actor.user_id) {
         actor.require(Permission::BackupUpdate)?;
     }
-    let backup = state.backups.restore(id).await.map_err(ApiError::from)?;
+    let backup = state
+        .backups
+        .restore(id, actor.access_token)
+        .await
+        .map_err(ApiError::from)?;
     Ok(Json(backup_view(&backup)))
 }
 
@@ -1127,8 +1135,15 @@ pub async fn restore_server_from_url(
         user.id,
         user.is_admin,
     )?;
-    let backup_actor =
-        backup_actor_for(&state, user.id, user.is_admin, &user.permissions, server_id).await?;
+    let backup_actor = backup_actor_for(
+        &state,
+        user.id,
+        user.is_admin,
+        user.access_token,
+        &user.permissions,
+        server_id,
+    )
+    .await?;
     let record = state
         .backups
         .restore_from_url(&backup_actor, server_id, request.url, request.truncate)
@@ -1173,8 +1188,15 @@ pub async fn restore_server_from_s3_key(
         user.id,
         user.is_admin,
     )?;
-    let backup_actor =
-        backup_actor_for(&state, user.id, user.is_admin, &user.permissions, server_id).await?;
+    let backup_actor = backup_actor_for(
+        &state,
+        user.id,
+        user.is_admin,
+        user.access_token,
+        &user.permissions,
+        server_id,
+    )
+    .await?;
     let record = state
         .backups
         .restore_from_s3_key(
@@ -1293,6 +1315,7 @@ pub async fn record_panel_backup(
         .backups
         .record_panel_backup(
             actor.user_id,
+            actor.access_token,
             request.location,
             request.size_bytes,
             jiff::Timestamp::now(),
@@ -1312,6 +1335,7 @@ async fn host_actor_for(state: &AppState, actor: &Actor) -> Result<BackupActor, 
             .await
             .map_err(ApiError::from)?,
         server_access: None,
+        access_token: actor.access_token,
     })
 }
 
@@ -1319,6 +1343,7 @@ async fn backup_actor_for(
     state: &AppState,
     user_id: leaf_kernel::id::UserId,
     is_admin: bool,
+    access_token: Option<leaf_kernel::id::ApiKeyId>,
     permissions: &domain_access::PermissionSet,
     server_id: ServerId,
 ) -> Result<BackupActor, ApiError> {
@@ -1349,6 +1374,7 @@ async fn backup_actor_for(
         is_admin,
         allowed_nodes,
         server_access,
+        access_token,
     })
 }
 
@@ -1685,8 +1711,15 @@ pub async fn create_hosted_backup(
     let server: ServerId = id
         .parse()
         .map_err(|_| ApiError::bad_request("malformed server id"))?;
-    let backup_actor =
-        backup_actor_for(&state, user.id, user.is_admin, &user.permissions, server).await?;
+    let backup_actor = backup_actor_for(
+        &state,
+        user.id,
+        user.is_admin,
+        user.access_token,
+        &user.permissions,
+        server,
+    )
+    .await?;
     let backup = state
         .backups
         .create_hosted_backup(
@@ -1733,6 +1766,7 @@ pub async fn get_backup(
         &state,
         user.id,
         user.is_admin,
+        user.access_token,
         &user.permissions,
         record.server_id(),
     )
@@ -1775,6 +1809,7 @@ pub async fn update_backup(
         &state,
         user.id,
         user.is_admin,
+        user.access_token,
         &user.permissions,
         record.server_id(),
     )
@@ -1829,6 +1864,7 @@ pub async fn delete_backup(
         &state,
         user.id,
         user.is_admin,
+        user.access_token,
         &user.permissions,
         record.server_id(),
     )
@@ -1869,6 +1905,7 @@ pub async fn download_backup(
         &state,
         user.id,
         user.is_admin,
+        user.access_token,
         &user.permissions,
         record.server_id(),
     )
@@ -1938,6 +1975,7 @@ pub async fn orphaned_backups(
             .await
             .map_err(ApiError::from)?,
         server_access: None,
+        access_token: user.access_token,
     };
     let backups = state
         .backups
@@ -1967,8 +2005,15 @@ pub async fn export_server_configuration(
     let server: ServerId = id
         .parse()
         .map_err(|_| ApiError::bad_request("malformed server id"))?;
-    let backup_actor =
-        backup_actor_for(&state, user.id, user.is_admin, &user.permissions, server).await?;
+    let backup_actor = backup_actor_for(
+        &state,
+        user.id,
+        user.is_admin,
+        user.access_token,
+        &user.permissions,
+        server,
+    )
+    .await?;
     let configuration = state
         .backups
         .export_configuration(&backup_actor, server)
@@ -1999,7 +2044,7 @@ pub async fn create_server_from_configuration(
         .node_id
         .parse()
         .map_err(|_| ApiError::bad_request("malformed node id"))?;
-    let actor = server_actor(&state, user.id, user.is_admin).await?;
+    let actor = server_actor(&state, user.id, user.is_admin, user.access_token).await?;
     let configuration = configuration_from_view(request.configuration)?;
     let server = state
         .servers
@@ -2044,7 +2089,7 @@ pub async fn create_server_from_backup(
         .node_id
         .parse()
         .map_err(|_| ApiError::bad_request("malformed node id"))?;
-    let actor = server_actor(&state, user.id, user.is_admin).await?;
+    let actor = server_actor(&state, user.id, user.is_admin, user.access_token).await?;
     let server = state
         .servers
         .create_from_backup(
@@ -2080,8 +2125,15 @@ pub async fn server_restores(
     let server: ServerId = id
         .parse()
         .map_err(|_| ApiError::bad_request("malformed server id"))?;
-    let backup_actor =
-        backup_actor_for(&state, user.id, user.is_admin, &user.permissions, server).await?;
+    let backup_actor = backup_actor_for(
+        &state,
+        user.id,
+        user.is_admin,
+        user.access_token,
+        &user.permissions,
+        server,
+    )
+    .await?;
     let records = state
         .backups
         .restores(&backup_actor, server)
@@ -2119,6 +2171,7 @@ pub async fn get_restore(
             .await
             .map_err(ApiError::from)?,
         server_access: None,
+        access_token: user.access_token,
     };
     let record = state
         .backups
@@ -2132,6 +2185,7 @@ async fn server_actor(
     state: &AppState,
     user_id: leaf_kernel::id::UserId,
     is_admin: bool,
+    access_token: Option<leaf_kernel::id::ApiKeyId>,
 ) -> Result<app_servers::Actor, ApiError> {
     let organizations = state
         .organizations
@@ -2151,6 +2205,7 @@ async fn server_actor(
             .await
             .map_err(ApiError::from)?,
         server_access: None,
+        access_token,
     })
 }
 

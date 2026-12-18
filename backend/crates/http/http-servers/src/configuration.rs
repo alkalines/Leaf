@@ -237,7 +237,13 @@ pub async fn get_node_configuration(
 ) -> Result<Json<NodeConfigurationView>, ApiError> {
     request_actor.require(domain_access::Permission::ServerView)?;
     let id = parse_server(&id)?;
-    let actor = crate::actor_for(&state, request_actor.user_id, request_actor.is_admin()).await?;
+    let actor = crate::actor_for(
+        &state,
+        request_actor.user_id,
+        request_actor.is_admin(),
+        request_actor.access_token,
+    )
+    .await?;
     let configuration = state
         .configuration
         .configuration(actor, id)

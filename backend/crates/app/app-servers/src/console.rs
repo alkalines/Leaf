@@ -35,7 +35,7 @@ impl ServerService {
         server.set_vnc_keymap(keymap)?;
         self.servers.update(&server).await?;
         self.record_activity(
-            actor.user_id,
+            &actor,
             "server:vnc.keymap",
             id,
             serde_json::json!({ "keymap": server.vnc_keymap() }),
@@ -73,13 +73,8 @@ impl ServerService {
         let ciphertext = self.cipher.encrypt(&password)?;
         server.set_vnc_password_ciphertext(Some(ciphertext));
         self.servers.update(&server).await?;
-        self.record_activity(
-            actor.user_id,
-            "server:vnc.password",
-            id,
-            serde_json::json!({}),
-        )
-        .await?;
+        self.record_activity(&actor, "server:vnc.password", id, serde_json::json!({}))
+            .await?;
         Ok(server)
     }
 

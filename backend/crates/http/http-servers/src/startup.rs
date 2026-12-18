@@ -146,8 +146,16 @@ pub async fn get_startup(
     Path(id): Path<String>,
 ) -> Result<Json<StartupView>, ApiError> {
     let id = parse_server(&id)?;
-    let (_, actor) =
-        actor_for_server(&state, user.id, user.permissions, user.is_admin, id, &[]).await?;
+    let (_, actor) = actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        user.access_token,
+        id,
+        &[],
+    )
+    .await?;
     let settings = state
         .startup
         .settings(actor, id)
@@ -199,8 +207,16 @@ pub async fn update_startup(
         let egg_id: EggId = egg_id
             .parse()
             .map_err(|_| ApiError::bad_request("malformed egg id"))?;
-        let (_, actor) =
-            actor_for_server(&state, user.id, user.permissions, user.is_admin, id, &[]).await?;
+        let (_, actor) = actor_for_server(
+            &state,
+            user.id,
+            user.permissions,
+            user.is_admin,
+            user.access_token,
+            id,
+            &[],
+        )
+        .await?;
         let settings = state
             .startup
             .change_egg(actor, id, egg_id, request.preserve_variables)
@@ -212,8 +228,16 @@ pub async fn update_startup(
         .startup
         .as_deref()
         .ok_or_else(|| ApiError::from(DomainError::validation("startup", "blank")))?;
-    let (_, actor) =
-        actor_for_server(&state, user.id, user.permissions, user.is_admin, id, &[]).await?;
+    let (_, actor) = actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        user.access_token,
+        id,
+        &[],
+    )
+    .await?;
     let settings = state
         .startup
         .update_startup(actor, id, startup)
@@ -252,8 +276,16 @@ pub async fn update_variable(
     Json(request): Json<UpdateStartupVariableRequest>,
 ) -> Result<Json<StartupView>, ApiError> {
     let id = parse_server(&id)?;
-    let (_, actor) =
-        actor_for_server(&state, user.id, user.permissions, user.is_admin, id, &[]).await?;
+    let (_, actor) = actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        user.access_token,
+        id,
+        &[],
+    )
+    .await?;
     let settings = state
         .startup
         .update_variable(actor, id, &request.key, &request.value)
@@ -290,8 +322,16 @@ pub async fn update_image(
     Json(request): Json<UpdateDockerImageRequest>,
 ) -> Result<Json<StartupView>, ApiError> {
     let id = parse_server(&id)?;
-    let (_, actor) =
-        actor_for_server(&state, user.id, user.permissions, user.is_admin, id, &[]).await?;
+    let (_, actor) = actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        user.access_token,
+        id,
+        &[],
+    )
+    .await?;
     let settings = state
         .startup
         .update_image(actor, id, &request.docker_image)

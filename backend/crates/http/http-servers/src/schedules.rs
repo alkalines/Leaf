@@ -243,6 +243,7 @@ pub async fn list(
         user.id,
         user.permissions,
         user.is_admin,
+        user.access_token,
         server_id,
         &[ServerPermission::ScheduleRead],
     )
@@ -292,7 +293,7 @@ pub async fn create(
     access
         .require(ServerPermission::ScheduleCreate)
         .map_err(ApiError::from)?;
-    let actor = crate::actor_for(&state, user.id, user.is_admin)
+    let actor = crate::actor_for(&state, user.id, user.is_admin, user.access_token)
         .await?
         .with_server_access(access);
 
@@ -332,6 +333,7 @@ pub async fn get(
         user.id,
         user.permissions,
         user.is_admin,
+        user.access_token,
         server_id,
         &[ServerPermission::ScheduleRead],
     )
@@ -376,6 +378,7 @@ pub async fn update(
         user.id,
         user.permissions,
         user.is_admin,
+        user.access_token,
         server_id,
         &[ServerPermission::ScheduleUpdate],
     )
@@ -423,6 +426,7 @@ pub async fn remove(
         user.id,
         user.permissions,
         user.is_admin,
+        user.access_token,
         server_id,
         &[ServerPermission::ScheduleDelete],
     )
@@ -468,6 +472,7 @@ pub async fn create_task(
         user.id,
         user.permissions,
         user.is_admin,
+        user.access_token,
         server_id,
         &[ServerPermission::ScheduleUpdate],
     )
@@ -519,6 +524,7 @@ pub async fn update_task(
         user.id,
         user.permissions,
         user.is_admin,
+        user.access_token,
         server_id,
         &[ServerPermission::ScheduleUpdate],
     )
@@ -568,6 +574,7 @@ pub async fn remove_task(
         user.id,
         user.permissions,
         user.is_admin,
+        user.access_token,
         server_id,
         &[ServerPermission::ScheduleUpdate],
     )
@@ -615,6 +622,7 @@ pub async fn export(
         user.id,
         user.permissions,
         user.is_admin,
+        user.access_token,
         server_id,
         &[ServerPermission::ScheduleRead],
     )
@@ -656,6 +664,7 @@ pub async fn import(
         user.id,
         user.permissions,
         user.is_admin,
+        user.access_token,
         server_id,
         &[ServerPermission::ScheduleCreate],
     )
@@ -716,6 +725,7 @@ pub async fn execute(
         user.id,
         user.permissions,
         user.is_admin,
+        user.access_token,
         server_id,
         &[ServerPermission::ScheduleUpdate],
     )

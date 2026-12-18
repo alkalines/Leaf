@@ -35,6 +35,7 @@ fn actor(user: UserId) -> Actor {
         organizations: Vec::new(),
         allowed_nodes: None,
         server_access: None,
+        access_token: None,
     }
 }
 

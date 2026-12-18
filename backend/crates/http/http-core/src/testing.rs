@@ -1005,6 +1005,54 @@ impl Harness {
             .await
             .expect("assigns");
     }
+
+    /// Issue an API key for `user_id` holding `permissions`, returning the key
+    /// id and its plaintext secret.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the key service refuses the request.
+    pub async fn issue_api_key(
+        &self,
+        user_id: leaf_kernel::id::UserId,
+        permissions: &[Permission],
+    ) -> (leaf_kernel::id::ApiKeyId, String) {
+        let (key, secret) = self
+            .state
+            .api_keys
+            .as_ref()
+            .expect("api keys enabled")
+            .create(
+                user_id,
+                domain_api_keys::KeyOwner::User(user_id),
+                "automation",
+                permissions.iter().copied().collect(),
+                None,
+                Vec::new(),
+            )
+            .await
+            .expect("key created");
+        (key.id(), secret)
+    }
+
+    /// The access token recorded on the activity event named `event`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when no such event was recorded.
+    pub async fn activity_access_token(&self, event: &str) -> Option<leaf_kernel::id::ApiKeyId> {
+        let records = self
+            .state
+            .activity
+            .list(&domain_operations::ActivityFilter::default())
+            .await
+            .expect("lists activity");
+        records
+            .iter()
+            .find(|record| record.event() == event)
+            .expect("activity recorded")
+            .access_token()
+    }
 }
 
 /// An extension host with no installed extensions, for router tests that do

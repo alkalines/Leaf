@@ -16,7 +16,7 @@ use domain_servers::ServerRepository;
 use leaf_kernel::cipher::SecretCipher;
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{ServerId, UserId};
+use leaf_kernel::id::{ApiKeyId, ServerId, UserId};
 use rand::RngExt as _;
 
 /// The largest file the panel reads for editing, matching the node default.
@@ -486,6 +486,7 @@ impl ToolsService {
     pub async fn files(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         server_id: ServerId,
         path: &str,
     ) -> Result<Vec<FileEntry>, DomainError> {
@@ -495,6 +496,7 @@ impl ToolsService {
         let entries = self.gateway.list_files(node, &provider_id, &path).await?;
         self.record_file_activity(
             Some(actor),
+            access_token,
             "server:file.list",
             server_id,
             serde_json::json!({ "path": path }),
@@ -512,6 +514,7 @@ impl ToolsService {
     pub async fn search_files(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         server_id: ServerId,
         path: &str,
         pattern: &str,
@@ -528,6 +531,7 @@ impl ToolsService {
             .await?;
         self.record_file_activity(
             Some(actor),
+            access_token,
             "server:file.search",
             server_id,
             serde_json::json!({ "path": path, "pattern": pattern }),
@@ -546,6 +550,7 @@ impl ToolsService {
     pub async fn read_file(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         server_id: ServerId,
         path: &str,
     ) -> Result<FileContent, DomainError> {
@@ -555,6 +560,7 @@ impl ToolsService {
         let file = self.gateway.read_file(node, &provider_id, &path, 0).await?;
         self.record_file_activity(
             Some(actor),
+            access_token,
             "server:file.read",
             server_id,
             serde_json::json!({ "path": path }),
@@ -571,10 +577,14 @@ impl ToolsService {
     pub async fn read_file_bytes(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         server_id: ServerId,
         path: &str,
     ) -> Result<Vec<u8>, DomainError> {
-        Ok(self.read_file(actor, server_id, path).await?.content)
+        Ok(self
+            .read_file(actor, access_token, server_id, path)
+            .await?
+            .content)
     }
 
     /// Create or overwrite a file and apply its permission bits.
@@ -587,6 +597,7 @@ impl ToolsService {
     pub async fn write_file(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         server_id: ServerId,
         path: &str,
         data: &[u8],
@@ -608,6 +619,7 @@ impl ToolsService {
         }
         self.record_file_activity(
             Some(actor),
+            access_token,
             "server:file.write",
             server_id,
             serde_json::json!({ "path": path }),
@@ -625,6 +637,7 @@ impl ToolsService {
     pub async fn make_directory(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         server_id: ServerId,
         path: &str,
     ) -> Result<FileEntry, DomainError> {
@@ -637,6 +650,7 @@ impl ToolsService {
             .await?;
         self.record_file_activity(
             Some(actor),
+            access_token,
             "server:file.create",
             server_id,
             serde_json::json!({ "path": path }),
@@ -654,6 +668,7 @@ impl ToolsService {
     pub async fn remove_directory(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         server_id: ServerId,
         path: &str,
     ) -> Result<(), DomainError> {
@@ -661,7 +676,8 @@ impl ToolsService {
         if path == "/" {
             return Err(DomainError::validation("path", "must be a directory path"));
         }
-        self.delete_files(actor, server_id, &[path]).await?;
+        self.delete_files(actor, access_token, server_id, &[path])
+            .await?;
         Ok(())
     }
 
@@ -675,6 +691,7 @@ impl ToolsService {
     pub async fn rename_file(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         server_id: ServerId,
         path: &str,
         new_path: &str,
@@ -692,6 +709,7 @@ impl ToolsService {
             .await?;
         self.record_file_activity(
             Some(actor),
+            access_token,
             "server:file.rename",
             server_id,
             serde_json::json!({ "path": path, "destination": new_path }),
@@ -710,6 +728,7 @@ impl ToolsService {
     pub async fn copy_file(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         server_id: ServerId,
         path: &str,
         new_path: &str,
@@ -727,6 +746,7 @@ impl ToolsService {
             .await?;
         self.record_file_activity(
             Some(actor),
+            access_token,
             "server:file.copy",
             server_id,
             serde_json::json!({ "path": path, "destination": new_path }),
@@ -744,6 +764,7 @@ impl ToolsService {
     pub async fn delete_files(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         server_id: ServerId,
         paths: &[String],
     ) -> Result<Vec<String>, DomainError> {
@@ -769,6 +790,7 @@ impl ToolsService {
             .await?;
         self.record_file_activity(
             Some(actor),
+            access_token,
             "server:file.delete",
             server_id,
             serde_json::json!({ "paths": normalized }),
@@ -785,10 +807,11 @@ impl ToolsService {
     pub async fn delete_file(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         server_id: ServerId,
         path: &str,
     ) -> Result<(), DomainError> {
-        self.delete_files(actor, server_id, &[path.to_owned()])
+        self.delete_files(actor, access_token, server_id, &[path.to_owned()])
             .await?;
         Ok(())
     }
@@ -802,6 +825,7 @@ impl ToolsService {
     pub async fn chmod_file(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         server_id: ServerId,
         path: &str,
         permissions: &str,
@@ -816,6 +840,7 @@ impl ToolsService {
             .await?;
         self.record_file_activity(
             Some(actor),
+            access_token,
             "server:file.chmod",
             server_id,
             serde_json::json!({ "path": path, "permissions": permissions }),
@@ -834,6 +859,7 @@ impl ToolsService {
     pub async fn compress_files(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         server_id: ServerId,
         destination: &str,
         sources: &[String],
@@ -864,6 +890,7 @@ impl ToolsService {
             .await?;
         self.record_file_activity(
             Some(actor),
+            access_token,
             "server:file.compress",
             server_id,
             serde_json::json!({
@@ -886,6 +913,7 @@ impl ToolsService {
     pub async fn decompress_file(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         server_id: ServerId,
         source: &str,
         destination: &str,
@@ -900,6 +928,7 @@ impl ToolsService {
             .await?;
         self.record_file_activity(
             Some(actor),
+            access_token,
             "server:file.decompress",
             server_id,
             serde_json::json!({ "source": source, "destination": destination }),
@@ -915,9 +944,14 @@ impl ToolsService {
     /// Returns [`DomainError::Validation`] for a blank URL, a path outside the
     /// root, or a filename with a path separator, and [`DomainError::NotFound`]
     /// for a missing destination directory.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a pull request carries the actor, token, server, URL, destination, filename, and header"
+    )]
     pub async fn pull_file(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         server_id: ServerId,
         url: &str,
         directory: &str,
@@ -953,6 +987,7 @@ impl ToolsService {
             .await?;
         self.record_file_activity(
             Some(actor),
+            access_token,
             "server:file.pull",
             server_id,
             serde_json::json!({
@@ -1022,6 +1057,7 @@ impl ToolsService {
             .await?;
         self.record_file_activity(
             None,
+            None,
             "server:file.download",
             server_id,
             serde_json::json!({ "path": path }),
@@ -1053,6 +1089,7 @@ impl ToolsService {
             .await?;
         self.record_file_activity(
             None,
+            None,
             "server:file.upload",
             server_id,
             serde_json::json!({ "path": path }),
@@ -1074,6 +1111,7 @@ impl ToolsService {
     async fn record_file_activity(
         &self,
         actor: Option<UserId>,
+        access_token: Option<ApiKeyId>,
         event: &str,
         server_id: ServerId,
         properties: serde_json::Value,
@@ -1082,6 +1120,7 @@ impl ToolsService {
             event,
             vec![domain_operations::ActivitySubject::server(server_id)],
         )
+        .with_optional_access_token(access_token)
         .with_properties(properties);
         if let Some(actor) = actor {
             draft = draft.with_actor(actor);

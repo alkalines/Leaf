@@ -1788,3 +1788,36 @@ async fn demo_mode_restricts_tools_to_read_only_server_permissions() {
     .await;
     assert_eq!(uploaded.status(), StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn a_file_write_with_an_api_key_records_the_access_token() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let (key_id, secret) = fixture.harness.issue_api_key(fixture.owner, &[]).await;
+
+    let uploaded = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/files", fixture.server))
+            .header("authorization", format!("Bearer {secret}"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "path": "/etc/a.txt",
+                    "content": "hello",
+                    "permissions": "644"
+                })
+                .to_string(),
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(uploaded.status(), StatusCode::CREATED);
+
+    let recorded = fixture
+        .harness
+        .activity_access_token("server:file.write")
+        .await;
+    assert_eq!(recorded, Some(key_id));
+}

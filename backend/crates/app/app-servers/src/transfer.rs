@@ -12,7 +12,9 @@ use domain_servers::{
 };
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{AllocationId, NodeId, ServerId, TransferBatchId, TransferId, UserId};
+use leaf_kernel::id::{
+    AllocationId, ApiKeyId, NodeId, ServerId, TransferBatchId, TransferId, UserId,
+};
 use leaf_kernel::transfer::TransferSigner;
 
 use crate::service::Actor;
@@ -78,12 +80,14 @@ impl TransferService {
     async fn record_activity(
         &self,
         actor: Option<UserId>,
+        access_token: Option<ApiKeyId>,
         event: &str,
         subjects: Vec<app_operations::ActivitySubject>,
         properties: serde_json::Value,
     ) -> Result<(), DomainError> {
-        let mut draft =
-            app_operations::ActivityDraft::new(event, subjects).with_properties(properties);
+        let mut draft = app_operations::ActivityDraft::new(event, subjects)
+            .with_optional_access_token(access_token)
+            .with_properties(properties);
         if let Some(actor) = actor {
             draft = draft.with_actor(actor);
         }
@@ -106,7 +110,8 @@ impl TransferService {
         if !actor.is_admin {
             return Err(DomainError::Forbidden);
         }
-        self.begin_transfer(Some(actor.user_id), id, request).await
+        self.begin_transfer(Some(actor.user_id), actor.access_token, id, request)
+            .await
     }
 
     #[expect(
@@ -116,6 +121,7 @@ impl TransferService {
     async fn begin_transfer(
         &self,
         actor: Option<UserId>,
+        access_token: Option<ApiKeyId>,
         id: ServerId,
         request: TransferRequest,
     ) -> Result<Transfer, DomainError> {
@@ -215,6 +221,7 @@ impl TransferService {
             "server:transfer.start",
             vec![app_operations::ActivitySubject::server(id)],
         )
+        .with_optional_access_token(access_token)
         .with_properties(serde_json::json!({
             "target_node": target.id().to_string(),
         }));
@@ -280,6 +287,7 @@ impl TransferService {
             }
             self.record_activity(
                 None,
+                None,
                 "server:transfer.fail",
                 vec![app_operations::ActivitySubject::server(
                     transfer.server_id(),
@@ -328,6 +336,7 @@ impl TransferService {
             }
             self.record_activity(
                 None,
+                None,
                 "server:transfer.fail",
                 vec![app_operations::ActivitySubject::server(id)],
                 serde_json::json!({ "reason": reason_text.clone() }),
@@ -369,6 +378,7 @@ impl TransferService {
         transfer.succeed(self.clock.now());
         self.transfers.update(&transfer).await?;
         self.record_activity(
+            None,
             None,
             "server:transfer.complete",
             vec![app_operations::ActivitySubject::server(id)],
@@ -431,6 +441,7 @@ impl TransferService {
             }
             self.record_activity(
                 None,
+                None,
                 "server:transfer.fail",
                 vec![app_operations::ActivitySubject::server(
                     transfer.server_id(),
@@ -473,6 +484,7 @@ impl TransferService {
         self.transfers.update(&transfer).await?;
         self.record_activity(
             Some(actor.user_id),
+            actor.access_token,
             "server:transfer.cancel",
             vec![app_operations::ActivitySubject::server(id)],
             serde_json::json!({}),
@@ -561,6 +573,7 @@ impl TransferService {
         self.batches.create(&batch).await?;
         self.record_activity(
             Some(actor.user_id),
+            actor.access_token,
             "server:transfer.batch",
             batch_subjects(&batch),
             serde_json::json!({
@@ -613,6 +626,7 @@ impl TransferService {
         self.restart_running_servers(&batch).await?;
         self.record_activity(
             Some(actor.user_id),
+            actor.access_token,
             "server:transfer.batch.cancel",
             batch_subjects(&batch),
             serde_json::json!({ "batch": id.to_string() }),
@@ -874,7 +888,7 @@ impl TransferService {
             allocations: Vec::new(),
             backups: Vec::new(),
         };
-        match self.begin_transfer(None, server_id, request).await {
+        match self.begin_transfer(None, None, server_id, request).await {
             Ok(_) => {
                 let now = self.clock.now();
                 let item = &mut batch.items_mut()[index];

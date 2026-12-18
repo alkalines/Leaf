@@ -429,7 +429,7 @@ impl SftpHandler for SftpFilesystem {
         let path = path.clone();
         let listed = self
             .tools
-            .files(self.user_id, self.server_id, &path)
+            .files(self.user_id, None, self.server_id, &path)
             .await
             .map_err(|error| map_error(&error))?;
         let mut files = vec![
@@ -476,7 +476,7 @@ impl SftpHandler for SftpFilesystem {
                 Vec::new()
             } else {
                 self.tools
-                    .read_file_bytes(self.user_id, self.server_id, &path)
+                    .read_file_bytes(self.user_id, None, self.server_id, &path)
                     .await
                     .map_err(|error| map_error(&error))?
             }
@@ -485,7 +485,7 @@ impl SftpHandler for SftpFilesystem {
                 return Err(StatusCode::NoSuchFile);
             }
             self.tools
-                .read_file_bytes(self.user_id, self.server_id, &path)
+                .read_file_bytes(self.user_id, None, self.server_id, &path)
                 .await
                 .map_err(|error| map_error(&error))?
         };
@@ -571,7 +571,14 @@ impl SftpHandler for SftpFilesystem {
         } = open
         {
             self.tools
-                .write_file(self.user_id, self.server_id, &path, &data, &permissions)
+                .write_file(
+                    self.user_id,
+                    None,
+                    self.server_id,
+                    &path,
+                    &data,
+                    &permissions,
+                )
                 .await
                 .map_err(|error| map_error(&error))?;
         }
@@ -582,7 +589,7 @@ impl SftpHandler for SftpFilesystem {
         self.ensure_active()?;
         let path = normalize(filename.as_str());
         self.tools
-            .delete_file(self.user_id, self.server_id, &path)
+            .delete_file(self.user_id, None, self.server_id, &path)
             .await
             .map_err(|error| map_error(&error))?;
         Ok(ok(id))
@@ -598,7 +605,7 @@ impl SftpHandler for SftpFilesystem {
         let old = normalize(oldpath.as_str());
         let new = normalize(newpath.as_str());
         self.tools
-            .rename_file(self.user_id, self.server_id, &old, &new)
+            .rename_file(self.user_id, None, self.server_id, &old, &new)
             .await
             .map_err(|error| map_error(&error))?;
         Ok(ok(id))
@@ -613,7 +620,7 @@ impl SftpHandler for SftpFilesystem {
         self.ensure_active()?;
         let resolved = normalize(path.as_str());
         self.tools
-            .make_directory(self.user_id, self.server_id, &resolved)
+            .make_directory(self.user_id, None, self.server_id, &resolved)
             .await
             .map_err(|error| map_error(&error))?;
         Ok(ok(id))
@@ -623,7 +630,7 @@ impl SftpHandler for SftpFilesystem {
         self.ensure_active()?;
         let resolved = normalize(path.as_str());
         self.tools
-            .remove_directory(self.user_id, self.server_id, &resolved)
+            .remove_directory(self.user_id, None, self.server_id, &resolved)
             .await
             .map_err(|error| map_error(&error))?;
         Ok(ok(id))
@@ -641,6 +648,7 @@ impl SftpHandler for SftpFilesystem {
             self.tools
                 .chmod_file(
                     self.user_id,
+                    None,
                     self.server_id,
                     &resolved,
                     &format!("{:03o}", mode & 0o777),

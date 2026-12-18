@@ -227,6 +227,7 @@ fn owner() -> Actor {
         organizations: Vec::new(),
         allowed_nodes: None,
         server_access: None,
+        access_token: None,
     }
 }
 
@@ -237,6 +238,7 @@ fn member_of(user_id: UserId, organization: OrganizationId, role: MemberRole) ->
         organizations: vec![(organization, role)],
         allowed_nodes: None,
         server_access: None,
+        access_token: None,
     }
 }
 
@@ -454,6 +456,7 @@ async fn an_administrator_sees_anybodys_server() {
         organizations: Vec::new(),
         allowed_nodes: None,
         server_access: None,
+        access_token: None,
     };
 
     fixture
@@ -484,6 +487,7 @@ async fn listing_shows_only_what_the_actor_may_see() {
         organizations: Vec::new(),
         allowed_nodes: None,
         server_access: None,
+        access_token: None,
     };
     assert_eq!(fixture.service.list(admin).await.expect("lists").len(), 2);
 }
@@ -1318,6 +1322,7 @@ fn admin() -> Actor {
         organizations: Vec::new(),
         allowed_nodes: None,
         server_access: None,
+        access_token: None,
     }
 }
 
@@ -2391,6 +2396,7 @@ async fn an_administrator_lists_and_filters_every_server() {
         organizations: Vec::new(),
         allowed_nodes: None,
         server_access: None,
+        access_token: None,
     };
 
     let all = fixture
@@ -2426,6 +2432,7 @@ async fn a_node_restricted_user_sees_only_servers_on_their_nodes() {
         organizations: Vec::new(),
         allowed_nodes: Some(std::collections::BTreeSet::from([node])),
         server_access: None,
+        access_token: None,
     };
 
     let mine = provisioned_owner(ServerOwner::User(user), node);
@@ -2643,6 +2650,7 @@ async fn creating_from_configuration_matches_kind_resources_and_startup() {
         organizations: Vec::new(),
         allowed_nodes: None,
         server_access: None,
+        access_token: None,
     };
 
     let created = fixture
@@ -2697,6 +2705,7 @@ async fn creating_from_an_orphaned_backup_restores_after_provisioning() {
         organizations: Vec::new(),
         allowed_nodes: None,
         server_access: None,
+        access_token: None,
     };
     let ciphertext = leaf_kernel::fakes::ReverseCipher
         .encrypt(

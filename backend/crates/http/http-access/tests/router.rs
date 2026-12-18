@@ -394,6 +394,7 @@ struct SubuserFixture {
     harness: Harness,
     app: Router,
     owner: String,
+    owner_id: UserId,
     member: String,
     stranger: String,
     admin: String,
@@ -420,6 +421,7 @@ async fn subuser_fixture() -> SubuserFixture {
         harness,
         app,
         owner,
+        owner_id,
         member,
         stranger,
         admin,
@@ -1116,4 +1118,31 @@ async fn extension_subuser_permissions_can_be_granted() {
         !permissions.contains(&serde_json::json!("audit.nope")),
         "unregistered extension permissions are discarded"
     );
+}
+
+#[tokio::test]
+async fn adding_a_subuser_with_an_api_key_records_the_access_token() {
+    let fixture = subuser_fixture().await;
+    let (key_id, secret) = fixture.harness.issue_api_key(fixture.owner_id, &[]).await;
+
+    let response = send(
+        &fixture.app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/subusers", fixture.server))
+            .header("authorization", format!("Bearer {secret}"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"email":"new@example.com","permissions":["file.read"]}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+
+    let recorded = fixture
+        .harness
+        .activity_access_token("server:subuser.create")
+        .await;
+    assert_eq!(recorded, Some(key_id));
 }

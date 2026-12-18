@@ -23,7 +23,7 @@ use domain_servers::{Server, ServerConfiguration, ServerOwner, ServerRepository,
 use leaf_kernel::cipher::SecretCipher;
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{NodeId, ServerId, UserId};
+use leaf_kernel::id::{ApiKeyId, NodeId, ServerId, UserId};
 use leaf_kernel::transfer::{TransferAction, TransferSigner};
 /// What a caller supplies to register a backup destination.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,6 +79,8 @@ pub struct BackupActor {
     pub allowed_nodes: Option<BTreeSet<NodeId>>,
     /// The resolved access when the operation targets one server.
     pub server_access: Option<ServerAccess>,
+    /// The API key the request came through, when any.
+    pub access_token: Option<ApiKeyId>,
 }
 
 impl BackupActor {
@@ -432,6 +434,7 @@ impl BackupService {
     pub async fn create_destination(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         new: NewBackupServer,
     ) -> Result<BackupServer, DomainError> {
         let mut destination = BackupServer::new(
@@ -449,6 +452,7 @@ impl BackupService {
         self.destinations.create(&destination).await?;
         self.record_admin_activity(
             actor,
+            access_token,
             "admin:backup_destination.create",
             serde_json::json!({
                 "destination": destination.id().to_string(),
@@ -476,11 +480,13 @@ impl BackupService {
     pub async fn delete_destination(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         id: BackupServerId,
     ) -> Result<(), DomainError> {
         self.destinations.delete(id).await?;
         self.record_admin_activity(
             actor,
+            access_token,
             "admin:backup_destination.delete",
             serde_json::json!({ "destination": id.to_string() }),
         )
@@ -564,6 +570,7 @@ impl BackupService {
     pub async fn create_plan(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         new: NewBackupPlan,
     ) -> Result<BackupPlan, DomainError> {
         let destination = self
@@ -597,6 +604,7 @@ impl BackupService {
         self.plans.create(&plan).await?;
         self.record_admin_activity(
             actor,
+            access_token,
             "admin:backup_plan.create",
             serde_json::json!({
                 "plan": plan.id().to_string(),
@@ -621,10 +629,16 @@ impl BackupService {
     /// # Errors
     ///
     /// Returns [`DomainError::NotFound`] for an unknown plan.
-    pub async fn delete_plan(&self, actor: UserId, id: BackupPlanId) -> Result<(), DomainError> {
+    pub async fn delete_plan(
+        &self,
+        actor: UserId,
+        access_token: Option<ApiKeyId>,
+        id: BackupPlanId,
+    ) -> Result<(), DomainError> {
         self.plans.delete(id).await?;
         self.record_admin_activity(
             actor,
+            access_token,
             "admin:backup_plan.delete",
             serde_json::json!({ "plan": id.to_string() }),
         )
@@ -637,6 +651,10 @@ impl BackupService {
     ///
     /// Returns [`DomainError::NotFound`] for an unknown server or destination
     /// and [`DomainError::Validation`] for a blank archive path.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a manual backup carries its server, destination, plan, type, creator, and request token"
+    )]
     pub async fn create_backup(
         &self,
         server: ServerId,
@@ -644,6 +662,7 @@ impl BackupService {
         plan: Option<BackupPlanId>,
         backup_type: BackupType,
         created_by: Option<UserId>,
+        access_token: Option<ApiKeyId>,
         now: jiff::Timestamp,
     ) -> Result<Backup, DomainError> {
         let server_record = self
@@ -674,6 +693,7 @@ impl BackupService {
         self.backups.create(&backup).await?;
         self.record_activity(
             created_by,
+            access_token,
             "backup:create",
             server,
             serde_json::json!({
@@ -707,6 +727,7 @@ impl BackupService {
         self.rotate(backup.server_id()).await?;
         self.record_activity(
             backup.created_by(),
+            None,
             "backup:complete",
             backup.server_id(),
             serde_json::json!({
@@ -735,6 +756,7 @@ impl BackupService {
         self.backups.update(&backup).await?;
         self.record_activity(
             backup.created_by(),
+            None,
             "backup:fail",
             backup.server_id(),
             serde_json::json!({
@@ -778,7 +800,11 @@ impl BackupService {
     /// Returns [`DomainError::NotFound`] for an unknown backup or server,
     /// [`DomainError::Conflict`] when the backup did not succeed, and
     /// [`DomainError::Conflict`] when the server cannot enter restoring.
-    pub async fn restore(&self, id: BackupId) -> Result<Backup, DomainError> {
+    pub async fn restore(
+        &self,
+        id: BackupId,
+        access_token: Option<ApiKeyId>,
+    ) -> Result<Backup, DomainError> {
         let backup = self
             .backups
             .find_by_id(id)
@@ -842,6 +868,7 @@ impl BackupService {
         }
         self.record_activity(
             backup.created_by(),
+            access_token,
             "backup:restore",
             backup.server_id(),
             serde_json::json!({ "backup": id.to_string() }),
@@ -890,6 +917,7 @@ impl BackupService {
     pub async fn record_panel_backup(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         location: String,
         size_bytes: u64,
         now: jiff::Timestamp,
@@ -898,6 +926,7 @@ impl BackupService {
         self.backups.record_panel_backup(&record).await?;
         self.record_admin_activity(
             actor,
+            access_token,
             "admin:panel_backup.create",
             serde_json::json!({
                 "location": &record.location,
@@ -949,6 +978,7 @@ impl BackupService {
         &self,
         server: ServerId,
         keep_successful: bool,
+        access_token: Option<ApiKeyId>,
     ) -> Result<u64, DomainError> {
         let server_name = self
             .servers
@@ -976,6 +1006,7 @@ impl BackupService {
         if changed {
             self.record_activity(
                 None,
+                access_token,
                 "backup:delete",
                 server,
                 serde_json::json!({
@@ -1008,12 +1039,14 @@ impl BackupService {
     async fn record_activity(
         &self,
         actor: Option<UserId>,
+        access_token: Option<ApiKeyId>,
         event: &str,
         server: ServerId,
         properties: serde_json::Value,
     ) -> Result<(), DomainError> {
         let mut draft =
             ActivityDraft::new(event, vec![app_operations::ActivitySubject::server(server)])
+                .with_optional_access_token(access_token)
                 .with_properties(properties);
         if let Some(actor) = actor {
             draft = draft.with_actor(actor);
@@ -1024,6 +1057,7 @@ impl BackupService {
     async fn record_admin_activity(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         event: &str,
         properties: serde_json::Value,
     ) -> Result<(), DomainError> {
@@ -1031,6 +1065,7 @@ impl BackupService {
             .record(
                 ActivityDraft::new(event, vec![app_operations::ActivitySubject::user(actor)])
                     .with_actor(actor)
+                    .with_optional_access_token(access_token)
                     .with_properties(properties),
             )
             .await
@@ -1103,6 +1138,7 @@ impl BackupService {
         self.hosts.create(&host).await?;
         self.record_admin_activity(
             actor.user_id,
+            actor.access_token,
             "admin:backup_host.create",
             serde_json::json!({
                 "host": host.id().to_string(),
@@ -1194,7 +1230,7 @@ impl BackupService {
         self.activity
             .record_admin_change(
                 actor.user_id,
-                None,
+                actor.access_token,
                 "admin:backup_host.update",
                 app_operations::ActivitySubject::user(actor.user_id),
                 &before,
@@ -1219,6 +1255,7 @@ impl BackupService {
         self.hosts.delete(id).await?;
         self.record_admin_activity(
             actor.user_id,
+            actor.access_token,
             "admin:backup_host.delete",
             serde_json::json!({ "host": id.to_string() }),
         )
@@ -1250,6 +1287,7 @@ impl BackupService {
         self.settings.save(&settings).await?;
         self.record_admin_activity(
             actor.user_id,
+            actor.access_token,
             "admin:backup_settings.update",
             serde_json::json!({
                 "random_host_selection": settings.random_host_selection(),
@@ -1281,6 +1319,7 @@ impl BackupService {
             self.backups.update(&backup).await?;
             self.record_activity(
                 backup.created_by(),
+                None,
                 "backup:fail",
                 backup.server_id(),
                 serde_json::json!({
@@ -1450,8 +1489,14 @@ impl BackupService {
         let server = self
             .authorize_server(actor, server_id, ServerPermission::BackupCreate)
             .await?;
-        self.create_hosted_backup_for(server, Some(actor.user_id), request, scheduled)
-            .await
+        self.create_hosted_backup_for(
+            server,
+            Some(actor.user_id),
+            actor.access_token,
+            request,
+            scheduled,
+        )
+        .await
     }
 
     /// Run one scheduled backup for `server_id` without a user actor.
@@ -1475,7 +1520,7 @@ impl BackupService {
             lock: false,
             include_configuration: false,
         };
-        self.create_hosted_backup_for(server, None, request, true)
+        self.create_hosted_backup_for(server, None, None, request, true)
             .await
     }
 
@@ -1483,6 +1528,7 @@ impl BackupService {
         &self,
         server: Server,
         created_by: Option<UserId>,
+        access_token: Option<ApiKeyId>,
         request: NewHostedBackup,
         scheduled: bool,
     ) -> Result<Backup, DomainError> {
@@ -1544,6 +1590,7 @@ impl BackupService {
         self.backups.create(&backup).await?;
         self.record_activity(
             created_by,
+            access_token,
             "backup:create",
             server.id(),
             serde_json::json!({
@@ -1565,6 +1612,7 @@ impl BackupService {
             self.backups.update(&backup).await?;
             self.record_activity(
                 created_by,
+                access_token,
                 "backup:fail",
                 server.id(),
                 serde_json::json!({
@@ -1654,6 +1702,7 @@ impl BackupService {
                     self.backups.update(&backup).await?;
                     self.record_activity(
                         created_by,
+                        None,
                         "backup:complete",
                         server.id(),
                         serde_json::json!({
@@ -1668,6 +1717,7 @@ impl BackupService {
                     self.backups.update(&backup).await?;
                     self.record_activity(
                         created_by,
+                        None,
                         "backup:fail",
                         server.id(),
                         serde_json::json!({ "backup": backup.id().to_string() }),
@@ -1680,6 +1730,7 @@ impl BackupService {
                 self.backups.update(&backup).await?;
                 self.record_activity(
                     created_by,
+                    None,
                     "backup:fail",
                     server.id(),
                     serde_json::json!({
@@ -1731,6 +1782,7 @@ impl BackupService {
             self.backups.update(&backup).await?;
             self.record_activity(
                 actor,
+                None,
                 "backup:complete",
                 backup.server_id(),
                 serde_json::json!({
@@ -1749,6 +1801,7 @@ impl BackupService {
             self.backups.update(&backup).await?;
             self.record_activity(
                 actor,
+                None,
                 "backup:fail",
                 backup.server_id(),
                 serde_json::json!({ "backup": backup.id().to_string() }),
@@ -1779,6 +1832,7 @@ impl BackupService {
         self.backups.update(&backup).await?;
         self.record_activity(
             Some(actor.user_id),
+            actor.access_token,
             "backup:rename",
             backup.server_id(),
             serde_json::json!({
@@ -1815,6 +1869,7 @@ impl BackupService {
         };
         self.record_activity(
             Some(actor.user_id),
+            actor.access_token,
             event,
             backup.server_id(),
             serde_json::json!({ "backup": backup.id().to_string() }),
@@ -1863,6 +1918,7 @@ impl BackupService {
         self.backups.delete(id).await?;
         self.record_activity(
             Some(actor.user_id),
+            actor.access_token,
             "backup:delete",
             backup.server_id(),
             serde_json::json!({ "backup": backup.id().to_string() }),
@@ -1903,6 +1959,7 @@ impl BackupService {
         )?;
         self.record_activity(
             Some(actor.user_id),
+            actor.access_token,
             "backup:download",
             backup.server_id(),
             serde_json::json!({ "backup": backup.id().to_string() }),
@@ -2019,6 +2076,7 @@ impl BackupService {
         self.restores.update(&restore).await?;
         self.record_activity(
             Some(actor.user_id),
+            actor.access_token,
             "backup:restore",
             server.id(),
             serde_json::json!({
@@ -2036,8 +2094,14 @@ impl BackupService {
             })
             .await
         {
-            self.fail_restore(actor.user_id, &mut server, &mut restore, error.to_string())
-                .await?;
+            self.fail_restore(
+                actor.user_id,
+                actor.access_token,
+                &mut server,
+                &mut restore,
+                error.to_string(),
+            )
+            .await?;
             return Err(error);
         }
         Ok(backup)
@@ -2111,11 +2175,11 @@ impl BackupService {
             .await
         {
             Ok(()) => {
-                self.complete_restore(actor, &mut server, &mut restore, Some(&mut backup))
+                self.complete_restore(actor, None, &mut server, &mut restore, Some(&mut backup))
                     .await?;
             }
             Err(error) => {
-                self.fail_restore(actor, &mut server, &mut restore, error.to_string())
+                self.fail_restore(actor, None, &mut server, &mut restore, error.to_string())
                     .await?;
             }
         }
@@ -2172,6 +2236,7 @@ impl BackupService {
         self.restores.update(&restore).await?;
         self.record_activity(
             Some(actor.user_id),
+            actor.access_token,
             "backup:restore",
             server.id(),
             serde_json::json!({
@@ -2189,13 +2254,25 @@ impl BackupService {
             .await
         {
             Ok(()) => {
-                self.complete_restore(actor.user_id, &mut server, &mut restore, None)
-                    .await?;
+                self.complete_restore(
+                    actor.user_id,
+                    actor.access_token,
+                    &mut server,
+                    &mut restore,
+                    None,
+                )
+                .await?;
                 Ok(restore)
             }
             Err(error) => {
-                self.fail_restore(actor.user_id, &mut server, &mut restore, error.to_string())
-                    .await?;
+                self.fail_restore(
+                    actor.user_id,
+                    actor.access_token,
+                    &mut server,
+                    &mut restore,
+                    error.to_string(),
+                )
+                .await?;
                 Err(error)
             }
         }
@@ -2238,6 +2315,7 @@ impl BackupService {
         self.restores.update(&restore).await?;
         self.record_activity(
             Some(actor.user_id),
+            actor.access_token,
             "backup:restore",
             server.id(),
             serde_json::json!({
@@ -2254,13 +2332,25 @@ impl BackupService {
             .await
         {
             Ok(()) => {
-                self.complete_restore(actor.user_id, &mut server, &mut restore, None)
-                    .await?;
+                self.complete_restore(
+                    actor.user_id,
+                    actor.access_token,
+                    &mut server,
+                    &mut restore,
+                    None,
+                )
+                .await?;
                 Ok(restore)
             }
             Err(error) => {
-                self.fail_restore(actor.user_id, &mut server, &mut restore, error.to_string())
-                    .await?;
+                self.fail_restore(
+                    actor.user_id,
+                    actor.access_token,
+                    &mut server,
+                    &mut restore,
+                    error.to_string(),
+                )
+                .await?;
                 Err(error)
             }
         }
@@ -2321,6 +2411,7 @@ impl BackupService {
     async fn complete_restore(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         server: &mut Server,
         restore: &mut RestoreRecord,
         backup: Option<&mut Backup>,
@@ -2338,6 +2429,7 @@ impl BackupService {
         self.restores.update(restore).await?;
         self.record_activity(
             Some(actor),
+            access_token,
             "backup:restore.complete",
             server.id(),
             restore_properties(restore),
@@ -2351,6 +2443,7 @@ impl BackupService {
     async fn fail_restore(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         server: &mut Server,
         restore: &mut RestoreRecord,
         reason: String,
@@ -2361,8 +2454,14 @@ impl BackupService {
         self.restores.update(restore).await?;
         let mut properties = restore_properties(restore);
         properties["reason"] = serde_json::Value::String(reason.clone());
-        self.record_activity(Some(actor), "backup:restore.fail", server.id(), properties)
-            .await?;
+        self.record_activity(
+            Some(actor),
+            access_token,
+            "backup:restore.fail",
+            server.id(),
+            properties,
+        )
+        .await?;
         self.notify_restore(server, Err(reason)).await;
         Ok(())
     }
@@ -2682,6 +2781,7 @@ impl BackupService {
             self.backups.update(&backup).await?;
             self.record_activity(
                 None,
+                None,
                 "backup:restore.complete",
                 server.id(),
                 serde_json::json!({ "backup": backup.id().to_string() }),
@@ -2700,6 +2800,7 @@ impl BackupService {
                 self.restores.update(&restore).await?;
             }
             self.record_activity(
+                None,
                 None,
                 "backup:restore.fail",
                 server.id(),

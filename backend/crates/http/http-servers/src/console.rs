@@ -92,8 +92,16 @@ pub async fn get_keymap(
     Path(id): Path<String>,
 ) -> Result<Json<KeymapView>, ApiError> {
     let id = parse_server(&id)?;
-    let (server, _) =
-        crate::actor_for_server(&state, user.id, user.permissions, user.is_admin, id, &[]).await?;
+    let (server, _) = crate::actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        user.access_token,
+        id,
+        &[],
+    )
+    .await?;
 
     Ok(Json(KeymapView {
         keymap: server.vnc_keymap().to_owned(),
@@ -120,8 +128,16 @@ pub async fn set_keymap(
     Json(request): Json<KeymapRequest>,
 ) -> Result<Json<KeymapView>, ApiError> {
     let id = parse_server(&id)?;
-    let (_, actor) =
-        crate::actor_for_server(&state, user.id, user.permissions, user.is_admin, id, &[]).await?;
+    let (_, actor) = crate::actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        user.access_token,
+        id,
+        &[],
+    )
+    .await?;
     actor.require_full_access().map_err(ApiError::from)?;
     let server = state
         .servers
@@ -154,8 +170,16 @@ pub async fn set_password(
     Json(request): Json<VncPasswordRequest>,
 ) -> Result<Json<ServerView>, ApiError> {
     let id = parse_server(&id)?;
-    let (_, actor) =
-        crate::actor_for_server(&state, user.id, user.permissions, user.is_admin, id, &[]).await?;
+    let (_, actor) = crate::actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        user.access_token,
+        id,
+        &[],
+    )
+    .await?;
     actor.require_full_access().map_err(ApiError::from)?;
     let server = state
         .servers
@@ -190,6 +214,7 @@ pub async fn open_session(
         user.id,
         user.permissions,
         user.is_admin,
+        user.access_token,
         id,
         &[domain_access::ServerPermission::ControlConsole],
     )
@@ -227,8 +252,16 @@ pub async fn list_sessions(
     Path(id): Path<String>,
 ) -> Result<Json<Vec<ConsoleSessionView>>, ApiError> {
     let id = parse_server(&id)?;
-    let (_, actor) =
-        crate::actor_for_server(&state, user.id, user.permissions, user.is_admin, id, &[]).await?;
+    let (_, actor) = crate::actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        user.access_token,
+        id,
+        &[],
+    )
+    .await?;
     let sessions = state
         .servers
         .console_sessions(actor, id)
@@ -286,7 +319,7 @@ pub async fn vnc_proxy(
             domain_access::ServerPermission::ControlConsole,
         ])
         .map_err(ApiError::from)?;
-    let actor = crate::actor_for(&state, user.id, user.is_admin)
+    let actor = crate::actor_for(&state, user.id, user.is_admin, user.access_token)
         .await?
         .with_server_access(access);
     if server.kind() != ServerKind::Vm {

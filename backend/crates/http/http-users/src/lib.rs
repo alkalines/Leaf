@@ -459,7 +459,7 @@ pub async fn update(
                 .map_err(|_| ApiError::bad_request("malformed role id"))?;
             state
                 .access
-                .assign_role(actor.user_id, target, role_id)
+                .assign_role(actor.user_id, actor.access_token, target, role_id)
                 .await
                 .map_err(ApiError::from)?;
         }

@@ -4188,3 +4188,29 @@ async fn task_types_list_builtins_and_extension_actions() {
     .await;
     assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn a_power_action_with_an_api_key_records_the_access_token() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let (key_id, secret) = fixture.harness.issue_api_key(fixture.owner_id, &[]).await;
+
+    let response = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/power-actions", fixture.server))
+            .header("authorization", format!("Bearer {secret}"))
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"action":"stop"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+
+    let recorded = fixture
+        .harness
+        .activity_access_token("server:power.stop")
+        .await;
+    assert_eq!(recorded, Some(key_id));
+}

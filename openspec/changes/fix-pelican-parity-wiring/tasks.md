@@ -55,7 +55,7 @@
 - [x] 8.3 Align the webhook event catalog with emitted event names and dispatch daemon activity webhooks asynchronously
 - [x] 8.4 Filter administrative audit records out of server feeds and keep subuser records when hiding administrator activity
 - [x] 8.5 Enforce per-resource rate limits on allocation creation, backup restore, database creation, and schedule creation
-- [ ] 8.6 Record the API key access token on service-level activity paths
+- [x] 8.6 Record the API key access token on service-level activity paths
 - [x] 8.7 Refuse power and lifecycle actions while the node is in maintenance
 - [x] 8.8 Drop server databases and reset allocation attributes on server deletion
 - [ ] 8.9 Reserve free target allocations and select backups in batch transfers and fix queued-item expiry timing

@@ -61,7 +61,7 @@ impl ServerService {
             })
             .await?;
         self.record_activity(
-            actor.user_id,
+            &actor,
             "server:rebuild",
             id,
             serde_json::json!({ "template": &template, "hostname": &hostname }),
@@ -108,7 +108,7 @@ impl ServerService {
                 hostname: None,
             })
             .await?;
-        self.record_activity(actor.user_id, "server:reinstall", id, serde_json::json!({}))
+        self.record_activity(&actor, "server:reinstall", id, serde_json::json!({}))
             .await?;
         self.audit(
             "reinstall server",
@@ -232,6 +232,7 @@ impl ServerService {
                     ],
                 )
                 .with_actor(actor.user_id)
+                .with_optional_access_token(actor.access_token)
                 .with_properties(serde_json::json!({
                     "clone": clone.id().to_string(),
                     "name": clone.name(),
@@ -275,13 +276,8 @@ impl ServerService {
             self.servers.update(&server).await?;
             return Err(error);
         }
-        self.record_activity(
-            actor.user_id,
-            "server:rescue.enable",
-            id,
-            serde_json::json!({}),
-        )
-        .await?;
+        self.record_activity(&actor, "server:rescue.enable", id, serde_json::json!({}))
+            .await?;
         Ok(server)
     }
 
@@ -303,13 +299,8 @@ impl ServerService {
             .to_owned();
         self.servers.update(&server).await?;
         self.gateway().disable_rescue(node_id, &provider_id).await?;
-        self.record_activity(
-            actor.user_id,
-            "server:rescue.disable",
-            id,
-            serde_json::json!({}),
-        )
-        .await?;
+        self.record_activity(&actor, "server:rescue.disable", id, serde_json::json!({}))
+            .await?;
         Ok(server)
     }
 
@@ -340,13 +331,8 @@ impl ServerService {
         } else {
             "server:unlock"
         };
-        self.record_activity(
-            actor.user_id,
-            event,
-            id,
-            serde_json::json!({ "locked": locked }),
-        )
-        .await?;
+        self.record_activity(&actor, event, id, serde_json::json!({ "locked": locked }))
+            .await?;
         Ok(server)
     }
 
@@ -379,7 +365,7 @@ impl ServerService {
                 .await?;
         }
         self.record_activity(
-            actor.user_id,
+            &actor,
             "server:hostname.update",
             id,
             serde_json::json!({ "hostname": server.hostname() }),
@@ -414,7 +400,7 @@ impl ServerService {
                 .await?;
         }
         self.record_activity(
-            actor.user_id,
+            &actor,
             "server:root_password.update",
             id,
             serde_json::json!({}),
@@ -446,7 +432,7 @@ impl ServerService {
         }
         self.servers.update(&server).await?;
         self.record_activity(
-            actor.user_id,
+            &actor,
             "server:notes.update",
             id,
             serde_json::json!({
@@ -478,7 +464,7 @@ impl ServerService {
         server.set_advanced(advanced);
         self.servers.update(&server).await?;
         self.record_activity(
-            actor.user_id,
+            &actor,
             "server:advanced.update",
             id,
             serde_json::json!({
@@ -511,7 +497,7 @@ impl ServerService {
         server.set_self_shutdown(at)?;
         self.servers.update(&server).await?;
         self.record_activity(
-            actor.user_id,
+            &actor,
             "server:self_shutdown.update",
             id,
             serde_json::json!({ "at": server.self_shutdown() }),
@@ -547,7 +533,7 @@ impl ServerService {
         server.begin_resize()?;
         self.servers.update(&server).await?;
         self.record_activity(
-            actor.user_id,
+            &actor,
             "server:resize",
             id,
             serde_json::json!({
@@ -589,7 +575,7 @@ impl ServerService {
         });
         server.upgrade_plan(plan_id, spec)?;
         self.servers.update(&server).await?;
-        self.record_activity(actor.user_id, "server:plan.update", id, properties)
+        self.record_activity(&actor, "server:plan.update", id, properties)
             .await?;
         Ok(server)
     }
@@ -681,7 +667,7 @@ impl ServerService {
         )
         .await?;
         self.record_activity(
-            actor.user_id,
+            &actor,
             "server:migrate",
             id,
             serde_json::json!({ "target_node": target_node.to_string(), "live": live }),
@@ -784,7 +770,7 @@ impl ServerService {
             .migrate_disk(node_id, &provider_id, &spec)
             .await?;
         self.record_activity(
-            actor.user_id,
+            &actor,
             "server:disk.migrate",
             id,
             serde_json::json!({
@@ -833,7 +819,7 @@ impl ServerService {
                 .set_suspended(node_id, &provider_id, true)
                 .await?;
         }
-        self.record_activity(actor.user_id, "server:suspend", id, serde_json::json!({}))
+        self.record_activity(&actor, "server:suspend", id, serde_json::json!({}))
             .await?;
         Ok(server)
     }
@@ -863,7 +849,7 @@ impl ServerService {
                 .set_suspended(node_id, &provider_id, false)
                 .await?;
         }
-        self.record_activity(actor.user_id, "server:unsuspend", id, serde_json::json!({}))
+        self.record_activity(&actor, "server:unsuspend", id, serde_json::json!({}))
             .await?;
         Ok(server)
     }
@@ -937,7 +923,7 @@ impl ServerService {
         server.set_advanced(advanced);
         self.servers.update(&server).await?;
         self.record_activity(
-            actor.user_id,
+            &actor,
             "server:iso.attach",
             id,
             serde_json::json!({
@@ -976,7 +962,7 @@ impl ServerService {
         server.advanced_mut().detach_cdrom(slot);
         self.servers.update(&server).await?;
         self.record_activity(
-            actor.user_id,
+            &actor,
             "server:iso.detach",
             id,
             serde_json::json!({ "slot": slot.as_str() }),

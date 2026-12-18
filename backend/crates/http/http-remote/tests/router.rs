@@ -176,6 +176,7 @@ async fn create_host(
         is_admin: true,
         allowed_nodes: None,
         server_access: None,
+        access_token: None,
     };
     harness
         .state

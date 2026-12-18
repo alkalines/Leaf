@@ -156,6 +156,7 @@ pub async fn create_role(
         .access
         .create_role(
             actor.user_id,
+            actor.access_token,
             NewRole {
                 name: request.name,
                 permissions,
@@ -227,6 +228,7 @@ pub async fn update_role(
         .access
         .update_role(
             actor.user_id,
+            actor.access_token,
             parse_role_id(&id)?,
             RoleChanges {
                 name: request.name,
@@ -260,7 +262,7 @@ pub async fn delete_role(
     actor.require(Permission::RoleDelete)?;
     state
         .access
-        .delete_role(actor.user_id, parse_role_id(&id)?)
+        .delete_role(actor.user_id, actor.access_token, parse_role_id(&id)?)
         .await
         .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)
@@ -290,6 +292,7 @@ pub async fn assign_role(
         .access
         .assign_role(
             actor.user_id,
+            actor.access_token,
             parse_user_id(&id)?,
             parse_role_id(&request.role_id)?,
         )
@@ -318,7 +321,12 @@ pub async fn unassign_role(
     actor.require(Permission::RoleAssign)?;
     state
         .access
-        .unassign_role(actor.user_id, parse_user_id(&id)?, parse_role_id(&role_id)?)
+        .unassign_role(
+            actor.user_id,
+            actor.access_token,
+            parse_user_id(&id)?,
+            parse_role_id(&role_id)?,
+        )
         .await
         .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)

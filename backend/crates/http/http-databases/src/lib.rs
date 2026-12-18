@@ -220,6 +220,7 @@ pub async fn create_database_host(
         .databases
         .create_host(
             actor.user_id,
+            actor.access_token,
             NewDatabaseHost {
                 name: request.name,
                 hostname: request.hostname,
@@ -268,6 +269,7 @@ pub async fn update_database_host(
         .databases
         .update_host(
             actor.user_id,
+            actor.access_token,
             id,
             UpdateDatabaseHost {
                 name: request.name,
@@ -312,7 +314,7 @@ pub async fn delete_database_host(
         .map_err(ApiError::from)?;
     state
         .databases
-        .delete_host(actor.user_id, id, allowed.as_ref())
+        .delete_host(actor.user_id, actor.access_token, id, allowed.as_ref())
         .await
         .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)
@@ -396,6 +398,7 @@ pub async fn create_server_database(
         .databases
         .create_database(
             user.id,
+            user.access_token,
             server,
             NewServerDatabase {
                 host_id,
@@ -440,7 +443,7 @@ pub async fn rotate_server_database_password(
     let database_id: ServerDatabaseId = database_id.parse().map_err(ApiError::from)?;
     let rotated = state
         .databases
-        .rotate_password(user.id, server, database_id)
+        .rotate_password(user.id, user.access_token, server, database_id)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(database_view(&rotated)))
@@ -476,7 +479,7 @@ pub async fn delete_server_database(
     let database_id: ServerDatabaseId = database_id.parse().map_err(ApiError::from)?;
     state
         .databases
-        .delete_database(user.id, server, database_id)
+        .delete_database(user.id, user.access_token, server, database_id)
         .await
         .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)

@@ -947,6 +947,7 @@ pub async fn list_files(
         .tools
         .files(
             actor.user_id,
+            actor.access_token,
             server.id(),
             query.path.as_deref().unwrap_or("/"),
         )
@@ -974,6 +975,7 @@ pub async fn search_files(
         .tools
         .search_files(
             actor.user_id,
+            actor.access_token,
             server.id(),
             query.path.as_deref().unwrap_or("/"),
             &query.pattern,
@@ -1001,7 +1003,7 @@ pub async fn download_file(
     require_file_permission(&access, ServerPermission::FileReadContent)?;
     let file = state
         .tools
-        .read_file(actor.user_id, server.id(), &query.path)
+        .read_file(actor.user_id, actor.access_token, server.id(), &query.path)
         .await
         .map_err(ApiError::from)?;
     let limit = state
@@ -1055,6 +1057,7 @@ pub async fn upload_file(
         .tools
         .write_file(
             actor.user_id,
+            actor.access_token,
             server.id(),
             &request.path,
             request.content.as_bytes(),
@@ -1082,7 +1085,12 @@ pub async fn create_directory(
     require_file_permission(&access, ServerPermission::FileCreate)?;
     let entry = state
         .tools
-        .make_directory(actor.user_id, server.id(), &request.path)
+        .make_directory(
+            actor.user_id,
+            actor.access_token,
+            server.id(),
+            &request.path,
+        )
         .await
         .map_err(ApiError::from)?;
     Ok((StatusCode::CREATED, Json(file_view(&entry))))
@@ -1105,7 +1113,13 @@ pub async fn rename_file(
     require_file_permission(&access, ServerPermission::FileUpdate)?;
     let entry = state
         .tools
-        .rename_file(actor.user_id, server.id(), &request.path, &request.new_path)
+        .rename_file(
+            actor.user_id,
+            actor.access_token,
+            server.id(),
+            &request.path,
+            &request.new_path,
+        )
         .await
         .map_err(ApiError::from)?;
     Ok(Json(file_view(&entry)))
@@ -1128,7 +1142,13 @@ pub async fn copy_file(
     require_file_permission(&access, ServerPermission::FileUpdate)?;
     let entry = state
         .tools
-        .copy_file(actor.user_id, server.id(), &request.path, &request.new_path)
+        .copy_file(
+            actor.user_id,
+            actor.access_token,
+            server.id(),
+            &request.path,
+            &request.new_path,
+        )
         .await
         .map_err(ApiError::from)?;
     Ok((StatusCode::CREATED, Json(file_view(&entry))))
@@ -1153,6 +1173,7 @@ pub async fn chmod_file(
         .tools
         .chmod_file(
             actor.user_id,
+            actor.access_token,
             server.id(),
             &request.path,
             &request.permissions,
@@ -1179,7 +1200,7 @@ pub async fn delete_file(
     require_file_permission(&access, ServerPermission::FileDelete)?;
     state
         .tools
-        .delete_file(actor.user_id, server.id(), &query.path)
+        .delete_file(actor.user_id, actor.access_token, server.id(), &query.path)
         .await
         .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)
@@ -1204,6 +1225,7 @@ pub async fn compress_files(
         .tools
         .compress_files(
             actor.user_id,
+            actor.access_token,
             server.id(),
             &request.destination,
             &request.sources,
@@ -1233,6 +1255,7 @@ pub async fn decompress_file(
         .tools
         .decompress_file(
             actor.user_id,
+            actor.access_token,
             server.id(),
             &request.source,
             &request.destination,
@@ -1269,6 +1292,7 @@ pub async fn pull_file(
         .tools
         .pull_file(
             actor.user_id,
+            actor.access_token,
             server.id(),
             &request.url,
             &request.directory,
@@ -1748,7 +1772,8 @@ async fn server_access(
         .map_err(ApiError::from)?;
     let subuser_actor =
         app_access::Actor::new(actor.user_id, actor.permissions.clone(), allowed_nodes)
-            .with_read_only(state.settings.demo_mode());
+            .with_read_only(state.settings.demo_mode())
+            .with_access_token(actor.access_token);
     state
         .subusers
         .access_for(&subuser_actor, server)

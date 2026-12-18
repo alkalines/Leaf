@@ -139,7 +139,7 @@ async fn restoring_a_completed_backup_marks_the_server_and_queues_the_job() {
 
     fixture
         .service
-        .restore(backup.id())
+        .restore(backup.id(), None)
         .await
         .expect("the restore is accepted");
 
@@ -199,7 +199,7 @@ async fn restoring_an_incomplete_backup_is_a_conflict() {
 
     let error = fixture
         .service
-        .restore(backup.id())
+        .restore(backup.id(), None)
         .await
         .expect_err("a pending backup cannot be restored");
     assert!(matches!(error, DomainError::Conflict(_)), "{error}");
@@ -340,7 +340,7 @@ async fn restore_enqueue_failure_notifies_the_owner_with_the_reason() {
     backups.create(&backup).await.expect("stored");
 
     service
-        .restore(backup.id())
+        .restore(backup.id(), None)
         .await
         .expect_err("the queue refuses the restore job");
 

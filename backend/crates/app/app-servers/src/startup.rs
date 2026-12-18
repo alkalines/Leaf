@@ -8,7 +8,7 @@ use domain_access::ServerPermission;
 use domain_eggs::{Egg, EggRepository, EggVariableRepository};
 use domain_servers::Server;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{EggId, ServerId, UserId};
+use leaf_kernel::id::{EggId, ServerId};
 use thiserror::Error;
 
 use crate::configuration::ConfigurationService;
@@ -156,7 +156,7 @@ impl StartupService {
         self.servers.servers().update(&server).await?;
         self.configuration.apply_configuration(&server).await?;
         self.record(
-            actor.user_id,
+            &actor,
             id,
             serde_json::json!({ "variable": variable.env_variable() }),
         )
@@ -187,7 +187,7 @@ impl StartupService {
         server.set_image(image)?;
         self.servers.servers().update(&server).await?;
         self.configuration.apply_configuration(&server).await?;
-        self.record(actor.user_id, id, serde_json::json!({ "image": image }))
+        self.record(&actor, id, serde_json::json!({ "image": image }))
             .await?;
         self.build_settings(&server)
             .await
@@ -231,7 +231,7 @@ impl StartupService {
         server.set_startup(Some(startup.to_owned()));
         self.servers.servers().update(&server).await?;
         self.configuration.apply_configuration(&server).await?;
-        self.record(actor.user_id, id, serde_json::json!({ "startup": startup }))
+        self.record(&actor, id, serde_json::json!({ "startup": startup }))
             .await?;
         self.build_settings(&server)
             .await
@@ -294,6 +294,7 @@ impl StartupService {
             .record(
                 ActivityDraft::new("server:egg.change", vec![ActivitySubject::server(id)])
                     .with_actor(actor.user_id)
+                    .with_optional_access_token(actor.access_token)
                     .with_properties(serde_json::json!({
                         "old_egg": previous_egg.map(|egg| egg.to_string()),
                         "new_egg": egg.id().to_string(),
@@ -339,7 +340,7 @@ impl StartupService {
 
     async fn record(
         &self,
-        actor: UserId,
+        actor: &Actor,
         server: ServerId,
         properties: serde_json::Value,
     ) -> Result<(), DomainError> {
@@ -349,7 +350,8 @@ impl StartupService {
                     "server:startup.update",
                     vec![ActivitySubject::server(server)],
                 )
-                .with_actor(actor)
+                .with_actor(actor.user_id)
+                .with_optional_access_token(actor.access_token)
                 .with_properties(properties),
             )
             .await

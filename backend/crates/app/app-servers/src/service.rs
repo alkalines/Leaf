@@ -12,7 +12,7 @@ use domain_servers::{
 };
 use leaf_kernel::clock::{Clock, SystemClock};
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{NodeId, OrganizationId, ServerId, UserId};
+use leaf_kernel::id::{ApiKeyId, NodeId, OrganizationId, ServerId, UserId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -36,6 +36,8 @@ pub struct Actor {
     pub allowed_nodes: Option<BTreeSet<NodeId>>,
     /// The resolved server access when the request targets one server.
     pub server_access: Option<ServerAccess>,
+    /// The API key the request came through, when any.
+    pub access_token: Option<ApiKeyId>,
 }
 
 impl Actor {
@@ -303,7 +305,7 @@ impl ServerService {
     /// Record one activity event for a server action.
     pub(crate) async fn record_activity(
         &self,
-        actor: UserId,
+        actor: &Actor,
         event: &str,
         server: ServerId,
         properties: serde_json::Value,
@@ -314,7 +316,8 @@ impl ServerService {
                     event,
                     vec![domain_operations::ActivitySubject::server(server)],
                 )
-                .with_actor(actor)
+                .with_actor(actor.user_id)
+                .with_optional_access_token(actor.access_token)
                 .with_properties(properties),
             )
             .await
@@ -339,7 +342,7 @@ impl ServerService {
         server.rename(name)?;
         self.servers.update(&server).await?;
         self.record_activity(
-            actor.user_id,
+            &actor,
             "server:rename",
             id,
             serde_json::json!({ "old": old, "new": server.name() }),
@@ -534,7 +537,7 @@ impl ServerService {
             })
             .await?;
         self.record_activity(
-            actor.user_id,
+            &actor,
             "server:create",
             server.id(),
             serde_json::json!({
@@ -776,7 +779,7 @@ impl ServerService {
             })
             .await?;
         self.record_activity(
-            actor.user_id,
+            &actor,
             &format!("server:power.{}", action.as_str()),
             id,
             serde_json::json!({ "action": action.as_str() }),
@@ -812,7 +815,7 @@ impl ServerService {
             }
         }
         self.jobs.enqueue(Job::Delete { server_id: id }).await?;
-        self.record_activity(actor.user_id, "server:delete", id, serde_json::json!({}))
+        self.record_activity(&actor, "server:delete", id, serde_json::json!({}))
             .await
     }
 
@@ -853,7 +856,7 @@ impl ServerService {
         self.databases.delete_for_server(id).await?;
         self.servers.delete(id).await?;
         self.record_activity(
-            actor.user_id,
+            &actor,
             "server:delete",
             id,
             serde_json::json!({ "force": true, "node_error": node_error }),
@@ -912,7 +915,7 @@ impl ServerService {
         server.transfer_owner(new_owner);
         self.servers.update(&server).await?;
         self.record_activity(
-            actor.user_id,
+            &actor,
             "server:transfer",
             id,
             serde_json::json!({ "owner": new_owner.id_text() }),

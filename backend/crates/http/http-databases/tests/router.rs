@@ -107,6 +107,7 @@ struct Fixture {
     node: NodeId,
     admin: String,
     owner: String,
+    owner_id: UserId,
     server_id: ServerId,
     server_short_id: String,
 }
@@ -133,6 +134,7 @@ async fn fixture_with_limit(database_limit: u32) -> Fixture {
     Fixture {
         admin: login(&app, "admin@example.com", "pw").await,
         owner: login(&app, "owner@example.com", "pw").await,
+        owner_id: owner.id(),
         server_id: record.id(),
         server_short_id: record.short_id().to_owned(),
         harness,
@@ -1085,4 +1087,39 @@ async fn omitting_the_name_without_random_selection_is_unprocessable() {
     .await;
     assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(fixture.harness.database_port.calls(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn creating_a_database_with_an_api_key_records_the_access_token() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let host = create_host(&app, &fixture.admin, vec![fixture.node], 10).await;
+    let host_id = host["id"].as_str().expect("an id");
+    let (key_id, secret) = fixture.harness.issue_api_key(fixture.owner_id, &[]).await;
+
+    let created = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/databases", fixture.server_id))
+            .header("authorization", format!("Bearer {secret}"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "host": host_id,
+                    "name": "app",
+                    "remote": "%"
+                })
+                .to_string(),
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+
+    let recorded = fixture
+        .harness
+        .activity_access_token("server:database.create")
+        .await;
+    assert_eq!(recorded, Some(key_id));
 }

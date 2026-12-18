@@ -527,7 +527,7 @@ async fn set_root_admin(
         .await
         .context("seeding the Root Admin role")?;
     access
-        .unassign_role(user_id, user_id, root.id())
+        .unassign_role(user_id, None, user_id, root.id())
         .await
         .context("revoking Root Admin")
 }

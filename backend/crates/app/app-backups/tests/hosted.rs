@@ -181,6 +181,7 @@ fn admin() -> BackupActor {
         is_admin: true,
         allowed_nodes: None,
         server_access: None,
+        access_token: None,
     }
 }
 
@@ -190,6 +191,7 @@ fn owner_actor(fixture: &Fixture) -> BackupActor {
         is_admin: false,
         allowed_nodes: None,
         server_access: None,
+        access_token: None,
     }
 }
 
@@ -898,7 +900,7 @@ async fn keep_backups_marks_successful_backups_orphaned_and_names_the_server() {
 
     let removed = fixture
         .service
-        .delete_for_server(server.id(), true)
+        .delete_for_server(server.id(), true, None)
         .await
         .expect("deletion runs");
     assert_eq!(removed, 1, "only the failed backup is removed");
@@ -924,7 +926,7 @@ async fn keep_backups_marks_successful_backups_orphaned_and_names_the_server() {
     fixture.servers.update(&second).await.expect("updated");
     let removed = fixture
         .service
-        .delete_for_server(second.id(), false)
+        .delete_for_server(second.id(), false, None)
         .await
         .expect("deletion runs");
     assert_eq!(removed, 1);
@@ -948,6 +950,7 @@ async fn restricted_admin_only_associates_accessible_nodes() {
         is_admin: true,
         allowed_nodes: Some(BTreeSet::from([allowed])),
         server_access: None,
+        access_token: None,
     };
 
     let error = fixture

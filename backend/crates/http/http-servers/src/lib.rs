@@ -29,7 +29,7 @@ use domain_servers::{
 use futures::{SinkExt, StreamExt};
 use http_core::{ApiError, AppState, CurrentUser, Page, PageQuery};
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{AllocationId, NodeId, OrganizationId, ServerId, UserId};
+use leaf_kernel::id::{AllocationId, ApiKeyId, NodeId, OrganizationId, ServerId, UserId};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -361,6 +361,7 @@ pub async fn addresses(
         user.id,
         user.permissions,
         user.is_admin,
+        user.access_token,
         id,
         &[ServerPermission::AllocationRead],
     )
@@ -484,7 +485,13 @@ pub async fn admin_list(
         ),
         None => None,
     };
-    let actor = actor_for(&state, request_actor.user_id, request_actor.is_admin()).await?;
+    let actor = actor_for(
+        &state,
+        request_actor.user_id,
+        request_actor.is_admin(),
+        request_actor.access_token,
+    )
+    .await?;
     let servers = state
         .servers
         .list_admin(actor, owner, organization)
@@ -892,8 +899,16 @@ pub async fn get(
     Path(id): Path<String>,
 ) -> Result<Json<ServerView>, ApiError> {
     let id = parse_server(&id)?;
-    let (server, _) =
-        actor_for_server(&state, user.id, user.permissions, user.is_admin, id, &[]).await?;
+    let (server, _) = actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        user.access_token,
+        id,
+        &[],
+    )
+    .await?;
 
     Ok(Json(view_with_status(
         &server,
@@ -939,6 +954,7 @@ pub async fn update(
         user.id,
         user.permissions,
         user.is_admin,
+        user.access_token,
         id,
         &required,
     )
@@ -1036,8 +1052,16 @@ pub async fn remove(
     if options.force {
         user.require(domain_access::Permission::ServerDelete)?;
     }
-    let (_, actor) =
-        actor_for_server(&state, user.id, user.permissions, user.is_admin, id, &[]).await?;
+    let (_, actor) = actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        user.access_token,
+        id,
+        &[],
+    )
+    .await?;
     actor.require_full_access().map_err(ApiError::from)?;
     if options.force {
         let (server, node_error) = state
@@ -1047,7 +1071,7 @@ pub async fn remove(
             .map_err(ApiError::from)?;
         state
             .backups
-            .delete_for_server(id, options.keep_backups)
+            .delete_for_server(id, options.keep_backups, user.access_token)
             .await
             .map_err(ApiError::from)?;
         let mut body = serde_json::to_value(view(&server))
@@ -1062,7 +1086,7 @@ pub async fn remove(
         .map_err(ApiError::from)?;
     state
         .backups
-        .delete_for_server(id, options.keep_backups)
+        .delete_for_server(id, options.keep_backups, user.access_token)
         .await
         .map_err(ApiError::from)?;
     let server = state.servers.get(actor, id).await.map_err(ApiError::from)?;
@@ -1117,6 +1141,7 @@ pub async fn power(
         user.id,
         user.permissions,
         user.is_admin,
+        user.access_token,
         id,
         &[required],
     )
@@ -1150,8 +1175,16 @@ pub async fn power_history(
     Path(id): Path<String>,
 ) -> Result<Json<Vec<PowerActionView>>, ApiError> {
     let id = parse_server(&id)?;
-    let (_, actor) =
-        actor_for_server(&state, user.id, user.permissions, user.is_admin, id, &[]).await?;
+    let (_, actor) = actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        user.access_token,
+        id,
+        &[],
+    )
+    .await?;
     let records = state
         .servers
         .power_history(actor, id)
@@ -1360,8 +1393,16 @@ pub async fn transfer(
 ) -> Result<Json<ServerView>, ApiError> {
     let new_owner = parse_owner(&request.owner_type, &request.owner_id)?;
     let id = parse_server(&id)?;
-    let (_, actor) =
-        actor_for_server(&state, user.id, user.permissions, user.is_admin, id, &[]).await?;
+    let (_, actor) = actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        user.access_token,
+        id,
+        &[],
+    )
+    .await?;
     actor.require_full_access().map_err(ApiError::from)?;
     let server = state
         .servers
@@ -1389,13 +1430,14 @@ async fn memberships(
 }
 
 pub(crate) async fn actor(state: &AppState, user: CurrentUser) -> Result<Actor, ApiError> {
-    actor_for(state, user.id, user.is_admin).await
+    actor_for(state, user.id, user.is_admin, user.access_token).await
 }
 
 pub(crate) async fn actor_for(
     state: &AppState,
     user_id: UserId,
     is_admin: bool,
+    access_token: Option<ApiKeyId>,
 ) -> Result<Actor, ApiError> {
     Ok(Actor {
         user_id,
@@ -1407,6 +1449,7 @@ pub(crate) async fn actor_for(
             .await
             .map_err(ApiError::from)?,
         server_access: None,
+        access_token,
     })
 }
 
@@ -1419,6 +1462,7 @@ pub(crate) async fn actor_for_server(
     user_id: UserId,
     permissions: domain_access::PermissionSet,
     is_admin: bool,
+    access_token: Option<ApiKeyId>,
     server_id: ServerId,
     required: &[domain_access::ServerPermission],
 ) -> Result<(Server, Actor), ApiError> {
@@ -1426,7 +1470,7 @@ pub(crate) async fn actor_for_server(
         .server_access(user_id, &permissions, server_id)
         .await?;
     access.require_all(required).map_err(ApiError::from)?;
-    let actor = actor_for(state, user_id, is_admin)
+    let actor = actor_for(state, user_id, is_admin, access_token)
         .await?
         .with_server_access(access);
     Ok((server, actor))
@@ -1604,8 +1648,16 @@ pub async fn resources(
     Path(id): Path<String>,
 ) -> Result<Json<StatsMessage>, ApiError> {
     let id = parse_server(&id)?;
-    let (server, _) =
-        actor_for_server(&state, user.id, user.permissions, user.is_admin, id, &[]).await?;
+    let (server, _) = actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        user.access_token,
+        id,
+        &[],
+    )
+    .await?;
     let provider_id = server
         .provider_id()
         .ok_or_else(|| ApiError::from(DomainError::conflict("the server has no instance yet")))?;
@@ -1800,6 +1852,7 @@ pub async fn list_allocations(
         user.id,
         user.permissions,
         user.is_admin,
+        user.access_token,
         id,
         &[ServerPermission::AllocationRead],
     )
@@ -1966,6 +2019,7 @@ pub async fn update_allocation(
         user.id,
         user.permissions,
         user.is_admin,
+        user.access_token,
         id,
         &[ServerPermission::AllocationUpdate],
     )
@@ -2058,6 +2112,7 @@ pub async fn release_allocation(
         user.id,
         user.permissions,
         user.is_admin,
+        user.access_token,
         id,
         &[ServerPermission::AllocationDelete],
     )
@@ -2266,6 +2321,7 @@ pub async fn upload_icon(
         user.id,
         user.permissions,
         user.is_admin,
+        user.access_token,
         id,
         &[ServerPermission::SettingsChangeIcon],
     )
@@ -2309,6 +2365,7 @@ pub async fn remove_icon(
         user.id,
         user.permissions,
         user.is_admin,
+        user.access_token,
         id,
         &[ServerPermission::SettingsChangeIcon],
     )
@@ -2493,6 +2550,7 @@ pub async fn send_command(
         user.id,
         user.permissions,
         user.is_admin,
+        user.access_token,
         id,
         &[ServerPermission::ControlConsole],
     )
@@ -2559,6 +2617,7 @@ pub async fn command_history(
         user.id,
         user.permissions,
         user.is_admin,
+        user.access_token,
         id,
         &[ServerPermission::ControlConsole],
     )
@@ -2674,8 +2733,16 @@ pub async fn start_transfer(
     actor.require(domain_access::Permission::ServerUpdate)?;
     let id = parse_server(&id)?;
     let is_admin = actor.is_admin();
-    let (_, app_actor) =
-        actor_for_server(&state, actor.user_id, actor.permissions, is_admin, id, &[]).await?;
+    let (_, app_actor) = actor_for_server(
+        &state,
+        actor.user_id,
+        actor.permissions,
+        is_admin,
+        actor.access_token,
+        id,
+        &[],
+    )
+    .await?;
     let target_node: NodeId = request
         .target_node
         .parse()
@@ -2717,8 +2784,16 @@ pub async fn get_transfer(
 ) -> Result<Json<TransferView>, ApiError> {
     let id = parse_server(&id)?;
     let is_admin = actor.is_admin();
-    let (_, _) =
-        actor_for_server(&state, actor.user_id, actor.permissions, is_admin, id, &[]).await?;
+    let (_, _) = actor_for_server(
+        &state,
+        actor.user_id,
+        actor.permissions,
+        is_admin,
+        actor.access_token,
+        id,
+        &[],
+    )
+    .await?;
     if let Some(transfer) = state
         .transfer_repo
         .active_for_server(id)
@@ -2754,8 +2829,16 @@ pub async fn cancel_transfer(
     actor.require(domain_access::Permission::ServerUpdate)?;
     let id = parse_server(&id)?;
     let is_admin = actor.is_admin();
-    let (_, app_actor) =
-        actor_for_server(&state, actor.user_id, actor.permissions, is_admin, id, &[]).await?;
+    let (_, app_actor) = actor_for_server(
+        &state,
+        actor.user_id,
+        actor.permissions,
+        is_admin,
+        actor.access_token,
+        id,
+        &[],
+    )
+    .await?;
     let transfer = state
         .transfers
         .cancel(&app_actor, id)
@@ -2889,6 +2972,7 @@ pub async fn start_batch(
         actor.user_id,
         actor.permissions,
         is_admin,
+        actor.access_token,
         servers
             .first()
             .copied()
@@ -2953,6 +3037,7 @@ pub async fn cancel_batch(
         organizations: Vec::new(),
         allowed_nodes: None,
         server_access: None,
+        access_token: actor.access_token,
     };
     let batch = state
         .transfers

@@ -636,6 +636,7 @@ impl ScheduleService {
                     vec![app_operations::ActivitySubject::server(server_id)],
                 )
                 .with_actor(actor.user_id)
+                .with_optional_access_token(actor.access_token)
                 .with_properties(serde_json::json!({
                     "schedule": schedule.id().to_string(),
                     "name": schedule.name(),
@@ -659,6 +660,7 @@ impl ScheduleService {
                     vec![app_operations::ActivitySubject::server(server_id)],
                 )
                 .with_actor(actor.user_id)
+                .with_optional_access_token(actor.access_token)
                 .with_properties(serde_json::json!({
                     "schedule": schedule.id().to_string(),
                     "task": task.id().to_string(),

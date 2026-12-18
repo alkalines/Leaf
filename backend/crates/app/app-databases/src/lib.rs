@@ -13,7 +13,7 @@ use domain_databases::{DatabaseHostRepository, ServerDatabase, ServerDatabaseRep
 use domain_servers::{Server, ServerRepository};
 use leaf_kernel::cipher::SecretCipher;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{NodeId, ServerId, UserId};
+use leaf_kernel::id::{ApiKeyId, NodeId, ServerId, UserId};
 use rand::RngExt;
 use rand::distr::{Alphanumeric, SampleString};
 
@@ -132,6 +132,7 @@ impl DatabaseService {
     pub async fn create_host(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         new: NewDatabaseHost,
         allowed_nodes: Option<&BTreeSet<NodeId>>,
     ) -> Result<HostSummary, DomainError> {
@@ -153,6 +154,7 @@ impl DatabaseService {
         self.hosts.create(&host).await?;
         self.record_admin_activity(
             actor,
+            access_token,
             "admin:database_host.create",
             serde_json::json!({
                 "host": host.id().to_string(),
@@ -213,6 +215,7 @@ impl DatabaseService {
     pub async fn update_host(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         id: DatabaseHostId,
         update: UpdateDatabaseHost,
         allowed_nodes: Option<&BTreeSet<NodeId>>,
@@ -250,7 +253,7 @@ impl DatabaseService {
         self.activity
             .record_admin_change(
                 actor,
-                None,
+                access_token,
                 "admin:database_host.update",
                 ActivitySubject::user(actor),
                 &before,
@@ -269,6 +272,7 @@ impl DatabaseService {
     pub async fn delete_host(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         id: DatabaseHostId,
         allowed_nodes: Option<&BTreeSet<NodeId>>,
     ) -> Result<(), DomainError> {
@@ -279,6 +283,7 @@ impl DatabaseService {
         self.hosts.delete(host.id()).await?;
         self.record_admin_activity(
             actor,
+            access_token,
             "admin:database_host.delete",
             serde_json::json!({ "host": host.id().to_string() }),
         )
@@ -288,6 +293,7 @@ impl DatabaseService {
     async fn record_admin_activity(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         event: &str,
         properties: serde_json::Value,
     ) -> Result<(), DomainError> {
@@ -295,6 +301,7 @@ impl DatabaseService {
             .record(
                 ActivityDraft::new(event, vec![ActivitySubject::user(actor)])
                     .with_actor(actor)
+                    .with_optional_access_token(access_token)
                     .with_properties(properties),
             )
             .await
@@ -321,6 +328,7 @@ impl DatabaseService {
     pub async fn create_database(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         server_id: ServerId,
         request: NewServerDatabase,
         allow_random: bool,
@@ -392,6 +400,7 @@ impl DatabaseService {
                     vec![ActivitySubject::server(server_id)],
                 )
                 .with_actor(actor)
+                .with_optional_access_token(access_token)
                 .with_properties(serde_json::json!({
                     "database": name,
                     "host": host.id().to_string(),
@@ -496,6 +505,7 @@ impl DatabaseService {
     pub async fn rotate_password(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         server_id: ServerId,
         database_id: ServerDatabaseId,
     ) -> Result<DatabaseWithPassword, DomainError> {
@@ -524,6 +534,7 @@ impl DatabaseService {
                     vec![ActivitySubject::server(server_id)],
                 )
                 .with_actor(actor)
+                .with_optional_access_token(access_token)
                 .with_properties(serde_json::json!({
                     "database": database.name(),
                     "host": host.id().to_string(),
@@ -562,6 +573,7 @@ impl DatabaseService {
     pub async fn delete_database(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         server_id: ServerId,
         database_id: ServerDatabaseId,
     ) -> Result<(), DomainError> {
@@ -576,6 +588,7 @@ impl DatabaseService {
                     vec![ActivitySubject::server(server_id)],
                 )
                 .with_actor(actor)
+                .with_optional_access_token(access_token)
                 .with_properties(serde_json::json!({
                     "database": database.name(),
                     "host": host.id().to_string(),

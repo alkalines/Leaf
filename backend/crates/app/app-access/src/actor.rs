@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use domain_access::{Permission, PermissionSet, Role};
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{NodeId, RoleId, UserId};
+use leaf_kernel::id::{ApiKeyId, NodeId, RoleId, UserId};
 
 /// An authenticated account with its administrative permissions and node
 /// restriction resolved.
@@ -19,6 +19,7 @@ pub struct Actor {
     permissions: PermissionSet,
     allowed_nodes: Option<BTreeSet<NodeId>>,
     read_only: bool,
+    access_token: Option<ApiKeyId>,
 }
 
 impl Actor {
@@ -34,6 +35,7 @@ impl Actor {
             permissions,
             allowed_nodes,
             read_only: false,
+            access_token: None,
         }
     }
 
@@ -45,6 +47,7 @@ impl Actor {
             permissions: PermissionSet::empty(),
             allowed_nodes: None,
             read_only: false,
+            access_token: None,
         }
     }
 
@@ -57,6 +60,7 @@ impl Actor {
             permissions: PermissionSet::from_roles(&[Role::root_admin(RoleId::new())]),
             allowed_nodes: None,
             read_only: false,
+            access_token: None,
         }
     }
 
@@ -72,6 +76,19 @@ impl Actor {
     pub fn with_read_only(mut self, read_only: bool) -> Self {
         self.read_only = read_only;
         self
+    }
+
+    /// Attach the API key the request came through, when any.
+    #[must_use]
+    pub fn with_access_token(mut self, access_token: Option<ApiKeyId>) -> Self {
+        self.access_token = access_token;
+        self
+    }
+
+    /// The API key the request came through, when any.
+    #[must_use]
+    pub fn access_token(&self) -> Option<ApiKeyId> {
+        self.access_token
     }
 
     /// Whether the actor is restricted to read-only server permissions.

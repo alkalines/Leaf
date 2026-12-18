@@ -100,6 +100,7 @@ fn owner_actor(fixture: &Fixture) -> Actor {
             fixture.node,
             None,
         )),
+        access_token: None,
     }
 }
 
@@ -117,6 +118,7 @@ fn subuser_actor(fixture: &Fixture, user: UserId, permissions: &[ServerPermissio
             fixture.node,
             Some(ServerPermissionSet::new(permissions.iter().copied())),
         )),
+        access_token: None,
     }
 }
 
@@ -135,6 +137,7 @@ fn stranger_actor(fixture: &Fixture) -> Actor {
             fixture.node,
             None,
         )),
+        access_token: None,
     }
 }
 

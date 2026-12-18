@@ -85,6 +85,13 @@ impl ActivityDraft {
         self.access_token = Some(token);
         self
     }
+
+    /// Set the access token when the action came through one.
+    #[must_use]
+    pub fn with_optional_access_token(mut self, token: Option<ApiKeyId>) -> Self {
+        self.access_token = token;
+        self
+    }
 }
 
 /// The port services call to record activity.

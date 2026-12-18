@@ -1782,6 +1782,7 @@ pub async fn bulk_power(
             organizations: Vec::new(),
             allowed_nodes: None,
             server_access: None,
+            access_token: actor.access_token,
         };
         match state.servers.power(app_actor, server_id, action).await {
             Ok(_) => outcomes.push(BulkPowerOutcome {

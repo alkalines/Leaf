@@ -13,7 +13,7 @@ use app_operations::{ActivityDraft, ActivitySink, ActivitySubject};
 use domain_access::{Permission, PermissionSet, ROOT_ADMIN_ROLE_NAME, Role, RoleRepository};
 use domain_users::UserRepository;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{NodeId, RoleId, UserId};
+use leaf_kernel::id::{ApiKeyId, NodeId, RoleId, UserId};
 
 /// What a caller supplies to create a role.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -69,6 +69,7 @@ impl AccessService {
     async fn record_activity(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         event: &str,
         subjects: Vec<ActivitySubject>,
         properties: serde_json::Value,
@@ -77,6 +78,7 @@ impl AccessService {
             .record(
                 ActivityDraft::new(event, subjects)
                     .with_actor(actor)
+                    .with_optional_access_token(access_token)
                     .with_properties(properties),
             )
             .await
@@ -89,7 +91,12 @@ impl AccessService {
     ///
     /// Returns `422` for a blank name, `403` when the role would grant Root
     /// Admin, and `409` when the name is already taken.
-    pub async fn create_role(&self, actor: UserId, new_role: NewRole) -> Result<Role, DomainError> {
+    pub async fn create_role(
+        &self,
+        actor: UserId,
+        access_token: Option<ApiKeyId>,
+        new_role: NewRole,
+    ) -> Result<Role, DomainError> {
         refuse_root_grant(&new_role.permissions)?;
         let role = Role::new(
             RoleId::new(),
@@ -101,6 +108,7 @@ impl AccessService {
         self.roles.create(&role).await?;
         self.record_activity(
             actor,
+            access_token,
             "admin:role.create",
             vec![ActivitySubject::user(actor)],
             serde_json::json!({
@@ -143,6 +151,7 @@ impl AccessService {
     pub async fn update_role(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         id: RoleId,
         changes: RoleChanges,
     ) -> Result<Role, DomainError> {
@@ -176,7 +185,7 @@ impl AccessService {
         self.activity
             .record_admin_change(
                 actor,
-                None,
+                access_token,
                 "admin:role.update",
                 ActivitySubject::user(actor),
                 &before,
@@ -192,7 +201,12 @@ impl AccessService {
     ///
     /// Returns `404` when no such role exists, `403` for the built-in Root
     /// Admin role, and `409` while the role is still assigned to a user.
-    pub async fn delete_role(&self, actor: UserId, id: RoleId) -> Result<(), DomainError> {
+    pub async fn delete_role(
+        &self,
+        actor: UserId,
+        access_token: Option<ApiKeyId>,
+        id: RoleId,
+    ) -> Result<(), DomainError> {
         let role = self.get_role(id).await?;
 
         if role.is_root_admin() {
@@ -204,6 +218,7 @@ impl AccessService {
         self.roles.delete(id).await?;
         self.record_activity(
             actor,
+            access_token,
             "admin:role.delete",
             vec![ActivitySubject::user(actor)],
             serde_json::json!({ "role": id.to_string() }),
@@ -238,6 +253,7 @@ impl AccessService {
     pub async fn assign_role(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         user_id: UserId,
         role_id: RoleId,
     ) -> Result<(), DomainError> {
@@ -250,6 +266,7 @@ impl AccessService {
         self.roles.assign(user_id, role_id).await?;
         self.record_activity(
             actor,
+            access_token,
             "admin:role.assign",
             vec![ActivitySubject::user(user_id)],
             serde_json::json!({ "role": role_id.to_string() }),
@@ -266,6 +283,7 @@ impl AccessService {
     pub async fn unassign_role(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         user_id: UserId,
         role_id: RoleId,
     ) -> Result<(), DomainError> {
@@ -286,6 +304,7 @@ impl AccessService {
         self.roles.unassign(user_id, role_id).await?;
         self.record_activity(
             actor,
+            access_token,
             "admin:role.unassign",
             vec![ActivitySubject::user(user_id)],
             serde_json::json!({ "role": role_id.to_string() }),

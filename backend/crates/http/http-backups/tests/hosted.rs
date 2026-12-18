@@ -743,7 +743,7 @@ async fn restore_refusals_and_orphaned_listing() {
         .harness
         .state
         .backups
-        .delete_for_server(record.id(), true)
+        .delete_for_server(record.id(), true, None)
         .await
         .expect("kept");
     fixture
@@ -1241,4 +1241,38 @@ async fn restore_from_url_and_s3_key_endpoints_and_prune_settings() {
     assert_eq!(key["status"], "completed");
     assert_eq!(key["host_id"], host_id);
     assert_eq!(key["archive"], "keys/nightly.tar.gz");
+}
+
+#[tokio::test]
+async fn a_hosted_backup_with_an_api_key_records_the_access_token() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let record = server(fixture.owner_id, fixture.node, "web", 5);
+    let server_id = record.id().to_string();
+    fixture
+        .harness
+        .servers
+        .create(&record)
+        .await
+        .expect("stored");
+    let _host = create_host(&app, &fixture.admin, &[fixture.node]).await;
+    let (key_id, secret) = fixture.harness.issue_api_key(fixture.owner_id, &[]).await;
+
+    let created = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{server_id}/backups"))
+            .header("authorization", format!("Bearer {secret}"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"name":"nightly","ignored_files":[],"lock":false,"include_configuration":false}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+
+    let recorded = fixture.harness.activity_access_token("backup:create").await;
+    assert_eq!(recorded, Some(key_id));
 }

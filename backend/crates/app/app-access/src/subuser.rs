@@ -364,13 +364,8 @@ impl SubuserService {
                 previous_permissions: None,
             })
             .await?;
-        self.record_activity(
-            actor.user_id(),
-            "server:subuser.create",
-            server.id(),
-            user.id(),
-        )
-        .await?;
+        self.record_activity(actor, "server:subuser.create", server.id(), user.id())
+            .await?;
         self.notify(
             user.id(),
             NotificationEvent::SubuserAdded {
@@ -438,13 +433,8 @@ impl SubuserService {
                 previous_permissions: Some(previous),
             })
             .await?;
-        self.record_activity(
-            actor.user_id(),
-            "server:subuser.update",
-            server.id(),
-            user_id,
-        )
-        .await?;
+        self.record_activity(actor, "server:subuser.update", server.id(), user_id)
+            .await?;
 
         Ok(SubuserEntry { subuser, email })
     }
@@ -492,13 +482,8 @@ impl SubuserService {
                 previous_permissions: Some(previous),
             })
             .await?;
-        self.record_activity(
-            actor.user_id(),
-            "server:subuser.delete",
-            server.id(),
-            user_id,
-        )
-        .await?;
+        self.record_activity(actor, "server:subuser.delete", server.id(), user_id)
+            .await?;
         self.notify(
             user_id,
             NotificationEvent::SubuserRemoved {
@@ -531,7 +516,7 @@ impl SubuserService {
 
     async fn record_activity(
         &self,
-        actor: UserId,
+        actor: &Actor,
         event: &str,
         server: ServerId,
         user: UserId,
@@ -545,7 +530,8 @@ impl SubuserService {
                         app_operations::ActivitySubject::user(user),
                     ],
                 )
-                .with_actor(actor),
+                .with_actor(actor.user_id())
+                .with_optional_access_token(actor.access_token()),
             )
             .await
     }
