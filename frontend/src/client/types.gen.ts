@@ -387,9 +387,17 @@ export type AllocationView = {
    */
   ip: string;
   /**
+   * Whether an administrator locked it.
+   */
+  locked: boolean;
+  /**
    * The node that owns the port.
    */
   node_id: string;
+  /**
+   * Operator notes.
+   */
+  notes: string;
   /**
    * The port number.
    */
@@ -398,6 +406,10 @@ export type AllocationView = {
    * The server holding it, or `null` while it is free.
    */
   server_id?: string | null;
+  /**
+   * Whether the port is shown publicly.
+   */
+  show_port: boolean;
 };
 
 /**
@@ -1796,9 +1808,21 @@ export type CreateAllocation = {
    */
   ip: string;
   /**
+   * Whether an administrator locks it.
+   */
+  locked?: boolean | null;
+  /**
+   * Operator notes.
+   */
+  notes?: string | null;
+  /**
    * The port number.
    */
   port: number;
+  /**
+   * Whether the port is shown publicly.
+   */
+  show_port?: boolean | null;
 };
 
 /**
@@ -6314,9 +6338,17 @@ export type PageOfAllocationView = {
      */
     ip: string;
     /**
+     * Whether an administrator locked it.
+     */
+    locked: boolean;
+    /**
      * The node that owns the port.
      */
     node_id: string;
+    /**
+     * Operator notes.
+     */
+    notes: string;
     /**
      * The port number.
      */
@@ -6325,6 +6357,10 @@ export type PageOfAllocationView = {
      * The server holding it, or `null` while it is free.
      */
     server_id?: string | null;
+    /**
+     * Whether the port is shown publicly.
+     */
+    show_port: boolean;
   }>;
   /**
    * Where this page sits in the whole.
@@ -18328,6 +18364,35 @@ export type GetNodeAgentConfigurationResponses = {
 
 export type GetNodeAgentConfigurationResponse =
   GetNodeAgentConfigurationResponses[keyof GetNodeAgentConfigurationResponses];
+
+export type ReportNodeResetData = {
+  body?: never;
+  path: {
+    /**
+     * The node id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/node-agent/nodes/{id}/reset";
+};
+
+export type ReportNodeResetErrors = {
+  /**
+   * invalid credential
+   */
+  401: unknown;
+};
+
+export type ReportNodeResetResponses = {
+  /**
+   * recovery queued
+   */
+  204: void;
+};
+
+export type ReportNodeResetResponse =
+  ReportNodeResetResponses[keyof ReportNodeResetResponses];
 
 export type ListNodeGroupsData = {
   body?: never;

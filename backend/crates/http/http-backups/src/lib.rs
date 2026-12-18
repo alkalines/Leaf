@@ -8,8 +8,9 @@ use app_backups::{
     BackupActor, BackupCompletionReport, BackupHostChanges, NewBackupPlan, NewBackupServer,
     NewHostedBackup,
 };
-use axum::extract::{Path, Query, State};
+use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::StatusCode;
+use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get as route_get, post as route_post};
 use axum::{Json, Router};
@@ -20,8 +21,9 @@ use domain_backups::{
     BackupThrottle, BackupType, ConnectivityResult, PanelDatabaseBackup, RestoreId, RestoreRecord,
     RestoreStatus,
 };
+use domain_nodes::{NODE_CREDENTIAL_PREFIX, NODE_READ_SCOPE};
 use domain_servers::{FeatureLimits, Server, ServerConfiguration, ServerKind, ServerSpec};
-use http_core::{Actor, ApiError, AppState, CurrentUser, Page, PageQuery};
+use http_core::{Actor, ApiError, AppState, CurrentUser, Page, PageQuery, resolve_actor};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId};
 use serde::{Deserialize, Serialize};
@@ -819,6 +821,70 @@ pub async fn create_backup(
     Ok((StatusCode::CREATED, Json(backup_view(&backup))))
 }
 
+/// Who reports a backup outcome: an administrator or the node daemon.
+pub enum BackupCaller {
+    /// An authenticated user session or API key.
+    User(Actor),
+    /// A node credential presented as a bearer token.
+    NodeCredential(String),
+}
+
+impl FromRequestParts<AppState> for BackupCaller {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        if let Some(token) = parts
+            .headers
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("Bearer "))
+            && token.starts_with(NODE_CREDENTIAL_PREFIX)
+        {
+            return Ok(Self::NodeCredential(token.to_owned()));
+        }
+        Ok(Self::User(resolve_actor(parts, state).await?))
+    }
+}
+
+/// Allow an administrator with backup update permission or the node that
+/// hosts the backup's server.
+async fn authorize_backup_report(
+    state: &AppState,
+    caller: &BackupCaller,
+    record: &Backup,
+) -> Result<(), ApiError> {
+    match caller {
+        BackupCaller::User(actor) => {
+            actor.require(Permission::BackupUpdate)?;
+            Ok(())
+        }
+        BackupCaller::NodeCredential(token) => {
+            let server = state
+                .servers
+                .servers()
+                .find_by_id(record.server_id())
+                .await
+                .map_err(ApiError::from)?
+                .ok_or_else(|| ApiError::from(DomainError::not_found("server")))?;
+            let grant = state
+                .nodes
+                .verify_credential(server.node_id(), token)
+                .await
+                .map_err(|error| match error {
+                    DomainError::Forbidden => ApiError::unauthorized(),
+                    other => ApiError::from(other),
+                })?;
+            if !grant.allows(NODE_READ_SCOPE) {
+                return Err(ApiError::unauthorized());
+            }
+            Ok(())
+        }
+    }
+}
+
 /// `POST /backups/{id}/complete`: record a completed backup and rotate.
 ///
 /// # Errors
@@ -833,18 +899,18 @@ pub async fn create_backup(
     responses((status = 200, body = BackupView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn complete_backup(
-    actor: Actor,
+    caller: BackupCaller,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<CompleteBackup>,
 ) -> Result<Json<BackupView>, ApiError> {
-    actor.require(Permission::BackupUpdate)?;
     let id: BackupId = id.parse().map_err(ApiError::from)?;
     let record = state
         .backups
         .backup_record(id)
         .await
         .map_err(ApiError::from)?;
+    authorize_backup_report(&state, &caller, &record).await?;
     let backup = if record.host_id().is_some() {
         let completed_at = request
             .completed_at
@@ -893,18 +959,18 @@ pub async fn complete_backup(
     responses((status = 200, body = BackupView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn fail_backup(
-    actor: Actor,
+    caller: BackupCaller,
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<FailBackup>,
 ) -> Result<Json<BackupView>, ApiError> {
-    actor.require(Permission::BackupUpdate)?;
     let id: BackupId = id.parse().map_err(ApiError::from)?;
     let record = state
         .backups
         .backup_record(id)
         .await
         .map_err(ApiError::from)?;
+    authorize_backup_report(&state, &caller, &record).await?;
     let backup = if record.host_id().is_some() {
         state
             .backups

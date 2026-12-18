@@ -307,18 +307,38 @@ impl TransferVerifier {
     ///
     /// Returns [`FileError::TooLarge`] when `size` exceeds the effective limit.
     pub fn check_upload_size(&self, requested_limit: u64, size: u64) -> Result<u64, FileError> {
-        let limit = if requested_limit == 0 {
-            self.upload_limit_bytes
-        } else {
-            requested_limit.min(self.upload_limit_bytes)
-        };
-        if size > limit {
-            return Err(FileError::TooLarge(format!(
-                "{size} bytes is above the {limit} byte upload limit"
-            )));
-        }
-        Ok(limit)
+        check_upload_size(self.upload_limit_bytes, requested_limit, size)
     }
+}
+
+/// Check an upload size against a node limit and any lower requested limit,
+/// returning the effective limit in bytes. A zero node limit uses
+/// [`DEFAULT_UPLOAD_LIMIT_BYTES`].
+///
+/// # Errors
+///
+/// Returns [`FileError::TooLarge`] when `size` exceeds the effective limit.
+pub fn check_upload_size(
+    node_limit: u64,
+    requested_limit: u64,
+    size: u64,
+) -> Result<u64, FileError> {
+    let node_limit = if node_limit == 0 {
+        DEFAULT_UPLOAD_LIMIT_BYTES
+    } else {
+        node_limit
+    };
+    let limit = if requested_limit == 0 {
+        node_limit
+    } else {
+        requested_limit.min(node_limit)
+    };
+    if size > limit {
+        return Err(FileError::TooLarge(format!(
+            "{size} bytes is above the {limit} byte upload limit"
+        )));
+    }
+    Ok(limit)
 }
 
 /// File operations a provider may serve.

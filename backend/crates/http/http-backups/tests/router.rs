@@ -6,6 +6,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
 use domain_backups::{BackupId, BackupPlanId, BackupServerId};
+use domain_nodes::NodeRepository as _;
 use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec};
 use http_core::testing::Harness;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
@@ -785,4 +786,131 @@ async fn backup_throttle_refuses_creations_beyond_the_limit_in_the_period() {
     fixture.harness.fixed_clock.advance(61 * 60);
     let third = create().await;
     assert_eq!(third.status(), StatusCode::CREATED);
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the scenario covers two nodes, foreign and valid credentials, completion, and failure"
+)]
+#[tokio::test]
+async fn a_node_credential_reports_backup_completion_and_failure() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let node = domain_nodes::Node::new(
+        fixture.node,
+        "node-a".to_owned(),
+        "10.0.0.5".to_owned(),
+        7171,
+        "rack-a".to_owned(),
+        domain_nodes::NodeStatus::Online,
+    )
+    .expect("a valid node");
+    fixture.harness.nodes.create(&node).await.expect("stored");
+    let credential = fixture
+        .harness
+        .state
+        .nodes
+        .rotate_credential(fixture.node)
+        .await
+        .expect("a credential");
+    let other_node = domain_nodes::Node::new(
+        NodeId::new(),
+        "node-b".to_owned(),
+        "10.0.0.6".to_owned(),
+        7171,
+        "rack-b".to_owned(),
+        domain_nodes::NodeStatus::Online,
+    )
+    .expect("a valid node");
+    fixture
+        .harness
+        .nodes
+        .create(&other_node)
+        .await
+        .expect("stored");
+    let other_credential = fixture
+        .harness
+        .state
+        .nodes
+        .rotate_credential(other_node.id())
+        .await
+        .expect("a credential");
+    let record = server(fixture.owner_id, fixture.node, "web");
+    let server_id = record.id().to_string();
+    fixture
+        .harness
+        .servers
+        .create(&record)
+        .await
+        .expect("stored");
+    let destination = create_destination(&app, &fixture.admin).await;
+    let destination_id = destination["id"].as_str().expect("an id");
+
+    let create = || {
+        call(
+            &app,
+            "POST",
+            &fixture.owner,
+            "/api/v1/backups",
+            Some(serde_json::json!({
+                "server_id": server_id,
+                "destination_id": destination_id,
+                "backup_type": "full"
+            })),
+        )
+    };
+    let first = create().await;
+    assert_eq!(first.status(), StatusCode::CREATED);
+    let first_id = json(first).await["id"].as_str().expect("an id").to_owned();
+
+    let foreign = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/backups/{first_id}/complete"))
+            .header(
+                "authorization",
+                format!("Bearer {}", other_credential.token),
+            )
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"archive_path":"/backups/web.tar.gz","size_bytes":10}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(foreign.status(), StatusCode::UNAUTHORIZED);
+
+    let completed = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/backups/{first_id}/complete"))
+            .header("authorization", format!("Bearer {}", credential.token))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"archive_path":"/backups/web.tar.gz","size_bytes":10}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(completed.status(), StatusCode::OK);
+    assert_eq!(json(completed).await["status"], "successful");
+
+    let second = create().await;
+    assert_eq!(second.status(), StatusCode::CREATED);
+    let second_id = json(second).await["id"].as_str().expect("an id").to_owned();
+    let failed = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/backups/{second_id}/fail"))
+            .header("authorization", format!("Bearer {}", credential.token))
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"reason":"disk full"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(failed.status(), StatusCode::OK);
+    assert_eq!(json(failed).await["status"], "failed: disk full");
 }

@@ -80,7 +80,8 @@ async fn serve(config: AgentConfig, logs: Arc<leaf_telemetry::LogBuffer>) -> any
     .with_transfer_verifier(Arc::new(TransferVerifier::system(
         config.signed_url_secret.clone().into_bytes(),
         config.upload_limit_bytes,
-    )));
+    )))
+    .with_upload_limit_bytes(config.upload_limit_bytes);
 
     let (health_reporter, health_service) = tonic_health::server::health_reporter();
     health_reporter

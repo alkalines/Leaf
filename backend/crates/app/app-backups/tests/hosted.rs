@@ -17,7 +17,7 @@ use domain_backups::fakes::{
 };
 use domain_backups::{
     Backup, BackupHost, BackupId, BackupRepository as _, BackupSettings, BackupStatus,
-    BackupThrottle, BackupType,
+    BackupThrottle, BackupType, RestoreId,
 };
 use domain_extensions::ExtensionPointRegistry;
 use domain_nodes::fakes::FakeNodeGateway;
@@ -41,6 +41,7 @@ struct Fixture {
     activity: Arc<ActivityService>,
     clock: Arc<FixedClock>,
     notifier: Arc<RecordingNotifier>,
+    jobs: Arc<FakeJobQueue>,
     extensions: Arc<ExtensionPointRegistry>,
     resolver: Arc<FakeHostResolver>,
     node: NodeId,
@@ -50,6 +51,7 @@ struct Fixture {
 fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
     let backups = Arc::new(InMemoryBackupRepository::default());
     let restores = Arc::new(InMemoryRestoreRepository::default());
+    let jobs = Arc::new(FakeJobQueue::default());
     let servers = Arc::new(InMemoryServerRepository::default());
     let hosts = Arc::new(InMemoryBackupHostRepository::default());
     let settings = Arc::new(InMemoryBackupSettingsRepository::default());
@@ -76,7 +78,7 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
         backups.clone(),
         restores.clone(),
         servers.clone(),
-        Arc::new(FakeJobQueue::default()),
+        jobs.clone(),
         Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
         hosts.clone(),
         settings.clone(),
@@ -91,6 +93,7 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
     .with_host_resolver(resolver.clone());
     Fixture {
         service,
+        jobs,
         backups,
         servers,
         gateway,
@@ -101,6 +104,24 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
         resolver,
         node,
         owner: UserId::new(),
+    }
+}
+
+async fn run_jobs(fixture: &Fixture) {
+    for job in fixture.jobs.take() {
+        match job {
+            domain_servers::job::Job::Backup { backup_id } => fixture
+                .service
+                .run_backup(BackupId::from_uuid(backup_id))
+                .await
+                .expect("the backup job runs"),
+            domain_servers::job::Job::RestoreHosted { restore_id, actor } => fixture
+                .service
+                .run_hosted_restore(RestoreId::from_uuid(restore_id), actor)
+                .await
+                .expect("the restore job runs"),
+            other => panic!("unexpected job {other:?}"),
+        }
     }
 }
 
@@ -228,11 +249,19 @@ async fn host_associated_with_node_is_used_and_its_secret_is_hidden() {
     );
     assert!(!revealed.contains_key("secret_key"));
 
-    let backup = fixture
+    let pending = fixture
         .service
         .create_hosted_backup(&owner_actor(&fixture), server.id(), request(), false)
         .await
-        .expect("the backup runs");
+        .expect("the backup is queued");
+    assert_eq!(pending.status(), &BackupStatus::Pending);
+    run_jobs(&fixture).await;
+    let backup = fixture
+        .backups
+        .find_by_id(pending.id())
+        .await
+        .expect("lookup")
+        .expect("present");
     assert_eq!(backup.status(), &BackupStatus::Successful);
     assert_eq!(backup.host_id(), Some(host.id()));
     assert_eq!(backup.name(), "nightly");
@@ -304,11 +333,18 @@ async fn node_failure_marks_the_backup_failed_unlocked_and_empty() {
 
     let mut locked = request();
     locked.lock = true;
-    let backup = fixture
+    let pending = fixture
         .service
         .create_hosted_backup(&owner_actor(&fixture), server.id(), locked, false)
         .await
-        .expect("the failure is recorded on the backup");
+        .expect("the backup is queued");
+    run_jobs(&fixture).await;
+    let backup = fixture
+        .backups
+        .find_by_id(pending.id())
+        .await
+        .expect("lookup")
+        .expect("present");
     assert_eq!(backup.host_id(), Some(host.id()));
     assert!(
         matches!(backup.status(), BackupStatus::Failed(_)),
@@ -633,11 +669,26 @@ async fn restore_sets_restoring_and_records_the_outcome() {
     let host = create_host(&fixture, vec![fixture.node]).await;
     let backup = seed_successful_backup(&fixture, &server, &host).await;
 
-    let restored = fixture
+    let pending = fixture
         .service
         .restore_hosted_backup(&owner_actor(&fixture), backup.id(), true)
         .await
-        .expect("restore completes");
+        .expect("the restore is queued");
+    assert_eq!(pending.id(), backup.id());
+    let restoring = fixture
+        .servers
+        .find_by_id(server.id())
+        .await
+        .expect("lookup")
+        .expect("present");
+    assert_eq!(restoring.status(), ServerStatus::RestoringBackup);
+    run_jobs(&fixture).await;
+    let restored = fixture
+        .backups
+        .find_by_id(backup.id())
+        .await
+        .expect("lookup")
+        .expect("present");
     assert_eq!(restored.status(), &BackupStatus::Restored);
     let stored = fixture
         .servers
@@ -662,12 +713,12 @@ async fn restore_failure_returns_the_server_to_normal() {
     let host = create_host(&fixture, vec![node]).await;
     let backup = seed_successful_backup(&fixture, &server, &host).await;
 
-    let error = fixture
+    fixture
         .service
         .restore_hosted_backup(&owner_actor(&fixture), backup.id(), false)
         .await
-        .expect_err("the node refuses the restore");
-    assert!(matches!(error, DomainError::Unavailable(_)), "{error}");
+        .expect("the restore is queued");
+    run_jobs(&fixture).await;
     let stored = fixture
         .servers
         .find_by_id(server.id())
@@ -696,8 +747,8 @@ async fn restore_completion_notifies_the_owner() {
         .service
         .restore_hosted_backup(&owner_actor(&fixture), backup.id(), true)
         .await
-        .expect("restore completes");
-
+        .expect("the restore is queued");
+    run_jobs(&fixture).await;
     let events = fixture.notifier.delivered_to(fixture.owner);
     assert!(
         events.iter().any(|event| matches!(
@@ -723,8 +774,8 @@ async fn restore_failure_notifies_the_owner_with_the_reason() {
         .service
         .restore_hosted_backup(&owner_actor(&fixture), backup.id(), false)
         .await
-        .expect_err("the node refuses the restore");
-
+        .expect("the restore is queued");
+    run_jobs(&fixture).await;
     let events = fixture.notifier.delivered_to(fixture.owner);
     assert!(
         events.iter().any(|event| matches!(
@@ -968,7 +1019,8 @@ async fn completing_logs_a_backup_complete_event() {
         .service
         .create_hosted_backup(&owner_actor(&fixture), server.id(), request(), false)
         .await
-        .expect("backup runs");
+        .expect("backup is queued");
+    run_jobs(&fixture).await;
 
     let records = fixture
         .activity
@@ -1014,7 +1066,8 @@ async fn scheduled_backup_runs_without_a_user_actor() {
         .service
         .run_scheduled_backup(server.id())
         .await
-        .expect("the scheduled backup runs");
+        .expect("the scheduled backup is queued");
+    run_jobs(&fixture).await;
 
     let history = fixture
         .service
@@ -1097,7 +1150,8 @@ async fn restore_records_report_completed_and_failed_status() {
         .service
         .restore_hosted_backup(&owner_actor(&fixture), backup.id(), true)
         .await
-        .expect("restore completes");
+        .expect("the restore is queued");
+    run_jobs(&fixture).await;
     let record = fixture
         .service
         .restore_status(&owner_actor(&fixture), server.id())
@@ -1120,7 +1174,8 @@ async fn restore_records_report_completed_and_failed_status() {
         .service
         .restore_hosted_backup(&owner_actor(&failing), backup.id(), false)
         .await
-        .expect_err("the node refuses the restore");
+        .expect("the restore is queued");
+    run_jobs(&failing).await;
     let record = failing
         .service
         .restore_status(&owner_actor(&failing), server.id())
@@ -1466,4 +1521,47 @@ async fn restore_failures_from_url_and_key_notify_with_the_reason() {
         .expect("lookup")
         .expect("present");
     assert_eq!(stored.status(), ServerStatus::Running);
+}
+
+#[tokio::test]
+async fn a_queued_backup_job_runs_once_and_a_retry_does_not_repeat_node_work() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    let _host = create_host(&fixture, vec![fixture.node]).await;
+    let pending = fixture
+        .service
+        .create_hosted_backup(&owner_actor(&fixture), server.id(), request(), false)
+        .await
+        .expect("the backup is queued");
+    let jobs = fixture.jobs.take();
+    assert_eq!(jobs.len(), 1, "one backup job is queued");
+    let domain_servers::job::Job::Backup { backup_id } = &jobs[0] else {
+        panic!("expected a backup job, got {:?}", jobs[0]);
+    };
+
+    fixture
+        .service
+        .run_backup(BackupId::from_uuid(*backup_id))
+        .await
+        .expect("the backup job runs");
+    fixture
+        .service
+        .run_backup(BackupId::from_uuid(*backup_id))
+        .await
+        .expect("the retried job is a no-op");
+
+    let calls = fixture
+        .gateway
+        .calls()
+        .iter()
+        .filter(|call| call.starts_with("create_backup"))
+        .count();
+    assert_eq!(calls, 1, "the node runs the backup once");
+    let stored = fixture
+        .backups
+        .find_by_id(pending.id())
+        .await
+        .expect("lookup")
+        .expect("present");
+    assert_eq!(stored.status(), &BackupStatus::Successful);
 }

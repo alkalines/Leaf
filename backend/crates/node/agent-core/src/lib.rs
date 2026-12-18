@@ -45,7 +45,7 @@ pub use console::{ConsoleProvider, VncSession};
 pub use exec::{ExecOutput, ExecProvider};
 pub use files::{
     DEFAULT_READ_LIMIT_BYTES, DEFAULT_UPLOAD_LIMIT_BYTES, FileContent, FileEntry, FileError,
-    FileKind, FileProvider, RootPath, TransferVerifier,
+    FileKind, FileProvider, RootPath, TransferVerifier, check_upload_size,
 };
 pub use kind::InstanceKind;
 pub use lifecycle::{

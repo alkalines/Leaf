@@ -729,6 +729,7 @@ async fn build_state(
         activity_service.clone(),
         Arc::new(PgBackupRepository::new(connection.clone())),
         Arc::clone(&clock),
+        queue.clone(),
     ));
     let egg_repo = Arc::new(PgEggRepository::new(connection.clone()));
     let egg_variables = Arc::new(PgEggVariableRepository::new(connection.clone()));

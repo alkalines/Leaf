@@ -42,8 +42,8 @@
 - [ ] 7.2 Validate installer environment, cache, queue, and session steps
 - [ ] 7.3 Record changed fields in admin audit records for roles, eggs, mounts, backup hosts, webhooks, and database hosts
 - [ ] 7.4 Make the installation default language a panel setting
-- [ ] 7.5 Enforce the node upload limit on regular file uploads
-- [ ] 7.6 Complete allocation admin fields (notes, locked, show_port) on create and view
-- [ ] 7.7 Serialize deployment placement in the database
-- [ ] 7.8 Allow daemon credentials on backup completion and failure endpoints and recover node restarts on a node reset report
-- [ ] 7.9 Run backup, restore, and transfer tasks asynchronously through the worker queue
+- [x] 7.5 Enforce the node upload limit on regular file uploads
+- [x] 7.6 Complete allocation admin fields (notes, locked, show_port) on create and view
+- [x] 7.7 Serialize deployment placement in the database
+- [x] 7.8 Allow daemon credentials on backup completion and failure endpoints and recover node restarts on a node reset report
+- [x] 7.9 Run backup, restore, and transfer tasks asynchronously through the worker queue

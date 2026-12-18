@@ -453,6 +453,79 @@ async fn the_allocation_routes_are_under_the_api_prefix() {
     assert_eq!(listed.status(), StatusCode::OK, "the list answers");
 }
 
+#[tokio::test]
+async fn allocation_admin_fields_are_stored_and_returned() {
+    let harness = Harness::new(NodeId::new());
+    let admin = harness
+        .state
+        .auth
+        .register("admin@example.com", "pw")
+        .await
+        .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
+    let app = app(&harness);
+    let cookie = login(&app, "admin@example.com", "pw").await;
+
+    let created = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/nodes")
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"name":"node-a","hostname":"10.0.0.5","port":7171,"location":"rack-a"}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    let body = axum::body::to_bytes(created.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let node: serde_json::Value = serde_json::from_slice(&body).expect("a node document");
+    let node_id = node["id"].as_str().expect("an id").to_owned();
+
+    let added = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/nodes/{node_id}/allocations"))
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"ip":"10.0.0.5","port":25565,"notes":"reserved for lobby","locked":true,"show_port":false}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(added.status(), StatusCode::CREATED);
+    let body = axum::body::to_bytes(added.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let allocation: serde_json::Value = serde_json::from_slice(&body).expect("an allocation");
+    assert_eq!(allocation["notes"], "reserved for lobby");
+    assert_eq!(allocation["locked"], true);
+    assert_eq!(allocation["show_port"], false);
+
+    let id = allocation["id"].as_str().expect("an id").to_owned();
+    let fetched = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/allocations/{id}"))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    let body = axum::body::to_bytes(fetched.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let allocation: serde_json::Value = serde_json::from_slice(&body).expect("an allocation");
+    assert_eq!(allocation["notes"], "reserved for lobby");
+    assert_eq!(allocation["locked"], true);
+    assert_eq!(allocation["show_port"], false);
+}
+
 /// A regular user creates servers, so they need to know where one can go. The
 /// administrative list stays admin-only; this read carries no address.
 #[tokio::test]
@@ -1502,6 +1575,72 @@ async fn rotating_the_credential_invalidates_the_previous_one() {
     )
     .await;
     assert_eq!(accepted.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn node_reset_report_is_authenticated_by_the_node_credential_and_queues_recovery() {
+    let harness = Harness::new(NodeId::new());
+    let (app, cookie) = admin_cookie(&harness).await;
+    let created = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/nodes")
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"name":"node-a","hostname":"10.0.0.5","port":7171,"location":"rack-a"}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    let node_id = node_json(created).await["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let configuration = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/nodes/{node_id}/configuration"))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    let credential = node_json(configuration).await["credential"]
+        .as_str()
+        .expect("a credential")
+        .to_owned();
+
+    let anonymous = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/node-agent/nodes/{node_id}/reset"))
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+
+    let reported = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/node-agent/nodes/{node_id}/reset"))
+            .header("authorization", format!("Bearer {credential}"))
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(reported.status(), StatusCode::NO_CONTENT);
+    let node: NodeId = node_id.parse().expect("uuid");
+    assert!(
+        harness.jobs.enqueued().iter().any(
+            |job| matches!(job, domain_servers::job::Job::NodeReset { node_id } if *node_id == node)
+        ),
+        "the reset recovery job is queued"
+    );
 }
 
 #[tokio::test]

@@ -13,9 +13,10 @@ use anyhow::Context;
 use apalis::prelude::WorkerBuilder;
 use app_backups::BackupService;
 use app_operations::{ActivityService, HttpWebhookDispatcher, WebhookService};
+use app_servers::transfer::TransferService;
 use app_servers::{ProvisioningService, ScheduleRunner, TokioSleeper};
 use app_settings::SettingsService;
-use domain_backups::ScheduledBackup;
+use domain_backups::{BackupId, RestoreId, ScheduledBackup};
 use domain_nodes::{NodeGateway, NodeRepository};
 use domain_servers::job::Job;
 use domain_servers::{JobQueue, ServerRepository};
@@ -136,6 +137,7 @@ async fn main() -> anyhow::Result<()> {
     };
     let backup = build_backup_service(&ports);
     let provisioning = Arc::new(build_provisioning_service(&ports));
+    let transfers = Arc::new(build_transfer_service(&ports));
     provisioning
         .recover_interrupted_installs()
         .await
@@ -145,17 +147,6 @@ async fn main() -> anyhow::Result<()> {
         .recover_interrupted_restores()
         .await
         .context("recovering interrupted restores")?;
-    let transfers = Arc::new(app_servers::transfer::TransferService::new(
-        Arc::clone(&ports.servers),
-        Arc::clone(&ports.nodes),
-        Arc::new(PgTransferRepository::new(ports.connection.clone())),
-        Arc::new(PgTransferBatchRepository::new(ports.connection.clone())),
-        Arc::clone(&ports.gateway),
-        Arc::clone(&ports.activity),
-        Arc::clone(&ports.backups),
-        Arc::new(SystemClock),
-    ));
-
     let retention = Arc::new(RetentionPruner {
         activity: activity_service,
         webhooks: webhook_service,
@@ -166,8 +157,8 @@ async fn main() -> anyhow::Result<()> {
         nodes,
         gateway,
         Arc::clone(&schedule_runner),
-        backup,
-        transfers,
+        Arc::clone(&backup),
+        Arc::clone(&transfers),
         settings,
         retention,
         &config,
@@ -185,6 +176,8 @@ async fn main() -> anyhow::Result<()> {
         pool,
         provisioning,
         schedule_runner,
+        backup,
+        transfers,
         config.job_poll_interval_ms,
     )
     .await?;
@@ -197,6 +190,8 @@ async fn run_job_worker(
     pool: apalis_postgres::PgPool,
     provisioning: Arc<ProvisioningService>,
     schedule_runner: Arc<ScheduleRunner>,
+    backup: Arc<BackupService>,
+    transfers: Arc<TransferService>,
     job_poll_interval_ms: u64,
 ) -> anyhow::Result<()> {
     // `heartbeat_interval` is how long the backend waits between job fetches, so
@@ -218,6 +213,8 @@ async fn run_job_worker(
         .backend(storage)
         .data(provisioning)
         .data(schedule_runner)
+        .data(backup)
+        .data(transfers)
         .build(handle);
 
     worker.run().await.context("running the worker")
@@ -354,17 +351,45 @@ fn build_schedule_runner(ports: &WorkerPorts, backup: Arc<BackupService>) -> Sch
     )
 }
 
+fn build_transfer_service(ports: &WorkerPorts) -> TransferService {
+    TransferService::new(
+        Arc::clone(&ports.servers),
+        Arc::clone(&ports.nodes),
+        Arc::new(PgTransferRepository::new(ports.connection.clone())),
+        Arc::new(PgTransferBatchRepository::new(ports.connection.clone())),
+        Arc::clone(&ports.gateway),
+        Arc::clone(&ports.activity),
+        Arc::clone(&ports.backups),
+        Arc::new(SystemClock),
+        Arc::clone(&ports.queue),
+    )
+}
+
 /// One job, as apalis calls it.
 async fn handle(
     job: Job,
     provisioning: apalis::prelude::Data<Arc<ProvisioningService>>,
     schedules: apalis::prelude::Data<Arc<ScheduleRunner>>,
+    backup: apalis::prelude::Data<Arc<BackupService>>,
+    transfers: apalis::prelude::Data<Arc<TransferService>>,
 ) -> Result<(), apalis::prelude::BoxDynError> {
     match job {
         Job::RunSchedule { schedule_id } => schedules
             .run(schedule_id)
             .await
             .map_err(|error| format!("the schedule run failed: {error}").into()),
+        Job::Backup { backup_id } => backup
+            .run_backup(BackupId::from_uuid(backup_id))
+            .await
+            .map_err(|error| format!("the backup failed: {error}").into()),
+        Job::RestoreHosted { restore_id, actor } => backup
+            .run_hosted_restore(RestoreId::from_uuid(restore_id), actor)
+            .await
+            .map_err(|error| format!("the restore failed: {error}").into()),
+        Job::Transfer { transfer_id } => transfers
+            .run_transfer(transfer_id)
+            .await
+            .map_err(|error| format!("the transfer failed: {error}").into()),
         job => provisioning
             .run(job)
             .await

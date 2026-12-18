@@ -1,13 +1,13 @@
 //! In-memory doubles for the ports this crate owns, behind the `fakes` feature.
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
-
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{
     AllocationId, NodeId, OrganizationId, ScheduleId, ScheduleTaskId, ServerId, TransferBatchId,
     TransferId, UserId,
 };
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use uuid::Uuid;
 
 use crate::allocation::Allocation;
@@ -15,7 +15,7 @@ use crate::console::{ConsoleSession, ConsoleSessionRepository};
 use crate::job::{Job, JobQueue};
 use crate::owner::ServerOwner;
 use crate::power::{PowerAction, PowerActionRecord, PowerActionStatus};
-use crate::repository::ServerRepository;
+use crate::repository::{PlacementLock, ServerRepository};
 use crate::schedule::{Schedule, ScheduleRepository, ScheduleTask};
 use crate::server::Server;
 use crate::transfer::{Transfer, TransferBatch, TransferBatchRepository, TransferRepository};
@@ -32,6 +32,7 @@ struct Store {
 #[derive(Debug, Default)]
 pub struct InMemoryServerRepository {
     store: Mutex<Store>,
+    placement_locks: Mutex<BTreeMap<NodeId, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl InMemoryServerRepository {
@@ -244,6 +245,34 @@ impl ServerRepository for InMemoryServerRepository {
             .cloned()
             .collect())
     }
+
+    async fn lock_placement(&self, node: NodeId) -> Result<Box<dyn PlacementLock>, DomainError> {
+        let gate = {
+            let mut gates = self
+                .placement_locks
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            gates.retain(|_, gate| Arc::strong_count(gate) > 1);
+            gates
+                .entry(node)
+                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+                .clone()
+        };
+        let guard = gate.lock_owned().await;
+        Ok(Box::new(InMemoryPlacementLock { guard: Some(guard) }))
+    }
+}
+
+struct InMemoryPlacementLock {
+    guard: Option<tokio::sync::OwnedMutexGuard<()>>,
+}
+
+#[async_trait]
+impl PlacementLock for InMemoryPlacementLock {
+    async fn release(mut self: Box<Self>) -> Result<(), DomainError> {
+        self.guard.take();
+        Ok(())
+    }
 }
 
 /// A [`JobQueue`] that records what it was given.
@@ -257,6 +286,12 @@ impl FakeJobQueue {
     #[must_use]
     pub fn enqueued(&self) -> Vec<Job> {
         self.lock().clone()
+    }
+
+    /// Drain every enqueued job, so a test can drive a worker over them.
+    #[must_use]
+    pub fn take(&self) -> Vec<Job> {
+        std::mem::take(&mut *self.lock())
     }
 
     fn lock(&self) -> MutexGuard<'_, Vec<Job>> {

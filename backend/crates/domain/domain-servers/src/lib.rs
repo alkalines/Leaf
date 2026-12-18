@@ -39,7 +39,7 @@ pub use kind::ServerKind;
 pub use limits::{FeatureLimits, ResourceLimits};
 pub use owner::ServerOwner;
 pub use power::{PowerAction, PowerActionRecord, PowerActionStatus};
-pub use repository::ServerRepository;
+pub use repository::{PlacementLock, ServerRepository};
 pub use schedule::{
     MAX_TASK_OFFSET_SECONDS, NewSchedule, NewScheduleTask, Schedule, ScheduleChanges,
     ScheduleRepository, ScheduleTask, ScheduleTaskChanges, StoredSchedule,

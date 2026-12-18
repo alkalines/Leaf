@@ -123,6 +123,7 @@ fn service_with(provider: MockProvider) -> NodeAgentService {
         Arc::new(TestSystem::default()),
     )
     .with_transfer_verifier(transfer_verifier())
+    .with_upload_limit_bytes(UPLOAD_LIMIT_BYTES)
     .with_timing(StreamTiming {
         interval: Duration::from_millis(5),
     })
@@ -807,6 +808,48 @@ async fn files_round_trip_through_the_service() {
         }))
         .await
         .expect("the mock copies the file");
+}
+#[tokio::test]
+async fn regular_upload_is_capped_by_the_node_upload_limit() {
+    let service = service();
+    let id = created_id(&service, InstanceKind::Container).await;
+    let too_big = vec![b'x'; usize::try_from(UPLOAD_LIMIT_BYTES).expect("fits") + 1];
+
+    let status = service
+        .write_file(tonic::Request::new(v1::WriteFileRequest {
+            provider_id: id.clone(),
+            path: "/big.txt".to_owned(),
+            content: too_big,
+        }))
+        .await
+        .expect_err("the node upload limit refuses the file");
+
+    assert_eq!(status.code(), tonic::Code::ResourceExhausted);
+}
+
+#[tokio::test]
+async fn node_config_upload_limit_caps_regular_uploads() {
+    let service = service();
+    let id = created_id(&service, InstanceKind::Container).await;
+    service
+        .update_node_config(tonic::Request::new(v1::UpdateNodeConfigRequest {
+            node_id: "node-1".to_owned(),
+            upload_size_bytes: 4,
+            ..v1::UpdateNodeConfigRequest::default()
+        }))
+        .await
+        .expect("the agent accepts the configuration");
+
+    let status = service
+        .write_file(tonic::Request::new(v1::WriteFileRequest {
+            provider_id: id.clone(),
+            path: "/small.txt".to_owned(),
+            content: b"12345".to_vec(),
+        }))
+        .await
+        .expect_err("the pushed limit refuses the file");
+
+    assert_eq!(status.code(), tonic::Code::ResourceExhausted);
 }
 
 #[tokio::test]

@@ -12,7 +12,7 @@ use domain_backups::{
     BackupPlanRepository, BackupRepository, BackupServer, BackupServerId, BackupServerKind,
     BackupServerRepository, BackupSettings, BackupSettingsRepository, BackupStatus, BackupThrottle,
     BackupType, HostResolver, PanelDatabaseBackup, RestoreId, RestoreRecord, RestoreRepository,
-    eligible_hosts, is_public_address, plan_rotation, redact_configuration,
+    RestoreStatus, eligible_hosts, is_public_address, plan_rotation, redact_configuration,
 };
 use domain_extensions::ExtensionPointRegistry;
 use domain_nodes::{BackupStore, CreateBackupSpec, NodeGateway, NodeGatewayParity};
@@ -1411,10 +1411,6 @@ impl BackupService {
             .await
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the create flow serializes, checks the throttle and limit, selects a host, records the backup, and reports the node outcome"
-    )]
     async fn create_hosted_backup_for(
         &self,
         server: Server,
@@ -1450,20 +1446,11 @@ impl BackupService {
         }
 
         let host = self.select_host(server.node_id(), &settings).await?;
-        let provider_id = server
-            .provider_id()
-            .ok_or_else(|| DomainError::conflict("the server has no instance on its node"))?
-            .to_owned();
 
         let document = if request.include_configuration {
             Some(ServerConfiguration::from_server(&server).to_json()?)
         } else {
             None
-        };
-        let configuration_bytes = match &document {
-            Some(document) => serde_json::to_vec(document)
-                .map_err(|error| DomainError::validation("configuration", error.to_string()))?,
-            None => Vec::new(),
         };
 
         let now = self.clock.now();
@@ -1499,15 +1486,83 @@ impl BackupService {
         )
         .await?;
 
+        if let Err(error) = self
+            .jobs
+            .enqueue(Job::Backup {
+                backup_id: backup.id().as_uuid(),
+            })
+            .await
+        {
+            backup.mark_failed(error.to_string());
+            self.backups.update(&backup).await?;
+            self.record_activity(
+                created_by,
+                "backup:fail",
+                server.id(),
+                serde_json::json!({
+                    "backup": backup.id().to_string(),
+                    "reason": error.to_string(),
+                }),
+            )
+            .await?;
+            return Err(error);
+        }
+        Ok(backup)
+    }
+
+    /// Run a queued hosted backup on its node.
+    ///
+    /// Idempotent: a retried job for a backup that already has an outcome does
+    /// nothing.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures and node failures recorded on the backup.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the backup job rebuilds the spec, runs the node call, and records the outcome"
+    )]
+    pub async fn run_backup(&self, backup_id: BackupId) -> Result<(), DomainError> {
+        let mut backup = self
+            .backups
+            .find_by_id(backup_id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("backup"))?;
+        if !backup.is_in_progress() {
+            return Ok(());
+        }
+        let server = self
+            .servers
+            .find_by_id(backup.server_id())
+            .await?
+            .ok_or_else(|| DomainError::not_found("server"))?;
+        let provider_id = server
+            .provider_id()
+            .ok_or_else(|| DomainError::conflict("the server has no instance on its node"))?
+            .to_owned();
+        let host_id = backup
+            .host_id()
+            .ok_or_else(|| DomainError::conflict("the backup has no host"))?;
+        let host = self
+            .hosts
+            .find_by_id(host_id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("backup host"))?;
         let store = self.backup_store(&host, "")?;
+        let configuration = match backup.configuration() {
+            Some(document) if backup.include_configuration() => serde_json::to_vec(document)
+                .map_err(|error| DomainError::validation("configuration", error.to_string()))?,
+            _ => Vec::new(),
+        };
         let spec = CreateBackupSpec {
             backup_id: backup.id().to_string(),
             name: backup.name().to_owned(),
-            ignored_files: request.ignored_files,
-            include_configuration: request.include_configuration,
-            configuration: configuration_bytes,
+            ignored_files: backup.ignored_files().to_vec(),
+            include_configuration: backup.include_configuration(),
+            configuration,
             store,
         };
+        let created_by = backup.created_by();
         let gateway = self.gateway.clone();
         let parity: &dyn NodeGatewayParity = gateway.as_ref();
         match parity
@@ -1551,7 +1606,6 @@ impl BackupService {
                     )
                     .await?;
                 }
-                Ok(backup)
             }
             Err(error) => {
                 backup.mark_failed(error.to_string());
@@ -1566,9 +1620,9 @@ impl BackupService {
                     }),
                 )
                 .await?;
-                Ok(backup)
             }
         }
+        Ok(())
     }
 
     /// Report the node's completion outcome for a backup.
@@ -1845,7 +1899,7 @@ impl BackupService {
         id: BackupId,
         truncate: bool,
     ) -> Result<Backup, DomainError> {
-        let mut backup = self
+        let backup = self
             .authorize_backup(actor, id, ServerPermission::BackupRestore)
             .await?;
         if !backup.is_successful() {
@@ -1862,16 +1916,14 @@ impl BackupService {
             .find_by_id(backup.server_id())
             .await?
             .ok_or_else(|| DomainError::not_found("server"))?;
-        let provider_id = Self::ensure_restoreable(&server)?;
+        Self::ensure_restoreable(&server)?;
         let host_id = backup
             .host_id()
             .ok_or_else(|| DomainError::conflict("the backup has no host"))?;
-        let host = self
-            .hosts
+        self.hosts
             .find_by_id(host_id)
             .await?
             .ok_or_else(|| DomainError::not_found("backup host"))?;
-        let store = self.backup_store(&host, &archive_path)?;
 
         server.begin_restore()?;
         let now = self.clock.now();
@@ -1880,7 +1932,7 @@ impl BackupService {
             server.id(),
             Some(backup.id()),
             Some(host_id),
-            Some(archive_path.clone()),
+            Some(archive_path),
             truncate,
             now,
         );
@@ -1899,6 +1951,76 @@ impl BackupService {
         )
         .await?;
 
+        if let Err(error) = self
+            .jobs
+            .enqueue(Job::RestoreHosted {
+                restore_id: restore.id().as_uuid(),
+                actor: actor.user_id,
+            })
+            .await
+        {
+            self.fail_restore(actor.user_id, &mut server, &mut restore, error.to_string())
+                .await?;
+            return Err(error);
+        }
+        Ok(backup)
+    }
+
+    /// Run a queued hosted restore on its node.
+    ///
+    /// Idempotent: a retried job for a restore that already has an outcome does
+    /// nothing.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures; a node failure is recorded on the restore
+    /// and the server.
+    pub async fn run_hosted_restore(
+        &self,
+        restore_id: RestoreId,
+        actor: UserId,
+    ) -> Result<(), DomainError> {
+        let Some(mut restore) = self.restores.find_by_id(restore_id).await? else {
+            return Ok(());
+        };
+        if !restore.is_in_progress() {
+            return Ok(());
+        }
+        let mut server = self
+            .servers
+            .find_by_id(restore.server_id())
+            .await?
+            .ok_or_else(|| DomainError::not_found("server"))?;
+        let backup_id = restore
+            .backup_id()
+            .ok_or_else(|| DomainError::conflict("the restore has no backup"))?;
+        let mut backup = self
+            .backups
+            .find_by_id(backup_id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("backup"))?;
+        let host_id = restore
+            .host_id()
+            .ok_or_else(|| DomainError::conflict("the restore has no host"))?;
+        let archive = restore
+            .archive()
+            .ok_or_else(|| DomainError::conflict("the restore has no archive"))?
+            .to_owned();
+        let host = self
+            .hosts
+            .find_by_id(host_id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("backup host"))?;
+        let store = self.backup_store(&host, &archive)?;
+        let provider_id = server
+            .provider_id()
+            .ok_or_else(|| DomainError::conflict("the server has no instance on its node"))?
+            .to_owned();
+        if restore.status() == RestoreStatus::Pending {
+            restore.start(self.clock.now())?;
+            self.restores.update(&restore).await?;
+        }
+        let truncate = restore.truncate();
         let gateway = self.gateway.clone();
         let parity: &dyn NodeGatewayParity = gateway.as_ref();
         match parity
@@ -1912,16 +2034,15 @@ impl BackupService {
             .await
         {
             Ok(()) => {
-                self.complete_restore(actor.user_id, &mut server, &mut restore, Some(&mut backup))
+                self.complete_restore(actor, &mut server, &mut restore, Some(&mut backup))
                     .await?;
-                Ok(backup)
             }
             Err(error) => {
-                self.fail_restore(actor.user_id, &mut server, &mut restore, error.to_string())
+                self.fail_restore(actor, &mut server, &mut restore, error.to_string())
                     .await?;
-                Err(error)
             }
         }
+        Ok(())
     }
 
     /// Restore an S3 object key from a configured backup host into a server.

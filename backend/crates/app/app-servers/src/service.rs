@@ -200,7 +200,6 @@ pub struct ServerService {
     /// reservation write serialize against overlapping migrations.
     migration_gates:
         std::sync::Mutex<std::collections::BTreeMap<NodeId, Arc<tokio::sync::Mutex<()>>>>,
-    placement_lock: tokio::sync::Mutex<()>,
 }
 
 impl ServerService {
@@ -244,7 +243,6 @@ impl ServerService {
             passthrough,
             activity,
             migration_gates: std::sync::Mutex::default(),
-            placement_lock: tokio::sync::Mutex::default(),
         }
     }
 
@@ -435,7 +433,7 @@ impl ServerService {
             .find_by_id(new.node_id)
             .await?
             .ok_or_else(|| DomainError::not_found("node"))?;
-        let _placement = self.placement_lock.lock().await;
+        let placement = self.servers.lock_placement(node.id()).await?;
         if !actor.may_access_node(node.id()) {
             return Err(DomainError::not_found("node"));
         }
@@ -520,6 +518,7 @@ impl ServerService {
         )
         .await?;
 
+        placement.release().await?;
         Ok(server)
     }
 
@@ -620,6 +619,20 @@ impl ServerService {
         Ok(server)
     }
 
+    /// Enqueue recovery of interrupted work after a node reports a restart.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown node and propagates
+    /// queue failures.
+    pub async fn report_node_reset(&self, node: NodeId) -> Result<(), DomainError> {
+        self.nodes
+            .find_by_id(node)
+            .await?
+            .ok_or_else(|| DomainError::not_found("node"))?;
+        self.jobs.enqueue(Job::NodeReset { node_id: node }).await
+    }
+
     /// Pick the first viable node for a resource request.
     ///
     /// # Errors
@@ -631,7 +644,6 @@ impl ServerService {
         memory_mb: u64,
         disk_gb: u64,
     ) -> Result<NodeId, DomainError> {
-        let _placement = self.placement_lock.lock().await;
         let nodes = self.nodes.list().await?;
         for node in nodes {
             if node.status() != NodeStatus::Online {

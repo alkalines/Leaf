@@ -208,6 +208,13 @@ impl ProvisioningService {
             Job::RunSchedule { .. } => Err(DomainError::unsupported(
                 "the worker dispatches schedule runs to the schedule runner",
             )),
+            Job::Backup { .. } | Job::RestoreHosted { .. } | Job::Transfer { .. } => Err(
+                DomainError::unsupported("the worker dispatches this job to its owning service"),
+            ),
+            Job::NodeReset { node_id } => {
+                self.recover_node_reset(node_id).await?;
+                Ok(())
+            }
         }
     }
     /// Drive a server to `running`, or to `error` with the reason.
@@ -475,8 +482,20 @@ impl ProvisioningService {
     ///
     /// Propagates storage failures.
     pub async fn recover_interrupted_installs(&self) -> Result<usize, DomainError> {
+        self.recover_interrupted_installs_on(None).await
+    }
+
+    /// Fail installs interrupted by a restart of `node`, or by any node when
+    /// `node` is `None`.
+    async fn recover_interrupted_installs_on(
+        &self,
+        node: Option<leaf_kernel::id::NodeId>,
+    ) -> Result<usize, DomainError> {
         let mut recovered = 0;
         for mut server in self.servers.list().await? {
+            if node.is_some_and(|node| server.node_id() != node) {
+                continue;
+            }
             if server.status() != ServerStatus::Installing {
                 continue;
             }
@@ -500,17 +519,37 @@ impl ProvisioningService {
     ///
     /// Propagates storage failures.
     pub async fn recover_interrupted_restores(&self) -> Result<usize, DomainError> {
+        self.recover_interrupted_restores_on(None).await
+    }
+
+    /// Fail restores interrupted by a restart of `node`, or by any node when
+    /// `node` is `None`.
+    async fn recover_interrupted_restores_on(
+        &self,
+        node: Option<leaf_kernel::id::NodeId>,
+    ) -> Result<usize, DomainError> {
         let now = self.clock.now();
         let mut recovered = 0;
         for mut restore in self.restores.list_all().await? {
             if !restore.is_in_progress() {
                 continue;
             }
+            if let Some(node) = node {
+                let Some(server) = self.servers.find_by_id(restore.server_id()).await? else {
+                    continue;
+                };
+                if server.node_id() != node {
+                    continue;
+                }
+            }
             restore.fail("the node restarted during the restore", now)?;
             self.restores.update(&restore).await?;
             recovered += 1;
         }
         for mut server in self.servers.list().await? {
+            if node.is_some_and(|node| server.node_id() != node) {
+                continue;
+            }
             if server.status() != ServerStatus::RestoringBackup {
                 continue;
             }
@@ -528,6 +567,21 @@ impl ProvisioningService {
             }
         }
         Ok(recovered)
+    }
+
+    /// Recover work interrupted by a node reset report: fail its installs and
+    /// restores and return how many records changed.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn recover_node_reset(
+        &self,
+        node: leaf_kernel::id::NodeId,
+    ) -> Result<usize, DomainError> {
+        let installs = self.recover_interrupted_installs_on(Some(node)).await?;
+        let restores = self.recover_interrupted_restores_on(Some(node)).await?;
+        Ok(installs + restores)
     }
 
     /// Apply a resize, leaving the server in its prior state or errored.

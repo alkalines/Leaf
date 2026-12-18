@@ -10,7 +10,8 @@ use domain_backups::{Backup, BackupId, BackupRepository as _, BackupServerId, Ba
 use domain_nodes::fakes::{FakeNodeGateway, InMemoryNodeRepository};
 use domain_nodes::{Node, NodeRepository as _, NodeStatus};
 use domain_servers::fakes::{
-    InMemoryServerRepository, InMemoryTransferBatchRepository, InMemoryTransferRepository,
+    FakeJobQueue, InMemoryServerRepository, InMemoryTransferBatchRepository,
+    InMemoryTransferRepository,
 };
 use domain_servers::{
     BatchItemStatus, BatchStatus, Server, ServerKind, ServerOwner, ServerRepository as _,
@@ -83,6 +84,7 @@ struct Fixture {
     backups: Arc<domain_backups::fakes::InMemoryBackupRepository>,
     transfers: Arc<InMemoryTransferRepository>,
     batches: Arc<InMemoryTransferBatchRepository>,
+    jobs: Arc<FakeJobQueue>,
     clock: Arc<FixedClock>,
     source: NodeId,
     target: NodeId,
@@ -103,6 +105,7 @@ async fn fixture() -> Fixture {
     let backups = Arc::new(domain_backups::fakes::InMemoryBackupRepository::default());
     let transfers = Arc::new(InMemoryTransferRepository::default());
     let batches = Arc::new(InMemoryTransferBatchRepository::default());
+    let jobs = Arc::new(FakeJobQueue::default());
     let clock = Arc::new(FixedClock::new(
         "2026-12-17T12:00:00Z".parse().expect("a valid instant"),
     ));
@@ -120,6 +123,7 @@ async fn fixture() -> Fixture {
         activity,
         backups.clone(),
         clock_dyn,
+        jobs.clone(),
     );
     Fixture {
         nodes,
@@ -128,6 +132,7 @@ async fn fixture() -> Fixture {
         backups,
         transfers,
         batches,
+        jobs,
         clock,
         source,
         target,
@@ -149,7 +154,21 @@ fn service_over(fixture: &Fixture) -> TransferService {
         )),
         fixture.backups.clone(),
         clock,
+        Arc::new(domain_servers::fakes::FakeJobQueue::default()),
     )
+}
+
+/// Run the queued transfer jobs the way the worker does.
+async fn drain_jobs(fixture: &Fixture) {
+    for job in fixture.jobs.take() {
+        if let domain_servers::job::Job::Transfer { transfer_id } = job {
+            fixture
+                .service
+                .run_transfer(transfer_id)
+                .await
+                .expect("runs the queued transfer");
+        }
+    }
 }
 
 async fn stored_batch(fixture: &Fixture, id: TransferBatchId) -> TransferBatch {
@@ -227,6 +246,7 @@ async fn worker_drives_a_batch_stops_transfers_and_restarts_running_servers() {
     );
 
     fixture.service.drive_batches(0).await.expect("second tick");
+    drain_jobs(&fixture).await;
     let stored = stored_batch(&fixture, batch.id()).await;
     assert_eq!(stored.items()[0].status, BatchItemStatus::Transferring);
     assert!(
@@ -249,6 +269,7 @@ async fn worker_drives_a_batch_stops_transfers_and_restarts_running_servers() {
     assert_eq!(stored.status(), BatchStatus::InProgress);
 
     fixture.service.drive_batches(0).await.expect("third tick");
+    drain_jobs(&fixture).await;
     let stored = stored_batch(&fixture, batch.id()).await;
     assert_eq!(stored.items()[1].status, BatchItemStatus::Transferring);
     assert!(

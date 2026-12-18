@@ -33,6 +33,26 @@ async fn send(app: &Router, request: Request<Body>) -> Response {
         .expect("the router answers")
 }
 
+async fn run_jobs(harness: &Harness) {
+    for job in harness.jobs.take() {
+        match job {
+            domain_servers::job::Job::Backup { backup_id } => harness
+                .state
+                .backups
+                .run_backup(domain_backups::BackupId::from_uuid(backup_id))
+                .await
+                .expect("the backup job runs"),
+            domain_servers::job::Job::RestoreHosted { restore_id, actor } => harness
+                .state
+                .backups
+                .run_hosted_restore(domain_backups::RestoreId::from_uuid(restore_id), actor)
+                .await
+                .expect("the restore job runs"),
+            _ => {}
+        }
+    }
+}
+
 async fn json(response: Response) -> serde_json::Value {
     let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
         .await
@@ -315,6 +335,19 @@ async fn hosted_backup_completes_locks_renames_downloads_restores_and_deletes() 
     assert_eq!(created.status(), StatusCode::CREATED);
     let backup = json(created).await;
     let backup_id = backup["id"].as_str().expect("a backup id").to_owned();
+    assert_eq!(backup["status"], "pending");
+    run_jobs(&fixture.harness).await;
+    let backup = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            &format!("/api/v1/backups/{backup_id}"),
+            None,
+        )
+        .await,
+    )
+    .await;
     assert_eq!(backup["status"], "successful");
     assert_eq!(backup["host_id"], host_id);
     assert_eq!(backup["name"], "nightly");
@@ -428,7 +461,19 @@ async fn hosted_backup_completes_locks_renames_downloads_restores_and_deletes() 
     )
     .await;
     assert_eq!(restored.status(), StatusCode::OK);
-    assert_eq!(json(restored).await["status"], "restored");
+    run_jobs(&fixture.harness).await;
+    let restored = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            &format!("/api/v1/backups/{backup_id}"),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(restored["status"], "restored");
     let stored = fixture
         .harness
         .servers
@@ -625,6 +670,7 @@ async fn restore_refusals_and_orphaned_listing() {
     .await;
     assert_eq!(created.status(), StatusCode::CREATED);
     let backup_id = json(created).await["id"].as_str().expect("id").to_owned();
+    run_jobs(&fixture.harness).await;
 
     let mut suspended = record.clone();
     suspended.suspend().expect("suspended");
@@ -805,6 +851,7 @@ async fn configuration_export_import_create_from_backup_and_restore_status() {
         .as_str()
         .expect("a backup id")
         .to_owned();
+    run_jobs(&fixture.harness).await;
 
     let restored = call(
         &app,
@@ -815,6 +862,7 @@ async fn configuration_export_import_create_from_backup_and_restore_status() {
     )
     .await;
     assert_eq!(restored.status(), StatusCode::OK);
+    run_jobs(&fixture.harness).await;
     let restore_list = call(
         &app,
         "GET",

@@ -5,14 +5,14 @@ use crate::timestamp::{from_db, to_db};
 use async_trait::async_trait;
 use db_entities::{allocation, power_action, server};
 use domain_servers::{
-    Allocation, PowerAction, PowerActionRecord, PowerActionStatus, Server, ServerKind, ServerOwner,
-    ServerRepository, ServerSpec, ServerStatus,
+    Allocation, PlacementLock, PowerAction, PowerActionRecord, PowerActionStatus, Server,
+    ServerKind, ServerOwner, ServerRepository, ServerSpec, ServerStatus,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{AllocationId, EggId, NodeId, OrganizationId, ServerId, UserId};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
-    QueryFilter, QueryOrder, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
+    EntityTrait, QueryFilter, QueryOrder, Set, TransactionTrait,
 };
 
 /// Stores servers, their allocations and their power-action history.
@@ -430,6 +430,49 @@ impl ServerRepository for PgServerRepository {
 
         rows.into_iter().map(to_power_action).collect()
     }
+
+    async fn lock_placement(&self, node: NodeId) -> Result<Box<dyn PlacementLock>, DomainError> {
+        let transaction = self
+            .connection
+            .begin()
+            .await
+            .map_err(crate::error::from_db_err)?;
+        let key = placement_lock_key(node);
+        transaction
+            .execute_unprepared(&format!("SELECT pg_advisory_xact_lock({key})"))
+            .await
+            .map_err(crate::error::from_db_err)?;
+        Ok(Box::new(PgPlacementLock {
+            transaction: Some(transaction),
+        }))
+    }
+}
+
+/// A held node placement lock backed by a transaction-scoped advisory lock.
+struct PgPlacementLock {
+    transaction: Option<DatabaseTransaction>,
+}
+
+#[async_trait]
+impl PlacementLock for PgPlacementLock {
+    async fn release(mut self: Box<Self>) -> Result<(), DomainError> {
+        if let Some(transaction) = self.transaction.take() {
+            transaction
+                .rollback()
+                .await
+                .map_err(crate::error::from_db_err)?;
+        }
+        Ok(())
+    }
+}
+
+/// A stable advisory lock key for one node.
+fn placement_lock_key(node: NodeId) -> i64 {
+    let bytes = node.as_uuid();
+    let bytes = bytes.as_bytes();
+    i64::from_be_bytes([
+        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+    ])
 }
 
 /// Bind inside an open transaction, reading the current holder first.

@@ -1246,6 +1246,9 @@ impl NodeAgentService {
     ) -> Result<tonic::Response<v1::WriteFileResponse>, tonic::Status> {
         let id = ExternalId::new(request.provider_id);
         let path = root_path(&request.path)?;
+        let size = u64::try_from(request.content.len()).unwrap_or(u64::MAX);
+        agent_core::check_upload_size(self.upload_limit_bytes(), 0, size)
+            .map_err(|error| status_from_file_error(&error))?;
         let provider = self
             .registry_ref()
             .files_for_instance(&id)

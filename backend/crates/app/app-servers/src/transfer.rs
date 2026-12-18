@@ -5,6 +5,7 @@ use std::sync::Arc;
 use domain_backups::BackupRepository;
 use domain_nodes::NodeGateway;
 use domain_nodes::NodeRepository;
+use domain_servers::job::{Job, JobQueue};
 use domain_servers::{
     BatchItem, BatchItemStatus, ServerRepository, ServerStatus, Transfer, TransferBatch,
     TransferBatchRepository, TransferRepository, TransferStatus,
@@ -36,6 +37,7 @@ pub struct TransferService {
     activity: Arc<dyn app_operations::ActivitySink>,
     backups: Arc<dyn BackupRepository>,
     clock: Arc<dyn Clock>,
+    jobs: Arc<dyn JobQueue>,
 }
 
 impl TransferService {
@@ -54,6 +56,7 @@ impl TransferService {
         activity: Arc<dyn app_operations::ActivitySink>,
         backups: Arc<dyn BackupRepository>,
         clock: Arc<dyn Clock>,
+        jobs: Arc<dyn JobQueue>,
     ) -> Self {
         Self {
             servers,
@@ -64,6 +67,7 @@ impl TransferService {
             activity,
             backups,
             clock,
+            jobs,
         }
     }
 
@@ -186,22 +190,11 @@ impl TransferService {
             self.clock.now(),
         );
         self.transfers.create(&transfer).await?;
-        let provider_id = server.provider_id().unwrap_or_default().to_owned();
-        let allocation_strings: Vec<String> = transfer
-            .allocations()
-            .iter()
-            .map(ToString::to_string)
-            .collect();
-        let credential = format!("transfer:{}", transfer.id());
         if let Err(error) = self
-            .gateway
-            .transfer_instance(
-                transfer.source_node(),
-                &provider_id,
-                target.id(),
-                &allocation_strings,
-                &credential,
-            )
+            .jobs
+            .enqueue(Job::Transfer {
+                transfer_id: transfer.id(),
+            })
             .await
         {
             let mut failed = transfer.clone();
@@ -210,6 +203,8 @@ impl TransferService {
             for claimed in transfer.allocations() {
                 let _ = self.servers.release_allocation(*claimed).await;
             }
+            server.fail_migrate("transfer failed");
+            self.servers.update(&server).await?;
             return Err(error);
         }
         let mut draft = app_operations::ActivityDraft::new(
@@ -224,6 +219,66 @@ impl TransferService {
         }
         self.activity.record(draft).await?;
         Ok(transfer)
+    }
+
+    /// Ask the source node to start a queued transfer.
+    ///
+    /// Idempotent: a retried job for a transfer that is no longer in progress
+    /// does nothing.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures; a node failure is recorded on the transfer
+    /// and the server.
+    pub async fn run_transfer(&self, id: TransferId) -> Result<(), DomainError> {
+        let Some(transfer) = self.transfers.find_by_id(id).await? else {
+            return Ok(());
+        };
+        if transfer.status() != domain_servers::TransferStatus::InProgress {
+            return Ok(());
+        }
+        let Some(server) = self.servers.find_by_id(transfer.server_id()).await? else {
+            return Ok(());
+        };
+        let provider_id = server.provider_id().unwrap_or_default().to_owned();
+        let allocation_strings: Vec<String> = transfer
+            .allocations()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        let credential = format!("transfer:{}", transfer.id());
+        if let Err(error) = self
+            .gateway
+            .transfer_instance(
+                transfer.source_node(),
+                &provider_id,
+                transfer.target_node(),
+                &allocation_strings,
+                &credential,
+            )
+            .await
+        {
+            let mut failed = transfer.clone();
+            failed.fail(error.to_string(), self.clock.now());
+            self.transfers.update(&failed).await?;
+            for claimed in transfer.allocations() {
+                let _ = self.servers.release_allocation(*claimed).await;
+            }
+            if let Some(mut server) = self.servers.find_by_id(transfer.server_id()).await? {
+                server.fail_migrate("transfer failed");
+                self.servers.update(&server).await?;
+            }
+            self.record_activity(
+                None,
+                "server:transfer.fail",
+                vec![app_operations::ActivitySubject::server(
+                    transfer.server_id(),
+                )],
+                serde_json::json!({ "reason": error.to_string() }),
+            )
+            .await?;
+        }
+        Ok(())
     }
 
     /// Handle a success or failure report from a node.

@@ -2410,6 +2410,15 @@ async fn single_transfer_reserves_allocations_reports_and_blocks_power() {
         .expect("body");
     let transfer: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
     assert_eq!(transfer["status"], "in_progress");
+    assert!(
+        fixture
+            .harness
+            .jobs
+            .enqueued()
+            .iter()
+            .any(|job| matches!(job, domain_servers::job::Job::Transfer { .. })),
+        "the transfer job is queued"
+    );
     let bound = fixture
         .harness
         .servers

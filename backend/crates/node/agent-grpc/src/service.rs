@@ -7,12 +7,14 @@
 
 use std::collections::BTreeMap;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
 use agent_core::provider::ProgressSink;
 use agent_core::{
-    ConsoleInput, ConsoleSession, ExternalId, InstanceKind, InstanceProvider, InstanceStats,
-    NodeDiagnostics, NodeStats, NodeSystemInfo, ProviderRegistry, TransferVerifier,
+    ConsoleInput, ConsoleSession, DEFAULT_UPLOAD_LIMIT_BYTES, ExternalId, InstanceKind,
+    InstanceProvider, InstanceStats, NodeDiagnostics, NodeStats, NodeSystemInfo, ProviderRegistry,
+    TransferVerifier,
 };
 use futures::{Stream, StreamExt};
 use leaf_kernel::error::DomainError;
@@ -84,6 +86,7 @@ pub struct NodeAgentService {
     system: Arc<dyn NodeSystemSource>,
     transfers: Option<Arc<TransferVerifier>>,
     node_config: Arc<RwLock<Option<v1::UpdateNodeConfigRequest>>>,
+    upload_limit_bytes: Arc<AtomicU64>,
 }
 
 impl NodeAgentService {
@@ -103,7 +106,21 @@ impl NodeAgentService {
             system,
             transfers: None,
             node_config: Arc::new(RwLock::new(None)),
+            upload_limit_bytes: Arc::new(AtomicU64::new(DEFAULT_UPLOAD_LIMIT_BYTES)),
         }
+    }
+    /// Cap regular file uploads at `bytes`; zero keeps the node default.
+    #[must_use]
+    pub fn with_upload_limit_bytes(self, bytes: u64) -> Self {
+        if bytes > 0 {
+            self.upload_limit_bytes.store(bytes, Ordering::Relaxed);
+        }
+        self
+    }
+    /// The node's upload size limit in bytes.
+    #[must_use]
+    pub(crate) fn upload_limit_bytes(&self) -> u64 {
+        self.upload_limit_bytes.load(Ordering::Relaxed)
     }
     /// Attach the verifier that guards signed file transfers.
     #[must_use]
@@ -383,6 +400,11 @@ impl NodeAgent for NodeAgentService {
         let config = request.into_inner();
         if config.node_id.trim().is_empty() {
             return Err(tonic::Status::invalid_argument("node_id is required"));
+        }
+        if let Ok(bytes) = u64::try_from(config.upload_size_bytes)
+            && bytes > 0
+        {
+            self.upload_limit_bytes.store(bytes, Ordering::Relaxed);
         }
         *self
             .node_config

@@ -1194,6 +1194,9 @@ import type {
   ReportLoadBalancerStatsData,
   ReportLoadBalancerStatsErrors,
   ReportLoadBalancerStatsResponses,
+  ReportNodeResetData,
+  ReportNodeResetErrors,
+  ReportNodeResetResponses,
   ReportServerTransferData,
   ReportServerTransferErrors,
   ReportServerTransferResponses,
@@ -5142,6 +5145,27 @@ export const getNodeAgentConfiguration = <ThrowOnError extends boolean = false>(
     GetNodeAgentConfigurationErrors,
     ThrowOnError
   >({ url: "/api/v1/node-agent/nodes/{id}/configuration", ...options });
+
+/**
+ * `POST /node-agent/nodes/{id}/reset`: a node reports a restart so the panel
+ * recovers its interrupted installs and restores.
+ *
+ * # Errors
+ *
+ * Returns `401` for a missing, invalid, or expired credential.
+ */
+export const reportNodeReset = <ThrowOnError extends boolean = false>(
+  options: Options<ReportNodeResetData, ThrowOnError>,
+): RequestResult<
+  ReportNodeResetResponses,
+  ReportNodeResetErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    ReportNodeResetResponses,
+    ReportNodeResetErrors,
+    ThrowOnError
+  >({ url: "/api/v1/node-agent/nodes/{id}/reset", ...options });
 
 /**
  * `GET /node-groups`: every node group.

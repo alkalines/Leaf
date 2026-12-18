@@ -5921,6 +5921,33 @@
         }
       }
     },
+    "/api/v1/node-agent/nodes/{id}/reset": {
+      "post": {
+        "tags": [],
+        "summary": "`POST /node-agent/nodes/{id}/reset`: a node reports a restart so the panel\nrecovers its interrupted installs and restores.",
+        "description": "# Errors\n\nReturns `401` for a missing, invalid, or expired credential.",
+        "operationId": "reportNodeReset",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The node id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "recovery queued"
+          },
+          "401": {
+            "description": "invalid credential"
+          }
+        }
+      }
+    },
     "/api/v1/node-groups": {
       "get": {
         "tags": [],
@@ -20640,7 +20667,10 @@
           "id",
           "node_id",
           "ip",
-          "port"
+          "port",
+          "notes",
+          "locked",
+          "show_port"
         ],
         "properties": {
           "alias": {
@@ -20658,9 +20688,17 @@
             "type": "string",
             "description": "The address the port is bound to."
           },
+          "locked": {
+            "type": "boolean",
+            "description": "Whether an administrator locked it."
+          },
           "node_id": {
             "type": "string",
             "description": "The node that owns the port."
+          },
+          "notes": {
+            "type": "string",
+            "description": "Operator notes."
           },
           "port": {
             "type": "integer",
@@ -20674,6 +20712,10 @@
               "null"
             ],
             "description": "The server holding it, or `null` while it is free."
+          },
+          "show_port": {
+            "type": "boolean",
+            "description": "Whether the port is shown publicly."
           }
         }
       },
@@ -22673,11 +22715,32 @@
             "type": "string",
             "description": "The address to bind."
           },
+          "locked": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether an administrator locks it."
+          },
+          "notes": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Operator notes."
+          },
           "port": {
             "type": "integer",
             "format": "int32",
             "description": "The port number.",
             "minimum": 0
+          },
+          "show_port": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the port is shown publicly."
           }
         }
       },
@@ -29122,7 +29185,10 @@
                 "id",
                 "node_id",
                 "ip",
-                "port"
+                "port",
+                "notes",
+                "locked",
+                "show_port"
               ],
               "properties": {
                 "alias": {
@@ -29140,9 +29206,17 @@
                   "type": "string",
                   "description": "The address the port is bound to."
                 },
+                "locked": {
+                  "type": "boolean",
+                  "description": "Whether an administrator locked it."
+                },
                 "node_id": {
                   "type": "string",
                   "description": "The node that owns the port."
+                },
+                "notes": {
+                  "type": "string",
+                  "description": "Operator notes."
                 },
                 "port": {
                   "type": "integer",
@@ -29156,6 +29230,10 @@
                     "null"
                   ],
                   "description": "The server holding it, or `null` while it is free."
+                },
+                "show_port": {
+                  "type": "boolean",
+                  "description": "Whether the port is shown publicly."
                 }
               }
             },

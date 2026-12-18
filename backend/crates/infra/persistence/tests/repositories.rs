@@ -744,3 +744,46 @@ async fn pg_schedule_repository_honours_the_contract() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn pg_placement_lock_serializes_across_connections() {
+    use domain_servers::ServerRepository as _;
+    use leaf_kernel::id::NodeId;
+    use persistence::PgServerRepository;
+
+    let url = std::env::var("DATABASE_URL").expect("DATABASE_URL is set by `just test-db`");
+    let first = PgServerRepository::new(
+        Database::connect(&url)
+            .await
+            .expect("the dev database accepts connections"),
+    );
+    let second = PgServerRepository::new(
+        Database::connect(&url)
+            .await
+            .expect("the dev database accepts connections"),
+    );
+    let node = NodeId::new();
+
+    let held = first.lock_placement(node).await.expect("the first lock");
+    let (acquired, waiting) = tokio::sync::oneshot::channel();
+    let task = tokio::spawn(async move {
+        let lock = second
+            .lock_placement(node)
+            .await
+            .expect("the second lock eventually succeeds");
+        let _ = acquired.send(());
+        lock.release().await.expect("released");
+    });
+
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(200), waiting)
+            .await
+            .is_err(),
+        "the second lock waits while the first is held"
+    );
+    held.release().await.expect("the first lock is released");
+    tokio::time::timeout(std::time::Duration::from_secs(5), task)
+        .await
+        .expect("the second lock acquires after release")
+        .expect("the task finishes");
+}

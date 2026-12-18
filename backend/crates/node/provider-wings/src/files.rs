@@ -228,6 +228,10 @@ fn set_mode(path: &Path, mode: &str) -> io::Result<()> {
 
 /// Set an entry's mode on hosts without Unix modes.
 #[cfg(not(unix))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the Unix implementation returns the filesystem error"
+)]
 fn set_mode(_path: &Path, _mode: &str) -> io::Result<()> {
     Ok(())
 }

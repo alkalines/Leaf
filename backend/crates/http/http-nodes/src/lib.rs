@@ -305,6 +305,12 @@ pub struct AllocationView {
     pub server_id: Option<String>,
     /// The optional operator alias.
     pub alias: Option<String>,
+    /// Operator notes.
+    pub notes: String,
+    /// Whether an administrator locked it.
+    pub locked: bool,
+    /// Whether the port is shown publicly.
+    pub show_port: bool,
 }
 
 /// What an administrator posts to add an allocation.
@@ -316,6 +322,12 @@ pub struct CreateAllocation {
     pub port: u16,
     /// The optional operator alias.
     pub alias: Option<String>,
+    /// Operator notes.
+    pub notes: Option<String>,
+    /// Whether an administrator locks it.
+    pub locked: Option<bool>,
+    /// Whether the port is shown publicly.
+    pub show_port: Option<bool>,
 }
 
 /// `GET /nodes`: every node.
@@ -577,6 +589,44 @@ pub async fn agent_configuration(
         .map_err(ApiError::from)?;
 
     Ok(Json(configuration_view(document)))
+}
+
+/// `POST /node-agent/nodes/{id}/reset`: a node reports a restart so the panel
+/// recovers its interrupted installs and restores.
+///
+/// # Errors
+///
+/// Returns `401` for a missing, invalid, or expired credential.
+#[utoipa::path(
+    post,
+    path = "/api/v1/node-agent/nodes/{id}/reset",
+    operation_id = "reportNodeReset",
+    params(("id" = String, description = "The node id")),
+    responses((status = 204, description = "recovery queued"), (status = 401, description = "invalid credential"))
+)]
+pub async fn agent_reset(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<StatusCode, ApiError> {
+    let id = parse_node(&id)?;
+    let token = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .ok_or_else(ApiError::unauthorized)?;
+    match state.nodes.verify_credential(id, token).await {
+        Ok(_grant) => {}
+        Err(leaf_kernel::error::DomainError::Forbidden) => return Err(ApiError::unauthorized()),
+        Err(error) => return Err(ApiError::from(error)),
+    }
+    state
+        .servers
+        .report_node_reset(id)
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// `GET /nodes/{id}/deployment`: the copyable deployment command.
@@ -901,6 +951,15 @@ pub async fn create_allocation(
     let mut allocation = Allocation::new(AllocationId::new(), node, ip, request.port);
     if let Some(alias) = request.alias {
         allocation.set_alias(Some(alias));
+    }
+    if let Some(notes) = request.notes {
+        allocation.set_notes(notes);
+    }
+    if let Some(locked) = request.locked {
+        allocation.set_locked(locked);
+    }
+    if let Some(show_port) = request.show_port {
+        allocation.set_show_port(show_port);
     }
     state
         .servers
@@ -1315,6 +1374,9 @@ fn allocation_view(allocation: &Allocation) -> AllocationView {
         port: allocation.port(),
         server_id: allocation.server_id().map(|id| id.to_string()),
         alias: allocation.alias().map(str::to_owned),
+        notes: allocation.notes().to_owned(),
+        locked: allocation.is_locked(),
+        show_port: allocation.show_port(),
     }
 }
 
@@ -1723,6 +1785,10 @@ pub fn router() -> Router<AppState> {
             route_get(agent_configuration),
         )
         .route(
+            "/api/v1/node-agent/nodes/{id}/reset",
+            axum::routing::post(agent_reset),
+        )
+        .route(
             "/api/v1/nodes/{id}",
             route_get(get).patch(update).delete(remove),
         )
@@ -1765,6 +1831,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             remove_allocation,
             configuration,
             agent_configuration,
+            agent_reset,
             deployment,
             rotate_credential,
             issue_enrollment_token,

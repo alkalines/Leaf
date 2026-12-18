@@ -220,6 +220,96 @@ fn new_server(node: NodeId) -> NewServer {
 }
 
 #[tokio::test]
+async fn concurrent_creates_do_not_oversubscribe_the_last_capacity() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let mut node = fixture.nodes.list().await.expect("lists")[0].clone();
+    node.set_capacity(1024, 10);
+    fixture.nodes.update(&node).await.expect("updated");
+    let actor = owner();
+
+    let (first, second) = tokio::join!(
+        fixture.service.create(actor.clone(), new_server(node.id())),
+        fixture.service.create(actor, new_server(node.id())),
+    );
+    let accepted = [first, second].into_iter().flatten().count();
+
+    assert_eq!(accepted, 1, "one create wins the last capacity");
+    assert_eq!(
+        fixture
+            .servers
+            .list_by_node(node.id())
+            .await
+            .expect("lists")
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn node_reset_recovery_only_touches_servers_on_that_node() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let first = fixture.nodes.list().await.expect("lists")[0].id();
+    let second_node = Node::new(
+        NodeId::new(),
+        "node-b".to_owned(),
+        "10.0.0.6".to_owned(),
+        7171,
+        "rack-b".to_owned(),
+        NodeStatus::Online,
+    )
+    .expect("a valid node");
+    fixture.nodes.create(&second_node).await.expect("stored");
+    let mut on_first = provisioned(owner().user_id, first);
+    on_first.start_install().expect("installing");
+    fixture.servers.create(&on_first).await.expect("stored");
+    let mut on_second = provisioned(owner().user_id, second_node.id());
+    on_second.start_install().expect("installing");
+    fixture.servers.create(&on_second).await.expect("stored");
+
+    fixture
+        .provisioning
+        .recover_node_reset(first)
+        .await
+        .expect("recovered");
+
+    let first_after = fixture
+        .servers
+        .find_by_id(on_first.id())
+        .await
+        .expect("lookup")
+        .expect("exists");
+    let second_after = fixture
+        .servers
+        .find_by_id(on_second.id())
+        .await
+        .expect("lookup")
+        .expect("exists");
+    assert_eq!(first_after.status(), ServerStatus::ReinstallFailed);
+    assert_eq!(second_after.status(), ServerStatus::Installing);
+}
+
+#[tokio::test]
+async fn reporting_a_node_reset_enqueues_recovery() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+
+    fixture
+        .service
+        .report_node_reset(node)
+        .await
+        .expect("queued");
+
+    assert!(
+        fixture
+            .jobs
+            .enqueued()
+            .iter()
+            .any(|job| matches!(job, Job::NodeReset { node_id } if *node_id == node)),
+        "the recovery job is queued"
+    );
+}
+
+#[tokio::test]
 async fn the_owner_reads_their_server() {
     let fixture = fixture(NodeStatus::Online).await;
     let actor = owner();
@@ -2355,6 +2445,7 @@ async fn batch_transfers_record_activity_with_actor_and_subjects() {
         fixture.activity_service.clone(),
         fixture.backups.clone(),
         Arc::new(leaf_kernel::clock::SystemClock),
+        fixture.jobs.clone(),
     );
     let admin_actor = admin();
     let batch = transfers

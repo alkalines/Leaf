@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{ScheduleId, ServerId};
+use leaf_kernel::id::{ScheduleId, ServerId, TransferId, UserId};
 use serde::{Deserialize, Serialize};
 
 use crate::power::PowerAction;
@@ -86,6 +86,28 @@ pub enum Job {
     RunSchedule {
         /// The schedule to run.
         schedule_id: ScheduleId,
+    },
+    /// Recover interrupted work after a node restart.
+    NodeReset {
+        /// The node that restarted.
+        node_id: leaf_kernel::id::NodeId,
+    },
+    /// Run a hosted backup on its node.
+    Backup {
+        /// The backup record to run.
+        backup_id: uuid::Uuid,
+    },
+    /// Restore a hosted backup into its server.
+    RestoreHosted {
+        /// The restore record to run.
+        restore_id: uuid::Uuid,
+        /// The user who requested the restore, for activity records.
+        actor: UserId,
+    },
+    /// Ask the source node to start moving a server.
+    Transfer {
+        /// The transfer record to dispatch.
+        transfer_id: TransferId,
     },
 }
 
@@ -173,8 +195,20 @@ async fn enqueues_every_job_shape(queue: &dyn JobQueue) {
         Job::RunSchedule {
             schedule_id: ScheduleId::new(),
         },
+        Job::NodeReset {
+            node_id: leaf_kernel::id::NodeId::new(),
+        },
+        Job::Backup {
+            backup_id: uuid::Uuid::now_v7(),
+        },
+        Job::RestoreHosted {
+            restore_id: uuid::Uuid::now_v7(),
+            actor: UserId::new(),
+        },
+        Job::Transfer {
+            transfer_id: TransferId::new(),
+        },
     ];
-
     for job in jobs {
         queue
             .enqueue(job)

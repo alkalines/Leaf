@@ -411,6 +411,8 @@ pub struct Harness {
     pub restores: Arc<InMemoryRestoreRepository>,
     /// The transfer batches the service stores.
     pub transfer_batches: Arc<domain_servers::fakes::InMemoryTransferBatchRepository>,
+    /// The backup records the service stores.
+    pub backup_records: Arc<InMemoryBackupRepository>,
     /// The panel log files behind the log service.
     pub panel_logs: Arc<InMemoryPanelLogStore>,
     /// The support endpoint fake behind the log service.
@@ -529,6 +531,7 @@ impl Harness {
             activity_service.clone(),
             backup_records.clone(),
             Arc::clone(&clock),
+            jobs.clone(),
         ));
         let restores = Arc::new(InMemoryRestoreRepository::default());
         let server_service = Arc::new(ServerService::new(
@@ -942,6 +945,7 @@ impl Harness {
             backup_settings,
             mounts: mount_repo,
             restores,
+            backup_records,
             panel_logs,
             log_uploader,
             webhook_dispatcher,

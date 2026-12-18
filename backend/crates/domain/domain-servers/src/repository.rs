@@ -97,6 +97,21 @@ pub trait ServerRepository: Send + Sync {
         &self,
         server_id: ServerId,
     ) -> Result<Vec<PowerActionRecord>, DomainError>;
+
+    /// Acquire a node-scoped placement lock that serializes deployment
+    /// capacity checks across panel instances.
+    async fn lock_placement(&self, node: NodeId) -> Result<Box<dyn PlacementLock>, DomainError>;
+}
+
+/// A held node-scoped placement lock. Dropping it releases the lock.
+#[async_trait]
+pub trait PlacementLock: Send + Sync {
+    /// Release the lock.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the adapter's failure to release the underlying lock.
+    async fn release(self: Box<Self>) -> Result<(), DomainError>;
 }
 
 /// The rows a server points at, which an adapter backed by foreign keys needs
