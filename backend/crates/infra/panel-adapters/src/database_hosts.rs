@@ -10,6 +10,7 @@ use domain_databases::ports::DatabaseHost;
 use leaf_kernel::error::DomainError;
 use sqlx::Connection as _;
 use sqlx::mysql::{MySqlConnectOptions, MySqlConnection};
+use tokio::process::Command;
 
 /// Runs database, user, grant, and password DDL against a configured host.
 #[derive(Debug, Clone, Copy, Default)]
@@ -140,6 +141,35 @@ impl DatabaseHost for SqlxDatabaseHost {
     ) -> Result<(), DomainError> {
         self.execute(host, admin_password, &drop_user_sql(username, remote))
             .await
+    }
+
+    async fn dump_database(
+        &self,
+        host: &HostRecord,
+        admin_password: &str,
+        database: &str,
+    ) -> Result<Vec<u8>, DomainError> {
+        let output = Command::new("mysqldump")
+            .arg("--host")
+            .arg(host.hostname())
+            .arg("--port")
+            .arg(host.port().to_string())
+            .arg("--user")
+            .arg(host.admin_username())
+            .arg("--single-transaction")
+            .arg("--skip-lock-tables")
+            .arg(database)
+            .env("MYSQL_PWD", admin_password)
+            .output()
+            .await
+            .map_err(|error| DomainError::unavailable(format!("mysqldump: {error}")))?;
+        if !output.status.success() {
+            return Err(DomainError::unavailable(format!(
+                "mysqldump failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
+        }
+        Ok(output.stdout)
     }
 }
 

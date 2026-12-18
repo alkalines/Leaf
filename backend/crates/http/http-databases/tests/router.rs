@@ -1123,3 +1123,64 @@ async fn creating_a_database_with_an_api_key_records_the_access_token() {
         .await;
     assert_eq!(recorded, Some(key_id));
 }
+
+#[tokio::test]
+async fn a_server_database_backup_reports_its_location_and_records_activity() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let host = create_host(&app, &fixture.admin, vec![fixture.node], 10).await;
+    let created = json(
+        call(
+            &app,
+            "POST",
+            &fixture.owner,
+            &format!("/api/v1/servers/{}/databases", fixture.server_id),
+            Some(serde_json::json!({
+                "host": host["id"].as_str().expect("an id"),
+                "name": "app",
+                "remote": "%"
+            })),
+        )
+        .await,
+    )
+    .await;
+    let database_id = created["id"].as_str().expect("an id");
+    let database_name = created["name"].as_str().expect("a name");
+
+    let response = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &format!(
+            "/api/v1/servers/{}/databases/{database_id}/backup",
+            fixture.server_id
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let backup = json(response).await;
+    assert_eq!(backup["database_id"], database_id);
+    let location = backup["location"].as_str().expect("location");
+    assert_ne!(location, "");
+    assert!(backup["size_bytes"].as_u64().expect("size") > 0);
+    assert!(
+        fixture
+            .harness
+            .database_port
+            .calls()
+            .contains(&format!("dump_database:{database_name}"))
+    );
+    assert_eq!(
+        fixture.harness.archives.archive(location),
+        Some(format!("-- dump of {database_name}\n").into_bytes())
+    );
+
+    assert_eq!(
+        fixture
+            .harness
+            .activity_access_token("server:database.backup")
+            .await,
+        None
+    );
+}

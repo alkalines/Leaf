@@ -1,6 +1,7 @@
 //! Infrastructure adapters for the panel operations ports: outgoing mail,
 //! LDAP directory authentication, host information, update manifests, SSL
 //! certificates, and database maintenance.
+pub mod archive;
 pub mod backup_transport;
 pub mod certificates;
 pub mod database;
@@ -15,6 +16,7 @@ pub mod logs;
 pub mod mail;
 pub mod node_pki;
 pub mod updates;
+pub use archive::LocalArchiveStore;
 pub use backup_transport::S3BackupTransport;
 pub use certificates::{AcmeChallenges, CertificateService};
 pub use database::PgDatabaseMaintenance;

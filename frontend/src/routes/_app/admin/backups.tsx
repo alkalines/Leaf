@@ -96,6 +96,7 @@ function BackupsScreen() {
   const [destKind, setDestKind] = useText("local")
   const [destDirectory, setDestDirectory] = useText()
   const [destBucket, setDestBucket] = useText()
+  const [destCredentials, setDestCredentials] = useText()
   const createDestination = useAction(async () => {
     await createBackupDestination({
       body: {
@@ -103,6 +104,7 @@ function BackupsScreen() {
         kind: destKind,
         directory: destDirectory,
         ...(destBucket === "" ? {} : { bucket: destBucket }),
+        ...(destCredentials === "" ? {} : { credentials: destCredentials }),
       },
       throwOnError: true,
     })
@@ -176,6 +178,13 @@ function BackupsScreen() {
             label={t("admin.backups.bucket")}
             value={destBucket}
             onChange={setDestBucket}
+          />
+          <Field
+            id="dest-credentials"
+            label={t("admin.backups.credentials")}
+            type="password"
+            value={destCredentials}
+            onChange={setDestCredentials}
           />
         </FormRow>
         <DataTable

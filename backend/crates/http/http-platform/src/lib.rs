@@ -2940,6 +2940,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             panel::SendMail,
             panel::MailSentView,
             panel::EditTemplate,
+            panel::PanelDatabaseBackupView,
             panel::RestoreDatabase,
             tools::VirtAiSettingsView,
             tools::SaveVirtAi,

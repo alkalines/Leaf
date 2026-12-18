@@ -123,6 +123,17 @@ pub struct CreateServerDatabase {
     pub max_connections: Option<u32>,
 }
 
+/// A server database backup archive as the API renders it.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ServerDatabaseBackupView {
+    /// The database that was dumped.
+    pub database_id: String,
+    /// Where the archive was written.
+    pub location: String,
+    /// The archive size in bytes.
+    pub size_bytes: u64,
+}
+
 fn default_remote() -> String {
     "%".to_owned()
 }
@@ -449,6 +460,46 @@ pub async fn rotate_server_database_password(
     Ok(Json(database_view(&rotated)))
 }
 
+/// `POST /servers/{id}/databases/{database_id}/backup`: dump a server
+/// database into an archive.
+///
+/// # Errors
+///
+/// Returns `403` without database read, `404` for an invisible server or
+/// database, and `503` when the host refuses the dump.
+#[utoipa::path(
+    post,
+    path = "/api/v1/servers/{id}/databases/{database_id}/backup",
+    operation_id = "backupServerDatabase",
+    params(
+        ("id" = String, description = "The server id"),
+        ("database_id" = String, description = "The database id")
+    ),
+    responses((status = 200, body = ServerDatabaseBackupView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 503, description = "host refused"))
+)]
+pub async fn backup_server_database(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path((id, database_id)): Path<(String, String)>,
+) -> Result<Json<ServerDatabaseBackupView>, ApiError> {
+    let server = parse_server(&id)?;
+    let (_, access) = user.server_access(&state, server).await?;
+    access
+        .require(ServerPermission::DatabaseRead)
+        .map_err(ApiError::from)?;
+    let database_id: ServerDatabaseId = database_id.parse().map_err(ApiError::from)?;
+    let backup = state
+        .databases
+        .backup_database(user.id, user.access_token, server, database_id)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(ServerDatabaseBackupView {
+        database_id: backup.database_id.to_string(),
+        location: backup.location,
+        size_bytes: backup.size_bytes,
+    }))
+}
+
 /// `DELETE /servers/{id}/databases/{database_id}`: delete a database and its
 /// user.
 ///
@@ -554,6 +605,10 @@ pub fn router() -> Router<AppState> {
             post(rotate_server_database_password),
         )
         .route(
+            "/api/v1/servers/{id}/databases/{database_id}/backup",
+            post(backup_server_database),
+        )
+        .route(
             "/api/v1/servers/{id}/databases/{database_id}",
             axum::routing::delete(delete_server_database),
         )
@@ -573,6 +628,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             list_server_databases,
             create_server_database,
             rotate_server_database_password,
+            backup_server_database,
             delete_server_database
         ),
         components(schemas(
@@ -580,7 +636,8 @@ pub fn document() -> utoipa::openapi::OpenApi {
             CreateDatabaseHost,
             UpdateDatabaseHostRequest,
             ServerDatabaseView,
-            CreateServerDatabase
+            CreateServerDatabase,
+            ServerDatabaseBackupView
         ))
     )]
     struct Document;

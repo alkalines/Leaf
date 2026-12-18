@@ -158,6 +158,18 @@ pub trait DatabaseHost: Send + Sync {
         username: &str,
         remote: &str,
     ) -> Result<(), DomainError>;
+
+    /// Dump the database into a SQL archive.
+    ///
+    /// # Errors
+    ///
+    /// Returns the adapter's own failure.
+    async fn dump_database(
+        &self,
+        host: &HostRecord,
+        admin_password: &str,
+        database: &str,
+    ) -> Result<Vec<u8>, DomainError>;
 }
 
 /// Run the [`DatabaseHostRepository`] contract against one implementation.

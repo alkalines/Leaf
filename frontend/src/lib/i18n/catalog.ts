@@ -1532,6 +1532,10 @@ export const enUS = {
   "admin.panel.repairDatabase": "Repair database",
   "admin.panel.restoreDatabase": "Restore database",
   "admin.panel.backupContent": "Backup content",
+  "admin.panel.backupLocation": "Archive location",
+  "admin.panel.restoreConfirmTitle": "Restore panel database",
+  "admin.panel.restoreConfirmDescription":
+    "This replaces the current panel database with the supplied backup. This action cannot be undone.",
   "admin.panel.search": "Search",
   "admin.panel.query": "Query",
   "admin.panel.label": "Label",
@@ -3416,6 +3420,10 @@ export const ptBR = {
   "admin.panel.repairDatabase": "Reparar banco de dados",
   "admin.panel.restoreDatabase": "Restaurar banco de dados",
   "admin.panel.backupContent": "Conteúdo do backup",
+  "admin.panel.backupLocation": "Localização do arquivo",
+  "admin.panel.restoreConfirmTitle": "Restaurar banco de dados do painel",
+  "admin.panel.restoreConfirmDescription":
+    "Isso substitui o banco de dados atual do painel pelo backup informado. Esta ação não pode ser desfeita.",
   "admin.panel.search": "Pesquisar",
   "admin.panel.query": "Consulta",
   "admin.panel.label": "Rótulo",

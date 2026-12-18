@@ -859,7 +859,7 @@ async fn support_access_is_granted_and_revoked_and_database_repair_reports() {
 }
 
 #[tokio::test]
-async fn a_binary_panel_database_backup_round_trips_through_base64() {
+async fn a_binary_panel_database_backup_reports_its_location_and_restore_requires_confirmation() {
     let (harness, app, root, _user) = fixture().await;
     let dump = vec![0xff, 0xfe, 0x00, 0x01, b'C', b'R'];
     harness.database.set_backup(dump.clone());
@@ -868,6 +868,9 @@ async fn a_binary_panel_database_backup_round_trips_through_base64() {
     assert_eq!(backup.status(), StatusCode::OK);
     let backup = json(backup).await;
     assert_eq!(backup["bytes"], dump.len());
+    let location = backup["location"].as_str().expect("archive location");
+    assert_ne!(location, "");
+    assert_eq!(harness.archives.archive(location), Some(dump.clone()));
     let content = backup["content_base64"].as_str().expect("base64 content");
     assert_eq!(
         base64::engine::general_purpose::STANDARD
@@ -876,7 +879,7 @@ async fn a_binary_panel_database_backup_round_trips_through_base64() {
         dump
     );
 
-    let restored = call(
+    let refused = call(
         &app,
         "POST",
         "/api/v1/panel/database/restore",
@@ -884,8 +887,41 @@ async fn a_binary_panel_database_backup_round_trips_through_base64() {
         Some(serde_json::json!({ "content_base64": content })),
     )
     .await;
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(harness.database.restored(), None);
+    let logs = harness
+        .state
+        .operations
+        .logs(&domain_operations::AuditLogFilter::default())
+        .await
+        .expect("logs");
+    let actions: Vec<&str> = logs
+        .iter()
+        .map(domain_operations::AuditLogEntry::action)
+        .collect();
+    assert!(!actions.contains(&"restore panel database"), "{actions:?}");
+
+    let restored = call(
+        &app,
+        "POST",
+        "/api/v1/panel/database/restore",
+        &root,
+        Some(serde_json::json!({ "content_base64": content, "confirm": true })),
+    )
+    .await;
     assert_eq!(restored.status(), StatusCode::NO_CONTENT);
     assert_eq!(harness.database.restored(), Some(dump));
+    let logs = harness
+        .state
+        .operations
+        .logs(&domain_operations::AuditLogFilter::default())
+        .await
+        .expect("logs");
+    let actions: Vec<&str> = logs
+        .iter()
+        .map(domain_operations::AuditLogEntry::action)
+        .collect();
+    assert!(actions.contains(&"restore panel database"), "{actions:?}");
 }
 
 #[tokio::test]

@@ -1,5 +1,6 @@
 //! Kernel: typed ids, domain errors and the ports shared by every layer.
 
+pub mod archive;
 pub mod cipher;
 pub mod clock;
 pub mod error;

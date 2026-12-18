@@ -111,6 +111,9 @@ import type {
   BackupPanelDatabaseData,
   BackupPanelDatabaseErrors,
   BackupPanelDatabaseResponses,
+  BackupServerDatabaseData,
+  BackupServerDatabaseErrors,
+  BackupServerDatabaseResponses,
   BeginTwoFactorData,
   BeginTwoFactorErrors,
   BeginTwoFactorResponses,
@@ -7374,7 +7377,8 @@ export const repairPanelDatabase = <ThrowOnError extends boolean = false>(
  *
  * # Errors
  *
- * Returns `403` for a non-root administrator and `422` for malformed base64.
+ * Returns `403` for a non-root administrator, `422` for malformed base64,
+ * and `422` without confirmation.
  */
 export const restorePanelDatabase = <ThrowOnError extends boolean = false>(
   options: Options<RestorePanelDatabaseData, ThrowOnError>,
@@ -9662,6 +9666,28 @@ export const deleteServerDatabase = <ThrowOnError extends boolean = false>(
     DeleteServerDatabaseErrors,
     ThrowOnError
   >({ url: "/api/v1/servers/{id}/databases/{database_id}", ...options });
+
+/**
+ * `POST /servers/{id}/databases/{database_id}/backup`: dump a server
+ * database into an archive.
+ *
+ * # Errors
+ *
+ * Returns `403` without database read, `404` for an invisible server or
+ * database, and `503` when the host refuses the dump.
+ */
+export const backupServerDatabase = <ThrowOnError extends boolean = false>(
+  options: Options<BackupServerDatabaseData, ThrowOnError>,
+): RequestResult<
+  BackupServerDatabaseResponses,
+  BackupServerDatabaseErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    BackupServerDatabaseResponses,
+    BackupServerDatabaseErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/databases/{database_id}/backup", ...options });
 
 /**
  * `POST /servers/{id}/databases/{database_id}/rotate-password`: rotate a

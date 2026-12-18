@@ -2067,7 +2067,7 @@ export type CreateDestination = {
    */
   bucket?: string;
   /**
-   * Encrypted credentials, when needed.
+   * Plaintext credentials, encrypted before storage.
    */
   credentials?: string | null;
   /**
@@ -9093,6 +9093,10 @@ export type PanelDatabaseBackupView = {
    * The dump content, base64-encoded so a binary dump survives JSON.
    */
   content_base64: string;
+  /**
+   * Where the archive was written.
+   */
+  location: string;
 };
 
 /**
@@ -10373,6 +10377,10 @@ export type ResourcesView = {
  */
 export type RestoreDatabase = {
   /**
+   * Explicit confirmation that the panel database is replaced.
+   */
+  confirm?: boolean;
+  /**
    * The backup content, base64-encoded as the backup endpoint returned it.
    */
   content_base64: string;
@@ -11246,6 +11254,24 @@ export type ServerConfigurationView = {
    * The selected startup command, when any.
    */
   startup?: string | null;
+};
+
+/**
+ * A server database backup archive as the API renders it.
+ */
+export type ServerDatabaseBackupView = {
+  /**
+   * The database that was dumped.
+   */
+  database_id: string;
+  /**
+   * Where the archive was written.
+   */
+  location: string;
+  /**
+   * The archive size in bytes.
+   */
+  size_bytes: number;
 };
 
 /**
@@ -25055,6 +25081,48 @@ export type DeleteServerDatabaseResponses = {
 
 export type DeleteServerDatabaseResponse =
   DeleteServerDatabaseResponses[keyof DeleteServerDatabaseResponses];
+
+export type BackupServerDatabaseData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+    /**
+     * The database id
+     */
+    database_id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/databases/{database_id}/backup";
+};
+
+export type BackupServerDatabaseErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * host refused
+   */
+  503: unknown;
+};
+
+export type BackupServerDatabaseResponses = {
+  200: ServerDatabaseBackupView;
+};
+
+export type BackupServerDatabaseResponse =
+  BackupServerDatabaseResponses[keyof BackupServerDatabaseResponses];
 
 export type RotateServerDatabasePasswordData = {
   body?: never;

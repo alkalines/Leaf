@@ -1,4 +1,5 @@
-import { screen, waitFor } from "@testing-library/react"
+import { screen, waitFor, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
 import type { UserView } from "@/client"
 import { installPanel, json, type Panel, problem } from "@/test/panel"
@@ -191,5 +192,41 @@ describe("the admin panel screen", () => {
         call.url.includes("/api/v1/panel/update/status"),
       ),
     ).toBe(false)
+  })
+
+  it("asks for confirmation before restoring the panel database", {
+    timeout: 60_000,
+  }, async () => {
+    mockPanelReads()
+    let restored: unknown
+    panel.on("POST /api/v1/panel/database/restore", async (request) => {
+      restored = await request.json()
+      return new Response(null, { status: 204 })
+    })
+
+    renderApp("/admin/panel")
+
+    expect(
+      await screen.findByRole("heading", { name: "Panel" }, SLOW),
+    ).toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText("Backup content"), "ZHVtcA==")
+    await userEvent.click(
+      screen.getByRole("button", { name: "Restore database" }),
+    )
+    const confirm = await screen.findByRole("alertdialog")
+    expect(
+      panel.calls.some((call) =>
+        call.url.includes("/api/v1/panel/database/restore"),
+      ),
+    ).toBe(false)
+    await userEvent.click(
+      within(confirm).getByRole("button", { name: "Restore database" }),
+    )
+    await waitFor(() => {
+      expect(restored).toEqual({
+        content_base64: "ZHVtcA==",
+        confirm: true,
+      })
+    }, SLOW)
   })
 })

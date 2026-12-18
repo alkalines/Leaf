@@ -20,6 +20,7 @@ use domain_platform::{
 };
 use domain_servers::ServerRepository;
 use domain_users::UserRepository;
+use leaf_kernel::archive::BackupArchiveStore;
 use leaf_kernel::cipher::SecretCipher;
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
@@ -47,6 +48,8 @@ pub struct PanelPorts {
     pub cipher: Arc<dyn SecretCipher>,
     /// Clock.
     pub clock: Arc<dyn Clock>,
+    /// Backup archive storage.
+    pub archives: Arc<dyn BackupArchiveStore>,
     /// Outgoing mail transport.
     pub mailer: Arc<dyn Mailer>,
     /// User accounts, for mail and search.
@@ -73,6 +76,17 @@ pub struct PanelPorts {
     pub mail_overrides: BTreeMap<String, String>,
 }
 
+/// A panel database dump written to an archive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PanelDatabaseArchive {
+    /// Where the archive was written.
+    pub location: String,
+    /// The archive size in bytes.
+    pub size_bytes: u64,
+    /// The dump content.
+    pub bytes: Vec<u8>,
+}
+
 /// Panel operations and notifications use cases.
 pub struct PanelService {
     host: Arc<dyn PanelHost>,
@@ -81,6 +95,7 @@ pub struct PanelService {
     database: Arc<dyn DatabaseMaintenance>,
     cipher: Arc<dyn SecretCipher>,
     clock: Arc<dyn Clock>,
+    archives: Arc<dyn BackupArchiveStore>,
     mailer: Arc<dyn Mailer>,
     users: Arc<dyn UserRepository>,
     nodes: Arc<dyn NodeRepository>,
@@ -107,6 +122,7 @@ impl PanelService {
             cipher: ports.cipher,
             clock: ports.clock,
             mailer: ports.mailer,
+            archives: ports.archives,
             users: ports.users,
             nodes: ports.nodes,
             templates: ports.templates,
@@ -831,28 +847,46 @@ impl PanelService {
 
     // --- Database tools ------------------------------------------------------
 
-    /// Back up the panel database.
+    /// Back up the panel database to an archive and report its location.
     ///
     /// # Errors
     ///
     /// Propagates the adapter failure.
-    pub async fn backup_database(&self, actor: UserId) -> Result<Vec<u8>, DomainError> {
+    pub async fn backup_database(
+        &self,
+        actor: UserId,
+    ) -> Result<PanelDatabaseArchive, DomainError> {
         let bytes = self.database.backup().await?;
+        let size_bytes = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        let name = format!("panel-{}.dump", uuid::Uuid::now_v7().simple());
+        let location = self.archives.store(&name, &bytes).await?;
         self.audit(actor, "backup panel database", None, true)
             .await?;
-        Ok(bytes)
+        Ok(PanelDatabaseArchive {
+            location,
+            size_bytes,
+            bytes,
+        })
     }
 
-    /// Restore the panel database from a backup.
+    /// Restore the panel database from a backup after explicit confirmation.
     ///
     /// # Errors
     ///
-    /// Propagates the adapter failure.
+    /// Returns [`DomainError::Validation`] without confirmation and
+    /// propagates the adapter failure.
     pub async fn restore_database(
         &self,
         actor: UserId,
         backup: Vec<u8>,
+        confirmed: bool,
     ) -> Result<(), DomainError> {
+        if !confirmed {
+            return Err(DomainError::validation(
+                "confirmation",
+                "restoring the panel database requires explicit confirmation",
+            ));
+        }
         self.database.restore(&backup).await?;
         self.audit(actor, "restore panel database", None, true)
             .await?;

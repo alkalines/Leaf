@@ -43,6 +43,7 @@ use domain_ops::HealthConfig;
 use domain_users::{ProfilePreferences, User};
 use jobs::ApalisJobQueue;
 use leaf_config::ApiConfig;
+use leaf_kernel::archive::BackupArchiveStore;
 use leaf_kernel::cipher::SecretCipher;
 use leaf_kernel::clock::Clock;
 use leaf_kernel::clock::SystemClock;
@@ -50,8 +51,9 @@ use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, RoleId, UserId};
 use panel_adapters::{
     AcmeChallenges, CertificateService, FilePanelLogStore, HttpEggCatalogSource,
-    HttpEggUpdateSource, HttpLogUploader, HttpUpdateSource, LdapDirectoryAuthenticator, NodePki,
-    PgDatabaseMaintenance, SmtpMailer, SqlxDatabaseHost, SystemHealthProbe, SystemPanelHost,
+    HttpEggUpdateSource, HttpLogUploader, HttpUpdateSource, LdapDirectoryAuthenticator,
+    LocalArchiveStore, NodePki, PgDatabaseMaintenance, SmtpMailer, SqlxDatabaseHost,
+    SystemHealthProbe, SystemPanelHost,
 };
 use persistence::{
     DeviceSessionIssuer, PgActiveOrganizationStore, PgApiKeyRepository, PgAuditLogRepository,
@@ -652,6 +654,9 @@ async fn build_state(
 
     let cipher: Arc<dyn SecretCipher> =
         Arc::new(AeadCipher::new(&config.secret_key).context("building the secret cipher")?);
+    let archive_store: Arc<dyn BackupArchiveStore> = Arc::new(LocalArchiveStore::new(
+        std::path::Path::new(&config.data_dir).join("backups"),
+    ));
     let settings_environment =
         SettingsEnvironment::from_process(config.demo_mode, config.settings_read_only);
     let mail_overrides = settings_environment.mail_overrides();
@@ -784,14 +789,17 @@ async fn build_state(
         access.clone(),
         egg_catalog.clone(),
     ));
-    let databases = Arc::new(DatabaseService::new(
-        Arc::new(PgDatabaseHostRepository::new(connection.clone())),
-        Arc::new(PgServerDatabaseRepository::new(connection.clone())),
-        Arc::new(SqlxDatabaseHost::new()),
-        servers.clone(),
-        cipher.clone(),
-        activity_service.clone(),
-    ));
+    let databases = Arc::new(
+        DatabaseService::new(
+            Arc::new(PgDatabaseHostRepository::new(connection.clone())),
+            Arc::new(PgServerDatabaseRepository::new(connection.clone())),
+            Arc::new(SqlxDatabaseHost::new()),
+            servers.clone(),
+            cipher.clone(),
+            activity_service.clone(),
+        )
+        .with_archive_store(archive_store.clone()),
+    );
     let server_service = Arc::new(
         ServerService::new(
             servers.clone(),
@@ -879,6 +887,7 @@ async fn build_state(
             config.database_url.clone(),
             connection.clone(),
         )),
+        archives: archive_store.clone(),
         cipher: cipher.clone(),
         clock: Arc::clone(&clock),
         mailer: panel_mailer.clone(),

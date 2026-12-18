@@ -9637,7 +9637,7 @@
           "panel"
         ],
         "summary": "`POST /panel/database/restore`.",
-        "description": "# Errors\n\nReturns `403` for a non-root administrator and `422` for malformed base64.",
+        "description": "# Errors\n\nReturns `403` for a non-root administrator, `422` for malformed base64,\nand `422` without confirmation.",
         "operationId": "restorePanelDatabase",
         "requestBody": {
           "content": {
@@ -13626,6 +13626,57 @@
         "responses": {
           "204": {
             "description": "deleted"
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          },
+          "503": {
+            "description": "host refused"
+          }
+        }
+      }
+    },
+    "/api/v1/servers/{id}/databases/{database_id}/backup": {
+      "post": {
+        "tags": [],
+        "summary": "`POST /servers/{id}/databases/{database_id}/backup`: dump a server\ndatabase into an archive.",
+        "description": "# Errors\n\nReturns `403` without database read, `404` for an invisible server or\ndatabase, and `503` when the host refuses the dump.",
+        "operationId": "backupServerDatabase",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The server id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "database_id",
+            "in": "path",
+            "description": "The database id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerDatabaseBackupView"
+                }
+              }
+            }
           },
           "401": {
             "description": "no session"
@@ -24702,7 +24753,7 @@
               "string",
               "null"
             ],
-            "description": "Encrypted credentials, when needed."
+            "description": "Plaintext credentials, encrypted before storage."
           },
           "directory": {
             "type": "string",
@@ -34828,6 +34879,7 @@
         "description": "The panel database backup.",
         "required": [
           "bytes",
+          "location",
           "content_base64"
         ],
         "properties": {
@@ -34839,6 +34891,10 @@
           "content_base64": {
             "type": "string",
             "description": "The dump content, base64-encoded so a binary dump survives JSON."
+          },
+          "location": {
+            "type": "string",
+            "description": "Where the archive was written."
           }
         }
       },
@@ -36707,6 +36763,10 @@
           "content_base64"
         ],
         "properties": {
+          "confirm": {
+            "type": "boolean",
+            "description": "Explicit confirmation that the panel database is replaced."
+          },
           "content_base64": {
             "type": "string",
             "description": "The backup content, base64-encoded as the backup endpoint returned it."
@@ -37929,6 +37989,31 @@
               "null"
             ],
             "description": "The selected startup command, when any."
+          }
+        }
+      },
+      "ServerDatabaseBackupView": {
+        "type": "object",
+        "description": "A server database backup archive as the API renders it.",
+        "required": [
+          "database_id",
+          "location",
+          "size_bytes"
+        ],
+        "properties": {
+          "database_id": {
+            "type": "string",
+            "description": "The database that was dumped."
+          },
+          "location": {
+            "type": "string",
+            "description": "Where the archive was written."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The archive size in bytes.",
+            "minimum": 0
           }
         }
       },

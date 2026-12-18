@@ -63,7 +63,7 @@ pub struct CreateDestination {
     pub bucket: String,
     /// The directory or prefix.
     pub directory: String,
-    /// Encrypted credentials, when needed.
+    /// Plaintext credentials, encrypted before storage.
     pub credentials: Option<String>,
     /// Allowed node ids.
     #[serde(default)]
@@ -604,9 +604,17 @@ pub async fn create_destination(
     let kind = BackupServerKind::from_str(&request.kind).map_err(ApiError::from)?;
     let credentials = request
         .credentials
-        .map(BackupCredentials::new)
-        .transpose()
-        .map_err(ApiError::from)?;
+        .map(|plaintext| {
+            if plaintext.trim().is_empty() {
+                return Err(ApiError::from(DomainError::validation(
+                    "credentials",
+                    "blank",
+                )));
+            }
+            let ciphertext = state.cipher.encrypt(&plaintext).map_err(ApiError::from)?;
+            BackupCredentials::new(ciphertext).map_err(ApiError::from)
+        })
+        .transpose()?;
     let nodes = request
         .nodes
         .iter()

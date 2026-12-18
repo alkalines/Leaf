@@ -648,6 +648,8 @@ pub async fn revoke_support_access(
 pub struct PanelDatabaseBackupView {
     /// The dump size in bytes.
     pub bytes: usize,
+    /// Where the archive was written.
+    pub location: String,
     /// The dump content, base64-encoded so a binary dump survives JSON.
     pub content_base64: String,
 }
@@ -663,14 +665,15 @@ pub async fn backup_database(
     State(state): State<AppState>,
 ) -> Result<Json<PanelDatabaseBackupView>, ApiError> {
     actor.require(Permission::PanelUpdate)?;
-    let bytes = state
+    let archive = state
         .panel
         .backup_database(actor.user_id)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(PanelDatabaseBackupView {
-        bytes: bytes.len(),
-        content_base64: base64::engine::general_purpose::STANDARD.encode(&bytes),
+        bytes: archive.bytes.len(),
+        location: archive.location,
+        content_base64: base64::engine::general_purpose::STANDARD.encode(&archive.bytes),
     }))
 }
 
@@ -679,13 +682,17 @@ pub async fn backup_database(
 pub struct RestoreDatabase {
     /// The backup content, base64-encoded as the backup endpoint returned it.
     pub content_base64: String,
+    /// Explicit confirmation that the panel database is replaced.
+    #[serde(default)]
+    pub confirm: bool,
 }
 
 /// `POST /panel/database/restore`.
 ///
 /// # Errors
 ///
-/// Returns `403` for a non-root administrator and `422` for malformed base64.
+/// Returns `403` for a non-root administrator, `422` for malformed base64,
+/// and `422` without confirmation.
 #[utoipa::path(post, path = "/api/v1/panel/database/restore", operation_id = "restorePanelDatabase", request_body = RestoreDatabase, responses((status = 204, description = "restored"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation")))]
 pub async fn restore_database(
     actor: Actor,
@@ -703,7 +710,7 @@ pub async fn restore_database(
         })?;
     state
         .panel
-        .restore_database(actor.user_id, bytes)
+        .restore_database(actor.user_id, bytes, request.confirm)
         .await
         .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)

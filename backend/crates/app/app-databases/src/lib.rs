@@ -11,6 +11,7 @@ use domain_databases::naming::{prefixed_identifier, validate_database_name, vali
 use domain_databases::ports::DatabaseHost as DatabaseHostPort;
 use domain_databases::{DatabaseHostRepository, ServerDatabase, ServerDatabaseRepository};
 use domain_servers::{Server, ServerRepository};
+use leaf_kernel::archive::BackupArchiveStore;
 use leaf_kernel::cipher::SecretCipher;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{ApiKeyId, NodeId, ServerId, UserId};
@@ -89,6 +90,17 @@ pub struct DatabaseWithPassword {
     pub password: Option<String>,
 }
 
+/// A server database dump written to an archive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatabaseBackup {
+    /// The database that was dumped.
+    pub database_id: ServerDatabaseId,
+    /// Where the archive was written.
+    pub location: String,
+    /// The archive size in bytes.
+    pub size_bytes: u64,
+}
+
 /// Database host administration and server database use cases.
 pub struct DatabaseService {
     hosts: Arc<dyn DatabaseHostRepository>,
@@ -97,6 +109,7 @@ pub struct DatabaseService {
     servers: Arc<dyn ServerRepository>,
     cipher: Arc<dyn SecretCipher>,
     activity: Arc<dyn ActivitySink>,
+    archive: Option<Arc<dyn BackupArchiveStore>>,
 }
 
 impl DatabaseService {
@@ -117,7 +130,15 @@ impl DatabaseService {
             servers,
             cipher,
             activity,
+            archive: None,
         }
+    }
+
+    /// Attach the store that writes database backup archives.
+    #[must_use]
+    pub fn with_archive_store(mut self, archive: Arc<dyn BackupArchiveStore>) -> Self {
+        self.archive = Some(archive);
+        self
     }
 
     // --- Host administration -------------------------------------------------
@@ -545,6 +566,60 @@ impl DatabaseService {
         Ok(DatabaseWithPassword {
             database,
             password: Some(password),
+        })
+    }
+
+    /// Dump a server database into an archive and report its location.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown database or host,
+    /// [`DomainError::Unavailable`] when no archive store is configured, the
+    /// port's failure when the dump fails, and storage failures.
+    pub async fn backup_database(
+        &self,
+        actor: UserId,
+        access_token: Option<ApiKeyId>,
+        server_id: ServerId,
+        database_id: ServerDatabaseId,
+    ) -> Result<DatabaseBackup, DomainError> {
+        let archive = self.archive.as_ref().ok_or_else(|| {
+            DomainError::unavailable("database backup archive store is unavailable")
+        })?;
+        let database = self.database_of_server(server_id, database_id).await?;
+        let host = self.host_of(&database).await?;
+        let admin_password = self.cipher.decrypt(host.password_ciphertext())?;
+        let bytes = self
+            .port
+            .dump_database(&host, &admin_password, database.name())
+            .await?;
+        let size_bytes = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        let name = format!(
+            "database-{}-{}.sql",
+            database.name(),
+            ServerDatabaseId::new()
+        );
+        let location = archive.store(&name, &bytes).await?;
+        self.activity
+            .record(
+                ActivityDraft::new(
+                    "server:database.backup",
+                    vec![ActivitySubject::server(server_id)],
+                )
+                .with_actor(actor)
+                .with_optional_access_token(access_token)
+                .with_properties(serde_json::json!({
+                    "database": database.name(),
+                    "host": host.id().to_string(),
+                    "location": &location,
+                    "size_bytes": size_bytes,
+                })),
+            )
+            .await?;
+        Ok(DatabaseBackup {
+            database_id: database.id(),
+            location,
+            size_bytes,
         })
     }
 

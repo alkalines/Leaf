@@ -25,6 +25,16 @@ import {
 import { AdminPageHeader } from "@/components/admin/common"
 import { requireAdminPermission } from "@/components/admin/guard"
 import { isRootAdmin } from "@/components/admin/permissions"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -170,15 +180,17 @@ function PanelScreen() {
     })
   }, invalidate)
 
-  const [backupContent, setBackupContent] = useState("")
+  const [backupLocation, setBackupLocation] = useState("")
+  const [restoreContent, setRestoreContent] = useText()
+  const [restoreConfirmOpen, setRestoreConfirmOpen] = useState(false)
   const backupDb = useAction(async () => {
     const { data } = await backupPanelDatabase({ throwOnError: true })
-    setBackupContent(data?.content_base64 ?? "")
+    setBackupLocation(data?.location ?? "")
+    setRestoreContent(data?.content_base64 ?? "")
   }, invalidate)
-  const [restoreContent, setRestoreContent] = useText()
   const restoreDb = useAction(async () => {
     await restorePanelDatabase({
-      body: { content_base64: restoreContent },
+      body: { content_base64: restoreContent, confirm: true },
       throwOnError: true,
     })
   }, invalidate)
@@ -491,15 +503,15 @@ function PanelScreen() {
             {t("admin.panel.repairDatabase")}
           </Button>
         </div>
-        {backupContent !== "" ? (
+        {backupLocation !== "" ? (
           <p className="text-xs break-all text-muted-foreground">
-            {backupContent}
+            {t("admin.panel.backupLocation")}: {backupLocation}
           </p>
         ) : null}
         <FormRow
           submit={t("admin.panel.restoreDatabase")}
           pending={restoreDb.isPending}
-          onSubmit={() => restoreDb.mutate(undefined)}
+          onSubmit={() => setRestoreConfirmOpen(true)}
         >
           <Field
             id="restore-content"
@@ -509,6 +521,34 @@ function PanelScreen() {
             required
           />
         </FormRow>
+        <AlertDialog
+          open={restoreConfirmOpen}
+          onOpenChange={setRestoreConfirmOpen}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                {t("admin.panel.restoreConfirmTitle")}
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                {t("admin.panel.restoreConfirmDescription")}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
+              <AlertDialogAction
+                variant="destructive"
+                disabled={restoreDb.isPending}
+                onClick={() => {
+                  setRestoreConfirmOpen(false)
+                  restoreDb.mutate(undefined)
+                }}
+              >
+                {t("admin.panel.restoreDatabase")}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </Section>
 
       <Section title={t("admin.panel.search")} error={runSearch.error}>

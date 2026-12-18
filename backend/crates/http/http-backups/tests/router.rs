@@ -301,6 +301,59 @@ async fn destinations_hide_credentials_and_test_connectivity() {
 }
 
 #[tokio::test]
+async fn destination_credentials_are_encrypted_at_rest_and_omitted_from_reads() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let created = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/backups/servers",
+        Some(serde_json::json!({
+            "name": "offsite",
+            "kind": "s3",
+            "bucket": "leaf-backups",
+            "directory": "prod",
+            "credentials": "s3-secret",
+            "nodes": []
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let view = json(created).await;
+    assert_eq!(view["has_credentials"], true);
+    assert!(view.get("credentials").is_none());
+
+    let stored = fixture
+        .harness
+        .state
+        .backups
+        .list_destinations()
+        .await
+        .expect("destinations");
+    assert_eq!(stored.len(), 1);
+    let ciphertext = stored[0]
+        .credentials_ciphertext()
+        .expect("stored credentials");
+    assert_ne!(ciphertext, "s3-secret");
+    assert_eq!(
+        fixture
+            .harness
+            .state
+            .cipher
+            .decrypt(ciphertext)
+            .expect("decrypts"),
+        "s3-secret"
+    );
+
+    let listed =
+        json(call(&app, "GET", &fixture.admin, "/api/v1/backups/servers", None).await).await;
+    let entries = listed["data"].as_array().expect("a page");
+    assert_eq!(entries.len(), 1);
+    assert!(entries[0].get("credentials").is_none());
+}
+
+#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "the plan scenario covers creation, validation, listing, and deletion"

@@ -98,7 +98,7 @@ use domain_users::fakes::{
 };
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::fakes::{FixedClock, ReverseCipher as FakeCipher};
+use leaf_kernel::fakes::{FixedClock, InMemoryArchiveStore, ReverseCipher as FakeCipher};
 use tower_sessions::MemoryStore;
 
 use crate::AppState;
@@ -349,6 +349,8 @@ pub struct Harness {
     pub server_databases: Arc<InMemoryServerDatabaseRepository>,
     /// The fake remote database host.
     pub database_port: Arc<FakeDatabaseHost>,
+    /// The backup archive store behind the services.
+    pub archives: Arc<InMemoryArchiveStore>,
     /// The node the fake gateway answers for, once a test registers one.
     pub gateway: Arc<FakeNodeGateway>,
     /// The session store, shared with the middleware.
@@ -548,14 +550,18 @@ impl Harness {
         let database_hosts = Arc::new(InMemoryDatabaseHostRepository::default());
         let server_databases = Arc::new(InMemoryServerDatabaseRepository::default());
         let database_port = Arc::new(FakeDatabaseHost::default());
-        let databases = Arc::new(DatabaseService::new(
-            database_hosts.clone(),
-            server_databases.clone(),
-            database_port.clone(),
-            servers.clone(),
-            Arc::new(FakeCipher),
-            activity_service.clone(),
-        ));
+        let archives = Arc::new(InMemoryArchiveStore::default());
+        let databases = Arc::new(
+            DatabaseService::new(
+                database_hosts.clone(),
+                server_databases.clone(),
+                database_port.clone(),
+                servers.clone(),
+                Arc::new(FakeCipher),
+                activity_service.clone(),
+            )
+            .with_archive_store(archives.clone()),
+        );
         let server_service = Arc::new(
             ServerService::new(
                 servers.clone(),
@@ -737,6 +743,7 @@ impl Harness {
             updates: updates.clone(),
             certificates: Arc::new(domain_platform::host_ports::FakeCertificateIssuer),
             database: database.clone(),
+            archives: archives.clone(),
             cipher: Arc::new(FakeCipher),
             clock: Arc::clone(&clock),
             mailer: mailer.clone(),
@@ -943,6 +950,7 @@ impl Harness {
             updates,
             host,
             database,
+            archives,
             eggs: egg_repo,
             egg_variables,
             egg_usage,

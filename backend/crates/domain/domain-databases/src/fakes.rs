@@ -335,4 +335,14 @@ impl DatabaseHost for FakeDatabaseHost {
             .retain(|user| !(user.host_id == host.id() && user.username == username));
         Ok(())
     }
+
+    async fn dump_database(
+        &self,
+        _host: &HostRecord,
+        _admin_password: &str,
+        database: &str,
+    ) -> Result<Vec<u8>, DomainError> {
+        self.record_call(format!("dump_database:{database}"));
+        Ok(format!("-- dump of {database}\n").into_bytes())
+    }
 }

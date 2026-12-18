@@ -95,7 +95,7 @@
 - [x] 10.4 Add backup plan scheme, process and I/O priority, I/O speed limit, chain rotation counts, and backup host targets with 422 on missing scheme and strict cron validation
 - [x] 10.5 Run plan-driven scheduled backups in the worker, skip and record suspended servers, and rotate hosted backups with chain awareness
 - [x] 10.6 Create a task and restoring state for hosted, S3, and URL restores
-- [ ] 10.7 Back up server databases and the panel database to a reported location, require confirmation and log panel restores, encrypt backup server credentials, and expose credentials in the admin form
+- [x] 10.7 Back up server databases and the panel database to a reported location, require confirmation and log panel restores, encrypt backup server credentials, and expose credentials in the admin form
 - [ ] 10.8 Page, filter, and sort the remaining collection endpoints with the data and meta envelope
 - [ ] 10.9 Rate limit only the login route and return problem+json on 429
 - [ ] 10.10 Document health and WebSocket routes in the OpenAPI document

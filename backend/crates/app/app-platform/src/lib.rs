@@ -4,7 +4,7 @@
 
 pub mod panel_service;
 pub mod tools;
-pub use panel_service::{PanelPorts, PanelService};
+pub use panel_service::{PanelDatabaseArchive, PanelPorts, PanelService};
 use std::sync::Arc;
 pub use tools::{EDIT_LIMIT_BYTES, FileContent, FileEntry, ToolsService, normalize_file_path};
 
