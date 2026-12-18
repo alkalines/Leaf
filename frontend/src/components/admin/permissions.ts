@@ -85,10 +85,18 @@ export type AdminSection = {
     | "dns"
     | "firewall"
     | "backups"
+    | "eggs"
+    | "mounts"
+    | "databases"
     | "operations"
+    | "activity"
+    | "webhooks"
+    | "logs"
+    | "health"
     | "clustering"
     | "platform"
     | "panel"
+    | "extensions"
   label: string
   to:
     | "/admin/nodes"
@@ -105,10 +113,18 @@ export type AdminSection = {
     | "/admin/dns"
     | "/admin/firewall"
     | "/admin/backups"
+    | "/admin/eggs"
+    | "/admin/mounts"
+    | "/admin/databases"
     | "/admin/operations"
+    | "/admin/activity"
+    | "/admin/webhooks"
+    | "/admin/logs"
+    | "/admin/health"
     | "/admin/clustering"
     | "/admin/platform"
     | "/admin/panel"
+    | "/admin/extensions"
   permissions: readonly string[]
 }
 
@@ -207,10 +223,52 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     permissions: ["backup list"],
   },
   {
+    key: "eggs",
+    label: "Eggs",
+    to: "/admin/eggs",
+    permissions: ["egg list", "egg view"],
+  },
+  {
+    key: "mounts",
+    label: "Mounts",
+    to: "/admin/mounts",
+    permissions: ["mount list", "mount view"],
+  },
+  {
+    key: "databases",
+    label: "Databases",
+    to: "/admin/databases",
+    permissions: ["database list", "database view"],
+  },
+  {
     key: "operations",
     label: "Operations",
     to: "/admin/operations",
     permissions: ["monitoring view", "log list"],
+  },
+  {
+    key: "activity",
+    label: "Activity",
+    to: "/admin/activity",
+    permissions: ["log list"],
+  },
+  {
+    key: "webhooks",
+    label: "Webhooks",
+    to: "/admin/webhooks",
+    permissions: ["log list"],
+  },
+  {
+    key: "logs",
+    label: "Logs",
+    to: "/admin/logs",
+    permissions: ["log list", "log view"],
+  },
+  {
+    key: "health",
+    label: "Health",
+    to: "/admin/health",
+    permissions: ["health view"],
   },
   {
     key: "clustering",
@@ -248,6 +306,12 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
       "settings list",
     ],
   },
+  {
+    key: "extensions",
+    label: "Extensions",
+    to: "/admin/extensions",
+    permissions: ["settings view", "settings list"],
+  },
 ]
 
 function section(key: AdminSection["key"]): AdminSection {
@@ -274,6 +338,9 @@ export const ADMIN_CATEGORIES: readonly AdminCategory[] = [
       section("dns"),
       section("firewall"),
       section("backups"),
+      section("eggs"),
+      section("mounts"),
+      section("databases"),
     ],
   },
   {
@@ -284,7 +351,13 @@ export const ADMIN_CATEGORIES: readonly AdminCategory[] = [
   {
     key: "operations",
     label: "Operations",
-    sections: [section("operations")],
+    sections: [
+      section("operations"),
+      section("activity"),
+      section("webhooks"),
+      section("logs"),
+      section("health"),
+    ],
   },
   {
     key: "media",
@@ -303,6 +376,7 @@ export const ADMIN_CATEGORIES: readonly AdminCategory[] = [
       section("platform"),
       section("clustering"),
       section("panel"),
+      section("extensions"),
     ],
   },
 ]

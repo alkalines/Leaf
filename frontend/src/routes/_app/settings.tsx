@@ -1,5 +1,5 @@
 import { createFileRoute, Link, Outlet } from "@tanstack/react-router"
-import { Briefcase, Palette, Shield, User2 } from "lucide-react"
+import { Activity, Briefcase, Palette, Shield, User2 } from "lucide-react"
 import { PageHeader } from "@/components/interface/primitives"
 import { useTranslation } from "@/lib/i18n"
 
@@ -19,6 +19,11 @@ const navItems = [
     to: "/settings/organizations",
     labelKey: "account.menu.organizations",
     icon: Briefcase,
+  },
+  {
+    to: "/settings/activity",
+    labelKey: "account.menu.activity",
+    icon: Activity,
   },
 ] as const
 

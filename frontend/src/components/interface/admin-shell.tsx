@@ -8,16 +8,23 @@ import {
   Building2,
   ChevronDown,
   Cpu,
+  Database,
+  Egg,
+  FolderInput,
   Globe,
   HardDrive,
+  HeartPulse,
   Image,
   KeyRound,
   LayoutGrid,
   Network,
+  Puzzle,
+  ScrollText,
   Server,
   Settings,
   Shield,
   Users,
+  Webhook,
 } from "lucide-react"
 import { type ReactNode, useEffect, useState } from "react"
 import {
@@ -46,10 +53,18 @@ const sectionIcons: Record<AdminSection["key"], typeof Shield> = {
   dns: Globe,
   firewall: Shield,
   backups: Archive,
+  eggs: Egg,
+  mounts: FolderInput,
+  databases: Database,
   operations: Activity,
+  activity: Activity,
+  webhooks: Webhook,
+  logs: ScrollText,
+  health: HeartPulse,
   clustering: Boxes,
   platform: LayoutGrid,
   panel: Settings,
+  extensions: Puzzle,
 }
 
 const categoryIcons: Record<AdminCategory["key"], typeof Shield> = {

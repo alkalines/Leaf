@@ -37,6 +37,7 @@ import {
   useText,
 } from "@/features/admin/kit"
 import { keys } from "@/lib/api"
+import { ServerFileTools } from "./files"
 
 /// Docker and Podman containers on a server.
 export function ContainersTab({ server }: { server: ServerView }) {
@@ -477,6 +478,8 @@ export function ToolsTab({ server }: { server: ServerView }) {
           ]}
         />
       </Section>
+
+      <ServerFileTools server={server} />
 
       <Section title="Web terminal" error={openTerm.error}>
         <FormRow

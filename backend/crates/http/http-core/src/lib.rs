@@ -543,6 +543,7 @@ pub const MAX_PER_PAGE: u64 = 100;
 
 /// `?page=1&per_page=25`, with the documented defaults and cap.
 #[derive(Debug, Clone, Copy, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct PageQuery {
     /// The 1-based page number.
     pub page: Option<u64>,

@@ -11,6 +11,11 @@ import {
   recordPanelBackup,
   testBackupDestination,
 } from "@/client"
+import {
+  BackupHostsSection,
+  BackupSettingsSection,
+  OrphanedBackupsSection,
+} from "@/components/admin/backup-extra"
 import { AdminPageHeader } from "@/components/admin/common"
 import { requireAdminPermission } from "@/components/admin/guard"
 import { Button } from "@/components/ui/button"
@@ -126,7 +131,7 @@ function BackupsScreen() {
     <div className="flex flex-col gap-4">
       <AdminPageHeader
         title="Backups"
-        description="Destinations, schedules, history, and panel backups."
+        description="Backup hosts, destinations, plans, settings, history, orphaned backups, and panel backups."
       />
 
       <Section
@@ -339,6 +344,9 @@ function BackupsScreen() {
           ]}
         />
       </Section>
+      <BackupHostsSection />
+      <BackupSettingsSection />
+      <OrphanedBackupsSection />
     </div>
   )
 }

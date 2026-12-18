@@ -56,6 +56,7 @@ import { toApiError } from "@/lib/api"
 import { AdminPageHeader, ErrorAlert } from "./common"
 import { hasPermission } from "./permissions"
 import { adminKeys } from "./query-keys"
+import { PanelRuntimeSettings } from "./runtime-settings"
 import {
   LdapSettingsTab,
   LoginThrottleSettingsTab,
@@ -817,6 +818,7 @@ export function AdminSettingsScreen() {
         </Dialog>
       ) : null}
 
+      <PanelRuntimeSettings />
       <LdapSettingsTab />
       <LoginThrottleSettingsTab />
       <SupportAccessSettingsTab />

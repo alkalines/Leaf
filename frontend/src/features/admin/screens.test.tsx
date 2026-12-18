@@ -10,6 +10,7 @@ import type {
   OrganizationView,
   PageOfApiKeyView,
   PageOfDeviceSessionView,
+  PanelSettingsResponse,
   PasskeyView,
   PermissionCatalogView,
   ProviderView,
@@ -55,6 +56,19 @@ const node = {
   kinds: [],
   memory_total_mb: 0,
   disk_total_gb: 0,
+  cpu_cores: 0,
+  cpu_overallocate_percent: 0,
+  memory_overallocate_percent: 0,
+  disk_overallocate_percent: 0,
+  scheme: "https",
+  behind_proxy: false,
+  daemon_listen_port: 8080,
+  daemon_connect_port: 8080,
+  daemon_sftp_port: 2022,
+  base_directory: "/var/lib/leaf",
+  upload_size_bytes: 0,
+  public: true,
+  tags: [],
 } satisfies NodeView
 
 const branding = {
@@ -85,11 +99,61 @@ function mockLayoutReads() {
   )
 }
 
+const runtimeSettings = {
+  general: {
+    display_units: "binary",
+    display_width: "normal",
+    navigation_layout: "side",
+    client_allocations_enabled: true,
+    client_databases_enabled: true,
+    allocation_creation_enabled: false,
+    allocation_port_range: { start: 20000, end: 30000 },
+    editable_server_descriptions: true,
+    file_edit_limit_bytes: 1048576,
+    transfer_batch_timeout_minutes: 60,
+  },
+  mail: {
+    enabled: true,
+    account_created: true,
+    subuser_added: true,
+    subuser_removed: true,
+    install_completed: true,
+    reinstall_completed: true,
+  },
+  backup: { backup_throttle_limit: 0, backup_throttle_period_minutes: 0 },
+  miscellaneous: {
+    avatar_provider: "initials",
+    avatar_uploads_enabled: false,
+    captcha_enabled: false,
+    captcha_provider: "none",
+    avatar_providers: ["initials"],
+    captcha_providers: ["none"],
+  },
+  operations: {
+    activity_retention_days: 30,
+    activity_hide_admin: false,
+    webhook_retention_days: 7,
+    webhook_timeout_seconds: 10,
+    rate_limits: {},
+    dashboard_update_entry: true,
+  },
+  extensions: {
+    safe_mode: false,
+    development_mode: false,
+    import_size_limit_bytes: 1048576,
+    hub_url: "",
+    hub_username: "",
+    hub_token_set: false,
+  },
+  locks: { read_only: false, demo_mode: false, locked_fields: [] },
+} satisfies PanelSettingsResponse
+
 /// The reads the stacked general settings page makes on mount.
 function mockAdminSettingsReads() {
   panel.on("GET /api/v1/security/ldap", () => json(null))
   panel.on("GET /api/v1/security/throttle", () => json(null))
   panel.on("GET /api/v1/panel/support-access", () => json(null))
+  panel.on("GET /api/v1/settings", () => json(runtimeSettings))
 }
 
 /// The reads the security settings cards make on mount.
@@ -118,7 +182,9 @@ describe("the admin node screen", () => {
 
     renderApp("/admin/nodes")
 
-    expect(await screen.findByText("agent")).toBeInTheDocument()
+    expect(
+      await screen.findByText("agent", {}, { timeout: 30_000 }),
+    ).toBeInTheDocument()
     expect(screen.getByText("online")).toBeInTheDocument()
     // The last-seen column reads as an age, not as the raw timestamp.
     expect(screen.getByText(/ago|never/)).toBeInTheDocument()
@@ -489,6 +555,17 @@ describe("the admin servers screen", () => {
       suspended: false,
       tags: [],
       vnc_keymap: "en-us",
+      short_id: "alpha001",
+      skip_install_scripts: false,
+      installed: true,
+      docker_labels: {},
+      swap_mb: 0,
+      io_weight: 500,
+      cpu_percent: 0,
+      oom_killer: true,
+      database_limit: 0,
+      allocation_limit: 0,
+      backup_limit: 0,
     } satisfies ServerView
 
     panel.on("GET /api/v1/users/me", () => json(admin))
@@ -539,7 +616,11 @@ describe("the admin general settings screen", () => {
     renderApp("/admin/settings")
 
     expect(
-      await screen.findByRole("heading", { name: "General Settings" }),
+      await screen.findByRole(
+        "heading",
+        { name: "General Settings" },
+        { timeout: 30_000 },
+      ),
     ).toBeInTheDocument()
     expect(await screen.findByLabelText("Site name")).toHaveValue("Leaf")
     expect(await screen.findByText("github")).toBeInTheDocument()

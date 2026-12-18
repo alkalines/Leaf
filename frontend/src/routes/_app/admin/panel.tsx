@@ -130,7 +130,7 @@ function PanelScreen() {
     )
   }, invalidate)
   const applyUpdate = useAction(async () => {
-    await applyPanelUpdate({ throwOnError: true })
+    await applyPanelUpdate({ body: {}, throwOnError: true })
   }, invalidate)
 
   const restartServices = useAction(async () => {

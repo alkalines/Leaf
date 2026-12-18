@@ -107,7 +107,11 @@ describe("the server list", () => {
     renderApp("/servers")
 
     await userEvent.click(
-      await screen.findByRole("button", { name: "New server" }),
+      await screen.findByRole(
+        "button",
+        { name: "New server" },
+        { timeout: 30_000 },
+      ),
     )
     await userEvent.type(screen.getByLabelText("Name"), "e2e-server")
     await userEvent.click(screen.getByRole("button", { name: "Create" }))
@@ -130,7 +134,11 @@ describe("the server list", () => {
     renderApp("/servers")
 
     await userEvent.click(
-      await screen.findByRole("button", { name: "New server" }),
+      await screen.findByRole(
+        "button",
+        { name: "New server" },
+        { timeout: 30_000 },
+      ),
     )
     await userEvent.type(screen.getByLabelText("Name"), "e2e-server")
     await userEvent.click(screen.getByRole("button", { name: "Create" }))

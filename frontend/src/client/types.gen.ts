@@ -25,6 +25,62 @@ export type ActiveOrganizationView = {
 };
 
 /**
+ * One subject of an activity record.
+ */
+export type ActivitySubjectView = {
+  /**
+   * The subject id.
+   */
+  id: string;
+  /**
+   * `server` or `user`.
+   */
+  kind: string;
+};
+
+/**
+ * One activity record as the API renders it.
+ */
+export type ActivityView = {
+  /**
+   * The access token, when the action came through one.
+   */
+  access_token?: string | null;
+  /**
+   * The actor, when known.
+   */
+  actor_id?: string | null;
+  /**
+   * When it happened, RFC 3339.
+   */
+  at: string;
+  /**
+   * The optional description.
+   */
+  description?: string | null;
+  /**
+   * The event name.
+   */
+  event: string;
+  /**
+   * The record id.
+   */
+  id: string;
+  /**
+   * The client address, present only when the caller may see it.
+   */
+  ip?: string | null;
+  /**
+   * Event-specific properties.
+   */
+  properties: unknown;
+  /**
+   * The subjects the event concerns.
+   */
+  subjects: Array<ActivitySubjectView>;
+};
+
+/**
  * What an administrator posts to add an address to a pool.
  */
 export type AddAddress = {
@@ -118,6 +174,28 @@ export type AddSubuser = {
    * The server permissions to grant.
    */
   permissions?: Array<string>;
+};
+
+/**
+ * The first Root Admin account.
+ */
+export type AdminRequest = {
+  /**
+   * The account's display name, when supplied.
+   */
+  display_name?: string | null;
+  /**
+   * The account's email.
+   */
+  email: string;
+  /**
+   * The account's password.
+   */
+  password: string;
+  /**
+   * The account's username, when chosen.
+   */
+  username?: string | null;
 };
 
 /**
@@ -297,6 +375,10 @@ export type AllocateRequest = {
  */
 export type AllocationView = {
   /**
+   * The optional operator alias.
+   */
+  alias?: string | null;
+  /**
    * The allocation id.
    */
   id: string;
@@ -373,6 +455,24 @@ export type ApiKeyView = {
 };
 
 /**
+ * One mount as the node configuration renders it.
+ */
+export type AppliedMountView = {
+  /**
+   * Whether the server mounts it read-only.
+   */
+  read_only: boolean;
+  /**
+   * The path on the node.
+   */
+  source: string;
+  /**
+   * The path inside the server.
+   */
+  target: string;
+};
+
+/**
  * What an administrator posts to apply a plan to a server.
  */
 export type ApplyPlan = {
@@ -380,6 +480,28 @@ export type ApplyPlan = {
    * The server id.
    */
   server_id: string;
+};
+
+/**
+ * What a Root Admin posts to start an update.
+ */
+export type ApplyUpdate = {
+  /**
+   * Acknowledge updating without a backup when the backup tool is missing.
+   */
+  confirm_backup?: boolean;
+  /**
+   * Proceed despite incompatible enabled extensions.
+   */
+  force?: boolean;
+  /**
+   * Skip the database backup.
+   */
+  skip_backup?: boolean;
+  /**
+   * The target version, when the caller names one.
+   */
+  version?: string | null;
 };
 
 /**
@@ -527,6 +649,73 @@ export type AuthorizeRequest = {
 };
 
 /**
+ * A short-lived signed download URL and its expiry.
+ */
+export type BackupDownloadView = {
+  /**
+   * The expiry instant, RFC 3339.
+   */
+  expires_at: string;
+  /**
+   * The URL that downloads the archive without a session.
+   */
+  url: string;
+};
+
+/**
+ * One backup host storage schema an administrator may select.
+ */
+export type BackupHostSchemaView = {
+  /**
+   * Whether the schema is built into the panel.
+   */
+  builtin: boolean;
+  /**
+   * The human label shown in the host form.
+   */
+  label: string;
+  /**
+   * The wire schema name.
+   */
+  name: string;
+};
+
+/**
+ * One backup host as the API renders it.
+ *
+ * The configuration is present only for a caller with update permission, and
+ * secret keys are always omitted.
+ */
+export type BackupHostView = {
+  /**
+   * The visible configuration, when the caller may update hosts.
+   */
+  configuration?: {
+    [key: string]: string;
+  } | null;
+  /**
+   * Whether the host is global.
+   */
+  global: boolean;
+  /**
+   * The host id.
+   */
+  id: string;
+  /**
+   * The display name.
+   */
+  name: string;
+  /**
+   * The associated node ids.
+   */
+  nodes: Array<string>;
+  /**
+   * The storage schema.
+   */
+  schema: string;
+};
+
+/**
  * One backup plan as the API renders it.
  */
 export type BackupPlanView = {
@@ -573,6 +762,49 @@ export type BackupPlanView = {
 };
 
 /**
+ * Backup throttling settings.
+ */
+export type BackupSettingsResponse = {
+  /**
+   * How many backups are allowed per period.
+   */
+  backup_throttle_limit: number;
+  /**
+   * The throttle period, in minutes.
+   */
+  backup_throttle_period_minutes: number;
+};
+
+/**
+ * The backup selection, throttle, and pruning settings.
+ */
+export type BackupSettingsView = {
+  /**
+   * How long an in-progress backup may run before it is pruned, in seconds.
+   */
+  prune_age_seconds: number;
+  /**
+   * Whether a node without an associated host may use a global host.
+   */
+  random_host_selection: boolean;
+  throttle?: BackupThrottleView | null;
+};
+
+/**
+ * The backup throttle as the API renders it.
+ */
+export type BackupThrottleView = {
+  /**
+   * Creations allowed in the period.
+   */
+  limit: number;
+  /**
+   * The period length, in seconds.
+   */
+  period_seconds: number;
+};
+
+/**
  * One backup record as the API renders it.
  */
 export type BackupView = {
@@ -585,29 +817,65 @@ export type BackupView = {
    */
   backup_type: string;
   /**
+   * The archive checksum, once reported.
+   */
+  checksum?: string | null;
+  /**
+   * When the node reported completion.
+   */
+  completed_at?: string | null;
+  /**
    * When it was created.
    */
   created_at: string;
   /**
-   * The destination id.
+   * The legacy destination id, when any.
    */
-  destination_id: string;
+  destination_id?: string | null;
+  /**
+   * The backup host id, when hosted.
+   */
+  host_id?: string | null;
   /**
    * The backup id.
    */
   id: string;
   /**
+   * Files and patterns left out of the archive.
+   */
+  ignored_files: Array<string>;
+  /**
+   * Whether the archive includes the server configuration.
+   */
+  include_configuration: boolean;
+  /**
    * Whether rotation must leave it alone.
    */
   locked: boolean;
+  /**
+   * The display name.
+   */
+  name: string;
+  /**
+   * Whether the backup survived its server's deletion.
+   */
+  orphaned: boolean;
   /**
    * The plan id, when scheduled.
    */
   plan_id?: string | null;
   /**
+   * Whether a schedule created it.
+   */
+  scheduled: boolean;
+  /**
    * The server id.
    */
   server_id: string;
+  /**
+   * The server name, kept after deletion.
+   */
+  server_name?: string | null;
   /**
    * The archive size in bytes.
    */
@@ -696,6 +964,68 @@ export type BaremetalView = {
    * Whether the server is powered on.
    */
   powered_on: boolean;
+};
+
+/**
+ * One batch item as the API renders it.
+ */
+export type BatchItemView = {
+  /**
+   * The failure reason.
+   */
+  error?: string | null;
+  /**
+   * The server id.
+   */
+  server_id: string;
+  /**
+   * The item status.
+   */
+  status: string;
+  /**
+   * Whether the server was running before the batch.
+   */
+  was_running: boolean;
+};
+
+/**
+ * What an administrator posts to start a batch transfer.
+ */
+export type BatchStartRequest = {
+  /**
+   * The servers to move.
+   */
+  servers: Array<string>;
+  /**
+   * The target node id.
+   */
+  target_node: string;
+};
+
+/**
+ * One batch transfer as the API renders it.
+ */
+export type BatchView = {
+  /**
+   * The batch id.
+   */
+  id: string;
+  /**
+   * The items.
+   */
+  items: Array<BatchItemView>;
+  /**
+   * The source node.
+   */
+  source_node: string;
+  /**
+   * The batch status.
+   */
+  status: string;
+  /**
+   * The target node.
+   */
+  target_node: string;
 };
 
 /**
@@ -814,6 +1144,32 @@ export type BulkActionRequest = {
 };
 
 /**
+ * What an administrator posts to add allocations in bulk.
+ */
+export type BulkAllocationRequest = {
+  /**
+   * An `ip:port`, `ip:start-end`, or IPv4 CIDR block.
+   */
+  address: string;
+  /**
+   * The optional alias for every created allocation.
+   */
+  alias?: string | null;
+  /**
+   * The optional notes for every created allocation.
+   */
+  notes?: string | null;
+  /**
+   * The port for a plain IP or CIDR block.
+   */
+  port?: number | null;
+  /**
+   * Whether the ports are shown publicly.
+   */
+  show_port?: boolean | null;
+};
+
+/**
  * What an administrator posts to bulk-apply a plan.
  */
 export type BulkApply = {
@@ -870,6 +1226,38 @@ export type BulkOperationView = {
 };
 
 /**
+ * One server outcome in a bulk power action.
+ */
+export type BulkPowerOutcome = {
+  /**
+   * The failure reason, when failed.
+   */
+  error?: string | null;
+  /**
+   * The server id.
+   */
+  server_id: string;
+  /**
+   * `requested`, `skipped`, or `failed`.
+   */
+  status: string;
+};
+
+/**
+ * What an administrator posts for bulk power.
+ */
+export type BulkPowerRequest = {
+  /**
+   * `start`, `stop`, `restart`, or `kill`.
+   */
+  action: string;
+  /**
+   * The selected server ids.
+   */
+  servers: Array<string>;
+};
+
+/**
  * One accepted server in a bulk action.
  */
 export type BulkTaskView = {
@@ -881,6 +1269,24 @@ export type BulkTaskView = {
    * The task id.
    */
   task_id: string;
+};
+
+/**
+ * What the cache step posts.
+ */
+export type CacheRequest = {
+  /**
+   * `database`, `file`, `memory`, or `redis`.
+   */
+  driver: string;
+  /**
+   * The Redis host, when the driver is Redis.
+   */
+  host?: string | null;
+  /**
+   * The Redis port, when the driver is Redis.
+   */
+  port?: number | null;
 };
 
 /**
@@ -929,6 +1335,48 @@ export type CapsView = {
    * Maximum VPCs; zero means unlimited.
    */
   max_vpcs?: number;
+};
+
+/**
+ * One catalog entry as the API renders it.
+ */
+export type CatalogEntryView = {
+  /**
+   * The egg author.
+   */
+  author: string;
+  /**
+   * What the egg runs.
+   */
+  description: string;
+  /**
+   * Features the egg declares.
+   */
+  features: Array<string>;
+  /**
+   * Icon URL or identifier.
+   */
+  icon?: string | null;
+  /**
+   * The egg identifier slug.
+   */
+  identifier: string;
+  /**
+   * The operator-facing name.
+   */
+  name: string;
+  /**
+   * Free-form tags.
+   */
+  tags: Array<string>;
+  /**
+   * Where the egg document can be downloaded.
+   */
+  url: string;
+  /**
+   * The advertised document version.
+   */
+  version: string;
 };
 
 /**
@@ -1022,6 +1470,26 @@ export type CloudSetupView = {
 };
 
 /**
+ * What a caller submits to the server console.
+ */
+export type CommandRequest = {
+  /**
+   * The command line.
+   */
+  command: string;
+};
+
+/**
+ * The console output produced by a command.
+ */
+export type CommandView = {
+  /**
+   * The captured output.
+   */
+  output: string;
+};
+
+/**
  * What a caller posts to complete a backup.
  */
 export type CompleteBackup = {
@@ -1030,9 +1498,149 @@ export type CompleteBackup = {
    */
   archive_path: string;
   /**
+   * The archive checksum, when reported.
+   */
+  checksum?: string | null;
+  /**
+   * The completion instant, RFC 3339, when reported.
+   */
+  completed_at?: string | null;
+  /**
    * The archive size in bytes.
    */
   size_bytes: number;
+};
+
+/**
+ * The complete installation the installer runs.
+ */
+export type CompleteRequest = {
+  /**
+   * The first Root Admin account.
+   */
+  admin: AdminRequest;
+  /**
+   * The cache configuration.
+   */
+  cache: CacheRequest;
+  /**
+   * The database configuration.
+   */
+  database: DatabaseRequest;
+  /**
+   * The chosen catalog egg identifiers.
+   */
+  eggs?: Array<string>;
+  /**
+   * The environment configuration.
+   */
+  environment: EnvironmentRequest;
+  /**
+   * The queue configuration.
+   */
+  queue: QueueRequest;
+  /**
+   * The session configuration.
+   */
+  session: SessionRequest;
+};
+
+/**
+ * What an owner posts to compress files into an archive.
+ */
+export type CompressFiles = {
+  /**
+   * The archive path.
+   */
+  destination: string;
+  /**
+   * The archive format, such as `tar.gz`.
+   */
+  format: string;
+  /**
+   * The entries to include.
+   */
+  sources: Array<string>;
+};
+
+/**
+ * One configuration file as a request body.
+ */
+export type ConfigFileRequest = {
+  /**
+   * Find keys mapped to their replacements.
+   */
+  find?: {
+    [key: string]: ConfigReplacementRequest;
+  };
+  /**
+   * The parser that reads the file.
+   */
+  parser: string;
+  /**
+   * The path relative to the server directory.
+   */
+  path: string;
+};
+
+/**
+ * One configuration file as the API renders it.
+ */
+export type ConfigFileView = {
+  /**
+   * Find keys mapped to their replacements.
+   */
+  find: {
+    [key: string]: ConfigReplacementView;
+  };
+  /**
+   * The parser that reads the file.
+   */
+  parser: string;
+  /**
+   * The path relative to the server directory.
+   */
+  path: string;
+};
+
+/**
+ * A configuration replacement as a request body.
+ */
+export type ConfigReplacementRequest =
+  | string
+  | {
+      [key: string]: string;
+    };
+
+/**
+ * A configuration replacement as the API renders it.
+ */
+export type ConfigReplacementView =
+  | string
+  | {
+      [key: string]: string;
+    };
+
+/**
+ * One allocation as the node configuration renders it.
+ */
+export type ConfigurationAllocationView = {
+  /**
+   * The allocation id.
+   */
+  id: string;
+  /**
+   * The bound IP address.
+   */
+  ip: string;
+  /**
+   * The bound port.
+   */
+  port: number;
+  /**
+   * Whether this is the server's primary allocation.
+   */
+  primary: boolean;
 };
 
 /**
@@ -1134,6 +1742,30 @@ export type ContainerView = {
 };
 
 /**
+ * What the initial content step posts.
+ */
+export type ContentRequest = {
+  /**
+   * The chosen catalog egg identifiers.
+   */
+  eggs?: Array<string>;
+};
+
+/**
+ * What an owner posts to copy a file.
+ */
+export type CopyFile = {
+  /**
+   * The destination path.
+   */
+  new_path: string;
+  /**
+   * The current path.
+   */
+  path: string;
+};
+
+/**
  * The CPU auto-suspend policy on the wire.
  */
 export type CpuPolicyView = {
@@ -1155,6 +1787,10 @@ export type CpuPolicyView = {
  * What an administrator posts to add an allocation.
  */
 export type CreateAllocation = {
+  /**
+   * The optional operator alias.
+   */
+  alias?: string | null;
   /**
    * The address to bind.
    */
@@ -1211,6 +1847,30 @@ export type CreateBackup = {
    * The server id.
    */
   server_id: string;
+};
+
+/**
+ * What an administrator posts to register a backup host.
+ */
+export type CreateBackupHost = {
+  /**
+   * The plaintext configuration, encrypted before storage.
+   */
+  configuration?: {
+    [key: string]: string;
+  };
+  /**
+   * The display name.
+   */
+  name: string;
+  /**
+   * Associated node ids; empty makes the host global.
+   */
+  nodes?: Array<string>;
+  /**
+   * The storage schema: `node_local`, `s3`, or an extension schema.
+   */
+  schema: string;
 };
 
 /**
@@ -1298,6 +1958,40 @@ export type CreateCredential = {
    * `admin` or `end_user`.
    */
   scope?: string;
+};
+
+/**
+ * What an administrator posts to register a database host.
+ */
+export type CreateDatabaseHost = {
+  /**
+   * The host name or address.
+   */
+  hostname: string;
+  /**
+   * The maximum database count; zero means unlimited.
+   */
+  max_databases?: number;
+  /**
+   * The display name.
+   */
+  name: string;
+  /**
+   * The nodes associated with the host; empty makes it global.
+   */
+  nodes?: Array<string>;
+  /**
+   * The plaintext administrator password, encrypted before storage.
+   */
+  password: string;
+  /**
+   * The TCP port.
+   */
+  port: number;
+  /**
+   * The administrator user name.
+   */
+  username: string;
 };
 
 /**
@@ -1409,6 +2103,79 @@ export type CreateDnsServer = {
 };
 
 /**
+ * What an administrator posts to create an egg.
+ */
+export type CreateEggRequest = {
+  /**
+   * Author name.
+   */
+  author?: string;
+  /**
+   * Configuration files override.
+   */
+  config_files?: Array<ConfigFileRequest> | null;
+  /**
+   * Description.
+   */
+  description?: string;
+  /**
+   * Docker images the egg may run, at least one.
+   */
+  docker_images?: Array<string>;
+  /**
+   * Supported feature names.
+   */
+  features?: Array<string>;
+  /**
+   * Files hidden from the file manager.
+   */
+  file_denylist?: Array<string>;
+  /**
+   * Whether outbound traffic uses the primary allocation.
+   */
+  force_outgoing_ip?: boolean;
+  /**
+   * Icon URL or identifier.
+   */
+  icon?: string | null;
+  /**
+   * Unique slug; derived from the name when blank.
+   */
+  identifier?: string;
+  install_script?: InstallScriptRequest | null;
+  log_configuration?: LogConfigurationRequest | null;
+  /**
+   * Operator-facing name.
+   */
+  name: string;
+  /**
+   * Parent egg whose unset configuration and script fields are inherited.
+   */
+  parent_id?: string | null;
+  /**
+   * Startup commands, at least one and distinct.
+   */
+  startup_commands?: Array<string>;
+  startup_detection?: StartupDetectionRequest | null;
+  /**
+   * Stop command or `^`-prefixed signal override.
+   */
+  stop_command?: string | null;
+  /**
+   * Free-form tags.
+   */
+  tags?: Array<string>;
+  /**
+   * URL the panel checks for updates.
+   */
+  update_url?: string | null;
+  /**
+   * Egg definition semantic version; defaults to `1.0.0`.
+   */
+  version?: string | null;
+};
+
+/**
  * What an administrator posts to create an email template.
  */
 export type CreateEmailTemplate = {
@@ -1476,6 +2243,28 @@ export type CreateForwarding = {
 export type CreateGroup = {
   /**
    * The group name.
+   */
+  name: string;
+};
+
+/**
+ * What a caller posts to request a hosted backup of a server.
+ */
+export type CreateHostedBackup = {
+  /**
+   * Files and patterns to leave out of the archive.
+   */
+  ignored_files?: Array<string>;
+  /**
+   * Whether the archive includes the server configuration.
+   */
+  include_configuration?: boolean;
+  /**
+   * Whether the backup starts locked.
+   */
+  lock?: boolean;
+  /**
+   * The display name.
    */
   name: string;
 };
@@ -1692,6 +2481,48 @@ export type CreateRecord = {
 };
 
 /**
+ * What a caller posts to create a schedule.
+ */
+export type CreateSchedule = {
+  /**
+   * Whether the schedule runs at its next run time; defaults to true.
+   */
+  active?: boolean;
+  /**
+   * The cron day-of-month field.
+   */
+  day_of_month: string;
+  /**
+   * The cron day-of-week field.
+   */
+  day_of_week: string;
+  /**
+   * The cron hour field.
+   */
+  hour: string;
+  /**
+   * The cron minute field.
+   */
+  minute: string;
+  /**
+   * The cron month field.
+   */
+  month: string;
+  /**
+   * The display name.
+   */
+  name: string;
+  /**
+   * Whether the schedule skips when the server is not online.
+   */
+  online_only?: boolean;
+  /**
+   * The IANA time zone name; defaults to `UTC`.
+   */
+  timezone?: string;
+};
+
+/**
  * What a caller posts to create a security group.
  */
 export type CreateSecurityGroup = {
@@ -1706,17 +2537,49 @@ export type CreateSecurityGroup = {
  */
 export type CreateServer = {
   /**
+   * Maximum allocations; zero means none.
+   */
+  allocation_limit?: number | null;
+  /**
+   * Maximum backups; zero means none.
+   */
+  backup_limit?: number | null;
+  /**
    * Virtual CPU cores.
    */
   cores?: number;
+  /**
+   * CPU percentage limit.
+   */
+  cpu_percent?: number | null;
+  /**
+   * Pinned CPU threads.
+   */
+  cpu_threads?: string | null;
+  /**
+   * Maximum databases; zero means none.
+   */
+  database_limit?: number | null;
   /**
    * Disk, in gigabytes.
    */
   disk_gb?: number;
   /**
+   * The egg the server uses, when any.
+   */
+  egg_id?: string | null;
+  /**
+   * The external identifier, when set.
+   */
+  external_id?: string | null;
+  /**
    * The image to create it from.
    */
   image?: string;
+  /**
+   * Relative IO weight, 1 to 1000.
+   */
+  io_weight?: number | null;
   /**
    * Whether the server also requests an IPv6 address.
    */
@@ -1740,15 +2603,79 @@ export type CreateServer = {
   /**
    * The node to place it on.
    */
-  node_id: string;
+  node_id?: string | null;
+  /**
+   * Whether the OOM killer is enabled.
+   */
+  oom_killer?: boolean | null;
   /**
    * The VPS plan to place it on, when chosen.
    */
   plan_id?: string | null;
   /**
+   * The selected startup command; defaults to the egg's first command.
+   */
+  startup?: string | null;
+  swap_mb?: number | null;
+  /**
    * The OS template to create it from, when chosen.
    */
   template_id?: string | null;
+};
+
+/**
+ * What a caller posts to create a server database.
+ */
+export type CreateServerDatabase = {
+  /**
+   * The host to provision on; absent selects a linked host.
+   */
+  host?: string | null;
+  /**
+   * The connection limit, when set.
+   */
+  max_connections?: number | null;
+  /**
+   * The user-supplied name, without the server prefix; absent generates one
+   * when random host selection is enabled.
+   */
+  name?: string | null;
+  /**
+   * The remote access pattern.
+   */
+  remote?: string;
+};
+
+/**
+ * What an administrator posts to create a server from a backup.
+ */
+export type CreateServerFromBackup = {
+  /**
+   * A name overriding the backup configuration's name, when given.
+   */
+  name?: string | null;
+  /**
+   * The node to place the server on.
+   */
+  node_id: string;
+};
+
+/**
+ * What an administrator posts to create a server from a configuration.
+ */
+export type CreateServerFromConfiguration = {
+  /**
+   * The exported configuration document.
+   */
+  configuration: ServerConfigurationView;
+  /**
+   * A name overriding the configuration's name, when given.
+   */
+  name?: string | null;
+  /**
+   * The node to place the server on.
+   */
+  node_id: string;
 };
 
 /**
@@ -1767,6 +2694,37 @@ export type CreateStorageServer = {
    * The display name.
    */
   name: string;
+};
+
+/**
+ * What a caller posts to add a task to a schedule.
+ */
+export type CreateTask = {
+  /**
+   * The task action, such as `power`, `command`, `delete_files`, or
+   * `backup`.
+   */
+  action: string;
+  /**
+   * Whether a failure lets the next task run.
+   */
+  continue_on_failure?: boolean;
+  /**
+   * Seconds to wait after the schedule starts, from 0 to 900.
+   */
+  offset?: number;
+  /**
+   * The action payload.
+   */
+  payload?: string;
+  /**
+   * Whether the task waits for the server's queue.
+   */
+  queued?: boolean;
+  /**
+   * The 1-based position; absent appends after the last task.
+   */
+  sequence?: number | null;
 };
 
 /**
@@ -1819,6 +2777,44 @@ export type CreateUserPlan = {
    * The plan name.
    */
   name: string;
+};
+
+/**
+ * What an administrator posts to add a variable.
+ */
+export type CreateVariableRequest = {
+  /**
+   * Default value.
+   */
+  default_value?: string;
+  /**
+   * Description.
+   */
+  description?: string;
+  /**
+   * Environment variable name.
+   */
+  env_variable?: string;
+  /**
+   * Display name.
+   */
+  name: string;
+  /**
+   * Validation rules.
+   */
+  rules?: Array<string>;
+  /**
+   * Sort order.
+   */
+  sort_order?: number;
+  /**
+   * Whether users may edit the value.
+   */
+  user_editable?: boolean;
+  /**
+   * Whether users may view the value.
+   */
+  user_viewable?: boolean;
 };
 
 /**
@@ -1926,6 +2922,48 @@ export type CreatedCredentialView = {
 };
 
 /**
+ * A server created from a configuration or backup.
+ */
+export type CreatedServerView = {
+  /**
+   * Virtual CPU cores.
+   */
+  cores: number;
+  /**
+   * Disk, in gigabytes.
+   */
+  disk_gb: number;
+  /**
+   * The new server id.
+   */
+  id: string;
+  /**
+   * The image the server runs.
+   */
+  image: string;
+  /**
+   * `vm`, `container` or `game`.
+   */
+  kind: string;
+  /**
+   * Memory, in megabytes.
+   */
+  memory_mb: number;
+  /**
+   * The operator-facing name.
+   */
+  name: string;
+  /**
+   * The selected startup command, when any.
+   */
+  startup?: string | null;
+  /**
+   * The provisioning status.
+   */
+  status: string;
+};
+
+/**
  * One API credential as the API renders it; the secret is never returned.
  */
 export type CredentialView = {
@@ -1961,6 +2999,151 @@ export type CredentialView = {
    * `admin` or `end_user`.
    */
   scope: string;
+};
+
+/**
+ * One database host as the API renders it. The administrator password is
+ * never returned.
+ */
+export type DatabaseHostView = {
+  /**
+   * How many databases live on the host.
+   */
+  database_count: number;
+  /**
+   * Whether the host reached its maximum database count.
+   */
+  full: boolean;
+  /**
+   * Whether administrator credentials are stored.
+   */
+  has_credentials: boolean;
+  /**
+   * The host name or address.
+   */
+  hostname: string;
+  /**
+   * The host id.
+   */
+  id: string;
+  /**
+   * The maximum database count; zero means unlimited.
+   */
+  max_databases: number;
+  /**
+   * The display name.
+   */
+  name: string;
+  /**
+   * The associated node ids.
+   */
+  nodes: Array<string>;
+  /**
+   * The TCP port.
+   */
+  port: number;
+  /**
+   * The administrator user name.
+   */
+  username: string;
+};
+
+/**
+ * What the database step posts.
+ */
+export type DatabaseRequest = {
+  /**
+   * The database name.
+   */
+  database: string;
+  /**
+   * The database host.
+   */
+  host: string;
+  /**
+   * The database password.
+   */
+  password?: string;
+  /**
+   * The database port.
+   */
+  port: number;
+  /**
+   * The database username.
+   */
+  username: string;
+};
+
+/**
+ * What an owner posts to decompress an archive.
+ */
+export type DecompressFile = {
+  /**
+   * The destination directory.
+   */
+  destination: string;
+  /**
+   * The archive path.
+   */
+  source: string;
+};
+
+/**
+ * What an administrator posts to delete selected log files.
+ */
+export type DeleteLogsRequest = {
+  /**
+   * The file names to delete.
+   */
+  files: Array<string>;
+};
+
+/**
+ * How many log files a bulk deletion removed.
+ */
+export type DeleteLogsView = {
+  /**
+   * The number of files removed.
+   */
+  deleted: number;
+};
+
+/**
+ * One delivery attempt.
+ */
+export type DeliveryView = {
+  /**
+   * When it ran.
+   */
+  attempted_at: string;
+  /**
+   * The endpoint host.
+   */
+  endpoint_host: string;
+  /**
+   * The failure reason.
+   */
+  error?: string | null;
+  /**
+   * The event.
+   */
+  event: string;
+  /**
+   * The delivery id.
+   */
+  id: string;
+  /**
+   * The payload.
+   */
+  payload: unknown;
+  /**
+   * The HTTP status.
+   */
+  status?: number | null;
+  /**
+   * Whether it succeeded.
+   */
+  success: boolean;
 };
 
 /**
@@ -2076,6 +3259,16 @@ export type DeviceSessionView = {
    * The client user agent, when known.
    */
   user_agent?: string | null;
+};
+
+/**
+ * What an owner posts to create a directory.
+ */
+export type DirectoryRequest = {
+  /**
+   * The absolute directory path.
+   */
+  path: string;
 };
 
 /**
@@ -2295,6 +3488,10 @@ export type DnsZoneView = {
  */
 export type DownloadedFileView = {
   /**
+   * The file content as UTF-8 text, when it is valid UTF-8.
+   */
+  content?: string | null;
+  /**
    * The file content, base64-encoded.
    */
   content_base64: string;
@@ -2345,6 +3542,365 @@ export type EffectiveVirtAiView = {
 };
 
 /**
+ * The body that associates a mount with an egg.
+ */
+export type EggAssociation = {
+  /**
+   * The egg id.
+   */
+  egg_id: string;
+};
+
+/**
+ * The catalog grouped by category.
+ */
+export type EggCatalogView = {
+  /**
+   * The categories.
+   */
+  categories: Array<EggCategoryView>;
+};
+
+/**
+ * A category of catalog eggs.
+ */
+export type EggCategoryView = {
+  /**
+   * The eggs in the category.
+   */
+  eggs: Array<EggView>;
+  /**
+   * The category name.
+   */
+  name: string;
+};
+
+/**
+ * A portable egg document as an import request body.
+ */
+export type EggDocumentRequest = {
+  /**
+   * Author name.
+   */
+  author?: string;
+  /**
+   * Configuration files, when set.
+   */
+  config_files?: Array<ConfigFileRequest> | null;
+  /**
+   * Description.
+   */
+  description?: string;
+  /**
+   * Docker images the egg may run, at least one.
+   */
+  docker_images: Array<string>;
+  /**
+   * Semantic version of the egg definition.
+   */
+  egg_version?: string;
+  /**
+   * Supported feature names.
+   */
+  features?: Array<string>;
+  /**
+   * Files hidden from the file manager.
+   */
+  file_denylist?: Array<string>;
+  /**
+   * Whether outbound traffic uses the server's primary allocation.
+   */
+  force_outgoing_ip?: boolean;
+  /**
+   * Icon URL or identifier.
+   */
+  icon?: string | null;
+  /**
+   * Unique slug; derived from the name when blank.
+   */
+  identifier?: string;
+  install_script?: InstallScriptRequest | null;
+  log_configuration?: LogConfigurationRequest | null;
+  /**
+   * Operator-facing name.
+   */
+  name: string;
+  /**
+   * Startup commands, at least one and distinct.
+   */
+  startup_commands: Array<string>;
+  startup_detection?: StartupDetectionRequest | null;
+  /**
+   * Stop command or `^`-prefixed signal, when set.
+   */
+  stop_command?: string | null;
+  /**
+   * Free-form tags.
+   */
+  tags?: Array<string>;
+  /**
+   * URL the panel checks for updates.
+   */
+  update_url?: string | null;
+  /**
+   * The egg's variables.
+   */
+  variables?: Array<EggVariableDocumentRequest>;
+  /**
+   * The document format version.
+   */
+  version: number;
+};
+
+/**
+ * A portable egg document as the API renders it.
+ */
+export type EggDocumentView = {
+  /**
+   * Author name.
+   */
+  author: string;
+  /**
+   * Configuration files, when set.
+   */
+  config_files?: Array<ConfigFileView> | null;
+  /**
+   * Description.
+   */
+  description: string;
+  /**
+   * Docker images the egg may run.
+   */
+  docker_images: Array<string>;
+  /**
+   * Semantic version of the egg definition.
+   */
+  egg_version: string;
+  /**
+   * Supported feature names.
+   */
+  features: Array<string>;
+  /**
+   * Files hidden from the file manager.
+   */
+  file_denylist: Array<string>;
+  /**
+   * Whether outbound traffic uses the server's primary allocation.
+   */
+  force_outgoing_ip: boolean;
+  /**
+   * Icon URL or identifier.
+   */
+  icon?: string | null;
+  /**
+   * Unique slug.
+   */
+  identifier: string;
+  install_script?: InstallScriptView | null;
+  log_configuration?: LogConfigurationView | null;
+  /**
+   * Operator-facing name.
+   */
+  name: string;
+  /**
+   * Startup commands.
+   */
+  startup_commands: Array<string>;
+  startup_detection?: StartupDetectionView | null;
+  /**
+   * Stop command or `^`-prefixed signal, when set.
+   */
+  stop_command?: string | null;
+  /**
+   * Free-form tags.
+   */
+  tags: Array<string>;
+  /**
+   * URL the panel checks for updates.
+   */
+  update_url?: string | null;
+  /**
+   * The egg's variables.
+   */
+  variables: Array<EggVariableDocumentView>;
+  /**
+   * The document format version.
+   */
+  version: number;
+};
+
+/**
+ * The result of checking an egg's update URL.
+ */
+export type EggUpdateView = {
+  /**
+   * Whether a newer version is available.
+   */
+  available: boolean;
+  /**
+   * The newer version, when available.
+   */
+  version?: string | null;
+};
+
+/**
+ * One variable in an imported egg document.
+ */
+export type EggVariableDocumentRequest = {
+  /**
+   * Default value.
+   */
+  default_value?: string;
+  /**
+   * Description.
+   */
+  description?: string;
+  /**
+   * Environment variable name.
+   */
+  env_variable: string;
+  /**
+   * Display name.
+   */
+  name: string;
+  /**
+   * Validation rules.
+   */
+  rules?: Array<string>;
+  /**
+   * Sort order.
+   */
+  sort_order?: number;
+  /**
+   * Whether users may edit the value.
+   */
+  user_editable?: boolean;
+  /**
+   * Whether users may view the value.
+   */
+  user_viewable?: boolean;
+};
+
+/**
+ * One variable in an exported egg document.
+ */
+export type EggVariableDocumentView = {
+  /**
+   * Default value.
+   */
+  default_value: string;
+  /**
+   * Description.
+   */
+  description: string;
+  /**
+   * Environment variable name.
+   */
+  env_variable: string;
+  /**
+   * Display name.
+   */
+  name: string;
+  /**
+   * Validation rules.
+   */
+  rules: Array<string>;
+  /**
+   * Sort order.
+   */
+  sort_order: number;
+  /**
+   * Whether users may edit the value.
+   */
+  user_editable: boolean;
+  /**
+   * Whether users may view the value.
+   */
+  user_viewable: boolean;
+};
+
+/**
+ * One egg as the API renders it.
+ */
+export type EggView = {
+  /**
+   * Author name.
+   */
+  author: string;
+  /**
+   * Configuration files, inherited from the parent when unset.
+   */
+  config_files?: Array<ConfigFileView> | null;
+  /**
+   * Description.
+   */
+  description: string;
+  /**
+   * Docker images the egg may run.
+   */
+  docker_images: Array<string>;
+  /**
+   * Supported feature names.
+   */
+  features: Array<string>;
+  /**
+   * Files hidden from the file manager.
+   */
+  file_denylist: Array<string>;
+  /**
+   * Whether outbound traffic uses the primary allocation.
+   */
+  force_outgoing_ip: boolean;
+  /**
+   * Icon URL or identifier.
+   */
+  icon?: string | null;
+  /**
+   * The egg id.
+   */
+  id: string;
+  /**
+   * Unique identifier.
+   */
+  identifier: string;
+  install_script?: InstallScriptView | null;
+  log_configuration?: LogConfigurationView | null;
+  /**
+   * Operator-facing name.
+   */
+  name: string;
+  /**
+   * Parent egg, when set.
+   */
+  parent_id?: string | null;
+  /**
+   * Startup commands.
+   */
+  startup_commands: Array<string>;
+  startup_detection?: StartupDetectionView | null;
+  /**
+   * Stop command or `^`-prefixed signal, inherited when unset.
+   */
+  stop_command?: string | null;
+  /**
+   * Free-form tags.
+   */
+  tags: Array<string>;
+  /**
+   * Version advertised by the update URL when newer.
+   */
+  update_available?: string | null;
+  /**
+   * URL the panel checks for updates.
+   */
+  update_url?: string | null;
+  /**
+   * Egg definition version.
+   */
+  version: string;
+};
+
+/**
  * An email change requiring the current password.
  */
 export type EmailChange = {
@@ -2374,6 +3930,10 @@ export type EmailSettingsView = {
    * The SMTP host.
    */
   host: string;
+  /**
+   * Mail setting keys locked by the process environment.
+   */
+  locked_fields: Array<string>;
   /**
    * The SMTP port.
    */
@@ -2425,6 +3985,122 @@ export type EnableReverseDns = {
 };
 
 /**
+ * What a node posts to enroll its certificate.
+ */
+export type EnrollNode = {
+  /**
+   * The certificate signing request, PEM encoded.
+   */
+  csr_pem: string;
+  /**
+   * The one-time enrollment token.
+   */
+  token: string;
+};
+
+/**
+ * A freshly issued one-time enrollment token.
+ */
+export type EnrollmentTokenView = {
+  /**
+   * When the token expires.
+   */
+  expires_at: string;
+  /**
+   * The enrollment token.
+   */
+  token: string;
+};
+
+/**
+ * The certificate material returned after enrollment.
+ */
+export type EnrollmentView = {
+  /**
+   * The CA certificate, PEM encoded.
+   */
+  ca_pem: string;
+  /**
+   * The signed node certificate, PEM encoded.
+   */
+  certificate_pem: string;
+};
+
+/**
+ * What the environment step posts.
+ */
+export type EnvironmentRequest = {
+  /**
+   * Whether debug mode is on.
+   */
+  debug?: boolean;
+  /**
+   * `production` or `development`.
+   */
+  environment: string;
+  /**
+   * The installation default language.
+   */
+  language?: string;
+  /**
+   * The panel name.
+   */
+  panel_name: string;
+  /**
+   * The panel's public URL.
+   */
+  panel_url: string;
+  /**
+   * The IANA timezone.
+   */
+  timezone: string;
+};
+
+/**
+ * One catalog event.
+ */
+export type EventView = {
+  /**
+   * The human label.
+   */
+  label: string;
+  /**
+   * The event name.
+   */
+  name: string;
+};
+
+/**
+ * Extension host and hub settings.
+ */
+export type ExtensionsSettingsResponse = {
+  /**
+   * Whether extension errors are surfaced in development mode.
+   */
+  development_mode: boolean;
+  /**
+   * Whether a hub token is stored.
+   */
+  hub_token_set: boolean;
+  /**
+   * The extension hub URL.
+   */
+  hub_url: string;
+  /**
+   * The extension hub username.
+   */
+  hub_username: string;
+  /**
+   * The largest import package, in bytes.
+   */
+  import_size_limit_bytes: number;
+  /**
+   * Whether extensions load in safe mode.
+   */
+  safe_mode: boolean;
+};
+
+/**
  * What a caller posts to fail a backup.
  */
 export type FailBackup = {
@@ -2442,6 +4118,24 @@ export type FailTask = {
    * The error text.
    */
   reason: string;
+};
+
+/**
+ * The feature quotas in an exported server configuration.
+ */
+export type FeatureLimitsView = {
+  /**
+   * Maximum allocations.
+   */
+  allocations: number;
+  /**
+   * Maximum backups.
+   */
+  backups: number;
+  /**
+   * Maximum databases.
+   */
+  databases: number;
 };
 
 /**
@@ -2475,13 +4169,29 @@ export type FeaturesView = {
  */
 export type FileEntryView = {
   /**
-   * The content, when uploaded or downloaded.
+   * The content, when a single file is uploaded.
    */
   content?: string | null;
+  /**
+   * Whether the node lets the file manager overwrite the entry.
+   */
+  editable: boolean;
   /**
    * Whether it is a directory.
    */
   is_dir: boolean;
+  /**
+   * `file`, `directory`, or `symlink`.
+   */
+  kind: string;
+  /**
+   * Modification time in milliseconds since the Unix epoch.
+   */
+  modified_at_unix_ms: number;
+  /**
+   * The last path component.
+   */
+  name: string;
   /**
    * The absolute path.
    */
@@ -2575,6 +4285,52 @@ export type ForwardingView = {
 };
 
 /**
+ * General display and client settings.
+ */
+export type GeneralSettingsResponse = {
+  /**
+   * Whether clients may create allocations.
+   */
+  allocation_creation_enabled: boolean;
+  /**
+   * The client allocation port range.
+   */
+  allocation_port_range: PortRangeResponse;
+  /**
+   * Whether clients may add allocations.
+   */
+  client_allocations_enabled: boolean;
+  /**
+   * Whether clients may manage databases.
+   */
+  client_databases_enabled: boolean;
+  /**
+   * `binary` or `decimal`.
+   */
+  display_units: string;
+  /**
+   * `normal` or `wide`.
+   */
+  display_width: string;
+  /**
+   * Whether owners may edit server descriptions.
+   */
+  editable_server_descriptions: boolean;
+  /**
+   * The file edit limit, in bytes.
+   */
+  file_edit_limit_bytes: number;
+  /**
+   * `side` or `top`.
+   */
+  navigation_layout: string;
+  /**
+   * The transfer batch timeout, in minutes.
+   */
+  transfer_batch_timeout_minutes: number;
+};
+
+/**
  * What an administrator posts to grant support access.
  */
 export type GrantSupportAccess = {
@@ -2634,6 +4390,46 @@ export type HandoffView = {
    * The token.
    */
   token: string;
+};
+
+/**
+ * One health check as the API renders it.
+ */
+export type HealthCheckView = {
+  /**
+   * The stable check identifier.
+   */
+  id: string;
+  /**
+   * The explanation shown beside the check.
+   */
+  message: string;
+  /**
+   * `ok`, `warning`, `failed`, or `skipped`.
+   */
+  status: string;
+  /**
+   * The check title.
+   */
+  title: string;
+};
+
+/**
+ * The complete health report as the API renders it.
+ */
+export type HealthReportView = {
+  /**
+   * When the checks ran.
+   */
+  checked_at: string;
+  /**
+   * Every check result.
+   */
+  checks: Array<HealthCheckView>;
+  /**
+   * The overall status: `ok`, `warning`, or `failed`.
+   */
+  status: string;
 };
 
 /**
@@ -2731,6 +4527,41 @@ export type HostnameView = {
 };
 
 /**
+ * What a caller posts to upload a server icon.
+ */
+export type IconRequest = {
+  /**
+   * The icon data.
+   */
+  icon: string;
+};
+
+/**
+ * What an administrator posts to import an egg from the catalog or a URL.
+ */
+export type ImportEggRequest = {
+  /**
+   * Catalog entry identifier to import.
+   */
+  identifier?: string | null;
+  /**
+   * URL of an egg document to import.
+   */
+  url?: string | null;
+};
+
+/**
+ * What a caller posts to import a schedule: a document or a URL serving one.
+ */
+export type ImportScheduleRequest = {
+  document?: ScheduleDocumentView | null;
+  /**
+   * A URL that serves a schedule document.
+   */
+  url?: string | null;
+};
+
+/**
  * One import source as the API renders it; credentials are never returned.
  */
 export type ImportSourceView = {
@@ -2797,6 +4628,70 @@ export type InstallCertificate = {
 };
 
 /**
+ * The install output of one server.
+ */
+export type InstallLogsView = {
+  /**
+   * The latest install output.
+   */
+  logs: string;
+};
+
+/**
+ * The install script as a request body.
+ */
+export type InstallScriptRequest = {
+  /**
+   * The container image the installer runs in.
+   */
+  container: string;
+  /**
+   * The entrypoint command inside the installer container.
+   */
+  entrypoint: string;
+  /**
+   * Whether the installer runs privileged.
+   */
+  privileged?: boolean;
+  /**
+   * The script body.
+   */
+  script: string;
+};
+
+/**
+ * The install script as the API renders it.
+ */
+export type InstallScriptView = {
+  /**
+   * The container image the installer runs in.
+   */
+  container: string;
+  /**
+   * The entrypoint command inside the installer container.
+   */
+  entrypoint: string;
+  /**
+   * Whether the installer runs privileged.
+   */
+  privileged: boolean;
+  /**
+   * The script body.
+   */
+  script: string;
+};
+
+/**
+ * What an administrator posts to mark a server installed or uninstalled.
+ */
+export type InstallStateRequest = {
+  /**
+   * Whether the server is installed.
+   */
+  installed: boolean;
+};
+
+/**
  * The install task started by `POST /servers/{id}/installers`.
  */
 export type InstallTaskView = {
@@ -2832,6 +4727,56 @@ export type InstalledApplicationView = {
    * The server.
    */
   server_id: string;
+};
+
+/**
+ * What completion produced.
+ */
+export type InstallerCompletionView = {
+  /**
+   * The created Root Admin account.
+   */
+  admin_user_id: string;
+  /**
+   * The catalog eggs the installer started installing.
+   */
+  eggs: Array<string>;
+  /**
+   * Whether the panel is installed.
+   */
+  installed: boolean;
+};
+
+/**
+ * The installer status the first screen reads.
+ */
+export type InstallerStatusView = {
+  /**
+   * The languages the installer offers.
+   */
+  languages: Array<string>;
+  /**
+   * The requirement check results.
+   */
+  requirements: RequirementsView;
+  /**
+   * The steps, in order.
+   */
+  steps: Array<InstallerStepView>;
+};
+
+/**
+ * One installer step.
+ */
+export type InstallerStepView = {
+  /**
+   * The step's identifier.
+   */
+  id: string;
+  /**
+   * The step's title.
+   */
+  title: string;
 };
 
 /**
@@ -3045,6 +4990,18 @@ export type KeymapView = {
 };
 
 /**
+ * What an administrator posts to replace Docker labels.
+ */
+export type LabelsRequest = {
+  /**
+   * The labels.
+   */
+  labels: {
+    [key: string]: string;
+  };
+};
+
+/**
  * One load balancer member as the API renders it.
  */
 export type LbMemberView = {
@@ -3213,6 +5170,88 @@ export type LockRequest = {
 };
 
 /**
+ * Log configuration as a request body.
+ */
+export type LogConfigurationRequest = {
+  /**
+   * The directory holding rotated logs.
+   */
+  directory?: string | null;
+  /**
+   * The log file path relative to the server directory.
+   */
+  location?: string | null;
+};
+
+/**
+ * Where the server writes its logs.
+ */
+export type LogConfigurationView = {
+  /**
+   * The directory holding rotated logs.
+   */
+  directory?: string | null;
+  /**
+   * The log file path relative to the server directory.
+   */
+  location?: string | null;
+};
+
+/**
+ * One panel log file's level counts as the API renders them.
+ */
+export type LogLevelsView = {
+  /**
+   * Lines logged at debug level.
+   */
+  debug: number;
+  /**
+   * Lines logged at error level.
+   */
+  error: number;
+  /**
+   * Lines logged at info level.
+   */
+  info: number;
+  /**
+   * Lines logged at trace level.
+   */
+  trace: number;
+  /**
+   * Lines logged at warning level.
+   */
+  warning: number;
+};
+
+/**
+ * The tail of one panel log file as the API renders it.
+ */
+export type LogTailView = {
+  /**
+   * The most recent lines, oldest first.
+   */
+  lines: Array<string>;
+  /**
+   * The file name.
+   */
+  name: string;
+};
+
+/**
+ * The link returned after uploading a panel log.
+ */
+export type LogUploadView = {
+  /**
+   * The uploaded file name.
+   */
+  name: string;
+  /**
+   * The link the support endpoint returned.
+   */
+  url: string;
+};
+
+/**
  * What a caller posts to log in.
  */
 export type LoginRequest = {
@@ -3238,6 +5277,66 @@ export type LoginRequest = {
  * Either an authenticated session or a two-factor challenge.
  */
 export type LoginResponse = SessionView | ChallengeView;
+
+/**
+ * Mail notification toggles.
+ */
+export type MailNotificationsResponse = {
+  /**
+   * Account-created toggle.
+   */
+  account_created: boolean;
+  /**
+   * Master toggle.
+   */
+  enabled: boolean;
+  /**
+   * Install-completed toggle.
+   */
+  install_completed: boolean;
+  /**
+   * Reinstall-completed toggle.
+   */
+  reinstall_completed: boolean;
+  /**
+   * Subuser-added toggle.
+   */
+  subuser_added: boolean;
+  /**
+   * Subuser-removed toggle.
+   */
+  subuser_removed: boolean;
+};
+
+/**
+ * Mail notification toggle updates.
+ */
+export type MailNotificationsUpdateDto = {
+  /**
+   * Account-created toggle.
+   */
+  account_created?: boolean | null;
+  /**
+   * Master toggle.
+   */
+  enabled?: boolean | null;
+  /**
+   * Install-completed toggle.
+   */
+  install_completed?: boolean | null;
+  /**
+   * Reinstall-completed toggle.
+   */
+  reinstall_completed?: boolean | null;
+  /**
+   * Subuser-added toggle.
+   */
+  subuser_added?: boolean | null;
+  /**
+   * Subuser-removed toggle.
+   */
+  subuser_removed?: boolean | null;
+};
 
 /**
  * The mail send result.
@@ -3346,6 +5445,122 @@ export type MigrateRequest = {
 };
 
 /**
+ * Miscellaneous display and captcha settings.
+ */
+export type MiscellaneousSettingsResponse = {
+  /**
+   * The avatar provider.
+   */
+  avatar_provider: string;
+  /**
+   * Avatar providers an administrator may select.
+   */
+  avatar_providers: Array<string>;
+  /**
+   * Whether avatar uploads are enabled.
+   */
+  avatar_uploads_enabled: boolean;
+  /**
+   * Whether captcha is enabled.
+   */
+  captcha_enabled: boolean;
+  /**
+   * The captcha provider name.
+   */
+  captcha_provider: string;
+  /**
+   * Captcha providers an administrator may select.
+   */
+  captcha_providers: Array<string>;
+};
+
+/**
+ * The body that attaches a mount to a server.
+ */
+export type MountAssociation = {
+  /**
+   * The mount id.
+   */
+  mount_id: string;
+};
+
+/**
+ * The body that creates or replaces a mount.
+ */
+export type MountRequest = {
+  /**
+   * The optional description.
+   */
+  description?: string | null;
+  /**
+   * The unique display name.
+   */
+  name: string;
+  /**
+   * Whether the server mounts it read-only.
+   */
+  read_only?: boolean;
+  /**
+   * The source path on the node.
+   */
+  source: string;
+  /**
+   * The target path inside the server.
+   */
+  target: string;
+  /**
+   * Whether a server user may attach it.
+   */
+  user_mountable?: boolean;
+};
+
+/**
+ * One mount as the API renders it.
+ */
+export type MountView = {
+  /**
+   * The optional description.
+   */
+  description?: string | null;
+  /**
+   * The eggs the mount is restricted to.
+   */
+  eggs: Array<string>;
+  /**
+   * The mount id.
+   */
+  id: string;
+  /**
+   * The unique display name.
+   */
+  name: string;
+  /**
+   * The nodes the mount is restricted to.
+   */
+  nodes: Array<string>;
+  /**
+   * Whether the server mounts it read-only.
+   */
+  read_only: boolean;
+  /**
+   * The servers the mount is attached to directly.
+   */
+  servers: Array<string>;
+  /**
+   * The source path on the node.
+   */
+  source: string;
+  /**
+   * The target path inside the server.
+   */
+  target: string;
+  /**
+   * Whether a server user may attach it.
+   */
+  user_mountable: boolean;
+};
+
+/**
  * One NAT gateway as the API renders it.
  */
 export type NatView = {
@@ -3408,6 +5623,236 @@ export type NewRoleRequest = {
 };
 
 /**
+ * A batch of daemon-reported events.
+ */
+export type NodeActivityBatch = {
+  /**
+   * The reported events.
+   */
+  events: Array<NodeActivityItem>;
+};
+
+/**
+ * One daemon-reported activity event.
+ */
+export type NodeActivityItem = {
+  /**
+   * The reported actor.
+   */
+  actor_id?: string | null;
+  /**
+   * The optional description.
+   */
+  description?: string | null;
+  /**
+   * The event name.
+   */
+  event: string;
+  /**
+   * The reported client address.
+   */
+  ip?: string | null;
+  /**
+   * Event-specific properties.
+   */
+  properties?: unknown;
+  /**
+   * The server the event concerns.
+   */
+  server: string;
+  /**
+   * The reported timestamp.
+   */
+  timestamp?: string | null;
+};
+
+/**
+ * The result of ingesting a batch.
+ */
+export type NodeActivityReport = {
+  /**
+   * How many events were stored.
+   */
+  stored: number;
+};
+
+/**
+ * The body that associates a mount with a node.
+ */
+export type NodeAssociation = {
+  /**
+   * The node id.
+   */
+  node_id: string;
+};
+
+/**
+ * A node's configuration document.
+ */
+export type NodeConfigurationView = {
+  /**
+   * Directory holding server volumes.
+   */
+  base_directory: string;
+  /**
+   * Whether the daemon sits behind a TLS-terminating proxy.
+   */
+  behind_proxy: boolean;
+  /**
+   * The CA certificate nodes trust.
+   */
+  ca_certificate: string;
+  /**
+   * The node credential, or its redaction marker.
+   */
+  credential?: string | null;
+  /**
+   * When the credential expires.
+   */
+  credential_expires_at?: string | null;
+  /**
+   * The credential scope.
+   */
+  credential_scope?: string | null;
+  /**
+   * Port clients reach the daemon on.
+   */
+  daemon_connect_port: number;
+  /**
+   * Port the daemon listens on.
+   */
+  daemon_listen_port: number;
+  /**
+   * Port the SFTP service listens on.
+   */
+  daemon_sftp_port: number;
+  /**
+   * Optional operator description.
+   */
+  description?: string | null;
+  /**
+   * The one-time enrollment token, or its redaction marker.
+   */
+  enrollment_token?: string | null;
+  /**
+   * When the enrollment token expires.
+   */
+  enrollment_token_expires_at?: string | null;
+  /**
+   * Host or IP the agent listens on.
+   */
+  hostname: string;
+  /**
+   * The node id.
+   */
+  id: string;
+  /**
+   * The operator-facing name.
+   */
+  name: string;
+  /**
+   * The panel's public base URL.
+   */
+  panel_url: string;
+  /**
+   * The agent's gRPC port.
+   */
+  port: number;
+  /**
+   * Whether the node is offered for automatic deployment.
+   */
+  public: boolean;
+  /**
+   * Scheme the daemon API uses.
+   */
+  scheme: string;
+  /**
+   * Optional hostname advertised for SFTP.
+   */
+  sftp_alias?: string | null;
+  /**
+   * Tags used to match deployment requests.
+   */
+  tags: Array<string>;
+  /**
+   * Upload size limit in bytes.
+   */
+  upload_size_bytes: number;
+};
+
+/**
+ * A freshly issued node credential.
+ */
+export type NodeCredentialView = {
+  /**
+   * The credential secret.
+   */
+  credential: string;
+  /**
+   * When the credential expires.
+   */
+  expires_at: string;
+  /**
+   * The credential scope.
+   */
+  scope: string;
+};
+
+/**
+ * A copyable deployment command and the credentials it carries.
+ */
+export type NodeDeploymentView = {
+  /**
+   * The shell command an operator runs on the node.
+   */
+  command: string;
+  /**
+   * The node credential.
+   */
+  credential: string;
+  /**
+   * When the credential expires.
+   */
+  credential_expires_at: string;
+  /**
+   * The credential scope.
+   */
+  credential_scope: string;
+  /**
+   * When the enrollment token expires.
+   */
+  enrollment_expires_at: string;
+  /**
+   * The one-time enrollment token.
+   */
+  enrollment_token: string;
+  /**
+   * The node id.
+   */
+  node_id: string;
+  /**
+   * The panel's public base URL.
+   */
+  panel_url: string;
+};
+
+/**
+ * Recent node log lines and endpoint information.
+ */
+export type NodeDiagnosticsView = {
+  /**
+   * Endpoint information, keyed by name.
+   */
+  endpoints: {
+    [key: string]: string;
+  };
+  /**
+   * Recent log lines, oldest first.
+   */
+  log_lines: Array<string>;
+};
+
+/**
  * One node's firewall as the API renders it.
  */
 export type NodeFirewallView = {
@@ -3466,9 +5911,123 @@ export type NodeHealthView = {
 };
 
 /**
+ * A node's overview: version, host facts, utilization, and IP addresses.
+ */
+export type NodeOverviewView = {
+  /**
+   * IP addresses assigned to the host.
+   */
+  ip_addresses: Array<string>;
+  /**
+   * Instance kinds the node serves.
+   */
+  supported_kinds: Array<string>;
+  /**
+   * System information about the host.
+   */
+  system_info: NodeSystemInfoView;
+  /**
+   * Resource utilization.
+   */
+  utilization: UtilizationView;
+  /**
+   * The agent's software version.
+   */
+  version: string;
+};
+
+/**
+ * Whether a node update reached its agent.
+ */
+export type NodePushView = {
+  /**
+   * Why the push failed, when it did.
+   */
+  error?: string | null;
+  /**
+   * Whether the configuration was pushed.
+   */
+  pushed: boolean;
+};
+
+/**
+ * System information about a node's host.
+ */
+export type NodeSystemInfoView = {
+  /**
+   * The CPU architecture.
+   */
+  architecture: string;
+  /**
+   * Logical CPU cores.
+   */
+  cpu_cores: number;
+  /**
+   * The CPU model.
+   */
+  cpu_model: string;
+  /**
+   * Total disk space in gigabytes.
+   */
+  disk_total_gb: number;
+  /**
+   * The host's name.
+   */
+  hostname: string;
+  /**
+   * The kernel version.
+   */
+  kernel: string;
+  /**
+   * Total memory in megabytes.
+   */
+  memory_total_mb: number;
+  /**
+   * The operating system distribution or name.
+   */
+  os: string;
+};
+
+/**
  * One node as the API renders it.
  */
 export type NodeView = {
+  /**
+   * Directory holding server volumes.
+   */
+  base_directory: string;
+  /**
+   * Whether the daemon sits behind a TLS-terminating proxy.
+   */
+  behind_proxy: boolean;
+  /**
+   * Total CPU cores; zero means unknown.
+   */
+  cpu_cores: number;
+  /**
+   * CPU overallocation percentage; `-1` means unlimited.
+   */
+  cpu_overallocate_percent: number;
+  /**
+   * Port clients reach the daemon on.
+   */
+  daemon_connect_port: number;
+  /**
+   * Port the daemon listens on.
+   */
+  daemon_listen_port: number;
+  /**
+   * Port the SFTP service listens on.
+   */
+  daemon_sftp_port: number;
+  /**
+   * Optional operator description.
+   */
+  description?: string | null;
+  /**
+   * Disk overallocation percentage; `-1` means unlimited.
+   */
+  disk_overallocate_percent: number;
   /**
    * Total disk, in gigabytes; zero means unknown.
    */
@@ -3494,6 +6053,10 @@ export type NodeView = {
    */
   location: string;
   /**
+   * Memory overallocation percentage; `-1` means unlimited.
+   */
+  memory_overallocate_percent: number;
+  /**
    * Total memory, in megabytes; zero means unknown.
    */
   memory_total_mb: number;
@@ -3506,9 +6069,30 @@ export type NodeView = {
    */
   port: number;
   /**
+   * Whether the node is offered for automatic deployment.
+   */
+  public: boolean;
+  push?: NodePushView | null;
+  /**
+   * Scheme the daemon API uses.
+   */
+  scheme: string;
+  /**
+   * Optional hostname advertised for SFTP.
+   */
+  sftp_alias?: string | null;
+  /**
    * The derived connection status.
    */
   status: string;
+  /**
+   * Tags used to match deployment requests.
+   */
+  tags: Array<string>;
+  /**
+   * Upload size limit in bytes; zero uses the node default.
+   */
+  upload_size_bytes: number;
 };
 
 /**
@@ -3548,6 +6132,34 @@ export type NoticeView = {
 };
 
 /**
+ * One user's notification preferences for one server.
+ */
+export type NotificationPreferenceView = {
+  /**
+   * Whether manual backup completions notify the user.
+   */
+  manual_backup: boolean;
+  /**
+   * Whether scheduled backup completions notify the user.
+   */
+  scheduled_backup: boolean;
+};
+
+/**
+ * An OAuth provider an extension contributes to the provider catalog.
+ */
+export type OAuthProviderView = {
+  /**
+   * The human label.
+   */
+  label: string;
+  /**
+   * The provider slug.
+   */
+  name: string;
+};
+
+/**
  * What a caller posts to open a terminal.
  */
 export type OpenTerminal = {
@@ -3555,6 +6167,38 @@ export type OpenTerminal = {
    * `shell` or `podman`.
    */
   runtime?: string;
+};
+
+/**
+ * Activity, webhook, rate limit, and dashboard settings.
+ */
+export type OperationsSettingsResponse = {
+  /**
+   * Whether server feeds hide administrator actions.
+   */
+  activity_hide_admin: boolean;
+  /**
+   * How many days activity records are kept.
+   */
+  activity_retention_days: number;
+  /**
+   * Whether the dashboard shows update controls.
+   */
+  dashboard_update_entry: boolean;
+  /**
+   * Per-action rate limits keyed by action name.
+   */
+  rate_limits: {
+    [key: string]: RateLimitResponse;
+  };
+  /**
+   * How many days webhook deliveries are kept.
+   */
+  webhook_retention_days: number;
+  /**
+   * How long a webhook delivery may take, in seconds.
+   */
+  webhook_timeout_seconds: number;
 };
 
 /**
@@ -3657,6 +6301,10 @@ export type PageOfAllocationView = {
    * The items on this page.
    */
   data: Array<{
+    /**
+     * The optional operator alias.
+     */
+    alias?: string | null;
     /**
      * The allocation id.
      */
@@ -3817,6 +6465,51 @@ export type PageOfAuditLogView = {
  * resource crate names in `#[utoipa::path]`, which is why the item type is a
  * parameter rather than a field.
  */
+export type PageOfBackupHostView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The visible configuration, when the caller may update hosts.
+     */
+    configuration?: {
+      [key: string]: string;
+    } | null;
+    /**
+     * Whether the host is global.
+     */
+    global: boolean;
+    /**
+     * The host id.
+     */
+    id: string;
+    /**
+     * The display name.
+     */
+    name: string;
+    /**
+     * The associated node ids.
+     */
+    nodes: Array<string>;
+    /**
+     * The storage schema.
+     */
+    schema: string;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
 export type PageOfBackupPlanView = {
   /**
    * The items on this page.
@@ -3909,6 +6602,120 @@ export type PageOfBaremetalView = {
      * Whether the server is powered on.
      */
     powered_on: boolean;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfCatalogEntryView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The egg author.
+     */
+    author: string;
+    /**
+     * What the egg runs.
+     */
+    description: string;
+    /**
+     * Features the egg declares.
+     */
+    features: Array<string>;
+    /**
+     * Icon URL or identifier.
+     */
+    icon?: string | null;
+    /**
+     * The egg identifier slug.
+     */
+    identifier: string;
+    /**
+     * The operator-facing name.
+     */
+    name: string;
+    /**
+     * Free-form tags.
+     */
+    tags: Array<string>;
+    /**
+     * Where the egg document can be downloaded.
+     */
+    url: string;
+    /**
+     * The advertised document version.
+     */
+    version: string;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfDatabaseHostView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * How many databases live on the host.
+     */
+    database_count: number;
+    /**
+     * Whether the host reached its maximum database count.
+     */
+    full: boolean;
+    /**
+     * Whether administrator credentials are stored.
+     */
+    has_credentials: boolean;
+    /**
+     * The host name or address.
+     */
+    hostname: string;
+    /**
+     * The host id.
+     */
+    id: string;
+    /**
+     * The maximum database count; zero means unlimited.
+     */
+    max_databases: number;
+    /**
+     * The display name.
+     */
+    name: string;
+    /**
+     * The associated node ids.
+     */
+    nodes: Array<string>;
+    /**
+     * The TCP port.
+     */
+    port: number;
+    /**
+     * The administrator user name.
+     */
+    username: string;
   }>;
   /**
    * Where this page sits in the whole.
@@ -4195,6 +7002,100 @@ export type PageOfDnsZoneView = {
      * The default TTL.
      */
     ttl: number;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
+export type PageOfEggView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * Author name.
+     */
+    author: string;
+    /**
+     * Configuration files, inherited from the parent when unset.
+     */
+    config_files?: Array<ConfigFileView> | null;
+    /**
+     * Description.
+     */
+    description: string;
+    /**
+     * Docker images the egg may run.
+     */
+    docker_images: Array<string>;
+    /**
+     * Supported feature names.
+     */
+    features: Array<string>;
+    /**
+     * Files hidden from the file manager.
+     */
+    file_denylist: Array<string>;
+    /**
+     * Whether outbound traffic uses the primary allocation.
+     */
+    force_outgoing_ip: boolean;
+    /**
+     * Icon URL or identifier.
+     */
+    icon?: string | null;
+    /**
+     * The egg id.
+     */
+    id: string;
+    /**
+     * Unique identifier.
+     */
+    identifier: string;
+    install_script?: InstallScriptView | null;
+    log_configuration?: LogConfigurationView | null;
+    /**
+     * Operator-facing name.
+     */
+    name: string;
+    /**
+     * Parent egg, when set.
+     */
+    parent_id?: string | null;
+    /**
+     * Startup commands.
+     */
+    startup_commands: Array<string>;
+    startup_detection?: StartupDetectionView | null;
+    /**
+     * Stop command or `^`-prefixed signal, inherited when unset.
+     */
+    stop_command?: string | null;
+    /**
+     * Free-form tags.
+     */
+    tags: Array<string>;
+    /**
+     * Version advertised by the update URL when newer.
+     */
+    update_available?: string | null;
+    /**
+     * URL the panel checks for updates.
+     */
+    update_url?: string | null;
+    /**
+     * Egg definition version.
+     */
+    version: string;
   }>;
   /**
    * Where this page sits in the whole.
@@ -4662,11 +7563,106 @@ export type PageOfMemberView = {
  * resource crate names in `#[utoipa::path]`, which is why the item type is a
  * parameter rather than a field.
  */
+export type PageOfMountView = {
+  /**
+   * The items on this page.
+   */
+  data: Array<{
+    /**
+     * The optional description.
+     */
+    description?: string | null;
+    /**
+     * The eggs the mount is restricted to.
+     */
+    eggs: Array<string>;
+    /**
+     * The mount id.
+     */
+    id: string;
+    /**
+     * The unique display name.
+     */
+    name: string;
+    /**
+     * The nodes the mount is restricted to.
+     */
+    nodes: Array<string>;
+    /**
+     * Whether the server mounts it read-only.
+     */
+    read_only: boolean;
+    /**
+     * The servers the mount is attached to directly.
+     */
+    servers: Array<string>;
+    /**
+     * The source path on the node.
+     */
+    source: string;
+    /**
+     * The target path inside the server.
+     */
+    target: string;
+    /**
+     * Whether a server user may attach it.
+     */
+    user_mountable: boolean;
+  }>;
+  /**
+   * Where this page sits in the whole.
+   */
+  meta: PageMeta;
+};
+
+/**
+ * A page of `T`, as `utoipa` needs it named for a response body.
+ *
+ * The generic [`Page`] is what the handlers build; this is the schema a
+ * resource crate names in `#[utoipa::path]`, which is why the item type is a
+ * parameter rather than a field.
+ */
 export type PageOfNodeView = {
   /**
    * The items on this page.
    */
   data: Array<{
+    /**
+     * Directory holding server volumes.
+     */
+    base_directory: string;
+    /**
+     * Whether the daemon sits behind a TLS-terminating proxy.
+     */
+    behind_proxy: boolean;
+    /**
+     * Total CPU cores; zero means unknown.
+     */
+    cpu_cores: number;
+    /**
+     * CPU overallocation percentage; `-1` means unlimited.
+     */
+    cpu_overallocate_percent: number;
+    /**
+     * Port clients reach the daemon on.
+     */
+    daemon_connect_port: number;
+    /**
+     * Port the daemon listens on.
+     */
+    daemon_listen_port: number;
+    /**
+     * Port the SFTP service listens on.
+     */
+    daemon_sftp_port: number;
+    /**
+     * Optional operator description.
+     */
+    description?: string | null;
+    /**
+     * Disk overallocation percentage; `-1` means unlimited.
+     */
+    disk_overallocate_percent: number;
     /**
      * Total disk, in gigabytes; zero means unknown.
      */
@@ -4692,6 +7688,10 @@ export type PageOfNodeView = {
      */
     location: string;
     /**
+     * Memory overallocation percentage; `-1` means unlimited.
+     */
+    memory_overallocate_percent: number;
+    /**
      * Total memory, in megabytes; zero means unknown.
      */
     memory_total_mb: number;
@@ -4704,9 +7704,30 @@ export type PageOfNodeView = {
      */
     port: number;
     /**
+     * Whether the node is offered for automatic deployment.
+     */
+    public: boolean;
+    push?: NodePushView | null;
+    /**
+     * Scheme the daemon API uses.
+     */
+    scheme: string;
+    /**
+     * Optional hostname advertised for SFTP.
+     */
+    sftp_alias?: string | null;
+    /**
      * The derived connection status.
      */
     status: string;
+    /**
+     * Tags used to match deployment requests.
+     */
+    tags: Array<string>;
+    /**
+     * Upload size limit in bytes; zero uses the node default.
+     */
+    upload_size_bytes: number;
   }>;
   /**
    * Where this page sits in the whole.
@@ -5032,6 +8053,14 @@ export type PageOfServerView = {
      */
     advanced: AdvancedView;
     /**
+     * Maximum allocations.
+     */
+    allocation_limit: number;
+    /**
+     * Maximum backups.
+     */
+    backup_limit: number;
+    /**
      * Monthly bandwidth allowance in gigabytes; zero means unlimited.
      */
     bandwidth_limit_gb: number;
@@ -5048,17 +8077,47 @@ export type PageOfServerView = {
      */
     cores: number;
     /**
+     * CPU percentage limit.
+     */
+    cpu_percent: number;
+    /**
+     * Pinned CPU threads.
+     */
+    cpu_threads?: string | null;
+    /**
+     * Maximum databases.
+     */
+    database_limit: number;
+    /**
+     * The operator-facing description, when set.
+     */
+    description?: string | null;
+    /**
      * Disk, in gigabytes.
      */
     disk_gb: number;
+    /**
+     * Docker labels attached to the instance.
+     */
+    docker_labels: {
+      [key: string]: string;
+    };
     /**
      * Why it failed, when it did.
      */
     error_reason?: string | null;
     /**
+     * The external identifier, when set.
+     */
+    external_id?: string | null;
+    /**
      * The guest hostname, when set.
      */
     hostname?: string | null;
+    /**
+     * The server icon, when set.
+     */
+    icon?: string | null;
     /**
      * The server id.
      */
@@ -5067,6 +8126,18 @@ export type PageOfServerView = {
      * The image it was created from.
      */
     image: string;
+    /**
+     * When the server was marked installed.
+     */
+    install_time?: string | null;
+    /**
+     * Whether the server is marked installed.
+     */
+    installed: boolean;
+    /**
+     * Relative IO weight.
+     */
+    io_weight: number;
     /**
      * The ISO the server was created from, when any.
      */
@@ -5095,6 +8166,10 @@ export type PageOfServerView = {
      * Notes attached to the server.
      */
     notes: string;
+    /**
+     * Whether the OOM killer is enabled.
+     */
+    oom_killer: boolean;
     /**
      * The owning organization, when the server is organization-owned.
      */
@@ -5125,6 +8200,14 @@ export type PageOfServerView = {
     rescue_enabled: boolean;
     self_shutdown?: SelfShutdownView | null;
     /**
+     * The eight-character short identifier.
+     */
+    short_id: string;
+    /**
+     * Whether install scripts are skipped.
+     */
+    skip_install_scripts: boolean;
+    /**
      * The download cap in Mbps; zero means unlimited.
      */
     speed_cap_download_mbps: number;
@@ -5144,6 +8227,10 @@ export type PageOfServerView = {
      * Whether the server is suspended.
      */
     suspended: boolean;
+    /**
+     * Swap in megabytes; `-1` means unlimited.
+     */
+    swap_mb: number;
     /**
      * Tags attached to the server.
      */
@@ -5639,6 +8726,24 @@ export type PanelDatabaseBackupView = {
 };
 
 /**
+ * One panel log file as the API renders it.
+ */
+export type PanelLogView = {
+  /**
+   * The level counts across the file.
+   */
+  levels: LogLevelsView;
+  /**
+   * The file name.
+   */
+  name: string;
+  /**
+   * The file size in bytes.
+   */
+  size_bytes: number;
+};
+
+/**
  * The panel's maintenance and update flags.
  */
 export type PanelOperationsView = {
@@ -5647,9 +8752,47 @@ export type PanelOperationsView = {
    */
   maintenance: boolean;
   /**
+   * Whether the dashboard shows update controls.
+   */
+  update_entry_enabled: boolean;
+  /**
    * Whether a panel update is running.
    */
   update_running: boolean;
+};
+
+/**
+ * Runtime panel settings grouped by area.
+ */
+export type PanelSettingsResponse = {
+  /**
+   * Backup throttling.
+   */
+  backup: BackupSettingsResponse;
+  /**
+   * Extension host and hub settings.
+   */
+  extensions: ExtensionsSettingsResponse;
+  /**
+   * General display and client settings.
+   */
+  general: GeneralSettingsResponse;
+  /**
+   * Read-only flags.
+   */
+  locks: SettingsLocksResponse;
+  /**
+   * Mail notification toggles.
+   */
+  mail: MailNotificationsResponse;
+  /**
+   * Avatar and captcha settings.
+   */
+  miscellaneous: MiscellaneousSettingsResponse;
+  /**
+   * Activity, webhook, rate limit, and dashboard settings.
+   */
+  operations: OperationsSettingsResponse;
 };
 
 /**
@@ -5948,6 +9091,34 @@ export type PortMappingView = {
 };
 
 /**
+ * A port range as the API renders it.
+ */
+export type PortRangeResponse = {
+  /**
+   * The last port.
+   */
+  end: number;
+  /**
+   * The first port.
+   */
+  start: number;
+};
+
+/**
+ * A port range update.
+ */
+export type PortRangeUpdate = {
+  /**
+   * The last port.
+   */
+  end: number;
+  /**
+   * The first port.
+   */
+  start: number;
+};
+
+/**
  * One entry of a server's power history.
  */
 export type PowerActionView = {
@@ -5977,6 +9148,60 @@ export type PowerRequest = {
    * `start`, `stop`, `restart` or `kill`.
    */
   action: string;
+};
+
+/**
+ * A node connectivity probe result.
+ */
+export type ProbeView = {
+  /**
+   * Whether the agent answered.
+   */
+  reachable: boolean;
+  /**
+   * Whether the stats WebSocket can connect.
+   */
+  websocket: boolean;
+};
+
+/**
+ * The egg's process configuration as the node reads it.
+ */
+export type ProcessConfigurationView = {
+  /**
+   * The resolved configuration files.
+   */
+  configs: Array<ResolvedConfigFileView>;
+  /**
+   * Where the server writes its logs.
+   */
+  log_configuration: LogConfigurationView;
+  /**
+   * Startup detection lines and ANSI handling.
+   */
+  startup: ProcessStartupView;
+  /**
+   * The stop command or kill signal.
+   */
+  stop: StopConfigurationView;
+};
+
+/**
+ * Startup detection as the node reads it.
+ */
+export type ProcessStartupView = {
+  /**
+   * Lines that mark the server as started.
+   */
+  done: Array<string>;
+  /**
+   * Whether ANSI escape sequences are stripped before matching.
+   */
+  strip_ansi: boolean;
+  /**
+   * Interactive prompts, which the panel does not declare.
+   */
+  user_interaction: Array<string>;
 };
 
 /**
@@ -6140,6 +9365,46 @@ export type PublicBrandingView = {
 };
 
 /**
+ * What an owner posts to pull a remote URL into the server.
+ */
+export type PullFile = {
+  /**
+   * The destination directory.
+   */
+  directory: string;
+  /**
+   * The file name to write.
+   */
+  filename: string;
+  /**
+   * An optional request header.
+   */
+  header?: string;
+  /**
+   * The URL to download.
+   */
+  url: string;
+};
+
+/**
+ * What the queue step posts.
+ */
+export type QueueRequest = {
+  /**
+   * `database`, `redis`, or `sync`.
+   */
+  driver: string;
+  /**
+   * The Redis host, when the driver is Redis.
+   */
+  host?: string | null;
+  /**
+   * The Redis port, when the driver is Redis.
+   */
+  port?: number | null;
+};
+
+/**
  * What a caller posts to queue a task.
  */
 export type QueueTask = {
@@ -6177,6 +9442,34 @@ export type RaidView = {
    * `healthy`, `degraded`, `failed`, or `unknown`.
    */
   status: string;
+};
+
+/**
+ * One action's rate limit.
+ */
+export type RateLimitResponse = {
+  /**
+   * How many requests are allowed in the period.
+   */
+  limit: number;
+  /**
+   * The rolling window, in seconds.
+   */
+  period_seconds: number;
+};
+
+/**
+ * One action's rate limit update.
+ */
+export type RateLimitUpdate = {
+  /**
+   * How many requests are allowed in the period.
+   */
+  limit: number;
+  /**
+   * The rolling window, in seconds.
+   */
+  period_seconds: number;
 };
 
 /**
@@ -6327,6 +9620,30 @@ export type RegisterHook = {
  */
 export type RegisterNode = {
   /**
+   * Directory holding server volumes; defaults to `/var/lib/leaf/volumes`.
+   */
+  base_directory?: string | null;
+  /**
+   * Whether the daemon sits behind a TLS-terminating proxy.
+   */
+  behind_proxy?: boolean;
+  /**
+   * Daemon connect port; defaults to 8080.
+   */
+  daemon_connect_port?: number | null;
+  /**
+   * Daemon listen port; defaults to 8080.
+   */
+  daemon_listen_port?: number | null;
+  /**
+   * SFTP port; defaults to 2022.
+   */
+  daemon_sftp_port?: number | null;
+  /**
+   * Optional operator description.
+   */
+  description?: string | null;
+  /**
    * Host or IP the agent listens on.
    */
   hostname: string;
@@ -6342,6 +9659,26 @@ export type RegisterNode = {
    * The agent's gRPC port.
    */
   port: number;
+  /**
+   * Whether the node is offered for automatic deployment; defaults to true.
+   */
+  public?: boolean | null;
+  /**
+   * Scheme the daemon API uses: `http` or `https`; defaults to `https`.
+   */
+  scheme?: string | null;
+  /**
+   * Optional hostname advertised for SFTP.
+   */
+  sftp_alias?: string | null;
+  /**
+   * Tags used to match deployment requests.
+   */
+  tags?: Array<string>;
+  /**
+   * Upload size limit in bytes; zero uses the node default.
+   */
+  upload_size_bytes?: number | null;
 };
 
 /**
@@ -6447,6 +9784,46 @@ export type RequestPeering = {
 };
 
 /**
+ * One requirement check.
+ */
+export type RequirementView = {
+  /**
+   * What is missing when the check failed.
+   */
+  detail?: string | null;
+  /**
+   * The check's identifier.
+   */
+  key: string;
+  /**
+   * The check's description.
+   */
+  label: string;
+  /**
+   * Whether the check passed.
+   */
+  passed: boolean;
+};
+
+/**
+ * The requirement check results.
+ */
+export type RequirementsView = {
+  /**
+   * The keys of the failing checks.
+   */
+  missing: Array<string>;
+  /**
+   * Whether every check passed.
+   */
+  passed: boolean;
+  /**
+   * Every check.
+   */
+  requirements: Array<RequirementView>;
+};
+
+/**
  * What a caller posts to enable rescue mode.
  */
 export type RescueRequest = {
@@ -6509,6 +9886,46 @@ export type ResizeVolume = {
 };
 
 /**
+ * One configuration file as the node reads it.
+ */
+export type ResolvedConfigFileView = {
+  /**
+   * Whether the node creates the file when missing.
+   */
+  create_file: boolean;
+  /**
+   * The file path relative to the server directory.
+   */
+  file: string;
+  /**
+   * The parser that reads the file.
+   */
+  parser: string;
+  /**
+   * The replacements to apply.
+   */
+  replace: Array<ResolvedReplacementView>;
+};
+
+/**
+ * One replacement as the node reads it.
+ */
+export type ResolvedReplacementView = {
+  /**
+   * The current file value that triggers the replacement, when conditional.
+   */
+  if_value?: string | null;
+  /**
+   * The key to find.
+   */
+  match: string;
+  /**
+   * The replacement text with placeholders resolved.
+   */
+  replace_with: string;
+};
+
+/**
  * The resources of a VPS plan.
  */
 export type ResourcesView = {
@@ -6538,6 +9955,102 @@ export type RestoreDatabase = {
    * The backup content, base64-encoded as the backup endpoint returned it.
    */
   content_base64: string;
+};
+
+/**
+ * What an administrator posts to restore a server from an S3 object key.
+ */
+export type RestoreFromS3Key = {
+  /**
+   * The backup host holding the object.
+   */
+  host_id: string;
+  /**
+   * The object key inside the host's bucket.
+   */
+  key: string;
+  /**
+   * Whether to remove existing files before extracting.
+   */
+  truncate?: boolean;
+};
+
+/**
+ * What an administrator posts to restore a server from a public URL.
+ */
+export type RestoreFromUrl = {
+  /**
+   * Whether to remove existing files before extracting.
+   */
+  truncate?: boolean;
+  /**
+   * The public archive URL.
+   */
+  url: string;
+};
+
+/**
+ * What a caller posts to restore a hosted backup.
+ */
+export type RestoreHostedBackup = {
+  /**
+   * Whether to remove existing files before extracting.
+   */
+  truncate?: boolean;
+};
+
+/**
+ * One restore lifecycle record as the API renders it.
+ */
+export type RestoreView = {
+  /**
+   * The archive location, when known.
+   */
+  archive?: string | null;
+  /**
+   * The backup being restored, when any.
+   */
+  backup_id?: string | null;
+  /**
+   * When the restore finished.
+   */
+  completed_at?: string | null;
+  /**
+   * When the restore was accepted.
+   */
+  created_at: string;
+  /**
+   * The failure reason, when failed.
+   */
+  error?: string | null;
+  /**
+   * The backup host, when hosted.
+   */
+  host_id?: string | null;
+  /**
+   * The restore id.
+   */
+  id: string;
+  /**
+   * The server being restored.
+   */
+  server_id: string;
+  /**
+   * The public archive URL, when the restore downloads from a URL.
+   */
+  source_url?: string | null;
+  /**
+   * When the node started restoring.
+   */
+  started_at?: string | null;
+  /**
+   * `pending`, `running`, `completed` or `failed`.
+   */
+  status: string;
+  /**
+   * Whether existing files are removed first.
+   */
+  truncate: boolean;
 };
 
 /**
@@ -6679,6 +10192,28 @@ export type SampleView = {
    * The value.
    */
   value: number;
+};
+
+/**
+ * What an administrator posts to save the backup settings.
+ */
+export type SaveBackupSettings = {
+  /**
+   * How long an in-progress backup may run before it is pruned, in seconds.
+   */
+  prune_age_seconds?: number | null;
+  /**
+   * Whether a node without an associated host may use a global host.
+   */
+  random_host_selection?: boolean;
+  /**
+   * Creations allowed in the period; zero disables the throttle.
+   */
+  throttle_limit?: number;
+  /**
+   * The period length, in seconds.
+   */
+  throttle_period_seconds?: number;
 };
 
 /**
@@ -6868,6 +10403,182 @@ export type SaveVirtAiOverride = {
 };
 
 /**
+ * A schedule as a portable document.
+ */
+export type ScheduleDocumentView = {
+  /**
+   * Whether the schedule runs at its next run time.
+   */
+  active: boolean;
+  /**
+   * The cron day-of-month field.
+   */
+  day_of_month: string;
+  /**
+   * The cron day-of-week field.
+   */
+  day_of_week: string;
+  /**
+   * The cron hour field.
+   */
+  hour: string;
+  /**
+   * The cron minute field.
+   */
+  minute: string;
+  /**
+   * The cron month field.
+   */
+  month: string;
+  /**
+   * The display name.
+   */
+  name: string;
+  /**
+   * Whether the schedule skips when the server is not online.
+   */
+  online_only: boolean;
+  /**
+   * The tasks in sequence order.
+   */
+  tasks: Array<ScheduleTaskDocumentView>;
+  /**
+   * The IANA time zone name.
+   */
+  timezone: string;
+  /**
+   * The document format version.
+   */
+  version: number;
+};
+
+/**
+ * One task in a portable schedule document.
+ */
+export type ScheduleTaskDocumentView = {
+  /**
+   * The task action.
+   */
+  action: string;
+  /**
+   * Whether a failure lets the next task run.
+   */
+  continue_on_failure: boolean;
+  /**
+   * Seconds to wait after the schedule starts, from 0 to 900.
+   */
+  offset: number;
+  /**
+   * The action payload.
+   */
+  payload: string;
+  /**
+   * Whether the task waits for the server's queue.
+   */
+  queued: boolean;
+};
+
+/**
+ * One schedule task as the API renders it.
+ */
+export type ScheduleTaskView = {
+  /**
+   * The task action.
+   */
+  action: string;
+  /**
+   * Whether a failure lets the next task run.
+   */
+  continue_on_failure: boolean;
+  /**
+   * The task id.
+   */
+  id: string;
+  /**
+   * Seconds to wait after the schedule starts.
+   */
+  offset: number;
+  /**
+   * The action payload.
+   */
+  payload: string;
+  /**
+   * Whether the task waits for the server's queue.
+   */
+  queued: boolean;
+  /**
+   * The 1-based position in the schedule.
+   */
+  sequence: number;
+};
+
+/**
+ * One schedule as the API renders it.
+ */
+export type ScheduleView = {
+  /**
+   * Whether the schedule runs at its next run time.
+   */
+  active: boolean;
+  /**
+   * When the schedule was created.
+   */
+  created_at: string;
+  /**
+   * The cron day-of-month field.
+   */
+  day_of_month: string;
+  /**
+   * The cron day-of-week field.
+   */
+  day_of_week: string;
+  /**
+   * The cron hour field.
+   */
+  hour: string;
+  /**
+   * The schedule id.
+   */
+  id: string;
+  /**
+   * The cron minute field.
+   */
+  minute: string;
+  /**
+   * The cron month field.
+   */
+  month: string;
+  /**
+   * The display name.
+   */
+  name: string;
+  /**
+   * The next computed run.
+   */
+  next_run_at: string;
+  /**
+   * Whether the schedule skips when the server is not online.
+   */
+  online_only: boolean;
+  /**
+   * The server the schedule belongs to.
+   */
+  server_id: string;
+  /**
+   * The schedule's tasks in sequence order.
+   */
+  tasks: Array<ScheduleTaskView>;
+  /**
+   * The IANA time zone name.
+   */
+  timezone: string;
+  /**
+   * When the schedule last changed.
+   */
+  updated_at: string;
+};
+
+/**
  * A search hit.
  */
 export type SearchHitView = {
@@ -7010,6 +10721,16 @@ export type ServerAddressView = {
 };
 
 /**
+ * The body that associates a mount with a server.
+ */
+export type ServerAssociation = {
+  /**
+   * The server id.
+   */
+  server_id: string;
+};
+
+/**
  * A server's bandwidth state as the API renders it.
  */
 export type ServerBandwidthView = {
@@ -7025,6 +10746,89 @@ export type ServerBandwidthView = {
    * Bytes used this month.
    */
   used_bytes: number;
+};
+
+/**
+ * One exported server configuration document.
+ */
+export type ServerConfigurationView = {
+  /**
+   * Virtual CPU cores.
+   */
+  cores: number;
+  /**
+   * Disk, in gigabytes.
+   */
+  disk_gb: number;
+  /**
+   * The egg the server uses, when any.
+   */
+  egg_id?: string | null;
+  /**
+   * The egg variable values.
+   */
+  egg_variables?: {
+    [key: string]: string;
+  };
+  /**
+   * The feature quotas.
+   */
+  feature_limits?: FeatureLimitsView;
+  /**
+   * The image the server runs.
+   */
+  image: string;
+  /**
+   * `vm`, `container` or `game`.
+   */
+  kind: string;
+  /**
+   * Memory, in megabytes.
+   */
+  memory_mb: number;
+  /**
+   * The server name.
+   */
+  name: string;
+  /**
+   * The selected startup command, when any.
+   */
+  startup?: string | null;
+};
+
+/**
+ * One server database as the API renders it. The password field is omitted
+ * when the caller lacks the view-password permission.
+ */
+export type ServerDatabaseView = {
+  /**
+   * The host it lives on.
+   */
+  host_id: string;
+  /**
+   * The database id.
+   */
+  id: string;
+  /**
+   * The connection limit, when set.
+   */
+  max_connections?: number | null;
+  /**
+   * The prefixed database name.
+   */
+  name: string;
+  /**
+   * The plaintext password, when revealed.
+   */
+  password?: string | null;
+  /**
+   * The remote access pattern.
+   */
+  remote: string;
+  /**
+   * The prefixed user name.
+   */
+  username: string;
 };
 
 /**
@@ -7130,6 +10934,14 @@ export type ServerView = {
    */
   advanced: AdvancedView;
   /**
+   * Maximum allocations.
+   */
+  allocation_limit: number;
+  /**
+   * Maximum backups.
+   */
+  backup_limit: number;
+  /**
    * Monthly bandwidth allowance in gigabytes; zero means unlimited.
    */
   bandwidth_limit_gb: number;
@@ -7146,17 +10958,47 @@ export type ServerView = {
    */
   cores: number;
   /**
+   * CPU percentage limit.
+   */
+  cpu_percent: number;
+  /**
+   * Pinned CPU threads.
+   */
+  cpu_threads?: string | null;
+  /**
+   * Maximum databases.
+   */
+  database_limit: number;
+  /**
+   * The operator-facing description, when set.
+   */
+  description?: string | null;
+  /**
    * Disk, in gigabytes.
    */
   disk_gb: number;
+  /**
+   * Docker labels attached to the instance.
+   */
+  docker_labels: {
+    [key: string]: string;
+  };
   /**
    * Why it failed, when it did.
    */
   error_reason?: string | null;
   /**
+   * The external identifier, when set.
+   */
+  external_id?: string | null;
+  /**
    * The guest hostname, when set.
    */
   hostname?: string | null;
+  /**
+   * The server icon, when set.
+   */
+  icon?: string | null;
   /**
    * The server id.
    */
@@ -7165,6 +11007,18 @@ export type ServerView = {
    * The image it was created from.
    */
   image: string;
+  /**
+   * When the server was marked installed.
+   */
+  install_time?: string | null;
+  /**
+   * Whether the server is marked installed.
+   */
+  installed: boolean;
+  /**
+   * Relative IO weight.
+   */
+  io_weight: number;
   /**
    * The ISO the server was created from, when any.
    */
@@ -7193,6 +11047,10 @@ export type ServerView = {
    * Notes attached to the server.
    */
   notes: string;
+  /**
+   * Whether the OOM killer is enabled.
+   */
+  oom_killer: boolean;
   /**
    * The owning organization, when the server is organization-owned.
    */
@@ -7223,6 +11081,14 @@ export type ServerView = {
   rescue_enabled: boolean;
   self_shutdown?: SelfShutdownView | null;
   /**
+   * The eight-character short identifier.
+   */
+  short_id: string;
+  /**
+   * Whether install scripts are skipped.
+   */
+  skip_install_scripts: boolean;
+  /**
    * The download cap in Mbps; zero means unlimited.
    */
   speed_cap_download_mbps: number;
@@ -7242,6 +11108,10 @@ export type ServerView = {
    * Whether the server is suspended.
    */
   suspended: boolean;
+  /**
+   * Swap in megabytes; `-1` means unlimited.
+   */
+  swap_mb: number;
   /**
    * Tags attached to the server.
    */
@@ -7268,6 +11138,20 @@ export type ServiceStateView = {
    * Service name.
    */
   name: string;
+};
+
+/**
+ * What the session step posts.
+ */
+export type SessionRequest = {
+  /**
+   * `database`, `file`, `cookie`, or `redis`.
+   */
+  driver: string;
+  /**
+   * How long a session stays valid, in minutes.
+   */
+  lifetime_minutes?: number;
 };
 
 /**
@@ -7481,6 +11365,24 @@ export type SettingView = {
 };
 
 /**
+ * Which settings are read-only and why.
+ */
+export type SettingsLocksResponse = {
+  /**
+   * Whether the panel runs in demo mode.
+   */
+  demo_mode: boolean;
+  /**
+   * Setting keys locked by the process environment.
+   */
+  locked_fields: Array<string>;
+  /**
+   * Whether the configuration source is marked read-only.
+   */
+  read_only: boolean;
+};
+
+/**
  * Generated SFTP credentials as the API renders them; the password is shown
  * once.
  */
@@ -7522,6 +11424,44 @@ export type SftpLogin = {
 };
 
 /**
+ * What a caller posts to mint a signed transfer URL.
+ */
+export type SignedUrlRequest = {
+  /**
+   * `download` or `upload`.
+   */
+  action: string;
+  /**
+   * The file path.
+   */
+  path: string;
+};
+
+/**
+ * A signed transfer URL and when it expires.
+ */
+export type SignedUrlView = {
+  /**
+   * The expiry instant, RFC 3339.
+   */
+  expires_at: string;
+  /**
+   * The URL that transfers the file without a session.
+   */
+  url: string;
+};
+
+/**
+ * What an administrator posts to toggle install scripts.
+ */
+export type SkipScriptsRequest = {
+  /**
+   * Whether install scripts are skipped.
+   */
+  skip: boolean;
+};
+
+/**
  * One SMART report as the API renders it.
  */
 export type SmartView = {
@@ -7554,6 +11494,114 @@ export type SpeedCapsView = {
 };
 
 /**
+ * Startup detection as a request body.
+ */
+export type StartupDetectionRequest = {
+  /**
+   * Lines that mark the server as started.
+   */
+  done?: Array<string>;
+  /**
+   * Whether ANSI escape sequences are stripped before matching.
+   */
+  strip_ansi?: boolean;
+};
+
+/**
+ * Startup detection as the API renders it.
+ */
+export type StartupDetectionView = {
+  /**
+   * Lines that mark the server as started.
+   */
+  done: Array<string>;
+  /**
+   * Whether ANSI escape sequences are stripped before matching.
+   */
+  strip_ansi: boolean;
+};
+
+/**
+ * One startup variable as the API renders it.
+ */
+export type StartupVariableView = {
+  /**
+   * The egg's default value.
+   */
+  default_value: string;
+  /**
+   * Description.
+   */
+  description: string;
+  /**
+   * Environment variable name.
+   */
+  env_variable: string;
+  /**
+   * Display name.
+   */
+  name: string;
+  /**
+   * Whether the variable is required.
+   */
+  required: boolean;
+  /**
+   * Validation rules.
+   */
+  rules: Array<string>;
+  /**
+   * Sort order.
+   */
+  sort_order: number;
+  /**
+   * Whether users may edit the value.
+   */
+  user_editable: boolean;
+  /**
+   * Whether users may view the value.
+   */
+  user_viewable: boolean;
+  /**
+   * The server's current value.
+   */
+  value: string;
+};
+
+/**
+ * A server's startup settings as the API renders them.
+ */
+export type StartupView = {
+  /**
+   * The egg the server uses, when any.
+   */
+  egg_id?: string | null;
+  /**
+   * The currently selected Docker image.
+   */
+  image: string;
+  /**
+   * The images the egg allows.
+   */
+  images: Array<string>;
+  /**
+   * The startup command with placeholders resolved for display.
+   */
+  resolved_startup: string;
+  /**
+   * The selected startup command.
+   */
+  startup?: string | null;
+  /**
+   * The startup commands the egg allows.
+   */
+  startup_commands: Array<string>;
+  /**
+   * The user-viewable variables.
+   */
+  variables: Array<StartupVariableView>;
+};
+
+/**
  * One stats reading on the wire.
  */
 export type StatsMessage = {
@@ -7566,6 +11614,10 @@ export type StatsMessage = {
    */
   disk_used_gb: number;
   /**
+   * Memory the instance may use, in the configured display units.
+   */
+  memory_limit_display: string;
+  /**
    * Memory the instance may use, in megabytes.
    */
   memory_limit_mb: number;
@@ -7573,6 +11625,30 @@ export type StatsMessage = {
    * Memory in use, in megabytes.
    */
   memory_used_mb: number;
+};
+
+/**
+ * The next step after a validated step.
+ */
+export type StepAdvanceView = {
+  /**
+   * The next step's identifier.
+   */
+  next: string;
+};
+
+/**
+ * The stop command or signal as the node reads it.
+ */
+export type StopConfigurationView = {
+  /**
+   * `command` or `signal`.
+   */
+  type: string;
+  /**
+   * The command text or signal name.
+   */
+  value: string;
 };
 
 /**
@@ -7836,6 +11912,24 @@ export type TotpCode = {
 };
 
 /**
+ * What a node reports about a transfer.
+ */
+export type TransferReport = {
+  /**
+   * The failure reason, when it failed.
+   */
+  error?: string | null;
+  /**
+   * `old` or `new`.
+   */
+  from: string;
+  /**
+   * Whether the transfer succeeded.
+   */
+  success: boolean;
+};
+
+/**
  * What a caller posts to hand a server to a new owner.
  */
 export type TransferServer = {
@@ -7850,6 +11944,92 @@ export type TransferServer = {
 };
 
 /**
+ * What an administrator posts to start a server transfer.
+ */
+export type TransferStartRequest = {
+  /**
+   * The target allocation ids to reserve.
+   */
+  allocations?: Array<string>;
+  /**
+   * The backup identifiers to move.
+   */
+  backups?: Array<string>;
+  /**
+   * The target node id.
+   */
+  target_node: string;
+};
+
+/**
+ * One transfer as the API renders it.
+ */
+export type TransferView = {
+  /**
+   * The reserved target allocations.
+   */
+  allocations: Array<string>;
+  /**
+   * The requested backups.
+   */
+  backups: Array<string>;
+  /**
+   * When the transfer started.
+   */
+  created_at: string;
+  /**
+   * The failure reason, when failed.
+   */
+  error?: string | null;
+  /**
+   * When the transfer finished.
+   */
+  finished_at?: string | null;
+  /**
+   * The transfer id.
+   */
+  id: string;
+  /**
+   * The server being transferred.
+   */
+  server_id: string;
+  /**
+   * The source node.
+   */
+  source_node: string;
+  /**
+   * The transfer status.
+   */
+  status: string;
+  /**
+   * The target node.
+   */
+  target_node: string;
+};
+
+/**
+ * What a caller changes about an allocation.
+ */
+export type UpdateAllocation = {
+  /**
+   * New alias.
+   */
+  alias?: string | null;
+  /**
+   * New operator notes.
+   */
+  notes?: string | null;
+  /**
+   * Whether this becomes the primary allocation.
+   */
+  primary?: boolean | null;
+  /**
+   * Whether the port is shown publicly.
+   */
+  show_port?: boolean | null;
+};
+
+/**
  * The applied version.
  */
 export type UpdateAppliedView = {
@@ -7857,6 +12037,44 @@ export type UpdateAppliedView = {
    * The version applied.
    */
   version: string;
+};
+
+/**
+ * What a caller changes on a backup record.
+ */
+export type UpdateBackup = {
+  /**
+   * Lock or unlock the backup.
+   */
+  locked?: boolean | null;
+  /**
+   * A new display name.
+   */
+  name?: string | null;
+};
+
+/**
+ * What an administrator changes on a backup host.
+ */
+export type UpdateBackupHost = {
+  /**
+   * A replacement configuration.
+   */
+  configuration?: {
+    [key: string]: string;
+  } | null;
+  /**
+   * A new display name.
+   */
+  name?: string | null;
+  /**
+   * Replacement node associations.
+   */
+  nodes?: Array<string> | null;
+  /**
+   * A new storage schema.
+   */
+  schema?: string | null;
 };
 
 /**
@@ -7878,9 +12096,162 @@ export type UpdateCredential = {
 };
 
 /**
+ * What an administrator sends to change a database host.
+ */
+export type UpdateDatabaseHostRequest = {
+  /**
+   * A new host name or address.
+   */
+  hostname?: string | null;
+  /**
+   * A new maximum database count.
+   */
+  max_databases?: number | null;
+  /**
+   * A new display name.
+   */
+  name?: string | null;
+  /**
+   * Replacement node associations.
+   */
+  nodes?: Array<string> | null;
+  /**
+   * A new plaintext password; absent keeps the stored one.
+   */
+  password?: string | null;
+  /**
+   * A new TCP port.
+   */
+  port?: number | null;
+  /**
+   * A new administrator user name.
+   */
+  username?: string | null;
+};
+
+/**
+ * What a caller posts to change the Docker image.
+ */
+export type UpdateDockerImageRequest = {
+  /**
+   * One of the egg's images.
+   */
+  docker_image: string;
+};
+
+/**
+ * What an administrator posts to change an egg.
+ */
+export type UpdateEggRequest = {
+  /**
+   * A new author.
+   */
+  author?: string | null;
+  /**
+   * New configuration files override.
+   */
+  config_files?: Array<ConfigFileRequest> | null;
+  /**
+   * A new description.
+   */
+  description?: string | null;
+  /**
+   * New Docker images.
+   */
+  docker_images?: Array<string> | null;
+  /**
+   * New features.
+   */
+  features?: Array<string> | null;
+  /**
+   * A new file denylist.
+   */
+  file_denylist?: Array<string> | null;
+  /**
+   * A new force-outgoing-IP flag.
+   */
+  force_outgoing_ip?: boolean | null;
+  /**
+   * A new icon.
+   */
+  icon?: string | null;
+  /**
+   * A new identifier.
+   */
+  identifier?: string | null;
+  install_script?: InstallScriptRequest | null;
+  log_configuration?: LogConfigurationRequest | null;
+  /**
+   * A new name.
+   */
+  name?: string | null;
+  /**
+   * A new parent egg.
+   */
+  parent_id?: string | null;
+  /**
+   * New startup commands.
+   */
+  startup_commands?: Array<string> | null;
+  startup_detection?: StartupDetectionRequest | null;
+  /**
+   * A new stop command override.
+   */
+  stop_command?: string | null;
+  /**
+   * New tags.
+   */
+  tags?: Array<string> | null;
+  /**
+   * A new update URL.
+   */
+  update_url?: string | null;
+  /**
+   * A new semantic version.
+   */
+  version?: string | null;
+};
+
+/**
  * What an administrator changes about a node.
  */
 export type UpdateNode = {
+  /**
+   * A new base directory.
+   */
+  base_directory?: string | null;
+  /**
+   * Whether the daemon sits behind a TLS-terminating proxy.
+   */
+  behind_proxy?: boolean | null;
+  /**
+   * Total CPU cores.
+   */
+  cpu_cores?: number | null;
+  /**
+   * CPU overallocation percentage.
+   */
+  cpu_overallocate_percent?: number | null;
+  /**
+   * A new daemon connect port.
+   */
+  daemon_connect_port?: number | null;
+  /**
+   * A new daemon listen port.
+   */
+  daemon_listen_port?: number | null;
+  /**
+   * A new SFTP port.
+   */
+  daemon_sftp_port?: number | null;
+  /**
+   * A new description; blank clears it.
+   */
+  description?: string | null;
+  /**
+   * Disk overallocation percentage.
+   */
+  disk_overallocate_percent?: number | null;
   /**
    * Total disk, in gigabytes.
    */
@@ -7898,6 +12269,10 @@ export type UpdateNode = {
    */
   location?: string | null;
   /**
+   * Memory overallocation percentage.
+   */
+  memory_overallocate_percent?: number | null;
+  /**
    * Total memory, in megabytes.
    */
   memory_total_mb?: number | null;
@@ -7910,9 +12285,195 @@ export type UpdateNode = {
    */
   port?: number | null;
   /**
+   * A new public flag.
+   */
+  public?: boolean | null;
+  /**
+   * A new scheme: `http` or `https`.
+   */
+  scheme?: string | null;
+  /**
+   * A new SFTP alias; blank clears it.
+   */
+  sftp_alias?: string | null;
+  /**
    * The status an administrator sets, which is how maintenance is entered.
    */
   status?: string | null;
+  /**
+   * A new tag set.
+   */
+  tags?: Array<string> | null;
+  /**
+   * A new upload size limit in bytes.
+   */
+  upload_size_bytes?: number | null;
+};
+
+/**
+ * What the user posts to change their preferences for one server.
+ */
+export type UpdateNotificationPreference = {
+  /**
+   * Whether manual backup completions notify the user.
+   */
+  manual_backup: boolean;
+  /**
+   * Whether scheduled backup completions notify the user.
+   */
+  scheduled_backup: boolean;
+};
+
+/**
+ * What an administrator changes about the runtime panel settings.
+ */
+export type UpdatePanelSettings = {
+  /**
+   * Whether server feeds hide administrator actions.
+   */
+  activity_hide_admin?: boolean | null;
+  /**
+   * Activity retention, in days.
+   */
+  activity_retention_days?: number | null;
+  /**
+   * Whether clients may create allocations.
+   */
+  allocation_creation_enabled?: boolean | null;
+  allocation_port_range?: PortRangeUpdate | null;
+  /**
+   * The backup throttle limit.
+   */
+  backup_throttle_limit?: number | null;
+  /**
+   * The backup throttle period, in minutes.
+   */
+  backup_throttle_period_minutes?: number | null;
+  /**
+   * Whether captcha is enabled.
+   */
+  captcha_enabled?: boolean | null;
+  /**
+   * The captcha provider.
+   */
+  captcha_provider?: string | null;
+  /**
+   * Whether clients may add allocations.
+   */
+  client_allocations_enabled?: boolean | null;
+  /**
+   * Whether clients may manage databases.
+   */
+  client_databases_enabled?: boolean | null;
+  /**
+   * Whether the dashboard shows update controls.
+   */
+  dashboard_update_entry?: boolean | null;
+  /**
+   * `binary` or `decimal`.
+   */
+  display_units?: string | null;
+  /**
+   * `normal` or `wide`.
+   */
+  display_width?: string | null;
+  /**
+   * Whether owners may edit server descriptions.
+   */
+  editable_server_descriptions?: boolean | null;
+  /**
+   * Extension development mode.
+   */
+  extension_development_mode?: boolean | null;
+  /**
+   * Extension hub token; an empty string clears it.
+   */
+  extension_hub_token?: string | null;
+  /**
+   * Extension hub URL.
+   */
+  extension_hub_url?: string | null;
+  /**
+   * Extension hub username.
+   */
+  extension_hub_username?: string | null;
+  /**
+   * Extension import size limit, in bytes.
+   */
+  extension_import_size_limit_bytes?: number | null;
+  /**
+   * Extension safe mode.
+   */
+  extension_safe_mode?: boolean | null;
+  /**
+   * The file edit limit, in bytes.
+   */
+  file_edit_limit_bytes?: number | null;
+  mail_notifications?: MailNotificationsUpdateDto | null;
+  /**
+   * `side` or `top`.
+   */
+  navigation_layout?: string | null;
+  /**
+   * Per-action rate limits keyed by action name.
+   */
+  rate_limits?: {
+    [key: string]: RateLimitUpdate;
+  } | null;
+  /**
+   * The transfer batch timeout, in minutes.
+   */
+  transfer_batch_timeout_minutes?: number | null;
+  /**
+   * Webhook retention, in days.
+   */
+  webhook_retention_days?: number | null;
+  /**
+   * Webhook timeout, in seconds.
+   */
+  webhook_timeout_seconds?: number | null;
+};
+
+/**
+ * What a caller changes on a schedule; absent fields keep their value.
+ */
+export type UpdateSchedule = {
+  /**
+   * The replacement active flag.
+   */
+  active?: boolean | null;
+  /**
+   * The replacement cron day-of-month field.
+   */
+  day_of_month?: string | null;
+  /**
+   * The replacement cron day-of-week field.
+   */
+  day_of_week?: string | null;
+  /**
+   * The replacement cron hour field.
+   */
+  hour?: string | null;
+  /**
+   * The replacement cron minute field.
+   */
+  minute?: string | null;
+  /**
+   * The replacement cron month field.
+   */
+  month?: string | null;
+  /**
+   * The replacement name.
+   */
+  name?: string | null;
+  /**
+   * The replacement online-only flag.
+   */
+  online_only?: boolean | null;
+  /**
+   * The replacement IANA time zone name.
+   */
+  timezone?: string | null;
 };
 
 /**
@@ -7950,9 +12511,87 @@ export type UpdateSelf = {
  */
 export type UpdateServer = {
   /**
+   * A new description.
+   */
+  description?: string | null;
+  /**
+   * A new Docker image.
+   */
+  image?: string | null;
+  /**
    * A new name.
    */
   name?: string | null;
+};
+
+/**
+ * What an administrator changes about a server's limits.
+ */
+export type UpdateServerLimits = {
+  /**
+   * Maximum allocations.
+   */
+  allocation_limit?: number | null;
+  /**
+   * Maximum backups.
+   */
+  backup_limit?: number | null;
+  /**
+   * CPU percentage limit.
+   */
+  cpu_percent?: number | null;
+  /**
+   * Pinned CPU threads.
+   */
+  cpu_threads?: string | null;
+  /**
+   * Maximum databases.
+   */
+  database_limit?: number | null;
+  /**
+   * Relative IO weight, 1 to 1000.
+   */
+  io_weight?: number | null;
+  /**
+   * Whether the OOM killer is enabled.
+   */
+  oom_killer?: boolean | null;
+  /**
+   * Swap in megabytes; `-1` means unlimited.
+   */
+  swap_mb?: number | null;
+};
+
+/**
+ * What a caller posts to select a startup command or change the egg.
+ */
+export type UpdateStartupCommandRequest = {
+  /**
+   * The egg to switch to; requires an administrator.
+   */
+  egg_id?: string | null;
+  /**
+   * Whether matching variable values carry over when changing the egg.
+   */
+  preserve_variables?: boolean;
+  /**
+   * One of the egg's startup commands.
+   */
+  startup?: string | null;
+};
+
+/**
+ * What a caller posts to change one startup variable.
+ */
+export type UpdateStartupVariableRequest = {
+  /**
+   * Environment variable name.
+   */
+  key: string;
+  /**
+   * The new value.
+   */
+  value: string;
 };
 
 /**
@@ -7963,6 +12602,36 @@ export type UpdateSubuser = {
    * The replacement server permissions.
    */
   permissions: Array<string>;
+};
+
+/**
+ * What a caller changes on a schedule task; absent fields keep their value.
+ */
+export type UpdateTask = {
+  /**
+   * The replacement action.
+   */
+  action?: string | null;
+  /**
+   * The replacement continue-on-failure flag.
+   */
+  continue_on_failure?: boolean | null;
+  /**
+   * The replacement offset from 0 to 900 seconds.
+   */
+  offset?: number | null;
+  /**
+   * The replacement payload.
+   */
+  payload?: string | null;
+  /**
+   * The replacement queued flag.
+   */
+  queued?: boolean | null;
+  /**
+   * The replacement 1-based position.
+   */
+  sequence?: number | null;
 };
 
 /**
@@ -8022,6 +12691,44 @@ export type UpdateUser = {
 };
 
 /**
+ * What an administrator posts to change a variable.
+ */
+export type UpdateVariableRequest = {
+  /**
+   * A new default value.
+   */
+  default_value?: string | null;
+  /**
+   * A new description.
+   */
+  description?: string | null;
+  /**
+   * A new environment variable name.
+   */
+  env_variable?: string | null;
+  /**
+   * A new display name.
+   */
+  name?: string | null;
+  /**
+   * New validation rules.
+   */
+  rules?: Array<string> | null;
+  /**
+   * A new sort order.
+   */
+  sort_order?: number | null;
+  /**
+   * A new editable flag.
+   */
+  user_editable?: boolean | null;
+  /**
+   * A new viewable flag.
+   */
+  user_viewable?: boolean | null;
+};
+
+/**
  * Available update information.
  */
 export type UpdateView = {
@@ -8029,6 +12736,10 @@ export type UpdateView = {
    * Whether an update is available.
    */
   available: boolean;
+  /**
+   * The current panel version.
+   */
+  current_version: string;
   /**
    * The target version, when available.
    */
@@ -8163,6 +12874,82 @@ export type UsernameChange = {
    * The new username.
    */
   username: string;
+};
+
+/**
+ * A node's live resource utilization.
+ */
+export type UtilizationView = {
+  /**
+   * Total disk, in gigabytes.
+   */
+  disk_total_gb: number;
+  /**
+   * Disk in use, in gigabytes.
+   */
+  disk_used_gb: number;
+  /**
+   * CPU load, as hundredths of a percent.
+   */
+  load_centi: number;
+  /**
+   * Total memory, in megabytes.
+   */
+  memory_total_mb: number;
+  /**
+   * Memory in use, in megabytes.
+   */
+  memory_used_mb: number;
+};
+
+/**
+ * One egg variable as the API renders it.
+ */
+export type VariableView = {
+  /**
+   * Default value.
+   */
+  default_value: string;
+  /**
+   * Description.
+   */
+  description: string;
+  /**
+   * The egg that owns the variable.
+   */
+  egg_id: string;
+  /**
+   * Environment variable name.
+   */
+  env_variable: string;
+  /**
+   * The variable id.
+   */
+  id: string;
+  /**
+   * Display name.
+   */
+  name: string;
+  /**
+   * Whether a `required` rule marks the variable required.
+   */
+  required: boolean;
+  /**
+   * Validation rules.
+   */
+  rules: Array<string>;
+  /**
+   * Sort order.
+   */
+  sort_order: number;
+  /**
+   * Whether users may edit the value.
+   */
+  user_editable: boolean;
+  /**
+   * Whether users may view the value.
+   */
+  user_viewable: boolean;
 };
 
 /**
@@ -8410,6 +13197,196 @@ export type VpsPlanView = {
    */
   resources: ResourcesView;
 };
+
+/**
+ * The body that creates or replaces a webhook.
+ */
+export type WebhookRequest = {
+  /**
+   * The optional description.
+   */
+  description?: string | null;
+  /**
+   * The endpoint URL.
+   */
+  endpoint: string;
+  /**
+   * The watched events.
+   */
+  events: Array<string>;
+  /**
+   * Extra request headers.
+   */
+  headers?: {
+    [key: string]: string;
+  };
+  /**
+   * The display name.
+   */
+  name: string;
+  /**
+   * The optional payload template.
+   */
+  payload_template?: string | null;
+  /**
+   * `global` or `server`.
+   */
+  scope: string;
+  /**
+   * The signing secret.
+   */
+  secret: string;
+  /**
+   * The server for a server-scoped webhook.
+   */
+  server_id?: string | null;
+  /**
+   * The registered type name.
+   */
+  type?: string;
+};
+
+/**
+ * One registered webhook type.
+ */
+export type WebhookTypeView = {
+  /**
+   * How many attempts the type allows.
+   */
+  max_retries: number;
+  /**
+   * The type name.
+   */
+  name: string;
+  /**
+   * The optional payload template.
+   */
+  payload_template?: string | null;
+};
+
+/**
+ * One webhook configuration as the API renders it.
+ */
+export type WebhookView = {
+  /**
+   * Whether the configuration is soft-deleted.
+   */
+  deleted: boolean;
+  /**
+   * The optional description.
+   */
+  description?: string | null;
+  /**
+   * The endpoint URL.
+   */
+  endpoint: string;
+  /**
+   * The watched events.
+   */
+  events: Array<string>;
+  /**
+   * Extra request headers.
+   */
+  headers: {
+    [key: string]: string;
+  };
+  /**
+   * The configuration id.
+   */
+  id: string;
+  /**
+   * The display name.
+   */
+  name: string;
+  /**
+   * The optional payload template.
+   */
+  payload_template?: string | null;
+  /**
+   * The scope.
+   */
+  scope: string;
+  /**
+   * The server for a server-scoped webhook.
+   */
+  server_id?: string | null;
+  /**
+   * The type name.
+   */
+  type: string;
+};
+
+export type ListAccountActivityData = {
+  body?: never;
+  path?: never;
+  query?: {
+    /**
+     * Only this event name.
+     */
+    event?: string;
+    /**
+     * Only records by this actor.
+     */
+    actor?: string;
+    /**
+     * Only records naming this server.
+     */
+    server?: string;
+  };
+  url: "/api/v1/activity";
+};
+
+export type ListAccountActivityErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+};
+
+export type ListAccountActivityResponses = {
+  200: Array<ActivityView>;
+};
+
+export type ListAccountActivityResponse =
+  ListAccountActivityResponses[keyof ListAccountActivityResponses];
+
+export type ListAdminActivityData = {
+  body?: never;
+  path?: never;
+  query?: {
+    /**
+     * Only this event name.
+     */
+    event?: string;
+    /**
+     * Only records by this actor.
+     */
+    actor?: string;
+    /**
+     * Only records naming this server.
+     */
+    server?: string;
+  };
+  url: "/api/v1/admin/activity";
+};
+
+export type ListAdminActivityErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+};
+
+export type ListAdminActivityResponses = {
+  200: Array<ActivityView>;
+};
+
+export type ListAdminActivityResponse =
+  ListAdminActivityResponses[keyof ListAdminActivityResponses];
 
 export type AdminListApiKeysData = {
   body?: never;
@@ -8840,6 +13817,194 @@ export type RevokeApiKeyResponses = {
 export type RevokeApiKeyResponse =
   RevokeApiKeyResponses[keyof RevokeApiKeyResponses];
 
+export type ListBackupHostsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/backup-hosts";
+};
+
+export type ListBackupHostsErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+};
+
+export type ListBackupHostsResponses = {
+  200: PageOfBackupHostView;
+};
+
+export type ListBackupHostsResponse =
+  ListBackupHostsResponses[keyof ListBackupHostsResponses];
+
+export type CreateBackupHostData = {
+  body: CreateBackupHost;
+  path?: never;
+  query?: never;
+  url: "/api/v1/backup-hosts";
+};
+
+export type CreateBackupHostErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type CreateBackupHostResponses = {
+  201: BackupHostView;
+};
+
+export type CreateBackupHostResponse =
+  CreateBackupHostResponses[keyof CreateBackupHostResponses];
+
+export type ListBackupHostSchemasData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/backup-hosts/schemas";
+};
+
+export type ListBackupHostSchemasErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+};
+
+export type ListBackupHostSchemasResponses = {
+  200: Array<BackupHostSchemaView>;
+};
+
+export type ListBackupHostSchemasResponse =
+  ListBackupHostSchemasResponses[keyof ListBackupHostSchemasResponses];
+
+export type DeleteBackupHostData = {
+  body?: never;
+  path: {
+    /**
+     * The host id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/backup-hosts/{id}";
+};
+
+export type DeleteBackupHostErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type DeleteBackupHostResponses = {
+  /**
+   * deleted
+   */
+  204: void;
+};
+
+export type DeleteBackupHostResponse =
+  DeleteBackupHostResponses[keyof DeleteBackupHostResponses];
+
+export type GetBackupHostData = {
+  body?: never;
+  path: {
+    /**
+     * The host id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/backup-hosts/{id}";
+};
+
+export type GetBackupHostErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type GetBackupHostResponses = {
+  200: BackupHostView;
+};
+
+export type GetBackupHostResponse =
+  GetBackupHostResponses[keyof GetBackupHostResponses];
+
+export type UpdateBackupHostData = {
+  body: UpdateBackupHost;
+  path: {
+    /**
+     * The host id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/backup-hosts/{id}";
+};
+
+export type UpdateBackupHostErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type UpdateBackupHostResponses = {
+  200: BackupHostView;
+};
+
+export type UpdateBackupHostResponse =
+  UpdateBackupHostResponses[keyof UpdateBackupHostResponses];
+
 export type CreateBackupData = {
   body: CreateBackup;
   path?: never;
@@ -8893,6 +14058,27 @@ export type ListBackupHistoryResponses = {
 
 export type ListBackupHistoryResponse =
   ListBackupHistoryResponses[keyof ListBackupHistoryResponses];
+
+export type ListOrphanedBackupsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/backups/orphaned";
+};
+
+export type ListOrphanedBackupsErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+};
+
+export type ListOrphanedBackupsResponses = {
+  200: Array<BackupView>;
+};
+
+export type ListOrphanedBackupsResponse =
+  ListOrphanedBackupsResponses[keyof ListOrphanedBackupsResponses];
 
 export type ListPanelBackupsData = {
   body?: never;
@@ -9168,6 +14354,172 @@ export type TestBackupDestinationResponses = {
 export type TestBackupDestinationResponse =
   TestBackupDestinationResponses[keyof TestBackupDestinationResponses];
 
+export type GetBackupSettingsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/backups/settings";
+};
+
+export type GetBackupSettingsErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+};
+
+export type GetBackupSettingsResponses = {
+  200: BackupSettingsView;
+};
+
+export type GetBackupSettingsResponse =
+  GetBackupSettingsResponses[keyof GetBackupSettingsResponses];
+
+export type SaveBackupSettingsData = {
+  body: SaveBackupSettings;
+  path?: never;
+  query?: never;
+  url: "/api/v1/backups/settings";
+};
+
+export type SaveBackupSettingsErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type SaveBackupSettingsResponses = {
+  200: BackupSettingsView;
+};
+
+export type SaveBackupSettingsResponse =
+  SaveBackupSettingsResponses[keyof SaveBackupSettingsResponses];
+
+export type DeleteBackupData = {
+  body?: never;
+  path: {
+    /**
+     * The backup id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/backups/{id}";
+};
+
+export type DeleteBackupErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * conflict
+   */
+  409: unknown;
+};
+
+export type DeleteBackupResponses = {
+  /**
+   * deleted
+   */
+  204: void;
+};
+
+export type DeleteBackupResponse =
+  DeleteBackupResponses[keyof DeleteBackupResponses];
+
+export type GetBackupData = {
+  body?: never;
+  path: {
+    /**
+     * The backup id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/backups/{id}";
+};
+
+export type GetBackupErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type GetBackupResponses = {
+  200: BackupView;
+};
+
+export type GetBackupResponse = GetBackupResponses[keyof GetBackupResponses];
+
+export type UpdateBackupData = {
+  body: UpdateBackup;
+  path: {
+    /**
+     * The backup id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/backups/{id}";
+};
+
+export type UpdateBackupErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type UpdateBackupResponses = {
+  200: BackupView;
+};
+
+export type UpdateBackupResponse =
+  UpdateBackupResponses[keyof UpdateBackupResponses];
+
 export type CompleteBackupData = {
   body: CompleteBackup;
   path: {
@@ -9201,6 +14553,82 @@ export type CompleteBackupResponses = {
 
 export type CompleteBackupResponse =
   CompleteBackupResponses[keyof CompleteBackupResponses];
+
+export type CreateServerFromBackupData = {
+  body: CreateServerFromBackup;
+  path: {
+    /**
+     * The backup id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/backups/{id}/create-server";
+};
+
+export type CreateServerFromBackupErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * conflict
+   */
+  409: unknown;
+};
+
+export type CreateServerFromBackupResponses = {
+  202: CreatedServerView;
+};
+
+export type CreateServerFromBackupResponse =
+  CreateServerFromBackupResponses[keyof CreateServerFromBackupResponses];
+
+export type CreateBackupDownloadUrlData = {
+  body?: never;
+  path: {
+    /**
+     * The backup id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/backups/{id}/download";
+};
+
+export type CreateBackupDownloadUrlErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * conflict
+   */
+  409: unknown;
+};
+
+export type CreateBackupDownloadUrlResponses = {
+  200: BackupDownloadView;
+};
+
+export type CreateBackupDownloadUrlResponse =
+  CreateBackupDownloadUrlResponses[keyof CreateBackupDownloadUrlResponses];
 
 export type FailBackupData = {
   body: FailBackup;
@@ -9370,6 +14798,173 @@ export type GetPublicBrandingResponses = {
 
 export type GetPublicBrandingResponse =
   GetPublicBrandingResponses[keyof GetPublicBrandingResponses];
+
+export type ListDatabaseHostsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/database-hosts";
+};
+
+export type ListDatabaseHostsErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+};
+
+export type ListDatabaseHostsResponses = {
+  200: PageOfDatabaseHostView;
+};
+
+export type ListDatabaseHostsResponse =
+  ListDatabaseHostsResponses[keyof ListDatabaseHostsResponses];
+
+export type CreateDatabaseHostData = {
+  body: CreateDatabaseHost;
+  path?: never;
+  query?: never;
+  url: "/api/v1/database-hosts";
+};
+
+export type CreateDatabaseHostErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type CreateDatabaseHostResponses = {
+  201: DatabaseHostView;
+};
+
+export type CreateDatabaseHostResponse =
+  CreateDatabaseHostResponses[keyof CreateDatabaseHostResponses];
+
+export type DeleteDatabaseHostData = {
+  body?: never;
+  path: {
+    /**
+     * The database host id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/database-hosts/{id}";
+};
+
+export type DeleteDatabaseHostErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * conflict
+   */
+  409: unknown;
+};
+
+export type DeleteDatabaseHostResponses = {
+  /**
+   * deleted
+   */
+  204: void;
+};
+
+export type DeleteDatabaseHostResponse =
+  DeleteDatabaseHostResponses[keyof DeleteDatabaseHostResponses];
+
+export type GetDatabaseHostData = {
+  body?: never;
+  path: {
+    /**
+     * The database host id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/database-hosts/{id}";
+};
+
+export type GetDatabaseHostErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type GetDatabaseHostResponses = {
+  200: DatabaseHostView;
+};
+
+export type GetDatabaseHostResponse =
+  GetDatabaseHostResponses[keyof GetDatabaseHostResponses];
+
+export type UpdateDatabaseHostData = {
+  body: UpdateDatabaseHostRequest;
+  path: {
+    /**
+     * The database host id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/database-hosts/{id}";
+};
+
+export type UpdateDatabaseHostErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type UpdateDatabaseHostResponses = {
+  200: DatabaseHostView;
+};
+
+export type UpdateDatabaseHostResponse =
+  UpdateDatabaseHostResponses[keyof UpdateDatabaseHostResponses];
 
 export type ListDistributionsData = {
   body?: never;
@@ -9947,6 +15542,601 @@ export type DeleteDomainForwardingResponses = {
 
 export type DeleteDomainForwardingResponse =
   DeleteDomainForwardingResponses[keyof DeleteDomainForwardingResponses];
+
+export type ListEggCatalogData = {
+  body?: never;
+  path?: never;
+  query?: {
+    /**
+     * Case-insensitive search text.
+     */
+    search?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
+  url: "/api/v1/egg-catalog";
+};
+
+export type ListEggCatalogErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+};
+
+export type ListEggCatalogResponses = {
+  200: PageOfCatalogEntryView;
+};
+
+export type ListEggCatalogResponse =
+  ListEggCatalogResponses[keyof ListEggCatalogResponses];
+
+export type ImportEggFromCatalogOrUrlData = {
+  body: ImportEggRequest;
+  path?: never;
+  query?: never;
+  url: "/api/v1/egg-catalog/imports";
+};
+
+export type ImportEggFromCatalogOrUrlErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * conflict
+   */
+  409: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+  /**
+   * unreachable
+   */
+  503: unknown;
+};
+
+export type ImportEggFromCatalogOrUrlResponses = {
+  201: EggView;
+};
+
+export type ImportEggFromCatalogOrUrlResponse =
+  ImportEggFromCatalogOrUrlResponses[keyof ImportEggFromCatalogOrUrlResponses];
+
+export type RefreshEggCatalogData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/egg-catalog/refresh";
+};
+
+export type RefreshEggCatalogErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+  /**
+   * unreachable
+   */
+  503: unknown;
+};
+
+export type RefreshEggCatalogResponses = {
+  200: Array<CatalogEntryView>;
+};
+
+export type RefreshEggCatalogResponse =
+  RefreshEggCatalogResponses[keyof RefreshEggCatalogResponses];
+
+export type ListEggsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/eggs";
+};
+
+export type ListEggsErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+};
+
+export type ListEggsResponses = {
+  200: PageOfEggView;
+};
+
+export type ListEggsResponse = ListEggsResponses[keyof ListEggsResponses];
+
+export type CreateEggData = {
+  body: CreateEggRequest;
+  path?: never;
+  query?: never;
+  url: "/api/v1/eggs";
+};
+
+export type CreateEggErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * conflict
+   */
+  409: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type CreateEggResponses = {
+  201: EggView;
+};
+
+export type CreateEggResponse = CreateEggResponses[keyof CreateEggResponses];
+
+export type ImportEggData = {
+  body: EggDocumentRequest;
+  path?: never;
+  query?: never;
+  url: "/api/v1/eggs/import";
+};
+
+export type ImportEggErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type ImportEggResponses = {
+  201: EggView;
+};
+
+export type ImportEggResponse = ImportEggResponses[keyof ImportEggResponses];
+
+export type DeleteEggData = {
+  body?: never;
+  path: {
+    /**
+     * The egg id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/eggs/{id}";
+};
+
+export type DeleteEggErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * conflict
+   */
+  409: unknown;
+};
+
+export type DeleteEggResponses = {
+  /**
+   * deleted
+   */
+  204: void;
+};
+
+export type DeleteEggResponse = DeleteEggResponses[keyof DeleteEggResponses];
+
+export type GetEggData = {
+  body?: never;
+  path: {
+    /**
+     * The egg id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/eggs/{id}";
+};
+
+export type GetEggErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type GetEggResponses = {
+  200: EggView;
+};
+
+export type GetEggResponse = GetEggResponses[keyof GetEggResponses];
+
+export type UpdateEggData = {
+  body: UpdateEggRequest;
+  path: {
+    /**
+     * The egg id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/eggs/{id}";
+};
+
+export type UpdateEggErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * conflict
+   */
+  409: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type UpdateEggResponses = {
+  200: EggView;
+};
+
+export type UpdateEggResponse = UpdateEggResponses[keyof UpdateEggResponses];
+
+export type ExportEggData = {
+  body?: never;
+  path: {
+    /**
+     * The egg id
+     */
+    id: string;
+  };
+  query?: {
+    /**
+     * Output format: json or yaml
+     */
+    format?: string;
+  };
+  url: "/api/v1/eggs/{id}/export";
+};
+
+export type ExportEggErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type ExportEggResponses = {
+  200: EggDocumentView;
+};
+
+export type ExportEggResponse = ExportEggResponses[keyof ExportEggResponses];
+
+export type CheckEggUpdateData = {
+  body?: never;
+  path: {
+    /**
+     * The egg id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/eggs/{id}/update-check";
+};
+
+export type CheckEggUpdateErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+  /**
+   * unavailable
+   */
+  503: unknown;
+};
+
+export type CheckEggUpdateResponses = {
+  200: EggUpdateView;
+};
+
+export type CheckEggUpdateResponse =
+  CheckEggUpdateResponses[keyof CheckEggUpdateResponses];
+
+export type ListEggVariablesData = {
+  body?: never;
+  path: {
+    /**
+     * The egg id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/eggs/{id}/variables";
+};
+
+export type ListEggVariablesErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type ListEggVariablesResponses = {
+  200: Array<VariableView>;
+};
+
+export type ListEggVariablesResponse =
+  ListEggVariablesResponses[keyof ListEggVariablesResponses];
+
+export type CreateEggVariableData = {
+  body: CreateVariableRequest;
+  path: {
+    /**
+     * The egg id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/eggs/{id}/variables";
+};
+
+export type CreateEggVariableErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * conflict
+   */
+  409: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type CreateEggVariableResponses = {
+  201: VariableView;
+};
+
+export type CreateEggVariableResponse =
+  CreateEggVariableResponses[keyof CreateEggVariableResponses];
+
+export type DeleteEggVariableData = {
+  body?: never;
+  path: {
+    /**
+     * The egg id
+     */
+    id: string;
+    /**
+     * The variable id
+     */
+    variable_id: string;
+  };
+  query?: never;
+  url: "/api/v1/eggs/{id}/variables/{variable_id}";
+};
+
+export type DeleteEggVariableErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type DeleteEggVariableResponses = {
+  /**
+   * deleted
+   */
+  204: void;
+};
+
+export type DeleteEggVariableResponse =
+  DeleteEggVariableResponses[keyof DeleteEggVariableResponses];
+
+export type GetEggVariableData = {
+  body?: never;
+  path: {
+    /**
+     * The egg id
+     */
+    id: string;
+    /**
+     * The variable id
+     */
+    variable_id: string;
+  };
+  query?: never;
+  url: "/api/v1/eggs/{id}/variables/{variable_id}";
+};
+
+export type GetEggVariableErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type GetEggVariableResponses = {
+  200: VariableView;
+};
+
+export type GetEggVariableResponse =
+  GetEggVariableResponses[keyof GetEggVariableResponses];
+
+export type UpdateEggVariableData = {
+  body: UpdateVariableRequest;
+  path: {
+    /**
+     * The egg id
+     */
+    id: string;
+    /**
+     * The variable id
+     */
+    variable_id: string;
+  };
+  query?: never;
+  url: "/api/v1/eggs/{id}/variables/{variable_id}";
+};
+
+export type UpdateEggVariableErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * conflict
+   */
+  409: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type UpdateEggVariableResponses = {
+  200: VariableView;
+};
+
+export type UpdateEggVariableResponse =
+  UpdateEggVariableResponses[keyof UpdateEggVariableResponses];
 
 export type VerifyEmailData = {
   body: VerifyEmailRequest;
@@ -10591,6 +16781,273 @@ export type SetImportDiscoveredResponses = {
 
 export type SetImportDiscoveredResponse =
   SetImportDiscoveredResponses[keyof SetImportDiscoveredResponses];
+
+export type GetInstallerData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/installer";
+};
+
+export type GetInstallerErrors = {
+  /**
+   * installer unavailable
+   */
+  404: unknown;
+};
+
+export type GetInstallerResponses = {
+  200: InstallerStatusView;
+};
+
+export type GetInstallerResponse =
+  GetInstallerResponses[keyof GetInstallerResponses];
+
+export type CompleteInstallerData = {
+  body: CompleteRequest;
+  path?: never;
+  query?: never;
+  url: "/api/v1/installer/complete";
+};
+
+export type CompleteInstallerErrors = {
+  /**
+   * installer unavailable
+   */
+  404: unknown;
+  /**
+   * invalid installation
+   */
+  422: unknown;
+  /**
+   * step failed
+   */
+  503: unknown;
+};
+
+export type CompleteInstallerResponses = {
+  200: InstallerCompletionView;
+};
+
+export type CompleteInstallerResponse =
+  CompleteInstallerResponses[keyof CompleteInstallerResponses];
+
+export type GetInstallerEggsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/installer/eggs";
+};
+
+export type GetInstallerEggsErrors = {
+  /**
+   * installer unavailable
+   */
+  404: unknown;
+};
+
+export type GetInstallerEggsResponses = {
+  200: EggCatalogView;
+};
+
+export type GetInstallerEggsResponse =
+  GetInstallerEggsResponses[keyof GetInstallerEggsResponses];
+
+export type GetInstallerRequirementsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/installer/requirements";
+};
+
+export type GetInstallerRequirementsErrors = {
+  /**
+   * installer unavailable
+   */
+  404: unknown;
+};
+
+export type GetInstallerRequirementsResponses = {
+  200: RequirementsView;
+};
+
+export type GetInstallerRequirementsResponse =
+  GetInstallerRequirementsResponses[keyof GetInstallerRequirementsResponses];
+
+export type ValidateInstallerCacheData = {
+  body: CacheRequest;
+  path?: never;
+  query?: never;
+  url: "/api/v1/installer/steps/cache";
+};
+
+export type ValidateInstallerCacheErrors = {
+  /**
+   * installer unavailable
+   */
+  404: unknown;
+  /**
+   * invalid configuration
+   */
+  422: unknown;
+};
+
+export type ValidateInstallerCacheResponses = {
+  200: StepAdvanceView;
+};
+
+export type ValidateInstallerCacheResponse =
+  ValidateInstallerCacheResponses[keyof ValidateInstallerCacheResponses];
+
+export type ValidateInstallerContentData = {
+  body: ContentRequest;
+  path?: never;
+  query?: never;
+  url: "/api/v1/installer/steps/content";
+};
+
+export type ValidateInstallerContentErrors = {
+  /**
+   * installer unavailable
+   */
+  404: unknown;
+  /**
+   * unknown egg
+   */
+  422: unknown;
+};
+
+export type ValidateInstallerContentResponses = {
+  200: StepAdvanceView;
+};
+
+export type ValidateInstallerContentResponse =
+  ValidateInstallerContentResponses[keyof ValidateInstallerContentResponses];
+
+export type ValidateInstallerDatabaseData = {
+  body: DatabaseRequest;
+  path?: never;
+  query?: never;
+  url: "/api/v1/installer/steps/database";
+};
+
+export type ValidateInstallerDatabaseErrors = {
+  /**
+   * installer unavailable
+   */
+  404: unknown;
+  /**
+   * connection failed
+   */
+  422: unknown;
+};
+
+export type ValidateInstallerDatabaseResponses = {
+  200: StepAdvanceView;
+};
+
+export type ValidateInstallerDatabaseResponse =
+  ValidateInstallerDatabaseResponses[keyof ValidateInstallerDatabaseResponses];
+
+export type ValidateInstallerEnvironmentData = {
+  body: EnvironmentRequest;
+  path?: never;
+  query?: never;
+  url: "/api/v1/installer/steps/environment";
+};
+
+export type ValidateInstallerEnvironmentErrors = {
+  /**
+   * installer unavailable
+   */
+  404: unknown;
+  /**
+   * invalid configuration
+   */
+  422: unknown;
+};
+
+export type ValidateInstallerEnvironmentResponses = {
+  200: StepAdvanceView;
+};
+
+export type ValidateInstallerEnvironmentResponse =
+  ValidateInstallerEnvironmentResponses[keyof ValidateInstallerEnvironmentResponses];
+
+export type ValidateInstallerQueueData = {
+  body: QueueRequest;
+  path?: never;
+  query?: never;
+  url: "/api/v1/installer/steps/queue";
+};
+
+export type ValidateInstallerQueueErrors = {
+  /**
+   * installer unavailable
+   */
+  404: unknown;
+  /**
+   * invalid configuration
+   */
+  422: unknown;
+};
+
+export type ValidateInstallerQueueResponses = {
+  200: StepAdvanceView;
+};
+
+export type ValidateInstallerQueueResponse =
+  ValidateInstallerQueueResponses[keyof ValidateInstallerQueueResponses];
+
+export type AdvanceInstallerRequirementsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/installer/steps/requirements";
+};
+
+export type AdvanceInstallerRequirementsErrors = {
+  /**
+   * installer unavailable
+   */
+  404: unknown;
+  /**
+   * missing requirements
+   */
+  422: unknown;
+};
+
+export type AdvanceInstallerRequirementsResponses = {
+  200: StepAdvanceView;
+};
+
+export type AdvanceInstallerRequirementsResponse =
+  AdvanceInstallerRequirementsResponses[keyof AdvanceInstallerRequirementsResponses];
+
+export type ValidateInstallerSessionData = {
+  body: SessionRequest;
+  path?: never;
+  query?: never;
+  url: "/api/v1/installer/steps/session";
+};
+
+export type ValidateInstallerSessionErrors = {
+  /**
+   * installer unavailable
+   */
+  404: unknown;
+  /**
+   * invalid configuration
+   */
+  422: unknown;
+};
+
+export type ValidateInstallerSessionResponses = {
+  200: StepAdvanceView;
+};
+
+export type ValidateInstallerSessionResponse =
+  ValidateInstallerSessionResponses[keyof ValidateInstallerSessionResponses];
 
 export type ListInstallersData = {
   body?: never;
@@ -11341,6 +17798,522 @@ export type DeleteMediaGroupResponses = {
 export type DeleteMediaGroupResponse =
   DeleteMediaGroupResponses[keyof DeleteMediaGroupResponses];
 
+export type ListMountsData = {
+  body?: never;
+  path?: never;
+  query?: {
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
+  url: "/api/v1/mounts";
+};
+
+export type ListMountsErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+};
+
+export type ListMountsResponses = {
+  200: PageOfMountView;
+};
+
+export type ListMountsResponse = ListMountsResponses[keyof ListMountsResponses];
+
+export type CreateMountData = {
+  body: MountRequest;
+  path?: never;
+  query?: never;
+  url: "/api/v1/mounts";
+};
+
+export type CreateMountErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * conflict
+   */
+  409: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type CreateMountResponses = {
+  201: MountView;
+};
+
+export type CreateMountResponse =
+  CreateMountResponses[keyof CreateMountResponses];
+
+export type DeleteMountData = {
+  body?: never;
+  path: {
+    /**
+     * The mount id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/mounts/{id}";
+};
+
+export type DeleteMountErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type DeleteMountResponses = {
+  /**
+   * deleted
+   */
+  204: void;
+};
+
+export type DeleteMountResponse =
+  DeleteMountResponses[keyof DeleteMountResponses];
+
+export type GetMountData = {
+  body?: never;
+  path: {
+    /**
+     * The mount id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/mounts/{id}";
+};
+
+export type GetMountErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type GetMountResponses = {
+  200: MountView;
+};
+
+export type GetMountResponse = GetMountResponses[keyof GetMountResponses];
+
+export type UpdateMountData = {
+  body: MountRequest;
+  path: {
+    /**
+     * The mount id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/mounts/{id}";
+};
+
+export type UpdateMountErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * conflict
+   */
+  409: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type UpdateMountResponses = {
+  200: MountView;
+};
+
+export type UpdateMountResponse =
+  UpdateMountResponses[keyof UpdateMountResponses];
+
+export type ListMountEggsData = {
+  body?: never;
+  path: {
+    /**
+     * The mount id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/mounts/{id}/eggs";
+};
+
+export type ListMountEggsErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type ListMountEggsResponses = {
+  200: Array<string>;
+};
+
+export type ListMountEggsResponse =
+  ListMountEggsResponses[keyof ListMountEggsResponses];
+
+export type AddMountEggData = {
+  body: EggAssociation;
+  path: {
+    /**
+     * The mount id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/mounts/{id}/eggs";
+};
+
+export type AddMountEggErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type AddMountEggResponses = {
+  /**
+   * associated
+   */
+  204: void;
+};
+
+export type AddMountEggResponse =
+  AddMountEggResponses[keyof AddMountEggResponses];
+
+export type RemoveMountEggData = {
+  body?: never;
+  path: {
+    /**
+     * The mount id
+     */
+    id: string;
+    /**
+     * The egg id
+     */
+    egg_id: string;
+  };
+  query?: never;
+  url: "/api/v1/mounts/{id}/eggs/{egg_id}";
+};
+
+export type RemoveMountEggErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type RemoveMountEggResponses = {
+  /**
+   * removed
+   */
+  204: void;
+};
+
+export type RemoveMountEggResponse =
+  RemoveMountEggResponses[keyof RemoveMountEggResponses];
+
+export type ListMountNodesData = {
+  body?: never;
+  path: {
+    /**
+     * The mount id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/mounts/{id}/nodes";
+};
+
+export type ListMountNodesErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type ListMountNodesResponses = {
+  200: Array<string>;
+};
+
+export type ListMountNodesResponse =
+  ListMountNodesResponses[keyof ListMountNodesResponses];
+
+export type AddMountNodeData = {
+  body: NodeAssociation;
+  path: {
+    /**
+     * The mount id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/mounts/{id}/nodes";
+};
+
+export type AddMountNodeErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type AddMountNodeResponses = {
+  /**
+   * associated
+   */
+  204: void;
+};
+
+export type AddMountNodeResponse =
+  AddMountNodeResponses[keyof AddMountNodeResponses];
+
+export type RemoveMountNodeData = {
+  body?: never;
+  path: {
+    /**
+     * The mount id
+     */
+    id: string;
+    /**
+     * The node id
+     */
+    node_id: string;
+  };
+  query?: never;
+  url: "/api/v1/mounts/{id}/nodes/{node_id}";
+};
+
+export type RemoveMountNodeErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type RemoveMountNodeResponses = {
+  /**
+   * removed
+   */
+  204: void;
+};
+
+export type RemoveMountNodeResponse =
+  RemoveMountNodeResponses[keyof RemoveMountNodeResponses];
+
+export type ListMountServersData = {
+  body?: never;
+  path: {
+    /**
+     * The mount id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/mounts/{id}/servers";
+};
+
+export type ListMountServersErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type ListMountServersResponses = {
+  200: Array<string>;
+};
+
+export type ListMountServersResponse =
+  ListMountServersResponses[keyof ListMountServersResponses];
+
+export type AddMountServerData = {
+  body: ServerAssociation;
+  path: {
+    /**
+     * The mount id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/mounts/{id}/servers";
+};
+
+export type AddMountServerErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type AddMountServerResponses = {
+  /**
+   * associated
+   */
+  204: void;
+};
+
+export type AddMountServerResponse =
+  AddMountServerResponses[keyof AddMountServerResponses];
+
+export type RemoveMountServerData = {
+  body?: never;
+  path: {
+    /**
+     * The mount id
+     */
+    id: string;
+    /**
+     * The server id
+     */
+    server_id: string;
+  };
+  query?: never;
+  url: "/api/v1/mounts/{id}/servers/{server_id}";
+};
+
+export type RemoveMountServerErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type RemoveMountServerResponses = {
+  /**
+   * removed
+   */
+  204: void;
+};
+
+export type RemoveMountServerResponse =
+  RemoveMountServerResponses[keyof RemoveMountServerResponses];
+
+export type GetNodeAgentConfigurationData = {
+  body?: never;
+  path: {
+    /**
+     * The node id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/node-agent/nodes/{id}/configuration";
+};
+
+export type GetNodeAgentConfigurationErrors = {
+  /**
+   * invalid credential
+   */
+  401: unknown;
+};
+
+export type GetNodeAgentConfigurationResponses = {
+  200: NodeConfigurationView;
+};
+
+export type GetNodeAgentConfigurationResponse =
+  GetNodeAgentConfigurationResponses[keyof GetNodeAgentConfigurationResponses];
+
 export type ListNodeGroupsData = {
   body?: never;
   path?: never;
@@ -11515,6 +18488,44 @@ export type RegisterNodeResponses = {
 export type RegisterNodeResponse =
   RegisterNodeResponses[keyof RegisterNodeResponses];
 
+export type ListDeployableNodesData = {
+  body?: never;
+  path?: never;
+  query?: {
+    /**
+     * Requested CPU cores.
+     */
+    cpu_cores?: number;
+    /**
+     * Requested memory in megabytes.
+     */
+    memory_mb?: number;
+    /**
+     * Requested disk in gigabytes.
+     */
+    disk_gb?: number;
+    /**
+     * Requested tags, comma-separated; the node must carry every one.
+     */
+    tags?: string;
+  };
+  url: "/api/v1/nodes/deployable";
+};
+
+export type ListDeployableNodesErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+};
+
+export type ListDeployableNodesResponses = {
+  200: Array<NodeView>;
+};
+
+export type ListDeployableNodesResponse =
+  ListDeployableNodesResponses[keyof ListDeployableNodesResponses];
+
 export type ListPlacementData = {
   body?: never;
   path?: never;
@@ -11626,6 +18637,36 @@ export type UpdateNodeResponses = {
 
 export type UpdateNodeResponse = UpdateNodeResponses[keyof UpdateNodeResponses];
 
+export type IngestNodeActivityData = {
+  body: NodeActivityBatch;
+  path: {
+    /**
+     * The reporting node id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/nodes/{id}/activity";
+};
+
+export type IngestNodeActivityErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type IngestNodeActivityResponses = {
+  200: NodeActivityReport;
+};
+
+export type IngestNodeActivityResponse =
+  IngestNodeActivityResponses[keyof IngestNodeActivityResponses];
+
 export type ListAllocationsData = {
   body?: never;
   path: {
@@ -11685,6 +18726,201 @@ export type CreateAllocationResponses = {
 
 export type CreateAllocationResponse =
   CreateAllocationResponses[keyof CreateAllocationResponses];
+
+export type CreateBulkAllocationsData = {
+  body: BulkAllocationRequest;
+  path: {
+    /**
+     * The node id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/nodes/{id}/allocations/bulk";
+};
+
+export type CreateBulkAllocationsErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type CreateBulkAllocationsResponses = {
+  201: Array<AllocationView>;
+};
+
+export type CreateBulkAllocationsResponse =
+  CreateBulkAllocationsResponses[keyof CreateBulkAllocationsResponses];
+
+export type GetNodeConfigurationData = {
+  body?: never;
+  path: {
+    /**
+     * The node id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/nodes/{id}/configuration";
+};
+
+export type GetNodeConfigurationErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type GetNodeConfigurationResponses = {
+  200: NodeConfigurationView;
+};
+
+export type GetNodeConfigurationResponse =
+  GetNodeConfigurationResponses[keyof GetNodeConfigurationResponses];
+
+export type GetNodeDeploymentData = {
+  body?: never;
+  path: {
+    /**
+     * The node id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/nodes/{id}/deployment";
+};
+
+export type GetNodeDeploymentErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type GetNodeDeploymentResponses = {
+  200: NodeDeploymentView;
+};
+
+export type GetNodeDeploymentResponse =
+  GetNodeDeploymentResponses[keyof GetNodeDeploymentResponses];
+
+export type CollectNodeDiagnosticsData = {
+  body?: never;
+  path: {
+    /**
+     * The node id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/nodes/{id}/diagnostics";
+};
+
+export type CollectNodeDiagnosticsErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * node unreachable
+   */
+  503: unknown;
+};
+
+export type CollectNodeDiagnosticsResponses = {
+  200: NodeDiagnosticsView;
+};
+
+export type CollectNodeDiagnosticsResponse =
+  CollectNodeDiagnosticsResponses[keyof CollectNodeDiagnosticsResponses];
+
+export type EnrollNodeData = {
+  body: EnrollNode;
+  path: {
+    /**
+     * The node id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/nodes/{id}/enroll";
+};
+
+export type EnrollNodeErrors = {
+  /**
+   * invalid token
+   */
+  401: unknown;
+  /**
+   * malformed csr
+   */
+  422: unknown;
+};
+
+export type EnrollNodeResponses = {
+  200: EnrollmentView;
+};
+
+export type EnrollNodeResponse = EnrollNodeResponses[keyof EnrollNodeResponses];
+
+export type IssueNodeEnrollmentTokenData = {
+  body?: never;
+  path: {
+    /**
+     * The node id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/nodes/{id}/enrollment-token";
+};
+
+export type IssueNodeEnrollmentTokenErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type IssueNodeEnrollmentTokenResponses = {
+  200: EnrollmentTokenView;
+};
+
+export type IssueNodeEnrollmentTokenResponse =
+  IssueNodeEnrollmentTokenResponses[keyof IssueNodeEnrollmentTokenResponses];
 
 export type GetNodeFirewallData = {
   body?: never;
@@ -11787,6 +19023,40 @@ export type RefreshNodeMediaResponses = {
 export type RefreshNodeMediaResponse =
   RefreshNodeMediaResponses[keyof RefreshNodeMediaResponses];
 
+export type GetNodeOverviewData = {
+  body?: never;
+  path: {
+    /**
+     * The node id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/nodes/{id}/overview";
+};
+
+export type GetNodeOverviewErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * node unreachable
+   */
+  503: unknown;
+};
+
+export type GetNodeOverviewResponses = {
+  200: NodeOverviewView;
+};
+
+export type GetNodeOverviewResponse =
+  GetNodeOverviewResponses[keyof GetNodeOverviewResponses];
+
 export type RefreshPassthroughDevicesData = {
   body?: never;
   path: {
@@ -11819,6 +19089,65 @@ export type RefreshPassthroughDevicesResponses = {
 
 export type RefreshPassthroughDevicesResponse =
   RefreshPassthroughDevicesResponses[keyof RefreshPassthroughDevicesResponses];
+
+export type ProbeNodeData = {
+  body?: never;
+  path: {
+    /**
+     * The node id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/nodes/{id}/probe";
+};
+
+export type ProbeNodeErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+};
+
+export type ProbeNodeResponses = {
+  200: ProbeView;
+};
+
+export type ProbeNodeResponse = ProbeNodeResponses[keyof ProbeNodeResponses];
+
+export type RotateNodeCredentialData = {
+  body?: never;
+  path: {
+    /**
+     * The node id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/nodes/{id}/rotate-credential";
+};
+
+export type RotateNodeCredentialErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type RotateNodeCredentialResponses = {
+  200: NodeCredentialView;
+};
+
+export type RotateNodeCredentialResponse =
+  RotateNodeCredentialResponses[keyof RotateNodeCredentialResponses];
 
 export type ListNodeSamplesData = {
   body?: never;
@@ -11883,6 +19212,62 @@ export type RecordNodeSampleResponses = {
 
 export type RecordNodeSampleResponse =
   RecordNodeSampleResponses[keyof RecordNodeSampleResponses];
+
+export type ListTransferBatchesData = {
+  body?: never;
+  path: {
+    /**
+     * The node id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/nodes/{id}/transfer-batches";
+};
+
+export type ListTransferBatchesErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+};
+
+export type ListTransferBatchesResponses = {
+  200: Array<BatchView>;
+};
+
+export type ListTransferBatchesResponse =
+  ListTransferBatchesResponses[keyof ListTransferBatchesResponses];
+
+export type StartTransferBatchData = {
+  body: BatchStartRequest;
+  path: {
+    /**
+     * The source node id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/nodes/{id}/transfer-batches";
+};
+
+export type StartTransferBatchErrors = {
+  /**
+   * no capacity
+   */
+  406: unknown;
+  /**
+   * conflict
+   */
+  409: unknown;
+};
+
+export type StartTransferBatchResponses = {
+  202: BatchView;
+};
+
+export type StartTransferBatchResponse =
+  StartTransferBatchResponses[keyof StartTransferBatchResponses];
 
 export type GetNodeVirtualizationData = {
   body?: never;
@@ -12663,6 +20048,56 @@ export type RestorePanelDatabaseResponses = {
 export type RestorePanelDatabaseResponse =
   RestorePanelDatabaseResponses[keyof RestorePanelDatabaseResponses];
 
+export type GetPanelHealthData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/panel/health";
+};
+
+export type GetPanelHealthErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+};
+
+export type GetPanelHealthResponses = {
+  200: HealthReportView;
+};
+
+export type GetPanelHealthResponse =
+  GetPanelHealthResponses[keyof GetPanelHealthResponses];
+
+export type RefreshPanelHealthData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/panel/health/refresh";
+};
+
+export type RefreshPanelHealthErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+};
+
+export type RefreshPanelHealthResponses = {
+  200: HealthReportView;
+};
+
+export type RefreshPanelHealthResponse =
+  RefreshPanelHealthResponses[keyof RefreshPanelHealthResponses];
+
 export type GetPanelHostnameData = {
   body?: never;
   path?: never;
@@ -12790,6 +20225,207 @@ export type SaveLicenseResponses = {
 
 export type SaveLicenseResponse =
   SaveLicenseResponses[keyof SaveLicenseResponses];
+
+export type ListPanelLogsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/panel/logs";
+};
+
+export type ListPanelLogsErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * logs unavailable
+   */
+  503: unknown;
+};
+
+export type ListPanelLogsResponses = {
+  200: Array<PanelLogView>;
+};
+
+export type ListPanelLogsResponse =
+  ListPanelLogsResponses[keyof ListPanelLogsResponses];
+
+export type DeletePanelLogsData = {
+  body: DeleteLogsRequest;
+  path?: never;
+  query?: never;
+  url: "/api/v1/panel/logs/delete";
+};
+
+export type DeletePanelLogsErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type DeletePanelLogsResponses = {
+  200: DeleteLogsView;
+};
+
+export type DeletePanelLogsResponse =
+  DeletePanelLogsResponses[keyof DeletePanelLogsResponses];
+
+export type DeletePanelLogData = {
+  body?: never;
+  path: {
+    /**
+     * The log file name
+     */
+    name: string;
+  };
+  query?: never;
+  url: "/api/v1/panel/logs/{name}";
+};
+
+export type DeletePanelLogErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type DeletePanelLogResponses = {
+  /**
+   * deleted
+   */
+  204: void;
+};
+
+export type DeletePanelLogResponse =
+  DeletePanelLogResponses[keyof DeletePanelLogResponses];
+
+export type DownloadPanelLogData = {
+  body?: never;
+  path: {
+    /**
+     * The log file name
+     */
+    name: string;
+  };
+  query?: never;
+  url: "/api/v1/panel/logs/{name}/download";
+};
+
+export type DownloadPanelLogErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type DownloadPanelLogResponses = {
+  /**
+   * the log file contents
+   */
+  200: string;
+};
+
+export type DownloadPanelLogResponse =
+  DownloadPanelLogResponses[keyof DownloadPanelLogResponses];
+
+export type TailPanelLogData = {
+  body?: never;
+  path: {
+    /**
+     * The log file name
+     */
+    name: string;
+  };
+  query?: {
+    /**
+     * How many recent lines to return, at most 1000.
+     */
+    lines?: number;
+  };
+  url: "/api/v1/panel/logs/{name}/tail";
+};
+
+export type TailPanelLogErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type TailPanelLogResponses = {
+  200: LogTailView;
+};
+
+export type TailPanelLogResponse =
+  TailPanelLogResponses[keyof TailPanelLogResponses];
+
+export type UploadPanelLogData = {
+  body?: never;
+  path: {
+    /**
+     * The log file name
+     */
+    name: string;
+  };
+  query?: never;
+  url: "/api/v1/panel/logs/{name}/upload";
+};
+
+export type UploadPanelLogErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+  /**
+   * support endpoint unavailable
+   */
+  503: unknown;
+};
+
+export type UploadPanelLogResponses = {
+  200: LogUploadView;
+};
+
+export type UploadPanelLogResponse =
+  UploadPanelLogResponses[keyof UploadPanelLogResponses];
 
 export type SetMaintenanceData = {
   body: SetMaintenance;
@@ -13000,7 +20636,7 @@ export type CheckPanelUpdateResponse =
   CheckPanelUpdateResponses[keyof CheckPanelUpdateResponses];
 
 export type ApplyPanelUpdateData = {
-  body?: never;
+  body: ApplyUpdate;
   path?: never;
   query?: never;
   url: "/api/v1/panel/update/apply";
@@ -13019,6 +20655,10 @@ export type ApplyPanelUpdateErrors = {
    * not found
    */
   404: unknown;
+  /**
+   * conflict
+   */
+  409: unknown;
   /**
    * validation
    */
@@ -13479,6 +21119,35 @@ export type DeleteRecipeResponses = {
 
 export type DeleteRecipeResponse =
   DeleteRecipeResponses[keyof DeleteRecipeResponses];
+
+export type GetRestoreData = {
+  body?: never;
+  path: {
+    /**
+     * The restore id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/restores/{id}";
+};
+
+export type GetRestoreErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type GetRestoreResponses = {
+  200: RestoreView;
+};
+
+export type GetRestoreResponse = GetRestoreResponses[keyof GetRestoreResponses];
 
 export type ListRolesData = {
   body?: never;
@@ -14128,6 +21797,69 @@ export type BulkServerActionResponses = {
 export type BulkServerActionResponse =
   BulkServerActionResponses[keyof BulkServerActionResponses];
 
+export type CreateServerFromConfigurationData = {
+  body: CreateServerFromConfiguration;
+  path?: never;
+  query?: never;
+  url: "/api/v1/servers/from-configuration";
+};
+
+export type CreateServerFromConfigurationErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type CreateServerFromConfigurationResponses = {
+  202: CreatedServerView;
+};
+
+export type CreateServerFromConfigurationResponse =
+  CreateServerFromConfigurationResponses[keyof CreateServerFromConfigurationResponses];
+
+export type LookupServerData = {
+  body?: never;
+  path?: never;
+  query?: {
+    /**
+     * Match the short identifier.
+     */
+    short_id?: string;
+    /**
+     * Match the external identifier.
+     */
+    external_id?: string;
+  };
+  url: "/api/v1/servers/lookup";
+};
+
+export type LookupServerErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type LookupServerResponses = {
+  200: ServerView;
+};
+
+export type LookupServerResponse =
+  LookupServerResponses[keyof LookupServerResponses];
+
 export type RemoveServerData = {
   body?: never;
   path: {
@@ -14217,6 +21949,53 @@ export type UpdateServerResponses = {
 export type UpdateServerResponse =
   UpdateServerResponses[keyof UpdateServerResponses];
 
+export type ListServerActivityData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: {
+    /**
+     * Only this event name.
+     */
+    event?: string;
+    /**
+     * Only records by this actor.
+     */
+    actor?: string;
+    /**
+     * Only records naming this server.
+     */
+    server?: string;
+  };
+  url: "/api/v1/servers/{id}/activity";
+};
+
+export type ListServerActivityErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type ListServerActivityResponses = {
+  200: Array<ActivityView>;
+};
+
+export type ListServerActivityResponse =
+  ListServerActivityResponses[keyof ListServerActivityResponses];
+
 export type ListServerAddressesData = {
   body?: never;
   path: {
@@ -14246,6 +22025,137 @@ export type ListServerAddressesResponses = {
 
 export type ListServerAddressesResponse =
   ListServerAddressesResponses[keyof ListServerAddressesResponses];
+
+export type ListServerAllocationsData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/allocations";
+};
+
+export type ListServerAllocationsErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type ListServerAllocationsResponses = {
+  200: Array<AllocationView>;
+};
+
+export type ListServerAllocationsResponse =
+  ListServerAllocationsResponses[keyof ListServerAllocationsResponses];
+
+export type AddServerAllocationData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/allocations";
+};
+
+export type AddServerAllocationErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * conflict
+   */
+  409: unknown;
+};
+
+export type AddServerAllocationResponses = {
+  201: AllocationView;
+};
+
+export type AddServerAllocationResponse =
+  AddServerAllocationResponses[keyof AddServerAllocationResponses];
+
+export type ReleaseServerAllocationData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+    /**
+     * The allocation id
+     */
+    allocation: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/allocations/{allocation}";
+};
+
+export type ReleaseServerAllocationErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * conflict
+   */
+  409: unknown;
+};
+
+export type ReleaseServerAllocationResponses = {
+  /**
+   * released
+   */
+  204: void;
+};
+
+export type ReleaseServerAllocationResponse =
+  ReleaseServerAllocationResponses[keyof ReleaseServerAllocationResponses];
+
+export type UpdateServerAllocationData = {
+  body: UpdateAllocation;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+    /**
+     * The allocation id
+     */
+    allocation: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/allocations/{allocation}";
+};
+
+export type UpdateServerAllocationErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type UpdateServerAllocationResponses = {
+  200: AllocationView;
+};
+
+export type UpdateServerAllocationResponse =
+  UpdateServerAllocationResponses[keyof UpdateServerAllocationResponses];
 
 export type ListInstalledApplicationsData = {
   body?: never;
@@ -14306,6 +22216,132 @@ export type ListServerBackupsResponses = {
 
 export type ListServerBackupsResponse =
   ListServerBackupsResponses[keyof ListServerBackupsResponses];
+
+export type CreateServerBackupData = {
+  body: CreateHostedBackup;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/backups";
+};
+
+export type CreateServerBackupErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * conflict
+   */
+  409: unknown;
+  /**
+   * throttled
+   */
+  429: unknown;
+};
+
+export type CreateServerBackupResponses = {
+  201: BackupView;
+};
+
+export type CreateServerBackupResponse =
+  CreateServerBackupResponses[keyof CreateServerBackupResponses];
+
+export type RestoreServerFromS3KeyData = {
+  body: RestoreFromS3Key;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/backups/restore-s3";
+};
+
+export type RestoreServerFromS3KeyErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * conflict
+   */
+  409: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type RestoreServerFromS3KeyResponses = {
+  200: RestoreView;
+};
+
+export type RestoreServerFromS3KeyResponse =
+  RestoreServerFromS3KeyResponses[keyof RestoreServerFromS3KeyResponses];
+
+export type RestoreServerFromUrlData = {
+  body: RestoreFromUrl;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/backups/restore-url";
+};
+
+export type RestoreServerFromUrlErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * conflict
+   */
+  409: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type RestoreServerFromUrlResponses = {
+  200: RestoreView;
+};
+
+export type RestoreServerFromUrlResponse =
+  RestoreServerFromUrlResponses[keyof RestoreServerFromUrlResponses];
 
 export type ListServerBandwidthData = {
   body?: never;
@@ -14586,6 +22622,70 @@ export type CloneServerResponses = {
 export type CloneServerResponse =
   CloneServerResponses[keyof CloneServerResponses];
 
+export type SendServerCommandData = {
+  body: CommandRequest;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/commands";
+};
+
+export type SendServerCommandErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * bad gateway
+   */
+  502: unknown;
+};
+
+export type SendServerCommandResponses = {
+  200: CommandView;
+};
+
+export type SendServerCommandResponse =
+  SendServerCommandResponses[keyof SendServerCommandResponses];
+
+export type ListServerCommandHistoryData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/commands/history";
+};
+
+export type ListServerCommandHistoryErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type ListServerCommandHistoryResponses = {
+  200: Array<string>;
+};
+
+export type ListServerCommandHistoryResponse =
+  ListServerCommandHistoryResponses[keyof ListServerCommandHistoryResponses];
+
 export type DeployComposeData = {
   body: DeployCompose;
   path: {
@@ -14623,6 +22723,40 @@ export type DeployComposeResponses = {
 
 export type DeployComposeResponse =
   DeployComposeResponses[keyof DeployComposeResponses];
+
+export type ExportServerConfigurationData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/configuration";
+};
+
+export type ExportServerConfigurationErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type ExportServerConfigurationResponses = {
+  200: ServerConfigurationView;
+};
+
+export type ExportServerConfigurationResponse =
+  ExportServerConfigurationResponses[keyof ExportServerConfigurationResponses];
 
 export type SetServerConfigurationData = {
   body: AdvancedRequest;
@@ -14958,6 +23092,169 @@ export type StopContainerResponses = {
 export type StopContainerResponse =
   StopContainerResponses[keyof StopContainerResponses];
 
+export type ListServerDatabasesData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/databases";
+};
+
+export type ListServerDatabasesErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type ListServerDatabasesResponses = {
+  200: Array<ServerDatabaseView>;
+};
+
+export type ListServerDatabasesResponse =
+  ListServerDatabasesResponses[keyof ListServerDatabasesResponses];
+
+export type CreateServerDatabaseData = {
+  body: CreateServerDatabase;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/databases";
+};
+
+export type CreateServerDatabaseErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * conflict
+   */
+  409: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type CreateServerDatabaseResponses = {
+  201: ServerDatabaseView;
+};
+
+export type CreateServerDatabaseResponse =
+  CreateServerDatabaseResponses[keyof CreateServerDatabaseResponses];
+
+export type DeleteServerDatabaseData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+    /**
+     * The database id
+     */
+    database_id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/databases/{database_id}";
+};
+
+export type DeleteServerDatabaseErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * host refused
+   */
+  503: unknown;
+};
+
+export type DeleteServerDatabaseResponses = {
+  /**
+   * deleted
+   */
+  204: void;
+};
+
+export type DeleteServerDatabaseResponse =
+  DeleteServerDatabaseResponses[keyof DeleteServerDatabaseResponses];
+
+export type RotateServerDatabasePasswordData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+    /**
+     * The database id
+     */
+    database_id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/databases/{database_id}/rotate-password";
+};
+
+export type RotateServerDatabasePasswordErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * host refused
+   */
+  503: unknown;
+};
+
+export type RotateServerDatabasePasswordResponses = {
+  200: ServerDatabaseView;
+};
+
+export type RotateServerDatabasePasswordResponse =
+  RotateServerDatabasePasswordResponses[keyof RotateServerDatabasePasswordResponses];
+
 export type ListServerDisksData = {
   body?: never;
   path: {
@@ -14996,7 +23293,7 @@ export type DeleteServerFileData = {
      */
     id: string;
     /**
-     * The file path
+     * The file path or wildcard pattern
      */
     path: string;
   };
@@ -15017,6 +23314,10 @@ export type DeleteServerFileErrors = {
    * not found
    */
   404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
 };
 
 export type DeleteServerFileResponses = {
@@ -15059,6 +23360,10 @@ export type ListServerFilesErrors = {
    * not found
    */
   404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
 };
 
 export type ListServerFilesResponses = {
@@ -15090,6 +23395,10 @@ export type UploadServerFileErrors = {
    */
   403: unknown;
   /**
+   * not found
+   */
+  404: unknown;
+  /**
    * validation
    */
   422: unknown;
@@ -15101,6 +23410,166 @@ export type UploadServerFileResponses = {
 
 export type UploadServerFileResponse =
   UploadServerFileResponses[keyof UploadServerFileResponses];
+
+export type CompressServerFilesData = {
+  body: CompressFiles;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/files/compress";
+};
+
+export type CompressServerFilesErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type CompressServerFilesResponses = {
+  201: FileEntryView;
+};
+
+export type CompressServerFilesResponse =
+  CompressServerFilesResponses[keyof CompressServerFilesResponses];
+
+export type CopyServerFileData = {
+  body: CopyFile;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/files/copy";
+};
+
+export type CopyServerFileErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * conflict
+   */
+  409: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type CopyServerFileResponses = {
+  201: FileEntryView;
+};
+
+export type CopyServerFileResponse =
+  CopyServerFileResponses[keyof CopyServerFileResponses];
+
+export type DecompressServerFileData = {
+  body: DecompressFile;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/files/decompress";
+};
+
+export type DecompressServerFileErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type DecompressServerFileResponses = {
+  200: Array<FileEntryView>;
+};
+
+export type DecompressServerFileResponse =
+  DecompressServerFileResponses[keyof DecompressServerFileResponses];
+
+export type CreateServerDirectoryData = {
+  body: DirectoryRequest;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/files/directory";
+};
+
+export type CreateServerDirectoryErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * conflict
+   */
+  409: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type CreateServerDirectoryResponses = {
+  201: FileEntryView;
+};
+
+export type CreateServerDirectoryResponse =
+  CreateServerDirectoryResponses[keyof CreateServerDirectoryResponses];
 
 export type DownloadServerFileData = {
   body?: never;
@@ -15132,6 +23601,10 @@ export type DownloadServerFileErrors = {
    * not found
    */
   404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
 };
 
 export type DownloadServerFileResponses = {
@@ -15179,6 +23652,48 @@ export type ChmodServerFileResponses = {
 export type ChmodServerFileResponse =
   ChmodServerFileResponses[keyof ChmodServerFileResponses];
 
+export type PullServerFileData = {
+  body: PullFile;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/files/pull";
+};
+
+export type PullServerFileErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+  /**
+   * rate limited
+   */
+  429: unknown;
+};
+
+export type PullServerFileResponses = {
+  201: FileEntryView;
+};
+
+export type PullServerFileResponse =
+  PullServerFileResponses[keyof PullServerFileResponses];
+
 export type RenameServerFileData = {
   body: RenameFile;
   path: {
@@ -15216,6 +23731,91 @@ export type RenameServerFileResponses = {
 
 export type RenameServerFileResponse =
   RenameServerFileResponses[keyof RenameServerFileResponses];
+
+export type SearchServerFilesData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query: {
+    /**
+     * The directory to search under
+     */
+    path?: string;
+    /**
+     * The pattern to match
+     */
+    pattern: string;
+  };
+  url: "/api/v1/servers/{id}/files/search";
+};
+
+export type SearchServerFilesErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type SearchServerFilesResponses = {
+  200: Array<FileEntryView>;
+};
+
+export type SearchServerFilesResponse =
+  SearchServerFilesResponses[keyof SearchServerFilesResponses];
+
+export type CreateSignedFileUrlData = {
+  body: SignedUrlRequest;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/files/signed-url";
+};
+
+export type CreateSignedFileUrlErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type CreateSignedFileUrlResponses = {
+  200: SignedUrlView;
+};
+
+export type CreateSignedFileUrlResponse =
+  CreateSignedFileUrlResponses[keyof CreateSignedFileUrlResponses];
 
 export type RemoveServerFirewallData = {
   body?: never;
@@ -15424,6 +24024,126 @@ export type SetServerHostnameResponses = {
 export type SetServerHostnameResponse =
   SetServerHostnameResponses[keyof SetServerHostnameResponses];
 
+export type RemoveServerIconData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/icon";
+};
+
+export type RemoveServerIconErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type RemoveServerIconResponses = {
+  200: ServerView;
+};
+
+export type RemoveServerIconResponse =
+  RemoveServerIconResponses[keyof RemoveServerIconResponses];
+
+export type UploadServerIconData = {
+  body: IconRequest;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/icon";
+};
+
+export type UploadServerIconErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type UploadServerIconResponses = {
+  200: ServerView;
+};
+
+export type UploadServerIconResponse =
+  UploadServerIconResponses[keyof UploadServerIconResponses];
+
+export type GetServerInstallLogsData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/install-logs";
+};
+
+export type GetServerInstallLogsErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type GetServerInstallLogsResponses = {
+  200: InstallLogsView;
+};
+
+export type GetServerInstallLogsResponse =
+  GetServerInstallLogsResponses[keyof GetServerInstallLogsResponses];
+
+export type SetServerInstallStateData = {
+  body: InstallStateRequest;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/install-state";
+};
+
+export type SetServerInstallStateErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type SetServerInstallStateResponses = {
+  200: ServerView;
+};
+
+export type SetServerInstallStateResponse =
+  SetServerInstallStateResponses[keyof SetServerInstallStateResponses];
+
 export type InstallApplicationData = {
   body: InstallApplication;
   path: {
@@ -15564,6 +24284,70 @@ export type AttachServerIsoResponses = {
 export type AttachServerIsoResponse =
   AttachServerIsoResponses[keyof AttachServerIsoResponses];
 
+export type SetServerLabelsData = {
+  body: LabelsRequest;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/labels";
+};
+
+export type SetServerLabelsErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type SetServerLabelsResponses = {
+  200: ServerView;
+};
+
+export type SetServerLabelsResponse =
+  SetServerLabelsResponses[keyof SetServerLabelsResponses];
+
+export type UpdateServerLimitsData = {
+  body: UpdateServerLimits;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/limits";
+};
+
+export type UpdateServerLimitsErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type UpdateServerLimitsResponses = {
+  200: ServerView;
+};
+
+export type UpdateServerLimitsResponse =
+  UpdateServerLimitsResponses[keyof UpdateServerLimitsResponses];
+
 export type SetServerLockData = {
   body: LockRequest;
   path: {
@@ -15670,6 +24454,156 @@ export type MigrateServerDiskResponses = {
 export type MigrateServerDiskResponse =
   MigrateServerDiskResponses[keyof MigrateServerDiskResponses];
 
+export type ListServerMountsData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/mounts";
+};
+
+export type ListServerMountsErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type ListServerMountsResponses = {
+  200: Array<MountView>;
+};
+
+export type ListServerMountsResponse =
+  ListServerMountsResponses[keyof ListServerMountsResponses];
+
+export type AttachServerMountData = {
+  body: MountAssociation;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/mounts";
+};
+
+export type AttachServerMountErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type AttachServerMountResponses = {
+  /**
+   * attached
+   */
+  204: void;
+};
+
+export type AttachServerMountResponse =
+  AttachServerMountResponses[keyof AttachServerMountResponses];
+
+export type DetachServerMountData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+    /**
+     * The mount id
+     */
+    mount_id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/mounts/{mount_id}";
+};
+
+export type DetachServerMountErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type DetachServerMountResponses = {
+  /**
+   * detached
+   */
+  204: void;
+};
+
+export type DetachServerMountResponse =
+  DetachServerMountResponses[keyof DetachServerMountResponses];
+
+export type GetServerNodeConfigurationData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/node-configuration";
+};
+
+export type GetServerNodeConfigurationErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type GetServerNodeConfigurationResponses = {
+  200: NodeConfigurationView;
+};
+
+export type GetServerNodeConfigurationResponse =
+  GetServerNodeConfigurationResponses[keyof GetServerNodeConfigurationResponses];
+
 export type SetServerNotesData = {
   body: NotesTagsRequest;
   path: {
@@ -15699,6 +24633,66 @@ export type SetServerNotesResponses = {
 
 export type SetServerNotesResponse =
   SetServerNotesResponses[keyof SetServerNotesResponses];
+
+export type GetServerNotificationPreferencesData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/notification-preferences";
+};
+
+export type GetServerNotificationPreferencesErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type GetServerNotificationPreferencesResponses = {
+  200: NotificationPreferenceView;
+};
+
+export type GetServerNotificationPreferencesResponse =
+  GetServerNotificationPreferencesResponses[keyof GetServerNotificationPreferencesResponses];
+
+export type UpdateServerNotificationPreferencesData = {
+  body: UpdateNotificationPreference;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/notification-preferences";
+};
+
+export type UpdateServerNotificationPreferencesErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type UpdateServerNotificationPreferencesResponses = {
+  200: NotificationPreferenceView;
+};
+
+export type UpdateServerNotificationPreferencesResponse =
+  UpdateServerNotificationPreferencesResponses[keyof UpdateServerNotificationPreferencesResponses];
 
 export type UpgradeServerPlanData = {
   body: PlanUpgradeRequest;
@@ -15938,6 +24932,70 @@ export type ResizeServerResponses = {
 export type ResizeServerResponse =
   ResizeServerResponses[keyof ResizeServerResponses];
 
+export type GetServerResourcesData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/resources";
+};
+
+export type GetServerResourcesErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * node unreachable
+   */
+  503: unknown;
+};
+
+export type GetServerResourcesResponses = {
+  200: StatsMessage;
+};
+
+export type GetServerResourcesResponse =
+  GetServerResourcesResponses[keyof GetServerResourcesResponses];
+
+export type ListServerRestoresData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/restores";
+};
+
+export type ListServerRestoresErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type ListServerRestoresResponses = {
+  200: Array<RestoreView>;
+};
+
+export type ListServerRestoresResponse =
+  ListServerRestoresResponses[keyof ListServerRestoresResponses];
+
 export type SetServerRootPasswordData = {
   body: RootPasswordRequest;
   path: {
@@ -16040,6 +25098,446 @@ export type RecordServerSampleResponses = {
 export type RecordServerSampleResponse =
   RecordServerSampleResponses[keyof RecordServerSampleResponses];
 
+export type ListServerSchedulesData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/schedules";
+};
+
+export type ListServerSchedulesErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type ListServerSchedulesResponses = {
+  200: Array<ScheduleView>;
+};
+
+export type ListServerSchedulesResponse =
+  ListServerSchedulesResponses[keyof ListServerSchedulesResponses];
+
+export type CreateServerScheduleData = {
+  body: CreateSchedule;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/schedules";
+};
+
+export type CreateServerScheduleErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type CreateServerScheduleResponses = {
+  201: ScheduleView;
+};
+
+export type CreateServerScheduleResponse =
+  CreateServerScheduleResponses[keyof CreateServerScheduleResponses];
+
+export type ImportServerScheduleData = {
+  body: ImportScheduleRequest;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/schedules/import";
+};
+
+export type ImportServerScheduleErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type ImportServerScheduleResponses = {
+  201: ScheduleView;
+};
+
+export type ImportServerScheduleResponse =
+  ImportServerScheduleResponses[keyof ImportServerScheduleResponses];
+
+export type DeleteServerScheduleData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+    /**
+     * The schedule id
+     */
+    schedule: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/schedules/{schedule}";
+};
+
+export type DeleteServerScheduleErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type DeleteServerScheduleResponses = {
+  /**
+   * deleted
+   */
+  204: void;
+};
+
+export type DeleteServerScheduleResponse =
+  DeleteServerScheduleResponses[keyof DeleteServerScheduleResponses];
+
+export type GetServerScheduleData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+    /**
+     * The schedule id
+     */
+    schedule: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/schedules/{schedule}";
+};
+
+export type GetServerScheduleErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type GetServerScheduleResponses = {
+  200: ScheduleView;
+};
+
+export type GetServerScheduleResponse =
+  GetServerScheduleResponses[keyof GetServerScheduleResponses];
+
+export type UpdateServerScheduleData = {
+  body: UpdateSchedule;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+    /**
+     * The schedule id
+     */
+    schedule: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/schedules/{schedule}";
+};
+
+export type UpdateServerScheduleErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type UpdateServerScheduleResponses = {
+  200: ScheduleView;
+};
+
+export type UpdateServerScheduleResponse =
+  UpdateServerScheduleResponses[keyof UpdateServerScheduleResponses];
+
+export type ExecuteServerScheduleData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+    /**
+     * The schedule id
+     */
+    schedule: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/schedules/{schedule}/execute";
+};
+
+export type ExecuteServerScheduleErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type ExecuteServerScheduleResponses = {
+  /**
+   * accepted
+   */
+  202: unknown;
+};
+
+export type ExportServerScheduleData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+    /**
+     * The schedule id
+     */
+    schedule: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/schedules/{schedule}/export";
+};
+
+export type ExportServerScheduleErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type ExportServerScheduleResponses = {
+  200: ScheduleDocumentView;
+};
+
+export type ExportServerScheduleResponse =
+  ExportServerScheduleResponses[keyof ExportServerScheduleResponses];
+
+export type CreateServerScheduleTaskData = {
+  body: CreateTask;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+    /**
+     * The schedule id
+     */
+    schedule: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/schedules/{schedule}/tasks";
+};
+
+export type CreateServerScheduleTaskErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type CreateServerScheduleTaskResponses = {
+  201: ScheduleTaskView;
+};
+
+export type CreateServerScheduleTaskResponse =
+  CreateServerScheduleTaskResponses[keyof CreateServerScheduleTaskResponses];
+
+export type DeleteServerScheduleTaskData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+    /**
+     * The schedule id
+     */
+    schedule: string;
+    /**
+     * The task id
+     */
+    task: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/schedules/{schedule}/tasks/{task}";
+};
+
+export type DeleteServerScheduleTaskErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type DeleteServerScheduleTaskResponses = {
+  /**
+   * deleted
+   */
+  204: void;
+};
+
+export type DeleteServerScheduleTaskResponse =
+  DeleteServerScheduleTaskResponses[keyof DeleteServerScheduleTaskResponses];
+
+export type UpdateServerScheduleTaskData = {
+  body: UpdateTask;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+    /**
+     * The schedule id
+     */
+    schedule: string;
+    /**
+     * The task id
+     */
+    task: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/schedules/{schedule}/tasks/{task}";
+};
+
+export type UpdateServerScheduleTaskErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type UpdateServerScheduleTaskResponses = {
+  200: ScheduleTaskView;
+};
+
+export type UpdateServerScheduleTaskResponse =
+  UpdateServerScheduleTaskResponses[keyof UpdateServerScheduleTaskResponses];
+
 export type SetSelfShutdownData = {
   body: SelfShutdownRequest;
   path: {
@@ -16107,6 +25605,200 @@ export type GenerateSftpCredentialsResponses = {
 
 export type GenerateSftpCredentialsResponse =
   GenerateSftpCredentialsResponses[keyof GenerateSftpCredentialsResponses];
+
+export type SetServerSkipInstallScriptsData = {
+  body: SkipScriptsRequest;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/skip-install-scripts";
+};
+
+export type SetServerSkipInstallScriptsErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type SetServerSkipInstallScriptsResponses = {
+  200: ServerView;
+};
+
+export type SetServerSkipInstallScriptsResponse =
+  SetServerSkipInstallScriptsResponses[keyof SetServerSkipInstallScriptsResponses];
+
+export type GetServerStartupData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/startup";
+};
+
+export type GetServerStartupErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type GetServerStartupResponses = {
+  200: StartupView;
+};
+
+export type GetServerStartupResponse =
+  GetServerStartupResponses[keyof GetServerStartupResponses];
+
+export type UpdateServerStartupData = {
+  body: UpdateStartupCommandRequest;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/startup";
+};
+
+export type UpdateServerStartupErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * conflict
+   */
+  409: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type UpdateServerStartupResponses = {
+  200: StartupView;
+};
+
+export type UpdateServerStartupResponse =
+  UpdateServerStartupResponses[keyof UpdateServerStartupResponses];
+
+export type UpdateServerDockerImageData = {
+  body: UpdateDockerImageRequest;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/startup/docker-image";
+};
+
+export type UpdateServerDockerImageErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * conflict
+   */
+  409: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type UpdateServerDockerImageResponses = {
+  200: StartupView;
+};
+
+export type UpdateServerDockerImageResponse =
+  UpdateServerDockerImageResponses[keyof UpdateServerDockerImageResponses];
+
+export type UpdateServerStartupVariableData = {
+  body: UpdateStartupVariableRequest;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/startup/variable";
+};
+
+export type UpdateServerStartupVariableErrors = {
+  /**
+   * variable is read-only
+   */
+  400: unknown;
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * conflict
+   */
+  409: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type UpdateServerStartupVariableResponses = {
+  200: StartupView;
+};
+
+export type UpdateServerStartupVariableResponse =
+  UpdateServerStartupVariableResponses[keyof UpdateServerStartupVariableResponses];
 
 export type ListSubusersData = {
   body?: never;
@@ -16366,6 +26058,118 @@ export type OpenTerminalResponses = {
 
 export type OpenTerminalResponse =
   OpenTerminalResponses[keyof OpenTerminalResponses];
+
+export type CancelServerTransferData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/transfer";
+};
+
+export type CancelServerTransferErrors = {
+  /**
+   * no active transfer
+   */
+  406: unknown;
+};
+
+export type CancelServerTransferResponses = {
+  200: TransferView;
+};
+
+export type CancelServerTransferResponse =
+  CancelServerTransferResponses[keyof CancelServerTransferResponses];
+
+export type GetServerTransferData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/transfer";
+};
+
+export type GetServerTransferErrors = {
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type GetServerTransferResponses = {
+  200: TransferView;
+};
+
+export type GetServerTransferResponse =
+  GetServerTransferResponses[keyof GetServerTransferResponses];
+
+export type StartServerTransferData = {
+  body: TransferStartRequest;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/transfer";
+};
+
+export type StartServerTransferErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * no capacity
+   */
+  406: unknown;
+  /**
+   * conflict
+   */
+  409: unknown;
+};
+
+export type StartServerTransferResponses = {
+  202: TransferView;
+};
+
+export type StartServerTransferResponse =
+  StartServerTransferResponses[keyof StartServerTransferResponses];
+
+export type ReportServerTransferData = {
+  body: TransferReport;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/transfer/report";
+};
+
+export type ReportServerTransferErrors = {
+  /**
+   * conflict
+   */
+  409: unknown;
+};
+
+export type ReportServerTransferResponses = {
+  200: TransferView;
+};
+
+export type ReportServerTransferResponse =
+  ReportServerTransferResponses[keyof ReportServerTransferResponses];
 
 export type TransferServerData = {
   body: TransferServer;
@@ -16842,6 +26646,52 @@ export type RenameSessionResponses = {
 export type RenameSessionResponse =
   RenameSessionResponses[keyof RenameSessionResponses];
 
+export type GetPanelSettingsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/settings";
+};
+
+export type GetPanelSettingsErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+};
+
+export type GetPanelSettingsResponses = {
+  200: PanelSettingsResponse;
+};
+
+export type GetPanelSettingsResponse =
+  GetPanelSettingsResponses[keyof GetPanelSettingsResponses];
+
+export type UpdatePanelSettingsData = {
+  body: UpdatePanelSettings;
+  path?: never;
+  query?: never;
+  url: "/api/v1/settings";
+};
+
+export type UpdatePanelSettingsErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type UpdatePanelSettingsResponses = {
+  200: PanelSettingsResponse;
+};
+
+export type UpdatePanelSettingsResponse =
+  UpdatePanelSettingsResponses[keyof UpdatePanelSettingsResponses];
+
 export type GetBrandingData = {
   body?: never;
   path?: never;
@@ -16992,6 +26842,103 @@ export type AuthenticateSftpResponses = {
 
 export type AuthenticateSftpResponse =
   AuthenticateSftpResponses[keyof AuthenticateSftpResponses];
+
+export type DownloadSignedBackupData = {
+  body?: never;
+  path: {
+    /**
+     * The signed download token
+     */
+    token: string;
+  };
+  query?: never;
+  url: "/api/v1/signed/backups/{token}";
+};
+
+export type DownloadSignedBackupErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type DownloadSignedBackupResponses = {
+  /**
+   * The archive bytes
+   */
+  200: unknown;
+};
+
+export type DownloadSignedFileData = {
+  body?: never;
+  path: {
+    /**
+     * The signed transfer token
+     */
+    token: string;
+  };
+  query?: never;
+  url: "/api/v1/signed/files/{token}";
+};
+
+export type DownloadSignedFileErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type DownloadSignedFileResponses = {
+  /**
+   * The file bytes
+   */
+  200: unknown;
+};
+
+export type UploadSignedFileData = {
+  body: Array<number>;
+  path: {
+    /**
+     * The signed transfer token
+     */
+    token: string;
+  };
+  query?: never;
+  url: "/api/v1/signed/files/{token}";
+};
+
+export type UploadSignedFileErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type UploadSignedFileResponses = {
+  /**
+   * uploaded
+   */
+  204: void;
+};
+
+export type UploadSignedFileResponse =
+  UploadSignedFileResponses[keyof UploadSignedFileResponses];
 
 export type StartSsoSignInData = {
   body: AuthorizeRequest;
@@ -17154,6 +27101,27 @@ export type UnlinkIdentityResponses = {
 
 export type UnlinkIdentityResponse =
   UnlinkIdentityResponses[keyof UnlinkIdentityResponses];
+
+export type ListSsoOAuthProvidersData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/sso/oauth-providers";
+};
+
+export type ListSsoOAuthProvidersErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+};
+
+export type ListSsoOAuthProvidersResponses = {
+  200: Array<OAuthProviderView>;
+};
+
+export type ListSsoOAuthProvidersResponse =
+  ListSsoOAuthProvidersResponses[keyof ListSsoOAuthProvidersResponses];
 
 export type ListSsoProvidersData = {
   body?: never;
@@ -18025,6 +27993,32 @@ export type UpdateTemplateResponses = {
 
 export type UpdateTemplateResponse =
   UpdateTemplateResponses[keyof UpdateTemplateResponses];
+
+export type CancelTransferBatchData = {
+  body?: never;
+  path: {
+    /**
+     * The batch id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/transfer-batches/{id}";
+};
+
+export type CancelTransferBatchErrors = {
+  /**
+   * not active
+   */
+  406: unknown;
+};
+
+export type CancelTransferBatchResponses = {
+  200: BatchView;
+};
+
+export type CancelTransferBatchResponse =
+  CancelTransferBatchResponses[keyof CancelTransferBatchResponses];
 
 export type CheckUsernameData = {
   body?: never;
@@ -19110,3 +29104,325 @@ export type AddVpcSubnetResponses = {
 
 export type AddVpcSubnetResponse =
   AddVpcSubnetResponses[keyof AddVpcSubnetResponses];
+
+export type ListWebhooksData = {
+  body?: never;
+  path?: never;
+  query?: {
+    /**
+     * Include soft-deleted configurations.
+     */
+    include_deleted?: boolean;
+  };
+  url: "/api/v1/webhooks";
+};
+
+export type ListWebhooksErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+};
+
+export type ListWebhooksResponses = {
+  200: Array<WebhookView>;
+};
+
+export type ListWebhooksResponse =
+  ListWebhooksResponses[keyof ListWebhooksResponses];
+
+export type CreateWebhookData = {
+  body: WebhookRequest;
+  path?: never;
+  query?: never;
+  url: "/api/v1/webhooks";
+};
+
+export type CreateWebhookErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type CreateWebhookResponses = {
+  201: WebhookView;
+};
+
+export type CreateWebhookResponse =
+  CreateWebhookResponses[keyof CreateWebhookResponses];
+
+export type ListWebhookEventsData = {
+  body?: never;
+  path?: never;
+  query?: {
+    /**
+     * `global` or `server`.
+     */
+    scope?: string;
+  };
+  url: "/api/v1/webhooks/events";
+};
+
+export type ListWebhookEventsErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type ListWebhookEventsResponses = {
+  200: Array<EventView>;
+};
+
+export type ListWebhookEventsResponse =
+  ListWebhookEventsResponses[keyof ListWebhookEventsResponses];
+
+export type ListWebhookTypesData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/v1/webhooks/types";
+};
+
+export type ListWebhookTypesErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+};
+
+export type ListWebhookTypesResponses = {
+  200: Array<WebhookTypeView>;
+};
+
+export type ListWebhookTypesResponse =
+  ListWebhookTypesResponses[keyof ListWebhookTypesResponses];
+
+export type DeleteWebhookData = {
+  body?: never;
+  path: {
+    /**
+     * The webhook id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/webhooks/{id}";
+};
+
+export type DeleteWebhookErrors = {
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type DeleteWebhookResponses = {
+  /**
+   * deleted
+   */
+  204: void;
+};
+
+export type DeleteWebhookResponse =
+  DeleteWebhookResponses[keyof DeleteWebhookResponses];
+
+export type GetWebhookData = {
+  body?: never;
+  path: {
+    /**
+     * The webhook id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/webhooks/{id}";
+};
+
+export type GetWebhookErrors = {
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type GetWebhookResponses = {
+  200: WebhookView;
+};
+
+export type GetWebhookResponse = GetWebhookResponses[keyof GetWebhookResponses];
+
+export type UpdateWebhookData = {
+  body: WebhookRequest;
+  path: {
+    /**
+     * The webhook id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/webhooks/{id}";
+};
+
+export type UpdateWebhookErrors = {
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type UpdateWebhookResponses = {
+  200: WebhookView;
+};
+
+export type UpdateWebhookResponse =
+  UpdateWebhookResponses[keyof UpdateWebhookResponses];
+
+export type ListWebhookDeliveriesData = {
+  body?: never;
+  path: {
+    /**
+     * The webhook id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/webhooks/{id}/deliveries";
+};
+
+export type ListWebhookDeliveriesErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+};
+
+export type ListWebhookDeliveriesResponses = {
+  200: Array<DeliveryView>;
+};
+
+export type ListWebhookDeliveriesResponse =
+  ListWebhookDeliveriesResponses[keyof ListWebhookDeliveriesResponses];
+
+export type ReplicateWebhookData = {
+  body?: never;
+  path: {
+    /**
+     * The webhook id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/webhooks/{id}/replicate";
+};
+
+export type ReplicateWebhookErrors = {
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type ReplicateWebhookResponses = {
+  201: WebhookView;
+};
+
+export type ReplicateWebhookResponse =
+  ReplicateWebhookResponses[keyof ReplicateWebhookResponses];
+
+export type RestoreWebhookData = {
+  body?: never;
+  path: {
+    /**
+     * The webhook id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/webhooks/{id}/restore";
+};
+
+export type RestoreWebhookErrors = {
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type RestoreWebhookResponses = {
+  200: WebhookView;
+};
+
+export type RestoreWebhookResponse =
+  RestoreWebhookResponses[keyof RestoreWebhookResponses];
+
+export type TestWebhookData = {
+  body?: never;
+  path: {
+    /**
+     * The webhook id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/webhooks/{id}/test";
+};
+
+export type TestWebhookErrors = {
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type TestWebhookResponses = {
+  202: DeliveryView;
+};
+
+export type TestWebhookResponse =
+  TestWebhookResponses[keyof TestWebhookResponses];
+
+export type PublicHealthData = {
+  body?: never;
+  path?: never;
+  query?: {
+    /**
+     * The configured health endpoint secret
+     */
+    token?: string;
+  };
+  url: "/health";
+};
+
+export type PublicHealthErrors = {
+  /**
+   * missing or wrong secret
+   */
+  403: unknown;
+  /**
+   * a check failed
+   */
+  503: HealthReportView;
+};
+
+export type PublicHealthError = PublicHealthErrors[keyof PublicHealthErrors];
+
+export type PublicHealthResponses = {
+  200: HealthReportView;
+};
+
+export type PublicHealthResponse =
+  PublicHealthResponses[keyof PublicHealthResponses];

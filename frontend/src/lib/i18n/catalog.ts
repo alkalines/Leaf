@@ -12,6 +12,7 @@ export const enUS = {
   "account.menu.security": "Security",
   "account.menu.appearance": "Appearance",
   "account.menu.organizations": "Organizations",
+  "account.menu.activity": "Activity",
   "account.menu.admin": "Admin dashboard",
   "account.menu.apiKeys": "API keys",
   "account.menu.language": "Language",

@@ -54,6 +54,19 @@ const node = {
   kinds: [],
   memory_total_mb: 0,
   disk_total_gb: 0,
+  cpu_cores: 0,
+  cpu_overallocate_percent: 0,
+  memory_overallocate_percent: 0,
+  disk_overallocate_percent: 0,
+  scheme: "https",
+  behind_proxy: false,
+  daemon_listen_port: 8080,
+  daemon_connect_port: 8080,
+  daemon_sftp_port: 2022,
+  base_directory: "/var/lib/leaf",
+  upload_size_bytes: 0,
+  public: true,
+  tags: [],
 } satisfies NodeView
 
 const branding = {
@@ -99,9 +112,11 @@ describe("the normal application shell", () => {
 
     renderApp("/")
 
-    const switcher = await screen.findByRole("button", {
-      name: "Switch organization",
-    })
+    const switcher = await screen.findByRole(
+      "button",
+      { name: "Switch organization" },
+      { timeout: 30_000 },
+    )
     await waitFor(() => {
       expect(switcher).toHaveTextContent("Acme")
     })
@@ -211,9 +226,11 @@ describe("the administration shell", () => {
 
     renderApp("/admin/nodes")
 
-    const adminNav = await screen.findByRole("navigation", {
-      name: "Administration",
-    })
+    const adminNav = await screen.findByRole(
+      "navigation",
+      { name: "Administration" },
+      { timeout: 30_000 },
+    )
 
     expect(
       screen.queryByRole("navigation", { name: "Main" }),

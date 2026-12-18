@@ -3,6 +3,8 @@ import type { ServerView } from "@/client"
 import {
   attachServerIso,
   createBackup,
+  createBackupDownloadUrl,
+  deleteBackup,
   detachServerIso,
   detachVolume,
   getServerFirewall,
@@ -11,12 +13,16 @@ import {
   listIsos,
   listServerBackups,
   listServerDisks,
+  listServerRestores,
   listServerVolumes,
   removeServerFirewall,
   restoreBackup,
+  restoreServerFromS3Key,
+  restoreServerFromUrl,
   setServerConfiguration,
   setServerFirewallRules,
   setServerHa,
+  updateBackup,
 } from "@/client"
 import { Button } from "@/components/ui/button"
 import {
@@ -104,10 +110,18 @@ export function VolumesTab({ server }: { server: ServerView }) {
   )
 }
 
-/// Backups and restores for a server.
+/// Backups, restores, URL and S3 restores, and backup actions for a server.
 export function BackupsTab({ server }: { server: ServerView }) {
   const backups = useList(["server", server.id, "backups"], async () => {
     const { data } = await listServerBackups({
+      path: { id: server.id },
+      throwOnError: true,
+    })
+
+    return data ?? []
+  })
+  const restores = useList(["server", server.id, "restores"], async () => {
+    const { data } = await listServerRestores({
       path: { id: server.id },
       throwOnError: true,
     })
@@ -124,6 +138,17 @@ export function BackupsTab({ server }: { server: ServerView }) {
   )
   const [destinationId, setDestinationId] = useState("")
   const [backupType, setBackupType] = useText("manual")
+  const [downloadUrl, setDownloadUrl] = useState("")
+  const [restoreUrl, setRestoreUrl] = useText()
+  const [restoreTruncate, setRestoreTruncate] = useState(false)
+  const [s3HostId, setS3HostId] = useText()
+  const [s3Key, setS3Key] = useText()
+  const [s3Truncate, setS3Truncate] = useState(false)
+  const invalidate = [
+    ["server", server.id, "backups"],
+    ["server", server.id, "restores"],
+    keys.server(server.id),
+  ]
   const create = useAction(async () => {
     await createBackup({
       body: {
@@ -133,68 +158,223 @@ export function BackupsTab({ server }: { server: ServerView }) {
       },
       throwOnError: true,
     })
-  }, [["server", server.id, "backups"]])
+  }, invalidate)
   const restore = useAction(
     (id: string) => restoreBackup({ path: { id }, throwOnError: true }),
-    [["server", server.id, "backups"], keys.server(server.id)],
+    invalidate,
   )
+  const toggleLock = useAction(
+    (input: { id: string; locked: boolean }) =>
+      updateBackup({
+        path: { id: input.id },
+        body: { locked: !input.locked },
+        throwOnError: true,
+      }),
+    invalidate,
+  )
+  const remove = useAction(
+    (id: string) => deleteBackup({ path: { id }, throwOnError: true }),
+    invalidate,
+  )
+  const download = useAction(async (id: string) => {
+    const { data } = await createBackupDownloadUrl({
+      path: { id },
+      throwOnError: true,
+    })
+    setDownloadUrl(data?.url ?? "")
+  }, invalidate)
+  const restoreFromUrl = useAction(async () => {
+    await restoreServerFromUrl({
+      path: { id: server.id },
+      body: { url: restoreUrl, truncate: restoreTruncate },
+      throwOnError: true,
+    })
+  }, invalidate)
+  const restoreFromS3 = useAction(async () => {
+    await restoreServerFromS3Key({
+      path: { id: server.id },
+      body: {
+        host_id: s3HostId,
+        key: s3Key,
+        truncate: s3Truncate,
+      },
+      throwOnError: true,
+    })
+  }, invalidate)
+
+  const failure =
+    backups.error ??
+    restores.error ??
+    destinations.error ??
+    create.error ??
+    restore.error ??
+    toggleLock.error ??
+    remove.error ??
+    download.error ??
+    restoreFromUrl.error ??
+    restoreFromS3.error
 
   return (
-    <Section
-      title="Backups"
-      error={backups.error ?? create.error ?? restore.error}
-    >
-      <FormRow
-        submit="Create backup"
-        pending={create.isPending}
-        onSubmit={() => create.mutate(undefined)}
-      >
-        <div className="flex flex-col gap-1.5">
-          <SelectInput
-            id="backup-destination"
-            value={destinationId}
-            onChange={setDestinationId}
-          >
-            <SelectOption value="">Pick a destination</SelectOption>
-            {(destinations.data ?? []).map((destination) => (
-              <SelectOption key={destination.id} value={destination.id}>
-                {destination.name}
-              </SelectOption>
-            ))}
-          </SelectInput>
-        </div>
-        <Field
-          id="backup-type"
-          label="Type"
-          value={backupType}
-          onChange={setBackupType}
-          required
+    <div className="flex flex-col gap-4">
+      <Section title="Backups" error={failure}>
+        <FormRow
+          submit="Create backup"
+          pending={create.isPending}
+          onSubmit={() => create.mutate(undefined)}
+        >
+          <div className="flex flex-col gap-1.5">
+            <SelectInput
+              id="backup-destination"
+              value={destinationId}
+              onChange={setDestinationId}
+            >
+              <SelectOption value="">Pick a destination</SelectOption>
+              {(destinations.data ?? []).map((destination) => (
+                <SelectOption key={destination.id} value={destination.id}>
+                  {destination.name}
+                </SelectOption>
+              ))}
+            </SelectInput>
+          </div>
+          <Field
+            id="backup-type"
+            label="Type"
+            value={backupType}
+            onChange={setBackupType}
+            required
+          />
+        </FormRow>
+        <DataTable
+          rows={backups.data ?? []}
+          rowKey={(row) => row.id}
+          columns={[
+            { header: "Name", render: (row) => row.name },
+            { header: "Type", render: (row) => row.backup_type },
+            { header: "Status", render: (row) => row.status },
+            { header: "Created", render: (row) => row.created_at },
+            { header: "Size", render: (row) => row.size_bytes },
+            {
+              header: "",
+              render: (row) => (
+                <span className="flex flex-wrap gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={restore.isPending}
+                    onClick={() => restore.mutate(row.id)}
+                  >
+                    Restore
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={toggleLock.isPending}
+                    onClick={() =>
+                      toggleLock.mutate({ id: row.id, locked: row.locked })
+                    }
+                  >
+                    {row.locked ? "Unlock" : "Lock"}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={download.isPending}
+                    onClick={() => download.mutate(row.id)}
+                  >
+                    Download
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    disabled={remove.isPending}
+                    onClick={() => remove.mutate(row.id)}
+                  >
+                    Delete
+                  </Button>
+                </span>
+              ),
+            },
+          ]}
         />
-      </FormRow>
-      <DataTable
-        rows={backups.data ?? []}
-        rowKey={(row) => row.id}
-        columns={[
-          { header: "Type", render: (row) => row.backup_type },
-          { header: "Status", render: (row) => row.status },
-          { header: "Created", render: (row) => row.created_at },
-          { header: "Size", render: (row) => row.size_bytes },
-          {
-            header: "",
-            render: (row) => (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={restore.isPending}
-                onClick={() => restore.mutate(row.id)}
-              >
-                Restore
-              </Button>
-            ),
-          },
-        ]}
-      />
-    </Section>
+        {downloadUrl ? (
+          <p role="status" className="text-xs break-all text-muted-foreground">
+            {downloadUrl}
+          </p>
+        ) : null}
+      </Section>
+
+      <Section title="Restore from URL" error={restoreFromUrl.error}>
+        <FormRow
+          submit="Restore URL"
+          pending={restoreFromUrl.isPending}
+          onSubmit={() => restoreFromUrl.mutate(undefined)}
+        >
+          <Field
+            id="restore-url"
+            label="Public archive URL"
+            value={restoreUrl}
+            onChange={setRestoreUrl}
+            required
+          />
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={restoreTruncate}
+              onChange={(event) => setRestoreTruncate(event.target.checked)}
+            />
+            Truncate existing files
+          </label>
+        </FormRow>
+      </Section>
+
+      <Section title="Restore from S3 key" error={restoreFromS3.error}>
+        <FormRow
+          submit="Restore S3 key"
+          pending={restoreFromS3.isPending}
+          onSubmit={() => restoreFromS3.mutate(undefined)}
+        >
+          <Field
+            id="restore-s3-host"
+            label="Backup host id"
+            value={s3HostId}
+            onChange={setS3HostId}
+            required
+          />
+          <Field
+            id="restore-s3-key"
+            label="Object key"
+            value={s3Key}
+            onChange={setS3Key}
+            required
+          />
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={s3Truncate}
+              onChange={(event) => setS3Truncate(event.target.checked)}
+            />
+            Truncate existing files
+          </label>
+        </FormRow>
+      </Section>
+
+      <Section title="Restores" error={restores.error}>
+        <DataTable
+          rows={restores.data ?? []}
+          rowKey={(row) => row.id}
+          columns={[
+            { header: "Status", render: (row) => row.status },
+            {
+              header: "Source",
+              render: (row) =>
+                row.source_url ?? row.backup_id ?? row.archive ?? "backup",
+            },
+            { header: "Created", render: (row) => row.created_at },
+            { header: "Error", render: (row) => row.error ?? "" },
+          ]}
+        />
+      </Section>
+    </div>
   )
 }
 

@@ -14,6 +14,8 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Console } from "@/features/servers/console"
+import { ActivityTab } from "@/features/servers/detail/activity"
+import { DatabasesTab } from "@/features/servers/detail/databases"
 import {
   BackupsTab,
   ConfigurationTab,
@@ -21,12 +23,17 @@ import {
   VolumesTab,
 } from "@/features/servers/detail/infrastructure"
 import { LifecycleTab } from "@/features/servers/detail/lifecycle"
+import { MountsTab } from "@/features/servers/detail/mounts"
+import { NotificationsTab } from "@/features/servers/detail/notifications"
+import { SchedulesTab } from "@/features/servers/detail/schedules"
+import { StartupTab } from "@/features/servers/detail/startup"
 import { SubusersTab } from "@/features/servers/detail/subusers"
 import {
   ConsoleSettingsTab,
   ContainersTab,
   ToolsTab,
 } from "@/features/servers/detail/tools"
+import { TransfersTab } from "@/features/servers/detail/transfers"
 import { StatsChart } from "@/features/servers/stats-chart"
 import { errorMessage, useSession } from "@/features/sessions/hooks"
 import { keys, toApiError } from "@/lib/api"
@@ -254,6 +261,15 @@ function ServerDetail() {
           <TabsTrigger value="tools">Tools</TabsTrigger>
           <TabsTrigger value="console-settings">VNC</TabsTrigger>
           <TabsTrigger value="subusers">Subusers</TabsTrigger>
+          <TabsTrigger value="schedules">Schedules</TabsTrigger>
+          <TabsTrigger value="databases">Databases</TabsTrigger>
+          <TabsTrigger value="mounts">Mounts</TabsTrigger>
+          <TabsTrigger value="startup">Startup</TabsTrigger>
+          <TabsTrigger value="notifications">Notifications</TabsTrigger>
+          <TabsTrigger value="activity">Activity</TabsTrigger>
+          {canAdmin ? (
+            <TabsTrigger value="transfers">Transfers</TabsTrigger>
+          ) : null}
           <TabsTrigger value="history">Power history</TabsTrigger>
           <RenderHook position="server-tabs" serverId={serverId} />
         </TabsList>
@@ -392,6 +408,36 @@ function ServerDetail() {
         <TabsContent value="subusers">
           <SubusersTab server={detail} />
         </TabsContent>
+
+        <TabsContent value="schedules">
+          <SchedulesTab server={detail} />
+        </TabsContent>
+
+        <TabsContent value="databases">
+          <DatabasesTab server={detail} />
+        </TabsContent>
+
+        <TabsContent value="mounts">
+          <MountsTab server={detail} />
+        </TabsContent>
+
+        <TabsContent value="startup">
+          <StartupTab server={detail} />
+        </TabsContent>
+
+        <TabsContent value="notifications">
+          <NotificationsTab server={detail} />
+        </TabsContent>
+
+        <TabsContent value="activity">
+          <ActivityTab server={detail} />
+        </TabsContent>
+
+        {canAdmin ? (
+          <TabsContent value="transfers">
+            <TransfersTab server={detail} />
+          </TabsContent>
+        ) : null}
 
         <TabsContent value="history">
           <Card>
