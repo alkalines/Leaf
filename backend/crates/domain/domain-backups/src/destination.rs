@@ -80,6 +80,8 @@ identifier! {
     BackupPlanId,
     /// Identifier of a backup record.
     BackupId,
+    /// Identifier of a backup host.
+    BackupHostId,
 }
 
 /// The storage kind a backup destination uses.

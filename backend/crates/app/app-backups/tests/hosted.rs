@@ -1,0 +1,929 @@
+//! Backup hosts and the hosted backup lifecycle: selection, limits, throttles,
+//! serialization, completion, locking, download, deletion, restore, and
+//! keep-backups.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use app_backups::{
+    BackupActor, BackupCompletionReport, BackupHostChanges, BackupService, NewBackupHost,
+    NewHostedBackup,
+};
+use app_operations::ActivityService;
+use domain_backups::fakes::{
+    InMemoryBackupHostRepository, InMemoryBackupPlanRepository, InMemoryBackupRepository,
+    InMemoryBackupServerRepository, InMemoryBackupSettingsRepository,
+};
+use domain_backups::{
+    Backup, BackupHost, BackupId, BackupRepository as _, BackupSettings, BackupStatus,
+    BackupThrottle, BackupType,
+};
+use domain_nodes::fakes::FakeNodeGateway;
+use domain_servers::fakes::{FakeJobQueue, InMemoryServerRepository};
+use domain_servers::{
+    FeatureLimits, Server, ServerKind, ServerOwner, ServerRepository as _, ServerSpec, ServerStatus,
+};
+use leaf_kernel::clock::Clock;
+use leaf_kernel::error::DomainError;
+use leaf_kernel::fakes::{FixedClock, ReverseCipher};
+use leaf_kernel::id::{NodeId, ServerId, UserId};
+use leaf_kernel::transfer::{TransferAction, TransferGrant, TransferSigner};
+
+struct Fixture {
+    service: BackupService,
+    backups: Arc<InMemoryBackupRepository>,
+    servers: Arc<InMemoryServerRepository>,
+    gateway: Arc<FakeNodeGateway>,
+    activity: Arc<ActivityService>,
+    clock: Arc<FixedClock>,
+    node: NodeId,
+    owner: UserId,
+}
+
+fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
+    let backups = Arc::new(InMemoryBackupRepository::default());
+    let servers = Arc::new(InMemoryServerRepository::default());
+    let hosts = Arc::new(InMemoryBackupHostRepository::default());
+    let settings = Arc::new(InMemoryBackupSettingsRepository::default());
+    let gateway = Arc::new(gateway);
+    let clock = Arc::new(FixedClock::new(
+        "2026-12-17T12:00:00Z".parse().expect("a valid instant"),
+    ));
+    let clock_dyn: Arc<dyn Clock> = clock.clone();
+    let signer = Arc::new(TransferSigner::new(
+        b"test-backup-secret".to_vec(),
+        Arc::clone(&clock_dyn),
+        900,
+    ));
+    let activity = Arc::new(ActivityService::new(
+        Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
+        Arc::clone(&clock_dyn),
+    ));
+    let service = BackupService::new(
+        Arc::new(InMemoryBackupServerRepository::default()),
+        Arc::new(InMemoryBackupPlanRepository::default()),
+        backups.clone(),
+        servers.clone(),
+        Arc::new(FakeJobQueue::default()),
+        Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
+        hosts.clone(),
+        settings.clone(),
+        gateway.clone(),
+        Arc::new(ReverseCipher),
+        activity.clone(),
+        signer,
+        clock_dyn,
+    );
+    Fixture {
+        service,
+        backups,
+        servers,
+        gateway,
+        activity,
+        clock,
+        node,
+        owner: UserId::new(),
+    }
+}
+
+fn fixture() -> Fixture {
+    let node = NodeId::new();
+    fixture_with(FakeNodeGateway::answering_for(node), node)
+}
+
+fn admin() -> BackupActor {
+    BackupActor {
+        user_id: UserId::new(),
+        is_admin: true,
+        allowed_nodes: None,
+        server_access: None,
+    }
+}
+
+fn owner_actor(fixture: &Fixture) -> BackupActor {
+    BackupActor {
+        user_id: fixture.owner,
+        is_admin: false,
+        allowed_nodes: None,
+        server_access: None,
+    }
+}
+
+fn spec() -> ServerSpec {
+    ServerSpec::builder()
+        .cores(2)
+        .memory_mb(1024)
+        .disk_gb(10)
+        .image("images:alpine/3.22")
+        .build()
+        .expect("a valid spec")
+}
+
+async fn store_server(fixture: &Fixture, limit: u32) -> Server {
+    let mut server = Server::new(
+        ServerId::new(),
+        ServerOwner::User(fixture.owner),
+        fixture.node,
+        "web".to_owned(),
+        ServerKind::Container,
+        spec(),
+    )
+    .expect("a valid server");
+    server.set_provider_id(Some("fake-container".to_owned()));
+    server.mark_running().expect("running");
+    server.set_feature_limits(FeatureLimits::new(0, 0, limit));
+    fixture.servers.create(&server).await.expect("stored");
+    server
+}
+
+fn configuration() -> BTreeMap<String, String> {
+    BTreeMap::from([
+        ("bucket".to_owned(), "leaf-backups".to_owned()),
+        ("endpoint".to_owned(), "s3.example.com".to_owned()),
+        ("secret_key".to_owned(), "shh".to_owned()),
+    ])
+}
+
+async fn create_host(fixture: &Fixture, nodes: Vec<NodeId>) -> BackupHost {
+    fixture
+        .service
+        .create_host(
+            &admin(),
+            NewBackupHost {
+                name: "offsite".to_owned(),
+                schema: "s3".to_owned(),
+                configuration: configuration(),
+                nodes,
+            },
+        )
+        .await
+        .expect("the host is created")
+}
+
+fn request() -> NewHostedBackup {
+    NewHostedBackup {
+        name: "nightly".to_owned(),
+        ignored_files: vec!["*.log".to_owned()],
+        lock: false,
+        include_configuration: false,
+    }
+}
+
+async fn seed_successful_backup(fixture: &Fixture, server: &Server, host: &BackupHost) -> Backup {
+    let mut backup = Backup::new_hosted(
+        BackupId::new(),
+        server.id(),
+        host.id(),
+        "seeded".to_owned(),
+        Some(fixture.owner),
+        fixture.clock.now(),
+    )
+    .expect("a valid backup");
+    backup.set_server_name(server.name().to_owned());
+    backup.set_server_owner(Some(fixture.owner));
+    backup.complete_success(
+        "/backups/seeded.tar.gz".to_owned(),
+        2048,
+        "checksum".to_owned(),
+        fixture.clock.now(),
+    );
+    fixture.backups.create(&backup).await.expect("stored");
+    backup
+}
+
+#[tokio::test]
+async fn host_associated_with_node_is_used_and_its_secret_is_hidden() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    let host = create_host(&fixture, vec![fixture.node]).await;
+
+    let ciphertext = host.configuration_ciphertext();
+    assert!(!ciphertext.contains("bucket"), "configuration is encrypted");
+    assert!(!ciphertext.contains("shh"), "secret is encrypted");
+    let revealed = fixture
+        .service
+        .reveal_configuration(&host)
+        .expect("reveals");
+    assert_eq!(
+        revealed.get("bucket").map(String::as_str),
+        Some("leaf-backups")
+    );
+    assert!(!revealed.contains_key("secret_key"));
+
+    let backup = fixture
+        .service
+        .create_hosted_backup(&owner_actor(&fixture), server.id(), request(), false)
+        .await
+        .expect("the backup runs");
+    assert_eq!(backup.status(), &BackupStatus::Successful);
+    assert_eq!(backup.host_id(), Some(host.id()));
+    assert_eq!(backup.name(), "nightly");
+    assert_eq!(backup.ignored_files(), vec!["*.log".to_owned()].as_slice());
+    assert_eq!(backup.checksum(), Some("fake-checksum"));
+    assert!(backup.size_bytes() >= 1024);
+    assert!(backup.completed_at().is_some());
+    assert!(
+        fixture
+            .gateway
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("create_backup fake-container")),
+        "the node received the backup request"
+    );
+}
+
+#[tokio::test]
+async fn global_host_is_a_fallback_only_with_random_selection() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    let host = create_host(&fixture, Vec::new()).await;
+
+    let refused = fixture
+        .service
+        .create_hosted_backup(&owner_actor(&fixture), server.id(), request(), false)
+        .await
+        .expect_err("random selection is disabled");
+    assert!(matches!(refused, DomainError::Conflict(_)), "{refused}");
+
+    fixture
+        .service
+        .save_backup_settings(&admin(), BackupSettings::new(true, None))
+        .await
+        .expect("settings saved");
+
+    let backup = fixture
+        .service
+        .create_hosted_backup(&owner_actor(&fixture), server.id(), request(), false)
+        .await
+        .expect("the global host serves the node");
+    assert_eq!(backup.host_id(), Some(host.id()));
+}
+
+#[tokio::test]
+async fn no_host_available_is_a_conflict() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    fixture
+        .service
+        .save_backup_settings(&admin(), BackupSettings::new(true, None))
+        .await
+        .expect("settings saved");
+
+    let error = fixture
+        .service
+        .create_hosted_backup(&owner_actor(&fixture), server.id(), request(), false)
+        .await
+        .expect_err("no host exists");
+    assert!(matches!(error, DomainError::Conflict(_)), "{error}");
+}
+
+#[tokio::test]
+async fn node_failure_marks_the_backup_failed_unlocked_and_empty() {
+    let node = NodeId::new();
+    let fixture = fixture_with(FakeNodeGateway::refusing(node, "disk full"), node);
+    let server = store_server(&fixture, 5).await;
+    let host = create_host(&fixture, vec![node]).await;
+
+    let mut locked = request();
+    locked.lock = true;
+    let backup = fixture
+        .service
+        .create_hosted_backup(&owner_actor(&fixture), server.id(), locked, false)
+        .await
+        .expect("the failure is recorded on the backup");
+    assert_eq!(backup.host_id(), Some(host.id()));
+    assert!(
+        matches!(backup.status(), BackupStatus::Failed(_)),
+        "{:?}",
+        backup.status()
+    );
+    assert!(!backup.is_locked());
+    assert_eq!(backup.size_bytes(), 0);
+}
+
+#[tokio::test]
+async fn backup_limit_and_zero_limit_are_conflicts() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 1).await;
+    let _host = create_host(&fixture, vec![fixture.node]).await;
+
+    fixture
+        .service
+        .create_hosted_backup(&owner_actor(&fixture), server.id(), request(), false)
+        .await
+        .expect("the first backup fits the limit");
+    let error = fixture
+        .service
+        .create_hosted_backup(&owner_actor(&fixture), server.id(), request(), false)
+        .await
+        .expect_err("the limit is reached");
+    assert!(matches!(error, DomainError::Conflict(_)), "{error}");
+
+    let zero = store_server(&fixture, 0).await;
+    let error = fixture
+        .service
+        .create_hosted_backup(&owner_actor(&fixture), zero.id(), request(), false)
+        .await
+        .expect_err("a zero limit refuses backups");
+    assert!(matches!(error, DomainError::Conflict(_)), "{error}");
+}
+
+#[tokio::test]
+async fn concurrent_creates_are_serialized_per_server() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 1).await;
+    let _host = create_host(&fixture, vec![fixture.node]).await;
+    let actor = owner_actor(&fixture);
+
+    let (first, second) = tokio::join!(
+        fixture
+            .service
+            .create_hosted_backup(&actor, server.id(), request(), false),
+        fixture
+            .service
+            .create_hosted_backup(&actor, server.id(), request(), false),
+    );
+    let accepted = [first, second].into_iter().flatten().count();
+    assert_eq!(accepted, 1, "exactly one create wins the limit");
+    assert_eq!(
+        fixture
+            .backups
+            .list_by_server(server.id())
+            .await
+            .expect("lists")
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn configured_throttle_limits_creates_and_recovers() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    let _host = create_host(&fixture, vec![fixture.node]).await;
+    fixture
+        .service
+        .save_backup_settings(
+            &admin(),
+            BackupSettings::new(false, Some(BackupThrottle::new(1, 60).expect("valid"))),
+        )
+        .await
+        .expect("settings saved");
+
+    fixture
+        .service
+        .create_hosted_backup(&owner_actor(&fixture), server.id(), request(), false)
+        .await
+        .expect("first create fits");
+    let throttled = fixture
+        .service
+        .create_hosted_backup(&owner_actor(&fixture), server.id(), request(), false)
+        .await
+        .expect_err("second create is throttled");
+    assert!(
+        matches!(throttled, DomainError::RateLimited { .. }),
+        "{throttled}"
+    );
+
+    fixture.clock.advance(61);
+    fixture
+        .service
+        .create_hosted_backup(&owner_actor(&fixture), server.id(), request(), false)
+        .await
+        .expect("the window recovers");
+}
+
+#[tokio::test]
+async fn completion_is_recorded_once_and_duplicates_are_rejected() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    let host = create_host(&fixture, vec![fixture.node]).await;
+    let backup = Backup::new_hosted(
+        BackupId::new(),
+        server.id(),
+        host.id(),
+        "pending".to_owned(),
+        Some(fixture.owner),
+        fixture.clock.now(),
+    )
+    .expect("a valid backup");
+    fixture.backups.create(&backup).await.expect("stored");
+
+    let completed_at: jiff::Timestamp = "2026-12-17T12:05:00Z".parse().expect("valid");
+    let completed = fixture
+        .service
+        .report_completion(
+            backup.id(),
+            BackupCompletionReport {
+                success: true,
+                size_bytes: 4096,
+                checksum: "sha256:abc".to_owned(),
+                location: "/backups/pending.tar.gz".to_owned(),
+                completed_at: Some(completed_at),
+                reason: None,
+            },
+        )
+        .await
+        .expect("the report is accepted");
+    assert_eq!(completed.status(), &BackupStatus::Successful);
+    assert_eq!(completed.size_bytes(), 4096);
+    assert_eq!(completed.checksum(), Some("sha256:abc"));
+    assert_eq!(completed.completed_at(), Some(completed_at));
+
+    let duplicate = fixture
+        .service
+        .report_completion(
+            backup.id(),
+            BackupCompletionReport {
+                success: true,
+                size_bytes: 1,
+                checksum: "other".to_owned(),
+                location: "/backups/other.tar.gz".to_owned(),
+                completed_at: None,
+                reason: None,
+            },
+        )
+        .await
+        .expect_err("a second report is rejected");
+    assert!(matches!(duplicate, DomainError::Conflict(_)), "{duplicate}");
+}
+
+#[tokio::test]
+async fn rename_lock_and_delete_rules_and_events() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    let host = create_host(&fixture, vec![fixture.node]).await;
+    let backup = seed_successful_backup(&fixture, &server, &host).await;
+    let actor = owner_actor(&fixture);
+
+    let renamed = fixture
+        .service
+        .rename_backup(&actor, backup.id(), "renamed".to_owned())
+        .await
+        .expect("renamed");
+    assert_eq!(renamed.name(), "renamed");
+
+    let locked = fixture
+        .service
+        .set_backup_lock(&actor, backup.id(), true)
+        .await
+        .expect("locked");
+    assert!(locked.is_locked());
+
+    let refused = fixture
+        .service
+        .delete_backup(&actor, backup.id())
+        .await
+        .expect_err("a locked successful backup is not deletable");
+    assert!(matches!(refused, DomainError::Conflict(_)), "{refused}");
+
+    let unlocked = fixture
+        .service
+        .set_backup_lock(&actor, backup.id(), false)
+        .await
+        .expect("unlocked");
+    assert!(!unlocked.is_locked());
+
+    fixture
+        .service
+        .delete_backup(&actor, backup.id())
+        .await
+        .expect("unlocked backup deletes");
+    assert!(
+        fixture
+            .backups
+            .find_by_id(backup.id())
+            .await
+            .expect("lookup")
+            .is_none()
+    );
+
+    let records = fixture
+        .activity
+        .list(&domain_operations::ActivityFilter::default())
+        .await
+        .expect("activity lists");
+    let events: Vec<&str> = records
+        .iter()
+        .map(domain_operations::ActivityRecord::event)
+        .collect();
+    for expected in [
+        "backup:rename",
+        "backup:lock",
+        "backup:unlock",
+        "backup:delete",
+    ] {
+        assert!(
+            events.contains(&expected),
+            "missing {expected} in {events:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn failed_backup_is_always_deletable() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    let host = create_host(&fixture, vec![fixture.node]).await;
+    let mut backup = Backup::new_hosted(
+        BackupId::new(),
+        server.id(),
+        host.id(),
+        "failed".to_owned(),
+        Some(fixture.owner),
+        fixture.clock.now(),
+    )
+    .expect("valid");
+    backup.set_server_owner(Some(fixture.owner));
+    backup.mark_failed("disk full");
+    backup.set_locked(true);
+    fixture.backups.create(&backup).await.expect("stored");
+
+    fixture
+        .service
+        .delete_backup(&owner_actor(&fixture), backup.id())
+        .await
+        .expect("a failed backup deletes even when locked");
+}
+
+#[tokio::test]
+async fn download_link_serves_the_archive_and_expires() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    let host = create_host(&fixture, vec![fixture.node]).await;
+    let backup = seed_successful_backup(&fixture, &server, &host).await;
+    fixture
+        .gateway
+        .set_backup_archive(b"archive-bytes".to_vec());
+
+    let link = fixture
+        .service
+        .download_link(&owner_actor(&fixture), backup.id())
+        .await
+        .expect("link minted");
+    assert!(link.url.starts_with("/api/v1/signed/backups/"));
+    let token = link
+        .url
+        .strip_prefix("/api/v1/signed/backups/")
+        .expect("a token");
+    let downloaded = fixture
+        .service
+        .download_archive(token)
+        .await
+        .expect("downloads");
+    assert_eq!(downloaded, b"archive-bytes");
+
+    let expired = TransferGrant::new(
+        server.id(),
+        backup.id().to_string(),
+        "/backups/seeded.tar.gz".to_owned(),
+        TransferAction::Download,
+        0,
+    )
+    .expect("valid grant")
+    .mint(b"test-backup-secret")
+    .expect("minted");
+    let refused = fixture
+        .service
+        .download_archive(&expired)
+        .await
+        .expect_err("an expired token is refused");
+    assert!(matches!(refused, DomainError::Forbidden), "{refused}");
+
+    let wrong_action = TransferGrant::new(
+        server.id(),
+        backup.id().to_string(),
+        "/backups/seeded.tar.gz".to_owned(),
+        TransferAction::Upload,
+        fixture.clock.now().as_second() + 100,
+    )
+    .expect("valid grant")
+    .mint(b"test-backup-secret")
+    .expect("minted");
+    let refused = fixture
+        .service
+        .download_archive(&wrong_action)
+        .await
+        .expect_err("a wrong-action token is refused");
+    assert!(matches!(refused, DomainError::Forbidden), "{refused}");
+}
+
+#[tokio::test]
+async fn restore_sets_restoring_and_records_the_outcome() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    let host = create_host(&fixture, vec![fixture.node]).await;
+    let backup = seed_successful_backup(&fixture, &server, &host).await;
+
+    let restored = fixture
+        .service
+        .restore_hosted_backup(&owner_actor(&fixture), backup.id(), true)
+        .await
+        .expect("restore completes");
+    assert_eq!(restored.status(), &BackupStatus::Restored);
+    let stored = fixture
+        .servers
+        .find_by_id(server.id())
+        .await
+        .expect("lookup")
+        .expect("present");
+    assert_eq!(stored.status(), ServerStatus::Running);
+    assert!(
+        fixture.gateway.calls().iter().any(
+            |call| call.contains("restore_backup_from_store") && call.contains("truncate=true")
+        ),
+        "the node received the restore with truncate"
+    );
+}
+
+#[tokio::test]
+async fn restore_failure_returns_the_server_to_normal() {
+    let node = NodeId::new();
+    let fixture = fixture_with(FakeNodeGateway::refusing(node, "archive corrupt"), node);
+    let server = store_server(&fixture, 5).await;
+    let host = create_host(&fixture, vec![node]).await;
+    let backup = seed_successful_backup(&fixture, &server, &host).await;
+
+    let error = fixture
+        .service
+        .restore_hosted_backup(&owner_actor(&fixture), backup.id(), false)
+        .await
+        .expect_err("the node refuses the restore");
+    assert!(matches!(error, DomainError::Unavailable(_)), "{error}");
+    let stored = fixture
+        .servers
+        .find_by_id(server.id())
+        .await
+        .expect("lookup")
+        .expect("present");
+    assert_eq!(stored.status(), ServerStatus::Running);
+    assert_eq!(stored.error_reason(), Some("archive corrupt unavailable"));
+    let stored_backup = fixture
+        .backups
+        .find_by_id(backup.id())
+        .await
+        .expect("lookup")
+        .expect("present");
+    assert_eq!(stored_backup.status(), &BackupStatus::Successful);
+}
+
+#[tokio::test]
+async fn restore_is_refused_while_busy_or_uninstalled() {
+    let fixture = fixture();
+    let host = create_host(&fixture, vec![fixture.node]).await;
+
+    let mut restoring = store_server(&fixture, 5).await;
+    restoring.begin_restore().expect("restoring");
+    fixture.servers.update(&restoring).await.expect("stored");
+    let backup = seed_successful_backup(&fixture, &restoring, &host).await;
+    let error = fixture
+        .service
+        .restore_hosted_backup(&owner_actor(&fixture), backup.id(), false)
+        .await
+        .expect_err("already restoring");
+    assert!(matches!(error, DomainError::Conflict(_)), "{error}");
+
+    let mut suspended = store_server(&fixture, 5).await;
+    suspended.suspend().expect("suspended");
+    fixture.servers.update(&suspended).await.expect("stored");
+    let backup = seed_successful_backup(&fixture, &suspended, &host).await;
+    let error = fixture
+        .service
+        .restore_hosted_backup(&owner_actor(&fixture), backup.id(), false)
+        .await
+        .expect_err("suspended");
+    assert!(matches!(error, DomainError::Conflict(_)), "{error}");
+
+    let mut uninstalled = store_server(&fixture, 5).await;
+    uninstalled.set_installed(false, fixture.clock.now());
+    fixture.servers.update(&uninstalled).await.expect("stored");
+    let backup = seed_successful_backup(&fixture, &uninstalled, &host).await;
+    let error = fixture
+        .service
+        .restore_hosted_backup(&owner_actor(&fixture), backup.id(), false)
+        .await
+        .expect_err("not installed");
+    assert!(matches!(error, DomainError::Conflict(_)), "{error}");
+}
+
+#[tokio::test]
+async fn keep_backups_marks_successful_backups_orphaned_and_names_the_server() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    let host = create_host(&fixture, vec![fixture.node]).await;
+    let successful = seed_successful_backup(&fixture, &server, &host).await;
+    let mut failed = Backup::new_hosted(
+        BackupId::new(),
+        server.id(),
+        host.id(),
+        "failed".to_owned(),
+        Some(fixture.owner),
+        fixture.clock.now(),
+    )
+    .expect("valid");
+    failed.set_server_name(server.name().to_owned());
+    failed.set_server_owner(Some(fixture.owner));
+    failed.mark_failed("disk full");
+    fixture.backups.create(&failed).await.expect("stored");
+
+    let removed = fixture
+        .service
+        .delete_for_server(server.id(), true)
+        .await
+        .expect("deletion runs");
+    assert_eq!(removed, 1, "only the failed backup is removed");
+    fixture
+        .servers
+        .delete(server.id())
+        .await
+        .expect("server gone");
+
+    let orphaned = fixture
+        .service
+        .orphaned_backups(&owner_actor(&fixture))
+        .await
+        .expect("lists");
+    assert_eq!(orphaned.len(), 1);
+    assert_eq!(orphaned[0].id(), successful.id());
+    assert!(orphaned[0].is_orphaned());
+    assert_eq!(orphaned[0].server_name(), Some("web"));
+
+    let mut second = store_server(&fixture, 5).await;
+    let second_backup = seed_successful_backup(&fixture, &second, &host).await;
+    second.rename("other".to_owned()).expect("renamed");
+    fixture.servers.update(&second).await.expect("updated");
+    let removed = fixture
+        .service
+        .delete_for_server(second.id(), false)
+        .await
+        .expect("deletion runs");
+    assert_eq!(removed, 1);
+    assert!(
+        fixture
+            .backups
+            .find_by_id(second_backup.id())
+            .await
+            .expect("lookup")
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn restricted_admin_only_associates_accessible_nodes() {
+    let fixture = fixture();
+    let allowed = fixture.node;
+    let forbidden = NodeId::new();
+    let restricted = BackupActor {
+        user_id: UserId::new(),
+        is_admin: true,
+        allowed_nodes: Some(BTreeSet::from([allowed])),
+        server_access: None,
+    };
+
+    let error = fixture
+        .service
+        .create_host(
+            &restricted,
+            NewBackupHost {
+                name: "outside".to_owned(),
+                schema: "s3".to_owned(),
+                configuration: configuration(),
+                nodes: vec![forbidden],
+            },
+        )
+        .await
+        .expect_err("an inaccessible node is refused");
+    assert!(matches!(error, DomainError::Forbidden), "{error}");
+
+    let host = fixture
+        .service
+        .create_host(
+            &restricted,
+            NewBackupHost {
+                name: "inside".to_owned(),
+                schema: "node_local".to_owned(),
+                configuration: BTreeMap::new(),
+                nodes: vec![allowed],
+            },
+        )
+        .await
+        .expect("an accessible node is accepted");
+    assert_eq!(host.nodes(), &BTreeSet::from([allowed]));
+
+    let visible = fixture
+        .service
+        .list_hosts(&restricted)
+        .await
+        .expect("lists");
+    assert_eq!(visible.len(), 1);
+}
+
+#[tokio::test]
+async fn configuration_included_stores_the_server_document() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    let _host = create_host(&fixture, vec![fixture.node]).await;
+    let mut with_config = request();
+    with_config.include_configuration = true;
+    let backup = fixture
+        .service
+        .create_hosted_backup(&owner_actor(&fixture), server.id(), with_config, false)
+        .await
+        .expect("backup runs");
+    assert!(backup.include_configuration());
+    let document = backup.configuration().expect("the configuration is stored");
+    assert_eq!(document["name"], "web");
+    assert_eq!(document["kind"], "container");
+
+    let plain = fixture
+        .service
+        .create_hosted_backup(&owner_actor(&fixture), server.id(), request(), false)
+        .await
+        .expect("backup runs");
+    assert!(!plain.include_configuration());
+    assert!(plain.configuration().is_none());
+}
+
+#[tokio::test]
+async fn scheduled_backup_is_marked_and_host_changes_reencrypt() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    let host = create_host(&fixture, vec![fixture.node]).await;
+    let backup = fixture
+        .service
+        .create_hosted_backup(&owner_actor(&fixture), server.id(), request(), true)
+        .await
+        .expect("backup runs");
+    assert!(backup.is_scheduled());
+
+    let updated = fixture
+        .service
+        .update_host(
+            &admin(),
+            host.id(),
+            BackupHostChanges {
+                configuration: Some(BTreeMap::from([(
+                    "bucket".to_owned(),
+                    "other-bucket".to_owned(),
+                )])),
+                ..BackupHostChanges::default()
+            },
+        )
+        .await
+        .expect("host updated");
+    assert_ne!(
+        updated.configuration_ciphertext(),
+        host.configuration_ciphertext()
+    );
+    let revealed = fixture
+        .service
+        .reveal_configuration(&updated)
+        .expect("reveals");
+    assert_eq!(
+        revealed.get("bucket").map(String::as_str),
+        Some("other-bucket")
+    );
+}
+
+#[tokio::test]
+async fn completing_logs_a_backup_complete_event() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    let _host = create_host(&fixture, vec![fixture.node]).await;
+    fixture
+        .service
+        .create_hosted_backup(&owner_actor(&fixture), server.id(), request(), false)
+        .await
+        .expect("backup runs");
+
+    let records = fixture
+        .activity
+        .list(&domain_operations::ActivityFilter {
+            subject: Some(domain_operations::ActivitySubject::server(server.id())),
+            ..domain_operations::ActivityFilter::default()
+        })
+        .await
+        .expect("activity lists");
+    assert!(
+        records
+            .iter()
+            .any(|record| record.event() == "backup:complete"),
+        "the completion event is recorded"
+    );
+}
+
+#[tokio::test]
+async fn legacy_backup_defaults_stay_intact() {
+    let backup = Backup::new(
+        BackupId::new(),
+        ServerId::new(),
+        None,
+        domain_backups::BackupServerId::new(),
+        BackupType::Full,
+        None,
+        "2026-12-17T12:00:00Z".parse().expect("valid"),
+    );
+    assert_eq!(backup.status(), &BackupStatus::Pending);
+    assert!(backup.destination_id().is_some());
+    assert!(backup.host_id().is_none());
+}

@@ -2,6 +2,7 @@
 
 pub mod backup;
 pub mod destination;
+pub mod host;
 pub mod ports;
 
 #[cfg(feature = "fakes")]
@@ -11,10 +12,17 @@ pub use backup::{
     Backup, BackupHistoryEntry, BackupStatus, ChainMember, PanelDatabaseBackup, plan_rotation,
 };
 pub use destination::{
-    BackupCredentials, BackupId, BackupPlan, BackupPlanId, BackupServer, BackupServerId,
-    BackupServerKind, BackupType, ConnectivityResult,
+    BackupCredentials, BackupHostId, BackupId, BackupPlan, BackupPlanId, BackupServer,
+    BackupServerId, BackupServerKind, BackupType, ConnectivityResult,
 };
-pub use ports::{BackupPlanRepository, BackupRepository, BackupServerRepository};
+pub use host::{
+    BackupHost, BackupHostSchema, BackupSettings, BackupThrottle, eligible_hosts,
+    is_secret_configuration_key, redact_configuration,
+};
+pub use ports::{
+    BackupHostRepository, BackupPlanRepository, BackupRepository, BackupServerRepository,
+    BackupSettingsRepository,
+};
 
 #[cfg(feature = "fakes")]
 #[cfg(test)]
@@ -22,11 +30,13 @@ mod contract_tests {
     use std::sync::Arc;
 
     use super::fakes::{
-        InMemoryBackupPlanRepository, InMemoryBackupRepository, InMemoryBackupServerRepository,
+        InMemoryBackupHostRepository, InMemoryBackupPlanRepository, InMemoryBackupRepository,
+        InMemoryBackupServerRepository, InMemoryBackupSettingsRepository,
     };
     use super::ports::{
-        BackupPlanRepository, BackupRepository, BackupServerRepository, run_backup_contract,
-        run_backup_plan_contract, run_backup_server_contract,
+        BackupHostRepository, BackupPlanRepository, BackupRepository, BackupServerRepository,
+        BackupSettingsRepository, run_backup_contract, run_backup_host_contract,
+        run_backup_plan_contract, run_backup_server_contract, run_backup_settings_contract,
     };
 
     #[tokio::test]
@@ -49,6 +59,23 @@ mod contract_tests {
     async fn in_memory_backup_repository_honours_the_contract() {
         run_backup_contract(|| {
             Arc::new(InMemoryBackupRepository::default()) as Arc<dyn BackupRepository>
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn in_memory_backup_host_repository_honours_the_contract() {
+        run_backup_host_contract(|| {
+            Arc::new(InMemoryBackupHostRepository::default()) as Arc<dyn BackupHostRepository>
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn in_memory_backup_settings_repository_honours_the_contract() {
+        run_backup_settings_contract(|| {
+            Arc::new(InMemoryBackupSettingsRepository::default())
+                as Arc<dyn BackupSettingsRepository>
         })
         .await;
     }

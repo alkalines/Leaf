@@ -52,16 +52,16 @@ use panel_adapters::{
 };
 use persistence::{
     DeviceSessionIssuer, PgActiveOrganizationStore, PgApiKeyRepository, PgAuditLogRepository,
-    PgAuthSettingsRepository, PgBackupPlanRepository, PgBackupRepository, PgBackupServerRepository,
-    PgBaremetalRepository, PgChallengeStore, PgConsoleSessionRepository, PgContainerRepository,
-    PgDatabaseHostRepository, PgDiskRepository, PgDistributionRepository, PgDnsPlanRepository,
-    PgDnsServerRepository, PgDnsZoneRepository, PgDomainForwardingRepository, PgEggCatalogCache,
-    PgEggRepository, PgEggUsage, PgEggVariableRepository, PgEmailChangeLog,
-    PgEmailChangeRepository, PgEmailTemplateRepository, PgFileRepository, PgFirewallPlanRepository,
-    PgHighAvailabilityRepository, PgHookRepository, PgIdentityProviderRepository,
-    PgImportSourceRepository, PgInstalledApplicationRepository, PgIpPoolRepository,
-    PgIpv6SubnetRepository, PgIsoRepository, PgLinkedIdentityRepository, PgLoadBalancerRepository,
-    PgMediaGroupRepository, PgMonitoringRepository, PgMountRepository,
+    PgAuthSettingsRepository, PgBackupHostRepository, PgBackupPlanRepository, PgBackupRepository,
+    PgBackupServerRepository, PgBackupSettingsRepository, PgBaremetalRepository, PgChallengeStore,
+    PgConsoleSessionRepository, PgContainerRepository, PgDatabaseHostRepository, PgDiskRepository,
+    PgDistributionRepository, PgDnsPlanRepository, PgDnsServerRepository, PgDnsZoneRepository,
+    PgDomainForwardingRepository, PgEggCatalogCache, PgEggRepository, PgEggUsage,
+    PgEggVariableRepository, PgEmailChangeLog, PgEmailChangeRepository, PgEmailTemplateRepository,
+    PgFileRepository, PgFirewallPlanRepository, PgHighAvailabilityRepository, PgHookRepository,
+    PgIdentityProviderRepository, PgImportSourceRepository, PgInstalledApplicationRepository,
+    PgIpPoolRepository, PgIpv6SubnetRepository, PgIsoRepository, PgLinkedIdentityRepository,
+    PgLoadBalancerRepository, PgMediaGroupRepository, PgMonitoringRepository, PgMountRepository,
     PgNetworkOperationsRepository, PgNodeGroupRepository, PgNodeRepository, PgNoticeRepository,
     PgNotificationPreferenceRepository, PgOrganizationRepository, PgPanelSettingsRepository,
     PgPasskeyRepository, PgPassthroughDeviceRepository, PgPoolRepository, PgRecipeRepository,
@@ -819,6 +819,11 @@ async fn build_state(
         servers.clone(),
         gateway.clone(),
     ));
+    let transfer_signer = Arc::new(leaf_kernel::transfer::TransferSigner::new(
+        config.signed_url_secret.clone().into_bytes(),
+        Arc::clone(&clock),
+        config.signed_url_ttl_seconds,
+    ));
     let backups = Arc::new(
         BackupService::new(
             Arc::new(PgBackupServerRepository::new(connection.clone())),
@@ -827,6 +832,13 @@ async fn build_state(
             servers.clone(),
             queue.clone(),
             Arc::new(PgTaskRepository::new(connection.clone())),
+            Arc::new(PgBackupHostRepository::new(connection.clone())),
+            Arc::new(PgBackupSettingsRepository::new(connection.clone())),
+            gateway.clone(),
+            cipher.clone(),
+            activity_service.clone(),
+            transfer_signer.clone(),
+            Arc::clone(&clock),
         )
         .with_notifier(notifications.clone()),
     );
@@ -980,11 +992,7 @@ async fn build_state(
         cipher,
         features: ClientFeatures::default(),
         rate_limiter,
-        transfer_signer: Arc::new(leaf_kernel::transfer::TransferSigner::new(
-            config.signed_url_secret.clone().into_bytes(),
-            Arc::clone(&clock),
-            config.signed_url_ttl_seconds,
-        )),
+        transfer_signer,
         access,
         organizations: organization_service,
         settings: settings_service,

@@ -8,8 +8,9 @@ use leaf_kernel::id::ServerId;
 
 use crate::backup::{Backup, PanelDatabaseBackup};
 use crate::destination::{
-    BackupId, BackupPlan, BackupPlanId, BackupServer, BackupServerId, BackupType,
+    BackupHostId, BackupId, BackupPlan, BackupPlanId, BackupServer, BackupServerId, BackupType,
 };
+use crate::host::{BackupHost, BackupSettings};
 
 /// Storage for [`BackupServer`] destinations.
 #[async_trait]
@@ -75,6 +76,35 @@ pub trait BackupRepository: Send + Sync {
 
     /// Every panel database backup.
     async fn list_panel_backups(&self) -> Result<Vec<PanelDatabaseBackup>, DomainError>;
+}
+
+/// Storage for [`BackupHost`] records.
+#[async_trait]
+pub trait BackupHostRepository: Send + Sync {
+    /// Store a new host.
+    async fn create(&self, host: &BackupHost) -> Result<(), DomainError>;
+
+    /// Find a host by identifier.
+    async fn find_by_id(&self, id: BackupHostId) -> Result<Option<BackupHost>, DomainError>;
+
+    /// Replace the stored record of an existing host.
+    async fn update(&self, host: &BackupHost) -> Result<(), DomainError>;
+
+    /// Remove a host.
+    async fn delete(&self, id: BackupHostId) -> Result<(), DomainError>;
+
+    /// Every host.
+    async fn list(&self) -> Result<Vec<BackupHost>, DomainError>;
+}
+
+/// Storage for the panel's backup settings.
+#[async_trait]
+pub trait BackupSettingsRepository: Send + Sync {
+    /// Load the settings, answering the defaults when none were saved.
+    async fn load(&self) -> Result<BackupSettings, DomainError>;
+
+    /// Replace the saved settings.
+    async fn save(&self, settings: &BackupSettings) -> Result<(), DomainError>;
 }
 
 /// Run the [`BackupServerRepository`] contract against one implementation.
@@ -203,4 +233,59 @@ pub async fn run_backup_contract(build: impl Fn() -> Arc<dyn BackupRepository>) 
         repository.list_panel_backups().await.expect("list"),
         vec![panel]
     );
+}
+
+/// Run the [`BackupHostRepository`] contract against one implementation.
+///
+/// # Panics
+///
+/// Panics when the implementation under test breaks the contract.
+pub async fn run_backup_host_contract(build: impl Fn() -> Arc<dyn BackupHostRepository>) {
+    use crate::host::BackupHostSchema;
+
+    let repository = build();
+    let node = leaf_kernel::id::NodeId::new();
+    let host = BackupHost::new(
+        BackupHostId::new(),
+        "offsite".to_owned(),
+        BackupHostSchema::S3,
+        "ciphertext".to_owned(),
+        [node],
+    )
+    .expect("valid host");
+    repository.create(&host).await.expect("create succeeds");
+    assert_eq!(
+        repository.find_by_id(host.id()).await.expect("lookup"),
+        Some(host.clone())
+    );
+
+    let mut updated = host.clone();
+    updated.rename("renamed".to_owned()).expect("valid name");
+    repository.update(&updated).await.expect("update succeeds");
+    assert_eq!(repository.list().await.expect("list"), vec![updated]);
+
+    repository.delete(host.id()).await.expect("delete succeeds");
+    assert_eq!(
+        repository.find_by_id(host.id()).await.expect("lookup"),
+        None
+    );
+}
+
+/// Run the [`BackupSettingsRepository`] contract against one implementation.
+///
+/// # Panics
+///
+/// Panics when the implementation under test breaks the contract.
+pub async fn run_backup_settings_contract(build: impl Fn() -> Arc<dyn BackupSettingsRepository>) {
+    use crate::host::BackupThrottle;
+
+    let repository = build();
+    assert_eq!(
+        repository.load().await.expect("defaults"),
+        BackupSettings::default()
+    );
+
+    let settings = BackupSettings::new(true, Some(BackupThrottle::new(2, 60).expect("valid")));
+    repository.save(&settings).await.expect("save succeeds");
+    assert_eq!(repository.load().await.expect("loads"), settings);
 }

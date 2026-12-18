@@ -4,7 +4,7 @@ use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{ServerId, UserId};
 use serde::{Deserialize, Serialize};
 
-use crate::destination::{BackupId, BackupPlanId, BackupServerId, BackupType};
+use crate::destination::{BackupHostId, BackupId, BackupPlanId, BackupServerId, BackupType};
 
 /// Where a backup stands.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,12 +23,18 @@ pub enum BackupStatus {
 }
 
 /// A recorded backup of a server.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "a backup record carries four independent flags the API renders separately"
+)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Backup {
     id: BackupId,
     server_id: ServerId,
     plan_id: Option<BackupPlanId>,
-    destination_id: BackupServerId,
+    destination_id: Option<BackupServerId>,
+    #[serde(default)]
+    host_id: Option<BackupHostId>,
     kind: BackupType,
     status: BackupStatus,
     archive_path: Option<String>,
@@ -37,6 +43,26 @@ pub struct Backup {
     created_by: Option<UserId>,
     created_at: jiff::Timestamp,
     parent: Option<BackupId>,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    ignored_files: Vec<String>,
+    #[serde(default)]
+    include_configuration: bool,
+    #[serde(default)]
+    configuration: Option<serde_json::Value>,
+    #[serde(default)]
+    checksum: Option<String>,
+    #[serde(default)]
+    completed_at: Option<jiff::Timestamp>,
+    #[serde(default)]
+    server_name: Option<String>,
+    #[serde(default)]
+    server_owner: Option<UserId>,
+    #[serde(default)]
+    orphaned: bool,
+    #[serde(default)]
+    scheduled: bool,
 }
 
 impl Backup {
@@ -55,7 +81,8 @@ impl Backup {
             id,
             server_id,
             plan_id,
-            destination_id,
+            destination_id: Some(destination_id),
+            host_id: None,
             kind: backup_type,
             status: BackupStatus::Pending,
             archive_path: None,
@@ -64,7 +91,60 @@ impl Backup {
             created_by,
             created_at,
             parent: None,
+            name: String::new(),
+            ignored_files: Vec::new(),
+            include_configuration: false,
+            configuration: None,
+            checksum: None,
+            completed_at: None,
+            server_name: None,
+            server_owner: None,
+            orphaned: false,
+            scheduled: false,
         }
+    }
+
+    /// Record a new pending backup on a backup host.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the name is blank.
+    pub fn new_hosted(
+        id: BackupId,
+        server_id: ServerId,
+        host_id: BackupHostId,
+        name: String,
+        created_by: Option<UserId>,
+        created_at: jiff::Timestamp,
+    ) -> Result<Self, DomainError> {
+        if name.trim().is_empty() {
+            return Err(DomainError::validation("name", "blank"));
+        }
+        Ok(Self {
+            id,
+            server_id,
+            plan_id: None,
+            destination_id: None,
+            host_id: Some(host_id),
+            kind: BackupType::Full,
+            status: BackupStatus::Pending,
+            archive_path: None,
+            size_bytes: 0,
+            locked: false,
+            created_by,
+            created_at,
+            parent: None,
+            name,
+            ignored_files: Vec::new(),
+            include_configuration: false,
+            configuration: None,
+            checksum: None,
+            completed_at: None,
+            server_name: None,
+            server_owner: None,
+            orphaned: false,
+            scheduled: false,
+        })
     }
 
     /// The backup identifier.
@@ -85,10 +165,16 @@ impl Backup {
         self.plan_id
     }
 
-    /// The destination the archive lives on.
+    /// The destination the archive lives on, for a legacy destination backup.
     #[must_use]
-    pub fn destination_id(&self) -> BackupServerId {
+    pub fn destination_id(&self) -> Option<BackupServerId> {
         self.destination_id
+    }
+
+    /// The backup host the archive lives on, when the backup was hosted.
+    #[must_use]
+    pub fn host_id(&self) -> Option<BackupHostId> {
+        self.host_id
     }
 
     /// The backup type.
@@ -103,7 +189,74 @@ impl Backup {
         &self.status
     }
 
-    /// The archive location on the destination, once stored.
+    /// Whether the backup is still running.
+    #[must_use]
+    pub fn is_in_progress(&self) -> bool {
+        matches!(self.status, BackupStatus::Pending)
+    }
+
+    /// Whether the backup finished successfully.
+    #[must_use]
+    pub fn is_successful(&self) -> bool {
+        matches!(
+            self.status,
+            BackupStatus::Successful | BackupStatus::Restored
+        )
+    }
+
+    /// The display name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Rename the backup.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the name is blank.
+    pub fn rename(&mut self, name: String) -> Result<(), DomainError> {
+        if name.trim().is_empty() {
+            return Err(DomainError::validation("name", "blank"));
+        }
+        self.name = name;
+        Ok(())
+    }
+
+    /// The files and patterns the archive leaves out.
+    #[must_use]
+    pub fn ignored_files(&self) -> &[String] {
+        &self.ignored_files
+    }
+
+    /// Replace the ignored files.
+    pub fn set_ignored_files(&mut self, ignored_files: Vec<String>) {
+        self.ignored_files = ignored_files;
+    }
+
+    /// Whether the archive includes the server configuration.
+    #[must_use]
+    pub fn include_configuration(&self) -> bool {
+        self.include_configuration
+    }
+
+    /// Set whether the archive includes the server configuration.
+    pub fn set_include_configuration(&mut self, include: bool) {
+        self.include_configuration = include;
+    }
+
+    /// The server configuration document stored with the backup, when included.
+    #[must_use]
+    pub fn configuration(&self) -> Option<&serde_json::Value> {
+        self.configuration.as_ref()
+    }
+
+    /// Store the server configuration document with the backup.
+    pub fn set_configuration(&mut self, configuration: Option<serde_json::Value>) {
+        self.configuration = configuration;
+    }
+
+    /// The archive location on the destination or host, once stored.
     #[must_use]
     pub fn archive_path(&self) -> Option<&str> {
         self.archive_path.as_deref()
@@ -113,6 +266,18 @@ impl Backup {
     #[must_use]
     pub fn size_bytes(&self) -> u64 {
         self.size_bytes
+    }
+
+    /// The archive checksum, once the node reports it.
+    #[must_use]
+    pub fn checksum(&self) -> Option<&str> {
+        self.checksum.as_deref()
+    }
+
+    /// When the node reported completion.
+    #[must_use]
+    pub fn completed_at(&self) -> Option<jiff::Timestamp> {
+        self.completed_at
     }
 
     /// Whether rotation must leave the backup alone.
@@ -139,6 +304,50 @@ impl Backup {
         self.parent
     }
 
+    /// The server's name, kept after the server is deleted.
+    #[must_use]
+    pub fn server_name(&self) -> Option<&str> {
+        self.server_name.as_deref()
+    }
+
+    /// Record the server's name for the master and orphaned views.
+    pub fn set_server_name(&mut self, name: String) {
+        self.server_name = Some(name);
+    }
+
+    /// The owner of the server when the backup was taken.
+    #[must_use]
+    pub fn server_owner(&self) -> Option<UserId> {
+        self.server_owner
+    }
+
+    /// Record the owner of the server the backup belongs to.
+    pub fn set_server_owner(&mut self, owner: Option<UserId>) {
+        self.server_owner = owner;
+    }
+
+    /// Whether the server was deleted while the backup was kept.
+    #[must_use]
+    pub fn is_orphaned(&self) -> bool {
+        self.orphaned
+    }
+
+    /// Keep the backup after its server is deleted.
+    pub fn mark_orphaned(&mut self) {
+        self.orphaned = true;
+    }
+
+    /// Whether a schedule created the backup.
+    #[must_use]
+    pub fn is_scheduled(&self) -> bool {
+        self.scheduled
+    }
+
+    /// Mark whether a schedule created the backup.
+    pub fn set_scheduled(&mut self, scheduled: bool) {
+        self.scheduled = scheduled;
+    }
+
     /// Link the backup to its parent in an incremental chain.
     pub fn set_parent(&mut self, parent: Option<BackupId>) {
         self.parent = parent;
@@ -156,9 +365,28 @@ impl Backup {
         self.status = BackupStatus::Successful;
     }
 
-    /// Record a failed backup with the reason.
+    /// Record a successful backup with the node's checksum and completion time.
+    pub fn complete_success(
+        &mut self,
+        archive_path: String,
+        size_bytes: u64,
+        checksum: String,
+        completed_at: jiff::Timestamp,
+    ) {
+        self.archive_path = Some(archive_path);
+        self.size_bytes = size_bytes;
+        self.checksum = Some(checksum);
+        self.completed_at = Some(completed_at);
+        self.status = BackupStatus::Successful;
+    }
+
+    /// Record a failed backup: unlocked and with zero bytes.
     pub fn mark_failed(&mut self, reason: impl Into<String>) {
         self.status = BackupStatus::Failed(reason.into());
+        self.size_bytes = 0;
+        self.locked = false;
+        self.checksum = None;
+        self.completed_at = None;
     }
 
     /// Record a restore of this backup.
@@ -170,6 +398,22 @@ impl Backup {
     /// suspended.
     pub fn mark_skipped(&mut self, reason: impl Into<String>) {
         self.status = BackupStatus::Skipped(reason.into());
+    }
+
+    /// Refuse deleting a locked successful backup; a failed backup is always
+    /// deletable.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when the backup is locked and
+    /// successful.
+    pub fn ensure_deletable(&self) -> Result<(), DomainError> {
+        if self.locked && self.is_successful() {
+            return Err(DomainError::conflict(
+                "a locked backup cannot be deleted until it is unlocked",
+            ));
+        }
+        Ok(())
     }
 }
 

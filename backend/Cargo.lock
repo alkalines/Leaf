@@ -355,7 +355,9 @@ dependencies = [
 name = "app-backups"
 version = "0.1.0"
 dependencies = [
+ "app-operations",
  "async-trait",
+ "domain-access",
  "domain-backups",
  "domain-nodes",
  "domain-notifications",

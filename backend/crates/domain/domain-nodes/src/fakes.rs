@@ -85,6 +85,7 @@ pub struct FakeNodeGateway {
     media: Arc<Mutex<Vec<MediaEntry>>>,
     exec_stdout: Arc<Mutex<String>>,
     stats_memory_limit_mb: Arc<Mutex<u64>>,
+    backup_archive: Arc<Mutex<Vec<u8>>>,
 }
 
 impl FakeNodeGateway {
@@ -107,6 +108,7 @@ impl FakeNodeGateway {
             media: Arc::new(Mutex::new(Vec::new())),
             exec_stdout: Arc::new(Mutex::new(String::new())),
             stats_memory_limit_mb: Arc::new(Mutex::new(1024)),
+            backup_archive: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -181,6 +183,18 @@ impl FakeNodeGateway {
                 .lock()
                 .expect("no test panics while holding it"),
         );
+    }
+
+    /// Seed the bytes a backup download returns.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding the internal lock.
+    pub fn set_backup_archive(&self, bytes: Vec<u8>) {
+        *self
+            .backup_archive
+            .lock()
+            .expect("no test panics while holding it") = bytes;
     }
     fn ensure_known(&self, node: NodeId) -> Result<(), DomainError> {
         if node == self.known {
@@ -757,7 +771,7 @@ impl NodeGatewayParity for FakeNodeGateway {
         Ok(BackupArchive {
             backup_id: spec.backup_id.clone(),
             status: "successful".to_owned(),
-            size_bytes: u64::try_from(spec.configuration.len()).unwrap_or(u64::MAX),
+            size_bytes: 1024 + u64::try_from(spec.configuration.len()).unwrap_or(0),
             checksum: "fake-checksum".to_owned(),
             location: if spec.store.location.is_empty() {
                 format!("/backups/{}.tar.gz", spec.backup_id)
@@ -792,11 +806,33 @@ impl NodeGatewayParity for FakeNodeGateway {
         truncate: bool,
     ) -> Result<(), DomainError> {
         self.ensure_known(node)?;
+        if let Some(reason) = self.refusal() {
+            return Err(DomainError::unavailable(reason));
+        }
         self.record(format!(
             "restore_backup_from_store {provider_id} {backup_id} {} {} truncate={truncate}",
             store.schema, store.location
         ));
         Ok(())
+    }
+
+    async fn download_backup(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        backup_id: &str,
+        store: &BackupStore,
+    ) -> Result<Vec<u8>, DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!(
+            "download_backup {provider_id} {backup_id} {} {}",
+            store.schema, store.location
+        ));
+        Ok(self
+            .backup_archive
+            .lock()
+            .expect("no test panics while holding it")
+            .clone())
     }
 }
 

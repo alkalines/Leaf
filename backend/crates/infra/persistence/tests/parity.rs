@@ -54,6 +54,8 @@ async fn clear(connection: &DatabaseConnection) {
         "monitoring_samples",
         "audit_logs",
         "tasks",
+        "backup_settings",
+        "backup_hosts",
         "panel_database_backups",
         "backups",
         "backup_plans",
@@ -239,9 +241,9 @@ async fn pg_networking_repositories_honour_the_contract() {
 #[tokio::test]
 async fn pg_firewall_backup_operation_repositories_honour_the_contract() {
     use persistence::{
-        PgAuditLogRepository, PgBackupPlanRepository, PgBackupRepository, PgBackupServerRepository,
-        PgFirewallPlanRepository, PgMonitoringRepository, PgServerFirewallRepository,
-        PgTaskRepository,
+        PgAuditLogRepository, PgBackupHostRepository, PgBackupPlanRepository, PgBackupRepository,
+        PgBackupServerRepository, PgBackupSettingsRepository, PgFirewallPlanRepository,
+        PgMonitoringRepository, PgServerFirewallRepository, PgTaskRepository,
     };
 
     let connection = connect_locked().await;
@@ -278,6 +280,20 @@ async fn pg_firewall_backup_operation_repositories_honour_the_contract() {
     domain_backups::ports::run_backup_contract(|| {
         let connection = connection.clone();
         Arc::new(PgBackupRepository::new(connection)) as Arc<dyn domain_backups::BackupRepository>
+    })
+    .await;
+    clear(&connection).await;
+    domain_backups::ports::run_backup_host_contract(|| {
+        let connection = connection.clone();
+        Arc::new(PgBackupHostRepository::new(connection))
+            as Arc<dyn domain_backups::BackupHostRepository>
+    })
+    .await;
+    clear(&connection).await;
+    domain_backups::ports::run_backup_settings_contract(|| {
+        let connection = connection.clone();
+        Arc::new(PgBackupSettingsRepository::new(connection))
+            as Arc<dyn domain_backups::BackupSettingsRepository>
     })
     .await;
     clear(&connection).await;

@@ -38,7 +38,8 @@ use domain_access::fakes::{
 };
 use domain_access::{Permission, RoleRepository};
 use domain_backups::fakes::{
-    InMemoryBackupPlanRepository, InMemoryBackupRepository, InMemoryBackupServerRepository,
+    InMemoryBackupHostRepository, InMemoryBackupPlanRepository, InMemoryBackupRepository,
+    InMemoryBackupServerRepository, InMemoryBackupSettingsRepository,
 };
 use domain_databases::fakes::{
     FakeDatabaseHost, InMemoryDatabaseHostRepository, InMemoryServerDatabaseRepository,
@@ -316,6 +317,10 @@ pub struct Harness {
     pub catalog_source: Arc<FakeEggCatalogSource>,
     /// The egg catalog cache.
     pub catalog_cache: Arc<InMemoryEggCatalogCache>,
+    /// The backup hosts the service stores.
+    pub backup_hosts: Arc<InMemoryBackupHostRepository>,
+    /// The backup settings the service reads.
+    pub backup_settings: Arc<InMemoryBackupSettingsRepository>,
 }
 
 impl Harness {
@@ -343,6 +348,11 @@ impl Harness {
         let gateway = Arc::new(FakeNodeGateway::answering_for(known_node));
         let fixed_clock = Arc::new(FixedClock::new(NOW.parse().expect("a valid instant")));
         let clock: Arc<dyn Clock> = fixed_clock.clone();
+        let transfer_signer = Arc::new(leaf_kernel::transfer::TransferSigner::new(
+            b"test-transfer-secret".to_vec(),
+            Arc::clone(&clock),
+            900,
+        ));
         let mail = Arc::new(RecordingMailer::default());
         let mailer = Arc::new(leaf_kernel::fakes::RecordingMailer::default());
         let notification_preferences =
@@ -477,6 +487,8 @@ impl Harness {
             servers.clone(),
             gateway.clone(),
         ));
+        let backup_hosts = Arc::new(InMemoryBackupHostRepository::default());
+        let backup_settings = Arc::new(InMemoryBackupSettingsRepository::default());
         let backups = Arc::new(
             BackupService::new(
                 Arc::new(InMemoryBackupServerRepository::default()),
@@ -485,6 +497,13 @@ impl Harness {
                 servers.clone(),
                 jobs.clone(),
                 Arc::new(InMemoryTaskRepository::default()),
+                backup_hosts.clone(),
+                backup_settings.clone(),
+                gateway.clone(),
+                Arc::new(FakeCipher),
+                activity_service.clone(),
+                transfer_signer.clone(),
+                Arc::clone(&clock),
             )
             .with_notifier(notifications.clone()),
         );
@@ -685,11 +704,7 @@ impl Harness {
                 eggs: egg_service,
                 egg_catalog,
                 rate_limiter,
-                transfer_signer: Arc::new(leaf_kernel::transfer::TransferSigner::new(
-                    b"test-transfer-secret".to_vec(),
-                    Arc::clone(&clock),
-                    900,
-                )),
+                transfer_signer: transfer_signer.clone(),
                 access,
                 organizations,
                 settings,
@@ -736,6 +751,8 @@ impl Harness {
             store: MemoryStore::default(),
             clock,
             fixed_clock,
+            backup_hosts,
+            backup_settings,
         }
     }
 

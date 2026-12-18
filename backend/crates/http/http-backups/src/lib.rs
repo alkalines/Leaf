@@ -1,18 +1,23 @@
-//! `/backups`: destinations, plans, records, rotation, restore, history, and
-//! panel database backups.
+//! `/backups`: destinations, plans, records, hosts, rotation, restore,
+//! download, history, and panel database backups.
 
+use std::collections::BTreeMap;
 use std::str::FromStr;
 
-use app_backups::{NewBackupPlan, NewBackupServer};
+use app_backups::{
+    BackupActor, BackupCompletionReport, BackupHostChanges, NewBackupPlan, NewBackupServer,
+    NewHostedBackup,
+};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get as route_get, post as route_post};
 use axum::{Json, Router};
 use domain_access::Permission;
 use domain_backups::{
-    Backup, BackupCredentials, BackupHistoryEntry, BackupId, BackupPlan, BackupPlanId,
-    BackupServer, BackupServerId, BackupServerKind, BackupStatus, BackupType, ConnectivityResult,
-    PanelDatabaseBackup,
+    Backup, BackupCredentials, BackupHistoryEntry, BackupHost, BackupHostId, BackupId, BackupPlan,
+    BackupPlanId, BackupServer, BackupServerId, BackupServerKind, BackupSettings, BackupStatus,
+    BackupThrottle, BackupType, ConnectivityResult, PanelDatabaseBackup,
 };
 use http_core::{Actor, ApiError, AppState, CurrentUser, Page, PageQuery};
 use leaf_kernel::error::DomainError;
@@ -124,26 +129,48 @@ pub struct CreateBackupPlan {
 }
 
 /// One backup record as the API renders it.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the API renders each independent backup flag separately"
+)]
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct BackupView {
     /// The backup id.
     pub id: String,
     /// The server id.
     pub server_id: String,
+    /// The server name, kept after deletion.
+    pub server_name: Option<String>,
     /// The plan id, when scheduled.
     pub plan_id: Option<String>,
-    /// The destination id.
-    pub destination_id: String,
+    /// The legacy destination id, when any.
+    pub destination_id: Option<String>,
+    /// The backup host id, when hosted.
+    pub host_id: Option<String>,
     /// The backup type.
     pub backup_type: String,
+    /// The display name.
+    pub name: String,
     /// The status.
     pub status: String,
     /// The archive path once stored.
     pub archive_path: Option<String>,
     /// The archive size in bytes.
     pub size_bytes: u64,
+    /// The archive checksum, once reported.
+    pub checksum: Option<String>,
+    /// When the node reported completion.
+    pub completed_at: Option<String>,
     /// Whether rotation must leave it alone.
     pub locked: bool,
+    /// Whether the backup survived its server's deletion.
+    pub orphaned: bool,
+    /// Whether a schedule created it.
+    pub scheduled: bool,
+    /// Files and patterns left out of the archive.
+    pub ignored_files: Vec<String>,
+    /// Whether the archive includes the server configuration.
+    pub include_configuration: bool,
     /// When it was created.
     pub created_at: String,
 }
@@ -177,6 +204,134 @@ pub struct CompleteBackup {
     pub archive_path: String,
     /// The archive size in bytes.
     pub size_bytes: u64,
+    /// The archive checksum, when reported.
+    #[serde(default)]
+    pub checksum: Option<String>,
+    /// The completion instant, RFC 3339, when reported.
+    #[serde(default)]
+    pub completed_at: Option<String>,
+}
+
+/// One backup host as the API renders it.
+///
+/// The configuration is present only for a caller with update permission, and
+/// secret keys are always omitted.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct BackupHostView {
+    /// The host id.
+    pub id: String,
+    /// The display name.
+    pub name: String,
+    /// The storage schema.
+    pub schema: String,
+    /// The visible configuration, when the caller may update hosts.
+    pub configuration: Option<BTreeMap<String, String>>,
+    /// The associated node ids.
+    pub nodes: Vec<String>,
+    /// Whether the host is global.
+    pub global: bool,
+}
+
+/// What an administrator posts to register a backup host.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct CreateBackupHost {
+    /// The display name.
+    pub name: String,
+    /// The storage schema: `node_local`, `s3`, or an extension schema.
+    pub schema: String,
+    /// The plaintext configuration, encrypted before storage.
+    #[serde(default)]
+    pub configuration: BTreeMap<String, String>,
+    /// Associated node ids; empty makes the host global.
+    #[serde(default)]
+    pub nodes: Vec<String>,
+}
+
+/// What an administrator changes on a backup host.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct UpdateBackupHost {
+    /// A new display name.
+    pub name: Option<String>,
+    /// A new storage schema.
+    pub schema: Option<String>,
+    /// A replacement configuration.
+    pub configuration: Option<BTreeMap<String, String>>,
+    /// Replacement node associations.
+    pub nodes: Option<Vec<String>>,
+}
+
+/// The backup throttle as the API renders it.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct BackupThrottleView {
+    /// Creations allowed in the period.
+    pub limit: u32,
+    /// The period length, in seconds.
+    pub period_seconds: u64,
+}
+
+/// The backup selection and throttle settings.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct BackupSettingsView {
+    /// Whether a node without an associated host may use a global host.
+    pub random_host_selection: bool,
+    /// The creation throttle, when configured.
+    pub throttle: Option<BackupThrottleView>,
+}
+
+/// What an administrator posts to save the backup settings.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct SaveBackupSettings {
+    /// Whether a node without an associated host may use a global host.
+    #[serde(default)]
+    pub random_host_selection: bool,
+    /// Creations allowed in the period; zero disables the throttle.
+    #[serde(default)]
+    pub throttle_limit: u32,
+    /// The period length, in seconds.
+    #[serde(default)]
+    pub throttle_period_seconds: u64,
+}
+
+/// What a caller posts to request a hosted backup of a server.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct CreateHostedBackup {
+    /// The display name.
+    pub name: String,
+    /// Files and patterns to leave out of the archive.
+    #[serde(default)]
+    pub ignored_files: Vec<String>,
+    /// Whether the backup starts locked.
+    #[serde(default)]
+    pub lock: bool,
+    /// Whether the archive includes the server configuration.
+    #[serde(default)]
+    pub include_configuration: bool,
+}
+
+/// What a caller changes on a backup record.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct UpdateBackup {
+    /// A new display name.
+    pub name: Option<String>,
+    /// Lock or unlock the backup.
+    pub locked: Option<bool>,
+}
+
+/// What a caller posts to restore a hosted backup.
+#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
+pub struct RestoreHostedBackup {
+    /// Whether to remove existing files before extracting.
+    #[serde(default)]
+    pub truncate: bool,
+}
+
+/// A short-lived signed download URL and its expiry.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct BackupDownloadView {
+    /// The URL that downloads the archive without a session.
+    pub url: String,
+    /// The expiry instant, RFC 3339.
+    pub expires_at: String,
 }
 
 /// What a caller posts to fail a backup.
@@ -525,11 +680,42 @@ pub async fn complete_backup(
 ) -> Result<Json<BackupView>, ApiError> {
     actor.require(Permission::BackupUpdate)?;
     let id: BackupId = id.parse().map_err(ApiError::from)?;
-    let backup = state
+    let record = state
         .backups
-        .complete_backup(id, request.archive_path, request.size_bytes)
+        .backup_record(id)
         .await
         .map_err(ApiError::from)?;
+    let backup = if record.host_id().is_some() {
+        let completed_at = request
+            .completed_at
+            .as_deref()
+            .map(str::parse::<jiff::Timestamp>)
+            .transpose()
+            .map_err(|error| {
+                ApiError::from(DomainError::validation("completed_at", error.to_string()))
+            })?;
+        state
+            .backups
+            .report_completion(
+                id,
+                BackupCompletionReport {
+                    success: true,
+                    size_bytes: request.size_bytes,
+                    checksum: request.checksum.unwrap_or_default(),
+                    location: request.archive_path,
+                    completed_at,
+                    reason: None,
+                },
+            )
+            .await
+            .map_err(ApiError::from)?
+    } else {
+        state
+            .backups
+            .complete_backup(id, request.archive_path, request.size_bytes)
+            .await
+            .map_err(ApiError::from)?
+    };
     Ok(Json(backup_view(&backup)))
 }
 
@@ -554,11 +740,34 @@ pub async fn fail_backup(
 ) -> Result<Json<BackupView>, ApiError> {
     actor.require(Permission::BackupUpdate)?;
     let id: BackupId = id.parse().map_err(ApiError::from)?;
-    let backup = state
+    let record = state
         .backups
-        .fail_backup(id, request.reason)
+        .backup_record(id)
         .await
         .map_err(ApiError::from)?;
+    let backup = if record.host_id().is_some() {
+        state
+            .backups
+            .report_completion(
+                id,
+                BackupCompletionReport {
+                    success: false,
+                    size_bytes: 0,
+                    checksum: String::new(),
+                    location: String::new(),
+                    completed_at: None,
+                    reason: Some(request.reason),
+                },
+            )
+            .await
+            .map_err(ApiError::from)?
+    } else {
+        state
+            .backups
+            .fail_backup(id, request.reason)
+            .await
+            .map_err(ApiError::from)?
+    };
     Ok(Json(backup_view(&backup)))
 }
 
@@ -578,8 +787,36 @@ pub async fn restore_backup(
     actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
+    body: axum::body::Bytes,
 ) -> Result<Json<BackupView>, ApiError> {
     let id: BackupId = id.parse().map_err(ApiError::from)?;
+    let record = state
+        .backups
+        .backup_record(id)
+        .await
+        .map_err(ApiError::from)?;
+    if record.host_id().is_some() {
+        let request: RestoreHostedBackup = if body.is_empty() {
+            RestoreHostedBackup::default()
+        } else {
+            serde_json::from_slice(&body)
+                .map_err(|_| ApiError::bad_request("malformed restore request"))?
+        };
+        let backup_actor = backup_actor_for(
+            &state,
+            actor.user_id,
+            actor.is_admin(),
+            &actor.permissions,
+            record.server_id(),
+        )
+        .await?;
+        let backup = state
+            .backups
+            .restore_hosted_backup(&backup_actor, id, request.truncate)
+            .await
+            .map_err(ApiError::from)?;
+        return Ok(Json(backup_view(&backup)));
+    }
     let record = state
         .backups
         .ensure_restorable(id)
@@ -711,6 +948,617 @@ pub async fn record_panel_backup(
     Ok((StatusCode::CREATED, Json(panel_view(&record))))
 }
 
+async fn host_actor_for(state: &AppState, actor: &Actor) -> Result<BackupActor, ApiError> {
+    Ok(BackupActor {
+        user_id: actor.user_id,
+        is_admin: actor.is_admin(),
+        allowed_nodes: state
+            .access
+            .allowed_node_ids(actor.user_id)
+            .await
+            .map_err(ApiError::from)?,
+        server_access: None,
+    })
+}
+
+async fn backup_actor_for(
+    state: &AppState,
+    user_id: leaf_kernel::id::UserId,
+    is_admin: bool,
+    permissions: &domain_access::PermissionSet,
+    server_id: ServerId,
+) -> Result<BackupActor, ApiError> {
+    let allowed_nodes = state
+        .access
+        .allowed_node_ids(user_id)
+        .await
+        .map_err(ApiError::from)?;
+    let server_exists = state
+        .servers
+        .servers()
+        .find_by_id(server_id)
+        .await
+        .map_err(ApiError::from)?
+        .is_some();
+    let server_access = if server_exists && !is_admin {
+        Some(
+            state
+                .server_access(user_id, permissions, server_id)
+                .await?
+                .1,
+        )
+    } else {
+        None
+    };
+    Ok(BackupActor {
+        user_id,
+        is_admin,
+        allowed_nodes,
+        server_access,
+    })
+}
+
+fn parse_nodes(nodes: &[String]) -> Result<Vec<NodeId>, ApiError> {
+    nodes
+        .iter()
+        .map(|text| {
+            text.parse::<NodeId>()
+                .map_err(|_| ApiError::bad_request("malformed node id"))
+        })
+        .collect()
+}
+
+fn host_view(
+    state: &AppState,
+    host: &BackupHost,
+    reveal: bool,
+) -> Result<BackupHostView, ApiError> {
+    let configuration = if reveal {
+        Some(
+            state
+                .backups
+                .reveal_configuration(host)
+                .map_err(ApiError::from)?,
+        )
+    } else {
+        None
+    };
+    Ok(BackupHostView {
+        id: host.id().to_string(),
+        name: host.name().to_owned(),
+        schema: host.schema().as_str().to_owned(),
+        configuration,
+        nodes: host.nodes().iter().map(ToString::to_string).collect(),
+        global: host.is_global(),
+    })
+}
+
+fn settings_view(settings: BackupSettings) -> BackupSettingsView {
+    BackupSettingsView {
+        random_host_selection: settings.random_host_selection(),
+        throttle: settings.throttle().map(|throttle| BackupThrottleView {
+            limit: throttle.limit(),
+            period_seconds: throttle.period_seconds(),
+        }),
+    }
+}
+
+/// `GET /backup-hosts`: every backup host the administrator may see.
+///
+/// # Errors
+///
+/// Returns `403` without backup list permission.
+#[utoipa::path(
+    get,
+    path = "/api/v1/backup-hosts",
+    operation_id = "listBackupHosts",
+    responses((status = 200, body = http_core::PageOf<BackupHostView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
+)]
+pub async fn list_hosts(
+    actor: Actor,
+    State(state): State<AppState>,
+    query: Query<PageQuery>,
+) -> Result<Json<Page<BackupHostView>>, ApiError> {
+    actor.require(Permission::BackupList)?;
+    let backup_actor = host_actor_for(&state, &actor).await?;
+    let hosts = state
+        .backups
+        .list_hosts(&backup_actor)
+        .await
+        .map_err(ApiError::from)?;
+    let reveal = actor.allows(Permission::BackupUpdate);
+    let mut views = Vec::with_capacity(hosts.len());
+    for host in &hosts {
+        views.push(host_view(&state, host, reveal)?);
+    }
+    Ok(Json(query.0.paginate(views)))
+}
+
+/// `POST /backup-hosts`: register a backup host.
+///
+/// # Errors
+///
+/// Returns `403` without backup create permission, `422` for invalid fields,
+/// and `403` when a node-restricted administrator names an inaccessible node.
+#[utoipa::path(
+    post,
+    path = "/api/v1/backup-hosts",
+    operation_id = "createBackupHost",
+    request_body = CreateBackupHost,
+    responses((status = 201, body = BackupHostView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
+)]
+pub async fn create_host(
+    actor: Actor,
+    State(state): State<AppState>,
+    Json(request): Json<CreateBackupHost>,
+) -> Result<(StatusCode, Json<BackupHostView>), ApiError> {
+    actor.require(Permission::BackupCreate)?;
+    let backup_actor = host_actor_for(&state, &actor).await?;
+    let host = state
+        .backups
+        .create_host(
+            &backup_actor,
+            app_backups::NewBackupHost {
+                name: request.name,
+                schema: request.schema,
+                configuration: request.configuration,
+                nodes: parse_nodes(&request.nodes)?,
+            },
+        )
+        .await
+        .map_err(ApiError::from)?;
+    let reveal = actor.allows(Permission::BackupUpdate);
+    Ok((StatusCode::CREATED, Json(host_view(&state, &host, reveal)?)))
+}
+
+/// `GET /backup-hosts/{id}`: one backup host.
+///
+/// # Errors
+///
+/// Returns `403` without backup view permission and `404` for an unknown host.
+#[utoipa::path(
+    get,
+    path = "/api/v1/backup-hosts/{id}",
+    operation_id = "getBackupHost",
+    params(("id" = String, description = "The host id")),
+    responses((status = 200, body = BackupHostView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
+)]
+pub async fn get_host(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<BackupHostView>, ApiError> {
+    actor.require(Permission::BackupView)?;
+    let id: BackupHostId = id.parse().map_err(ApiError::from)?;
+    let backup_actor = host_actor_for(&state, &actor).await?;
+    let host = state
+        .backups
+        .host(&backup_actor, id)
+        .await
+        .map_err(ApiError::from)?;
+    let reveal = actor.allows(Permission::BackupUpdate);
+    Ok(Json(host_view(&state, &host, reveal)?))
+}
+
+/// `PATCH /backup-hosts/{id}`: change a backup host.
+///
+/// # Errors
+///
+/// Returns `403` without backup update permission, `404` for an unknown host,
+/// and `422` for invalid fields.
+#[utoipa::path(
+    patch,
+    path = "/api/v1/backup-hosts/{id}",
+    operation_id = "updateBackupHost",
+    request_body = UpdateBackupHost,
+    params(("id" = String, description = "The host id")),
+    responses((status = 200, body = BackupHostView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation"))
+)]
+pub async fn update_host(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<UpdateBackupHost>,
+) -> Result<Json<BackupHostView>, ApiError> {
+    actor.require(Permission::BackupUpdate)?;
+    let id: BackupHostId = id.parse().map_err(ApiError::from)?;
+    let backup_actor = host_actor_for(&state, &actor).await?;
+    let nodes = request.nodes.as_deref().map(parse_nodes).transpose()?;
+    let host = state
+        .backups
+        .update_host(
+            &backup_actor,
+            id,
+            BackupHostChanges {
+                name: request.name,
+                schema: request.schema,
+                configuration: request.configuration,
+                nodes,
+            },
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(host_view(&state, &host, true)?))
+}
+
+/// `DELETE /backup-hosts/{id}`: delete a backup host.
+///
+/// # Errors
+///
+/// Returns `403` without backup delete permission and `404` for an unknown
+/// host.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/backup-hosts/{id}",
+    operation_id = "deleteBackupHost",
+    params(("id" = String, description = "The host id")),
+    responses((status = 204, description = "deleted"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
+)]
+pub async fn delete_host(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    actor.require(Permission::BackupDelete)?;
+    let id: BackupHostId = id.parse().map_err(ApiError::from)?;
+    let backup_actor = host_actor_for(&state, &actor).await?;
+    state
+        .backups
+        .delete_host(&backup_actor, id)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `GET /backups/settings`: the backup selection and throttle settings.
+///
+/// # Errors
+///
+/// Returns `403` without backup list permission.
+#[utoipa::path(
+    get,
+    path = "/api/v1/backups/settings",
+    operation_id = "getBackupSettings",
+    responses((status = 200, body = BackupSettingsView), (status = 401, description = "no session"), (status = 403, description = "refused"))
+)]
+pub async fn get_backup_settings(
+    actor: Actor,
+    State(state): State<AppState>,
+) -> Result<Json<BackupSettingsView>, ApiError> {
+    actor.require(Permission::BackupList)?;
+    let settings = state
+        .backups
+        .backup_settings()
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(settings_view(settings)))
+}
+
+/// `PUT /backups/settings`: save the backup selection and throttle settings.
+///
+/// # Errors
+///
+/// Returns `403` without backup update permission and `422` for an invalid
+/// throttle.
+#[utoipa::path(
+    put,
+    path = "/api/v1/backups/settings",
+    operation_id = "saveBackupSettings",
+    request_body = SaveBackupSettings,
+    responses((status = 200, body = BackupSettingsView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
+)]
+pub async fn save_backup_settings(
+    actor: Actor,
+    State(state): State<AppState>,
+    Json(request): Json<SaveBackupSettings>,
+) -> Result<Json<BackupSettingsView>, ApiError> {
+    actor.require(Permission::BackupUpdate)?;
+    let throttle = if request.throttle_limit == 0 {
+        None
+    } else {
+        Some(
+            BackupThrottle::new(request.throttle_limit, request.throttle_period_seconds)
+                .map_err(ApiError::from)?,
+        )
+    };
+    let backup_actor = host_actor_for(&state, &actor).await?;
+    let settings = state
+        .backups
+        .save_backup_settings(
+            &backup_actor,
+            BackupSettings::new(request.random_host_selection, throttle),
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(settings_view(settings)))
+}
+
+/// `POST /servers/{id}/backups`: request a backup through the node's host.
+///
+/// # Errors
+///
+/// Returns `404` for an invisible server, `403` without backup create
+/// permission, `409` when the limit is reached, no host is available, or the
+/// server has no instance, and `429` when the throttle refuses.
+#[utoipa::path(
+    post,
+    path = "/api/v1/servers/{id}/backups",
+    operation_id = "createServerBackup",
+    request_body = CreateHostedBackup,
+    params(("id" = String, description = "The server id")),
+    responses((status = 201, body = BackupView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"), (status = 429, description = "throttled"))
+)]
+pub async fn create_hosted_backup(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<CreateHostedBackup>,
+) -> Result<(StatusCode, Json<BackupView>), ApiError> {
+    let server: ServerId = id
+        .parse()
+        .map_err(|_| ApiError::bad_request("malformed server id"))?;
+    let backup_actor =
+        backup_actor_for(&state, user.id, user.is_admin, &user.permissions, server).await?;
+    let backup = state
+        .backups
+        .create_hosted_backup(
+            &backup_actor,
+            server,
+            NewHostedBackup {
+                name: request.name,
+                ignored_files: request.ignored_files,
+                lock: request.lock,
+                include_configuration: request.include_configuration,
+            },
+            false,
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok((StatusCode::CREATED, Json(backup_view(&backup))))
+}
+
+/// `GET /backups/{id}`: one backup record.
+///
+/// # Errors
+///
+/// Returns `404` for an invisible backup and `403` without backup read
+/// permission.
+#[utoipa::path(
+    get,
+    path = "/api/v1/backups/{id}",
+    operation_id = "getBackup",
+    params(("id" = String, description = "The backup id")),
+    responses((status = 200, body = BackupView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
+)]
+pub async fn get_backup(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<BackupView>, ApiError> {
+    let id: BackupId = id.parse().map_err(ApiError::from)?;
+    let record = state
+        .backups
+        .backup_record(id)
+        .await
+        .map_err(ApiError::from)?;
+    let backup_actor = backup_actor_for(
+        &state,
+        user.id,
+        user.is_admin,
+        &user.permissions,
+        record.server_id(),
+    )
+    .await?;
+    let backup = state
+        .backups
+        .backup(&backup_actor, id)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(backup_view(&backup)))
+}
+
+/// `PATCH /backups/{id}`: rename, lock, or unlock a backup.
+///
+/// # Errors
+///
+/// Returns `404` for an invisible backup, `403` without backup delete
+/// permission, and `422` for a blank name.
+#[utoipa::path(
+    patch,
+    path = "/api/v1/backups/{id}",
+    operation_id = "updateBackup",
+    request_body = UpdateBackup,
+    params(("id" = String, description = "The backup id")),
+    responses((status = 200, body = BackupView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation"))
+)]
+pub async fn update_backup(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<UpdateBackup>,
+) -> Result<Json<BackupView>, ApiError> {
+    let id: BackupId = id.parse().map_err(ApiError::from)?;
+    let record = state
+        .backups
+        .backup_record(id)
+        .await
+        .map_err(ApiError::from)?;
+    let backup_actor = backup_actor_for(
+        &state,
+        user.id,
+        user.is_admin,
+        &user.permissions,
+        record.server_id(),
+    )
+    .await?;
+    let mut backup = state
+        .backups
+        .backup(&backup_actor, id)
+        .await
+        .map_err(ApiError::from)?;
+    if let Some(name) = request.name {
+        backup = state
+            .backups
+            .rename_backup(&backup_actor, id, name)
+            .await
+            .map_err(ApiError::from)?;
+    }
+    if let Some(locked) = request.locked {
+        backup = state
+            .backups
+            .set_backup_lock(&backup_actor, id, locked)
+            .await
+            .map_err(ApiError::from)?;
+    }
+    Ok(Json(backup_view(&backup)))
+}
+
+/// `DELETE /backups/{id}`: delete a backup and its archive.
+///
+/// # Errors
+///
+/// Returns `404` for an invisible backup, `403` without backup delete
+/// permission, and `409` for a locked successful backup.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/backups/{id}",
+    operation_id = "deleteBackup",
+    params(("id" = String, description = "The backup id")),
+    responses((status = 204, description = "deleted"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"))
+)]
+pub async fn delete_backup(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let id: BackupId = id.parse().map_err(ApiError::from)?;
+    let record = state
+        .backups
+        .backup_record(id)
+        .await
+        .map_err(ApiError::from)?;
+    let backup_actor = backup_actor_for(
+        &state,
+        user.id,
+        user.is_admin,
+        &user.permissions,
+        record.server_id(),
+    )
+    .await?;
+    state
+        .backups
+        .delete_backup(&backup_actor, id)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// `POST /backups/{id}/download`: mint a short-lived signed download URL.
+///
+/// # Errors
+///
+/// Returns `404` for an invisible backup, `403` without backup download
+/// permission, and `409` when the backup has no archive.
+#[utoipa::path(
+    post,
+    path = "/api/v1/backups/{id}/download",
+    operation_id = "createBackupDownloadUrl",
+    params(("id" = String, description = "The backup id")),
+    responses((status = 200, body = BackupDownloadView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"))
+)]
+pub async fn download_backup(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<BackupDownloadView>, ApiError> {
+    let id: BackupId = id.parse().map_err(ApiError::from)?;
+    let record = state
+        .backups
+        .backup_record(id)
+        .await
+        .map_err(ApiError::from)?;
+    let backup_actor = backup_actor_for(
+        &state,
+        user.id,
+        user.is_admin,
+        &user.permissions,
+        record.server_id(),
+    )
+    .await?;
+    let link = state
+        .backups
+        .download_link(&backup_actor, id)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(BackupDownloadView {
+        url: link.url,
+        expires_at: link.expires_at.to_string(),
+    }))
+}
+
+/// `GET /signed/backups/{token}`: download a backup archive through a signed
+/// URL.
+///
+/// # Errors
+///
+/// Returns `403` for an expired, altered, or wrong-action token and `404` for
+/// an unknown backup.
+#[utoipa::path(
+    get,
+    path = "/api/v1/signed/backups/{token}",
+    operation_id = "downloadSignedBackup",
+    params(("token" = String, description = "The signed download token")),
+    responses((status = 200, description = "The archive bytes"), (status = 403, description = "refused"), (status = 404, description = "not found"))
+)]
+pub async fn download_signed_backup(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+) -> Result<Response, ApiError> {
+    let bytes = state
+        .backups
+        .download_archive(&token)
+        .await
+        .map_err(ApiError::from)?;
+    Ok((
+        [(axum::http::header::CONTENT_TYPE, "application/octet-stream")],
+        bytes,
+    )
+        .into_response())
+}
+
+/// `GET /backups/orphaned`: backups kept after their server was deleted.
+///
+/// # Errors
+///
+/// Propagates storage failures.
+#[utoipa::path(
+    get,
+    path = "/api/v1/backups/orphaned",
+    operation_id = "listOrphanedBackups",
+    responses((status = 200, body = Vec<BackupView>), (status = 401, description = "no session"))
+)]
+pub async fn orphaned_backups(
+    user: CurrentUser,
+    State(state): State<AppState>,
+) -> Result<Json<Vec<BackupView>>, ApiError> {
+    let backup_actor = BackupActor {
+        user_id: user.id,
+        is_admin: user.is_admin,
+        allowed_nodes: state
+            .access
+            .allowed_node_ids(user.id)
+            .await
+            .map_err(ApiError::from)?,
+        server_access: None,
+    };
+    let backups = state
+        .backups
+        .orphaned_backups(&backup_actor)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(backups.iter().map(backup_view).collect()))
+}
+
 async fn server_actor(
     state: &AppState,
     user_id: leaf_kernel::id::UserId,
@@ -787,9 +1635,12 @@ fn backup_view(backup: &Backup) -> BackupView {
     BackupView {
         id: backup.id().to_string(),
         server_id: backup.server_id().to_string(),
+        server_name: backup.server_name().map(ToOwned::to_owned),
         plan_id: backup.plan_id().map(|id| id.to_string()),
-        destination_id: backup.destination_id().to_string(),
+        destination_id: backup.destination_id().map(|id| id.to_string()),
+        host_id: backup.host_id().map(|id| id.to_string()),
         backup_type: backup.backup_type().as_str().to_owned(),
+        name: backup.name().to_owned(),
         status: match backup.status() {
             BackupStatus::Pending => "pending".to_owned(),
             BackupStatus::Successful => "successful".to_owned(),
@@ -799,7 +1650,13 @@ fn backup_view(backup: &Backup) -> BackupView {
         },
         archive_path: backup.archive_path().map(ToOwned::to_owned),
         size_bytes: backup.size_bytes(),
+        checksum: backup.checksum().map(ToOwned::to_owned),
+        completed_at: backup.completed_at().map(|at| at.to_string()),
         locked: backup.is_locked(),
+        orphaned: backup.is_orphaned(),
+        scheduled: backup.is_scheduled(),
+        ignored_files: backup.ignored_files().to_vec(),
+        include_configuration: backup.include_configuration(),
         created_at: backup.created_at().to_string(),
     }
 }
@@ -836,16 +1693,43 @@ pub fn router() -> Router<AppState> {
             route_get(list_plans).post(create_plan),
         )
         .route("/api/v1/backups/plans/{id}", delete(delete_plan))
+        .route(
+            "/api/v1/backup-hosts",
+            route_get(list_hosts).post(create_host),
+        )
+        .route(
+            "/api/v1/backup-hosts/{id}",
+            route_get(get_host).patch(update_host).delete(delete_host),
+        )
+        .route(
+            "/api/v1/backups/settings",
+            route_get(get_backup_settings).put(save_backup_settings),
+        )
+        .route("/api/v1/backups/orphaned", route_get(orphaned_backups))
         .route("/api/v1/backups", route_post(create_backup))
         .route("/api/v1/backups/history", route_get(master_history))
         .route(
             "/api/v1/backups/panel",
             route_get(panel_backups).post(record_panel_backup),
         )
+        .route(
+            "/api/v1/backups/{id}",
+            route_get(get_backup)
+                .patch(update_backup)
+                .delete(delete_backup),
+        )
         .route("/api/v1/backups/{id}/complete", route_post(complete_backup))
         .route("/api/v1/backups/{id}/fail", route_post(fail_backup))
         .route("/api/v1/backups/{id}/restore", route_post(restore_backup))
-        .route("/api/v1/servers/{id}/backups", route_get(server_history))
+        .route("/api/v1/backups/{id}/download", route_post(download_backup))
+        .route(
+            "/api/v1/signed/backups/{token}",
+            route_get(download_signed_backup),
+        )
+        .route(
+            "/api/v1/servers/{id}/backups",
+            route_get(server_history).post(create_hosted_backup),
+        )
 }
 
 /// The `OpenAPI` paths this crate owns.
@@ -868,7 +1752,21 @@ pub fn document() -> utoipa::openapi::OpenApi {
             master_history,
             server_history,
             panel_backups,
-            record_panel_backup
+            record_panel_backup,
+            list_hosts,
+            create_host,
+            get_host,
+            update_host,
+            delete_host,
+            get_backup_settings,
+            save_backup_settings,
+            create_hosted_backup,
+            get_backup,
+            update_backup,
+            delete_backup,
+            download_backup,
+            download_signed_backup,
+            orphaned_backups
         ),
         components(schemas(
             DestinationView,
@@ -882,7 +1780,17 @@ pub fn document() -> utoipa::openapi::OpenApi {
             CompleteBackup,
             FailBackup,
             PanelBackupView,
-            RecordPanelBackup
+            RecordPanelBackup,
+            BackupHostView,
+            CreateBackupHost,
+            UpdateBackupHost,
+            BackupThrottleView,
+            BackupSettingsView,
+            SaveBackupSettings,
+            CreateHostedBackup,
+            UpdateBackup,
+            RestoreHostedBackup,
+            BackupDownloadView
         ))
     )]
     struct Document;

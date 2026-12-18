@@ -1,19 +1,27 @@
-//! `BackupService`: destinations, plans, manual and scheduled backups,
-//! rotation, restore, history, and panel database backups.
+//! `BackupService`: destinations, plans, records, hosts, restore, history, and
+//! panel database backups.
 
-use std::sync::Arc;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use app_operations::{ActivityDraft, ActivitySink};
+use domain_access::{ServerAccess, ServerPermission};
 use domain_backups::{
-    Backup, BackupCredentials, BackupHistoryEntry, BackupId, BackupPlan, BackupPlanId,
-    BackupPlanRepository, BackupRepository, BackupServer, BackupServerId, BackupServerKind,
-    BackupServerRepository, BackupStatus, BackupType, PanelDatabaseBackup, plan_rotation,
+    Backup, BackupCredentials, BackupHistoryEntry, BackupHost, BackupHostId, BackupHostRepository,
+    BackupHostSchema, BackupId, BackupPlan, BackupPlanId, BackupPlanRepository, BackupRepository,
+    BackupServer, BackupServerId, BackupServerKind, BackupServerRepository, BackupSettings,
+    BackupSettingsRepository, BackupStatus, BackupThrottle, BackupType, PanelDatabaseBackup,
+    eligible_hosts, plan_rotation, redact_configuration,
 };
+use domain_nodes::{BackupStore, CreateBackupSpec, NodeGateway, NodeGatewayParity};
 use domain_notifications::{NotificationEvent, Notifier};
 use domain_servers::job::{Job, JobQueue};
-use domain_servers::{ServerOwner, ServerRepository};
+use domain_servers::{Server, ServerOwner, ServerRepository};
+use leaf_kernel::cipher::SecretCipher;
+use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
-
+use leaf_kernel::transfer::{TransferAction, TransferSigner};
 /// What a caller supplies to register a backup destination.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewBackupServer {
@@ -55,7 +63,97 @@ pub struct NewBackupPlan {
     /// The maximum number of restores, when limited.
     pub restore_limit: Option<u32>,
 }
-/// Backup destination, plan, record, and restore use cases.
+
+/// The acting identity for backup host and backup operations.
+#[derive(Debug, Clone)]
+pub struct BackupActor {
+    /// The authenticated user.
+    pub user_id: UserId,
+    /// Whether the user administers the installation.
+    pub is_admin: bool,
+    /// Nodes the user's node-restricted roles allow, or `None` when
+    /// unrestricted.
+    pub allowed_nodes: Option<BTreeSet<NodeId>>,
+    /// The resolved access when the operation targets one server.
+    pub server_access: Option<ServerAccess>,
+}
+
+impl BackupActor {
+    /// Whether the actor's node-restricted roles allow `node`.
+    #[must_use]
+    pub fn may_access_node(&self, node: NodeId) -> bool {
+        self.allowed_nodes
+            .as_ref()
+            .is_none_or(|allowed| allowed.contains(&node))
+    }
+}
+
+/// What a caller supplies to register a backup host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewBackupHost {
+    /// The display name.
+    pub name: String,
+    /// The storage schema: `node_local`, `s3`, or an extension schema.
+    pub schema: String,
+    /// The plaintext configuration, encrypted before storage.
+    pub configuration: BTreeMap<String, String>,
+    /// The associated nodes; empty makes the host global.
+    pub nodes: Vec<NodeId>,
+}
+
+/// What a caller changes on an existing backup host.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BackupHostChanges {
+    /// A new display name.
+    pub name: Option<String>,
+    /// A new storage schema.
+    pub schema: Option<String>,
+    /// A replacement configuration, encrypted before storage.
+    pub configuration: Option<BTreeMap<String, String>>,
+    /// Replacement node associations.
+    pub nodes: Option<Vec<NodeId>>,
+}
+
+/// What a caller supplies to request a backup through a host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewHostedBackup {
+    /// The display name.
+    pub name: String,
+    /// Files and patterns to leave out of the archive.
+    pub ignored_files: Vec<String>,
+    /// Whether the backup starts locked.
+    pub lock: bool,
+    /// Whether the archive includes the server configuration.
+    pub include_configuration: bool,
+}
+
+/// What the node reports when a backup finishes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupCompletionReport {
+    /// Whether the backup succeeded.
+    pub success: bool,
+    /// The archive size in bytes.
+    pub size_bytes: u64,
+    /// The archive checksum.
+    pub checksum: String,
+    /// Where the archive lives in its store.
+    pub location: String,
+    /// When the node finished, when reported.
+    pub completed_at: Option<jiff::Timestamp>,
+    /// Why the backup failed, when it did.
+    pub reason: Option<String>,
+}
+
+/// A short-lived signed download link for a backup archive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupDownloadLink {
+    /// The URL that downloads the archive without a session.
+    pub url: String,
+    /// When the URL expires.
+    pub expires_at: jiff::Timestamp,
+}
+
+/// Backup destination, plan, record, host, and restore use cases.
 pub struct BackupService {
     destinations: Arc<dyn BackupServerRepository>,
     plans: Arc<dyn BackupPlanRepository>,
@@ -64,9 +162,22 @@ pub struct BackupService {
     jobs: Arc<dyn JobQueue>,
     tasks: Arc<dyn domain_operations::TaskRepository>,
     notifier: Option<Arc<dyn Notifier>>,
+    hosts: Arc<dyn BackupHostRepository>,
+    settings: Arc<dyn BackupSettingsRepository>,
+    gateway: Arc<dyn NodeGateway>,
+    cipher: Arc<dyn SecretCipher>,
+    activity: Arc<dyn ActivitySink>,
+    signer: Arc<TransferSigner>,
+    clock: Arc<dyn Clock>,
+    throttle_windows: Mutex<BTreeMap<ServerId, Vec<jiff::Timestamp>>>,
+    create_gates: Mutex<BTreeMap<ServerId, Arc<tokio::sync::Mutex<()>>>>,
 }
 impl BackupService {
     /// Build the service over its ports.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the backup service composes its repositories, gateway, cipher, activity, signer, and clock in one place"
+    )]
     #[must_use]
     pub fn new(
         destinations: Arc<dyn BackupServerRepository>,
@@ -75,6 +186,13 @@ impl BackupService {
         servers: Arc<dyn ServerRepository>,
         jobs: Arc<dyn JobQueue>,
         tasks: Arc<dyn domain_operations::TaskRepository>,
+        hosts: Arc<dyn BackupHostRepository>,
+        settings: Arc<dyn BackupSettingsRepository>,
+        gateway: Arc<dyn NodeGateway>,
+        cipher: Arc<dyn SecretCipher>,
+        activity: Arc<dyn ActivitySink>,
+        signer: Arc<TransferSigner>,
+        clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
             destinations,
@@ -84,6 +202,15 @@ impl BackupService {
             jobs,
             tasks,
             notifier: None,
+            hosts,
+            settings,
+            gateway,
+            cipher,
+            activity,
+            signer,
+            clock,
+            throttle_windows: Mutex::new(BTreeMap::new()),
+            create_gates: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -546,6 +673,9 @@ impl BackupService {
 
     /// Remove a server's backups, optionally keeping successful ones.
     ///
+    /// A kept backup is marked orphaned and keeps the server's name so the
+    /// owner can still list and restore it.
+    ///
     /// # Errors
     ///
     /// Propagates storage failures.
@@ -554,14 +684,968 @@ impl BackupService {
         server: ServerId,
         keep_successful: bool,
     ) -> Result<u64, DomainError> {
+        let server_name = self
+            .servers
+            .find_by_id(server)
+            .await?
+            .map(|stored| stored.name().to_owned());
         let mut removed = 0;
-        for backup in self.backups.list_by_server(server).await? {
-            if keep_successful && matches!(backup.status(), BackupStatus::Successful) {
+        for mut backup in self.backups.list_by_server(server).await? {
+            if keep_successful && backup.is_successful() {
+                if backup.server_name().is_none()
+                    && let Some(name) = &server_name
+                {
+                    backup.set_server_name(name.clone());
+                }
+                backup.mark_orphaned();
+                self.backups.update(&backup).await?;
                 continue;
             }
             self.backups.delete(backup.id()).await?;
             removed += 1;
         }
         Ok(removed)
+    }
+
+    fn lock_throttle(&self) -> MutexGuard<'_, BTreeMap<ServerId, Vec<jiff::Timestamp>>> {
+        self.throttle_windows
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn create_gate(&self, server: ServerId) -> Arc<tokio::sync::Mutex<()>> {
+        let mut gates = self
+            .create_gates
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        gates
+            .entry(server)
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
+    }
+
+    async fn record_activity(
+        &self,
+        actor: Option<UserId>,
+        event: &str,
+        server: ServerId,
+        properties: serde_json::Value,
+    ) -> Result<(), DomainError> {
+        let mut draft =
+            ActivityDraft::new(event, vec![app_operations::ActivitySubject::server(server)])
+                .with_properties(properties);
+        if let Some(actor) = actor {
+            draft = draft.with_actor(actor);
+        }
+        self.activity.record(draft).await
+    }
+
+    fn encrypt_configuration(
+        &self,
+        configuration: &BTreeMap<String, String>,
+    ) -> Result<String, DomainError> {
+        let document = serde_json::to_string(configuration)
+            .map_err(|error| DomainError::validation("configuration", error.to_string()))?;
+        self.cipher.encrypt(&document)
+    }
+
+    fn decrypt_configuration(
+        &self,
+        host: &BackupHost,
+    ) -> Result<BTreeMap<String, String>, DomainError> {
+        let document = self.cipher.decrypt(host.configuration_ciphertext())?;
+        serde_json::from_str(&document)
+            .map_err(|error| DomainError::validation("configuration", error.to_string()))
+    }
+
+    fn ensure_nodes_accessible(actor: &BackupActor, nodes: &[NodeId]) -> Result<(), DomainError> {
+        if let Some(allowed) = &actor.allowed_nodes
+            && nodes.iter().any(|node| !allowed.contains(node))
+        {
+            return Err(DomainError::Forbidden);
+        }
+        Ok(())
+    }
+
+    fn host_visible_to(actor: &BackupActor, host: &BackupHost) -> bool {
+        host.is_global() || host.nodes().iter().any(|node| actor.may_access_node(*node))
+    }
+
+    /// The decrypted configuration of a host, with secret keys removed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the stored configuration does
+    /// not decrypt or parse.
+    pub fn reveal_configuration(
+        &self,
+        host: &BackupHost,
+    ) -> Result<BTreeMap<String, String>, DomainError> {
+        Ok(redact_configuration(&self.decrypt_configuration(host)?))
+    }
+
+    /// Register a backup host.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Forbidden`] for a non-administrator or an
+    /// inaccessible node association, and [`DomainError::Validation`] for a
+    /// blank name, blank schema, or configuration that fails to encrypt.
+    pub async fn create_host(
+        &self,
+        actor: &BackupActor,
+        new: NewBackupHost,
+    ) -> Result<BackupHost, DomainError> {
+        if !actor.is_admin {
+            return Err(DomainError::Forbidden);
+        }
+        let schema = BackupHostSchema::parse(&new.schema)?;
+        Self::ensure_nodes_accessible(actor, &new.nodes)?;
+        let ciphertext = self.encrypt_configuration(&new.configuration)?;
+        let host = BackupHost::new(BackupHostId::new(), new.name, schema, ciphertext, new.nodes)?;
+        self.hosts.create(&host).await?;
+        Ok(host)
+    }
+
+    /// Every backup host the administrator may see.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Forbidden`] for a non-administrator.
+    pub async fn list_hosts(&self, actor: &BackupActor) -> Result<Vec<BackupHost>, DomainError> {
+        if !actor.is_admin {
+            return Err(DomainError::Forbidden);
+        }
+        Ok(self
+            .hosts
+            .list()
+            .await?
+            .into_iter()
+            .filter(|host| Self::host_visible_to(actor, host))
+            .collect())
+    }
+
+    /// One backup host.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Forbidden`] for a non-administrator and
+    /// [`DomainError::NotFound`] for an unknown or out-of-scope host.
+    pub async fn host(
+        &self,
+        actor: &BackupActor,
+        id: BackupHostId,
+    ) -> Result<BackupHost, DomainError> {
+        if !actor.is_admin {
+            return Err(DomainError::Forbidden);
+        }
+        let host = self
+            .hosts
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("backup host"))?;
+        if !Self::host_visible_to(actor, &host) {
+            return Err(DomainError::not_found("backup host"));
+        }
+        Ok(host)
+    }
+
+    /// Change a backup host.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Forbidden`] for a non-administrator or an
+    /// inaccessible node association, [`DomainError::NotFound`] for an unknown
+    /// host, and [`DomainError::Validation`] for invalid fields.
+    pub async fn update_host(
+        &self,
+        actor: &BackupActor,
+        id: BackupHostId,
+        changes: BackupHostChanges,
+    ) -> Result<BackupHost, DomainError> {
+        let mut host = self.host(actor, id).await?;
+        if let Some(nodes) = &changes.nodes {
+            Self::ensure_nodes_accessible(actor, nodes)?;
+        }
+        if let Some(name) = changes.name {
+            host.rename(name)?;
+        }
+        if let Some(schema) = changes.schema {
+            host.set_schema(BackupHostSchema::parse(&schema)?);
+        }
+        if let Some(configuration) = changes.configuration {
+            let ciphertext = self.encrypt_configuration(&configuration)?;
+            host.set_configuration_ciphertext(ciphertext)?;
+        }
+        if let Some(nodes) = changes.nodes {
+            host.set_nodes(nodes);
+        }
+        self.hosts.update(&host).await?;
+        Ok(host)
+    }
+
+    /// Delete a backup host.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Forbidden`] for a non-administrator and
+    /// [`DomainError::NotFound`] for an unknown host.
+    pub async fn delete_host(
+        &self,
+        actor: &BackupActor,
+        id: BackupHostId,
+    ) -> Result<(), DomainError> {
+        let _ = self.host(actor, id).await?;
+        self.hosts.delete(id).await
+    }
+
+    /// The backup selection and throttle settings.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn backup_settings(&self) -> Result<BackupSettings, DomainError> {
+        self.settings.load().await
+    }
+
+    /// Replace the backup selection and throttle settings.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Forbidden`] for a non-administrator.
+    pub async fn save_backup_settings(
+        &self,
+        actor: &BackupActor,
+        settings: BackupSettings,
+    ) -> Result<BackupSettings, DomainError> {
+        if !actor.is_admin {
+            return Err(DomainError::Forbidden);
+        }
+        self.settings.save(&settings).await?;
+        Ok(settings)
+    }
+
+    fn backup_store(&self, host: &BackupHost, location: &str) -> Result<BackupStore, DomainError> {
+        Ok(BackupStore {
+            schema: host.schema().as_str().to_owned(),
+            configuration: self.decrypt_configuration(host)?,
+            location: location.to_owned(),
+        })
+    }
+
+    async fn authorize_server(
+        &self,
+        actor: &BackupActor,
+        server_id: ServerId,
+        permission: ServerPermission,
+    ) -> Result<Server, DomainError> {
+        let server = self
+            .servers
+            .find_by_id(server_id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("server"))?;
+        if !actor.may_access_node(server.node_id()) {
+            return Err(DomainError::not_found("server"));
+        }
+        if actor.is_admin {
+            return Ok(server);
+        }
+        if let Some(access) = &actor.server_access {
+            access.require(permission)?;
+            return Ok(server);
+        }
+        if server.owner() == ServerOwner::User(actor.user_id) {
+            return Ok(server);
+        }
+        Err(DomainError::not_found("server"))
+    }
+
+    async fn authorize_backup(
+        &self,
+        actor: &BackupActor,
+        id: BackupId,
+        permission: ServerPermission,
+    ) -> Result<Backup, DomainError> {
+        let backup = self.backup_record(id).await?;
+        if actor.is_admin {
+            return Ok(backup);
+        }
+        if let Some(server) = self.servers.find_by_id(backup.server_id()).await? {
+            if !actor.may_access_node(server.node_id()) {
+                return Err(DomainError::not_found("backup"));
+            }
+            if let Some(access) = &actor.server_access {
+                access.require(permission)?;
+                return Ok(backup);
+            }
+            if server.owner() == ServerOwner::User(actor.user_id) {
+                return Ok(backup);
+            }
+            return Err(DomainError::not_found("backup"));
+        }
+        let owned = backup.server_owner() == Some(actor.user_id)
+            || backup.created_by() == Some(actor.user_id);
+        if owned {
+            Ok(backup)
+        } else {
+            Err(DomainError::not_found("backup"))
+        }
+    }
+
+    /// Read one backup record without an authorization check.
+    ///
+    /// Callers at the HTTP boundary authorize before exposing the record.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown backup.
+    pub async fn backup_record(&self, id: BackupId) -> Result<Backup, DomainError> {
+        self.backups
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("backup"))
+    }
+
+    /// One backup, authorized for reading.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown or invisible backup
+    /// and [`DomainError::Forbidden`] when the caller lacks backup read.
+    pub async fn backup(&self, actor: &BackupActor, id: BackupId) -> Result<Backup, DomainError> {
+        self.authorize_backup(actor, id, ServerPermission::BackupRead)
+            .await
+    }
+
+    fn check_throttle(
+        &self,
+        server: ServerId,
+        throttle: Option<BackupThrottle>,
+    ) -> Result<(), DomainError> {
+        let Some(throttle) = throttle else {
+            return Ok(());
+        };
+        let now = self.clock.now();
+        let window = jiff::SignedDuration::from_secs(
+            i64::try_from(throttle.period_seconds()).unwrap_or(i64::MAX),
+        );
+        let cutoff = now - window;
+        let mut windows = self.lock_throttle();
+        let entries = windows.entry(server).or_default();
+        entries.retain(|at| *at > cutoff);
+        let limit = usize::try_from(throttle.limit()).unwrap_or(usize::MAX);
+        if entries.len() >= limit {
+            let oldest = entries.first().copied().unwrap_or(now);
+            let retry = (oldest + window).as_second() - now.as_second();
+            return Err(DomainError::rate_limited(
+                u64::try_from(retry.max(1)).unwrap_or(1),
+            ));
+        }
+        entries.push(now);
+        Ok(())
+    }
+
+    async fn select_host(
+        &self,
+        node: NodeId,
+        settings: &BackupSettings,
+    ) -> Result<BackupHost, DomainError> {
+        let hosts = self.hosts.list().await?;
+        let eligible = eligible_hosts(&hosts, node, settings.random_host_selection())?;
+        eligible.first().map(|host| (*host).clone()).ok_or_else(|| {
+            DomainError::conflict("no backup host is available for the server's node")
+        })
+    }
+
+    /// Request a backup through the node's selected backup host.
+    ///
+    /// Creates are serialized per server so a concurrent request sees the
+    /// first request's backup in the count. The server's backup limit and the
+    /// configured throttle apply. A node failure records the backup as failed
+    /// and returns it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an invisible server,
+    /// [`DomainError::Forbidden`] without backup create permission,
+    /// [`DomainError::Conflict`] when the limit is reached, the limit is zero,
+    /// no host is available, or the server has no instance, and
+    /// [`DomainError::RateLimited`] when the throttle refuses the request.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the create flow serializes, checks the throttle and limit, selects a host, records the backup, and reports the node outcome"
+    )]
+    pub async fn create_hosted_backup(
+        &self,
+        actor: &BackupActor,
+        server_id: ServerId,
+        request: NewHostedBackup,
+        scheduled: bool,
+    ) -> Result<Backup, DomainError> {
+        let server = self
+            .authorize_server(actor, server_id, ServerPermission::BackupCreate)
+            .await?;
+        let gate = self.create_gate(server_id);
+        let _guard = gate.lock().await;
+
+        let settings = self.settings.load().await?;
+        self.check_throttle(server_id, settings.throttle())?;
+
+        let limit = server.feature_limits().backups();
+        if limit == 0 {
+            return Err(DomainError::conflict("the server's backup limit is zero"));
+        }
+        let existing = self.backups.list_by_server(server_id).await?;
+        let count = existing
+            .iter()
+            .filter(|backup| {
+                !matches!(
+                    backup.status(),
+                    BackupStatus::Failed(_) | BackupStatus::Skipped(_)
+                )
+            })
+            .count();
+        if count >= usize::try_from(limit).unwrap_or(usize::MAX) {
+            return Err(DomainError::conflict(
+                "the server has reached its backup limit",
+            ));
+        }
+
+        let host = self.select_host(server.node_id(), &settings).await?;
+        let provider_id = server
+            .provider_id()
+            .ok_or_else(|| DomainError::conflict("the server has no instance on its node"))?
+            .to_owned();
+
+        let document = if request.include_configuration {
+            Some(serde_json::json!({
+                "id": server.id().to_string(),
+                "name": server.name(),
+                "kind": server.kind().as_str(),
+                "cores": server.spec().cores(),
+                "memory_mb": server.spec().memory_mb(),
+                "disk_gb": server.spec().disk_gb(),
+                "image": server.spec().image(),
+            }))
+        } else {
+            None
+        };
+        let configuration_bytes = match &document {
+            Some(document) => serde_json::to_vec(document)
+                .map_err(|error| DomainError::validation("configuration", error.to_string()))?,
+            None => Vec::new(),
+        };
+
+        let now = self.clock.now();
+        let mut backup = Backup::new_hosted(
+            BackupId::new(),
+            server.id(),
+            host.id(),
+            request.name,
+            Some(actor.user_id),
+            now,
+        )?;
+        backup.set_server_name(server.name().to_owned());
+        backup.set_server_owner(match server.owner() {
+            ServerOwner::User(owner) => Some(owner),
+            ServerOwner::Organization(_) => None,
+        });
+        backup.set_ignored_files(request.ignored_files.clone());
+        backup.set_include_configuration(request.include_configuration);
+        backup.set_configuration(document);
+        backup.set_locked(request.lock);
+        backup.set_scheduled(scheduled);
+        self.backups.create(&backup).await?;
+        self.record_activity(
+            Some(actor.user_id),
+            "backup:create",
+            server.id(),
+            serde_json::json!({
+                "backup": backup.id().to_string(),
+                "host": host.id().to_string(),
+                "scheduled": scheduled,
+            }),
+        )
+        .await?;
+
+        let store = self.backup_store(&host, "")?;
+        let spec = CreateBackupSpec {
+            backup_id: backup.id().to_string(),
+            name: backup.name().to_owned(),
+            ignored_files: request.ignored_files,
+            include_configuration: request.include_configuration,
+            configuration: configuration_bytes,
+            store,
+        };
+        let gateway = self.gateway.clone();
+        let parity: &dyn NodeGatewayParity = gateway.as_ref();
+        match parity
+            .create_backup(server.node_id(), &provider_id, &spec)
+            .await
+        {
+            Ok(archive) => {
+                if archive.status == "successful" {
+                    let completed_at = if archive.completed_at_unix_ms > 0 {
+                        jiff::Timestamp::from_millisecond(archive.completed_at_unix_ms)
+                            .unwrap_or_else(|_| self.clock.now())
+                    } else {
+                        self.clock.now()
+                    };
+                    backup.complete_success(
+                        archive.location,
+                        archive.size_bytes,
+                        archive.checksum,
+                        completed_at,
+                    );
+                    self.backups.update(&backup).await?;
+                    self.record_activity(
+                        Some(actor.user_id),
+                        "backup:complete",
+                        server.id(),
+                        serde_json::json!({
+                            "backup": backup.id().to_string(),
+                            "size_bytes": backup.size_bytes(),
+                        }),
+                    )
+                    .await?;
+                } else if archive.status == "failed" {
+                    backup.mark_failed("the node reported a failed backup");
+                    self.backups.update(&backup).await?;
+                    self.record_activity(
+                        Some(actor.user_id),
+                        "backup:fail",
+                        server.id(),
+                        serde_json::json!({ "backup": backup.id().to_string() }),
+                    )
+                    .await?;
+                }
+                Ok(backup)
+            }
+            Err(error) => {
+                backup.mark_failed(error.to_string());
+                self.backups.update(&backup).await?;
+                self.record_activity(
+                    Some(actor.user_id),
+                    "backup:fail",
+                    server.id(),
+                    serde_json::json!({
+                        "backup": backup.id().to_string(),
+                        "reason": error.to_string(),
+                    }),
+                )
+                .await?;
+                Ok(backup)
+            }
+        }
+    }
+
+    /// Report the node's completion outcome for a backup.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown backup and
+    /// [`DomainError::Conflict`] when the backup already has an outcome.
+    pub async fn report_completion(
+        &self,
+        id: BackupId,
+        report: BackupCompletionReport,
+    ) -> Result<Backup, DomainError> {
+        let mut backup = self.backup_record(id).await?;
+        if !backup.is_in_progress() {
+            return Err(DomainError::conflict(
+                "the backup completion was already reported",
+            ));
+        }
+        let actor = backup.created_by();
+        if report.success {
+            let completed_at = report.completed_at.unwrap_or_else(|| self.clock.now());
+            backup.complete_success(
+                report.location,
+                report.size_bytes,
+                report.checksum,
+                completed_at,
+            );
+            self.backups.update(&backup).await?;
+            self.record_activity(
+                actor,
+                "backup:complete",
+                backup.server_id(),
+                serde_json::json!({
+                    "backup": backup.id().to_string(),
+                    "size_bytes": backup.size_bytes(),
+                }),
+            )
+            .await?;
+        } else {
+            backup.mark_failed(
+                report
+                    .reason
+                    .unwrap_or_else(|| "the node reported a failed backup".to_owned()),
+            );
+            self.backups.update(&backup).await?;
+            self.record_activity(
+                actor,
+                "backup:fail",
+                backup.server_id(),
+                serde_json::json!({ "backup": backup.id().to_string() }),
+            )
+            .await?;
+        }
+        Ok(backup)
+    }
+
+    /// Rename a backup.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an invisible backup,
+    /// [`DomainError::Forbidden`] without backup delete permission, and
+    /// [`DomainError::Validation`] for a blank name.
+    pub async fn rename_backup(
+        &self,
+        actor: &BackupActor,
+        id: BackupId,
+        name: String,
+    ) -> Result<Backup, DomainError> {
+        let mut backup = self
+            .authorize_backup(actor, id, ServerPermission::BackupDelete)
+            .await?;
+        let previous = backup.name().to_owned();
+        backup.rename(name.clone())?;
+        self.backups.update(&backup).await?;
+        self.record_activity(
+            Some(actor.user_id),
+            "backup:rename",
+            backup.server_id(),
+            serde_json::json!({
+                "backup": backup.id().to_string(),
+                "from": previous,
+                "to": name,
+            }),
+        )
+        .await?;
+        Ok(backup)
+    }
+
+    /// Lock or unlock a backup.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an invisible backup and
+    /// [`DomainError::Forbidden`] without backup delete permission.
+    pub async fn set_backup_lock(
+        &self,
+        actor: &BackupActor,
+        id: BackupId,
+        locked: bool,
+    ) -> Result<Backup, DomainError> {
+        let mut backup = self
+            .authorize_backup(actor, id, ServerPermission::BackupDelete)
+            .await?;
+        backup.set_locked(locked);
+        self.backups.update(&backup).await?;
+        let event = if locked {
+            "backup:lock"
+        } else {
+            "backup:unlock"
+        };
+        self.record_activity(
+            Some(actor.user_id),
+            event,
+            backup.server_id(),
+            serde_json::json!({ "backup": backup.id().to_string() }),
+        )
+        .await?;
+        Ok(backup)
+    }
+
+    /// Delete a backup and its archive.
+    ///
+    /// A locked successful backup is refused; a failed backup is always
+    /// deletable.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an invisible backup,
+    /// [`DomainError::Forbidden`] without backup delete permission,
+    /// [`DomainError::Conflict`] for a locked successful backup, and
+    /// propagates node or storage failures.
+    pub async fn delete_backup(
+        &self,
+        actor: &BackupActor,
+        id: BackupId,
+    ) -> Result<(), DomainError> {
+        let backup = self
+            .authorize_backup(actor, id, ServerPermission::BackupDelete)
+            .await?;
+        backup.ensure_deletable()?;
+        if let (Some(host_id), Some(archive_path)) = (backup.host_id(), backup.archive_path())
+            && let Some(host) = self.hosts.find_by_id(host_id).await?
+            && let Some(server) = self.servers.find_by_id(backup.server_id()).await?
+            && let Some(provider_id) = server.provider_id()
+        {
+            let store = self.backup_store(&host, archive_path)?;
+            let gateway = self.gateway.clone();
+            let parity: &dyn NodeGatewayParity = gateway.as_ref();
+            parity
+                .delete_backup(
+                    server.node_id(),
+                    provider_id,
+                    &backup.id().to_string(),
+                    &store,
+                )
+                .await?;
+        }
+        self.backups.delete(id).await?;
+        self.record_activity(
+            Some(actor.user_id),
+            "backup:delete",
+            backup.server_id(),
+            serde_json::json!({ "backup": backup.id().to_string() }),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Mint a short-lived signed download link for a successful backup.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an invisible backup,
+    /// [`DomainError::Forbidden`] without backup download permission, and
+    /// [`DomainError::Conflict`] when the backup has no archive.
+    pub async fn download_link(
+        &self,
+        actor: &BackupActor,
+        id: BackupId,
+    ) -> Result<BackupDownloadLink, DomainError> {
+        let backup = self
+            .authorize_backup(actor, id, ServerPermission::BackupDownload)
+            .await?;
+        if !backup.is_successful() {
+            return Err(DomainError::conflict(
+                "only a successful backup can be downloaded",
+            ));
+        }
+        let archive_path = backup
+            .archive_path()
+            .ok_or_else(|| DomainError::conflict("the backup has no archive"))?
+            .to_owned();
+        let (token, expires_at) = self.signer.mint(
+            backup.server_id(),
+            backup.id().to_string(),
+            archive_path,
+            TransferAction::Download,
+        )?;
+        self.record_activity(
+            Some(actor.user_id),
+            "backup:download",
+            backup.server_id(),
+            serde_json::json!({ "backup": backup.id().to_string() }),
+        )
+        .await?;
+        Ok(BackupDownloadLink {
+            url: format!("/api/v1/signed/backups/{token}"),
+            expires_at,
+        })
+    }
+
+    /// Download a backup archive through a signed token.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Forbidden`] for an invalid, expired, or
+    /// wrong-action token, [`DomainError::NotFound`] for an unknown backup,
+    /// and propagates node failures.
+    pub async fn download_archive(&self, token: &str) -> Result<Vec<u8>, DomainError> {
+        let grant = self.signer.verify(token)?;
+        if grant.action() != TransferAction::Download {
+            return Err(DomainError::Forbidden);
+        }
+        let id: BackupId = grant
+            .instance()
+            .parse()
+            .map_err(|_| DomainError::Forbidden)?;
+        let backup = self.backup_record(id).await?;
+        if backup.server_id() != grant.server_id()
+            || backup.archive_path() != Some(grant.path())
+            || !backup.is_successful()
+        {
+            return Err(DomainError::Forbidden);
+        }
+        let server = self
+            .servers
+            .find_by_id(backup.server_id())
+            .await?
+            .ok_or_else(|| DomainError::not_found("server"))?;
+        let provider_id = server
+            .provider_id()
+            .ok_or_else(|| DomainError::conflict("the server has no instance on its node"))?;
+        let host_id = backup
+            .host_id()
+            .ok_or_else(|| DomainError::conflict("the backup has no host"))?;
+        let host = self
+            .hosts
+            .find_by_id(host_id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("backup host"))?;
+        let store = self.backup_store(&host, grant.path())?;
+        let gateway = self.gateway.clone();
+        let parity: &dyn NodeGatewayParity = gateway.as_ref();
+        parity
+            .download_backup(server.node_id(), provider_id, &id.to_string(), &store)
+            .await
+    }
+
+    /// Restore a hosted backup into its server, choosing whether to truncate.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an invisible backup or server,
+    /// [`DomainError::Forbidden`] without backup restore permission,
+    /// [`DomainError::Conflict`] when the server is not installed, suspended,
+    /// already restoring, locked, or otherwise busy, and propagates node
+    /// failures after returning the server to its prior state.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the restore flow validates the server, records the restoring state, calls the node, and records the outcome"
+    )]
+    pub async fn restore_hosted_backup(
+        &self,
+        actor: &BackupActor,
+        id: BackupId,
+        truncate: bool,
+    ) -> Result<Backup, DomainError> {
+        let mut backup = self
+            .authorize_backup(actor, id, ServerPermission::BackupRestore)
+            .await?;
+        if !backup.is_successful() {
+            return Err(DomainError::conflict(
+                "only a successful backup can be restored",
+            ));
+        }
+        let archive_path = backup
+            .archive_path()
+            .ok_or_else(|| DomainError::conflict("the backup has no archive"))?
+            .to_owned();
+        let mut server = self
+            .servers
+            .find_by_id(backup.server_id())
+            .await?
+            .ok_or_else(|| DomainError::not_found("server"))?;
+        if !server.is_installed() {
+            return Err(DomainError::conflict(
+                "a server that is not installed cannot be restored",
+            ));
+        }
+        if server.is_suspended() {
+            return Err(DomainError::conflict(
+                "a suspended server cannot be restored",
+            ));
+        }
+        if server.status() == domain_servers::ServerStatus::RestoringBackup {
+            return Err(DomainError::conflict("the server is already restoring"));
+        }
+        let provider_id = server
+            .provider_id()
+            .ok_or_else(|| DomainError::conflict("the server has no instance on its node"))?
+            .to_owned();
+        let host_id = backup
+            .host_id()
+            .ok_or_else(|| DomainError::conflict("the backup has no host"))?;
+        let host = self
+            .hosts
+            .find_by_id(host_id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("backup host"))?;
+        let store = self.backup_store(&host, &archive_path)?;
+
+        server.begin_restore()?;
+        self.servers.update(&server).await?;
+        self.record_activity(
+            Some(actor.user_id),
+            "backup:restore",
+            server.id(),
+            serde_json::json!({
+                "backup": backup.id().to_string(),
+                "truncate": truncate,
+            }),
+        )
+        .await?;
+
+        let gateway = self.gateway.clone();
+        let parity: &dyn NodeGatewayParity = gateway.as_ref();
+        match parity
+            .restore_backup_from_store(
+                server.node_id(),
+                &provider_id,
+                &backup.id().to_string(),
+                &store,
+                truncate,
+            )
+            .await
+        {
+            Ok(()) => {
+                if let Err(error) = server.complete_restore() {
+                    let _ = server.fail_restore(error.to_string());
+                }
+                self.servers.update(&server).await?;
+                backup.mark_restored();
+                self.backups.update(&backup).await?;
+                self.record_activity(
+                    Some(actor.user_id),
+                    "backup:restore.complete",
+                    server.id(),
+                    serde_json::json!({ "backup": backup.id().to_string() }),
+                )
+                .await?;
+                Ok(backup)
+            }
+            Err(error) => {
+                let _ = server.fail_restore(error.to_string());
+                self.servers.update(&server).await?;
+                self.record_activity(
+                    Some(actor.user_id),
+                    "backup:restore.fail",
+                    server.id(),
+                    serde_json::json!({
+                        "backup": backup.id().to_string(),
+                        "reason": error.to_string(),
+                    }),
+                )
+                .await?;
+                Err(error)
+            }
+        }
+    }
+
+    /// List orphaned backups: successful backups kept after their server was
+    /// deleted.
+    ///
+    /// An administrator sees every orphaned backup; another caller sees only
+    /// backups of servers they owned or created.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn orphaned_backups(&self, actor: &BackupActor) -> Result<Vec<Backup>, DomainError> {
+        let servers = self.servers.list().await?;
+        Ok(self
+            .backups
+            .list_all()
+            .await?
+            .into_iter()
+            .filter(|backup| {
+                let server_gone = !servers
+                    .iter()
+                    .any(|server| server.id() == backup.server_id());
+                (backup.is_orphaned() || server_gone) && backup.is_successful()
+            })
+            .filter(|backup| {
+                actor.is_admin
+                    || backup.server_owner() == Some(actor.user_id)
+                    || backup.created_by() == Some(actor.user_id)
+            })
+            .collect())
     }
 }

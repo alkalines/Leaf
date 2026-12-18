@@ -7,8 +7,14 @@ use leaf_kernel::error::DomainError;
 use leaf_kernel::id::ServerId;
 
 use crate::backup::{Backup, PanelDatabaseBackup};
-use crate::destination::{BackupId, BackupPlan, BackupPlanId, BackupServer, BackupServerId};
-use crate::ports::{BackupPlanRepository, BackupRepository, BackupServerRepository};
+use crate::destination::{
+    BackupHostId, BackupId, BackupPlan, BackupPlanId, BackupServer, BackupServerId,
+};
+use crate::host::{BackupHost, BackupSettings};
+use crate::ports::{
+    BackupHostRepository, BackupPlanRepository, BackupRepository, BackupServerRepository,
+    BackupSettingsRepository,
+};
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -178,5 +184,67 @@ impl BackupRepository for InMemoryBackupRepository {
 
     async fn list_panel_backups(&self) -> Result<Vec<PanelDatabaseBackup>, DomainError> {
         Ok(lock(&self.store).panel.clone())
+    }
+}
+
+/// A [`BackupHostRepository`] that keeps records in memory.
+#[derive(Debug, Default)]
+pub struct InMemoryBackupHostRepository {
+    hosts: Mutex<Vec<BackupHost>>,
+}
+
+#[async_trait]
+impl BackupHostRepository for InMemoryBackupHostRepository {
+    async fn create(&self, host: &BackupHost) -> Result<(), DomainError> {
+        let mut hosts = lock(&self.hosts);
+        if hosts.iter().any(|stored| stored.id() == host.id()) {
+            return Err(DomainError::conflict("backup host already exists"));
+        }
+        hosts.push(host.clone());
+        Ok(())
+    }
+
+    async fn find_by_id(&self, id: BackupHostId) -> Result<Option<BackupHost>, DomainError> {
+        Ok(lock(&self.hosts)
+            .iter()
+            .find(|host| host.id() == id)
+            .cloned())
+    }
+
+    async fn update(&self, host: &BackupHost) -> Result<(), DomainError> {
+        let mut hosts = lock(&self.hosts);
+        let stored = hosts
+            .iter_mut()
+            .find(|stored| stored.id() == host.id())
+            .ok_or_else(|| DomainError::not_found("backup host"))?;
+        *stored = host.clone();
+        Ok(())
+    }
+
+    async fn delete(&self, id: BackupHostId) -> Result<(), DomainError> {
+        lock(&self.hosts).retain(|host| host.id() != id);
+        Ok(())
+    }
+
+    async fn list(&self) -> Result<Vec<BackupHost>, DomainError> {
+        Ok(lock(&self.hosts).clone())
+    }
+}
+
+/// A [`BackupSettingsRepository`] that keeps the settings in memory.
+#[derive(Debug, Default)]
+pub struct InMemoryBackupSettingsRepository {
+    settings: Mutex<BackupSettings>,
+}
+
+#[async_trait]
+impl BackupSettingsRepository for InMemoryBackupSettingsRepository {
+    async fn load(&self) -> Result<BackupSettings, DomainError> {
+        Ok(*lock(&self.settings))
+    }
+
+    async fn save(&self, settings: &BackupSettings) -> Result<(), DomainError> {
+        *lock(&self.settings) = *settings;
+        Ok(())
     }
 }

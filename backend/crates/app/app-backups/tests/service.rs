@@ -5,14 +5,19 @@ use std::sync::Arc;
 
 use app_backups::BackupService;
 use domain_backups::fakes::{
-    InMemoryBackupPlanRepository, InMemoryBackupRepository, InMemoryBackupServerRepository,
+    InMemoryBackupHostRepository, InMemoryBackupPlanRepository, InMemoryBackupRepository,
+    InMemoryBackupServerRepository, InMemoryBackupSettingsRepository,
 };
 use domain_backups::{Backup, BackupId, BackupRepository, BackupServerId, BackupType};
+use domain_nodes::fakes::FakeNodeGateway;
 use domain_servers::fakes::{FakeJobQueue, InMemoryServerRepository};
 use domain_servers::job::Job;
 use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec, ServerStatus};
+use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
+use leaf_kernel::fakes::{FixedClock, ReverseCipher};
 use leaf_kernel::id::{NodeId, ServerId, UserId};
+use leaf_kernel::transfer::TransferSigner;
 
 fn server() -> Server {
     let spec = ServerSpec::builder()
@@ -52,6 +57,18 @@ fn fixture() -> Fixture {
     let jobs = Arc::new(FakeJobQueue::default());
     let tasks = Arc::new(domain_operations::fakes::InMemoryTaskRepository::default());
     let notifier = Arc::new(domain_notifications::fakes::RecordingNotifier::default());
+    let clock: Arc<dyn Clock> = Arc::new(FixedClock::new(
+        "2026-12-17T12:00:00Z".parse().expect("a valid instant"),
+    ));
+    let signer = Arc::new(TransferSigner::new(
+        b"test-backup-secret".to_vec(),
+        Arc::clone(&clock),
+        900,
+    ));
+    let activity = Arc::new(app_operations::ActivityService::new(
+        Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
+        Arc::clone(&clock),
+    ));
     let service = BackupService::new(
         Arc::new(InMemoryBackupServerRepository::default()),
         Arc::new(InMemoryBackupPlanRepository::default()),
@@ -59,6 +76,13 @@ fn fixture() -> Fixture {
         servers.clone(),
         jobs.clone(),
         tasks.clone(),
+        Arc::new(InMemoryBackupHostRepository::default()),
+        Arc::new(InMemoryBackupSettingsRepository::default()),
+        Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
+        Arc::new(ReverseCipher),
+        activity,
+        signer,
+        clock,
     )
     .with_notifier(notifier.clone());
 

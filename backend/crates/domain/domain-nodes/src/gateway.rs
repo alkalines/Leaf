@@ -1138,6 +1138,22 @@ pub trait NodeGatewayParity: Send + Sync {
     ) -> Result<(), DomainError> {
         Err(DomainError::unsupported("backup restore"))
     }
+
+    /// Download a backup archive from its store.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve
+    /// backup downloads.
+    async fn download_backup(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _backup_id: &str,
+        _store: &BackupStore,
+    ) -> Result<Vec<u8>, DomainError> {
+        Err(DomainError::unsupported("backup download"))
+    }
 }
 
 /// The outcome of one command run inside an instance on a node.
