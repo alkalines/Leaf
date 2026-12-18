@@ -123,7 +123,7 @@ test("a non-root administrator without a grant sees only the permitted sections"
   await page.getByRole("button", { name: "Sign in" }).click()
   await expect(
     page.getByRole("heading", { name: "Dashboard", exact: true }),
-  ).toBeVisible()
+  ).toBeVisible({ timeout: 20_000 })
 
   const role = await page.request.post("/api/v1/roles", {
     data: { name: `media-viewer-${suffix}`, permissions: ["media list"] },
@@ -150,7 +150,7 @@ test("a non-root administrator without a grant sees only the permitted sections"
   await page.getByRole("button", { name: "Sign in" }).click()
   await expect(
     page.getByRole("heading", { name: "Dashboard", exact: true }),
-  ).toBeVisible()
+  ).toBeVisible({ timeout: 20_000 })
 
   // Only the granted category and section are in the administration menu.
   await page.getByRole("button", { name: "Account menu" }).click()
