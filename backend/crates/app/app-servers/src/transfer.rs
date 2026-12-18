@@ -13,6 +13,7 @@ use domain_servers::{
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{AllocationId, NodeId, ServerId, TransferBatchId, TransferId, UserId};
+use leaf_kernel::transfer::TransferSigner;
 
 use crate::service::Actor;
 
@@ -38,6 +39,7 @@ pub struct TransferService {
     backups: Arc<dyn BackupRepository>,
     clock: Arc<dyn Clock>,
     jobs: Arc<dyn JobQueue>,
+    signer: Arc<TransferSigner>,
 }
 
 impl TransferService {
@@ -57,6 +59,7 @@ impl TransferService {
         backups: Arc<dyn BackupRepository>,
         clock: Arc<dyn Clock>,
         jobs: Arc<dyn JobQueue>,
+        signer: Arc<TransferSigner>,
     ) -> Self {
         Self {
             servers,
@@ -68,6 +71,7 @@ impl TransferService {
             backups,
             clock,
             jobs,
+            signer,
         }
     }
 
@@ -246,7 +250,13 @@ impl TransferService {
             .iter()
             .map(ToString::to_string)
             .collect();
-        let credential = format!("transfer:{}", transfer.id());
+        let (credential, _) = self.signer.mint_instance_transfer(
+            transfer.server_id(),
+            provider_id.clone(),
+            transfer.source_node().to_string(),
+            transfer.target_node().to_string(),
+            allocation_strings.clone(),
+        )?;
         if let Err(error) = self
             .gateway
             .transfer_instance(

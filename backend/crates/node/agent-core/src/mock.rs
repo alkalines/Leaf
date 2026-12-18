@@ -43,6 +43,7 @@ use crate::storage::{
     DiskResizeResult, OrphanedDiskInfo, PoolInfo, RaidArrayInfo, SmartDiskInfo, StorageProvider,
     VolumeInfo,
 };
+use crate::transfer::{ExportRequest, ImportRequest, TransferProvider};
 
 /// How long each provisioning step appears to take.
 const STEP_DELAY: Duration = Duration::from_millis(50);
@@ -65,8 +66,8 @@ pub struct MockProvider {
     firewall_rules: Mutex<BTreeMap<ExternalId, Vec<FirewallRuleSpec>>>,
     bandwidth: Mutex<BTreeMap<ExternalId, BandwidthUsage>>,
     executed: Mutex<Vec<(ExternalId, Vec<String>)>>,
+    export_failure: Option<String>,
 }
-
 type MockArchives = BTreeMap<(ExternalId, RootPath), Vec<(RootPath, Vec<u8>)>>;
 
 #[derive(Debug, Clone)]
@@ -136,6 +137,7 @@ impl MockProvider {
             archives: Mutex::new(BTreeMap::new()),
             not_editable: Mutex::new(BTreeSet::new()),
             backups: Mutex::new(BTreeMap::new()),
+            export_failure: None,
         }
     }
 
@@ -143,6 +145,13 @@ impl MockProvider {
     #[must_use]
     pub fn every_kind() -> Self {
         Self::serving(&InstanceKind::all())
+    }
+
+    /// Make every export fail with `reason`, for tests of failure reporting.
+    #[must_use]
+    pub fn with_export_failure(mut self, reason: impl Into<String>) -> Self {
+        self.export_failure = Some(reason.into());
+        self
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<ExternalId, MockInstance>> {
@@ -1533,6 +1542,252 @@ impl BackupProvider for MockProvider {
         }
         Ok(())
     }
+}
+
+#[async_trait]
+impl TransferProvider for MockProvider {
+    fn supports_transfers(&self) -> bool {
+        true
+    }
+
+    async fn export_instance(
+        &self,
+        id: &ExternalId,
+        _request: ExportRequest,
+        mut progress: Box<dyn ProgressSink>,
+    ) -> Result<Vec<u8>, DomainError> {
+        if let Some(reason) = &self.export_failure {
+            return Err(DomainError::unavailable(reason.clone()));
+        }
+        progress.step("exporting the instance", Some(40)).await;
+        let archive = {
+            let instances = self.lock();
+            let instance = instances
+                .get(id)
+                .ok_or_else(|| DomainError::not_found("instance"))?;
+            let files = self.files.lock().expect("no task panics while holding it");
+            let empty = BTreeMap::new();
+            let files = files.get(id).unwrap_or(&empty);
+            encode_mock_archive(instance, files)
+        };
+        progress.step("exported", Some(100)).await;
+        Ok(archive)
+    }
+
+    async fn import_instance(
+        &self,
+        id: &ExternalId,
+        _request: ImportRequest,
+        archive: &[u8],
+        mut progress: Box<dyn ProgressSink>,
+    ) -> Result<(), DomainError> {
+        progress.step("importing the instance", Some(40)).await;
+        let (instance, files) = decode_mock_archive(archive)?;
+        self.lock().insert(id.clone(), instance);
+        self.files
+            .lock()
+            .expect("no task panics while holding it")
+            .insert(id.clone(), files);
+        progress.step("imported", Some(100)).await;
+        Ok(())
+    }
+}
+
+const MOCK_ARCHIVE_MAGIC: &[u8] = b"leaf-mock-transfer-v1";
+
+fn encode_mock_archive(instance: &MockInstance, files: &BTreeMap<RootPath, MockFile>) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(MOCK_ARCHIVE_MAGIC);
+    push_str(&mut out, instance.state.as_str());
+    push_str(&mut out, instance.spec.kind().as_str());
+    out.extend_from_slice(&instance.spec.cores().to_le_bytes());
+    out.extend_from_slice(&instance.spec.memory_mb().to_le_bytes());
+    out.extend_from_slice(&instance.spec.disk_gb().to_le_bytes());
+    push_str(&mut out, instance.spec.image());
+    push_len(&mut out, instance.spec.extras().len());
+    for (key, value) in instance.spec.extras() {
+        push_str(&mut out, key);
+        push_str(&mut out, value);
+    }
+    push_len(&mut out, files.len());
+    for (path, file) in files {
+        push_str(&mut out, path.as_str());
+        out.push(match file.kind {
+            FileKind::File => 0,
+            FileKind::Directory => 1,
+            FileKind::Symlink => 2,
+        });
+        push_bytes(&mut out, &file.content);
+        push_str(&mut out, &file.permissions);
+        out.extend_from_slice(&file.modified_at_unix_ms.to_le_bytes());
+        out.push(u8::from(file.editable));
+    }
+    out
+}
+
+fn push_len(out: &mut Vec<u8>, len: usize) {
+    let len = u32::try_from(len).unwrap_or(u32::MAX);
+    out.extend_from_slice(&len.to_le_bytes());
+}
+
+fn push_str(out: &mut Vec<u8>, text: &str) {
+    push_bytes(out, text.as_bytes());
+}
+
+fn push_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
+    push_len(out, bytes.len());
+    out.extend_from_slice(bytes);
+}
+
+struct MockArchiveReader<'a> {
+    bytes: &'a [u8],
+    cursor: usize,
+}
+
+impl<'a> MockArchiveReader<'a> {
+    fn new(bytes: &'a [u8]) -> Result<Self, DomainError> {
+        if !bytes.starts_with(MOCK_ARCHIVE_MAGIC) {
+            return Err(DomainError::validation(
+                "archive",
+                "not a mock transfer archive",
+            ));
+        }
+        Ok(Self {
+            bytes,
+            cursor: MOCK_ARCHIVE_MAGIC.len(),
+        })
+    }
+
+    fn take(&mut self, len: usize) -> Result<&'a [u8], DomainError> {
+        let end = self
+            .cursor
+            .checked_add(len)
+            .ok_or_else(|| DomainError::validation("archive", "truncated"))?;
+        let slice = self
+            .bytes
+            .get(self.cursor..end)
+            .ok_or_else(|| DomainError::validation("archive", "truncated"))?;
+        self.cursor = end;
+        Ok(slice)
+    }
+
+    fn u8(&mut self) -> Result<u8, DomainError> {
+        Ok(self.take(1)?[0])
+    }
+
+    fn u32(&mut self) -> Result<u32, DomainError> {
+        let bytes: [u8; 4] = self
+            .take(4)?
+            .try_into()
+            .map_err(|_| DomainError::validation("archive", "truncated"))?;
+        Ok(u32::from_le_bytes(bytes))
+    }
+
+    fn u64(&mut self) -> Result<u64, DomainError> {
+        let bytes: [u8; 8] = self
+            .take(8)?
+            .try_into()
+            .map_err(|_| DomainError::validation("archive", "truncated"))?;
+        Ok(u64::from_le_bytes(bytes))
+    }
+
+    fn i64(&mut self) -> Result<i64, DomainError> {
+        let bytes: [u8; 8] = self
+            .take(8)?
+            .try_into()
+            .map_err(|_| DomainError::validation("archive", "truncated"))?;
+        Ok(i64::from_le_bytes(bytes))
+    }
+
+    fn len(&mut self) -> Result<usize, DomainError> {
+        usize::try_from(self.u32()?)
+            .map_err(|_| DomainError::validation("archive", "invalid length"))
+    }
+
+    fn bytes(&mut self) -> Result<Vec<u8>, DomainError> {
+        let len = self.len()?;
+        Ok(self.take(len)?.to_vec())
+    }
+
+    fn string(&mut self) -> Result<String, DomainError> {
+        let len = self.len()?;
+        let slice = self.take(len)?;
+        String::from_utf8(slice.to_vec())
+            .map_err(|_| DomainError::validation("archive", "invalid text"))
+    }
+
+    fn finish(&self) -> Result<(), DomainError> {
+        if self.cursor == self.bytes.len() {
+            Ok(())
+        } else {
+            Err(DomainError::validation("archive", "trailing bytes"))
+        }
+    }
+}
+
+fn decode_mock_archive(
+    archive: &[u8],
+) -> Result<(MockInstance, BTreeMap<RootPath, MockFile>), DomainError> {
+    let mut reader = MockArchiveReader::new(archive)?;
+    let state = match reader.string()?.as_str() {
+        "provisioning" => InstanceState::Provisioning,
+        "running" => InstanceState::Running,
+        "stopped" => InstanceState::Stopped,
+        "error" => InstanceState::Error,
+        "deleting" => InstanceState::Deleting,
+        other => {
+            return Err(DomainError::validation(
+                "archive",
+                format!("unknown instance state `{other}`"),
+            ));
+        }
+    };
+    let kind = reader.string()?.parse::<InstanceKind>()?;
+    let cores = reader.u32()?;
+    let memory_mb = reader.u64()?;
+    let disk_gb = reader.u64()?;
+    let image = reader.string()?;
+    let extra_count = reader.len()?;
+    let mut extras = BTreeMap::new();
+    for _ in 0..extra_count {
+        let key = reader.string()?;
+        let value = reader.string()?;
+        extras.insert(key, value);
+    }
+    let spec = InstanceSpec::new(kind, cores, memory_mb, disk_gb, image, extras)?;
+    let file_count = reader.len()?;
+    let mut files = BTreeMap::new();
+    for _ in 0..file_count {
+        let path = RootPath::parse(&reader.string()?)
+            .map_err(|error| DomainError::validation("archive", error.to_string()))?;
+        let kind = match reader.u8()? {
+            0 => FileKind::File,
+            1 => FileKind::Directory,
+            2 => FileKind::Symlink,
+            other => {
+                return Err(DomainError::validation(
+                    "archive",
+                    format!("unknown file kind `{other}`"),
+                ));
+            }
+        };
+        let content = reader.bytes()?;
+        let permissions = reader.string()?;
+        let modified_at_unix_ms = reader.i64()?;
+        let editable = reader.u8()? != 0;
+        files.insert(
+            path,
+            MockFile {
+                kind,
+                content,
+                permissions,
+                modified_at_unix_ms,
+                editable,
+            },
+        );
+    }
+    reader.finish()?;
+    Ok((MockInstance { state, spec }, files))
 }
 
 fn entry_for(path: &RootPath, file: &MockFile) -> FileEntry {

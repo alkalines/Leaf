@@ -492,6 +492,36 @@ impl NodeGatewayParity for AgentPool {
         parity_call!(self, node, request, cancel_transfer).map(|_response| ())
     }
 
+    async fn transfer_instance(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        target_node: NodeId,
+        allocations: &[String],
+        credential: &str,
+    ) -> Result<(), DomainError> {
+        let export = v1::ExportInstanceRequest {
+            provider_id: provider_id.to_owned(),
+            source_node: node.to_string(),
+            target_node: target_node.to_string(),
+            allocations: allocations.to_vec(),
+            credential: credential.to_owned(),
+        };
+        let mut stream = parity_stream_mapped!(self, node, export, export_instance, file_error)?;
+        let archive = drain_transfer(node, &mut stream).await?;
+        let import = v1::ImportInstanceRequest {
+            provider_id: provider_id.to_owned(),
+            source_node: node.to_string(),
+            target_node: target_node.to_string(),
+            allocations: allocations.to_vec(),
+            credential: credential.to_owned(),
+            archive,
+        };
+        let mut stream =
+            parity_stream_mapped!(self, target_node, import, import_instance, file_error)?;
+        drain_transfer(target_node, &mut stream).await.map(|_| ())
+    }
+
     async fn set_hostname(
         &self,
         node: NodeId,
@@ -1141,6 +1171,34 @@ async fn drain_progress(
         }
     }
     Ok(())
+}
+
+/// Drain a transfer stream, returning the exported archive on completion.
+async fn drain_transfer(
+    node: NodeId,
+    stream: &mut tonic::Streaming<v1::TransferProgress>,
+) -> Result<Vec<u8>, DomainError> {
+    while let Some(message) = stream
+        .message()
+        .await
+        .map_err(|status| unavailable(node, &status))?
+    {
+        match message.event {
+            Some(v1::transfer_progress::Event::Failed(failure)) => {
+                return Err(DomainError::unavailable(format!(
+                    "node {node}: {}",
+                    failure.error
+                )));
+            }
+            Some(v1::transfer_progress::Event::Completed(completed)) => {
+                return Ok(completed.archive);
+            }
+            Some(v1::transfer_progress::Event::Step(_)) | None => {}
+        }
+    }
+    Err(DomainError::unavailable(format!(
+        "node {node}: the transfer stream ended without a result"
+    )))
 }
 
 fn volume_from_proto(volume: Option<v1::VolumeInfo>) -> VolumeInfo {

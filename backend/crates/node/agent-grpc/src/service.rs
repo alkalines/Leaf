@@ -620,6 +620,8 @@ impl NodeAgent for NodeAgentService {
     type CloneStream = crate::parity::ProgressStream;
     type ResizeStream = crate::parity::ProgressStream;
     type MigrateStream = crate::parity::ProgressStream;
+    type ExportInstanceStream = crate::parity::TransferStream;
+    type ImportInstanceStream = crate::parity::TransferStream;
     type CreateBackupStream = crate::parity::BackupStream;
 
     async fn list_media(
@@ -781,6 +783,20 @@ impl NodeAgent for NodeAgentService {
         request: tonic::Request<v1::CancelTransferRequest>,
     ) -> Result<tonic::Response<v1::CancelTransferResponse>, tonic::Status> {
         self.parity_cancel_transfer(request.into_inner()).await
+    }
+
+    async fn export_instance(
+        &self,
+        request: tonic::Request<v1::ExportInstanceRequest>,
+    ) -> Result<tonic::Response<Self::ExportInstanceStream>, tonic::Status> {
+        self.parity_export_instance(request.into_inner()).await
+    }
+
+    async fn import_instance(
+        &self,
+        request: tonic::Request<v1::ImportInstanceRequest>,
+    ) -> Result<tonic::Response<Self::ImportInstanceStream>, tonic::Status> {
+        self.parity_import_instance(request.into_inner()).await
     }
 
     async fn set_hostname(

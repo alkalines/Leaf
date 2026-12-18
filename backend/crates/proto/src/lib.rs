@@ -224,6 +224,8 @@ mod tests {
                 "Migrate",
                 "MigrateDisk",
                 "CancelTransfer",
+                "ExportInstance",
+                "ImportInstance",
                 "SetHostname",
                 "SetRootPassword",
                 "RestoreBackup",
@@ -314,6 +316,8 @@ mod tests {
                 ("Migrate", true, false),
                 ("MigrateDisk", false, false),
                 ("CancelTransfer", false, false),
+                ("ExportInstance", true, false),
+                ("ImportInstance", true, false),
                 ("SetHostname", false, false),
                 ("SetRootPassword", false, false),
                 ("RestoreBackup", false, false),
@@ -463,6 +467,39 @@ mod tests {
                 configuration: std::collections::HashMap::new(),
                 location: "/backups/backup-1.tar.gz".to_owned(),
             }),
+        });
+    }
+
+    #[test]
+    fn transfer_operations_round_trip() {
+        round_trip(&v1::ExportInstanceRequest {
+            provider_id: "leaf-abc".to_owned(),
+            source_node: "node-a".to_owned(),
+            target_node: "node-b".to_owned(),
+            allocations: vec!["alloc-1".to_owned()],
+            credential: "token".to_owned(),
+        });
+        round_trip(&v1::ImportInstanceRequest {
+            provider_id: "leaf-abc".to_owned(),
+            source_node: "node-a".to_owned(),
+            target_node: "node-b".to_owned(),
+            allocations: vec!["alloc-1".to_owned()],
+            credential: "token".to_owned(),
+            archive: vec![1, 2, 3],
+        });
+        round_trip(&v1::TransferProgress {
+            event: Some(v1::transfer_progress::Event::Completed(
+                v1::transfer_progress::Completed {
+                    archive: vec![4, 5, 6],
+                },
+            )),
+        });
+        round_trip(&v1::TransferProgress {
+            event: Some(v1::transfer_progress::Event::Failed(
+                v1::transfer_progress::Failed {
+                    error: "disk full".to_owned(),
+                },
+            )),
         });
     }
 }

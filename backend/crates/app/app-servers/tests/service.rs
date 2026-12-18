@@ -2446,6 +2446,11 @@ async fn batch_transfers_record_activity_with_actor_and_subjects() {
         fixture.backups.clone(),
         Arc::new(leaf_kernel::clock::SystemClock),
         fixture.jobs.clone(),
+        Arc::new(leaf_kernel::transfer::TransferSigner::new(
+            b"test-transfer-secret".to_vec(),
+            Arc::new(leaf_kernel::clock::SystemClock),
+            900,
+        )),
     );
     let admin_actor = admin();
     let batch = transfers
@@ -2476,4 +2481,75 @@ async fn batch_transfers_record_activity_with_actor_and_subjects() {
         .find(|record| record.event() == "server:transfer.batch.cancel")
         .expect("batch cancel recorded");
     assert_eq!(cancel.actor(), Some(admin_actor.user_id));
+}
+
+#[tokio::test]
+async fn starting_a_transfer_mints_a_scoped_expiring_credential() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let source = fixture.nodes.list().await.expect("lists")[0].id();
+    let target = Node::new(
+        NodeId::new(),
+        "node-b".to_owned(),
+        "10.0.0.6".to_owned(),
+        7171,
+        "rack-b".to_owned(),
+        NodeStatus::Online,
+    )
+    .expect("a valid node");
+    fixture.nodes.create(&target).await.expect("stored");
+    let actor = owner();
+    let server = provisioned(actor.user_id, source);
+    fixture.servers.create(&server).await.expect("stored");
+    let signer = Arc::new(leaf_kernel::transfer::TransferSigner::new(
+        b"test-transfer-secret".to_vec(),
+        Arc::new(leaf_kernel::clock::SystemClock),
+        900,
+    ));
+    let batches = Arc::new(domain_servers::fakes::InMemoryTransferBatchRepository::default());
+    let transfers = app_servers::transfer::TransferService::new(
+        fixture.servers.clone(),
+        fixture.nodes.clone(),
+        Arc::new(domain_servers::fakes::InMemoryTransferRepository::default()),
+        batches,
+        fixture.gateway.clone(),
+        fixture.activity_service.clone(),
+        fixture.backups.clone(),
+        Arc::new(leaf_kernel::clock::SystemClock),
+        fixture.jobs.clone(),
+        signer.clone(),
+    );
+    let admin_actor = admin();
+
+    transfers
+        .start(
+            &admin_actor,
+            server.id(),
+            app_servers::transfer::TransferRequest {
+                target_node: target.id(),
+                allocations: vec![],
+                backups: vec![],
+            },
+        )
+        .await
+        .expect("started");
+    for job in fixture.jobs.take() {
+        if let domain_servers::job::Job::Transfer { transfer_id } = job {
+            transfers.run_transfer(transfer_id).await.expect("runs");
+        }
+    }
+
+    let calls = fixture.gateway.calls();
+    let call = calls
+        .iter()
+        .find(|call| call.starts_with("transfer_instance "))
+        .expect("the source node is told");
+    let credential = call.rsplit(' ').next().expect("the credential is recorded");
+    let grant = signer
+        .verify_instance_transfer(credential)
+        .expect("the credential is signed");
+    assert_eq!(grant.instance(), "fake-container");
+    assert_eq!(grant.source_node(), source.to_string());
+    assert_eq!(grant.target_node(), target.id().to_string());
+    assert_eq!(grant.server_id(), server.id());
+    assert!(grant.expires_at() > 0);
 }

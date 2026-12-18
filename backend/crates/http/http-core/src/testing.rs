@@ -532,6 +532,7 @@ impl Harness {
             backup_records.clone(),
             Arc::clone(&clock),
             jobs.clone(),
+            transfer_signer.clone(),
         ));
         let restores = Arc::new(InMemoryRestoreRepository::default());
         let server_service = Arc::new(ServerService::new(

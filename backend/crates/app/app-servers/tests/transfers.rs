@@ -122,8 +122,9 @@ async fn fixture() -> Fixture {
         gateway.clone(),
         activity,
         backups.clone(),
-        clock_dyn,
+        Arc::clone(&clock_dyn),
         jobs.clone(),
+        signer(&clock_dyn),
     );
     Fixture {
         nodes,
@@ -153,9 +154,20 @@ fn service_over(fixture: &Fixture) -> TransferService {
             fixture.clock.clone(),
         )),
         fixture.backups.clone(),
-        clock,
+        Arc::clone(&clock),
         Arc::new(domain_servers::fakes::FakeJobQueue::default()),
+        signer(&clock),
     )
+}
+
+fn signer(
+    clock: &Arc<dyn leaf_kernel::clock::Clock>,
+) -> Arc<leaf_kernel::transfer::TransferSigner> {
+    Arc::new(leaf_kernel::transfer::TransferSigner::new(
+        b"test-transfer-secret".to_vec(),
+        Arc::clone(clock),
+        900,
+    ))
 }
 
 /// Run the queued transfer jobs the way the worker does.

@@ -763,11 +763,11 @@ impl NodeGatewayParity for FakeNodeGateway {
         provider_id: &str,
         target_node: NodeId,
         allocations: &[String],
-        _credential: &str,
+        credential: &str,
     ) -> Result<(), DomainError> {
-        let _ = node;
+        self.ensure_known(node)?;
         self.record(format!(
-            "transfer_instance {provider_id} {target_node} {}",
+            "transfer_instance {provider_id} {target_node} {} {credential}",
             allocations.join(",")
         ));
         Ok(())

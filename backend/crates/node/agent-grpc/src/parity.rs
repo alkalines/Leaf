@@ -16,6 +16,7 @@ use agent_core::lifecycle::{
 use agent_core::media::{MediaDownload, MediaKind};
 use agent_core::network::{FirewallRuleSpec, VpcSubnetConfig, VpcTunnelConfig};
 use agent_core::provider::{ExternalId, ProgressSink};
+use agent_core::transfer::{ExportRequest, ImportRequest};
 use futures::Stream;
 use leaf_kernel::error::DomainError;
 use leaf_proto::agent::v1;
@@ -40,6 +41,10 @@ pub type ProgressStream =
 /// The progress stream a backup creation reports.
 pub type BackupStream =
     Pin<Box<dyn Stream<Item = Result<v1::BackupProgress, tonic::Status>> + Send>>;
+
+/// The progress stream a transfer run reports.
+pub type TransferStream =
+    Pin<Box<dyn Stream<Item = Result<v1::TransferProgress, tonic::Status>> + Send>>;
 
 impl NodeAgentService {
     /// Run a progress-reporting operation in the background and stream it.
@@ -81,6 +86,44 @@ impl NodeAgentService {
                         .send(Ok(v1::ProvisionProgress {
                             event: Some(v1::provision_progress::Event::Failure(
                                 v1::provision_progress::Failure {
+                                    error: error.to_string(),
+                                },
+                            )),
+                        }))
+                        .await;
+                }
+            }
+        });
+
+        Box::pin(ReceiverStream::new(rx))
+    }
+
+    /// Run a transfer-reporting operation in the background and stream it.
+    fn spawn_transfer<F, Fut>(operation: F) -> TransferStream
+    where
+        F: FnOnce(Box<dyn ProgressSink>) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<Vec<u8>, DomainError>> + Send + 'static,
+    {
+        let (tx, rx) = mpsc::channel::<Result<v1::TransferProgress, tonic::Status>>(16);
+
+        tokio::spawn(async move {
+            let sink: Box<dyn ProgressSink> = Box::new(TransferSink { sender: tx.clone() });
+
+            match operation(sink).await {
+                Ok(archive) => {
+                    let _ = tx
+                        .send(Ok(v1::TransferProgress {
+                            event: Some(v1::transfer_progress::Event::Completed(
+                                v1::transfer_progress::Completed { archive },
+                            )),
+                        }))
+                        .await;
+                }
+                Err(error) => {
+                    let _ = tx
+                        .send(Ok(v1::TransferProgress {
+                            event: Some(v1::transfer_progress::Event::Failed(
+                                v1::transfer_progress::Failed {
                                     error: error.to_string(),
                                 },
                             )),
@@ -691,6 +734,81 @@ impl NodeAgentService {
             .await
             .map_err(|error| status_from_error(&error))?;
         Ok(tonic::Response::new(v1::CancelTransferResponse {}))
+    }
+
+    /// Export an instance for transfer, streaming progress and the archive.
+    ///
+    /// # Errors
+    ///
+    /// Returns the credential refusal or the provider's failure mapped to a
+    /// gRPC status.
+    pub async fn parity_export_instance(
+        &self,
+        request: v1::ExportInstanceRequest,
+    ) -> Result<tonic::Response<TransferStream>, tonic::Status> {
+        self.transfer_verifier()?
+            .verify_instance_transfer(
+                &request.provider_id,
+                &request.source_node,
+                &request.target_node,
+                &request.allocations,
+                &request.credential,
+            )
+            .map_err(|error| status_from_file_error(&error))?;
+        let id = ExternalId::new(request.provider_id);
+        let provider = self
+            .registry_ref()
+            .transfer_for_instance(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        let export = ExportRequest {
+            target_node: request.target_node,
+            allocations: request.allocations,
+        };
+        let stream = Self::spawn_transfer(move |progress| async move {
+            provider.export_instance(&id, export, progress).await
+        });
+        Ok(tonic::Response::new(stream))
+    }
+
+    /// Import an exported instance on the receiving node, streaming progress.
+    ///
+    /// # Errors
+    ///
+    /// Returns the credential refusal or the provider's failure mapped to a
+    /// gRPC status.
+    pub async fn parity_import_instance(
+        &self,
+        request: v1::ImportInstanceRequest,
+    ) -> Result<tonic::Response<TransferStream>, tonic::Status> {
+        self.transfer_verifier()?
+            .verify_instance_transfer(
+                &request.provider_id,
+                &request.source_node,
+                &request.target_node,
+                &request.allocations,
+                &request.credential,
+            )
+            .map_err(|error| status_from_file_error(&error))?;
+        let id = ExternalId::new(request.provider_id);
+        let provider = self
+            .registry_ref()
+            .transfer_for_import(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        let import = ImportRequest {
+            source_node: request.source_node,
+            target_node: request.target_node,
+            allocations: request.allocations,
+        };
+        let archive = request.archive;
+        let stream = Self::spawn_transfer(move |progress| async move {
+            provider
+                .import_instance(&id, import, &archive, progress)
+                .await
+                .map(|()| Vec::new())
+        });
+        Ok(tonic::Response::new(stream))
     }
 
     /// Change the guest hostname.
@@ -1700,6 +1818,37 @@ impl StreamSink {
             .send(Ok(v1::ProvisionProgress { event: Some(event) }))
             .await;
     }
+}
+
+/// Turns a transfer's progress into the protocol's messages.
+struct TransferSink {
+    sender: mpsc::Sender<Result<v1::TransferProgress, tonic::Status>>,
+}
+
+impl TransferSink {
+    async fn send(&self, event: v1::transfer_progress::Event) {
+        let _ = self
+            .sender
+            .send(Ok(v1::TransferProgress { event: Some(event) }))
+            .await;
+    }
+}
+
+#[async_trait::async_trait]
+impl ProgressSink for TransferSink {
+    async fn step(&mut self, message: &str, percent: Option<u32>) {
+        self.send(v1::transfer_progress::Event::Step(
+            v1::transfer_progress::Step {
+                message: message.to_owned(),
+                percent,
+            },
+        ))
+        .await;
+    }
+
+    async fn succeeded(&mut self, _id: &ExternalId) {}
+
+    async fn failed(&mut self, _error: &DomainError) {}
 }
 
 #[async_trait::async_trait]

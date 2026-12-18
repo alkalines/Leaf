@@ -507,6 +507,68 @@ impl IncusApi {
             .await
             .map(|_| ())
     }
+
+    /// Export one instance as a backup archive and return its bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IncusError`] when Incus refuses or cannot be reached.
+    pub async fn export_backup(&self, name: &str) -> Result<Vec<u8>, IncusError> {
+        let backup = format!("leaf-transfer-{}", uuid::Uuid::now_v7());
+        self.request(
+            "POST",
+            &format!("/instances/{name}/backups"),
+            Some(serde_json::json!({
+                "name": backup,
+                "instance_only": true,
+                "optimized_storage": false,
+            })),
+        )
+        .await?;
+        let exported = self
+            .transport
+            .file_request(
+                "GET",
+                &format!("/instances/{name}/backups/{backup}/export"),
+                &[],
+                None,
+            )
+            .await;
+        let _ = self
+            .request(
+                "DELETE",
+                &format!("/instances/{name}/backups/{backup}"),
+                None,
+            )
+            .await;
+        Ok(exported?.body)
+    }
+
+    /// Import a backup archive as an instance and wait for Incus to finish.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IncusError`] when Incus refuses or cannot be reached.
+    pub async fn import_backup(&self, archive: &[u8]) -> Result<(), IncusError> {
+        let headers = vec![(
+            "Content-Type".to_owned(),
+            "application/octet-stream".to_owned(),
+        )];
+        let response = self
+            .transport
+            .file_request("POST", "/instances", &headers, Some(archive.to_vec()))
+            .await?;
+        if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&response.body)
+            && let Some(url) = value
+                .get("operation")
+                .and_then(serde_json::Value::as_str)
+                .filter(|url| !url.is_empty())
+        {
+            let id = url.rsplit('/').next().unwrap_or_default();
+            self.transport.wait(id).await?;
+        }
+        Ok(())
+    }
 }
 
 /// Read the file metadata from the headers the file API returns.

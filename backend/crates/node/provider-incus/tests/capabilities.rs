@@ -4,6 +4,7 @@
 //! providers make and records every request, so the contract suites prove the
 //! provider's mapping without a live socket.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use agent_core::console::{ConsoleProvider, run_console_contract};
@@ -15,11 +16,12 @@ use agent_core::network::run_network_contract;
 use agent_core::passthrough::run_passthrough_contract;
 use agent_core::provider::{ExternalId, RecordingSink};
 use agent_core::storage::run_storage_contract;
+use agent_core::transfer::{ExportRequest, ImportRequest, TransferProvider};
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use provider_incus::{
-    IncusApi, IncusCreateRequest, IncusError, IncusInstance, IncusOperation, IncusProvider,
-    IncusStatus, IncusTransport,
+    IncusApi, IncusCreateRequest, IncusError, IncusFileResponse, IncusInstance, IncusOperation,
+    IncusProvider, IncusStatus, IncusTransport,
 };
 /// One request the fake recorded: method, path, and optional JSON body.
 type Recorded = (String, String, Option<serde_json::Value>);
@@ -170,6 +172,32 @@ impl IncusTransport for FakeIncus {
             Err(IncusError::Refused {
                 status: 404,
                 detail: "no such log".to_owned(),
+            })
+        }
+    }
+
+    async fn file_request(
+        &self,
+        method: &str,
+        path: &str,
+        _headers: &[(String, String)],
+        _body: Option<Vec<u8>>,
+    ) -> Result<IncusFileResponse, IncusError> {
+        self.record(method, path, None);
+        if method == "GET" && path.ends_with("/export") {
+            Ok(IncusFileResponse {
+                headers: BTreeMap::new(),
+                body: b"archive-bytes".to_vec(),
+            })
+        } else if method == "POST" && path == "/instances" {
+            Ok(IncusFileResponse {
+                headers: BTreeMap::new(),
+                body: br#"{"operation":"/1.0/operations/op-import"}"#.to_vec(),
+            })
+        } else {
+            Err(IncusError::Refused {
+                status: 404,
+                detail: "no such file".to_owned(),
             })
         }
     }
@@ -630,5 +658,65 @@ async fn a_stopped_vm_rebuild_is_refused_before_reinstalling() {
             .all(|(method, path, _)| !(method == "POST" && path.ends_with("/rebuild"))),
         "{:?}",
         fake.recorded()
+    );
+}
+
+#[tokio::test]
+async fn transfer_exports_a_backup_archive_and_imports_it() {
+    let fake = FakeIncus::default();
+    let provider = provider_with(fake.clone());
+
+    let archive = provider
+        .export_instance(
+            &ExternalId::new("abc"),
+            ExportRequest {
+                target_node: "node-b".to_owned(),
+                allocations: vec!["alloc-1".to_owned()],
+            },
+            Box::new(RecordingSink::default()),
+        )
+        .await
+        .expect("the instance exports");
+    assert_eq!(archive, b"archive-bytes");
+
+    provider
+        .import_instance(
+            &ExternalId::new("abc"),
+            ImportRequest {
+                source_node: "node-a".to_owned(),
+                target_node: "node-b".to_owned(),
+                allocations: vec!["alloc-1".to_owned()],
+            },
+            &archive,
+            Box::new(RecordingSink::default()),
+        )
+        .await
+        .expect("the archive imports");
+
+    let recorded = fake.recorded();
+    assert!(recorded.iter().any(|(method, path, body)| {
+        method == "POST"
+            && path == "/instances/leaf-abc/backups"
+            && body.as_ref().is_some_and(|body| {
+                body["instance_only"] == serde_json::json!(true)
+                    && body["optimized_storage"] == serde_json::json!(false)
+            })
+    }));
+    assert!(
+        recorded
+            .iter()
+            .any(|(method, path, _)| method == "GET" && path.ends_with("/export")),
+        "{recorded:?}"
+    );
+    assert!(
+        recorded.iter().any(|(method, path, _)| method == "DELETE"
+            && path.starts_with("/instances/leaf-abc/backups/")),
+        "{recorded:?}"
+    );
+    assert!(
+        recorded
+            .iter()
+            .any(|(method, path, _)| method == "POST" && path == "/instances"),
+        "{recorded:?}"
     );
 }

@@ -44,6 +44,160 @@ impl TransferAction {
     }
 }
 
+/// A signed grant for moving one instance between two nodes.
+///
+/// The payload names the server, its node-side instance, both nodes, the
+/// reserved allocations, and the expiry, so the scope and deadline cannot be
+/// altered without invalidating the signature.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstanceTransferGrant {
+    server_id: ServerId,
+    instance: String,
+    source_node: String,
+    target_node: String,
+    allocations: Vec<String>,
+    expires_at: i64,
+}
+
+impl InstanceTransferGrant {
+    /// Build a grant that expires at `expires_at` (Unix seconds).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the instance or a node id is
+    /// blank.
+    pub fn new(
+        server_id: ServerId,
+        instance: String,
+        source_node: String,
+        target_node: String,
+        allocations: Vec<String>,
+        expires_at: i64,
+    ) -> Result<Self, DomainError> {
+        if instance.trim().is_empty() {
+            return Err(DomainError::validation("instance", "blank"));
+        }
+        if source_node.trim().is_empty() {
+            return Err(DomainError::validation("source_node", "blank"));
+        }
+        if target_node.trim().is_empty() {
+            return Err(DomainError::validation("target_node", "blank"));
+        }
+        Ok(Self {
+            server_id,
+            instance,
+            source_node,
+            target_node,
+            allocations,
+            expires_at,
+        })
+    }
+
+    /// The server the grant is scoped to.
+    #[must_use]
+    pub fn server_id(&self) -> ServerId {
+        self.server_id
+    }
+
+    /// The node-side instance the grant is scoped to.
+    #[must_use]
+    pub fn instance(&self) -> &str {
+        &self.instance
+    }
+
+    /// The node the instance leaves.
+    #[must_use]
+    pub fn source_node(&self) -> &str {
+        &self.source_node
+    }
+
+    /// The node the instance moves to.
+    #[must_use]
+    pub fn target_node(&self) -> &str {
+        &self.target_node
+    }
+
+    /// The allocations reserved for the instance on the target node.
+    #[must_use]
+    pub fn allocations(&self) -> &[String] {
+        &self.allocations
+    }
+
+    /// When the grant expires, in Unix seconds.
+    #[must_use]
+    pub fn expires_at(&self) -> i64 {
+        self.expires_at
+    }
+
+    /// Sign the grant into a URL-safe token.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unavailable`] when the payload cannot be encoded
+    /// or the key is unusable.
+    pub fn mint(&self, key: &[u8]) -> Result<String, DomainError> {
+        let payload = serde_json::to_vec(self)
+            .map_err(|_| DomainError::unavailable("encoding the transfer grant"))?;
+        let signature = mac(key, &payload)?;
+        Ok(format!(
+            "{}.{}",
+            URL_SAFE_NO_PAD.encode(&payload),
+            URL_SAFE_NO_PAD.encode(signature)
+        ))
+    }
+
+    /// Verify a token and return the grant it carries.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Forbidden`] when the token is malformed, its
+    /// signature does not match, or it has expired at `now`.
+    pub fn verify(token: &str, key: &[u8], now: Timestamp) -> Result<Self, DomainError> {
+        let (payload_b64, signature_b64) = token.split_once('.').ok_or(DomainError::Forbidden)?;
+        let payload = URL_SAFE_NO_PAD
+            .decode(payload_b64)
+            .map_err(|_| DomainError::Forbidden)?;
+        let presented = URL_SAFE_NO_PAD
+            .decode(signature_b64)
+            .map_err(|_| DomainError::Forbidden)?;
+        let expected = mac(key, &payload)?;
+        if !constant_time_eq(&presented, &expected) {
+            return Err(DomainError::Forbidden);
+        }
+        let grant: Self = serde_json::from_slice(&payload).map_err(|_| DomainError::Forbidden)?;
+        if grant.expires_at <= now.as_second() {
+            return Err(DomainError::Forbidden);
+        }
+        Ok(grant)
+    }
+
+    /// Verify that the token authorizes this instance transfer at `now`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Forbidden`] when the token is invalid, expired,
+    /// or scoped to another instance, node, or allocation set.
+    pub fn verify_for(
+        token: &str,
+        key: &[u8],
+        now: Timestamp,
+        instance: &str,
+        source_node: &str,
+        target_node: &str,
+        allocations: &[String],
+    ) -> Result<Self, DomainError> {
+        let grant = Self::verify(token, key, now)?;
+        if grant.instance != instance
+            || grant.source_node != source_node
+            || grant.target_node != target_node
+            || grant.allocations != allocations
+        {
+            return Err(DomainError::Forbidden);
+        }
+        Ok(grant)
+    }
+}
+
 /// A signed grant for one file transfer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TransferGrant {
@@ -218,6 +372,46 @@ impl TransferSigner {
     pub fn verify(&self, token: &str) -> Result<TransferGrant, DomainError> {
         TransferGrant::verify(token, &self.key, self.clock.now())
     }
+
+    /// Mint a token for one instance transfer, returning the token and expiry.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the grant validation or encoding failure.
+    pub fn mint_instance_transfer(
+        &self,
+        server_id: ServerId,
+        instance: String,
+        source_node: String,
+        target_node: String,
+        allocations: Vec<String>,
+    ) -> Result<(String, Timestamp), DomainError> {
+        let expires_at = self.clock.now().as_second() + self.ttl_seconds;
+        let grant = InstanceTransferGrant::new(
+            server_id,
+            instance,
+            source_node,
+            target_node,
+            allocations,
+            expires_at,
+        )?;
+        let token = grant.mint(&self.key)?;
+        let expiry = Timestamp::from_second(expires_at)
+            .map_err(|_| DomainError::unavailable("transfer expiry"))?;
+        Ok((token, expiry))
+    }
+
+    /// Verify an instance transfer token at the signer's clock.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Forbidden`] for an invalid or expired token.
+    pub fn verify_instance_transfer(
+        &self,
+        token: &str,
+    ) -> Result<InstanceTransferGrant, DomainError> {
+        InstanceTransferGrant::verify(token, &self.key, self.clock.now())
+    }
 }
 
 fn mac(key: &[u8], payload: &[u8]) -> Result<Vec<u8>, DomainError> {
@@ -363,5 +557,63 @@ mod tests {
             now().as_second() + DEFAULT_TRANSFER_TTL_SECONDS
         );
         assert!(signer.verify(&token).is_ok());
+    }
+
+    #[test]
+    fn an_instance_transfer_grant_round_trips_and_is_scoped() {
+        let signer = TransferSigner::new(
+            KEY.to_vec(),
+            Arc::new(FixedClock::new(now())),
+            DEFAULT_TRANSFER_TTL_SECONDS,
+        );
+        let server = ServerId::new();
+        let allocations = vec!["alloc-1".to_owned()];
+        let (token, expires) = signer
+            .mint_instance_transfer(
+                server,
+                "leaf-abc".to_owned(),
+                "node-a".to_owned(),
+                "node-b".to_owned(),
+                allocations.clone(),
+            )
+            .expect("minted");
+
+        assert_eq!(
+            expires.as_second(),
+            now().as_second() + DEFAULT_TRANSFER_TTL_SECONDS
+        );
+        let grant = signer.verify_instance_transfer(&token).expect("verified");
+        assert_eq!(grant.server_id(), server);
+        assert_eq!(grant.instance(), "leaf-abc");
+        assert_eq!(grant.allocations(), allocations.as_slice());
+        assert_eq!(
+            InstanceTransferGrant::verify_for(
+                &token,
+                KEY,
+                now(),
+                "leaf-other",
+                "node-a",
+                "node-b",
+                &allocations
+            ),
+            Err(DomainError::Forbidden)
+        );
+        assert_eq!(
+            InstanceTransferGrant::verify_for(
+                &token,
+                KEY,
+                now(),
+                "leaf-abc",
+                "node-a",
+                "node-c",
+                &allocations
+            ),
+            Err(DomainError::Forbidden)
+        );
+        let later = now() + jiff::SignedDuration::from_secs(901);
+        assert_eq!(
+            InstanceTransferGrant::verify(&token, KEY, later),
+            Err(DomainError::Forbidden)
+        );
     }
 }

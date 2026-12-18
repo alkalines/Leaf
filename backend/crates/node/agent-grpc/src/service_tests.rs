@@ -15,7 +15,7 @@ use agent_core::{
 };
 use futures::StreamExt;
 use leaf_kernel::id::ServerId;
-use leaf_kernel::transfer::{TransferAction, TransferGrant};
+use leaf_kernel::transfer::{InstanceTransferGrant, TransferAction, TransferGrant};
 use leaf_proto::agent::v1;
 use leaf_proto::agent::v1::node_agent_server::NodeAgent;
 
@@ -42,6 +42,64 @@ fn transfer_token(instance: &str, path: &str, action: TransferAction, expires_at
     .expect("a valid grant")
     .mint(TRANSFER_KEY)
     .expect("minted")
+}
+
+fn instance_transfer_token(
+    instance: &str,
+    source_node: &str,
+    target_node: &str,
+    allocations: &[&str],
+    expires_at: i64,
+) -> String {
+    InstanceTransferGrant::new(
+        ServerId::new(),
+        instance.to_owned(),
+        source_node.to_owned(),
+        target_node.to_owned(),
+        allocations
+            .iter()
+            .map(|allocation| (*allocation).to_owned())
+            .collect(),
+        expires_at,
+    )
+    .expect("a valid transfer grant")
+    .mint(TRANSFER_KEY)
+    .expect("minted")
+}
+
+async fn transfer_archive<S>(stream: &mut S) -> Vec<u8>
+where
+    S: futures::Stream<Item = Result<v1::TransferProgress, tonic::Status>> + Unpin,
+{
+    let mut archive = None;
+    while let Some(message) = stream.next().await {
+        match message.expect("progress").event.expect("an event") {
+            v1::transfer_progress::Event::Completed(completed) => {
+                archive = Some(completed.archive);
+            }
+            v1::transfer_progress::Event::Failed(failed) => {
+                panic!("transfer failed: {}", failed.error);
+            }
+            v1::transfer_progress::Event::Step(_) => {}
+        }
+    }
+    archive.expect("the stream ends in completion")
+}
+
+async fn transfer_failure<S>(stream: &mut S) -> String
+where
+    S: futures::Stream<Item = Result<v1::TransferProgress, tonic::Status>> + Unpin,
+{
+    while let Some(message) = stream.next().await {
+        match message.expect("progress").event.expect("an event") {
+            v1::transfer_progress::Event::Failed(failed) => return failed.error,
+            v1::transfer_progress::Event::Completed(_) => {
+                panic!("the transfer succeeded unexpectedly");
+            }
+            v1::transfer_progress::Event::Step(_) => {}
+        }
+    }
+    panic!("the stream ended without a failure");
 }
 
 fn live_expiry() -> i64 {
@@ -1485,4 +1543,161 @@ async fn update_node_config_requires_a_node_id() {
         .expect_err("a blank node id is refused");
 
     assert_eq!(status.code(), tonic::Code::InvalidArgument);
+}
+
+#[tokio::test]
+async fn transfer_exports_from_one_node_and_imports_on_another() {
+    let source = service();
+    let target = service();
+    let id = created_id(&source, InstanceKind::Container).await;
+    source
+        .write_file(tonic::Request::new(v1::WriteFileRequest {
+            provider_id: id.clone(),
+            path: "/data.txt".to_owned(),
+            content: b"payload".to_vec(),
+        }))
+        .await
+        .expect("the mock writes the file");
+    let credential = instance_transfer_token(&id, "node-a", "node-b", &["alloc-1"], live_expiry());
+
+    let mut export = source
+        .export_instance(tonic::Request::new(v1::ExportInstanceRequest {
+            provider_id: id.clone(),
+            source_node: "node-a".to_owned(),
+            target_node: "node-b".to_owned(),
+            allocations: vec!["alloc-1".to_owned()],
+            credential: credential.clone(),
+        }))
+        .await
+        .expect("the mock exports")
+        .into_inner();
+    let archive = transfer_archive(&mut export).await;
+    assert_ne!(archive, Vec::<u8>::new());
+
+    let mut import = target
+        .import_instance(tonic::Request::new(v1::ImportInstanceRequest {
+            provider_id: id.clone(),
+            source_node: "node-a".to_owned(),
+            target_node: "node-b".to_owned(),
+            allocations: vec!["alloc-1".to_owned()],
+            credential,
+            archive,
+        }))
+        .await
+        .expect("the mock imports")
+        .into_inner();
+    assert_eq!(transfer_archive(&mut import).await, Vec::<u8>::new());
+
+    let state = target
+        .get_instance_state(tonic::Request::new(v1::GetInstanceStateRequest {
+            provider_id: id.clone(),
+        }))
+        .await
+        .expect("the imported instance exists")
+        .into_inner();
+    assert_eq!(
+        state.state,
+        state_to_proto(agent_core::InstanceState::Running) as i32
+    );
+    let read = target
+        .read_file(tonic::Request::new(v1::ReadFileRequest {
+            provider_id: id,
+            path: "/data.txt".to_owned(),
+            max_bytes: 1024,
+        }))
+        .await
+        .expect("the file moved with the instance")
+        .into_inner();
+    assert_eq!(read.content, b"payload");
+}
+
+#[tokio::test]
+async fn export_failures_report_the_reason() {
+    let service = service_with(MockProvider::every_kind().with_export_failure("disk full"));
+    let id = created_id(&service, InstanceKind::Container).await;
+    let credential = instance_transfer_token(&id, "node-a", "node-b", &[], live_expiry());
+
+    let mut export = service
+        .export_instance(tonic::Request::new(v1::ExportInstanceRequest {
+            provider_id: id,
+            source_node: "node-a".to_owned(),
+            target_node: "node-b".to_owned(),
+            allocations: vec![],
+            credential,
+        }))
+        .await
+        .expect("the export starts")
+        .into_inner();
+
+    let failure = transfer_failure(&mut export).await;
+    assert!(failure.contains("disk full"), "{failure}");
+}
+
+#[tokio::test]
+async fn transfer_credentials_must_be_live_and_scoped() {
+    let service = service();
+    let id = created_id(&service, InstanceKind::Container).await;
+    let export_request = |credential: String| {
+        tonic::Request::new(v1::ExportInstanceRequest {
+            provider_id: id.clone(),
+            source_node: "node-a".to_owned(),
+            target_node: "node-b".to_owned(),
+            allocations: vec!["alloc-1".to_owned()],
+            credential,
+        })
+    };
+
+    let expired = instance_transfer_token(&id, "node-a", "node-b", &["alloc-1"], 0);
+    let Err(status) = service.export_instance(export_request(expired)).await else {
+        panic!("an expired credential is refused");
+    };
+    assert_eq!(status.code(), tonic::Code::PermissionDenied);
+
+    let other_instance = instance_transfer_token(
+        "mock-other",
+        "node-a",
+        "node-b",
+        &["alloc-1"],
+        live_expiry(),
+    );
+    let Err(status) = service
+        .export_instance(export_request(other_instance))
+        .await
+    else {
+        panic!("a credential for another instance is refused");
+    };
+    assert_eq!(status.code(), tonic::Code::PermissionDenied);
+
+    let other_target =
+        instance_transfer_token(&id, "node-a", "node-c", &["alloc-1"], live_expiry());
+    let Err(status) = service.export_instance(export_request(other_target)).await else {
+        panic!("a credential for another target node is refused");
+    };
+    assert_eq!(status.code(), tonic::Code::PermissionDenied);
+
+    let other_allocations =
+        instance_transfer_token(&id, "node-a", "node-b", &["alloc-2"], live_expiry());
+    let Err(status) = service
+        .export_instance(export_request(other_allocations))
+        .await
+    else {
+        panic!("a credential for other allocations is refused");
+    };
+    assert_eq!(status.code(), tonic::Code::PermissionDenied);
+
+    let expired_import = instance_transfer_token(&id, "node-a", "node-b", &["alloc-1"], 0);
+    let Err(status) = service
+        .import_instance(tonic::Request::new(v1::ImportInstanceRequest {
+            provider_id: id,
+            source_node: "node-a".to_owned(),
+            target_node: "node-b".to_owned(),
+            allocations: vec!["alloc-1".to_owned()],
+            credential: expired_import,
+            archive: Vec::new(),
+        }))
+        .await
+    else {
+        panic!("an expired import credential is refused");
+    };
+    assert_eq!(status.code(), tonic::Code::PermissionDenied);
 }

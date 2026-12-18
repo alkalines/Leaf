@@ -72,6 +72,12 @@ service NodeAgent {
   rpc Migrate(MigrateRequest) returns (stream ProvisionProgress);
   rpc MigrateDisk(MigrateDiskRequest) returns (MigrateDiskResponse);
   rpc CancelTransfer(CancelTransferRequest) returns (CancelTransferResponse);
+  // Export an instance for transfer to another node, streaming progress. The
+  // stream ends with `completed`, carrying the exported archive, or `failed`
+  // with the reason.
+  rpc ExportInstance(ExportInstanceRequest) returns (stream TransferProgress);
+  // Import an instance exported from another node, streaming progress.
+  rpc ImportInstance(ImportInstanceRequest) returns (stream TransferProgress);
   rpc SetHostname(SetHostnameRequest) returns (SetHostnameResponse);
   rpc SetRootPassword(SetRootPasswordRequest) returns (SetRootPasswordResponse);
   rpc RestoreBackup(RestoreBackupRequest) returns (RestoreBackupResponse);
@@ -538,6 +544,48 @@ message CancelTransferRequest {
 }
 
 message CancelTransferResponse {}
+
+// Where an exported instance goes and the credential that authorizes it.
+message ExportInstanceRequest {
+  string provider_id = 1;
+  string source_node = 2;
+  string target_node = 3;
+  repeated string allocations = 4;
+  string credential = 5;
+}
+
+// An exported archive to import and the credential that authorizes it.
+message ImportInstanceRequest {
+  string provider_id = 1;
+  string source_node = 2;
+  string target_node = 3;
+  repeated string allocations = 4;
+  string credential = 5;
+  bytes archive = 6;
+}
+
+// One step or the final outcome of a transfer run. The stream ends with
+// `completed` or `failed`. For an export, `completed` carries the archive.
+message TransferProgress {
+  message Step {
+    string message = 1;
+    optional uint32 percent = 2;
+  }
+
+  message Completed {
+    bytes archive = 1;
+  }
+
+  message Failed {
+    string error = 1;
+  }
+
+  oneof event {
+    Step step = 1;
+    Completed completed = 2;
+    Failed failed = 3;
+  }
+}
 
 message SetHostnameRequest {
   string provider_id = 1;

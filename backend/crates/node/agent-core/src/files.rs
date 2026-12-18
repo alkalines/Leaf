@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use leaf_kernel::clock::{Clock, SystemClock};
-use leaf_kernel::transfer::{TransferAction, TransferGrant};
+use leaf_kernel::transfer::{InstanceTransferGrant, TransferAction, TransferGrant};
 
 use crate::kind::InstanceKind;
 use crate::provider::{ExternalId, InstanceProvider, RecordingSink, spec};
@@ -276,6 +276,37 @@ impl TransferVerifier {
         token: &str,
     ) -> Result<TransferGrant, FileError> {
         self.verify(instance, path, token, TransferAction::Upload)
+    }
+
+    /// Verify a transfer credential for one instance, source node, target
+    /// node, and allocation set.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FileError::TransferRefused`] when the credential is
+    /// malformed, altered, expired, or scoped to another transfer.
+    pub fn verify_instance_transfer(
+        &self,
+        instance: &str,
+        source_node: &str,
+        target_node: &str,
+        allocations: &[String],
+        token: &str,
+    ) -> Result<InstanceTransferGrant, FileError> {
+        InstanceTransferGrant::verify_for(
+            token,
+            &self.key,
+            self.clock.now(),
+            instance,
+            source_node,
+            target_node,
+            allocations,
+        )
+        .map_err(|_| {
+            FileError::TransferRefused(
+                "the transfer credential is invalid, expired, or scoped elsewhere".to_owned(),
+            )
+        })
     }
 
     fn verify(

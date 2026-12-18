@@ -716,6 +716,11 @@ async fn build_state(
         audit_logs.clone(),
         Arc::new(PgVpsPlanRepository::new(connection.clone())),
     ));
+    let transfer_signer = Arc::new(leaf_kernel::transfer::TransferSigner::new(
+        config.signed_url_secret.clone().into_bytes(),
+        Arc::clone(&clock),
+        config.signed_url_ttl_seconds,
+    ));
     let transfer_repo: Arc<dyn domain_servers::TransferRepository> =
         Arc::new(persistence::PgTransferRepository::new(connection.clone()));
     let batch_repo: Arc<dyn domain_servers::TransferBatchRepository> =
@@ -730,6 +735,7 @@ async fn build_state(
         Arc::new(PgBackupRepository::new(connection.clone())),
         Arc::clone(&clock),
         queue.clone(),
+        transfer_signer.clone(),
     ));
     let egg_repo = Arc::new(PgEggRepository::new(connection.clone()));
     let egg_variables = Arc::new(PgEggVariableRepository::new(connection.clone()));
@@ -870,11 +876,6 @@ async fn build_state(
         gateway.clone(),
     ));
     let extensions = Arc::new(domain_extensions::ExtensionPointRegistry::new());
-    let transfer_signer = Arc::new(leaf_kernel::transfer::TransferSigner::new(
-        config.signed_url_secret.clone().into_bytes(),
-        Arc::clone(&clock),
-        config.signed_url_ttl_seconds,
-    ));
     let backups = Arc::new(
         BackupService::new(
             Arc::new(PgBackupServerRepository::new(connection.clone())),

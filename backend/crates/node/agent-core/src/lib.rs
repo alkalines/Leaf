@@ -22,6 +22,7 @@ pub mod state;
 pub mod stats;
 pub mod storage;
 pub mod system;
+pub mod transfer;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
@@ -53,6 +54,7 @@ pub use lifecycle::{
     ResizeRequest,
 };
 pub use media::{MediaDownload, MediaEntry, MediaKind, MediaProvider};
+pub use transfer::{ExportRequest, ImportRequest, TransferProvider};
 
 #[cfg(any(test, feature = "mock"))]
 pub use mock::MockProvider;

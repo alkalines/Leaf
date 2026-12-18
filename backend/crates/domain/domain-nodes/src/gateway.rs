@@ -806,7 +806,8 @@ pub trait NodeGatewayParity: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Propagates node or agent failures.
+    /// Returns [`DomainError::Unsupported`] when the node does not serve
+    /// transfers, or the node's failure.
     async fn transfer_instance(
         &self,
         _node: NodeId,
@@ -815,7 +816,7 @@ pub trait NodeGatewayParity: Send + Sync {
         _allocations: &[String],
         _credential: &str,
     ) -> Result<(), DomainError> {
-        Ok(())
+        Err(DomainError::unsupported("transfer"))
     }
 
     /// Ask a node to cancel an in-progress transfer.

@@ -34,6 +34,7 @@ use agent_core::storage::{
     DiskResizeResult, OrphanedDiskInfo, PoolInfo, RaidArrayInfo, SmartDiskInfo, StorageProvider,
     VolumeInfo,
 };
+use agent_core::transfer::TransferProvider;
 use agent_core::{BackupStoreAdapter, S3BackupStore};
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
@@ -862,6 +863,9 @@ impl LifecycleProvider for WingsProvider {
         Err(DomainError::unsupported("root password"))
     }
 }
+
+#[async_trait]
+impl TransferProvider for WingsProvider {}
 
 #[async_trait]
 impl NetworkProvider for WingsProvider {

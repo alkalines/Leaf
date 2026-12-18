@@ -22,6 +22,7 @@ use agent_core::storage::{
     DiskResizeResult, OrphanedDiskInfo, PoolInfo, RaidArrayInfo, SmartDiskInfo, StorageProvider,
     VolumeInfo,
 };
+use agent_core::transfer::{ExportRequest, ImportRequest, TransferProvider};
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use serde_json::{Value, json};
@@ -954,6 +955,45 @@ impl ExecProvider for IncusProvider {
 impl BackupProvider for IncusProvider {
     fn supports_backups(&self) -> bool {
         false
+    }
+}
+
+#[async_trait]
+impl TransferProvider for IncusProvider {
+    fn supports_transfers(&self) -> bool {
+        true
+    }
+
+    async fn export_instance(
+        &self,
+        id: &ExternalId,
+        _request: ExportRequest,
+        mut progress: Box<dyn ProgressSink>,
+    ) -> Result<Vec<u8>, DomainError> {
+        progress.step("exporting the instance", Some(30)).await;
+        let archive = self
+            .api()
+            .export_backup(&IncusProvider::name_of(id))
+            .await
+            .map_err(|error| domain_error(&error))?;
+        progress.step("exported", Some(100)).await;
+        Ok(archive)
+    }
+
+    async fn import_instance(
+        &self,
+        _id: &ExternalId,
+        _request: ImportRequest,
+        archive: &[u8],
+        mut progress: Box<dyn ProgressSink>,
+    ) -> Result<(), DomainError> {
+        progress.step("importing the instance", Some(30)).await;
+        self.api()
+            .import_backup(archive)
+            .await
+            .map_err(|error| domain_error(&error))?;
+        progress.step("imported", Some(100)).await;
+        Ok(())
     }
 }
 
