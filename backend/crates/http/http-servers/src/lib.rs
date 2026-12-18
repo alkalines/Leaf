@@ -21,12 +21,13 @@ use domain_access::ServerPermission;
 use domain_nodes::gateway::ConsoleFrame;
 use domain_organizations::MemberRole;
 use domain_servers::{
-    PowerAction, PowerActionRecord, PowerActionStatus, Server, ServerKind, ServerOwner, ServerSpec,
+    Allocation, PowerAction, PowerActionRecord, PowerActionStatus, Server, ServerKind, ServerOwner,
+    ServerSpec,
 };
 use futures::{SinkExt, StreamExt};
 use http_core::{ApiError, AppState, CurrentUser, Page, PageQuery};
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{NodeId, OrganizationId, ServerId, UserId};
+use leaf_kernel::id::{AllocationId, NodeId, OrganizationId, ServerId, UserId};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -310,6 +311,8 @@ pub struct StatsMessage {
     pub memory_used_mb: u64,
     /// Memory the instance may use, in megabytes.
     pub memory_limit_mb: u64,
+    /// Memory the instance may use, in the configured display units.
+    pub memory_limit_display: String,
     /// Disk in use, in gigabytes.
     pub disk_used_gb: u64,
 }
@@ -860,7 +863,7 @@ pub async fn update(
             .map_err(ApiError::from)?;
     }
     if let Some(description) = changes.description {
-        if !state.editable_descriptions {
+        if !state.editable_descriptions_enabled() {
             return Err(ApiError::forbidden());
         }
         let previous = server.description().map(str::to_owned);
@@ -1116,6 +1119,11 @@ async fn stream_stats(mut socket: WebSocket, state: AppState, server: Server) {
                 cpu_centi: reading.cpu_centi,
                 memory_used_mb: reading.memory_used_mb,
                 memory_limit_mb: reading.memory_limit_mb,
+                memory_limit_display: state
+                    .settings
+                    .current_panel_settings()
+                    .display_units()
+                    .format_memory_mb(reading.memory_limit_mb),
                 disk_used_gb: reading.disk_used_gb,
             },
             Err(error) => {
@@ -1514,10 +1522,12 @@ pub async fn resources(
         .instance_stats(server.node_id(), provider_id)
         .await
         .map_err(ApiError::from)?;
+    let display_units = state.settings.current_panel_settings().display_units();
     Ok(Json(StatsMessage {
         cpu_centi: reading.cpu_centi,
         memory_used_mb: reading.memory_used_mb,
         memory_limit_mb: reading.memory_limit_mb,
+        memory_limit_display: display_units.format_memory_mb(reading.memory_limit_mb),
         disk_used_gb: reading.disk_used_gb,
     }))
 }
@@ -1684,6 +1694,10 @@ pub async fn list_allocations(
 ///
 /// Returns `403` when client allocations are disabled, `409` at the limit or
 /// when no free allocation exists, and `404` for an invisible server.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the handler validates limits, filters or creates an allocation, and binds it in one flow"
+)]
 #[utoipa::path(post, path = "/api/v1/servers/{id}/allocations", operation_id = "addServerAllocation", params(("id" = String, description = "The server id")), responses((status = 201, body = AllocationView), (status = 403, description = "refused"), (status = 409, description = "conflict")))]
 pub async fn add_allocation(
     user: CurrentUser,
@@ -1691,7 +1705,7 @@ pub async fn add_allocation(
     Path(id): Path<String>,
 ) -> Result<(StatusCode, Json<AllocationView>), ApiError> {
     state
-        .features
+        .effective_features()
         .require_allocations()
         .map_err(ApiError::from)?;
     let id = parse_server(&id)?;
@@ -1720,10 +1734,43 @@ pub async fn add_allocation(
             "the allocation limit is reached",
         )));
     }
-    let free = all
-        .into_iter()
-        .filter(domain_servers::Allocation::is_free)
-        .min_by_key(domain_servers::Allocation::port)
+    let settings = state.settings.current_panel_settings();
+    let range = settings.allocation_port_range();
+    let mut free = all
+        .iter()
+        .filter(|allocation| allocation.is_free() && range.contains(allocation.port()))
+        .min_by_key(|allocation| allocation.port())
+        .cloned();
+    if free.is_none() && settings.allocation_creation_enabled() {
+        let ip = all
+            .iter()
+            .find(|allocation| allocation.server_id() == Some(server.id()))
+            .or_else(|| {
+                all.iter()
+                    .find(|allocation| allocation.node_id() == server.node_id())
+            })
+            .map(Allocation::ip);
+        if let Some(ip) = ip {
+            let used_ports: std::collections::BTreeSet<u16> = all
+                .iter()
+                .filter(|allocation| allocation.ip() == ip)
+                .map(Allocation::port)
+                .collect();
+            if let Some(port) =
+                (range.start()..=range.end()).find(|port| !used_ports.contains(port))
+            {
+                let allocation = Allocation::new(AllocationId::new(), server.node_id(), ip, port);
+                state
+                    .servers
+                    .servers()
+                    .create_allocation(&allocation)
+                    .await
+                    .map_err(ApiError::from)?;
+                free = Some(allocation);
+            }
+        }
+    }
+    let free = free
         .ok_or_else(|| ApiError::from(DomainError::conflict("no free allocation on the node")))?;
     state
         .servers
@@ -2728,6 +2775,11 @@ pub async fn list_batches(
     let node: NodeId = id
         .parse()
         .map_err(|_| ApiError::bad_request("malformed node id"))?;
+    let timeout = state
+        .settings
+        .current_panel_settings()
+        .transfer_batch_timeout_minutes();
+    let _ = state.transfers.expire_batches(timeout);
     Ok(Json(
         state
             .transfers

@@ -27,7 +27,7 @@ use app_operations::OperationsService;
 use app_organizations::OrganizationService;
 use app_platform::{PanelPorts, PanelService, PlatformService, ToolsService};
 use app_servers::{ScheduleService, ServerService};
-use app_settings::SettingsService;
+use app_settings::{SettingsEnvironment, SettingsService};
 use app_sso::{SsoPorts, SsoService};
 use app_storage::StorageService;
 use axum::Router;
@@ -628,10 +628,14 @@ async fn build_state(
     let audit_logs = Arc::new(PgAuditLogRepository::new(connection.clone()));
     let cipher: Arc<dyn SecretCipher> =
         Arc::new(AeadCipher::new(&config.secret_key).context("building the secret cipher")?);
+    let settings_environment =
+        SettingsEnvironment::from_process(config.demo_mode, config.settings_read_only);
+    let mail_overrides = settings_environment.mail_overrides();
     let panel_settings = Arc::new(PgPanelSettingsRepository::new(connection.clone()));
-    let panel_mailer: Arc<dyn leaf_kernel::mail::Mailer> =
-        Arc::new(SmtpMailer::new(panel_settings.clone(), cipher.clone()));
-
+    let panel_mailer: Arc<dyn leaf_kernel::mail::Mailer> = Arc::new(
+        SmtpMailer::new(panel_settings.clone(), cipher.clone())
+            .with_overrides(mail_overrides.clone()),
+    );
     let networking = Arc::new(NetworkingService::new(
         Arc::new(PgIpPoolRepository::new(connection.clone())),
         Arc::new(PgIpv6SubnetRepository::new(connection.clone())),
@@ -748,6 +752,7 @@ async fn build_state(
         email_templates: Arc::new(PgEmailTemplateRepository::new(connection.clone())),
         servers: servers.clone(),
         update_key: config.update_key.clone(),
+        mail_overrides: mail_overrides.clone(),
     }));
     let media = Arc::new(MediaService::new(
         Arc::new(PgTemplateRepository::new(connection.clone())),
@@ -838,7 +843,14 @@ async fn build_state(
         }),
         Arc::new(PgActiveOrganizationStore::new(connection.clone())),
     ));
-    let settings_service = Arc::new(SettingsService::new(settings));
+    let settings_service = Arc::new(SettingsService::with_environment(
+        settings,
+        settings_environment,
+    ));
+    let effective_panel_settings = settings_service
+        .refresh_panel_settings()
+        .await
+        .context("loading panel settings")?;
     let api_key_service = Arc::new(ApiKeyService::new(
         api_keys,
         users.clone(),
@@ -877,7 +889,11 @@ async fn build_state(
                 .context("building the webhook dispatcher")?,
         ),
     ));
-    Ok(http_core::AppState {
+    webhook_service.set_retention(i64::from(effective_panel_settings.webhook_retention_days()));
+    webhook_service.set_timeout(std::time::Duration::from_secs(u64::from(
+        effective_panel_settings.webhook_timeout_seconds(),
+    )));
+    let state = http_core::AppState {
         auth,
         session_service,
         tools,
@@ -918,7 +934,11 @@ async fn build_state(
         two_factor_requirement,
         api_keys: Some(api_key_service),
         clock,
-    })
+    };
+    state
+        .apply_panel_settings(&effective_panel_settings)
+        .context("applying panel settings")?;
+    Ok(state)
 }
 
 /// Assemble the SSO service over its Postgres-backed adapters.

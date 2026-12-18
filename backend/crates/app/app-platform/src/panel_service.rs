@@ -62,6 +62,8 @@ pub struct PanelPorts {
     pub servers: Arc<dyn ServerRepository>,
     /// HMAC key that verifies update packages.
     pub update_key: String,
+    /// Process-environment overrides for `mail.*` settings.
+    pub mail_overrides: BTreeMap<String, String>,
 }
 
 /// Panel operations and notifications use cases.
@@ -83,6 +85,7 @@ pub struct PanelService {
     email_templates: Arc<dyn EmailTemplateRepository>,
     servers: Arc<dyn ServerRepository>,
     update_key: String,
+    mail_overrides: BTreeMap<String, String>,
 }
 
 impl PanelService {
@@ -107,6 +110,7 @@ impl PanelService {
             email_templates: ports.email_templates,
             servers: ports.servers,
             update_key: ports.update_key,
+            mail_overrides: ports.mail_overrides,
         }
     }
 
@@ -847,11 +851,12 @@ impl PanelService {
     /// Returns [`DomainError::NotFound`] when no mail settings exist and
     /// propagates the transport failure.
     pub async fn test_email_transport(&self) -> Result<(), DomainError> {
-        let settings = self
+        let stored = self
             .settings
             .load_email_settings()
             .await?
             .ok_or_else(|| DomainError::not_found("email settings"))?;
+        let settings = stored.apply_overrides(&self.mail_overrides)?;
         let mail = OutgoingMail::new(
             settings.from_address().to_owned(),
             "Leaf test message".to_owned(),

@@ -923,3 +923,59 @@ async fn signed_file_urls_transfer_without_a_session_and_expire() {
     .await;
     assert_eq!(uploaded.status(), StatusCode::NO_CONTENT);
 }
+
+#[tokio::test]
+async fn file_edit_limit_rejects_a_file_over_the_configured_size() {
+    use base64::Engine as _;
+
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    fixture
+        .harness
+        .state
+        .settings
+        .set_panel_settings(domain_settings::PanelSettingsUpdate {
+            file_edit_limit_bytes: Some(1024 * 1024),
+            ..domain_settings::PanelSettingsUpdate::default()
+        })
+        .await
+        .expect("settings saved");
+    let big = base64::engine::general_purpose::STANDARD.encode(vec![b'a'; 2 * 1024 * 1024]);
+    fixture.harness.gateway.set_exec_stdout(&big);
+
+    let refused = call(
+        &app,
+        "GET",
+        &format!(
+            "/api/v1/servers/{}/files/download?path=/etc/big.txt",
+            fixture.server
+        ),
+        &fixture.user,
+        None,
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    fixture
+        .harness
+        .state
+        .settings
+        .set_panel_settings(domain_settings::PanelSettingsUpdate {
+            file_edit_limit_bytes: Some(3 * 1024 * 1024),
+            ..domain_settings::PanelSettingsUpdate::default()
+        })
+        .await
+        .expect("settings saved");
+    let allowed = call(
+        &app,
+        "GET",
+        &format!(
+            "/api/v1/servers/{}/files/download?path=/etc/big.txt",
+            fixture.server
+        ),
+        &fixture.user,
+        None,
+    )
+    .await;
+    assert_eq!(allowed.status(), StatusCode::OK);
+}

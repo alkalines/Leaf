@@ -457,4 +457,42 @@ impl TransferService {
         let _ = BatchStatus::InProgress;
         Ok(batch.clone())
     }
+
+    /// Mark unfinished items of batches waiting longer than `timeout_minutes`
+    /// as failed and settle their batches.
+    pub fn expire_batches(&self, timeout_minutes: u32) -> Vec<TransferBatch> {
+        if timeout_minutes == 0 {
+            return Vec::new();
+        }
+        let now = self.clock.now();
+        let timeout = jiff::SignedDuration::from_secs(i64::from(timeout_minutes) * 60);
+        let mut batches = self
+            .batches
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut expired = Vec::new();
+        for batch in &mut *batches {
+            if !batch.is_active() || now - batch.created_at() < timeout {
+                continue;
+            }
+            let mut changed = false;
+            for item in batch.items_mut() {
+                if matches!(
+                    item.status,
+                    BatchItemStatus::Queued
+                        | BatchItemStatus::Stopping
+                        | BatchItemStatus::Transferring
+                ) {
+                    item.status = BatchItemStatus::Failed;
+                    item.error = Some("timed out waiting".to_owned());
+                    changed = true;
+                }
+            }
+            if changed {
+                batch.settle(now);
+                expired.push(batch.clone());
+            }
+        }
+        expired
+    }
 }

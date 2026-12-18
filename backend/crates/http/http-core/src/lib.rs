@@ -184,12 +184,78 @@ impl AppState {
             owner_id,
             server.node_id(),
             subuser_permissions,
-        );
+        )
+        .with_read_only(self.settings.demo_mode());
         if !access.is_visible() {
             return Err(ApiError::from(DomainError::not_found("server")));
         }
 
         Ok((server, access))
+    }
+
+    /// The client feature flags after applying runtime settings over the
+    /// configured defaults.
+    #[must_use]
+    pub fn effective_features(&self) -> ClientFeatures {
+        let panel = self.settings.current_panel_settings();
+        ClientFeatures::new(
+            self.features.allocations_enabled() || panel.client_allocations_enabled(),
+            self.features.databases_enabled() && panel.client_databases_enabled(),
+        )
+    }
+
+    /// Whether owners may edit server descriptions after runtime settings.
+    #[must_use]
+    pub fn editable_descriptions_enabled(&self) -> bool {
+        self.editable_descriptions
+            && self
+                .settings
+                .current_panel_settings()
+                .editable_server_descriptions()
+    }
+
+    /// Apply saved runtime settings to the services that read them at run
+    /// time: activity hiding and per-action rate limits.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when a configured policy is invalid.
+    pub fn apply_panel_settings(
+        &self,
+        settings: &domain_settings::PanelSettings,
+    ) -> Result<(), DomainError> {
+        self.activity
+            .set_hide_admin_activity(settings.activity_hide_admin());
+        for action in domain_settings::RateLimitActionSetting::ALL {
+            let mapped = match action {
+                domain_settings::RateLimitActionSetting::Websocket => {
+                    app_access::RateLimitAction::WebsocketConnect
+                }
+                domain_settings::RateLimitActionSetting::AllocationCreate => {
+                    app_access::RateLimitAction::AllocationCreate
+                }
+                domain_settings::RateLimitActionSetting::BackupRestore => {
+                    app_access::RateLimitAction::BackupRestore
+                }
+                domain_settings::RateLimitActionSetting::DatabaseCreate => {
+                    app_access::RateLimitAction::DatabaseCreate
+                }
+                domain_settings::RateLimitActionSetting::ScheduleCreate => {
+                    app_access::RateLimitAction::ScheduleCreate
+                }
+                domain_settings::RateLimitActionSetting::SubuserCreate => {
+                    app_access::RateLimitAction::SubuserCreate
+                }
+                domain_settings::RateLimitActionSetting::FilePull => {
+                    app_access::RateLimitAction::FilePull
+                }
+            };
+            let configured = settings.rate_limit(*action);
+            let policy =
+                app_access::RateLimitPolicy::new(configured.limit(), configured.period_seconds())?;
+            self.rate_limiter.set_policy(mapped, policy);
+        }
+        Ok(())
     }
 
     /// Admit a rate-limited request or refuse it with `429`.

@@ -84,6 +84,7 @@ pub struct FakeNodeGateway {
     refusal: Arc<Mutex<Option<String>>>,
     media: Arc<Mutex<Vec<MediaEntry>>>,
     exec_stdout: Arc<Mutex<String>>,
+    stats_memory_limit_mb: Arc<Mutex<u64>>,
 }
 
 impl FakeNodeGateway {
@@ -105,7 +106,20 @@ impl FakeNodeGateway {
             refusal: Arc::new(Mutex::new(None)),
             media: Arc::new(Mutex::new(Vec::new())),
             exec_stdout: Arc::new(Mutex::new(String::new())),
+            stats_memory_limit_mb: Arc::new(Mutex::new(1024)),
         }
+    }
+
+    /// Set the memory limit reported by instance stats, in megabytes.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if the stats lock was poisoned.
+    pub fn set_memory_limit_mb(&self, memory_limit_mb: u64) {
+        *self
+            .stats_memory_limit_mb
+            .lock()
+            .expect("the stats lock is not poisoned") = memory_limit_mb;
     }
 
     /// A gateway that refuses every instance call, for the failure path.
@@ -261,7 +275,10 @@ impl NodeGateway for FakeNodeGateway {
         Ok(InstanceStats {
             cpu_centi: 25,
             memory_used_mb: 256,
-            memory_limit_mb: 1024,
+            memory_limit_mb: *self
+                .stats_memory_limit_mb
+                .lock()
+                .expect("the stats lock is not poisoned"),
             disk_used_gb: 2,
         })
     }

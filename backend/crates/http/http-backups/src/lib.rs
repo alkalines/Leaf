@@ -463,6 +463,25 @@ pub async fn create_backup(
         )
         .await
         .map_err(ApiError::from)?;
+    let settings = state.settings.current_panel_settings();
+    let throttle_limit = settings.backup_throttle_limit();
+    if throttle_limit > 0 {
+        let period_minutes = i64::from(settings.backup_throttle_period_minutes().max(1));
+        let cutoff = state.clock.now() - jiff::SignedDuration::from_secs(period_minutes * 60);
+        let recent = state
+            .backups
+            .server_history(server)
+            .await
+            .map_err(ApiError::from)?
+            .into_iter()
+            .filter(|backup| backup.created_at() >= cutoff)
+            .count();
+        if recent >= usize::try_from(throttle_limit).unwrap_or(usize::MAX) {
+            return Err(ApiError::from(DomainError::rate_limited(
+                u64::try_from(period_minutes * 60).unwrap_or(60),
+            )));
+        }
+    }
     let destination: BackupServerId = request.destination_id.parse().map_err(ApiError::from)?;
     let plan = request
         .plan_id
@@ -478,7 +497,7 @@ pub async fn create_backup(
             plan,
             backup_type,
             Some(actor.user_id),
-            jiff::Timestamp::now(),
+            state.clock.now(),
         )
         .await
         .map_err(ApiError::from)?;

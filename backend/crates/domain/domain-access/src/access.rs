@@ -26,6 +26,7 @@ pub struct ServerAccess {
     owner_id: Option<UserId>,
     node_id: NodeId,
     subuser_permissions: Option<ServerPermissionSet>,
+    read_only: bool,
 }
 
 impl ServerAccess {
@@ -50,7 +51,15 @@ impl ServerAccess {
             owner_id,
             node_id,
             subuser_permissions,
+            read_only: false,
         }
+    }
+
+    /// Restrict the actor to read-only server permissions, as demo mode does.
+    #[must_use]
+    pub fn with_read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
+        self
     }
 
     /// Whether the actor is a Root Admin.
@@ -104,9 +113,10 @@ impl ServerAccess {
     /// Whether the actor holds every server permission unconditionally.
     #[must_use]
     pub fn holds_all_permissions(&self) -> bool {
-        self.is_root_admin()
-            || self.owner_id == Some(self.actor_id)
-            || self.permissions.allows(Permission::ServerUpdate)
+        !self.read_only
+            && (self.is_root_admin()
+                || self.owner_id == Some(self.actor_id)
+                || self.permissions.allows(Permission::ServerUpdate))
     }
 
     /// Whether the actor may perform `permission` on the server.
@@ -114,6 +124,10 @@ impl ServerAccess {
     pub fn allows(&self, permission: ServerPermission) -> bool {
         if !self.is_visible() {
             return false;
+        }
+
+        if self.read_only {
+            return permission.is_read_only();
         }
 
         if self.holds_all_permissions() {
@@ -208,6 +222,10 @@ impl ServerAccess {
             return Err(DomainError::not_found("server"));
         }
 
+        if self.read_only {
+            return Err(DomainError::Forbidden);
+        }
+
         if self.is_root_admin() || self.permissions.allows(admin_permission) {
             return Ok(());
         }
@@ -229,6 +247,10 @@ impl ServerAccess {
     pub fn effective_permissions(&self) -> ServerPermissionSet {
         if !self.is_visible() {
             return ServerPermissionSet::websocket_only();
+        }
+
+        if self.read_only {
+            return ServerPermissionSet::read_only();
         }
 
         if self.holds_all_permissions() {

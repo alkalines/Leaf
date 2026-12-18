@@ -886,6 +886,8 @@ impl PgPanelSettingsRepository {
     const EMAIL_SETTINGS_KEY: &'static str = "email.settings";
     /// The settings row key owned by the branding settings repository.
     const BRANDING_KEY: &'static str = "branding";
+    /// The settings row key owned by the runtime panel settings repository.
+    const PANEL_KEY: &'static str = "panel";
 
     /// Wrap an open connection.
     #[must_use]
@@ -964,7 +966,7 @@ impl domain_platform::PanelSettingsRepository for PgPanelSettingsRepository {
             .map_err(crate::error::from_db_err)?;
         let mut settings = Vec::new();
         for row in rows {
-            if row.key == Self::BRANDING_KEY {
+            if row.key == Self::BRANDING_KEY || row.key == Self::PANEL_KEY {
                 continue;
             }
             let setting = serde_json::from_value(row.value)

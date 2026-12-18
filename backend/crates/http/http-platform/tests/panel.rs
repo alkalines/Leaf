@@ -18,6 +18,7 @@ use tower_sessions::SessionManagerLayer;
 fn app(harness: &Harness) -> Router {
     Router::new()
         .merge(http_sessions::router())
+        .merge(http_settings::router())
         .merge(http_platform::router())
         .layer(axum::middleware::from_fn_with_state(
             harness.state.clone(),
@@ -750,4 +751,138 @@ async fn maintenance_blocks_a_user_from_creating_a_server_with_503() {
     )
     .await;
     assert_eq!(admin.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn mail_settings_respect_environment_locks_and_audit_redacts_the_password() {
+    let (harness, app, root, _user) = fixture().await;
+    let saved = call(
+        &app,
+        "PUT",
+        "/api/v1/email/settings",
+        &root,
+        Some(serde_json::json!({
+            "transport": "smtp",
+            "host": "smtp.stored.test",
+            "port": 587,
+            "username": "leaf",
+            "from_address": "panel@example.test",
+            "password_ciphertext": "old-secret"
+        })),
+    )
+    .await;
+    assert_eq!(saved.status(), StatusCode::OK);
+
+    // Changing the password writes an audit record naming the key without
+    // either secret value.
+    let changed = call(
+        &app,
+        "PUT",
+        "/api/v1/email/settings",
+        &root,
+        Some(serde_json::json!({
+            "transport": "smtp",
+            "host": "smtp.stored.test",
+            "port": 587,
+            "username": "leaf",
+            "from_address": "panel@example.test",
+            "password_ciphertext": "new-secret"
+        })),
+    )
+    .await;
+    assert_eq!(changed.status(), StatusCode::OK);
+    let records = harness
+        .state
+        .activity
+        .list(&domain_operations::ActivityFilter {
+            event: Some("admin:settings.update".to_owned()),
+            ..domain_operations::ActivityFilter::default()
+        })
+        .await
+        .expect("lists audit");
+    let record = records.last().expect("an audit record");
+    let properties = record.properties();
+    assert_eq!(properties["mail.password"]["old"], "[redacted]");
+    assert_eq!(properties["mail.password"]["new"], "[redacted]");
+    let serialized = properties.to_string();
+    assert!(!serialized.contains("new-secret"));
+    assert!(!serialized.contains("old-secret"));
+
+    // A process-environment host wins and is read-only.
+    let mut environment = app_settings::SettingsEnvironment::default();
+    environment.set_override("mail.host", "smtp.env.test");
+    harness.state.settings.set_environment(environment);
+    let read = call(&app, "GET", "/api/v1/email/settings", &root, None).await;
+    assert_eq!(read.status(), StatusCode::OK);
+    let read = json(read).await;
+    assert_eq!(read["host"], "smtp.env.test");
+    assert!(
+        read["locked_fields"]
+            .as_array()
+            .expect("array")
+            .iter()
+            .any(|value| value == "mail.host")
+    );
+
+    let refused = call(
+        &app,
+        "PUT",
+        "/api/v1/email/settings",
+        &root,
+        Some(serde_json::json!({
+            "transport": "smtp",
+            "host": "smtp.other.test",
+            "port": 587,
+            "username": "leaf",
+            "from_address": "panel@example.test"
+        })),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn demo_mode_refuses_updater_credentials_and_mail_test() {
+    let (harness, app, root, _user) = fixture().await;
+    harness
+        .state
+        .settings
+        .set_environment(app_settings::SettingsEnvironment::new(
+            true,
+            false,
+            std::collections::BTreeMap::new(),
+        ));
+
+    let check = call(&app, "GET", "/api/v1/panel/update-check", &root, None).await;
+    assert_eq!(check.status(), StatusCode::FORBIDDEN);
+    let apply = call(&app, "POST", "/api/v1/panel/update/apply", &root, None).await;
+    assert_eq!(apply.status(), StatusCode::FORBIDDEN);
+    let credential = call(
+        &app,
+        "POST",
+        "/api/v1/api-credentials",
+        &root,
+        Some(serde_json::json!({ "scope": "end_user" })),
+    )
+    .await;
+    assert_eq!(credential.status(), StatusCode::FORBIDDEN);
+    let mail_test = call(&app, "POST", "/api/v1/email/test", &root, None).await;
+    assert_eq!(mail_test.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn disabling_the_dashboard_update_entry_hides_update_controls() {
+    let (_harness, app, root, _user) = fixture().await;
+    let saved = call(
+        &app,
+        "PUT",
+        "/api/v1/settings",
+        &root,
+        Some(serde_json::json!({ "dashboard_update_entry": false })),
+    )
+    .await;
+    assert_eq!(saved.status(), StatusCode::OK);
+    let operations = call(&app, "GET", "/api/v1/panel/operations", &root, None).await;
+    assert_eq!(operations.status(), StatusCode::OK);
+    assert_eq!(json(operations).await["update_entry_enabled"], false);
 }

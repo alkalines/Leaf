@@ -198,9 +198,8 @@ impl LimitKey {
     }
 }
 
-/// In-memory rolling-window limiter over the configured policies.
 pub struct RateLimiter {
-    policies: RateLimitPolicies,
+    policies: std::sync::RwLock<RateLimitPolicies>,
     clock: Arc<dyn Clock>,
     windows: Mutex<HashMap<LimitKey, Vec<Timestamp>>>,
 }
@@ -210,18 +209,28 @@ impl RateLimiter {
     #[must_use]
     pub fn new(policies: RateLimitPolicies, clock: Arc<dyn Clock>) -> Self {
         Self {
-            policies,
+            policies: std::sync::RwLock::new(policies),
             clock,
             windows: Mutex::new(HashMap::new()),
         }
     }
 
-    /// The policies the limiter applies.
-    #[must_use]
-    pub fn policies(&self) -> &RateLimitPolicies {
-        &self.policies
+    /// Replace the policy for one action.
+    pub fn set_policy(&self, action: RateLimitAction, policy: RateLimitPolicy) {
+        self.policies
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .set(action, policy);
     }
 
+    /// The policy for one action.
+    #[must_use]
+    pub fn policy(&self, action: RateLimitAction) -> RateLimitPolicy {
+        self.policies
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(action)
+    }
     /// Admit one request or refuse it with the retry delay.
     ///
     /// # Errors
@@ -229,7 +238,7 @@ impl RateLimiter {
     /// Returns [`DomainError::RateLimited`] when the request exceeds the
     /// action's allowance for its key.
     pub fn check(&self, request: RateLimitRequest) -> Result<(), DomainError> {
-        let policy = self.policies.get(request.action);
+        let policy = self.policy(request.action);
         let now = self.clock.now();
         let window =
             SignedDuration::from_secs(i64::try_from(policy.window_seconds).unwrap_or(i64::MAX));

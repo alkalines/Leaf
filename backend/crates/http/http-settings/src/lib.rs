@@ -1,11 +1,18 @@
-//! `/branding` and `/settings`: installation branding, themes, and the public
-//! unauthenticated branding subset.
+//! `/branding` and `/settings`: installation branding, themes, runtime panel
+//! settings, and the public unauthenticated branding subset.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
 
 use axum::extract::State;
 use axum::routing::get as route_get;
 use axum::{Json, Router};
 use domain_access::Permission;
 use domain_settings::{AvatarProviderSetting, ThemeMode};
+use domain_settings::{
+    DisplayUnits, DisplayWidth, MailNotificationsUpdate, NavigationLayout, PanelSettingsUpdate,
+    PortRange, RateLimitActionSetting, RateLimitSetting,
+};
 use http_core::{Actor, ApiError, AppState, CurrentUser};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -114,6 +121,253 @@ pub struct ThemeView {
     pub theme: String,
 }
 
+/// A port range update.
+#[derive(Debug, Clone, Copy, Deserialize, ToSchema)]
+pub struct PortRangeUpdate {
+    /// The first port.
+    pub start: u16,
+    /// The last port.
+    pub end: u16,
+}
+
+/// Mail notification toggle updates.
+#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
+pub struct MailNotificationsUpdateDto {
+    /// Master toggle.
+    pub enabled: Option<bool>,
+    /// Account-created toggle.
+    pub account_created: Option<bool>,
+    /// Subuser-added toggle.
+    pub subuser_added: Option<bool>,
+    /// Subuser-removed toggle.
+    pub subuser_removed: Option<bool>,
+    /// Install-completed toggle.
+    pub install_completed: Option<bool>,
+    /// Reinstall-completed toggle.
+    pub reinstall_completed: Option<bool>,
+}
+
+/// One action's rate limit update.
+#[derive(Debug, Clone, Copy, Deserialize, ToSchema)]
+pub struct RateLimitUpdate {
+    /// How many requests are allowed in the period.
+    pub limit: u32,
+    /// The rolling window, in seconds.
+    pub period_seconds: u64,
+}
+
+/// What an administrator changes about the runtime panel settings.
+#[derive(Debug, Clone, Default, Deserialize, ToSchema)]
+pub struct UpdatePanelSettings {
+    /// `binary` or `decimal`.
+    pub display_units: Option<String>,
+    /// `normal` or `wide`.
+    pub display_width: Option<String>,
+    /// `side` or `top`.
+    pub navigation_layout: Option<String>,
+    /// Whether clients may add allocations.
+    pub client_allocations_enabled: Option<bool>,
+    /// Whether clients may manage databases.
+    pub client_databases_enabled: Option<bool>,
+    /// Whether clients may create allocations.
+    pub allocation_creation_enabled: Option<bool>,
+    /// The client allocation port range.
+    pub allocation_port_range: Option<PortRangeUpdate>,
+    /// Whether owners may edit server descriptions.
+    pub editable_server_descriptions: Option<bool>,
+    /// The file edit limit, in bytes.
+    pub file_edit_limit_bytes: Option<u64>,
+    /// The transfer batch timeout, in minutes.
+    pub transfer_batch_timeout_minutes: Option<u32>,
+    /// The backup throttle limit.
+    pub backup_throttle_limit: Option<u32>,
+    /// The backup throttle period, in minutes.
+    pub backup_throttle_period_minutes: Option<u32>,
+    /// Whether captcha is enabled.
+    pub captcha_enabled: Option<bool>,
+    /// The captcha provider.
+    pub captcha_provider: Option<String>,
+    /// Mail notification toggles.
+    pub mail_notifications: Option<MailNotificationsUpdateDto>,
+    /// Activity retention, in days.
+    pub activity_retention_days: Option<u32>,
+    /// Whether server feeds hide administrator actions.
+    pub activity_hide_admin: Option<bool>,
+    /// Webhook retention, in days.
+    pub webhook_retention_days: Option<u32>,
+    /// Webhook timeout, in seconds.
+    pub webhook_timeout_seconds: Option<u32>,
+    /// Per-action rate limits keyed by action name.
+    pub rate_limits: Option<BTreeMap<String, RateLimitUpdate>>,
+    /// Whether the dashboard shows update controls.
+    pub dashboard_update_entry: Option<bool>,
+    /// Extension safe mode.
+    pub extension_safe_mode: Option<bool>,
+    /// Extension development mode.
+    pub extension_development_mode: Option<bool>,
+    /// Extension import size limit, in bytes.
+    pub extension_import_size_limit_bytes: Option<u64>,
+    /// Extension hub URL.
+    pub extension_hub_url: Option<String>,
+    /// Extension hub username.
+    pub extension_hub_username: Option<String>,
+    /// Extension hub token; an empty string clears it.
+    pub extension_hub_token: Option<String>,
+}
+
+/// General display and client settings.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the API view mirrors independent settings flags"
+)]
+pub struct GeneralSettingsResponse {
+    /// `binary` or `decimal`.
+    pub display_units: String,
+    /// `normal` or `wide`.
+    pub display_width: String,
+    /// `side` or `top`.
+    pub navigation_layout: String,
+    /// Whether clients may add allocations.
+    pub client_allocations_enabled: bool,
+    /// Whether clients may manage databases.
+    pub client_databases_enabled: bool,
+    /// Whether clients may create allocations.
+    pub allocation_creation_enabled: bool,
+    /// The client allocation port range.
+    pub allocation_port_range: PortRangeResponse,
+    /// Whether owners may edit server descriptions.
+    pub editable_server_descriptions: bool,
+    /// The file edit limit, in bytes.
+    pub file_edit_limit_bytes: u64,
+    /// The transfer batch timeout, in minutes.
+    pub transfer_batch_timeout_minutes: u32,
+}
+
+/// A port range as the API renders it.
+#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+pub struct PortRangeResponse {
+    /// The first port.
+    pub start: u16,
+    /// The last port.
+    pub end: u16,
+}
+
+/// Mail notification toggles.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the API view mirrors independent notification toggles"
+)]
+pub struct MailNotificationsResponse {
+    /// Master toggle.
+    pub enabled: bool,
+    /// Account-created toggle.
+    pub account_created: bool,
+    /// Subuser-added toggle.
+    pub subuser_added: bool,
+    /// Subuser-removed toggle.
+    pub subuser_removed: bool,
+    /// Install-completed toggle.
+    pub install_completed: bool,
+    /// Reinstall-completed toggle.
+    pub reinstall_completed: bool,
+}
+
+/// Backup throttling settings.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct BackupSettingsResponse {
+    /// How many backups are allowed per period.
+    pub backup_throttle_limit: u32,
+    /// The throttle period, in minutes.
+    pub backup_throttle_period_minutes: u32,
+}
+
+/// Miscellaneous display and captcha settings.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct MiscellaneousSettingsResponse {
+    /// The avatar provider.
+    pub avatar_provider: String,
+    /// Whether avatar uploads are enabled.
+    pub avatar_uploads_enabled: bool,
+    /// Whether captcha is enabled.
+    pub captcha_enabled: bool,
+    /// The captcha provider name.
+    pub captcha_provider: String,
+}
+
+/// One action's rate limit.
+#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+pub struct RateLimitResponse {
+    /// How many requests are allowed in the period.
+    pub limit: u32,
+    /// The rolling window, in seconds.
+    pub period_seconds: u64,
+}
+
+/// Activity, webhook, rate limit, and dashboard settings.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct OperationsSettingsResponse {
+    /// How many days activity records are kept.
+    pub activity_retention_days: u32,
+    /// Whether server feeds hide administrator actions.
+    pub activity_hide_admin: bool,
+    /// How many days webhook deliveries are kept.
+    pub webhook_retention_days: u32,
+    /// How long a webhook delivery may take, in seconds.
+    pub webhook_timeout_seconds: u32,
+    /// Per-action rate limits keyed by action name.
+    pub rate_limits: BTreeMap<String, RateLimitResponse>,
+    /// Whether the dashboard shows update controls.
+    pub dashboard_update_entry: bool,
+}
+
+/// Extension host and hub settings.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ExtensionsSettingsResponse {
+    /// Whether extensions load in safe mode.
+    pub safe_mode: bool,
+    /// Whether extension errors are surfaced in development mode.
+    pub development_mode: bool,
+    /// The largest import package, in bytes.
+    pub import_size_limit_bytes: u64,
+    /// The extension hub URL.
+    pub hub_url: String,
+    /// The extension hub username.
+    pub hub_username: String,
+    /// Whether a hub token is stored.
+    pub hub_token_set: bool,
+}
+
+/// Which settings are read-only and why.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct SettingsLocksResponse {
+    /// Whether the configuration source is marked read-only.
+    pub read_only: bool,
+    /// Whether the panel runs in demo mode.
+    pub demo_mode: bool,
+    /// Setting keys locked by the process environment.
+    pub locked_fields: Vec<String>,
+}
+
+/// Runtime panel settings grouped by area.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct PanelSettingsResponse {
+    /// General display and client settings.
+    pub general: GeneralSettingsResponse,
+    /// Mail notification toggles.
+    pub mail: MailNotificationsResponse,
+    /// Backup throttling.
+    pub backup: BackupSettingsResponse,
+    /// Avatar and captcha settings.
+    pub miscellaneous: MiscellaneousSettingsResponse,
+    /// Activity, webhook, rate limit, and dashboard settings.
+    pub operations: OperationsSettingsResponse,
+    /// Extension host and hub settings.
+    pub extensions: ExtensionsSettingsResponse,
+    /// Read-only flags.
+    pub locks: SettingsLocksResponse,
+}
 /// `GET /branding`: the unauthenticated branding subset.
 ///
 /// # Errors
@@ -270,6 +524,249 @@ pub async fn effective_theme(
     }))
 }
 
+/// `GET /settings`: the runtime settings grouped by area.
+///
+/// # Errors
+///
+/// Returns `403` without `settings view` or `settings list`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/settings",
+    operation_id = "getPanelSettings",
+    responses((status = 200, body = PanelSettingsResponse), (status = 403, description = "refused"))
+)]
+pub async fn get_panel_settings(
+    actor: Actor,
+    State(state): State<AppState>,
+) -> Result<Json<PanelSettingsResponse>, ApiError> {
+    require_read(&actor)?;
+    let view = state
+        .settings
+        .panel_settings()
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(panel_settings_response(&view)))
+}
+
+/// `PUT /settings`: change runtime panel settings.
+///
+/// # Errors
+///
+/// Returns `403` without `settings update`, in demo mode, for a read-only
+/// configuration source, or for an environment-locked key; `422` for an
+/// invalid value.
+#[utoipa::path(
+    put,
+    path = "/api/v1/settings",
+    operation_id = "updatePanelSettings",
+    request_body = UpdatePanelSettings,
+    responses(
+        (status = 200, body = PanelSettingsResponse),
+        (status = 403, description = "refused"),
+        (status = 422, description = "validation")
+    )
+)]
+pub async fn update_panel_settings(
+    actor: Actor,
+    State(state): State<AppState>,
+    Json(request): Json<UpdatePanelSettings>,
+) -> Result<Json<PanelSettingsResponse>, ApiError> {
+    actor.require(Permission::SettingsUpdate)?;
+    let before = state
+        .settings
+        .refresh_panel_settings()
+        .await
+        .map_err(ApiError::from)?;
+    let update = parse_panel_update(&state, request)?;
+    let view = state
+        .settings
+        .set_panel_settings(update)
+        .await
+        .map_err(ApiError::from)?;
+    let after = state.settings.current_panel_settings();
+    state.apply_panel_settings(&after).map_err(ApiError::from)?;
+    state
+        .webhooks
+        .set_retention(i64::from(after.webhook_retention_days()));
+    state.webhooks.set_timeout(Duration::from_secs(u64::from(
+        after.webhook_timeout_seconds(),
+    )));
+    state.webhooks.prune().await.map_err(ApiError::from)?;
+    state
+        .activity
+        .prune(i64::from(after.activity_retention_days()))
+        .await
+        .map_err(ApiError::from)?;
+    let before_json = serde_json::to_value(&before).unwrap_or_default();
+    let after_json = serde_json::to_value(&after).unwrap_or_default();
+    let _ = state
+        .activity
+        .record_admin_change(
+            actor.user_id,
+            "admin:settings.update",
+            app_operations::ActivitySubject::user(actor.user_id),
+            &before_json,
+            &after_json,
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(panel_settings_response(&view)))
+}
+
+fn parse_panel_update(
+    state: &AppState,
+    request: UpdatePanelSettings,
+) -> Result<PanelSettingsUpdate, ApiError> {
+    let display_units = match request.display_units.as_deref() {
+        Some(text) => Some(text.parse::<DisplayUnits>().map_err(ApiError::from)?),
+        None => None,
+    };
+    let display_width = match request.display_width.as_deref() {
+        Some(text) => Some(text.parse::<DisplayWidth>().map_err(ApiError::from)?),
+        None => None,
+    };
+    let navigation_layout = match request.navigation_layout.as_deref() {
+        Some(text) => Some(text.parse::<NavigationLayout>().map_err(ApiError::from)?),
+        None => None,
+    };
+    let allocation_port_range = match request.allocation_port_range {
+        Some(range) => Some(PortRange::new(range.start, range.end).map_err(ApiError::from)?),
+        None => None,
+    };
+    let mail_notifications = request
+        .mail_notifications
+        .map(|mail| MailNotificationsUpdate {
+            enabled: mail.enabled,
+            account_created: mail.account_created,
+            subuser_added: mail.subuser_added,
+            subuser_removed: mail.subuser_removed,
+            install_completed: mail.install_completed,
+            reinstall_completed: mail.reinstall_completed,
+        });
+    let rate_limits = match request.rate_limits {
+        Some(limits) => {
+            let mut parsed = BTreeMap::new();
+            for (name, update) in limits {
+                let action = name
+                    .parse::<RateLimitActionSetting>()
+                    .map_err(ApiError::from)?;
+                let policy = RateLimitSetting::new(update.limit, update.period_seconds)
+                    .map_err(ApiError::from)?;
+                parsed.insert(action, policy);
+            }
+            Some(parsed)
+        }
+        None => None,
+    };
+    let extension_hub_token = match request.extension_hub_token {
+        Some(text) if text.trim().is_empty() => Some(None),
+        Some(text) => Some(Some(
+            state.cipher.encrypt(text.trim()).map_err(ApiError::from)?,
+        )),
+        None => None,
+    };
+    Ok(PanelSettingsUpdate {
+        display_units,
+        display_width,
+        navigation_layout,
+        client_allocations_enabled: request.client_allocations_enabled,
+        client_databases_enabled: request.client_databases_enabled,
+        allocation_creation_enabled: request.allocation_creation_enabled,
+        allocation_port_range,
+        editable_server_descriptions: request.editable_server_descriptions,
+        file_edit_limit_bytes: request.file_edit_limit_bytes,
+        transfer_batch_timeout_minutes: request.transfer_batch_timeout_minutes,
+        backup_throttle_limit: request.backup_throttle_limit,
+        backup_throttle_period_minutes: request.backup_throttle_period_minutes,
+        captcha_enabled: request.captcha_enabled,
+        captcha_provider: request.captcha_provider,
+        mail_notifications,
+        activity_retention_days: request.activity_retention_days,
+        activity_hide_admin: request.activity_hide_admin,
+        webhook_retention_days: request.webhook_retention_days,
+        webhook_timeout_seconds: request.webhook_timeout_seconds,
+        rate_limits,
+        dashboard_update_entry: request.dashboard_update_entry,
+        extension_safe_mode: request.extension_safe_mode,
+        extension_development_mode: request.extension_development_mode,
+        extension_import_size_limit_bytes: request.extension_import_size_limit_bytes,
+        extension_hub_url: request.extension_hub_url,
+        extension_hub_username: request.extension_hub_username,
+        extension_hub_token,
+    })
+}
+
+fn panel_settings_response(view: &app_settings::PanelSettingsView) -> PanelSettingsResponse {
+    PanelSettingsResponse {
+        general: GeneralSettingsResponse {
+            display_units: view.general.display_units.clone(),
+            display_width: view.general.display_width.clone(),
+            navigation_layout: view.general.navigation_layout.clone(),
+            client_allocations_enabled: view.general.client_allocations_enabled,
+            client_databases_enabled: view.general.client_databases_enabled,
+            allocation_creation_enabled: view.general.allocation_creation_enabled,
+            allocation_port_range: PortRangeResponse {
+                start: view.general.allocation_port_range.start,
+                end: view.general.allocation_port_range.end,
+            },
+            editable_server_descriptions: view.general.editable_server_descriptions,
+            file_edit_limit_bytes: view.general.file_edit_limit_bytes,
+            transfer_batch_timeout_minutes: view.general.transfer_batch_timeout_minutes,
+        },
+        mail: MailNotificationsResponse {
+            enabled: view.mail.enabled,
+            account_created: view.mail.account_created,
+            subuser_added: view.mail.subuser_added,
+            subuser_removed: view.mail.subuser_removed,
+            install_completed: view.mail.install_completed,
+            reinstall_completed: view.mail.reinstall_completed,
+        },
+        backup: BackupSettingsResponse {
+            backup_throttle_limit: view.backup.backup_throttle_limit,
+            backup_throttle_period_minutes: view.backup.backup_throttle_period_minutes,
+        },
+        miscellaneous: MiscellaneousSettingsResponse {
+            avatar_provider: view.miscellaneous.avatar_provider.clone(),
+            avatar_uploads_enabled: view.miscellaneous.avatar_uploads_enabled,
+            captcha_enabled: view.miscellaneous.captcha_enabled,
+            captcha_provider: view.miscellaneous.captcha_provider.clone(),
+        },
+        operations: OperationsSettingsResponse {
+            activity_retention_days: view.operations.activity_retention_days,
+            activity_hide_admin: view.operations.activity_hide_admin,
+            webhook_retention_days: view.operations.webhook_retention_days,
+            webhook_timeout_seconds: view.operations.webhook_timeout_seconds,
+            rate_limits: view
+                .operations
+                .rate_limits
+                .iter()
+                .map(|(action, policy)| {
+                    (
+                        action.clone(),
+                        RateLimitResponse {
+                            limit: policy.limit,
+                            period_seconds: policy.period_seconds,
+                        },
+                    )
+                })
+                .collect(),
+            dashboard_update_entry: view.operations.dashboard_update_entry,
+        },
+        extensions: ExtensionsSettingsResponse {
+            safe_mode: view.extensions.safe_mode,
+            development_mode: view.extensions.development_mode,
+            import_size_limit_bytes: view.extensions.import_size_limit_bytes,
+            hub_url: view.extensions.hub_url.clone(),
+            hub_username: view.extensions.hub_username.clone(),
+            hub_token_set: view.extensions.hub_token_set,
+        },
+        locks: SettingsLocksResponse {
+            read_only: view.locks.read_only,
+            demo_mode: view.locks.demo_mode,
+            locked_fields: view.locks.locked_fields.clone(),
+        },
+    }
+}
 fn require_read(actor: &Actor) -> Result<(), ApiError> {
     if actor.allows(Permission::SettingsView) || actor.allows(Permission::SettingsList) {
         Ok(())
@@ -323,6 +820,10 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/v1/branding", route_get(public_branding))
         .route(
+            "/api/v1/settings",
+            route_get(get_panel_settings).put(update_panel_settings),
+        )
+        .route(
             "/api/v1/settings/branding",
             route_get(get_branding).patch(update_branding),
         )
@@ -334,13 +835,34 @@ pub fn router() -> Router<AppState> {
 pub fn document() -> utoipa::openapi::OpenApi {
     #[derive(utoipa::OpenApi)]
     #[openapi(
-        paths(public_branding, get_branding, update_branding, effective_theme),
+        paths(
+            public_branding,
+            get_panel_settings,
+            update_panel_settings,
+            get_branding,
+            update_branding,
+            effective_theme
+        ),
         components(schemas(
             BrandingUpdate,
             BrandingView,
             AttributionView,
             PublicBrandingView,
-            ThemeView
+            ThemeView,
+            UpdatePanelSettings,
+            PanelSettingsResponse,
+            GeneralSettingsResponse,
+            PortRangeUpdate,
+            PortRangeResponse,
+            MailNotificationsUpdateDto,
+            MailNotificationsResponse,
+            BackupSettingsResponse,
+            MiscellaneousSettingsResponse,
+            OperationsSettingsResponse,
+            RateLimitUpdate,
+            RateLimitResponse,
+            ExtensionsSettingsResponse,
+            SettingsLocksResponse
         ))
     )]
     struct Document;

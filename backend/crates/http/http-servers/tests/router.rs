@@ -2818,3 +2818,223 @@ async fn schedule_endpoints_enforce_server_permissions() {
     let removed = schedule_call(&app, "DELETE", &manager, &one, None).await;
     assert_eq!(removed.status(), StatusCode::NO_CONTENT);
 }
+async fn response_json(response: Response) -> serde_json::Value {
+    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .expect("body");
+    serde_json::from_slice(&bytes).expect("json")
+}
+
+#[tokio::test]
+async fn binary_prefix_reports_2048_mb_as_2_gib() {
+    let fixture = fixture().await;
+    fixture.harness.gateway.set_memory_limit_mb(2048);
+    fixture
+        .harness
+        .state
+        .settings
+        .set_panel_settings(domain_settings::PanelSettingsUpdate {
+            display_units: Some(domain_settings::DisplayUnits::Binary),
+            ..domain_settings::PanelSettingsUpdate::default()
+        })
+        .await
+        .expect("settings saved");
+    let app = app(&fixture.harness);
+    let response = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/servers/{}/resources", fixture.server))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let stats = response_json(response).await;
+    assert_eq!(stats["memory_limit_mb"], 2048);
+    assert_eq!(stats["memory_limit_display"], "2 GiB");
+}
+
+#[tokio::test]
+async fn client_allocations_use_the_configured_port_range_and_create_one() {
+    use domain_servers::{Allocation, FeatureLimits};
+    use leaf_kernel::id::AllocationId as Id;
+
+    let fixture = fixture().await;
+    let mut server = fixture
+        .harness
+        .servers
+        .find_by_id(fixture.server)
+        .await
+        .expect("reads")
+        .expect("exists");
+    server.set_feature_limits(FeatureLimits::new(0, 2, 0));
+    fixture
+        .harness
+        .servers
+        .update(&server)
+        .await
+        .expect("updated");
+    let outside = Allocation::new(
+        Id::new(),
+        fixture.node,
+        "10.0.0.5".parse().expect("ip"),
+        30000,
+    );
+    fixture
+        .harness
+        .servers
+        .create_allocation(&outside)
+        .await
+        .expect("stored");
+    fixture
+        .harness
+        .state
+        .settings
+        .set_panel_settings(domain_settings::PanelSettingsUpdate {
+            client_allocations_enabled: Some(true),
+            allocation_creation_enabled: Some(true),
+            allocation_port_range: Some(
+                domain_settings::PortRange::new(25565, 25570).expect("range"),
+            ),
+            ..domain_settings::PanelSettingsUpdate::default()
+        })
+        .await
+        .expect("settings saved");
+    let app = app(&fixture.harness);
+    let response = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/allocations", fixture.server))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(
+        response.status(),
+        StatusCode::CREATED,
+        "{:?}",
+        response.status()
+    );
+    let allocation = response_json(response).await;
+    let port = allocation["port"].as_u64().expect("port");
+    assert!(
+        (25565..=25570).contains(&port),
+        "the allocation port {port} is inside the configured range"
+    );
+}
+
+#[tokio::test]
+async fn transfer_batch_timeout_marks_waiting_items_failed() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let target_id = NodeId::new();
+    let mut target = domain_nodes::Node::new(
+        target_id,
+        "node-b".to_owned(),
+        "10.0.0.6".to_owned(),
+        7171,
+        "rack-b".to_owned(),
+        domain_nodes::NodeStatus::Online,
+    )
+    .expect("node");
+    target
+        .set_capacity_details(8, 4096, 100, 0, 0, 0)
+        .expect("capacity");
+    fixture.harness.nodes.create(&target).await.expect("stored");
+    let started = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/nodes/{}/transfer-batches", fixture.node))
+            .header("cookie", &fixture.admin)
+            .header("content-type", "application/json")
+            .body(Body::from(format!(
+                r#"{{"target_node":"{target_id}","servers":["{}"]}}"#,
+                fixture.server
+            )))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(started.status(), StatusCode::ACCEPTED);
+
+    fixture
+        .harness
+        .state
+        .settings
+        .set_panel_settings(domain_settings::PanelSettingsUpdate {
+            transfer_batch_timeout_minutes: Some(60),
+            ..domain_settings::PanelSettingsUpdate::default()
+        })
+        .await
+        .expect("settings saved");
+    fixture.harness.fixed_clock.advance(61 * 60);
+
+    let listed = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/nodes/{}/transfer-batches", fixture.node))
+            .header("cookie", &fixture.admin)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    let batches = response_json(listed).await;
+    assert_eq!(batches[0]["status"], "completed");
+    assert_eq!(batches[0]["items"][0]["status"], "failed");
+    assert!(
+        batches[0]["items"][0]["error"]
+            .as_str()
+            .expect("error")
+            .contains("timed out")
+    );
+}
+
+#[tokio::test]
+async fn demo_mode_restricts_accounts_to_read_only_server_permissions() {
+    let fixture = fixture().await;
+    let mut environment = app_settings::SettingsEnvironment::default();
+    environment.set_demo_mode(true);
+    fixture.harness.state.settings.set_environment(environment);
+    let app = app(&fixture.harness);
+
+    let read = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/servers/{}", fixture.server))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(read.status(), StatusCode::OK);
+
+    let rename = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!("/api/v1/servers/{}", fixture.server))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"name":"hijacked"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(rename.status(), StatusCode::FORBIDDEN);
+
+    let power = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/servers/{}/power-actions", fixture.server))
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"action":"start"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(power.status(), StatusCode::FORBIDDEN);
+}

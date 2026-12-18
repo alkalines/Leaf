@@ -289,6 +289,8 @@ pub struct EmailSettingsView {
     pub has_password: bool,
     /// The sender address.
     pub from_address: String,
+    /// Mail setting keys locked by the process environment.
+    pub locked_fields: Vec<String>,
 }
 
 /// What an administrator posts to save mail settings.
@@ -840,6 +842,9 @@ pub async fn create_credential(
     State(state): State<AppState>,
     Json(request): Json<CreateCredential>,
 ) -> Result<(StatusCode, Json<CreatedCredentialView>), ApiError> {
+    if state.settings.demo_mode() {
+        return Err(ApiError::forbidden());
+    }
     let scope = match request.scope.as_str() {
         "admin" => {
             actor.require(Permission::ApiCredentialCreate)?;
@@ -1149,14 +1154,17 @@ pub async fn get_email_settings(
     State(state): State<AppState>,
 ) -> Result<Json<EmailSettingsView>, ApiError> {
     actor.require(Permission::EmailView)?;
-    let settings = state
+    let stored = state
         .platform
         .email_settings()
         .await
         .map_err(ApiError::from)?;
-    let settings =
-        settings.ok_or_else(|| ApiError::from(DomainError::not_found("email settings")))?;
-    Ok(Json(email_settings_view(&settings)))
+    let stored = stored.ok_or_else(|| ApiError::from(DomainError::not_found("email settings")))?;
+    let settings = stored
+        .apply_overrides(&state.settings.environment().mail_overrides())
+        .map_err(ApiError::from)?;
+    let locked_fields = locked_mail_fields(&state);
+    Ok(Json(email_settings_view(&settings, locked_fields)))
 }
 
 /// `PUT /email/settings`: save the mail settings.
@@ -1164,6 +1172,10 @@ pub async fn get_email_settings(
 /// # Errors
 ///
 /// Returns `403` for a non-administrator and `422` for invalid fields.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the handler validates locks, builds the settings, saves, and audits in one flow"
+)]
 #[utoipa::path(
     put,
     path = "/api/v1/email/settings",
@@ -1177,6 +1189,9 @@ pub async fn save_email_settings(
     Json(request): Json<SaveEmailSettings>,
 ) -> Result<Json<EmailSettingsView>, ApiError> {
     actor.require(Permission::EmailUpdate)?;
+    if state.settings.demo_mode() || state.settings.read_only() {
+        return Err(ApiError::forbidden());
+    }
     let transport = match request.transport.as_str() {
         "smtp" => domain_platform::MailTransport::Smtp,
         "local" => domain_platform::MailTransport::Local,
@@ -1188,6 +1203,54 @@ pub async fn save_email_settings(
             .into());
         }
     };
+    let locked = locked_mail_fields(&state);
+    let overrides = state.settings.environment().mail_overrides();
+    let stored = state
+        .platform
+        .email_settings()
+        .await
+        .map_err(ApiError::from)?;
+    let before = stored
+        .as_ref()
+        .map_or_else(|| serde_json::json!({}), mail_audit_json);
+
+    let transport_name = match transport {
+        domain_platform::MailTransport::Smtp => "smtp",
+        domain_platform::MailTransport::Local => "local",
+    };
+    if let Some(locked) = overrides.get("mail.transport")
+        && locked.trim() != transport_name
+    {
+        return Err(ApiError::forbidden());
+    }
+    if let Some(locked) = overrides.get("mail.host")
+        && locked.trim() != request.host.trim()
+    {
+        return Err(ApiError::forbidden());
+    }
+    if let Some(locked) = overrides.get("mail.port")
+        && locked.trim() != request.port.to_string()
+    {
+        return Err(ApiError::forbidden());
+    }
+    if let Some(locked) = overrides.get("mail.username")
+        && locked.trim() != request.username.trim()
+    {
+        return Err(ApiError::forbidden());
+    }
+    if let Some(locked) = overrides.get("mail.from_address")
+        && locked.trim() != request.from_address.trim()
+    {
+        return Err(ApiError::forbidden());
+    }
+    let password_supplied = request
+        .password_ciphertext
+        .as_deref()
+        .is_some_and(|value| !value.trim().is_empty());
+    if password_supplied && locked.iter().any(|key| key == "mail.password") {
+        return Err(ApiError::forbidden());
+    }
+
     let mut settings = EmailSettings::new(
         transport,
         request.host,
@@ -1204,13 +1267,10 @@ pub async fn save_email_settings(
             state.cipher.encrypt(&password).map_err(ApiError::from)?,
         ));
     } else {
-        let existing = state
-            .platform
-            .email_settings()
-            .await
-            .map_err(ApiError::from)?;
         settings.set_password(
-            existing.and_then(|settings| settings.password_ciphertext().map(str::to_owned)),
+            stored
+                .as_ref()
+                .and_then(|settings| settings.password_ciphertext().map(str::to_owned)),
         );
     }
     state
@@ -1218,7 +1278,19 @@ pub async fn save_email_settings(
         .save_email_settings(&settings)
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(email_settings_view(&settings)))
+    let after = mail_audit_json(&settings);
+    let _ = state
+        .activity
+        .record_admin_change(
+            actor.user_id,
+            "admin:settings.update",
+            app_operations::ActivitySubject::user(actor.user_id),
+            &before,
+            &after,
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(email_settings_view(&settings, locked)))
 }
 
 /// `GET /recipes`: every recipe.
@@ -2156,6 +2228,8 @@ pub struct PanelOperationsView {
     pub maintenance: bool,
     /// Whether a panel update is running.
     pub update_running: bool,
+    /// Whether the dashboard shows update controls.
+    pub update_entry_enabled: bool,
 }
 
 /// What an administrator posts to toggle maintenance mode.
@@ -2196,6 +2270,10 @@ pub async fn panel_operations(
     Ok(Json(PanelOperationsView {
         maintenance: operations.maintenance(),
         update_running: operations.update_running(),
+        update_entry_enabled: state
+            .settings
+            .current_panel_settings()
+            .dashboard_update_entry(),
     }))
 }
 
@@ -2225,6 +2303,10 @@ pub async fn set_maintenance(
     Ok(Json(PanelOperationsView {
         maintenance: operations.maintenance(),
         update_running: operations.update_running(),
+        update_entry_enabled: state
+            .settings
+            .current_panel_settings()
+            .dashboard_update_entry(),
     }))
 }
 
@@ -2254,6 +2336,10 @@ pub async fn set_update_running(
     Ok(Json(PanelOperationsView {
         maintenance: operations.maintenance(),
         update_running: operations.update_running(),
+        update_entry_enabled: state
+            .settings
+            .current_panel_settings()
+            .dashboard_update_entry(),
     }))
 }
 
@@ -2336,7 +2422,7 @@ pub(crate) fn email_template_view(template: &EmailTemplate) -> EmailTemplateView
     }
 }
 
-fn email_settings_view(settings: &EmailSettings) -> EmailSettingsView {
+fn email_settings_view(settings: &EmailSettings, locked_fields: Vec<String>) -> EmailSettingsView {
     EmailSettingsView {
         transport: match settings.transport() {
             domain_platform::MailTransport::Smtp => "smtp",
@@ -2348,7 +2434,36 @@ fn email_settings_view(settings: &EmailSettings) -> EmailSettingsView {
         username: settings.username().to_owned(),
         has_password: settings.has_password(),
         from_address: settings.from_address().to_owned(),
+        locked_fields,
     }
+}
+
+/// The mail setting keys locked by the process environment.
+fn locked_mail_fields(state: &AppState) -> Vec<String> {
+    state
+        .settings
+        .environment()
+        .overrides()
+        .keys()
+        .filter(|key| key.starts_with("mail."))
+        .cloned()
+        .collect()
+}
+
+/// The audit representation of mail settings, with the password key marked
+/// so the activity log redacts both old and new values.
+fn mail_audit_json(settings: &EmailSettings) -> serde_json::Value {
+    serde_json::json!({
+        "mail.transport": match settings.transport() {
+            domain_platform::MailTransport::Smtp => "smtp",
+            domain_platform::MailTransport::Local => "local",
+        },
+        "mail.host": settings.host(),
+        "mail.port": settings.port(),
+        "mail.username": settings.username(),
+        "mail.password": settings.password_ciphertext(),
+        "mail.from_address": settings.from_address(),
+    })
 }
 
 fn recipe_view(recipe: &Recipe) -> RecipeView {

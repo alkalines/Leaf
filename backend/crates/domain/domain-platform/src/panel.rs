@@ -235,6 +235,53 @@ impl EmailSettings {
     pub fn set_password(&mut self, ciphertext: Option<String>) {
         self.password_ciphertext = ciphertext;
     }
+
+    /// Apply process-environment overrides keyed by `mail.*` setting key.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when an override is malformed or
+    /// leaves the settings invalid.
+    pub fn apply_overrides(
+        &self,
+        overrides: &BTreeMap<String, String>,
+    ) -> Result<Self, DomainError> {
+        let mut transport = self.transport;
+        let mut host = self.host.clone();
+        let mut port = self.port;
+        let mut username = self.username.clone();
+        let mut from_address = self.from_address.clone();
+        if let Some(value) = overrides.get("mail.transport") {
+            transport = match value.trim() {
+                "smtp" => MailTransport::Smtp,
+                "local" => MailTransport::Local,
+                other => {
+                    return Err(DomainError::validation(
+                        "mail.transport",
+                        format!("unknown transport `{other}`"),
+                    ));
+                }
+            };
+        }
+        if let Some(value) = overrides.get("mail.host") {
+            value.trim().clone_into(&mut host);
+        }
+        if let Some(value) = overrides.get("mail.port") {
+            port = value
+                .trim()
+                .parse::<u16>()
+                .map_err(|_| DomainError::validation("mail.port", "malformed port"))?;
+        }
+        if let Some(value) = overrides.get("mail.username") {
+            value.trim().clone_into(&mut username);
+        }
+        if let Some(value) = overrides.get("mail.from_address") {
+            value.trim().clone_into(&mut from_address);
+        }
+        let mut effective = Self::new(transport, host, port, username, from_address)?;
+        effective.set_password(self.password_ciphertext.clone());
+        Ok(effective)
+    }
 }
 
 /// The system messages the panel sends.

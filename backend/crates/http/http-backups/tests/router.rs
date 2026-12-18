@@ -736,3 +736,53 @@ async fn a_list_permission_reads_destinations_but_cannot_create_them() {
     .await;
     assert_eq!(refused.status(), StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn backup_throttle_refuses_creations_beyond_the_limit_in_the_period() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let destination = create_destination(&app, &fixture.admin).await;
+    let destination_id = destination["id"].as_str().expect("an id");
+    let mut record = server(fixture.owner_id, fixture.node, "web");
+    record.mark_running().expect("a running server");
+    fixture
+        .harness
+        .servers
+        .create(&record)
+        .await
+        .expect("stored");
+    let server_id = record.id().to_string();
+    fixture
+        .harness
+        .state
+        .settings
+        .set_panel_settings(domain_settings::PanelSettingsUpdate {
+            backup_throttle_limit: Some(1),
+            backup_throttle_period_minutes: Some(60),
+            ..domain_settings::PanelSettingsUpdate::default()
+        })
+        .await
+        .expect("settings saved");
+
+    let create = || {
+        call(
+            &app,
+            "POST",
+            &fixture.owner,
+            "/api/v1/backups",
+            Some(serde_json::json!({
+                "server_id": server_id,
+                "destination_id": destination_id,
+                "backup_type": "full"
+            })),
+        )
+    };
+    let first = create().await;
+    assert_eq!(first.status(), StatusCode::CREATED);
+    let second = create().await;
+    assert_eq!(second.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    fixture.harness.fixed_clock.advance(61 * 60);
+    let third = create().await;
+    assert_eq!(third.status(), StatusCode::CREATED);
+}

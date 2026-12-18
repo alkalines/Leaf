@@ -900,6 +900,19 @@ pub async fn download_file(
         .download_file(server.id(), &query.path)
         .await
         .map_err(ApiError::from)?;
+    let decoded_len = STANDARD
+        .decode(&content)
+        .map_or(0, |bytes| bytes.len() as u64);
+    let limit = state
+        .settings
+        .current_panel_settings()
+        .file_edit_limit_bytes();
+    if decoded_len > limit {
+        return Err(ApiError::from(DomainError::validation(
+            "file",
+            "exceeds the file edit limit",
+        )));
+    }
     Ok(Json(DownloadedFileView {
         path: query.path,
         content_base64: content,
@@ -923,6 +936,16 @@ pub async fn upload_file(
     access
         .require(ServerPermission::FileCreate)
         .map_err(ApiError::from)?;
+    let limit = state
+        .settings
+        .current_panel_settings()
+        .file_edit_limit_bytes();
+    if request.content.len() as u64 > limit {
+        return Err(ApiError::from(DomainError::validation(
+            "file",
+            "exceeds the file edit limit",
+        )));
+    }
     let entry = state
         .tools
         .upload_file(

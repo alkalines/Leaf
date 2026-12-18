@@ -6,6 +6,10 @@ use serde::{Deserialize, Serialize};
 
 /// Everything `leaf-api` needs to run.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the configuration struct carries independent feature and security flags"
+)]
 pub struct ApiConfig {
     /// Where the HTTP listener binds.
     pub bind: String,
@@ -42,6 +46,12 @@ pub struct ApiConfig {
     pub signed_url_ttl_seconds: i64,
     /// Whether owners may edit server descriptions.
     pub editable_descriptions: bool,
+    /// Whether the panel runs in demo mode: settings are locked, token
+    /// creation is refused, and accounts keep only read-only server
+    /// permissions.
+    pub demo_mode: bool,
+    /// Whether the configuration source marks runtime settings read-only.
+    pub settings_read_only: bool,
     /// Outbound mail settings.
     pub mail: MailConfig,
 }
@@ -83,6 +93,8 @@ impl Default for ApiConfig {
             signed_url_secret: "leaf-dev-signed-url-secret".to_owned(),
             signed_url_ttl_seconds: 900,
             editable_descriptions: true,
+            demo_mode: false,
+            settings_read_only: false,
             mail: MailConfig::default(),
         }
     }

@@ -1,14 +1,18 @@
 //! The settings service: branding reads and writes, the public subset,
-//! the avatar provider gate, and theme resolution over stored settings.
+//! the avatar provider gate, theme resolution, and runtime panel settings
+//! over stored settings.
 
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 
-use domain_settings::{AvatarProviderSetting, Branding, SettingsRepository, ThemeMode};
+use domain_settings::{
+    AvatarProviderSetting, Branding, PanelSettings, SettingsRepository, ThemeMode,
+};
 use leaf_kernel::error::DomainError;
 use serde::{Deserialize, Serialize};
 
 use crate::appearance::resolve_appearance;
 use crate::assets::{AssetValidator, ImageAssetValidator};
+use crate::environment::SettingsEnvironment;
 
 /// A partial branding update; outer None leaves a field unchanged,
 /// inner None clears a nullable field (logo, favicon, forced theme).
@@ -107,15 +111,30 @@ pub struct PublicBranding {
 /// administrator extractor. This service validates and persists, and it
 /// validates before saving, so a rejected change keeps the previous value.
 pub struct SettingsService {
-    repository: Arc<dyn SettingsRepository>,
-    validator: Arc<dyn AssetValidator>,
+    pub(crate) repository: Arc<dyn SettingsRepository>,
+    pub(crate) validator: Arc<dyn AssetValidator>,
+    pub(crate) environment: RwLock<SettingsEnvironment>,
+    pub(crate) runtime: RwLock<PanelSettings>,
 }
 
 impl SettingsService {
     /// Build the service with the default image asset validator.
     #[must_use]
     pub fn new(repository: Arc<dyn SettingsRepository>) -> Self {
-        Self::with_asset_validator(repository, Arc::new(ImageAssetValidator))
+        Self::with_environment(repository, SettingsEnvironment::default())
+    }
+
+    /// Build the service with an explicit configuration environment.
+    #[must_use]
+    pub fn with_environment(
+        repository: Arc<dyn SettingsRepository>,
+        environment: SettingsEnvironment,
+    ) -> Self {
+        Self::with_asset_validator_and_environment(
+            repository,
+            Arc::new(ImageAssetValidator),
+            environment,
+        )
     }
 
     /// Build the service with a custom asset validator.
@@ -124,10 +143,76 @@ impl SettingsService {
         repository: Arc<dyn SettingsRepository>,
         validator: Arc<dyn AssetValidator>,
     ) -> Self {
+        Self::with_asset_validator_and_environment(
+            repository,
+            validator,
+            SettingsEnvironment::default(),
+        )
+    }
+
+    /// Build the service with a custom asset validator and environment.
+    #[must_use]
+    pub fn with_asset_validator_and_environment(
+        repository: Arc<dyn SettingsRepository>,
+        validator: Arc<dyn AssetValidator>,
+        environment: SettingsEnvironment,
+    ) -> Self {
         Self {
             repository,
             validator,
+            environment: RwLock::new(environment),
+            runtime: RwLock::new(PanelSettings::default()),
         }
+    }
+
+    /// The current configuration environment.
+    #[must_use]
+    pub fn environment(&self) -> SettingsEnvironment {
+        self.environment
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Replace the configuration environment.
+    pub fn set_environment(&self, environment: SettingsEnvironment) {
+        *self
+            .environment
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = environment;
+    }
+
+    /// Whether the panel runs in demo mode.
+    #[must_use]
+    pub fn demo_mode(&self) -> bool {
+        self.environment
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .demo_mode()
+    }
+
+    /// Whether the configuration source is marked read-only.
+    #[must_use]
+    pub fn read_only(&self) -> bool {
+        self.environment
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .read_only()
+    }
+
+    /// The runtime panel settings snapshot for request and background work.
+    #[must_use]
+    pub fn current_panel_settings(&self) -> PanelSettings {
+        self.runtime
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The current mail notification toggles.
+    #[must_use]
+    pub fn mail_notifications(&self) -> domain_settings::MailNotifications {
+        self.current_panel_settings().mail_notifications().clone()
     }
 
     /// Load the current branding settings.

@@ -267,6 +267,26 @@ impl ServerPermission {
             })
             .collect()
     }
+
+    /// Whether the permission only reads state.
+    #[must_use]
+    pub const fn is_read_only(self) -> bool {
+        matches!(
+            self,
+            Self::WebsocketConnect
+                | Self::FileRead
+                | Self::FileReadContent
+                | Self::BackupRead
+                | Self::BackupDownload
+                | Self::ScheduleRead
+                | Self::UserRead
+                | Self::DatabaseRead
+                | Self::AllocationRead
+                | Self::ActivityRead
+                | Self::MountRead
+                | Self::StartupRead
+        )
+    }
 }
 
 impl fmt::Display for ServerPermission {
@@ -387,6 +407,17 @@ impl ServerPermissionSet {
     #[must_use]
     pub fn all() -> Self {
         Self::new(ServerPermission::ALL.iter().copied())
+    }
+
+    /// The read-only grant used by demo accounts.
+    #[must_use]
+    pub fn read_only() -> Self {
+        Self::new(
+            ServerPermission::ALL
+                .iter()
+                .copied()
+                .filter(|permission| permission.is_read_only()),
+        )
     }
 
     /// The empty grant: websocket connect alone.

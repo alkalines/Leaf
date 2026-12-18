@@ -116,6 +116,9 @@ pub async fn create(
     State(state): State<AppState>,
     Json(request): Json<CreateApiKey>,
 ) -> Result<(StatusCode, Json<CreatedApiKey>), ApiError> {
+    if state.settings.demo_mode() {
+        return Err(ApiError::forbidden());
+    }
     let service = keys(&state)?;
     let scope = parse_scope(&request.scope)?;
     let expires_at = parse_expiry(request.expires_at.as_deref())?;
@@ -239,6 +242,9 @@ pub async fn create_organization(
     Path(id): Path<String>,
     Json(request): Json<CreateApiKey>,
 ) -> Result<(StatusCode, Json<CreatedApiKey>), ApiError> {
+    if state.settings.demo_mode() {
+        return Err(ApiError::forbidden());
+    }
     let service = keys(&state)?;
     let organization = parse_org(&id)?;
     let scope = parse_scope(&request.scope)?;

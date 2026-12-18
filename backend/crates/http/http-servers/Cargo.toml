@@ -36,6 +36,8 @@ http-sessions.workspace = true
 http-users.workspace = true
 domain-nodes = { workspace = true, features = ["fakes"] }
 domain-operations.workspace = true
+domain-settings.workspace = true
+app-settings.workspace = true
 domain-servers = { workspace = true, features = ["fakes"] }
 domain-media = { workspace = true, features = ["fakes"] }
 tower.workspace = true

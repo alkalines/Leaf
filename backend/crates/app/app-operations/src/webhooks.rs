@@ -125,8 +125,8 @@ pub struct WebhookService {
     clock: Arc<dyn Clock>,
     dispatcher: Arc<dyn WebhookDispatcher>,
     types: Vec<WebhookType>,
-    timeout: Duration,
-    retention_days: i64,
+    timeout: std::sync::atomic::AtomicU64,
+    retention_days: std::sync::atomic::AtomicI64,
 }
 
 impl WebhookService {
@@ -155,23 +155,48 @@ impl WebhookService {
                     max_retries: 2,
                 },
             ],
-            timeout: Duration::from_secs(5),
-            retention_days: 30,
+            timeout: std::sync::atomic::AtomicU64::new(5),
+            retention_days: std::sync::atomic::AtomicI64::new(30),
         }
     }
 
     /// Set the delivery timeout.
     #[must_use]
-    pub fn with_timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
+    pub fn with_timeout(self, timeout: Duration) -> Self {
+        self.set_timeout(timeout);
         self
+    }
+
+    /// Set the delivery timeout at runtime.
+    pub fn set_timeout(&self, timeout: Duration) {
+        self.timeout
+            .store(timeout.as_secs(), std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The delivery timeout.
+    #[must_use]
+    pub fn timeout(&self) -> Duration {
+        Duration::from_secs(self.timeout.load(std::sync::atomic::Ordering::SeqCst))
     }
 
     /// Set the delivery retention in days.
     #[must_use]
-    pub fn with_retention(mut self, days: i64) -> Self {
-        self.retention_days = days;
+    pub fn with_retention(self, days: i64) -> Self {
+        self.set_retention(days);
         self
+    }
+
+    /// Set the delivery retention in days at runtime.
+    pub fn set_retention(&self, days: i64) {
+        self.retention_days
+            .store(days, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The delivery retention in days.
+    #[must_use]
+    pub fn retention_days(&self) -> i64 {
+        self.retention_days
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// The registered webhook types.
@@ -389,7 +414,7 @@ impl WebhookService {
             }
             if attempt < max_retries {
                 let backoff = self
-                    .timeout
+                    .timeout()
                     .min(Duration::from_millis(50 * u64::from(attempt + 1)));
                 tokio::time::sleep(backoff).await;
             }
@@ -416,7 +441,7 @@ impl WebhookService {
     /// Propagates storage failures.
     pub async fn prune(&self) -> Result<u64, DomainError> {
         let cutoff = self.clock.now()
-            - jiff::SignedDuration::from_hours(self.retention_days.saturating_mul(24));
+            - jiff::SignedDuration::from_hours(self.retention_days().saturating_mul(24));
         self.repository.prune_deliveries(cutoff).await
     }
 }

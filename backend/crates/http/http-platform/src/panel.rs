@@ -360,6 +360,9 @@ pub async fn check_update(
     State(state): State<AppState>,
 ) -> Result<Json<UpdateView>, ApiError> {
     actor.require(Permission::PanelView)?;
+    if state.settings.demo_mode() {
+        return Err(ApiError::forbidden());
+    }
     let manifest = state.panel.check_update().await.map_err(ApiError::from)?;
     Ok(Json(UpdateView {
         available: manifest.is_some(),
@@ -379,6 +382,9 @@ pub async fn apply_update(
     State(state): State<AppState>,
 ) -> Result<Json<UpdateAppliedView>, ApiError> {
     actor.require(Permission::PanelUpdate)?;
+    if state.settings.demo_mode() {
+        return Err(ApiError::forbidden());
+    }
     let version = state
         .panel
         .apply_update(actor.user_id)
@@ -855,6 +861,9 @@ pub async fn test_mail_transport(
     State(state): State<AppState>,
 ) -> Result<StatusCode, ApiError> {
     actor.require(Permission::EmailUpdate)?;
+    if state.settings.demo_mode() {
+        return Err(ApiError::forbidden());
+    }
     state
         .panel
         .test_email_transport()

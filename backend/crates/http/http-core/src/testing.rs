@@ -511,6 +511,7 @@ impl Harness {
             email_templates,
             servers: servers.clone(),
             update_key: "test-update-key".to_owned(),
+            mail_overrides: std::collections::BTreeMap::new(),
         }));
         let organization_repo =
             Arc::new(domain_organizations::fakes::InMemoryOrganizationRepository::default());
