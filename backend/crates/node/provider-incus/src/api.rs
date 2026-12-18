@@ -510,21 +510,29 @@ impl IncusApi {
 
     /// Create a backup of one instance and return its name.
     ///
+    /// `expires_at` is an RFC 3339 timestamp after which Incus deletes the
+    /// backup on its own.
+    ///
     /// # Errors
     ///
     /// Returns [`IncusError`] when Incus refuses or cannot be reached.
-    pub async fn create_backup(&self, name: &str, backup: &str) -> Result<(), IncusError> {
-        self.request(
-            "POST",
-            &format!("/instances/{name}/backups"),
-            Some(serde_json::json!({
-                "name": backup,
-                "instance_only": true,
-                "optimized_storage": false,
-            })),
-        )
-        .await
-        .map(|_| ())
+    pub async fn create_backup(
+        &self,
+        name: &str,
+        backup: &str,
+        expires_at: Option<&str>,
+    ) -> Result<(), IncusError> {
+        let mut body = serde_json::json!({
+            "name": backup,
+            "instance_only": true,
+            "optimized_storage": false,
+        });
+        if let Some(expires_at) = expires_at {
+            body["expires_at"] = serde_json::Value::String(expires_at.to_owned());
+        }
+        self.request("POST", &format!("/instances/{name}/backups"), Some(body))
+            .await
+            .map(|_| ())
     }
 
     /// Download one instance backup archive.
@@ -557,6 +565,21 @@ impl IncusApi {
         self.request(
             "DELETE",
             &format!("/instances/{name}/backups/{backup}"),
+            None,
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Restore one instance from one of its backups.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IncusError`] when Incus refuses or cannot be reached.
+    pub async fn restore_backup(&self, name: &str, backup: &str) -> Result<(), IncusError> {
+        self.request(
+            "POST",
+            &format!("/instances/{name}/backups/{backup}?action=restore"),
             None,
         )
         .await

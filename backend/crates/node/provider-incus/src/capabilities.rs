@@ -5,7 +5,11 @@
 //! so a fake transport can assert the exact requests a provider sends. An
 //! operation Incus does not expose answers [`DomainError::Unsupported`].
 
-use agent_core::backups::BackupProvider;
+use agent_core::backups::{
+    BackupArchive, BackupProgressSink, BackupProvider, BackupStatus, BackupStore,
+    CreateBackupRequest, DeleteBackupRequest, DownloadBackupRequest, RestoreBackupRequest,
+    STORE_NODE_LOCAL,
+};
 use agent_core::console::{ConsoleProvider, VncSession};
 use agent_core::exec::{ExecOutput, ExecProvider};
 use agent_core::lifecycle::{
@@ -30,6 +34,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use leaf_kernel::error::DomainError;
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::api::IncusError;
 use crate::provider::{ActiveTransfer, IncusProvider, TransferKind};
@@ -46,6 +51,78 @@ fn domain_error(error: &IncusError) -> DomainError {
             DomainError::unavailable(detail.clone())
         }
     }
+}
+
+/// The Incus backup name for a panel backup id.
+///
+/// Incus names a backup inside its instance, so the panel's id is mapped to a
+/// stable, prefixed name with only the characters Incus accepts.
+fn backup_name(backup_id: &str) -> String {
+    let mut name = String::with_capacity(backup_id.len() + 12);
+    name.push_str("leaf-backup-");
+    for ch in backup_id.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+            name.push(ch);
+        } else {
+            name.push('-');
+        }
+    }
+    name
+}
+
+/// The Incus backup name a delete, restore, or download addresses.
+fn backup_name_for(backup_id: &str, location: &str) -> Result<String, DomainError> {
+    if !backup_id.trim().is_empty() {
+        return Ok(backup_name(backup_id));
+    }
+    let name = location.rsplit('/').next().unwrap_or_default().trim();
+    if name.is_empty() {
+        return Err(DomainError::validation("location", "must name a backup"));
+    }
+    Ok(name.to_owned())
+}
+
+/// Incus keeps backups inside the daemon on its node.
+fn require_node_local_store(store: &BackupStore) -> Result<(), DomainError> {
+    if store.schema() == STORE_NODE_LOCAL {
+        Ok(())
+    } else {
+        Err(DomainError::unsupported(format!(
+            "backup store schema `{}` on incus",
+            store.schema()
+        )))
+    }
+}
+
+/// The SHA-256 checksum of an archive as lowercase hex.
+fn sha256_hex(bytes: &[u8]) -> String {
+    let mut checksum = String::with_capacity(64);
+    for byte in Sha256::digest(bytes) {
+        use std::fmt::Write as _;
+        let _ = write!(checksum, "{byte:02x}");
+    }
+    checksum
+}
+
+/// The current time in milliseconds since the Unix epoch.
+fn now_unix_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| {
+            i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
+        })
+}
+
+/// The Incus name of an instance, refusing an unknown one before the store is
+/// inspected.
+async fn instance_name(provider: &IncusProvider, id: &ExternalId) -> Result<String, DomainError> {
+    let name = IncusProvider::name_of(id);
+    provider
+        .api()
+        .request("GET", &format!("/instances/{name}"), None)
+        .await
+        .map_err(|error| domain_error(&error))?;
+    Ok(name)
 }
 
 /// The metadata array of a recursive list response.
@@ -1144,7 +1221,94 @@ impl ExecProvider for IncusProvider {
 #[async_trait]
 impl BackupProvider for IncusProvider {
     fn supports_backups(&self) -> bool {
-        false
+        true
+    }
+
+    async fn create_backup(
+        &self,
+        id: &ExternalId,
+        request: CreateBackupRequest,
+        mut progress: Box<dyn BackupProgressSink>,
+    ) -> Result<BackupArchive, DomainError> {
+        if request.backup_id.trim().is_empty() {
+            return Err(DomainError::validation("backup_id", "must not be blank"));
+        }
+        if request.name.trim().is_empty() {
+            return Err(DomainError::validation("name", "must not be blank"));
+        }
+        let name = instance_name(self, id).await?;
+        require_node_local_store(&request.store)?;
+        let backup = backup_name(&request.backup_id);
+        progress.step("creating the backup", Some(30)).await;
+        self.api()
+            .create_backup(&name, &backup, None)
+            .await
+            .map_err(|error| domain_error(&error))?;
+        // The archive is exported once to measure it and checksum it; the
+        // panel reports both with the storage location inside Incus.
+        let archive = match self.api().export_backup_file(&name, &backup).await {
+            Ok(archive) => archive,
+            Err(error) => {
+                let _ = self.api().delete_backup(&name, &backup).await;
+                return Err(domain_error(&error));
+            }
+        };
+        let size_bytes = u64::try_from(archive.len()).unwrap_or(u64::MAX);
+        let checksum = sha256_hex(&archive);
+        progress.step("the backup completed", Some(100)).await;
+        Ok(BackupArchive {
+            backup_id: request.backup_id,
+            status: BackupStatus::Successful,
+            size_bytes,
+            checksum,
+            location: format!("{name}/{backup}"),
+            completed_at_unix_ms: now_unix_ms(),
+        })
+    }
+
+    async fn delete_backup(
+        &self,
+        id: &ExternalId,
+        request: DeleteBackupRequest,
+    ) -> Result<(), DomainError> {
+        let name = instance_name(self, id).await?;
+        require_node_local_store(&request.store)?;
+        let location = request.store.require_location()?;
+        let backup = backup_name_for(&request.backup_id, location)?;
+        self.api()
+            .delete_backup(&name, &backup)
+            .await
+            .map_err(|error| domain_error(&error))
+    }
+
+    async fn restore_backup(
+        &self,
+        id: &ExternalId,
+        request: RestoreBackupRequest,
+    ) -> Result<(), DomainError> {
+        let name = instance_name(self, id).await?;
+        require_node_local_store(&request.store)?;
+        let location = request.store.require_location()?;
+        let backup = backup_name_for(&request.backup_id, location)?;
+        self.api()
+            .restore_backup(&name, &backup)
+            .await
+            .map_err(|error| domain_error(&error))
+    }
+
+    async fn download_backup(
+        &self,
+        id: &ExternalId,
+        request: DownloadBackupRequest,
+    ) -> Result<Vec<u8>, DomainError> {
+        let name = instance_name(self, id).await?;
+        require_node_local_store(&request.store)?;
+        let location = request.store.require_location()?;
+        let backup = backup_name_for(&request.backup_id, location)?;
+        self.api()
+            .export_backup_file(&name, &backup)
+            .await
+            .map_err(|error| domain_error(&error))
     }
 }
 
@@ -1175,7 +1339,7 @@ impl TransferProvider for IncusProvider {
         progress.step("exporting the instance", Some(30)).await;
         let result = async {
             self.api()
-                .create_backup(&name, &backup)
+                .create_backup(&name, &backup, None)
                 .await
                 .map_err(|error| domain_error(&error))?;
             if cancelled.load(Ordering::SeqCst) {

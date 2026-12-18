@@ -7,14 +7,20 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+use agent_core::backups::{
+    BackupProvider, BackupStatus, BackupStore, CreateBackupRequest, DeleteBackupRequest,
+    DownloadBackupRequest, RecordingBackupSink, RestoreBackupRequest, STORE_NODE_LOCAL,
+    run_backup_contract,
+};
 use agent_core::console::{ConsoleProvider, run_console_contract};
+use agent_core::kind::InstanceKind;
 use agent_core::lifecycle::{
     LifecycleProvider, MigrateDiskRequest, MigrateRequest, run_lifecycle_contract,
 };
 use agent_core::media::run_media_contract;
 use agent_core::network::run_network_contract;
 use agent_core::passthrough::run_passthrough_contract;
-use agent_core::provider::{ExternalId, RecordingSink};
+use agent_core::provider::{ExternalId, InstanceProvider, RecordingSink};
 use agent_core::storage::run_storage_contract;
 use agent_core::transfer::{ExportRequest, ImportRequest, TransferProvider};
 use async_trait::async_trait;
@@ -31,6 +37,8 @@ type Recorded = (String, String, Option<serde_json::Value>);
 struct FakeIncus {
     requests: Arc<Mutex<Vec<Recorded>>>,
     instance: Arc<Mutex<serde_json::Value>>,
+    backups: Arc<Mutex<BTreeMap<String, Vec<String>>>>,
+    missing_instances: Arc<Mutex<Vec<String>>>,
     export_started: Option<Arc<tokio::sync::Notify>>,
     export_release: Option<Arc<tokio::sync::Notify>>,
 }
@@ -42,6 +50,8 @@ impl Default for FakeIncus {
             instance: Arc::new(Mutex::new(serde_json::json!({
                 "metadata": { "status": "Running", "config": {} },
             }))),
+            backups: Arc::default(),
+            missing_instances: Arc::default(),
             export_started: None,
             export_release: None,
         }
@@ -62,9 +72,135 @@ impl FakeIncus {
         self
     }
 
+    fn with_missing_instance(self, name: &str) -> Self {
+        self.missing_instances
+            .lock()
+            .expect("not poisoned")
+            .push(name.to_owned());
+        self
+    }
+
     fn recorded(&self) -> Vec<Recorded> {
         self.requests.lock().expect("not poisoned").clone()
     }
+
+    fn instance_missing(&self, path: &str) -> bool {
+        let Some(rest) = path.strip_prefix("/instances/") else {
+            return false;
+        };
+        let instance = rest.split(['/', '?']).next().unwrap_or_default();
+        self.missing_instances
+            .lock()
+            .expect("not poisoned")
+            .iter()
+            .any(|missing| missing == instance)
+    }
+
+    fn has_backup(&self, instance: &str, backup: &str) -> bool {
+        self.backups
+            .lock()
+            .expect("not poisoned")
+            .get(instance)
+            .is_some_and(|names| names.iter().any(|name| name == backup))
+    }
+
+    fn add_backup(&self, instance: &str, backup: &str) -> bool {
+        let mut backups = self.backups.lock().expect("not poisoned");
+        let names = backups.entry(instance.to_owned()).or_default();
+        if names.iter().any(|name| name == backup) {
+            return false;
+        }
+        names.push(backup.to_owned());
+        true
+    }
+
+    fn remove_backup(&self, instance: &str, backup: &str) -> bool {
+        let mut backups = self.backups.lock().expect("not poisoned");
+        let Some(names) = backups.get_mut(instance) else {
+            return false;
+        };
+        let before = names.len();
+        names.retain(|name| name != backup);
+        names.len() != before
+    }
+
+    fn backup_request(
+        &self,
+        method: &str,
+        path: &str,
+        instance: &str,
+        backup: Option<&str>,
+        body: Option<&serde_json::Value>,
+    ) -> Option<Result<serde_json::Value, IncusError>> {
+        let refused = |status: u16, detail: &str| {
+            Some(Err(IncusError::Refused {
+                status,
+                detail: detail.to_owned(),
+            }))
+        };
+        match (method, backup) {
+            ("POST", None) => {
+                let name = body
+                    .and_then(|body| body.get("name"))
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default();
+                if !self.add_backup(instance, name) {
+                    return refused(409, "the backup already exists");
+                }
+                Some(Ok(serde_json::json!({
+                    "operation": "/1.0/operations/op-backup",
+                })))
+            }
+            ("GET", None) => {
+                let names = self
+                    .backups
+                    .lock()
+                    .expect("not poisoned")
+                    .get(instance)
+                    .cloned()
+                    .unwrap_or_default();
+                let metadata: Vec<serde_json::Value> = names
+                    .into_iter()
+                    .map(|name| serde_json::json!({ "name": name, "instance_only": true }))
+                    .collect();
+                Some(Ok(serde_json::json!({ "metadata": metadata })))
+            }
+            ("POST", Some(backup)) if path.ends_with("?action=restore") => {
+                if !self.has_backup(instance, backup) {
+                    return refused(404, "no such backup");
+                }
+                Some(Ok(serde_json::json!({
+                    "operation": "/1.0/operations/op-restore",
+                })))
+            }
+            ("DELETE", Some(backup)) => {
+                if !self.remove_backup(instance, backup) {
+                    return refused(404, "no such backup");
+                }
+                Some(Ok(serde_json::json!({ "metadata": {} })))
+            }
+            ("GET", Some(backup)) => {
+                if !self.has_backup(instance, backup) {
+                    return refused(404, "no such backup");
+                }
+                Some(Ok(serde_json::json!({
+                    "metadata": { "name": backup, "instance_only": true },
+                })))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Split `/instances/{instance}/backups[/{backup}...]` into its parts.
+fn backup_path(path: &str) -> Option<(&str, Option<&str>)> {
+    let rest = path.strip_prefix("/instances/")?;
+    let (instance, tail) = rest.split_once("/backups")?;
+    let backup = tail
+        .strip_prefix('/')
+        .and_then(|tail| tail.split(['/', '?']).next())
+        .filter(|backup| !backup.is_empty());
+    Some((instance, backup))
 }
 
 #[async_trait]
@@ -105,7 +241,18 @@ impl IncusTransport for FakeIncus {
         path: &str,
         body: Option<serde_json::Value>,
     ) -> Result<serde_json::Value, IncusError> {
-        self.record(method, path, body);
+        self.record(method, path, body.clone());
+        if self.instance_missing(path) {
+            return Err(IncusError::Refused {
+                status: 404,
+                detail: "no such instance".to_owned(),
+            });
+        }
+        if let Some((instance, backup)) = backup_path(path)
+            && let Some(answer) = self.backup_request(method, path, instance, backup, body.as_ref())
+        {
+            return answer;
+        }
         match (method, path) {
             ("GET", "/images?recursion=1") => Ok(serde_json::json!({
                 "metadata": [{ "fingerprint": "abc", "aliases": [{ "name": "alpine" }], "size": 1024 }],
@@ -188,7 +335,25 @@ impl IncusTransport for FakeIncus {
         _body: Option<Vec<u8>>,
     ) -> Result<IncusFileResponse, IncusError> {
         self.record(method, path, None);
+        if self.instance_missing(path) {
+            return Err(IncusError::Refused {
+                status: 404,
+                detail: "no such instance".to_owned(),
+            });
+        }
         if method == "GET" && path.ends_with("/export") {
+            let Some((instance, Some(backup))) = backup_path(path) else {
+                return Err(IncusError::Refused {
+                    status: 404,
+                    detail: "no such backup".to_owned(),
+                });
+            };
+            if !self.has_backup(instance, backup) {
+                return Err(IncusError::Refused {
+                    status: 404,
+                    detail: "no such backup".to_owned(),
+                });
+            }
             if let Some(started) = &self.export_started {
                 started.notify_one();
             }
@@ -851,4 +1016,104 @@ async fn cancel_transfer_stops_an_active_export_and_discards_its_backup() {
         .cancel_transfer(&ExternalId::new("abc"))
         .await
         .expect("cancelling an idle instance is a no-op");
+}
+
+#[tokio::test]
+async fn the_backup_contract_holds_over_the_fake_transport() {
+    let fake = FakeIncus::default().with_missing_instance("leaf-missing");
+    let provider = provider_with(fake);
+    run_backup_contract(
+        move || {
+            let instance: Arc<dyn InstanceProvider> = Arc::new(Clone::clone(&provider));
+            let backups: Arc<dyn BackupProvider> = Arc::new(Clone::clone(&provider));
+            (instance, backups)
+        },
+        InstanceKind::Container,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn backups_create_export_restore_and_delete_through_incus() {
+    let fake = FakeIncus::default();
+    let provider = provider_with(fake.clone());
+    let id = ExternalId::new("abc");
+    let store = BackupStore::new(STORE_NODE_LOCAL, BTreeMap::new(), "").expect("a store");
+
+    let archive = provider
+        .create_backup(
+            &id,
+            CreateBackupRequest {
+                backup_id: "backup-1".to_owned(),
+                name: "nightly".to_owned(),
+                ignored_files: Vec::new(),
+                include_configuration: false,
+                configuration: Vec::new(),
+                store,
+            },
+            Box::new(RecordingBackupSink::default()),
+        )
+        .await
+        .expect("the backup is created");
+    assert_eq!(archive.status, BackupStatus::Successful);
+    assert_eq!(archive.size_bytes, 13);
+    assert_eq!(archive.location, "leaf-abc/leaf-backup-backup-1");
+    assert_eq!(archive.checksum.len(), 64);
+
+    let stored = BackupStore::new(STORE_NODE_LOCAL, BTreeMap::new(), archive.location.clone())
+        .expect("the store location");
+    let downloaded = provider
+        .download_backup(
+            &id,
+            DownloadBackupRequest {
+                backup_id: "backup-1".to_owned(),
+                store: stored.clone(),
+            },
+        )
+        .await
+        .expect("the archive downloads");
+    assert_eq!(downloaded, b"archive-bytes");
+
+    BackupProvider::restore_backup(
+        &provider,
+        &id,
+        RestoreBackupRequest {
+            backup_id: "backup-1".to_owned(),
+            store: stored.clone(),
+            truncate: true,
+        },
+    )
+    .await
+    .expect("the backup restores");
+
+    provider
+        .delete_backup(
+            &id,
+            DeleteBackupRequest {
+                backup_id: "backup-1".to_owned(),
+                store: stored,
+            },
+        )
+        .await
+        .expect("the backup deletes");
+
+    let recorded = fake.recorded();
+    let (_, _, body) = recorded
+        .iter()
+        .find(|(method, path, _)| method == "POST" && path == "/instances/leaf-abc/backups")
+        .expect("the backup is created");
+    let body = body.as_ref().expect("a body");
+    assert_eq!(body["name"], "leaf-backup-backup-1");
+    assert_eq!(body["instance_only"], true);
+    assert_eq!(body["optimized_storage"], false);
+    assert!(recorded.iter().any(|(method, path, _)| {
+        method == "GET" && path == "/instances/leaf-abc/backups/leaf-backup-backup-1/export"
+    }));
+    assert!(recorded.iter().any(|(method, path, _)| {
+        method == "POST"
+            && path == "/instances/leaf-abc/backups/leaf-backup-backup-1?action=restore"
+    }));
+    assert!(recorded.iter().any(|(method, path, _)| {
+        method == "DELETE" && path == "/instances/leaf-abc/backups/leaf-backup-backup-1"
+    }));
 }
