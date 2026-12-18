@@ -4,6 +4,7 @@
 //! future client is a local change. The transport is a trait, so the provider's
 //! contract suite runs over a fake and only the real client touches the socket.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -55,6 +56,39 @@ pub struct IncusInstance {
 pub struct IncusOperation {
     /// The operation's id, the last segment of its URL.
     pub id: String,
+}
+
+/// The kind of entry the Incus file API reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IncusFileKind {
+    /// A regular file.
+    File,
+    /// A directory.
+    Directory,
+    /// A symbolic link.
+    Symlink,
+}
+
+/// One file or directory as the Incus file API reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IncusFileMeta {
+    /// What kind of entry it is.
+    pub kind: IncusFileKind,
+    /// The octal mode text, for example `0644`.
+    pub mode: String,
+    /// Size in bytes; zero for directories.
+    pub size_bytes: u64,
+    /// Modification time in milliseconds since the Unix epoch.
+    pub modified_at_unix_ms: i64,
+}
+
+/// A raw answer from the Incus file API.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IncusFileResponse {
+    /// Response headers, keyed by lowercase name.
+    pub headers: BTreeMap<String, String>,
+    /// The raw response body.
+    pub body: Vec<u8>,
 }
 
 /// What a create asks Incus for.
@@ -163,6 +197,27 @@ pub trait IncusTransport: Send + Sync {
         Err(IncusError::Refused {
             status: 501,
             detail: "the transport does not serve text responses".to_owned(),
+        })
+    }
+    /// Perform one raw request against the Incus file API and return the
+    /// response headers and bytes.
+    ///
+    /// The file API answers raw bytes (or a JSON directory listing) instead of
+    /// the standard JSON envelope, so it does not fit [`Self::request`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IncusError`] when Incus refuses or cannot be reached.
+    async fn file_request(
+        &self,
+        _method: &str,
+        _path: &str,
+        _headers: &[(String, String)],
+        _body: Option<Vec<u8>>,
+    ) -> Result<IncusFileResponse, IncusError> {
+        Err(IncusError::Refused {
+            status: 501,
+            detail: "the transport does not serve file requests".to_owned(),
         })
     }
 }
@@ -323,6 +378,195 @@ impl IncusApi {
     pub async fn text(&self, method: &str, path: &str) -> Result<String, IncusError> {
         self.transport.request_text(method, path).await
     }
+
+    /// The query string path for one file inside an instance.
+    fn file_query(instance: &str, path: &str) -> String {
+        let encoded: String = url::form_urlencoded::byte_serialize(path.as_bytes()).collect();
+        format!("/instances/{instance}/files?path={encoded}")
+    }
+
+    /// Read one file or list one directory through the file API.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IncusError`] when Incus refuses or cannot be reached.
+    pub async fn file_get(
+        &self,
+        instance: &str,
+        path: &str,
+    ) -> Result<(IncusFileMeta, Vec<u8>), IncusError> {
+        let response = self
+            .transport
+            .file_request("GET", &Self::file_query(instance, path), &[], None)
+            .await?;
+        let mut meta = file_meta_from_headers(&response.headers);
+        if meta.kind == IncusFileKind::File {
+            meta.size_bytes = u64::try_from(response.body.len()).unwrap_or(u64::MAX);
+        }
+        Ok((meta, response.body))
+    }
+
+    /// Read the metadata of one entry through the file API.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IncusError`] when Incus refuses or cannot be reached.
+    pub async fn file_head(&self, instance: &str, path: &str) -> Result<IncusFileMeta, IncusError> {
+        let response = self
+            .transport
+            .file_request("HEAD", &Self::file_query(instance, path), &[], None)
+            .await?;
+        Ok(file_meta_from_headers(&response.headers))
+    }
+
+    /// Create or overwrite one file through the file API.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IncusError`] when Incus refuses or cannot be reached.
+    pub async fn file_write(
+        &self,
+        instance: &str,
+        path: &str,
+        content: &[u8],
+        mode: &str,
+    ) -> Result<(), IncusError> {
+        let headers = vec![
+            ("X-Incus-type".to_owned(), "file".to_owned()),
+            ("X-Incus-write".to_owned(), "overwrite".to_owned()),
+            ("X-Incus-mode".to_owned(), mode.to_owned()),
+        ];
+        self.transport
+            .file_request(
+                "POST",
+                &Self::file_query(instance, path),
+                &headers,
+                Some(content.to_vec()),
+            )
+            .await
+            .map(|_| ())
+    }
+
+    /// Create one directory through the file API.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IncusError`] when Incus refuses or cannot be reached.
+    pub async fn file_mkdir(
+        &self,
+        instance: &str,
+        path: &str,
+        mode: &str,
+    ) -> Result<(), IncusError> {
+        let headers = vec![
+            ("X-Incus-type".to_owned(), "directory".to_owned()),
+            ("X-Incus-write".to_owned(), "overwrite".to_owned()),
+            ("X-Incus-mode".to_owned(), mode.to_owned()),
+        ];
+        self.transport
+            .file_request("POST", &Self::file_query(instance, path), &headers, None)
+            .await
+            .map(|_| ())
+    }
+
+    /// Create one symbolic link through the file API.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IncusError`] when Incus refuses or cannot be reached.
+    pub async fn file_symlink(
+        &self,
+        instance: &str,
+        path: &str,
+        target: &str,
+    ) -> Result<(), IncusError> {
+        let headers = vec![
+            ("X-Incus-type".to_owned(), "symlink".to_owned()),
+            ("X-Incus-write".to_owned(), "overwrite".to_owned()),
+        ];
+        self.transport
+            .file_request(
+                "POST",
+                &Self::file_query(instance, path),
+                &headers,
+                Some(target.as_bytes().to_vec()),
+            )
+            .await
+            .map(|_| ())
+    }
+
+    /// Delete one entry and its contents through the file API.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`IncusError`] when Incus refuses or cannot be reached.
+    pub async fn file_delete(&self, instance: &str, path: &str) -> Result<(), IncusError> {
+        let headers = vec![("X-Incus-force".to_owned(), "true".to_owned())];
+        self.transport
+            .file_request("DELETE", &Self::file_query(instance, path), &headers, None)
+            .await
+            .map(|_| ())
+    }
+}
+
+/// Read the file metadata from the headers the file API returns.
+fn file_meta_from_headers(headers: &BTreeMap<String, String>) -> IncusFileMeta {
+    let kind = match headers.get("x-incus-type").map(String::as_str) {
+        Some("directory") => IncusFileKind::Directory,
+        Some("symlink") => IncusFileKind::Symlink,
+        _ => IncusFileKind::File,
+    };
+    let mode = headers.get("x-incus-mode").cloned().unwrap_or_default();
+    let size_bytes = headers
+        .get("content-length")
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0);
+    let modified_at_unix_ms = headers
+        .get("x-incus-modified")
+        .map_or(0, |text| parse_incus_modified(text));
+
+    IncusFileMeta {
+        kind,
+        mode,
+        size_bytes,
+        modified_at_unix_ms,
+    }
+}
+
+/// Parse the modification time Incus writes in `X-Incus-modified`.
+///
+/// Incus formats it as Go's `time.Time.String()` in UTC, for example
+/// `2026-12-17 21:00:00.123456789 +0000 UTC`. Only the date and time are
+/// needed; the zone is always UTC.
+fn parse_incus_modified(text: &str) -> i64 {
+    if text.len() < 19 {
+        return 0;
+    }
+    let field = |range: std::ops::Range<usize>| -> Option<i64> {
+        text.get(range).and_then(|part| part.parse().ok())
+    };
+    let (Some(year), Some(month), Some(day), Some(hour), Some(minute), Some(second)) = (
+        field(0..4),
+        field(5..7),
+        field(8..10),
+        field(11..13),
+        field(14..16),
+        field(17..19),
+    ) else {
+        return 0;
+    };
+    let days = days_from_civil(year, month, day);
+    (days * 86_400 + hour * 3_600 + minute * 60 + second) * 1000
+}
+
+/// Days since the Unix epoch for a civil date, after Howard Hinnant's algorithm.
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let day_of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
 }
 
 #[cfg(test)]

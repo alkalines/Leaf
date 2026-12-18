@@ -6,6 +6,7 @@
 //! fork's own HTTP surface.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use agent_core::console::{ConsoleProvider, VncSession};
@@ -34,13 +35,19 @@ use leaf_kernel::error::DomainError;
 use serde_json::{Value, json};
 use wings_shim::{InstallScript, ServerRecord, Shim};
 
+use crate::files::{HttpFetcher, UrlFetcher};
 use crate::{WingsClient, WingsError};
+
+/// The default directory Wings keeps server files in.
+const DEFAULT_DATA_DIRECTORY: &str = "/var/lib/pelican/volumes";
 
 /// The provider that hosts game servers on the Wings fork.
 #[derive(Clone)]
 pub struct WingsProvider {
     client: WingsClient,
     shim: Shim,
+    data_directory: PathBuf,
+    fetcher: Arc<dyn UrlFetcher>,
     servers: Arc<Mutex<BTreeMap<String, ServerState>>>,
 }
 
@@ -59,8 +66,34 @@ impl WingsProvider {
         Self {
             client,
             shim,
+            data_directory: PathBuf::from(DEFAULT_DATA_DIRECTORY),
+            fetcher: Arc::new(HttpFetcher),
             servers: Arc::new(Mutex::new(BTreeMap::new())),
         }
+    }
+
+    /// Use `directory` as the parent of every server's base directory.
+    #[must_use]
+    pub fn with_data_directory(mut self, directory: impl Into<PathBuf>) -> Self {
+        self.data_directory = directory.into();
+        self
+    }
+
+    /// Replace the HTTP client used to pull remote files into a server.
+    #[must_use]
+    pub fn with_url_fetcher(mut self, fetcher: Arc<dyn UrlFetcher>) -> Self {
+        self.fetcher = fetcher;
+        self
+    }
+
+    /// The base directory for one server's files.
+    pub(crate) fn server_root(&self, id: &ExternalId) -> PathBuf {
+        self.data_directory.join(id.as_str())
+    }
+
+    /// The HTTP client used to pull remote files into a server.
+    pub(crate) fn fetcher(&self) -> &Arc<dyn UrlFetcher> {
+        &self.fetcher
     }
 
     fn servers(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, ServerState>> {
@@ -292,6 +325,14 @@ impl InstanceProvider for WingsProvider {
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         }
 
+        if let Err(error) = std::fs::create_dir_all(self.data_directory.join(&uuid)) {
+            let error =
+                DomainError::unavailable(format!("cannot create the server directory: {error}"));
+            progress.failed(&error).await;
+
+            return Err(error);
+        }
+
         progress.step("the server is running", Some(90)).await;
 
         self.servers()
@@ -368,7 +409,6 @@ impl InstanceProvider for WingsProvider {
 }
 
 impl agent_core::ExecProvider for WingsProvider {}
-impl agent_core::FileProvider for WingsProvider {}
 impl agent_core::BackupProvider for WingsProvider {}
 
 #[async_trait]
@@ -849,6 +889,20 @@ mod tests {
         }
     }
 
+    fn temp_directory(label: &str) -> PathBuf {
+        let directory =
+            std::env::temp_dir().join(format!("leaf-wings-{label}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).expect("the test directory is created");
+        directory
+    }
+
+    fn provider_with_directory(fake: FakeFork, directory: PathBuf) -> WingsProvider {
+        let transport: Arc<dyn WingsTransport> = Arc::new(fake);
+        let client = WingsClient::new(transport);
+        let shim = Shim::new(wings_shim::Credentials::new("id", "token"));
+        WingsProvider::new(client, shim).with_data_directory(directory)
+    }
+
     fn provider(fake: FakeFork) -> WingsProvider {
         let transport: Arc<dyn WingsTransport> = Arc::new(fake);
         let client = WingsClient::new(transport);
@@ -856,11 +910,24 @@ mod tests {
         WingsProvider::new(client, shim)
     }
 
+    #[cfg(unix)]
+    struct FakeFetcher;
+
+    #[cfg(unix)]
+    #[async_trait]
+    impl UrlFetcher for FakeFetcher {
+        async fn fetch(&self, url: &str, _header: &str) -> Result<Vec<u8>, String> {
+            Ok(format!("pulled from {url}").into_bytes())
+        }
+    }
+
     #[tokio::test]
     async fn create_publishes_the_configuration_to_the_shim() {
         let shim = Shim::new(wings_shim::Credentials::new("id", "token"));
         let transport: Arc<dyn WingsTransport> = Arc::new(FakeFork::default());
-        let provider = WingsProvider::new(WingsClient::new(transport), shim.clone());
+        let directory = temp_directory("create");
+        let provider = WingsProvider::new(WingsClient::new(transport), shim.clone())
+            .with_data_directory(directory.clone());
         let spec = InstanceSpec::new(
             InstanceKind::Game,
             1,
@@ -885,17 +952,44 @@ mod tests {
         );
         let record = shim.state_of(id.as_str()).expect("published");
         assert_eq!(record, InstanceState::Stopped);
+        assert!(
+            directory.join(id.as_str()).is_dir(),
+            "the server base directory is created"
+        );
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[tokio::test]
     async fn the_contract_holds_over_the_fake_fork() {
-        let provider = provider(FakeFork::default());
+        let directory = temp_directory("contract");
+        let provider = provider_with_directory(FakeFork::default(), directory.clone());
 
         agent_core::provider::run_contract(
             move || -> Arc<dyn InstanceProvider> { Arc::new(Clone::clone(&provider)) },
             InstanceKind::Game,
         )
         .await;
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_file_contract_holds_over_the_server_directory() {
+        let directory = temp_directory("file-contract");
+        let provider = provider_with_directory(FakeFork::default(), directory.clone())
+            .with_url_fetcher(Arc::new(FakeFetcher));
+
+        agent_core::files::run_file_contract(
+            move || {
+                let instance: Arc<dyn InstanceProvider> = Arc::new(Clone::clone(&provider));
+                let files: Arc<dyn agent_core::files::FileProvider> =
+                    Arc::new(Clone::clone(&provider));
+                (instance, files)
+            },
+            InstanceKind::Game,
+        )
+        .await;
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[tokio::test]
@@ -940,5 +1034,34 @@ mod tests {
             .await
             .expect_err("wings does not cap speed");
         assert!(matches!(error, DomainError::Unsupported(_)), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_symlink_leaving_the_server_root_is_refused() {
+        use agent_core::files::{FileError, FileProvider, RootPath};
+
+        let directory = temp_directory("escape");
+        let server = directory.join("escape-server");
+        std::fs::create_dir_all(&server).expect("the server directory is created");
+        std::fs::write(directory.join("outside.txt"), b"secret").expect("the outside file");
+        std::os::unix::fs::symlink("../outside.txt", server.join("link"))
+            .expect("the escaping link");
+        let provider = provider_with_directory(FakeFork::default(), directory.clone());
+        let id = ExternalId::new("escape-server");
+        let link = RootPath::parse("/link").expect("a valid path");
+
+        let error = provider
+            .read_file(&id, &link, 1024)
+            .await
+            .expect_err("the escaping link is refused");
+        assert!(matches!(error, FileError::InvalidPath(_)), "{error}");
+
+        let error = provider
+            .write_file(&id, &link, b"overwrite")
+            .await
+            .expect_err("writing through the escaping link is refused");
+        assert!(matches!(error, FileError::InvalidPath(_)), "{error}");
+        let _ = std::fs::remove_dir_all(&directory);
     }
 }

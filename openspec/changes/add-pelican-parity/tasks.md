@@ -61,7 +61,7 @@ Personal and organization API keys and bearer authentication were delivered by `
 ## 7. Files and backups through the agent
 
 - [x] 7.1 Extend the agent protocol with file operations (list, search, read, write, create directory, rename, copy, delete, chmod, compress, decompress, pull) with root-confined paths and distinct error kinds, and verify protocol contract tests against the mock provider
-- [ ] 7.2 Implement file operations in `provider-incus` and `provider-wings` and update `wings-shim` where Wings calls the panel, and verify each provider against its adapter tests
+- [x] 7.2 Implement file operations in `provider-incus` and `provider-wings` and update `wings-shim` where Wings calls the panel, and verify each provider against its adapter tests
 - [x] 7.3 Add signed file download and upload tokens minted by the panel and verified by the agent with instance, path, action, and configured expiry, and verify download, expiry, wrong-action, and oversized-upload scenarios
 - [ ] 7.4 Add the file HTTP endpoints with subuser permissions, activity events, and the per-server pull rate limit, and verify permission, listing, read/write, traversal, archive, chmod, and rate-limit scenarios
 - [x] 7.5 Extend the agent protocol with backup create, delete, and restore and the node-local and S3 `BackupStore` adapters, and verify protocol and adapter contract tests

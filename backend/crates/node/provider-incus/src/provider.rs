@@ -19,6 +19,7 @@ use leaf_kernel::error::DomainError;
 use tokio::sync::mpsc;
 
 use crate::api::{IncusApi, IncusCreate, IncusError, IncusKind, IncusStatus};
+use crate::files::{HttpFetcher, UrlFetcher};
 
 /// The prefix every instance this panel creates carries, so a node's own
 /// instances are never mistaken for the panel's.
@@ -29,6 +30,7 @@ const PREFIX: &str = "leaf-";
 pub struct IncusProvider {
     api: Arc<IncusApi>,
     vnc_host: String,
+    fetcher: Arc<dyn UrlFetcher>,
 }
 
 impl IncusProvider {
@@ -39,7 +41,15 @@ impl IncusProvider {
         Self {
             api,
             vnc_host: "127.0.0.1".to_owned(),
+            fetcher: Arc::new(HttpFetcher),
         }
+    }
+
+    /// Replace the HTTP client used to pull remote files into an instance.
+    #[must_use]
+    pub fn with_url_fetcher(mut self, fetcher: Arc<dyn UrlFetcher>) -> Self {
+        self.fetcher = fetcher;
+        self
     }
 
     /// Advertise `host` as the VNC websocket host the panel connects to.
@@ -52,6 +62,11 @@ impl IncusProvider {
     /// The VNC websocket host the panel connects to.
     pub(crate) fn vnc_host(&self) -> &str {
         &self.vnc_host
+    }
+
+    /// The HTTP client used to pull remote files into an instance.
+    pub(crate) fn fetcher(&self) -> &Arc<dyn UrlFetcher> {
+        &self.fetcher
     }
 
     /// Start a stopped instance so exec-based guest changes can run.

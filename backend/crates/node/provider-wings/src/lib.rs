@@ -5,8 +5,10 @@
 //! transport is a trait, so the provider's contract suite runs over a fake and
 //! the real client is the only thing that touches the network.
 
+mod files;
 mod provider;
 
+pub use files::UrlFetcher;
 pub use provider::WingsProvider;
 
 use std::sync::Arc;

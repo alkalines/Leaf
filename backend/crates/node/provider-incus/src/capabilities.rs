@@ -8,7 +8,6 @@
 use agent_core::backups::BackupProvider;
 use agent_core::console::{ConsoleProvider, VncSession};
 use agent_core::exec::{ExecOutput, ExecProvider};
-use agent_core::files::FileProvider;
 use agent_core::lifecycle::{
     CloneRequest, LifecycleProvider, MigrateDiskRequest, MigrateRequest, RebuildRequest,
     ResizeRequest,
@@ -948,13 +947,6 @@ impl ExecProvider for IncusProvider {
             stdout,
             stderr,
         })
-    }
-}
-
-#[async_trait]
-impl FileProvider for IncusProvider {
-    fn supports_files(&self) -> bool {
-        false
     }
 }
 

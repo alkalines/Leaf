@@ -17,6 +17,8 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
+flate2.workspace = true
+tar.workspace = true
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 # incus-client talks to the Incus daemon over a unix socket and does not build
