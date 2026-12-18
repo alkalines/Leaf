@@ -249,6 +249,19 @@ async fn the_whole_api_flow_works_against_a_fresh_stack() {
     })
     .await;
 
+    // A free allocation, since creating a server requires one.
+    let allocation = panel
+        .post_json(
+            &format!("/api/v1/nodes/{node_id}/allocations"),
+            json!({ "ip": "10.0.0.10", "port": 25565 }),
+        )
+        .await;
+    assert_eq!(
+        allocation.status(),
+        StatusCode::CREATED,
+        "the node has a free allocation"
+    );
+
     // A server on that node, which the worker provisions against the agent.
     let created = panel
         .post_json(
@@ -921,6 +934,28 @@ async fn parity_operations_flow(panel: &Panel, server_id: &str, node_id: &str) {
 
     let logs = panel.get_json("/api/v1/logs").await;
     assert!(logs["data"].is_array(), "{logs}");
+    // The CPU policy suspended the server; lift the suspension and restart it
+    // for the flows that follow.
+    expect_status(
+        panel
+            .post_json(&format!("/api/v1/servers/{server_id}/unsuspend"), json!({}))
+            .await,
+        StatusCode::OK,
+        "server unsuspended",
+    )
+    .await;
+    expect_status(
+        panel
+            .post_json(
+                &format!("/api/v1/servers/{server_id}/power-actions"),
+                json!({ "action": "start" }),
+            )
+            .await,
+        StatusCode::ACCEPTED,
+        "server started after unsuspend",
+    )
+    .await;
+    wait_for_status(panel, server_id, "running").await;
 }
 
 #[expect(

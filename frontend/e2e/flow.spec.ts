@@ -49,6 +49,15 @@ test("an administrator brings a node online and a user runs a server on it", asy
     timeout: 60_000,
   })
 
+  // A free allocation, since creating a server needs one.
+  await page.getByRole("link", { name: "agent", exact: true }).click()
+  await page.locator("#allocation-ip").fill("10.0.0.11")
+  await page.locator("#allocation-port").fill("25565")
+  await page.getByRole("button", { name: "Add allocation" }).click()
+  await expect(
+    page.getByRole("cell", { name: "10.0.0.11:25565" }),
+  ).toBeVisible()
+
   await page.getByRole("button", { name: "Account menu" }).click()
   await page.getByRole("menuitem", { name: "Sign out" }).click()
 
