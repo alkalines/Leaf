@@ -547,6 +547,9 @@ async fn the_openapi_document_lists_the_egg_routes() {
     assert!(paths.contains_key("/api/v1/eggs/{id}/variables/{variable_id}"));
     assert!(paths.contains_key("/api/v1/eggs/import"));
     assert!(paths.contains_key("/api/v1/eggs/{id}/export"));
+    assert!(paths.contains_key("/api/v1/egg-catalog"));
+    assert!(paths.contains_key("/api/v1/egg-catalog/refresh"));
+    assert!(paths.contains_key("/api/v1/egg-catalog/imports"));
 }
 
 async fn call_text(app: &Router, method: &str, cookie: &str, path: &str, body: &str) -> Response {
@@ -891,4 +894,282 @@ async fn egg_import_and_export_require_egg_permissions() {
     )
     .await;
     assert_eq!(created.status(), StatusCode::CREATED);
+}
+fn catalog_entry(identifier: &str, name: &str, url: &str) -> serde_json::Value {
+    serde_json::json!({
+        "identifier": identifier,
+        "name": name,
+        "author": "support",
+        "description": "A game server template",
+        "version": "1.0.0",
+        "url": url,
+        "tags": [identifier]
+    })
+}
+
+fn egg_document(identifier: &str, name: &str) -> String {
+    serde_json::json!({
+        "name": name,
+        "identifier": identifier,
+        "author": "support",
+        "description": "A game server template",
+        "docker_images": ["ghcr.io/pelican-eggs/yolks:java_21"],
+        "startup_commands": ["java -jar server.jar"],
+        "features": ["eula"],
+        "variables": [{
+            "name": "Java Version",
+            "description": "The Java runtime",
+            "env_variable": "JAVA_VERSION",
+            "default_value": "21",
+            "rules": "required|numeric",
+            "sort_order": 1,
+            "user_viewable": true,
+            "user_editable": true
+        }]
+    })
+    .to_string()
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one router scenario covers refresh, search, catalog import, URL import, and invalid inputs"
+)]
+async fn catalog_refreshes_searches_and_installs_from_entry_and_url() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    fixture.harness.catalog_source.set_index(
+        serde_json::json!({
+            "entries": [
+                catalog_entry("paper", "Paper", "https://example.com/paper.json"),
+                catalog_entry(
+                    "vanilla",
+                    "Vanilla Minecraft",
+                    "https://example.com/vanilla.json"
+                )
+            ]
+        })
+        .to_string(),
+    );
+    fixture.harness.catalog_source.set_document(
+        "https://example.com/paper.json",
+        egg_document("paper", "Paper"),
+    );
+    fixture.harness.catalog_source.set_document(
+        "https://example.com/url.json",
+        egg_document("url-egg", "URL Egg"),
+    );
+
+    let refreshed = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/egg-catalog/refresh",
+        None,
+    )
+    .await;
+    assert_eq!(refreshed.status(), StatusCode::OK);
+    assert_eq!(json(refreshed).await.as_array().expect("entries").len(), 2);
+
+    let searched = call(
+        &app,
+        "GET",
+        &fixture.admin,
+        "/api/v1/egg-catalog?search=MINECRAFT",
+        None,
+    )
+    .await;
+    assert_eq!(searched.status(), StatusCode::OK);
+    let page = json(searched).await;
+    assert_eq!(page["meta"]["total"], 1);
+    assert_eq!(page["data"][0]["identifier"], "vanilla");
+
+    let imported = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/egg-catalog/imports",
+        Some(serde_json::json!({ "identifier": "paper" })),
+    )
+    .await;
+    assert_eq!(imported.status(), StatusCode::CREATED);
+    let egg = json(imported).await;
+    assert_eq!(egg["identifier"], "paper");
+    assert_eq!(
+        egg["docker_images"][0],
+        "ghcr.io/pelican-eggs/yolks:java_21"
+    );
+    let id = egg["id"].as_str().expect("an id");
+    let variables = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            &format!("/api/v1/eggs/{id}/variables"),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(variables[0]["env_variable"], "JAVA_VERSION");
+    assert_eq!(variables[0]["default_value"], "21");
+
+    let from_url = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/egg-catalog/imports",
+        Some(serde_json::json!({ "url": "https://example.com/url.json" })),
+    )
+    .await;
+    assert_eq!(from_url.status(), StatusCode::CREATED);
+    assert_eq!(json(from_url).await["identifier"], "url-egg");
+
+    fixture
+        .harness
+        .catalog_source
+        .set_document("https://example.com/broken.json", "not json");
+    let broken = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/egg-catalog/imports",
+        Some(serde_json::json!({ "url": "https://example.com/broken.json" })),
+    )
+    .await;
+    assert_eq!(broken.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let unknown = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/egg-catalog/imports",
+        Some(serde_json::json!({ "identifier": "absent" })),
+    )
+    .await;
+    assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+
+    let empty = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/egg-catalog/imports",
+        Some(serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(empty.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let file_url = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/egg-catalog/imports",
+        Some(serde_json::json!({ "url": "file:///etc/passwd" })),
+    )
+    .await;
+    assert_eq!(file_url.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let listed = json(call(&app, "GET", &fixture.admin, "/api/v1/eggs", None).await).await;
+    assert_eq!(listed["meta"]["total"], 2);
+}
+
+#[tokio::test]
+async fn unreachable_catalog_reports_failure_and_keeps_existing_eggs() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let existing = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/eggs",
+        Some(egg_body("Existing", "existing")),
+    )
+    .await;
+    assert_eq!(existing.status(), StatusCode::CREATED);
+
+    let unreachable = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/egg-catalog/refresh",
+        None,
+    )
+    .await;
+    assert_eq!(unreachable.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+    fixture.harness.catalog_source.set_index(
+        serde_json::json!({
+            "entries": [catalog_entry("paper", "Paper", "https://example.com/paper.json")]
+        })
+        .to_string(),
+    );
+    let refreshed = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/egg-catalog/refresh",
+        None,
+    )
+    .await;
+    assert_eq!(refreshed.status(), StatusCode::OK);
+
+    fixture
+        .harness
+        .catalog_source
+        .set_index_error(leaf_kernel::error::DomainError::unavailable("egg catalog"));
+    let failed = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/egg-catalog/refresh",
+        None,
+    )
+    .await;
+    assert_eq!(failed.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let cached = json(call(&app, "GET", &fixture.admin, "/api/v1/egg-catalog", None).await).await;
+    assert_eq!(cached["meta"]["total"], 1);
+
+    fixture.harness.catalog_source.set_document_error(
+        "https://example.com/unreachable.json",
+        leaf_kernel::error::DomainError::unavailable("egg document"),
+    );
+    let failed_import = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/egg-catalog/imports",
+        Some(serde_json::json!({ "url": "https://example.com/unreachable.json" })),
+    )
+    .await;
+    assert_eq!(failed_import.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+    let listed = json(call(&app, "GET", &fixture.admin, "/api/v1/eggs", None).await).await;
+    assert_eq!(listed["meta"]["total"], 1);
+}
+
+#[tokio::test]
+async fn catalog_routes_require_egg_permissions() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let refused = call(&app, "GET", &fixture.owner, "/api/v1/egg-catalog", None).await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    let refused = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        "/api/v1/egg-catalog/refresh",
+        None,
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    let refused = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        "/api/v1/egg-catalog/imports",
+        Some(serde_json::json!({ "identifier": "paper" })),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
 }

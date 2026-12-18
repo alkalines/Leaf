@@ -7,8 +7,11 @@ use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{EggId, EggVariableId};
 
+use crate::catalog::CachedCatalog;
 use crate::egg::Egg;
-use crate::ports::{EggRepository, EggUsage, EggVariableRepository};
+use crate::ports::{
+    EggCatalogCache, EggCatalogSource, EggRepository, EggUsage, EggVariableRepository,
+};
 use crate::variable::EggVariable;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -155,5 +158,86 @@ impl InMemoryEggUsage {
 impl EggUsage for InMemoryEggUsage {
     async fn servers_using(&self, egg_id: EggId) -> Result<u64, DomainError> {
         Ok(lock(&self.counts).get(&egg_id).copied().unwrap_or(0))
+    }
+}
+
+/// An [`EggCatalogSource`] double whose index and documents a test sets.
+#[derive(Debug, Default)]
+pub struct FakeEggCatalogSource {
+    state: Mutex<CatalogSourceState>,
+}
+
+#[derive(Debug, Default)]
+struct CatalogSourceState {
+    index: Option<Result<String, DomainError>>,
+    documents: HashMap<String, Result<String, DomainError>>,
+}
+
+impl FakeEggCatalogSource {
+    /// Serve this catalog index document.
+    pub fn set_index(&self, document: impl Into<String>) {
+        lock(&self.state).index = Some(Ok(document.into()));
+    }
+
+    /// Fail the catalog index fetch with this error.
+    pub fn set_index_error(&self, error: DomainError) {
+        lock(&self.state).index = Some(Err(error));
+    }
+
+    /// Serve this document for a URL.
+    pub fn set_document(&self, url: &str, document: impl Into<String>) {
+        lock(&self.state)
+            .documents
+            .insert(url.to_owned(), Ok(document.into()));
+    }
+
+    /// Fail the document fetch for a URL with this error.
+    pub fn set_document_error(&self, url: &str, error: DomainError) {
+        lock(&self.state)
+            .documents
+            .insert(url.to_owned(), Err(error));
+    }
+}
+
+#[async_trait]
+impl EggCatalogSource for FakeEggCatalogSource {
+    async fn fetch_index(&self) -> Result<String, DomainError> {
+        match &lock(&self.state).index {
+            Some(result) => result.clone(),
+            None => Err(DomainError::unavailable("egg catalog")),
+        }
+    }
+
+    async fn fetch_document(&self, url: &str) -> Result<String, DomainError> {
+        match lock(&self.state).documents.get(url) {
+            Some(result) => result.clone(),
+            None => Err(DomainError::unavailable(format!("egg document {url}"))),
+        }
+    }
+}
+
+/// An [`EggCatalogCache`] that keeps the last catalog in memory.
+#[derive(Debug, Default)]
+pub struct InMemoryEggCatalogCache {
+    catalog: Mutex<Option<CachedCatalog>>,
+}
+
+impl InMemoryEggCatalogCache {
+    /// The cached catalog, when one was stored.
+    #[must_use]
+    pub fn snapshot(&self) -> Option<CachedCatalog> {
+        lock(&self.catalog).clone()
+    }
+}
+
+#[async_trait]
+impl EggCatalogCache for InMemoryEggCatalogCache {
+    async fn load(&self) -> Result<Option<CachedCatalog>, DomainError> {
+        Ok(lock(&self.catalog).clone())
+    }
+
+    async fn store(&self, catalog: &CachedCatalog) -> Result<(), DomainError> {
+        *lock(&self.catalog) = Some(catalog.clone());
+        Ok(())
     }
 }

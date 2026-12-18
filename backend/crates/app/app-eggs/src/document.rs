@@ -1,7 +1,8 @@
 //! Versioned portable egg documents for export and import.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
+use async_trait::async_trait;
 use domain_eggs::{
     ConfigFile, Egg, EggSpec, EggVariable, InstallScript, LogConfiguration, StartupDetection,
     VariableSpec, deserialize_rules, is_reserved_env_name,
@@ -10,7 +11,7 @@ use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{EggId, EggVariableId};
 use serde::{Deserialize, Serialize};
 
-use crate::EggService;
+use crate::{EggService, NewEgg, NewEggVariable};
 
 /// The document format version this crate exports and imports.
 pub const EGG_DOCUMENT_VERSION: u32 = 1;
@@ -305,5 +306,190 @@ fn rewrite_reserved_names(variables: &mut [EggVariableDocument], startup_command
         for command in startup_commands.iter_mut() {
             *command = command.replace(&placeholder, &replacement);
         }
+    }
+}
+/// A parsed and validated egg document, ready to store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedEgg {
+    /// The egg to create.
+    pub egg: NewEgg,
+    /// The variables to create on the egg.
+    pub variables: Vec<NewEggVariable>,
+}
+
+/// Parses and validates an egg document.
+#[async_trait]
+pub trait EggDocumentImporter: Send + Sync {
+    /// Parse, validate, and normalize an egg document.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the document is malformed or
+    /// an egg or variable field breaks its invariant.
+    async fn import_document(&self, document: &str) -> Result<ImportedEgg, DomainError>;
+}
+
+/// A JSON egg document importer that validates through the egg domain.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct JsonEggDocumentImporter;
+
+#[derive(Debug, Deserialize)]
+struct CatalogEggDocument {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    identifier: String,
+    #[serde(default)]
+    author: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    icon: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_docker_images")]
+    docker_images: Vec<String>,
+    #[serde(
+        default,
+        alias = "startup",
+        deserialize_with = "deserialize_startup_commands"
+    )]
+    startup_commands: Vec<String>,
+    #[serde(default)]
+    install_script: Option<InstallScript>,
+    #[serde(default)]
+    config_files: Option<Vec<ConfigFile>>,
+    #[serde(default)]
+    startup_detection: Option<StartupDetection>,
+    #[serde(default)]
+    stop_command: Option<String>,
+    #[serde(default)]
+    log_configuration: Option<LogConfiguration>,
+    #[serde(default)]
+    features: Vec<String>,
+    #[serde(default)]
+    file_denylist: Vec<String>,
+    #[serde(default)]
+    force_outgoing_ip: bool,
+    #[serde(default)]
+    update_url: Option<String>,
+    #[serde(default)]
+    tags: Vec<String>,
+    #[serde(default)]
+    variables: Vec<VariableDocument>,
+}
+
+#[derive(Debug, Deserialize)]
+struct VariableDocument {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    env_variable: String,
+    #[serde(default)]
+    default_value: String,
+    #[serde(default, deserialize_with = "deserialize_rules")]
+    rules: Vec<String>,
+    #[serde(default)]
+    sort_order: i32,
+    #[serde(default = "default_true")]
+    user_viewable: bool,
+    #[serde(default = "default_true")]
+    user_editable: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum DockerImagesDocument {
+    List(Vec<String>),
+    Map(BTreeMap<String, String>),
+}
+
+fn deserialize_docker_images<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<DockerImagesDocument>::deserialize(deserializer).map(|images| match images {
+        None => Vec::new(),
+        Some(DockerImagesDocument::List(images)) => images,
+        Some(DockerImagesDocument::Map(images)) => images.into_values().collect(),
+    })
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum StartupCommandsDocument {
+    One(String),
+    Many(Vec<String>),
+}
+
+fn deserialize_startup_commands<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<StartupCommandsDocument>::deserialize(deserializer).map(|commands| match commands {
+        None => Vec::new(),
+        Some(StartupCommandsDocument::One(command)) => vec![command],
+        Some(StartupCommandsDocument::Many(commands)) => commands,
+    })
+}
+
+#[async_trait]
+impl EggDocumentImporter for JsonEggDocumentImporter {
+    async fn import_document(&self, document: &str) -> Result<ImportedEgg, DomainError> {
+        let document: CatalogEggDocument = serde_json::from_str(document)
+            .map_err(|error| DomainError::validation("document", error.to_string()))?;
+
+        let egg_spec = EggSpec {
+            name: document.name,
+            identifier: document.identifier,
+            author: document.author,
+            description: document.description,
+            icon: document.icon,
+            docker_images: document.docker_images,
+            startup_commands: document.startup_commands,
+            install_script: document.install_script,
+            config_files: document.config_files,
+            startup_detection: document.startup_detection,
+            stop_command: document.stop_command,
+            log_configuration: document.log_configuration,
+            features: document.features,
+            file_denylist: document.file_denylist,
+            force_outgoing_ip: document.force_outgoing_ip,
+            update_url: document.update_url,
+            tags: document.tags,
+            parent_id: None,
+        };
+        let egg = Egg::new(EggId::new(), egg_spec.clone())?;
+
+        let mut env_names = BTreeSet::new();
+        let mut variables = Vec::with_capacity(document.variables.len());
+        for variable in document.variables {
+            let spec = VariableSpec {
+                name: variable.name,
+                description: variable.description,
+                env_variable: variable.env_variable,
+                default_value: variable.default_value,
+                rules: variable.rules,
+                sort_order: variable.sort_order,
+                user_viewable: variable.user_viewable,
+                user_editable: variable.user_editable,
+            };
+            let validated = EggVariable::new(EggVariableId::new(), egg.id(), spec.clone())?;
+            if !env_names.insert(validated.env_variable().to_owned()) {
+                return Err(DomainError::validation(
+                    "env_variable",
+                    format!(
+                        "duplicate environment name `{}` in the document",
+                        validated.env_variable()
+                    ),
+                ));
+            }
+            variables.push(NewEggVariable::from(spec));
+        }
+
+        Ok(ImportedEgg {
+            egg: NewEgg::from(egg_spec),
+            variables,
+        })
     }
 }

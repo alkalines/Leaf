@@ -1,11 +1,17 @@
 //! `Pg` adapters for the egg ports.
 
 use async_trait::async_trait;
-use db_entities::eggs::{egg as row_egg, egg_variable as row_variable};
+use db_entities::eggs::{
+    egg as row_egg, egg_catalog_cache as row_catalog_cache, egg_variable as row_variable,
+};
 use db_entities::server as row_server;
-use domain_eggs::{Egg, EggRepository, EggUsage, EggVariable, EggVariableRepository};
+use domain_eggs::{
+    CachedCatalog, Egg, EggCatalogCache, EggRepository, EggUsage, EggVariable,
+    EggVariableRepository,
+};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{EggId, EggVariableId};
+use sea_orm::sea_query::OnConflict;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
     Set,
@@ -213,5 +219,49 @@ impl EggUsage for PgEggUsage {
             .count(&self.connection)
             .await
             .map_err(crate::error::from_db_err)
+    }
+}
+
+/// The key under which the single catalog cache row lives.
+const CATALOG_CACHE_KEY: &str = "catalog";
+
+/// `egg_catalog_cache` behind `EggCatalogCache`.
+#[derive(Debug, Clone)]
+pub struct PgEggCatalogCache {
+    connection: DatabaseConnection,
+}
+
+impl PgEggCatalogCache {
+    /// Wrap an open connection.
+    #[must_use]
+    pub fn new(connection: DatabaseConnection) -> Self {
+        Self { connection }
+    }
+}
+
+#[async_trait]
+impl EggCatalogCache for PgEggCatalogCache {
+    async fn load(&self) -> Result<Option<CachedCatalog>, DomainError> {
+        let row = row_catalog_cache::Entity::find_by_id(CATALOG_CACHE_KEY.to_owned())
+            .one(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+        row.map(|row| decode(&row.payload)).transpose()
+    }
+
+    async fn store(&self, catalog: &CachedCatalog) -> Result<(), DomainError> {
+        row_catalog_cache::Entity::insert(row_catalog_cache::ActiveModel {
+            key: Set(CATALOG_CACHE_KEY.to_owned()),
+            payload: Set(encode(catalog)?),
+        })
+        .on_conflict(
+            OnConflict::column(row_catalog_cache::Column::Key)
+                .update_column(row_catalog_cache::Column::Payload)
+                .to_owned(),
+        )
+        .exec(&self.connection)
+        .await
+        .map_err(crate::error::from_db_err)?;
+        Ok(())
     }
 }

@@ -68,6 +68,8 @@ pub struct AppState {
     pub nodes: Arc<NodeService>,
     /// Egg template administration and variables.
     pub eggs: Arc<app_eggs::EggService>,
+    /// Egg catalog refresh, search, and catalog/URL install.
+    pub egg_catalog: Arc<app_eggs::EggCatalogService>,
     /// Server use cases.
     pub servers: Arc<ServerService>,
     /// Database hosts and server databases.

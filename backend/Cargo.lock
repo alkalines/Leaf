@@ -5894,6 +5894,7 @@ dependencies = [
  "async-trait",
  "base64 0.23.1",
  "domain-databases",
+ "domain-eggs",
  "domain-platform",
  "domain-users",
  "flate2",

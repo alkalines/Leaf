@@ -15,7 +15,7 @@ use app_backups::BackupService;
 use app_clustering::ClusteringService;
 use app_databases::DatabaseService;
 use app_dns::{DnsService, LocalDnsBackend};
-use app_eggs::EggService;
+use app_eggs::{EggCatalogService, EggService, JsonEggDocumentImporter};
 use app_firewall::FirewallService;
 use app_installer::{InstallerPorts, InstallerService};
 use app_media::MediaService;
@@ -43,7 +43,10 @@ use domain_backups::fakes::{
 use domain_databases::fakes::{
     FakeDatabaseHost, InMemoryDatabaseHostRepository, InMemoryServerDatabaseRepository,
 };
-use domain_eggs::fakes::{InMemoryEggRepository, InMemoryEggUsage, InMemoryEggVariableRepository};
+use domain_eggs::fakes::{
+    FakeEggCatalogSource, InMemoryEggCatalogCache, InMemoryEggRepository, InMemoryEggUsage,
+    InMemoryEggVariableRepository,
+};
 use domain_firewall::fakes::{InMemoryFirewallPlanRepository, InMemoryServerFirewallRepository};
 use domain_installer::fakes::{
     FakeDatabaseProvisioner, FakeRequirementsProbe, InMemoryEggCatalog, InMemoryInstallationMarker,
@@ -309,6 +312,10 @@ pub struct Harness {
     pub installer_environment: Arc<RecordingEnvironmentWriter>,
     /// The installer's egg catalog.
     pub installer_eggs: Arc<InMemoryEggCatalog>,
+    /// The egg catalog source.
+    pub catalog_source: Arc<FakeEggCatalogSource>,
+    /// The egg catalog cache.
+    pub catalog_cache: Arc<InMemoryEggCatalogCache>,
 }
 
 impl Harness {
@@ -612,6 +619,14 @@ impl Harness {
             egg_variables.clone(),
             egg_usage.clone(),
         ));
+        let catalog_source = Arc::new(FakeEggCatalogSource::default());
+        let catalog_cache = Arc::new(InMemoryEggCatalogCache::default());
+        let egg_catalog = Arc::new(EggCatalogService::new(
+            egg_service.clone(),
+            catalog_source.clone(),
+            catalog_cache.clone(),
+            Arc::new(JsonEggDocumentImporter),
+        ));
 
         let webhook_service = Arc::new(app_operations::WebhookService::new(
             Arc::new(domain_operations::fakes::InMemoryWebhookRepository::default()),
@@ -668,6 +683,7 @@ impl Harness {
                 transfers: transfer_service,
                 transfer_repo,
                 eggs: egg_service,
+                egg_catalog,
                 rate_limiter,
                 transfer_signer: Arc::new(leaf_kernel::transfer::TransferSigner::new(
                     b"test-transfer-secret".to_vec(),
@@ -705,6 +721,8 @@ impl Harness {
             eggs: egg_repo,
             egg_variables,
             egg_usage,
+            catalog_source,
+            catalog_cache,
             mailer,
             mail,
             notifications,

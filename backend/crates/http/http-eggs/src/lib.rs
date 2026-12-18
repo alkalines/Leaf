@@ -12,14 +12,14 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use domain_access::Permission;
 use domain_eggs::{
-    ConfigFile, ConfigReplacement, Egg, EggVariable, InstallScript, LogConfiguration,
+    CatalogEntry, ConfigFile, ConfigReplacement, Egg, EggVariable, InstallScript, LogConfiguration,
     StartupDetection, deserialize_done_lines, deserialize_rules,
 };
 use http_core::{Actor, ApiError, AppState, Page, PageQuery};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{EggId, EggVariableId};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 /// The install script as a request body.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
@@ -497,6 +497,49 @@ pub struct EggDocumentView {
     /// The egg's variables.
     pub variables: Vec<EggVariableDocumentView>,
 }
+/// One catalog entry as the API renders it.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct CatalogEntryView {
+    /// The egg identifier slug.
+    pub identifier: String,
+    /// The operator-facing name.
+    pub name: String,
+    /// The egg author.
+    pub author: String,
+    /// What the egg runs.
+    pub description: String,
+    /// The advertised document version.
+    pub version: String,
+    /// Where the egg document can be downloaded.
+    pub url: String,
+    /// Icon URL or identifier.
+    pub icon: Option<String>,
+    /// Free-form tags.
+    pub tags: Vec<String>,
+    /// Features the egg declares.
+    pub features: Vec<String>,
+}
+
+/// Search and page parameters for the cached egg catalog.
+#[derive(Debug, Clone, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct CatalogQuery {
+    /// Case-insensitive search text.
+    pub search: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// What an administrator posts to import an egg from the catalog or a URL.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct ImportEggRequest {
+    /// Catalog entry identifier to import.
+    pub identifier: Option<String>,
+    /// URL of an egg document to import.
+    pub url: Option<String>,
+}
 
 fn default_true() -> bool {
     true
@@ -834,6 +877,108 @@ pub async fn export_egg(
         .map_err(ApiError::from)?;
     Ok(Json(document_view(&document)))
 }
+/// `GET /egg-catalog`: search the cached egg catalog.
+///
+/// # Errors
+///
+/// Returns `403` for a caller without `egg list`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/egg-catalog",
+    operation_id = "listEggCatalog",
+    params(CatalogQuery),
+    responses((status = 200, body = http_core::PageOf<CatalogEntryView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
+)]
+pub async fn list_catalog(
+    actor: Actor,
+    State(state): State<AppState>,
+    Query(query): Query<CatalogQuery>,
+) -> Result<Json<Page<CatalogEntryView>>, ApiError> {
+    actor.require(Permission::EggList)?;
+    let search = query.search.as_deref().unwrap_or("");
+    let entries = state
+        .egg_catalog
+        .search(search)
+        .await
+        .map_err(ApiError::from)?;
+    let page = PageQuery {
+        page: query.page,
+        per_page: query.per_page,
+    };
+    Ok(Json(page.paginate(
+        entries.iter().map(catalog_entry_view).collect(),
+    )))
+}
+
+/// `POST /egg-catalog/refresh`: refresh the catalog from the configured index.
+///
+/// # Errors
+///
+/// Returns `403` for a caller without `egg update`, `422` for a malformed
+/// index, and `503` when the index cannot be reached.
+#[utoipa::path(
+    post,
+    path = "/api/v1/egg-catalog/refresh",
+    operation_id = "refreshEggCatalog",
+    responses((status = 200, body = Vec<CatalogEntryView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"), (status = 503, description = "unreachable"))
+)]
+pub async fn refresh_catalog(
+    actor: Actor,
+    State(state): State<AppState>,
+) -> Result<Json<Vec<CatalogEntryView>>, ApiError> {
+    actor.require(Permission::EggUpdate)?;
+    let entries = state.egg_catalog.refresh().await.map_err(ApiError::from)?;
+    Ok(Json(entries.iter().map(catalog_entry_view).collect()))
+}
+
+/// `POST /egg-catalog/imports`: import an egg from a catalog entry or a URL.
+///
+/// # Errors
+///
+/// Returns `403` for a caller without `egg create`, `404` for an unknown
+/// catalog entry, `409` for a duplicate identifier, `422` for a malformed
+/// request or document, and `503` when the source cannot be reached.
+#[utoipa::path(
+    post,
+    path = "/api/v1/egg-catalog/imports",
+    operation_id = "importEggFromCatalogOrUrl",
+    request_body = ImportEggRequest,
+    responses((status = 201, body = EggView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"), (status = 422, description = "validation"), (status = 503, description = "unreachable"))
+)]
+pub async fn import_catalog_egg(
+    actor: Actor,
+    State(state): State<AppState>,
+    Json(request): Json<ImportEggRequest>,
+) -> Result<(StatusCode, Json<EggView>), ApiError> {
+    actor.require(Permission::EggCreate)?;
+    let installed = match (
+        request.identifier.as_deref().map(str::trim),
+        request.url.as_deref().map(str::trim),
+    ) {
+        (Some(identifier), None) if !identifier.is_empty() => state
+            .egg_catalog
+            .install_from_catalog(identifier)
+            .await
+            .map_err(ApiError::from)?,
+        (None, Some(url)) if !url.is_empty() => state
+            .egg_catalog
+            .install_from_url(url)
+            .await
+            .map_err(ApiError::from)?,
+        _ => {
+            return Err(ApiError::from(DomainError::validation(
+                "identifier",
+                "provide either a catalog identifier or a URL",
+            )));
+        }
+    };
+    let egg = state
+        .eggs
+        .get_egg(installed.id())
+        .await
+        .map_err(ApiError::from)?;
+    Ok((StatusCode::CREATED, Json(egg_view(&egg))))
+}
 
 fn parse_egg_id(id: &str) -> Result<EggId, ApiError> {
     id.parse().map_err(ApiError::from)
@@ -1137,6 +1282,19 @@ fn variable_document_view(variable: &EggVariableDocument) -> EggVariableDocument
         user_editable: variable.user_editable,
     }
 }
+fn catalog_entry_view(entry: &CatalogEntry) -> CatalogEntryView {
+    CatalogEntryView {
+        identifier: entry.identifier.clone(),
+        name: entry.name.clone(),
+        author: entry.author.clone(),
+        description: entry.description.clone(),
+        version: entry.version.clone(),
+        url: entry.url.clone(),
+        icon: entry.icon.clone(),
+        tags: entry.tags.clone(),
+        features: entry.features.clone(),
+    }
+}
 
 /// Build the egg router.
 pub fn router() -> Router<AppState> {
@@ -1163,6 +1321,15 @@ pub fn router() -> Router<AppState> {
                 .patch(update_variable)
                 .delete(delete_variable),
         )
+        .route("/api/v1/egg-catalog", axum::routing::get(list_catalog))
+        .route(
+            "/api/v1/egg-catalog/refresh",
+            axum::routing::post(refresh_catalog),
+        )
+        .route(
+            "/api/v1/egg-catalog/imports",
+            axum::routing::post(import_catalog_egg),
+        )
 }
 
 /// The `OpenAPI` paths this crate owns.
@@ -1182,7 +1349,10 @@ pub fn document() -> utoipa::openapi::OpenApi {
             create_variable,
             get_variable,
             update_variable,
-            delete_variable
+            delete_variable,
+            list_catalog,
+            refresh_catalog,
+            import_catalog_egg
         ),
         components(schemas(
             InstallScriptRequest,
@@ -1204,7 +1374,9 @@ pub fn document() -> utoipa::openapi::OpenApi {
             EggDocumentView,
             CreateVariableRequest,
             UpdateVariableRequest,
-            VariableView
+            VariableView,
+            CatalogEntryView,
+            ImportEggRequest
         ))
     )]
     struct Document;

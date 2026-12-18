@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+domain-eggs.workspace = true
 domain-platform.workspace = true
 domain-databases.workspace = true
 domain-users.workspace = true

@@ -18,7 +18,7 @@ use app_backups::BackupService;
 use app_clustering::ClusteringService;
 use app_databases::DatabaseService;
 use app_dns::DnsService;
-use app_eggs::EggService;
+use app_eggs::{EggCatalogService, EggService, JsonEggDocumentImporter};
 use app_firewall::FirewallService;
 use app_media::MediaService;
 use app_mounts::MountService;
@@ -46,17 +46,18 @@ use leaf_kernel::clock::SystemClock;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, RoleId, UserId};
 use panel_adapters::{
-    AcmeChallenges, CertificateService, HttpUpdateSource, LdapDirectoryAuthenticator,
-    PgDatabaseMaintenance, SmtpMailer, SqlxDatabaseHost, SystemPanelHost,
+    AcmeChallenges, CertificateService, HttpEggCatalogSource, HttpUpdateSource,
+    LdapDirectoryAuthenticator, PgDatabaseMaintenance, SmtpMailer, SqlxDatabaseHost,
+    SystemPanelHost,
 };
 use persistence::{
     DeviceSessionIssuer, PgActiveOrganizationStore, PgApiKeyRepository, PgAuditLogRepository,
     PgAuthSettingsRepository, PgBackupPlanRepository, PgBackupRepository, PgBackupServerRepository,
     PgBaremetalRepository, PgChallengeStore, PgConsoleSessionRepository, PgContainerRepository,
     PgDatabaseHostRepository, PgDiskRepository, PgDistributionRepository, PgDnsPlanRepository,
-    PgDnsServerRepository, PgDnsZoneRepository, PgDomainForwardingRepository, PgEggRepository,
-    PgEggUsage, PgEggVariableRepository, PgEmailChangeLog, PgEmailChangeRepository,
-    PgEmailTemplateRepository, PgFileRepository, PgFirewallPlanRepository,
+    PgDnsServerRepository, PgDnsZoneRepository, PgDomainForwardingRepository, PgEggCatalogCache,
+    PgEggRepository, PgEggUsage, PgEggVariableRepository, PgEmailChangeLog,
+    PgEmailChangeRepository, PgEmailTemplateRepository, PgFileRepository, PgFirewallPlanRepository,
     PgHighAvailabilityRepository, PgHookRepository, PgIdentityProviderRepository,
     PgImportSourceRepository, PgInstalledApplicationRepository, PgIpPoolRepository,
     PgIpv6SubnetRepository, PgIsoRepository, PgLinkedIdentityRepository, PgLoadBalancerRepository,
@@ -696,6 +697,14 @@ async fn build_state(
         Arc::new(PgEggVariableRepository::new(connection.clone())),
         Arc::new(PgEggUsage::new(connection.clone())),
     ));
+    let egg_catalog = Arc::new(EggCatalogService::new(
+        eggs.clone(),
+        Arc::new(HttpEggCatalogSource::new(
+            std::env::var("LEAF_EGG_CATALOG_URL").ok(),
+        )),
+        Arc::new(PgEggCatalogCache::new(connection.clone())),
+        Arc::new(JsonEggDocumentImporter),
+    ));
     let server_service = Arc::new(ServerService::new(
         servers.clone(),
         nodes.clone(),
@@ -964,6 +973,7 @@ async fn build_state(
         transfers: transfer_service,
         transfer_repo,
         eggs,
+        egg_catalog,
         clustering,
         platform,
         dns,

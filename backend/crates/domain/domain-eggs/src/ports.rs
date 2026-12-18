@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use crate::catalog::CachedCatalog;
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{EggId, EggVariableId};
@@ -69,6 +70,26 @@ pub trait EggVariableRepository: Send + Sync {
 pub trait EggUsage: Send + Sync {
     /// The number of servers currently using the egg.
     async fn servers_using(&self, egg_id: EggId) -> Result<u64, DomainError>;
+}
+
+/// Fetches the configured catalog index and egg documents by URL.
+#[async_trait]
+pub trait EggCatalogSource: Send + Sync {
+    /// Fetch the raw catalog index document.
+    async fn fetch_index(&self) -> Result<String, DomainError>;
+
+    /// Fetch the raw egg document at a URL.
+    async fn fetch_document(&self, url: &str) -> Result<String, DomainError>;
+}
+
+/// Stores the last catalog fetched from the index.
+#[async_trait]
+pub trait EggCatalogCache: Send + Sync {
+    /// The cached catalog, when one was stored.
+    async fn load(&self) -> Result<Option<CachedCatalog>, DomainError>;
+
+    /// Replace the cached catalog.
+    async fn store(&self, catalog: &CachedCatalog) -> Result<(), DomainError>;
 }
 
 /// Run the [`EggRepository`] contract against one implementation.

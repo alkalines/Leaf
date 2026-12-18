@@ -32,7 +32,7 @@ pub mod timestamp;
 pub mod transfer;
 pub mod user;
 pub mod webhook;
-pub use eggs::{PgEggRepository, PgEggUsage, PgEggVariableRepository};
+pub use eggs::{PgEggCatalogCache, PgEggRepository, PgEggUsage, PgEggVariableRepository};
 
 pub use access::PgSubuserRepository;
 pub use active_organization::PgActiveOrganizationStore;

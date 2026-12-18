@@ -1,8 +1,13 @@
 //! Egg administration: CRUD, inheritance, deletion guards, and variables.
 
-mod document;
+pub mod catalog;
+pub mod document;
 
-pub use document::{EGG_DOCUMENT_VERSION, EggDocument, EggVariableDocument, RESERVED_ENV_PREFIX};
+pub use catalog::EggCatalogService;
+pub use document::{
+    EGG_DOCUMENT_VERSION, EggDocument, EggDocumentImporter, EggVariableDocument, ImportedEgg,
+    JsonEggDocumentImporter, RESERVED_ENV_PREFIX,
+};
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -523,6 +528,46 @@ fn spec_from_new_variable(new: NewEggVariable) -> VariableSpec {
         sort_order: new.sort_order,
         user_viewable: new.user_viewable,
         user_editable: new.user_editable,
+    }
+}
+
+impl From<EggSpec> for NewEgg {
+    fn from(spec: EggSpec) -> Self {
+        Self {
+            name: spec.name,
+            identifier: spec.identifier,
+            author: spec.author,
+            description: spec.description,
+            icon: spec.icon,
+            docker_images: spec.docker_images,
+            startup_commands: spec.startup_commands,
+            install_script: spec.install_script,
+            config_files: spec.config_files,
+            startup_detection: spec.startup_detection,
+            stop_command: spec.stop_command,
+            log_configuration: spec.log_configuration,
+            features: spec.features,
+            file_denylist: spec.file_denylist,
+            force_outgoing_ip: spec.force_outgoing_ip,
+            update_url: spec.update_url,
+            tags: spec.tags,
+            parent_id: spec.parent_id,
+        }
+    }
+}
+
+impl From<VariableSpec> for NewEggVariable {
+    fn from(spec: VariableSpec) -> Self {
+        Self {
+            name: spec.name,
+            description: spec.description,
+            env_variable: spec.env_variable,
+            default_value: spec.default_value,
+            rules: spec.rules,
+            sort_order: spec.sort_order,
+            user_viewable: spec.user_viewable,
+            user_editable: spec.user_editable,
+        }
     }
 }
 
