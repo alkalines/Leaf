@@ -9,12 +9,41 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::{NodeAgentService, NodeIdentity, StreamTiming};
-use agent_core::{InstanceKind, InstanceSpec, MockProvider, ProviderRegistry};
+use agent_core::{InstanceKind, InstanceSpec, MockProvider, ProviderRegistry, TransferVerifier};
 use futures::StreamExt;
+use leaf_kernel::id::ServerId;
+use leaf_kernel::transfer::{TransferAction, TransferGrant};
 use leaf_proto::agent::v1;
 use leaf_proto::agent::v1::node_agent_server::NodeAgent;
 
 use crate::mapping::{kind_to_proto, state_to_proto};
+
+const TRANSFER_KEY: &[u8] = b"test-transfer-secret";
+const UPLOAD_LIMIT_BYTES: u64 = 1024;
+
+fn transfer_verifier() -> Arc<TransferVerifier> {
+    Arc::new(TransferVerifier::system(
+        TRANSFER_KEY.to_vec(),
+        UPLOAD_LIMIT_BYTES,
+    ))
+}
+
+fn transfer_token(instance: &str, path: &str, action: TransferAction, expires_at: i64) -> String {
+    TransferGrant::new(
+        ServerId::new(),
+        instance.to_owned(),
+        path.to_owned(),
+        action,
+        expires_at,
+    )
+    .expect("a valid grant")
+    .mint(TRANSFER_KEY)
+    .expect("minted")
+}
+
+fn live_expiry() -> i64 {
+    jiff::Timestamp::now().as_second() + 300
+}
 
 fn service_with(provider: MockProvider) -> NodeAgentService {
     let mut registry = ProviderRegistry::new();
@@ -38,6 +67,7 @@ fn service_with(provider: MockProvider) -> NodeAgentService {
             disk_total_gb: 200,
         }),
     )
+    .with_transfer_verifier(transfer_verifier())
     .with_timing(StreamTiming {
         interval: Duration::from_millis(5),
     })
@@ -781,26 +811,180 @@ async fn delete_pull_and_transfer_round_trip_through_the_service() {
         .into_inner();
     assert_eq!(pulled.entry.expect("an entry").path, "/pulled.bin");
 
+    let upload_token = transfer_token(&id, "/upload.txt", TransferAction::Upload, live_expiry());
     service
         .upload_file(tonic::Request::new(v1::UploadFileRequest {
             provider_id: id.clone(),
             path: "/upload.txt".to_owned(),
-            token: "token-1".to_owned(),
+            token: upload_token,
             content: b"signed".to_vec(),
             max_bytes: 1024,
         }))
         .await
         .expect("the mock accepts the upload");
+    let download_token =
+        transfer_token(&id, "/upload.txt", TransferAction::Download, live_expiry());
     let downloaded = service
         .download_file(tonic::Request::new(v1::DownloadFileRequest {
             provider_id: id.clone(),
             path: "/upload.txt".to_owned(),
-            token: "token-1".to_owned(),
+            token: download_token,
         }))
         .await
         .expect("the mock downloads the upload")
         .into_inner();
     assert_eq!(downloaded.content, b"signed");
+}
+
+#[tokio::test]
+async fn signed_transfer_tokens_are_verified_before_touching_files() {
+    let service = service();
+    let id = created_id(&service, InstanceKind::Container).await;
+    service
+        .write_file(tonic::Request::new(v1::WriteFileRequest {
+            provider_id: id.clone(),
+            path: "/world.txt".to_owned(),
+            content: b"world".to_vec(),
+        }))
+        .await
+        .expect("the mock writes the file");
+
+    let download = transfer_token(&id, "/world.txt", TransferAction::Download, live_expiry());
+    let downloaded = service
+        .download_file(tonic::Request::new(v1::DownloadFileRequest {
+            provider_id: id.clone(),
+            path: "/world.txt".to_owned(),
+            token: download.clone(),
+        }))
+        .await
+        .expect("a live download token downloads the file")
+        .into_inner();
+    assert_eq!(downloaded.content, b"world");
+
+    let expired = transfer_token(&id, "/world.txt", TransferAction::Download, 0);
+    let status = service
+        .download_file(tonic::Request::new(v1::DownloadFileRequest {
+            provider_id: id.clone(),
+            path: "/world.txt".to_owned(),
+            token: expired,
+        }))
+        .await
+        .expect_err("an expired token is refused");
+    assert_eq!(status.code(), tonic::Code::PermissionDenied);
+
+    let upload = transfer_token(&id, "/upload.txt", TransferAction::Upload, live_expiry());
+    let status = service
+        .download_file(tonic::Request::new(v1::DownloadFileRequest {
+            provider_id: id.clone(),
+            path: "/world.txt".to_owned(),
+            token: upload.clone(),
+        }))
+        .await
+        .expect_err("an upload token cannot download");
+    assert_eq!(status.code(), tonic::Code::PermissionDenied);
+
+    let status = service
+        .upload_file(tonic::Request::new(v1::UploadFileRequest {
+            provider_id: id.clone(),
+            path: "/upload.txt".to_owned(),
+            token: download.clone(),
+            content: b"body".to_vec(),
+            max_bytes: 0,
+        }))
+        .await
+        .expect_err("a download token cannot upload");
+    assert_eq!(status.code(), tonic::Code::PermissionDenied);
+}
+
+#[tokio::test]
+async fn signed_transfer_tokens_are_scoped_and_capped_by_the_node_limit() {
+    let service = service();
+    let id = created_id(&service, InstanceKind::Container).await;
+    service
+        .write_file(tonic::Request::new(v1::WriteFileRequest {
+            provider_id: id.clone(),
+            path: "/world.txt".to_owned(),
+            content: b"world".to_vec(),
+        }))
+        .await
+        .expect("the mock writes the file");
+    let download = transfer_token(&id, "/world.txt", TransferAction::Download, live_expiry());
+
+    let other_instance = transfer_token(
+        "another-instance",
+        "/world.txt",
+        TransferAction::Download,
+        live_expiry(),
+    );
+    let status = service
+        .download_file(tonic::Request::new(v1::DownloadFileRequest {
+            provider_id: id.clone(),
+            path: "/world.txt".to_owned(),
+            token: other_instance,
+        }))
+        .await
+        .expect_err("a token for another instance is refused");
+    assert_eq!(status.code(), tonic::Code::PermissionDenied);
+
+    let other_path = transfer_token(&id, "/other.txt", TransferAction::Download, live_expiry());
+    let status = service
+        .download_file(tonic::Request::new(v1::DownloadFileRequest {
+            provider_id: id.clone(),
+            path: "/world.txt".to_owned(),
+            token: other_path,
+        }))
+        .await
+        .expect_err("a token for another path is refused");
+    assert_eq!(status.code(), tonic::Code::PermissionDenied);
+
+    let mut altered = download.into_bytes();
+    let last = altered.last_mut().expect("a non-empty token");
+    *last = if *last == b'A' { b'B' } else { b'A' };
+    let altered = String::from_utf8(altered).expect("ascii");
+    let status = service
+        .download_file(tonic::Request::new(v1::DownloadFileRequest {
+            provider_id: id.clone(),
+            path: "/world.txt".to_owned(),
+            token: altered,
+        }))
+        .await
+        .expect_err("an altered token is refused");
+    assert_eq!(status.code(), tonic::Code::PermissionDenied);
+
+    let big = transfer_token(&id, "/big.bin", TransferAction::Upload, live_expiry());
+    let status = service
+        .upload_file(tonic::Request::new(v1::UploadFileRequest {
+            provider_id: id.clone(),
+            path: "/big.bin".to_owned(),
+            token: big,
+            content: vec![b'x'; usize::try_from(UPLOAD_LIMIT_BYTES + 1).expect("fits")],
+            max_bytes: 0,
+        }))
+        .await
+        .expect_err("an upload above the node limit is refused");
+    assert_eq!(status.code(), tonic::Code::ResourceExhausted);
+
+    let status = service
+        .read_file(tonic::Request::new(v1::ReadFileRequest {
+            provider_id: id.clone(),
+            path: "/big.bin".to_owned(),
+            max_bytes: 1024,
+        }))
+        .await
+        .expect_err("the refused upload stored nothing");
+    assert_eq!(status.code(), tonic::Code::NotFound);
+
+    let upload = transfer_token(&id, "/upload.txt", TransferAction::Upload, live_expiry());
+    service
+        .upload_file(tonic::Request::new(v1::UploadFileRequest {
+            provider_id: id.clone(),
+            path: "/upload.txt".to_owned(),
+            token: upload,
+            content: b"ok".to_vec(),
+            max_bytes: 0,
+        }))
+        .await
+        .expect("a live upload token within the limit stores the file");
 }
 
 #[tokio::test]
@@ -875,11 +1059,12 @@ async fn file_failures_map_to_distinct_statuses() {
         .expect_err("a download needs a token");
     assert_eq!(status.code(), tonic::Code::PermissionDenied);
 
+    let upload = transfer_token(&id, "/upload.txt", TransferAction::Upload, live_expiry());
     let status = service
         .upload_file(tonic::Request::new(v1::UploadFileRequest {
             provider_id: id.clone(),
             path: "/upload.txt".to_owned(),
-            token: "token-1".to_owned(),
+            token: upload,
             content: b"0123456789".to_vec(),
             max_bytes: 4,
         }))

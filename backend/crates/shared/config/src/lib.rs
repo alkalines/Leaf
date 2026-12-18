@@ -26,6 +26,10 @@ pub struct AgentConfig {
     pub wings_token_id: String,
     /// The token Wings authenticates with.
     pub wings_token: String,
+    /// The shared secret that signs file transfer tokens, matching the panel.
+    pub signed_url_secret: String,
+    /// The node's upload size limit in bytes.
+    pub upload_limit_bytes: u64,
 }
 
 impl Default for AgentConfig {
@@ -39,6 +43,8 @@ impl Default for AgentConfig {
             shim_bind: "127.0.0.1:8081".to_owned(),
             wings_token_id: "leaf-dev-node".to_owned(),
             wings_token: "leaf-dev-token".to_owned(),
+            signed_url_secret: "leaf-dev-signed-url-secret".to_owned(),
+            upload_limit_bytes: 64 * 1024 * 1024,
         }
     }
 }

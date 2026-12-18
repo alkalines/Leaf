@@ -9,7 +9,7 @@ mod providers;
 use std::path::Path;
 use std::sync::Arc;
 
-use agent_core::{MockProvider, ProviderRegistry};
+use agent_core::{MockProvider, ProviderRegistry, TransferVerifier};
 use agent_grpc::{NodeAgentService, NodeIdentity};
 use anyhow::{Context, bail};
 use leaf_config::AgentConfig;
@@ -74,7 +74,11 @@ async fn serve(config: AgentConfig) -> anyhow::Result<()> {
                 .collect(),
         },
         Arc::new(node_stats),
-    );
+    )
+    .with_transfer_verifier(Arc::new(TransferVerifier::system(
+        config.signed_url_secret.clone().into_bytes(),
+        config.upload_limit_bytes,
+    )));
 
     let (health_reporter, health_service) = tonic_health::server::health_reporter();
     health_reporter

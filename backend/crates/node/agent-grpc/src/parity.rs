@@ -1477,6 +1477,9 @@ impl NodeAgentService {
     ) -> Result<tonic::Response<v1::DownloadFileResponse>, tonic::Status> {
         let id = ExternalId::new(request.provider_id);
         let path = root_path(&request.path)?;
+        self.transfer_verifier()?
+            .verify_download(id.as_str(), &path, &request.token)
+            .map_err(|error| status_from_file_error(&error))?;
         let provider = self
             .registry_ref()
             .files_for_instance(&id)
@@ -1503,19 +1506,21 @@ impl NodeAgentService {
     ) -> Result<tonic::Response<v1::UploadFileResponse>, tonic::Status> {
         let id = ExternalId::new(request.provider_id);
         let path = root_path(&request.path)?;
+        let verifier = self.transfer_verifier()?;
+        verifier
+            .verify_upload(id.as_str(), &path, &request.token)
+            .map_err(|error| status_from_file_error(&error))?;
+        let size = u64::try_from(request.content.len()).unwrap_or(u64::MAX);
+        let limit = verifier
+            .check_upload_size(request.max_bytes, size)
+            .map_err(|error| status_from_file_error(&error))?;
         let provider = self
             .registry_ref()
             .files_for_instance(&id)
             .await
             .map_err(|error| status_from_error(&error))?;
         let entry = provider
-            .upload_file(
-                &id,
-                &path,
-                &request.content,
-                &request.token,
-                request.max_bytes,
-            )
+            .upload_file(&id, &path, &request.content, &request.token, limit)
             .await
             .map_err(|error| status_from_file_error(&error))?;
         Ok(tonic::Response::new(v1::UploadFileResponse {

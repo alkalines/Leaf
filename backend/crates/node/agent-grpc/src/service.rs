@@ -12,7 +12,7 @@ use std::sync::Arc;
 use agent_core::provider::ProgressSink;
 use agent_core::{
     ConsoleInput, ConsoleSession, ExternalId, InstanceKind, InstanceProvider, InstanceStats,
-    NodeStats, ProviderRegistry,
+    NodeStats, ProviderRegistry, TransferVerifier,
 };
 use futures::{Stream, StreamExt};
 use leaf_kernel::error::DomainError;
@@ -23,6 +23,7 @@ use tokio_stream::wrappers::ReceiverStream;
 
 use crate::mapping::{
     kind_to_proto, power_from_proto, spec_from_proto, state_to_proto, status_from_error,
+    status_from_file_error,
 };
 
 /// The node identity the agent answers with.
@@ -70,6 +71,7 @@ pub struct NodeAgentService {
     identity: NodeIdentity,
     timing: StreamTiming,
     node_stats: Arc<dyn NodeStatsSource>,
+    transfers: Option<Arc<TransferVerifier>>,
 }
 
 impl NodeAgentService {
@@ -85,7 +87,14 @@ impl NodeAgentService {
             identity,
             timing: StreamTiming::default(),
             node_stats,
+            transfers: None,
         }
+    }
+    /// Attach the verifier that guards signed file transfers.
+    #[must_use]
+    pub fn with_transfer_verifier(mut self, verifier: Arc<TransferVerifier>) -> Self {
+        self.transfers = Some(verifier);
+        self
     }
     /// Emit readings faster, for tests and for a node under development.
     #[must_use]
@@ -99,6 +108,20 @@ impl NodeAgentService {
     pub fn registry_ref(&self) -> &ProviderRegistry {
         &self.registry
     }
+
+    /// The verifier that guards signed file transfers.
+    ///
+    /// # Errors
+    ///
+    /// Returns `PERMISSION_DENIED` when the agent has no transfer signing key.
+    pub(crate) fn transfer_verifier(&self) -> Result<&TransferVerifier, tonic::Status> {
+        self.transfers.as_deref().ok_or_else(|| {
+            status_from_file_error(&agent_core::FileError::TransferRefused(
+                "the agent has no file transfer signing key".to_owned(),
+            ))
+        })
+    }
+
     fn provider_for_kind(
         &self,
         kind: InstanceKind,
