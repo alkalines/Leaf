@@ -766,6 +766,7 @@ impl ServerService {
             ));
         }
         server.suspend()?;
+        self.servers.update(&server).await?;
         if let (Some(provider_id), node_id) =
             (server.provider_id().map(str::to_owned), server.node_id())
         {
@@ -780,7 +781,6 @@ impl ServerService {
                 .set_suspended(node_id, &provider_id, true)
                 .await?;
         }
-        self.servers.update(&server).await?;
         self.record_activity(actor.user_id, "server:suspend", id, serde_json::json!({}))
             .await?;
         Ok(server)
@@ -803,6 +803,7 @@ impl ServerService {
             ));
         }
         server.unsuspend();
+        self.servers.update(&server).await?;
         if let (Some(provider_id), node_id) =
             (server.provider_id().map(str::to_owned), server.node_id())
         {
@@ -810,7 +811,6 @@ impl ServerService {
                 .set_suspended(node_id, &provider_id, false)
                 .await?;
         }
-        self.servers.update(&server).await?;
         self.record_activity(actor.user_id, "server:unsuspend", id, serde_json::json!({}))
             .await?;
         Ok(server)

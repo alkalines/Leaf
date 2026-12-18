@@ -783,12 +783,6 @@ impl Harness {
             catalog_cache.clone(),
             Arc::new(JsonEggDocumentImporter),
         ));
-        let startup_service = Arc::new(app_servers::StartupService::new(
-            server_service.clone(),
-            egg_repo.clone(),
-            egg_variables.clone(),
-            activity_service.clone(),
-        ));
 
         let webhook_dispatcher = Arc::new(RecordingWebhookDispatcher::default());
         let webhook_service = Arc::new(
@@ -812,6 +806,13 @@ impl Harness {
             .with_extension_points(&extensions)
             .expect("extension egg features register"),
         );
+        let startup_service = Arc::new(app_servers::StartupService::new(
+            server_service.clone(),
+            egg_repo.clone(),
+            egg_variables.clone(),
+            activity_service.clone(),
+            configuration.clone(),
+        ));
         let installer_marker = Arc::new(InMemoryInstallationMarker::default());
         let installer_requirements = Arc::new(FakeRequirementsProbe::default());
         let installer_database = Arc::new(FakeDatabaseProvisioner::default());

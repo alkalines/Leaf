@@ -357,13 +357,17 @@ impl NodeGateway for AgentPool {
         request: &InstanceRequest,
     ) -> Result<String, DomainError> {
         let kind = kind_from_name(&request.kind)?;
+        let mut extras = std::collections::HashMap::new();
+        if request.skip_install_scripts {
+            extras.insert("skip_install_scripts".to_owned(), "true".to_owned());
+        }
         let spec = v1::InstanceSpec {
             kind: kind as i32,
             cores: request.cores,
             memory_mb: request.memory_mb,
             disk_gb: request.disk_gb,
             image: request.image.clone(),
-            extras: std::collections::HashMap::new(),
+            extras,
         };
 
         let mut stream = self

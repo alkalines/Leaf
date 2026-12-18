@@ -41,6 +41,7 @@ fn actor(user: UserId) -> Actor {
 struct Fixture {
     service: ConfigurationService,
     mounts: Arc<MountService>,
+    gateway: Arc<FakeNodeGateway>,
     owner: UserId,
     node: NodeId,
     server: Server,
@@ -69,7 +70,7 @@ async fn fixture_inner(
         servers.clone(),
         nodes.clone(),
         jobs,
-        gateway,
+        gateway.clone(),
         Arc::new(domain_servers::fakes::InMemoryConsoleSessionRepository::default()),
         Arc::new(leaf_kernel::fakes::ReverseCipher),
         Arc::new(domain_servers::addresses::FakeAddressAllocator::new()),
@@ -190,6 +191,7 @@ async fn fixture_inner(
     Fixture {
         service: configuration,
         mounts: mount_service,
+        gateway,
         owner,
         node: node_id,
         server,
@@ -575,4 +577,34 @@ async fn extension_egg_feature_applies_environment_to_server_configuration() {
             .map(String::as_str),
         Some("on")
     );
+}
+
+#[tokio::test]
+async fn applying_configuration_sends_the_updated_memory_limit_to_the_node() {
+    let mut fixture = fixture(None, None, None, None, Vec::new()).await;
+    let mut resized = fixture.server.clone();
+    resized.begin_resize().expect("resizing starts");
+    let spec = ServerSpec::builder()
+        .cores(2)
+        .memory_mb(2048)
+        .disk_gb(10)
+        .image("ghcr.io/example/java:21")
+        .build()
+        .expect("a valid spec");
+    resized.complete_resize(spec).expect("the resize completes");
+    fixture.server = resized;
+
+    fixture
+        .service
+        .apply_configuration(&fixture.server)
+        .await
+        .expect("the configuration is sent");
+
+    let sent = fixture.gateway.instance_configs();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0, "provider-id");
+    assert_eq!(sent[0].1.memory_mb, 2048);
+    assert_eq!(sent[0].1.environment["SERVER_MEMORY"], "2048");
+    assert_eq!(sent[0].1.allocations[0].port, 25565);
+    assert!(sent[0].1.process_configuration.contains("startup"));
 }

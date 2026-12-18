@@ -101,6 +101,61 @@ pub fn spec_from_proto(spec: &v1::InstanceSpec) -> Result<InstanceSpec, DomainEr
     )
 }
 
+/// Read a full instance configuration off the wire.
+///
+/// # Errors
+///
+/// Returns [`DomainError::Validation`] when the resources or image are
+/// invalid.
+pub fn instance_configuration_from_proto(
+    request: &v1::UpdateInstanceConfigRequest,
+) -> Result<agent_core::lifecycle::InstanceConfiguration, DomainError> {
+    if request.cores == 0 {
+        return Err(DomainError::validation("cores", "must be positive"));
+    }
+    if request.memory_mb == 0 {
+        return Err(DomainError::validation("memory_mb", "must be positive"));
+    }
+    if request.disk_gb == 0 {
+        return Err(DomainError::validation("disk_gb", "must be positive"));
+    }
+    if request.image.trim().is_empty() {
+        return Err(DomainError::validation("image", "blank"));
+    }
+    Ok(agent_core::lifecycle::InstanceConfiguration {
+        cores: request.cores,
+        memory_mb: request.memory_mb,
+        disk_gb: request.disk_gb,
+        image: request.image.clone(),
+        environment: request
+            .environment
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
+        startup: request.startup.clone(),
+        allocations: request
+            .allocations
+            .iter()
+            .map(|allocation| agent_core::lifecycle::InstanceAllocation {
+                id: allocation.id.clone(),
+                ip: allocation.ip.clone(),
+                port: u16::try_from(allocation.port).unwrap_or(0),
+                primary: allocation.primary,
+            })
+            .collect(),
+        mounts: request
+            .mounts
+            .iter()
+            .map(|mount| agent_core::lifecycle::InstanceMount {
+                source: mount.source.clone(),
+                target: mount.target.clone(),
+                read_only: mount.read_only,
+            })
+            .collect(),
+        process_configuration: request.process_configuration.clone(),
+    })
+}
+
 /// Map a domain error onto the status the panel receives.
 #[must_use]
 pub fn status_from_error(error: &DomainError) -> tonic::Status {

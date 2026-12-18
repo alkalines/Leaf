@@ -11,6 +11,7 @@ use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{EggId, ServerId, UserId};
 use thiserror::Error;
 
+use crate::configuration::ConfigurationService;
 use crate::placeholders::resolve_placeholders;
 use crate::service::{Actor, ServerService};
 
@@ -75,6 +76,7 @@ pub struct StartupService {
     eggs: Arc<dyn EggRepository>,
     variables: Arc<dyn EggVariableRepository>,
     activity: Arc<dyn ActivitySink>,
+    configuration: Arc<ConfigurationService>,
 }
 
 impl StartupService {
@@ -85,12 +87,14 @@ impl StartupService {
         eggs: Arc<dyn EggRepository>,
         variables: Arc<dyn EggVariableRepository>,
         activity: Arc<dyn ActivitySink>,
+        configuration: Arc<ConfigurationService>,
     ) -> Self {
         Self {
             servers,
             eggs,
             variables,
             activity,
+            configuration,
         }
     }
 
@@ -150,6 +154,7 @@ impl StartupService {
         };
         server.set_variable(variable.env_variable(), stored);
         self.servers.servers().update(&server).await?;
+        self.configuration.apply_configuration(&server).await?;
         self.record(
             actor.user_id,
             id,
@@ -181,6 +186,7 @@ impl StartupService {
         self.validate_image(&server, image).await?;
         server.set_image(image)?;
         self.servers.servers().update(&server).await?;
+        self.configuration.apply_configuration(&server).await?;
         self.record(actor.user_id, id, serde_json::json!({ "image": image }))
             .await?;
         self.build_settings(&server)
@@ -224,6 +230,7 @@ impl StartupService {
         }
         server.set_startup(Some(startup.to_owned()));
         self.servers.servers().update(&server).await?;
+        self.configuration.apply_configuration(&server).await?;
         self.record(actor.user_id, id, serde_json::json!({ "startup": startup }))
             .await?;
         self.build_settings(&server)
@@ -282,6 +289,7 @@ impl StartupService {
         server.set_startup(Some(startup));
         server.set_egg_variables(values);
         self.servers.servers().update(&server).await?;
+        self.configuration.apply_configuration(&server).await?;
         self.activity
             .record(
                 ActivityDraft::new("server:egg.change", vec![ActivitySubject::server(id)])

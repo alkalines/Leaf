@@ -158,9 +158,13 @@ impl NodeSystemSource for TestSystem {
 }
 
 fn service_with(provider: MockProvider) -> NodeAgentService {
+    service_over(Arc::new(provider))
+}
+
+fn service_over(provider: Arc<MockProvider>) -> NodeAgentService {
     let mut registry = ProviderRegistry::new();
     registry
-        .register_with_capabilities(Arc::new(provider))
+        .register_with_capabilities(provider)
         .expect("a free kind");
 
     NodeAgentService::new(
@@ -1700,4 +1704,197 @@ async fn transfer_credentials_must_be_live_and_scoped() {
         panic!("an expired import credential is refused");
     };
     assert_eq!(status.code(), tonic::Code::PermissionDenied);
+}
+fn config_request(provider_id: &str, memory_mb: u64) -> v1::UpdateInstanceConfigRequest {
+    v1::UpdateInstanceConfigRequest {
+        provider_id: provider_id.to_owned(),
+        cores: 2,
+        memory_mb,
+        disk_gb: 10,
+        image: "alpine".to_owned(),
+        environment: [("SERVER_MEMORY".to_owned(), memory_mb.to_string())]
+            .into_iter()
+            .collect(),
+        startup: "java -jar server.jar".to_owned(),
+        allocations: vec![v1::InstanceAllocation {
+            id: "allocation-1".to_owned(),
+            ip: "10.0.0.5".to_owned(),
+            port: 25565,
+            primary: true,
+        }],
+        mounts: vec![v1::InstanceMount {
+            source: "/srv/data".to_owned(),
+            target: "/data".to_owned(),
+            read_only: false,
+        }],
+        process_configuration: r#"{"startup":{"done":["Done"]}}"#.to_owned(),
+    }
+}
+
+#[tokio::test]
+async fn configuration_update_applies_memory_limit_and_is_idempotent() {
+    let mock = Arc::new(MockProvider::every_kind());
+    let service = service_over(mock.clone());
+    let id = created_id(&service, InstanceKind::Container).await;
+    let request = config_request(&id, 2048);
+
+    service
+        .update_instance_config(tonic::Request::new(request.clone()))
+        .await
+        .expect("the agent applies the configuration");
+
+    let mut stream = service
+        .stream_instance_stats(tonic::Request::new(v1::InstanceStatsRequest {
+            provider_id: id.clone(),
+        }))
+        .await
+        .expect("the stats stream opens")
+        .into_inner();
+    let reading = stream.next().await.expect("a reading").expect("no error");
+    assert_eq!(reading.memory_limit_mb, 2048);
+
+    service
+        .update_instance_config(tonic::Request::new(request))
+        .await
+        .expect("re-applying the same configuration succeeds");
+    let external = agent_core::provider::ExternalId::new(id);
+    assert_eq!(
+        mock.config_applications(&external),
+        1,
+        "the second application does not change the instance further"
+    );
+    let stored = mock.configuration_of(&external).expect("the configuration");
+    assert_eq!(stored.startup, "java -jar server.jar");
+    assert_eq!(stored.environment["SERVER_MEMORY"], "2048");
+    assert_eq!(stored.allocations[0].port, 25565);
+    assert_eq!(stored.mounts[0].source, "/srv/data");
+    assert!(stored.process_configuration.contains("Done"));
+}
+
+#[tokio::test]
+async fn invalid_configuration_is_rejected() {
+    let service = service();
+    let id = created_id(&service, InstanceKind::Container).await;
+    let request = config_request(&id, 0);
+
+    let status = service
+        .update_instance_config(tonic::Request::new(request))
+        .await
+        .expect_err("zero memory is invalid");
+
+    assert_eq!(status.code(), tonic::Code::InvalidArgument);
+}
+
+#[tokio::test]
+async fn install_script_runs_and_install_logs_are_returned() {
+    let service = service();
+    let id = created_id(&service, InstanceKind::Game).await;
+
+    let mut stream = service
+        .run_install_script(tonic::Request::new(v1::RunInstallScriptRequest {
+            provider_id: id.clone(),
+        }))
+        .await
+        .expect("the agent starts the install")
+        .into_inner();
+    let mut steps = 0;
+    let mut succeeded = false;
+    while let Some(message) = stream.next().await {
+        match message.expect("progress").event.expect("an event") {
+            v1::provision_progress::Event::Step(_) => steps += 1,
+            v1::provision_progress::Event::Success(_) => succeeded = true,
+            v1::provision_progress::Event::Failure(failure) => {
+                panic!("the install failed: {}", failure.error);
+            }
+        }
+    }
+    assert!(steps > 0, "the install reports progress");
+    assert!(succeeded, "the stream ends in success");
+
+    let logs = service
+        .get_install_logs(tonic::Request::new(v1::GetInstallLogsRequest {
+            provider_id: id,
+        }))
+        .await
+        .expect("the agent returns the install logs")
+        .into_inner();
+    assert!(logs.logs.contains("install script ran"), "{}", logs.logs);
+}
+
+#[tokio::test]
+async fn suspension_reaches_the_provider() {
+    let mock = Arc::new(MockProvider::every_kind());
+    let service = service_over(mock.clone());
+    let id = created_id(&service, InstanceKind::Game).await;
+    let external = agent_core::provider::ExternalId::new(id.clone());
+
+    service
+        .set_instance_suspended(tonic::Request::new(v1::SetInstanceSuspendedRequest {
+            provider_id: id.clone(),
+            suspended: true,
+        }))
+        .await
+        .expect("the agent suspends the instance");
+    assert!(mock.is_suspended(&external));
+
+    service
+        .set_instance_suspended(tonic::Request::new(v1::SetInstanceSuspendedRequest {
+            provider_id: id,
+            suspended: false,
+        }))
+        .await
+        .expect("the agent clears the suspension");
+    assert!(!mock.is_suspended(&external));
+}
+
+#[tokio::test]
+async fn backup_download_returns_the_stored_archive() {
+    let service = service();
+    let id = created_id(&service, InstanceKind::Container).await;
+    let store = v1::BackupStore {
+        schema: "node_local".to_owned(),
+        configuration: std::collections::HashMap::new(),
+        location: String::new(),
+    };
+    let mut stream = service
+        .create_backup(tonic::Request::new(v1::CreateBackupRequest {
+            provider_id: id.clone(),
+            backup_id: "backup-1".to_owned(),
+            name: "nightly".to_owned(),
+            ignored_files: Vec::new(),
+            include_configuration: false,
+            configuration: Vec::new(),
+            store: Some(store),
+        }))
+        .await
+        .expect("the mock starts the backup")
+        .into_inner();
+    let mut location = None;
+    while let Some(message) = stream.next().await {
+        if let v1::backup_progress::Event::Completed(done) =
+            message.expect("progress").event.expect("an event")
+        {
+            location = Some(done.location);
+        }
+    }
+    let stored = v1::BackupStore {
+        schema: "node_local".to_owned(),
+        configuration: std::collections::HashMap::new(),
+        location: location.expect("a completed backup"),
+    };
+
+    let response = service
+        .download_backup(tonic::Request::new(v1::DownloadBackupRequest {
+            provider_id: id,
+            backup_id: "backup-1".to_owned(),
+            store: Some(stored),
+        }))
+        .await
+        .expect("the agent downloads the archive")
+        .into_inner();
+    assert!(
+        response.content.starts_with(b"mock-backup:"),
+        "{:?}",
+        response.content
+    );
 }

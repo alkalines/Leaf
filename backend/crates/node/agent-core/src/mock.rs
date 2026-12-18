@@ -15,7 +15,7 @@ use tokio::sync::mpsc;
 
 use crate::backups::{
     BackupArchive, BackupProgressSink, BackupProvider, BackupStatus, BackupStore,
-    CreateBackupRequest, DeleteBackupRequest, RestoreBackupRequest,
+    CreateBackupRequest, DeleteBackupRequest, DownloadBackupRequest, RestoreBackupRequest,
 };
 use crate::console::{ConsoleProvider, VncSession};
 use crate::exec::{ExecOutput, ExecProvider};
@@ -25,8 +25,8 @@ use crate::files::{
 };
 use crate::kind::InstanceKind;
 use crate::lifecycle::{
-    CloneRequest, LifecycleProvider, MigrateDiskRequest, MigrateRequest, RebuildRequest,
-    ResizeRequest,
+    CloneRequest, InstanceConfiguration, LifecycleProvider, MigrateDiskRequest, MigrateRequest,
+    RebuildRequest, ResizeRequest,
 };
 use crate::media::{MediaDownload, MediaEntry, MediaKind, MediaProvider};
 use crate::network::{
@@ -83,11 +83,16 @@ struct MockFile {
 struct MockBackup {
     archive: BackupArchive,
     store: BackupStore,
+    payload: Vec<u8>,
 }
 #[derive(Debug, Clone)]
 struct MockInstance {
     state: InstanceState,
     spec: InstanceSpec,
+    config: Option<InstanceConfiguration>,
+    config_applications: u32,
+    suspended: bool,
+    install_logs: String,
 }
 
 impl MockProvider {
@@ -172,6 +177,42 @@ impl MockProvider {
             .expect("no task panics while holding it")
             .clone()
     }
+
+    /// How many times a configuration change was applied to one instance.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding the internal lock.
+    #[must_use]
+    pub fn config_applications(&self, id: &ExternalId) -> u32 {
+        self.lock()
+            .get(id)
+            .map_or(0, |instance| instance.config_applications)
+    }
+
+    /// The last configuration applied to one instance.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding the internal lock.
+    #[must_use]
+    pub fn configuration_of(&self, id: &ExternalId) -> Option<InstanceConfiguration> {
+        self.lock()
+            .get(id)
+            .and_then(|instance| instance.config.clone())
+    }
+
+    /// Whether one instance is suspended.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding the internal lock.
+    #[must_use]
+    pub fn is_suspended(&self, id: &ExternalId) -> bool {
+        self.lock()
+            .get(id)
+            .is_some_and(|instance| instance.suspended)
+    }
 }
 
 #[async_trait]
@@ -206,6 +247,10 @@ impl InstanceProvider for MockProvider {
             MockInstance {
                 state: InstanceState::Running,
                 spec,
+                config: None,
+                config_applications: 0,
+                suspended: false,
+                install_logs: String::new(),
             },
         );
         progress.succeeded(&id).await;
@@ -622,6 +667,64 @@ impl LifecycleProvider for MockProvider {
             return Err(DomainError::not_found("instance"));
         }
         Ok(())
+    }
+
+    async fn update_config(
+        &self,
+        id: &ExternalId,
+        config: InstanceConfiguration,
+    ) -> Result<(), DomainError> {
+        let mut instances = self.lock();
+        let instance = instances
+            .get_mut(id)
+            .ok_or_else(|| DomainError::not_found("instance"))?;
+        if instance.config.as_ref() == Some(&config) {
+            return Ok(());
+        }
+        let extras = instance.spec.extras().clone();
+        instance.spec = InstanceSpec::new(
+            instance.spec.kind(),
+            config.cores,
+            config.memory_mb,
+            config.disk_gb,
+            config.image.clone(),
+            extras,
+        )?;
+        instance.config = Some(config);
+        instance.config_applications = instance.config_applications.saturating_add(1);
+        Ok(())
+    }
+
+    async fn run_install_script(
+        &self,
+        id: &ExternalId,
+        mut progress: Box<dyn ProgressSink>,
+    ) -> Result<(), DomainError> {
+        {
+            let mut instances = self.lock();
+            let instance = instances
+                .get_mut(id)
+                .ok_or_else(|| DomainError::not_found("instance"))?;
+            instance.install_logs.push_str("install script ran\n");
+        }
+        progress.step("running the install script", Some(50)).await;
+        Ok(())
+    }
+
+    async fn set_suspended(&self, id: &ExternalId, suspended: bool) -> Result<(), DomainError> {
+        let mut instances = self.lock();
+        let instance = instances
+            .get_mut(id)
+            .ok_or_else(|| DomainError::not_found("instance"))?;
+        instance.suspended = suspended;
+        Ok(())
+    }
+
+    async fn install_logs(&self, id: &ExternalId) -> Result<String, DomainError> {
+        self.lock()
+            .get(id)
+            .map(|instance| instance.install_logs.clone())
+            .ok_or_else(|| DomainError::not_found("instance"))
     }
 
     async fn restore_backup(&self, id: &ExternalId, _archive: &str) -> Result<(), DomainError> {
@@ -1450,9 +1553,35 @@ impl BackupProvider for MockProvider {
                 MockBackup {
                     archive: archive.clone(),
                     store: request.store,
+                    payload,
                 },
             );
         Ok(archive)
+    }
+
+    async fn download_backup(
+        &self,
+        id: &ExternalId,
+        request: DownloadBackupRequest,
+    ) -> Result<Vec<u8>, DomainError> {
+        if !self.lock().contains_key(id) {
+            return Err(DomainError::not_found("instance"));
+        }
+        request.store.require_location()?;
+        let key = (id.clone(), request.backup_id);
+        let backups = self
+            .backups
+            .lock()
+            .expect("no task panics while holding it");
+        let stored = backups
+            .get(&key)
+            .ok_or_else(|| DomainError::not_found("backup"))?;
+        if stored.store.schema() != request.store.schema()
+            || stored.archive.location != request.store.location()
+        {
+            return Err(DomainError::not_found("backup"));
+        }
+        Ok(stored.payload.clone())
     }
 
     async fn delete_backup(
@@ -1787,7 +1916,17 @@ fn decode_mock_archive(
         );
     }
     reader.finish()?;
-    Ok((MockInstance { state, spec }, files))
+    Ok((
+        MockInstance {
+            state,
+            spec,
+            config: None,
+            config_applications: 0,
+            suspended: false,
+            install_logs: String::new(),
+        },
+        files,
+    ))
 }
 
 fn entry_for(path: &RootPath, file: &MockFile) -> FileEntry {

@@ -102,6 +102,55 @@ pub struct InstanceRequest {
     pub disk_gb: u64,
     /// The image to create it from.
     pub image: String,
+    /// Whether the node skips the instance's egg install script.
+    pub skip_install_scripts: bool,
+}
+
+/// One allocation as the panel sends it in an instance configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstanceAllocation {
+    /// The allocation id.
+    pub id: String,
+    /// The bound IP address.
+    pub ip: String,
+    /// The bound port.
+    pub port: u16,
+    /// Whether this is the primary allocation.
+    pub primary: bool,
+}
+
+/// One mount as the panel sends it in an instance configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstanceMount {
+    /// The path on the node.
+    pub source: String,
+    /// The path inside the instance.
+    pub target: String,
+    /// Whether the instance mounts it read-only.
+    pub read_only: bool,
+}
+
+/// The full configuration of an instance on its node.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstanceConfiguration {
+    /// Virtual CPU cores.
+    pub cores: u32,
+    /// Memory, in megabytes.
+    pub memory_mb: u64,
+    /// Disk, in gigabytes.
+    pub disk_gb: u64,
+    /// The image the instance runs.
+    pub image: String,
+    /// Environment variables, including the panel's `SERVER_*` values.
+    pub environment: BTreeMap<String, String>,
+    /// The startup command with placeholders resolved.
+    pub startup: String,
+    /// The allocations bound to the instance.
+    pub allocations: Vec<InstanceAllocation>,
+    /// The mounts that apply to the instance.
+    pub mounts: Vec<InstanceMount>,
+    /// The egg's process configuration as a JSON document.
+    pub process_configuration: String,
 }
 
 /// A power operation a caller may request.
@@ -778,6 +827,35 @@ pub trait NodeGatewayParity: Send + Sync {
     ) -> Result<(), DomainError> {
         Err(DomainError::unsupported("speed caps"))
     }
+    /// Replace an instance's full configuration; applying the same
+    /// configuration twice leaves the instance unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve
+    /// configuration updates, or propagates node failures.
+    async fn update_instance_config(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _config: &InstanceConfiguration,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("configuration update"))
+    }
+
+    /// Run an instance's install script on its node.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve
+    /// install scripts, or the failure the node reports.
+    async fn run_install_script(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("install script"))
+    }
 
     /// Push a suspension state change to the node's instance configuration.
     ///
@@ -790,7 +868,7 @@ pub trait NodeGatewayParity: Send + Sync {
         _provider_id: &str,
         _suspended: bool,
     ) -> Result<(), DomainError> {
-        Ok(())
+        Err(DomainError::unsupported("suspension"))
     }
 
     /// Read the latest install output for an instance.
@@ -799,7 +877,7 @@ pub trait NodeGatewayParity: Send + Sync {
     ///
     /// Propagates node or agent failures.
     async fn install_logs(&self, _node: NodeId, _provider_id: &str) -> Result<String, DomainError> {
-        Ok(String::new())
+        Err(DomainError::unsupported("install logs"))
     }
 
     /// Ask a node to transfer an instance to another node.

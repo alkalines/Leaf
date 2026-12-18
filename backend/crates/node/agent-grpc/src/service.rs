@@ -622,6 +622,7 @@ impl NodeAgent for NodeAgentService {
     type MigrateStream = crate::parity::ProgressStream;
     type ExportInstanceStream = crate::parity::TransferStream;
     type ImportInstanceStream = crate::parity::TransferStream;
+    type RunInstallScriptStream = crate::parity::ProgressStream;
     type CreateBackupStream = crate::parity::BackupStream;
 
     async fn list_media(
@@ -811,6 +812,36 @@ impl NodeAgent for NodeAgentService {
         request: tonic::Request<v1::SetRootPasswordRequest>,
     ) -> Result<tonic::Response<v1::SetRootPasswordResponse>, tonic::Status> {
         self.parity_set_root_password(request.into_inner()).await
+    }
+
+    async fn update_instance_config(
+        &self,
+        request: tonic::Request<v1::UpdateInstanceConfigRequest>,
+    ) -> Result<tonic::Response<v1::UpdateInstanceConfigResponse>, tonic::Status> {
+        self.parity_update_instance_config(request.into_inner())
+            .await
+    }
+
+    async fn run_install_script(
+        &self,
+        request: tonic::Request<v1::RunInstallScriptRequest>,
+    ) -> Result<tonic::Response<Self::RunInstallScriptStream>, tonic::Status> {
+        self.parity_run_install_script(request.into_inner()).await
+    }
+
+    async fn set_instance_suspended(
+        &self,
+        request: tonic::Request<v1::SetInstanceSuspendedRequest>,
+    ) -> Result<tonic::Response<v1::SetInstanceSuspendedResponse>, tonic::Status> {
+        self.parity_set_instance_suspended(request.into_inner())
+            .await
+    }
+
+    async fn get_install_logs(
+        &self,
+        request: tonic::Request<v1::GetInstallLogsRequest>,
+    ) -> Result<tonic::Response<v1::GetInstallLogsResponse>, tonic::Status> {
+        self.parity_get_install_logs(request.into_inner()).await
     }
 
     async fn restore_backup(
@@ -1030,5 +1061,12 @@ impl NodeAgent for NodeAgentService {
         request: tonic::Request<v1::DeleteBackupRequest>,
     ) -> Result<tonic::Response<v1::DeleteBackupResponse>, tonic::Status> {
         self.parity_delete_backup(request.into_inner()).await
+    }
+
+    async fn download_backup(
+        &self,
+        request: tonic::Request<v1::DownloadBackupRequest>,
+    ) -> Result<tonic::Response<v1::DownloadBackupResponse>, tonic::Status> {
+        self.parity_download_backup(request.into_inner()).await
     }
 }

@@ -32,7 +32,8 @@ pub mod mock;
 
 pub use backups::{
     BackupArchive, BackupProgressSink, BackupProvider, BackupStatus, BackupStore,
-    CreateBackupRequest, DeleteBackupRequest, RestoreBackupRequest, STORE_NODE_LOCAL, STORE_S3,
+    CreateBackupRequest, DeleteBackupRequest, DownloadBackupRequest, RestoreBackupRequest,
+    STORE_NODE_LOCAL, STORE_S3,
 };
 
 pub use activity::{ActivityClient, ActivityReport};
@@ -50,8 +51,8 @@ pub use files::{
 };
 pub use kind::InstanceKind;
 pub use lifecycle::{
-    CloneRequest, LifecycleProvider, MigrateDiskRequest, MigrateRequest, RebuildRequest,
-    ResizeRequest,
+    CloneRequest, InstanceAllocation, InstanceConfiguration, InstanceMount, LifecycleProvider,
+    MigrateDiskRequest, MigrateRequest, RebuildRequest, ResizeRequest,
 };
 pub use media::{MediaDownload, MediaEntry, MediaKind, MediaProvider};
 pub use transfer::{ExportRequest, ImportRequest, TransferProvider};

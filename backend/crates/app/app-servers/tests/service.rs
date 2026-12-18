@@ -2553,3 +2553,303 @@ async fn starting_a_transfer_mints_a_scoped_expiring_credential() {
     assert_eq!(grant.server_id(), server.id());
     assert!(grant.expires_at() > 0);
 }
+fn game_server(owner: UserId, node: NodeId) -> Server {
+    let mut server = Server::new(
+        ServerId::new(),
+        ServerOwner::User(owner),
+        node,
+        "game".to_owned(),
+        ServerKind::Game,
+        spec(),
+    )
+    .expect("a valid server");
+    server.set_provider_id(Some("fake-game".to_owned()));
+    server.mark_running().expect("a running server");
+    server
+}
+
+#[tokio::test]
+async fn game_provisioning_installs_and_records_the_install_time() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let mut request = new_server(node);
+    request.kind = ServerKind::Game;
+    let created = fixture
+        .service
+        .create(actor, request)
+        .await
+        .expect("created");
+
+    fixture
+        .provisioning
+        .run(Job::Provision {
+            server: created.clone(),
+        })
+        .await
+        .expect("the provision job runs");
+
+    let stored = fixture
+        .servers
+        .find_by_id(created.id())
+        .await
+        .expect("lookup works")
+        .expect("the server exists");
+    assert_eq!(stored.status(), ServerStatus::Running);
+    assert!(stored.is_installed());
+    assert!(stored.install_time().is_some());
+    assert!(
+        fixture
+            .gateway
+            .calls()
+            .iter()
+            .any(|call| call == "run_install_script fake-game")
+    );
+}
+
+#[tokio::test]
+async fn game_provisioning_records_an_install_failure() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    fixture.gateway.set_install_failure(Some("script exited 1"));
+    let mut request = new_server(node);
+    request.kind = ServerKind::Game;
+    let created = fixture
+        .service
+        .create(actor, request)
+        .await
+        .expect("created");
+
+    fixture
+        .provisioning
+        .run(Job::Provision {
+            server: created.clone(),
+        })
+        .await
+        .expect("the provision job runs");
+
+    let stored = fixture
+        .servers
+        .find_by_id(created.id())
+        .await
+        .expect("lookup works")
+        .expect("the server exists");
+    assert_eq!(stored.status(), ServerStatus::InstallFailed);
+    assert!(
+        stored
+            .error_reason()
+            .is_some_and(|reason| reason.contains("script exited 1")),
+        "{:?}",
+        stored.error_reason()
+    );
+    assert!(!stored.is_installed());
+}
+
+#[tokio::test]
+async fn game_reinstall_succeeds_and_fails_through_the_node() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+
+    let mut server = game_server(actor.user_id, node);
+    server.begin_reinstall(true).expect("reinstall starts");
+    fixture.servers.create(&server).await.expect("stored");
+    fixture
+        .provisioning
+        .run(Job::Rebuild {
+            server_id: server.id(),
+            template: String::new(),
+            root_password: String::new(),
+            hostname: None,
+        })
+        .await
+        .expect("the rebuild job runs");
+    let stored = fixture
+        .servers
+        .find_by_id(server.id())
+        .await
+        .expect("lookup works")
+        .expect("the server exists");
+    assert_eq!(stored.status(), ServerStatus::Running);
+    assert!(
+        fixture
+            .gateway
+            .calls()
+            .iter()
+            .any(|call| call == "run_install_script fake-game")
+    );
+
+    let mut failing = game_server(actor.user_id, node);
+    failing.begin_reinstall(true).expect("reinstall starts");
+    fixture.servers.create(&failing).await.expect("stored");
+    fixture
+        .gateway
+        .set_install_failure(Some("reinstall failed"));
+    fixture
+        .provisioning
+        .run(Job::Rebuild {
+            server_id: failing.id(),
+            template: String::new(),
+            root_password: String::new(),
+            hostname: None,
+        })
+        .await
+        .expect("the rebuild job runs");
+    let stored = fixture
+        .servers
+        .find_by_id(failing.id())
+        .await
+        .expect("lookup works")
+        .expect("the server exists");
+    assert_eq!(stored.status(), ServerStatus::ReinstallFailed);
+    assert!(
+        stored
+            .error_reason()
+            .is_some_and(|reason| reason.contains("reinstall failed")),
+        "{:?}",
+        stored.error_reason()
+    );
+}
+
+#[tokio::test]
+async fn skip_install_scripts_leaves_the_reinstall_script_unrun() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let mut server = game_server(actor.user_id, node);
+    server.set_skip_install_scripts(true);
+    server.begin_reinstall(true).expect("reinstall starts");
+    fixture.servers.create(&server).await.expect("stored");
+
+    fixture
+        .provisioning
+        .run(Job::Rebuild {
+            server_id: server.id(),
+            template: String::new(),
+            root_password: String::new(),
+            hostname: None,
+        })
+        .await
+        .expect("the rebuild job runs");
+
+    let stored = fixture
+        .servers
+        .find_by_id(server.id())
+        .await
+        .expect("lookup works")
+        .expect("the server exists");
+    assert_eq!(stored.status(), ServerStatus::Running);
+    assert!(
+        !fixture
+            .gateway
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("run_install_script")),
+        "{:?}",
+        fixture.gateway.calls()
+    );
+}
+
+#[tokio::test]
+async fn suspension_persists_before_contacting_an_unreachable_node() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let admin = admin();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let server = provisioned(actor.user_id, node);
+    fixture.servers.create(&server).await.expect("stored");
+    fixture.gateway.refuse("the node is unreachable");
+
+    let error = fixture
+        .service
+        .suspend(admin, server.id())
+        .await
+        .expect_err("the node failure is reported");
+    assert!(matches!(error, DomainError::Unavailable(_)), "{error}");
+
+    let stored = fixture
+        .servers
+        .find_by_id(server.id())
+        .await
+        .expect("lookup works")
+        .expect("the server exists");
+    assert!(stored.is_suspended());
+}
+
+#[tokio::test]
+async fn suspension_reaches_a_reachable_node() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let admin = admin();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let server = provisioned(actor.user_id, node);
+    fixture.servers.create(&server).await.expect("stored");
+
+    let suspended = fixture
+        .service
+        .suspend(admin, server.id())
+        .await
+        .expect("the server suspends");
+    assert!(suspended.is_suspended());
+    let calls = fixture.gateway.calls();
+    assert!(
+        calls
+            .iter()
+            .any(|call| call == "set_suspended fake-container true"),
+        "{calls:?}"
+    );
+    assert!(
+        calls
+            .iter()
+            .any(|call| call.starts_with("power:fake-container:Stop")),
+        "{calls:?}"
+    );
+}
+
+#[tokio::test]
+async fn game_provisioning_skips_the_install_script_when_marked() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let mut request = new_server(node);
+    request.kind = ServerKind::Game;
+    let created = fixture
+        .service
+        .create(actor, request)
+        .await
+        .expect("created");
+    let mut stored = fixture
+        .servers
+        .find_by_id(created.id())
+        .await
+        .expect("lookup works")
+        .expect("the server exists");
+    stored.set_skip_install_scripts(true);
+    fixture.servers.update(&stored).await.expect("updated");
+
+    fixture
+        .provisioning
+        .run(Job::Provision {
+            server: created.clone(),
+        })
+        .await
+        .expect("the provision job runs");
+
+    let stored = fixture
+        .servers
+        .find_by_id(created.id())
+        .await
+        .expect("lookup works")
+        .expect("the server exists");
+    assert_eq!(stored.status(), ServerStatus::Running);
+    assert!(
+        !fixture
+            .gateway
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("run_install_script")),
+        "{:?}",
+        fixture.gateway.calls()
+    );
+}

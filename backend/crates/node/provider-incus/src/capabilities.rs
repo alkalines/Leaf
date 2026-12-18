@@ -9,8 +9,8 @@ use agent_core::backups::BackupProvider;
 use agent_core::console::{ConsoleProvider, VncSession};
 use agent_core::exec::{ExecOutput, ExecProvider};
 use agent_core::lifecycle::{
-    CloneRequest, LifecycleProvider, MigrateDiskRequest, MigrateRequest, RebuildRequest,
-    ResizeRequest,
+    CloneRequest, InstanceConfiguration, LifecycleProvider, MigrateDiskRequest, MigrateRequest,
+    RebuildRequest, ResizeRequest,
 };
 use agent_core::media::{MediaDownload, MediaEntry, MediaKind, MediaProvider};
 use agent_core::network::{
@@ -671,6 +671,75 @@ impl LifecycleProvider for IncusProvider {
             .await
             .map_err(|error| domain_error(&error))
             .map(|_| ())
+    }
+
+    async fn update_config(
+        &self,
+        id: &ExternalId,
+        config: InstanceConfiguration,
+    ) -> Result<(), DomainError> {
+        if config.cores == 0 || config.memory_mb == 0 || config.disk_gb == 0 {
+            return Err(DomainError::validation(
+                "configuration",
+                "resources must be positive",
+            ));
+        }
+        if config.image.trim().is_empty() {
+            return Err(DomainError::validation("image", "blank"));
+        }
+        let mut settings = serde_json::Map::new();
+        settings.insert(
+            "limits.cpu".to_owned(),
+            Value::String(config.cores.to_string()),
+        );
+        settings.insert(
+            "limits.memory".to_owned(),
+            Value::String(format!("{}MiB", config.memory_mb)),
+        );
+        for (key, value) in &config.environment {
+            settings.insert(format!("environment.{key}"), Value::String(value.clone()));
+        }
+        let body = json!({
+            "config": Value::Object(settings),
+            "devices": {
+                "root": {
+                    "type": "disk",
+                    "path": "/",
+                    "pool": "leaf",
+                    "size": format!("{}GiB", config.disk_gb),
+                },
+            },
+        });
+        self.api()
+            .request(
+                "PATCH",
+                &format!("/instances/{}", IncusProvider::name_of(id)),
+                Some(body),
+            )
+            .await
+            .map_err(|error| domain_error(&error))
+            .map(|_| ())
+    }
+
+    async fn set_suspended(&self, id: &ExternalId, suspended: bool) -> Result<(), DomainError> {
+        let body = json!({
+            "config": {
+                "user.leaf.suspended": if suspended { "true" } else { "false" },
+            },
+        });
+        self.api()
+            .request(
+                "PATCH",
+                &format!("/instances/{}", IncusProvider::name_of(id)),
+                Some(body),
+            )
+            .await
+            .map_err(|error| domain_error(&error))
+            .map(|_| ())
+    }
+
+    async fn install_logs(&self, _id: &ExternalId) -> Result<String, DomainError> {
+        Ok(String::new())
     }
 }
 

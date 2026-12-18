@@ -24,12 +24,12 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
 use crate::mapping::{
-    backup_completed_to_proto, backup_store_from_proto, file_entry_to_proto, status_from_error,
-    status_from_file_error,
+    backup_completed_to_proto, backup_store_from_proto, file_entry_to_proto,
+    instance_configuration_from_proto, status_from_error, status_from_file_error,
 };
 use crate::service::NodeAgentService;
 use agent_core::backups::{
-    BackupProgressSink, CreateBackupRequest, DeleteBackupRequest,
+    BackupProgressSink, CreateBackupRequest, DeleteBackupRequest, DownloadBackupRequest,
     RestoreBackupRequest as CoreRestoreBackupRequest,
 };
 use agent_core::files::{RootPath, validate_permissions};
@@ -809,6 +809,99 @@ impl NodeAgentService {
                 .map(|()| Vec::new())
         });
         Ok(tonic::Response::new(stream))
+    }
+
+    /// Replace an instance's full configuration; applying the same
+    /// configuration twice leaves the instance unchanged.
+    ///
+    /// # Errors
+    ///
+    /// Returns the provider's failure mapped to a gRPC status.
+    pub async fn parity_update_instance_config(
+        &self,
+        request: v1::UpdateInstanceConfigRequest,
+    ) -> Result<tonic::Response<v1::UpdateInstanceConfigResponse>, tonic::Status> {
+        let config = instance_configuration_from_proto(&request)
+            .map_err(|error| status_from_error(&error))?;
+        let id = ExternalId::new(request.provider_id);
+        let provider = self
+            .registry_ref()
+            .lifecycle_for_instance(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        provider
+            .update_config(&id, config)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        Ok(tonic::Response::new(v1::UpdateInstanceConfigResponse {}))
+    }
+
+    /// Run an instance's install script, streaming progress and the outcome.
+    ///
+    /// # Errors
+    ///
+    /// Returns the provider's failure mapped to a gRPC status.
+    pub async fn parity_run_install_script(
+        &self,
+        request: v1::RunInstallScriptRequest,
+    ) -> Result<tonic::Response<ProgressStream>, tonic::Status> {
+        let id = ExternalId::new(request.provider_id);
+        let provider = self
+            .registry_ref()
+            .lifecycle_for_instance(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        let stream = Self::spawn_progress(move |progress| async move {
+            provider
+                .run_install_script(&id, progress)
+                .await
+                .map(|()| None)
+        });
+        Ok(tonic::Response::new(stream))
+    }
+
+    /// Push a suspension state change to an instance.
+    ///
+    /// # Errors
+    ///
+    /// Returns the provider's failure mapped to a gRPC status.
+    pub async fn parity_set_instance_suspended(
+        &self,
+        request: v1::SetInstanceSuspendedRequest,
+    ) -> Result<tonic::Response<v1::SetInstanceSuspendedResponse>, tonic::Status> {
+        let id = ExternalId::new(request.provider_id);
+        let provider = self
+            .registry_ref()
+            .lifecycle_for_instance(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        provider
+            .set_suspended(&id, request.suspended)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        Ok(tonic::Response::new(v1::SetInstanceSuspendedResponse {}))
+    }
+
+    /// Read the latest install output for an instance.
+    ///
+    /// # Errors
+    ///
+    /// Returns the provider's failure mapped to a gRPC status.
+    pub async fn parity_get_install_logs(
+        &self,
+        request: v1::GetInstallLogsRequest,
+    ) -> Result<tonic::Response<v1::GetInstallLogsResponse>, tonic::Status> {
+        let id = ExternalId::new(request.provider_id);
+        let provider = self
+            .registry_ref()
+            .lifecycle_for_instance(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        let logs = provider
+            .install_logs(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        Ok(tonic::Response::new(v1::GetInstallLogsResponse { logs }))
     }
 
     /// Change the guest hostname.
@@ -1774,6 +1867,46 @@ impl NodeAgentService {
             .await
             .map_err(|error| status_from_error(&error))?;
         Ok(tonic::Response::new(v1::DeleteBackupResponse {}))
+    }
+
+    /// Download a backup archive from its store.
+    ///
+    /// # Errors
+    ///
+    /// Returns a status when the request is invalid, the provider does not
+    /// serve backups, or the archive cannot be read.
+    pub async fn parity_download_backup(
+        &self,
+        request: v1::DownloadBackupRequest,
+    ) -> Result<tonic::Response<v1::DownloadBackupResponse>, tonic::Status> {
+        if request.backup_id.trim().is_empty() {
+            return Err(tonic::Status::invalid_argument("a backup needs an id"));
+        }
+        let store = request
+            .store
+            .as_ref()
+            .ok_or_else(|| tonic::Status::invalid_argument("a download needs a store"))?;
+        let store = backup_store_from_proto(store).map_err(|error| status_from_error(&error))?;
+        store
+            .require_location()
+            .map_err(|error| status_from_error(&error))?;
+        let id = ExternalId::new(request.provider_id);
+        let provider = self
+            .registry_ref()
+            .backups_for_instance(&id)
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        let content = provider
+            .download_backup(
+                &id,
+                DownloadBackupRequest {
+                    backup_id: request.backup_id,
+                    store,
+                },
+            )
+            .await
+            .map_err(|error| status_from_error(&error))?;
+        Ok(tonic::Response::new(v1::DownloadBackupResponse { content }))
     }
 }
 

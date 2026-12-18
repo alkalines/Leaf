@@ -22,10 +22,10 @@
 
 ## 4. Agent protocol and servers
 
-- [ ] 4.1 Add configuration update and install script RPCs to the agent protocol and wire provisioning, reinstall, and install outcome reporting
-- [ ] 4.2 Add download backup and install logs RPCs and wire backup download and the install logs endpoint
-- [ ] 4.3 Honor skip-install-scripts in provisioning and reinstall
-- [ ] 4.4 Propagate suspension to the node and persist the suspended state even when the node is unreachable
+- [x] 4.1 Add configuration update and install script RPCs to the agent protocol and wire provisioning, reinstall, and install outcome reporting
+- [x] 4.2 Add download backup and install logs RPCs and wire backup download and the install logs endpoint
+- [x] 4.3 Honor skip-install-scripts in provisioning and reinstall
+- [x] 4.4 Propagate suspension to the node and persist the suspended state even when the node is unreachable
 
 ## 5. Wings shim
 

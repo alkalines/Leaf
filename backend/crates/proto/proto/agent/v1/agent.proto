@@ -81,6 +81,16 @@ service NodeAgent {
   rpc SetHostname(SetHostnameRequest) returns (SetHostnameResponse);
   rpc SetRootPassword(SetRootPasswordRequest) returns (SetRootPasswordResponse);
   rpc RestoreBackup(RestoreBackupRequest) returns (RestoreBackupResponse);
+  // Replace an instance's full configuration; idempotent.
+  rpc UpdateInstanceConfig(UpdateInstanceConfigRequest)
+      returns (UpdateInstanceConfigResponse);
+  // Run an instance's install script, streaming progress and the outcome.
+  rpc RunInstallScript(RunInstallScriptRequest) returns (stream ProvisionProgress);
+  // Push a suspension state change to an instance.
+  rpc SetInstanceSuspended(SetInstanceSuspendedRequest)
+      returns (SetInstanceSuspendedResponse);
+  // Read the latest install output for an instance.
+  rpc GetInstallLogs(GetInstallLogsRequest) returns (GetInstallLogsResponse);
 
   // --- Network -------------------------------------------------------------
   rpc ApplyFirewall(ApplyFirewallRequest) returns (ApplyFirewallResponse);
@@ -125,6 +135,8 @@ service NodeAgent {
   // failure with the reason.
   rpc CreateBackup(CreateBackupRequest) returns (stream BackupProgress);
   rpc DeleteBackup(DeleteBackupRequest) returns (DeleteBackupResponse);
+  // Download a backup archive from its store.
+  rpc DownloadBackup(DownloadBackupRequest) returns (DownloadBackupResponse);
 
   // --- Tools ---------------------------------------------------------------
   // Run one non-interactive command inside an instance and capture its output.
@@ -618,6 +630,55 @@ message RestoreBackupRequest {
 
 message RestoreBackupResponse {}
 
+// The resources, environment, and process configuration of an instance.
+message InstanceAllocation {
+  string id = 1;
+  string ip = 2;
+  uint32 port = 3;
+  bool primary = 4;
+}
+
+message InstanceMount {
+  string source = 1;
+  string target = 2;
+  bool read_only = 3;
+}
+
+message UpdateInstanceConfigRequest {
+  string provider_id = 1;
+  uint32 cores = 2;
+  uint64 memory_mb = 3;
+  uint64 disk_gb = 4;
+  string image = 5;
+  map<string, string> environment = 6;
+  string startup = 7;
+  repeated InstanceAllocation allocations = 8;
+  repeated InstanceMount mounts = 9;
+  // The egg's process configuration as a JSON document.
+  string process_configuration = 10;
+}
+
+message UpdateInstanceConfigResponse {}
+
+message RunInstallScriptRequest {
+  string provider_id = 1;
+}
+
+message SetInstanceSuspendedRequest {
+  string provider_id = 1;
+  bool suspended = 2;
+}
+
+message SetInstanceSuspendedResponse {}
+
+message GetInstallLogsRequest {
+  string provider_id = 1;
+}
+
+message GetInstallLogsResponse {
+  string logs = 1;
+}
+
 // --- Network ---------------------------------------------------------------
 
 message FirewallRuleSpec {
@@ -997,3 +1058,13 @@ message DeleteBackupRequest {
 }
 
 message DeleteBackupResponse {}
+
+message DownloadBackupRequest {
+  string provider_id = 1;
+  string backup_id = 2;
+  BackupStore store = 3;
+}
+
+message DownloadBackupResponse {
+  bytes content = 1;
+}

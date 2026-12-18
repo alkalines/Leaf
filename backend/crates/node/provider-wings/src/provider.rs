@@ -11,13 +11,13 @@ use std::sync::{Arc, Mutex};
 
 use agent_core::backups::{
     BackupArchive, BackupProgressSink, BackupStatus, CreateBackupRequest, DeleteBackupRequest,
-    RestoreBackupRequest, STORE_NODE_LOCAL, STORE_S3,
+    DownloadBackupRequest, RestoreBackupRequest, STORE_NODE_LOCAL, STORE_S3,
 };
 use agent_core::console::{ConsoleProvider, VncSession};
 use agent_core::kind::InstanceKind;
 use agent_core::lifecycle::{
-    CloneRequest, LifecycleProvider, MigrateDiskRequest, MigrateRequest, RebuildRequest,
-    ResizeRequest,
+    CloneRequest, InstanceConfiguration, LifecycleProvider, MigrateDiskRequest, MigrateRequest,
+    RebuildRequest, ResizeRequest,
 };
 use agent_core::media::{MediaDownload, MediaEntry, MediaKind, MediaProvider};
 use agent_core::network::{
@@ -35,7 +35,7 @@ use agent_core::storage::{
     VolumeInfo,
 };
 use agent_core::transfer::TransferProvider;
-use agent_core::{BackupStoreAdapter, S3BackupStore};
+use agent_core::{BackupStoreAdapter, BackupStores, S3BackupStore};
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use serde_json::{Value, json};
@@ -66,6 +66,7 @@ pub struct WingsProvider {
 struct ServerState {
     spec: InstanceSpec,
     record: ServerRecord,
+    install_logs: String,
 }
 
 impl WingsProvider {
@@ -174,6 +175,9 @@ fn settings_for(uuid: &str, spec: &InstanceSpec) -> Value {
         .get("invocation")
         .cloned()
         .unwrap_or_else(|| "echo Server started; sleep infinity".to_owned());
+    let skip_scripts = extras
+        .get("skip_install_scripts")
+        .is_some_and(|value| value == "true");
 
     json!({
         "uuid": uuid,
@@ -181,7 +185,7 @@ fn settings_for(uuid: &str, spec: &InstanceSpec) -> Value {
         "meta": { "name": name },
         "suspended": false,
         "invocation": invocation,
-        "skip_egg_scripts": false,
+        "skip_egg_scripts": skip_scripts,
         "environment": {
             "SERVER_MEMORY": spec.memory_mb().to_string(),
             "SERVER_PORT": port.to_string(),
@@ -260,6 +264,66 @@ fn record_for(uuid: &str, spec: &InstanceSpec) -> ServerRecord {
 /// Small helper so the record builder reads in one expression.
 fn process_configuration(spec: &InstanceSpec) -> Value {
     process_configuration_for(spec)
+}
+
+/// Build the shim record from a full instance configuration.
+fn record_for_config(
+    uuid: &str,
+    spec: &InstanceSpec,
+    config: &InstanceConfiguration,
+    suspended: bool,
+) -> ServerRecord {
+    let mut settings = settings_for(uuid, spec);
+    settings["environment"] = serde_json::to_value(&config.environment).unwrap_or(Value::Null);
+    settings["invocation"] = Value::String(config.startup.clone());
+    settings["suspended"] = Value::Bool(suspended);
+    settings["container"] = json!({ "image": config.image });
+    settings["build"] = json!({
+        "memory_limit": config.memory_mb,
+        "swap": 0,
+        "io_weight": 500,
+        "cpu_limit": config.cores * 100,
+        "disk_space": config.disk_gb * 1024,
+        "threads": "",
+        "oom_killer": false,
+    });
+    let allocations = config
+        .allocations
+        .iter()
+        .map(|allocation| {
+            json!({
+                "id": allocation.id,
+                "ip": allocation.ip,
+                "port": allocation.port,
+                "primary": allocation.primary,
+            })
+        })
+        .collect::<Vec<_>>();
+    settings["allocations"] = Value::Array(allocations);
+    let mounts = config
+        .mounts
+        .iter()
+        .map(|mount| {
+            json!({
+                "source": mount.source,
+                "target": mount.target,
+                "read_only": mount.read_only,
+            })
+        })
+        .collect::<Vec<_>>();
+    settings["mounts"] = Value::Array(mounts);
+    let process_configuration = serde_json::from_str::<Value>(&config.process_configuration)
+        .ok()
+        .filter(Value::is_object)
+        .unwrap_or_else(|| process_configuration_for(spec));
+
+    ServerRecord {
+        uuid: uuid.to_owned(),
+        settings,
+        process_configuration,
+        install: install_for(spec),
+        state: InstanceState::Stopped,
+    }
 }
 
 #[async_trait]
@@ -345,8 +409,14 @@ impl InstanceProvider for WingsProvider {
 
         progress.step("the server is running", Some(90)).await;
 
-        self.servers()
-            .insert(uuid.clone(), ServerState { spec, record });
+        self.servers().insert(
+            uuid.clone(),
+            ServerState {
+                spec,
+                record,
+                install_logs: String::new(),
+            },
+        );
         let id = ExternalId::new(uuid);
         progress.succeeded(&id).await;
 
@@ -605,6 +675,16 @@ impl agent_core::BackupProvider for WingsProvider {
         self.run_restore(uuid, &tracking_id, "s3", truncate, url)
             .await
     }
+
+    async fn download_backup(
+        &self,
+        _id: &ExternalId,
+        request: DownloadBackupRequest,
+    ) -> Result<Vec<u8>, DomainError> {
+        request.store.require_location()?;
+        let adapter = BackupStores::new().open(&request.store)?;
+        adapter.get(request.store.location()).await
+    }
 }
 
 impl WingsProvider {
@@ -764,16 +844,30 @@ impl LifecycleProvider for WingsProvider {
         mut progress: Box<dyn ProgressSink>,
     ) -> Result<(), DomainError> {
         let uuid = uuid_of(id);
+        let skip_scripts = self
+            .servers()
+            .get(uuid)
+            .and_then(|state| state.spec.extras().get("skip_install_scripts"))
+            .is_some_and(|value| value == "true");
         if let Some(hostname) = request.hostname {
             self.update_settings(uuid, |settings| {
                 settings["meta"]["name"] = Value::String(hostname);
             });
+        }
+        if skip_scripts {
+            progress
+                .step("install scripts are skipped", Some(100))
+                .await;
+            return Ok(());
         }
         progress.step("reinstalling the server", Some(30)).await;
         self.client
             .reinstall(uuid)
             .await
             .map_err(|error| domain_error(&error))?;
+        if let Some(state) = self.servers().get_mut(uuid) {
+            state.install_logs.push_str("install script ran\n");
+        }
         progress.step("reinstalled", Some(100)).await;
         Ok(())
     }
@@ -861,6 +955,104 @@ impl LifecycleProvider for WingsProvider {
         _password: &str,
     ) -> Result<(), DomainError> {
         Err(DomainError::unsupported("root password"))
+    }
+
+    async fn update_config(
+        &self,
+        id: &ExternalId,
+        config: InstanceConfiguration,
+    ) -> Result<(), DomainError> {
+        let uuid = uuid_of(id);
+        let (record, spec) = {
+            let servers = self.servers();
+            let Some(state) = servers.get(uuid) else {
+                return Err(DomainError::not_found("instance"));
+            };
+            let spec = InstanceSpec::new(
+                InstanceKind::Game,
+                config.cores,
+                config.memory_mb,
+                config.disk_gb,
+                config.image.clone(),
+                state.spec.extras().clone(),
+            )?;
+            let suspended = state
+                .record
+                .settings
+                .get("suspended")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let record = record_for_config(uuid, &spec, &config, suspended);
+            if state.record == record {
+                return Ok(());
+            }
+            (record, spec)
+        };
+        self.shim.put(record.clone());
+        if let Some(state) = self.servers().get_mut(uuid) {
+            state.spec = spec;
+            state.record = record;
+        }
+        self.client
+            .sync(uuid)
+            .await
+            .map_err(|error| domain_error(&error))
+    }
+
+    async fn run_install_script(
+        &self,
+        id: &ExternalId,
+        mut progress: Box<dyn ProgressSink>,
+    ) -> Result<(), DomainError> {
+        let uuid = uuid_of(id);
+        let skip_scripts = {
+            let servers = self.servers();
+            let Some(state) = servers.get(uuid) else {
+                return Err(DomainError::not_found("instance"));
+            };
+            state
+                .spec
+                .extras()
+                .get("skip_install_scripts")
+                .is_some_and(|value| value == "true")
+        };
+        if skip_scripts {
+            progress
+                .step("install scripts are skipped", Some(100))
+                .await;
+            return Ok(());
+        }
+        progress.step("running the install script", Some(30)).await;
+        self.client
+            .reinstall(uuid)
+            .await
+            .map_err(|error| domain_error(&error))?;
+        if let Some(state) = self.servers().get_mut(uuid) {
+            state.install_logs.push_str("install script ran\n");
+        }
+        progress.step("installed", Some(100)).await;
+        Ok(())
+    }
+
+    async fn set_suspended(&self, id: &ExternalId, suspended: bool) -> Result<(), DomainError> {
+        let uuid = uuid_of(id);
+        if !self.servers().contains_key(uuid) {
+            return Err(DomainError::not_found("instance"));
+        }
+        self.update_settings(uuid, |settings| {
+            settings["suspended"] = Value::Bool(suspended);
+        });
+        self.client
+            .sync(uuid)
+            .await
+            .map_err(|error| domain_error(&error))
+    }
+
+    async fn install_logs(&self, id: &ExternalId) -> Result<String, DomainError> {
+        self.servers()
+            .get(uuid_of(id))
+            .map(|state| state.install_logs.clone())
+            .ok_or_else(|| DomainError::not_found("instance"))
     }
 }
 
@@ -968,6 +1160,7 @@ mod tests {
 
     use super::*;
     use crate::{WingsSink, WingsSocket, WingsStream, WingsTransport};
+    use agent_core::provider::RecordingSink;
 
     /// What the fake fork remembers about the servers it holds.
     #[derive(Default)]
@@ -976,6 +1169,8 @@ mod tests {
         backups: BTreeMap<String, Value>,
         last_backup: Option<Value>,
         last_restore: Option<Value>,
+        reinstalls: u32,
+        syncs: u32,
     }
 
     /// A transport that mimics the fork's HTTP and websocket surface.
@@ -1153,7 +1348,12 @@ mod tests {
                     };
                     Ok("{}".to_owned())
                 }
-                ("POST", path) if path.ends_with("/reinstall") || path.ends_with("/sync") => {
+                ("POST", path) if path.ends_with("/reinstall") => {
+                    self.lock().reinstalls += 1;
+                    Ok("{}".to_owned())
+                }
+                ("POST", path) if path.ends_with("/sync") => {
+                    self.lock().syncs += 1;
                     Ok("{}".to_owned())
                 }
                 ("GET", path) if path.starts_with("/api/servers/") => {
@@ -1627,6 +1827,226 @@ mod tests {
             assert_eq!(sent["download_url"], "https://example.com/a.tar.gz");
             assert_eq!(sent["truncate_directory"], false);
         }
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    fn game_spec(extras: BTreeMap<String, String>) -> InstanceSpec {
+        InstanceSpec::new(InstanceKind::Game, 1, 512, 5, "pelican:vanilla", extras)
+            .expect("a valid spec")
+    }
+
+    #[tokio::test]
+    async fn skip_install_scripts_are_reflected_and_skipped() {
+        let directory = temp_directory("skip-install");
+        let fake = FakeFork::default();
+        let provider = provider_with_directory(fake.clone(), directory.clone());
+        let extras = BTreeMap::from([("skip_install_scripts".to_owned(), "true".to_owned())]);
+        let id = provider
+            .create(game_spec(extras), Box::new(RecordingSink::default()))
+            .await
+            .expect("created");
+        {
+            let servers = provider.servers();
+            let state = servers.get(id.as_str()).expect("tracked");
+            assert_eq!(state.record.settings["skip_egg_scripts"], true);
+        }
+
+        provider
+            .run_install_script(&id, Box::new(RecordingSink::default()))
+            .await
+            .expect("the install is skipped");
+        provider
+            .rebuild(
+                &id,
+                RebuildRequest {
+                    template: String::new(),
+                    root_password: String::new(),
+                    hostname: None,
+                },
+                Box::new(RecordingSink::default()),
+            )
+            .await
+            .expect("the reinstall is skipped");
+
+        assert_eq!(fake.lock().reinstalls, 0);
+        assert_eq!(
+            provider.install_logs(&id).await.expect("logs"),
+            String::new()
+        );
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[tokio::test]
+    async fn install_script_runs_and_rebuild_reinstalls() {
+        let directory = temp_directory("install-script");
+        let fake = FakeFork::default();
+        let provider = provider_with_directory(fake.clone(), directory.clone());
+        let id = provider
+            .create(
+                game_spec(BTreeMap::new()),
+                Box::new(RecordingSink::default()),
+            )
+            .await
+            .expect("created");
+
+        provider
+            .run_install_script(&id, Box::new(RecordingSink::default()))
+            .await
+            .expect("the install script runs");
+        assert_eq!(fake.lock().reinstalls, 1);
+        assert!(
+            provider
+                .install_logs(&id)
+                .await
+                .expect("logs")
+                .contains("install script ran")
+        );
+
+        provider
+            .rebuild(
+                &id,
+                RebuildRequest {
+                    template: String::new(),
+                    root_password: String::new(),
+                    hostname: None,
+                },
+                Box::new(RecordingSink::default()),
+            )
+            .await
+            .expect("the reinstall runs");
+        assert_eq!(fake.lock().reinstalls, 2);
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[tokio::test]
+    async fn configuration_update_applies_resources_and_is_idempotent() {
+        let directory = temp_directory("config-update");
+        let fake = FakeFork::default();
+        let provider = provider_with_directory(fake.clone(), directory.clone());
+        let id = provider
+            .create(
+                game_spec(BTreeMap::new()),
+                Box::new(RecordingSink::default()),
+            )
+            .await
+            .expect("created");
+        let config = InstanceConfiguration {
+            cores: 2,
+            memory_mb: 2048,
+            disk_gb: 20,
+            image: "pelican:paper".to_owned(),
+            environment: BTreeMap::from([("SERVER_MEMORY".to_owned(), "2048".to_owned())]),
+            startup: "java -jar paper.jar".to_owned(),
+            allocations: vec![agent_core::lifecycle::InstanceAllocation {
+                id: "allocation-1".to_owned(),
+                ip: "10.0.0.5".to_owned(),
+                port: 25565,
+                primary: true,
+            }],
+            mounts: vec![agent_core::lifecycle::InstanceMount {
+                source: "/srv/data".to_owned(),
+                target: "/data".to_owned(),
+                read_only: true,
+            }],
+            process_configuration:
+                r#"{"startup":{"done":["Done"]},"stop":{"type":"command","value":"stop"},"configs":[]}"#
+                    .to_owned(),
+        };
+
+        provider
+            .update_config(&id, config.clone())
+            .await
+            .expect("the configuration applies");
+        assert_eq!(fake.lock().syncs, 1);
+        {
+            let servers = provider.servers();
+            let state = servers.get(id.as_str()).expect("tracked");
+            assert_eq!(state.record.settings["build"]["memory_limit"], 2048);
+            assert_eq!(state.record.settings["container"]["image"], "pelican:paper");
+            assert_eq!(
+                state.record.settings["environment"]["SERVER_MEMORY"],
+                "2048"
+            );
+            assert_eq!(state.record.settings["mounts"][0]["target"], "/data");
+            assert_eq!(
+                state.record.process_configuration["startup"]["done"][0],
+                "Done"
+            );
+            assert_eq!(state.spec.memory_mb(), 2048);
+        }
+
+        provider
+            .update_config(&id, config)
+            .await
+            .expect("re-applying the same configuration succeeds");
+        assert_eq!(fake.lock().syncs, 1, "the second application is a no-op");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[tokio::test]
+    async fn suspension_updates_the_shim_and_syncs() {
+        let directory = temp_directory("suspend");
+        let fake = FakeFork::default();
+        let provider = provider_with_directory(fake.clone(), directory.clone());
+        let id = provider
+            .create(
+                game_spec(BTreeMap::new()),
+                Box::new(RecordingSink::default()),
+            )
+            .await
+            .expect("created");
+
+        provider
+            .set_suspended(&id, true)
+            .await
+            .expect("the instance suspends");
+        {
+            let servers = provider.servers();
+            let state = servers.get(id.as_str()).expect("tracked");
+            assert_eq!(state.record.settings["suspended"], true);
+        }
+        provider
+            .set_suspended(&id, false)
+            .await
+            .expect("the suspension clears");
+        {
+            let servers = provider.servers();
+            let state = servers.get(id.as_str()).expect("tracked");
+            assert_eq!(state.record.settings["suspended"], false);
+        }
+        assert_eq!(fake.lock().syncs, 2);
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[tokio::test]
+    async fn backup_download_reads_the_archive_from_its_store() {
+        let directory = temp_directory("download");
+        let archive_directory = directory.join("archives");
+        std::fs::create_dir_all(&archive_directory).expect("the archive directory");
+        std::fs::write(archive_directory.join("one.tar.gz"), b"archive-bytes")
+            .expect("the archive");
+        let store = agent_core::BackupStore::new(
+            agent_core::STORE_NODE_LOCAL,
+            BTreeMap::from([(
+                agent_core::NODE_LOCAL_DIRECTORY.to_owned(),
+                archive_directory.to_string_lossy().into_owned(),
+            )]),
+            "one.tar.gz",
+        )
+        .expect("a valid store");
+        let provider = provider(FakeFork::default());
+
+        let bytes = agent_core::BackupProvider::download_backup(
+            &provider,
+            &ExternalId::new("b1"),
+            agent_core::DownloadBackupRequest {
+                backup_id: "backup-1".to_owned(),
+                store,
+            },
+        )
+        .await
+        .expect("the archive downloads");
+        assert_eq!(bytes, b"archive-bytes");
         let _ = std::fs::remove_dir_all(&directory);
     }
 }

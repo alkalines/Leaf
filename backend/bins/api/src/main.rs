@@ -770,12 +770,6 @@ async fn build_state(
         Arc::new(PgBackupRepository::new(connection.clone())),
         Arc::new(PgRestoreRepository::new(connection.clone())),
     ));
-    let startup_service = Arc::new(StartupService::new(
-        server_service.clone(),
-        egg_repo.clone(),
-        egg_variables.clone(),
-        activity_service.clone(),
-    ));
     let sftp_credentials = Arc::new(PgSftpCredentialRepository::new(connection.clone()));
     let sftp_sessions = Arc::new(sftp::SftpSessions::new(sftp_credentials.clone()));
     let rate_limiter = Arc::new(app_access::RateLimiter::new(
@@ -1022,6 +1016,13 @@ async fn build_state(
         .with_extension_points(&extensions)
         .context("applying extension egg features")?,
     );
+    let startup_service = Arc::new(StartupService::new(
+        server_service.clone(),
+        egg_repo.clone(),
+        egg_variables.clone(),
+        activity_service.clone(),
+        configuration.clone(),
+    ));
     let webhook_service = Arc::new(
         app_operations::WebhookService::new(
             Arc::new(persistence::PgWebhookRepository::new(connection.clone())),

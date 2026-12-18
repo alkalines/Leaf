@@ -10,8 +10,9 @@ use leaf_kernel::id::NodeId;
 use crate::config::{NodeCertificateAuthority, NodeConfig};
 use crate::gateway::{
     BackupArchive, BackupStore, CloneSpec, ConsoleFrame, CreateBackupSpec, FileContent, FileEntry,
-    InstanceRequest, InstanceState, InstanceStats, MediaEntry, MigrateSpec, NodeDiagnostics,
-    NodeGateway, NodeGatewayParity, NodeInfo, NodeStats, NodeSystemInfo, PowerAction,
+    InstanceConfiguration, InstanceRequest, InstanceState, InstanceStats, MediaEntry, MigrateSpec,
+    NodeDiagnostics, NodeGateway, NodeGatewayParity, NodeInfo, NodeStats, NodeSystemInfo,
+    PowerAction,
 };
 use crate::node::Node;
 use crate::repository::NodeRepository;
@@ -97,6 +98,8 @@ pub struct FakeNodeGateway {
     pushed_configs: Arc<Mutex<Vec<NodeConfig>>>,
     instance_state: Arc<Mutex<InstanceState>>,
     exec_exit_code: Arc<Mutex<i32>>,
+    install_failure: Arc<Mutex<Option<String>>>,
+    instance_configs: Arc<Mutex<Vec<(String, InstanceConfiguration)>>>,
 }
 
 impl FakeNodeGateway {
@@ -150,7 +153,60 @@ impl FakeNodeGateway {
             instance_state: Arc::new(Mutex::new(InstanceState::Running)),
             exec_exit_code: Arc::new(Mutex::new(0)),
             extra_known: Arc::new(Mutex::new(Vec::new())),
+            install_failure: Arc::new(Mutex::new(None)),
+            instance_configs: Arc::new(Mutex::new(Vec::new())),
         }
+    }
+
+    /// Make every instance call fail with `reason`, as an unreachable or
+    /// refusing node does.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding the internal lock.
+    pub fn refuse(&self, reason: &str) {
+        self.refusal
+            .lock()
+            .expect("no test panics while holding it")
+            .replace(reason.to_owned());
+    }
+
+    /// Stop refusing instance calls.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding it.
+    pub fn clear_refusal(&self) {
+        self.refusal
+            .lock()
+            .expect("no test panics while holding it")
+            .take();
+    }
+
+    /// Make the install script fail with `reason`, or succeed when `None`.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding the internal lock.
+    pub fn set_install_failure(&self, reason: Option<&str>) {
+        *self
+            .install_failure
+            .lock()
+            .expect("no test panics while holding it") = reason.map(ToOwned::to_owned);
+    }
+
+    /// The full instance configurations the panel sent, oldest first, paired
+    /// with the provider id they targeted.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding the internal lock.
+    #[must_use]
+    pub fn instance_configs(&self) -> Vec<(String, InstanceConfiguration)> {
+        self.instance_configs
+            .lock()
+            .expect("no test panics while holding it")
+            .clone()
     }
 
     /// Set the agent version this gateway reports.
@@ -740,6 +796,44 @@ impl NodeGatewayParity for FakeNodeGateway {
         Ok(())
     }
 
+    async fn update_instance_config(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        config: &InstanceConfiguration,
+    ) -> Result<(), DomainError> {
+        self.ensure_known(node)?;
+        if let Some(reason) = self.refusal() {
+            return Err(DomainError::unavailable(reason));
+        }
+        self.record(format!(
+            "update_instance_config {provider_id} {}",
+            config.memory_mb
+        ));
+        self.instance_configs
+            .lock()
+            .expect("no test panics while holding it")
+            .push((provider_id.to_owned(), config.clone()));
+        Ok(())
+    }
+
+    async fn run_install_script(&self, node: NodeId, provider_id: &str) -> Result<(), DomainError> {
+        self.ensure_known(node)?;
+        if let Some(reason) = self.refusal() {
+            return Err(DomainError::unavailable(reason));
+        }
+        self.record(format!("run_install_script {provider_id}"));
+        if let Some(reason) = self
+            .install_failure
+            .lock()
+            .expect("no test panics while holding it")
+            .clone()
+        {
+            return Err(DomainError::unavailable(reason));
+        }
+        Ok(())
+    }
+
     async fn set_suspended(
         &self,
         node: NodeId,
@@ -747,12 +841,18 @@ impl NodeGatewayParity for FakeNodeGateway {
         suspended: bool,
     ) -> Result<(), DomainError> {
         self.ensure_known(node)?;
+        if let Some(reason) = self.refusal() {
+            return Err(DomainError::unavailable(reason));
+        }
         self.record(format!("set_suspended {provider_id} {suspended}"));
         Ok(())
     }
 
     async fn install_logs(&self, node: NodeId, provider_id: &str) -> Result<String, DomainError> {
         self.ensure_known(node)?;
+        if let Some(reason) = self.refusal() {
+            return Err(DomainError::unavailable(reason));
+        }
         self.record(format!("install_logs {provider_id}"));
         Ok(format!("install output for {provider_id}"))
     }
@@ -1496,6 +1596,9 @@ impl NodeGatewayParity for FakeNodeGateway {
         store: &BackupStore,
     ) -> Result<Vec<u8>, DomainError> {
         self.ensure_known(node)?;
+        if let Some(reason) = self.refusal() {
+            return Err(DomainError::unavailable(reason));
+        }
         self.record(format!(
             "download_backup {provider_id} {backup_id} {} {}",
             store.schema, store.location

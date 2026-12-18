@@ -12,6 +12,7 @@ use domain_eggs::{
 };
 use domain_extensions::ExtensionPointRegistry;
 use domain_mounts::{AppliedMount, MountTarget};
+use domain_nodes::gateway::{InstanceAllocation, InstanceConfiguration, InstanceMount};
 use domain_servers::{Allocation, Server};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::ServerId;
@@ -293,6 +294,76 @@ impl ConfigurationService {
             mounts,
             process_configuration,
         })
+    }
+
+    /// Push a visible server's provider-facing configuration to its node.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an invisible server or a missing
+    /// egg, [`DomainError::Forbidden`] without startup read access, and
+    /// propagates node failures.
+    pub async fn apply(
+        &self,
+        actor: Actor,
+        id: ServerId,
+    ) -> Result<ServerConfiguration, DomainError> {
+        let server = self.servers.get(actor.clone(), id).await?;
+        actor.require_server_permission(ServerPermission::StartupRead)?;
+        self.apply_configuration(&server).await
+    }
+
+    /// Assemble a server's configuration and send it to its node.
+    ///
+    /// A server with no instance on its node is assembled but not sent.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] when the server references a missing
+    /// egg, and propagates storage or node failures.
+    pub async fn apply_configuration(
+        &self,
+        server: &Server,
+    ) -> Result<ServerConfiguration, DomainError> {
+        let configuration = self.server_configuration(server).await?;
+        let Some(provider_id) = server.provider_id() else {
+            return Ok(configuration);
+        };
+        let instance = InstanceConfiguration {
+            cores: server.spec().cores(),
+            memory_mb: server.spec().memory_mb(),
+            disk_gb: server.spec().disk_gb(),
+            image: configuration.image.clone(),
+            environment: configuration.environment.clone(),
+            startup: configuration.startup.clone(),
+            allocations: configuration
+                .allocations
+                .iter()
+                .map(|allocation| InstanceAllocation {
+                    id: allocation.id.clone(),
+                    ip: allocation.ip.clone(),
+                    port: allocation.port,
+                    primary: allocation.primary,
+                })
+                .collect(),
+            mounts: configuration
+                .mounts
+                .iter()
+                .map(|mount| InstanceMount {
+                    source: mount.source.clone(),
+                    target: mount.target.clone(),
+                    read_only: mount.read_only,
+                })
+                .collect(),
+            process_configuration: serde_json::to_string(&configuration.process_configuration)
+                .unwrap_or_else(|_| "{}".to_owned()),
+        };
+        let gateway = self.servers.gateway();
+        let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
+        parity
+            .update_instance_config(server.node_id(), provider_id, &instance)
+            .await?;
+        Ok(configuration)
     }
 }
 

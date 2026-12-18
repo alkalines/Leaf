@@ -4,9 +4,9 @@
 use async_trait::async_trait;
 use domain_nodes::gateway::{
     BackupArchive, BackupStore, BandwidthCounters, CloneSpec, CreateBackupSpec, DiskResizeOutcome,
-    FileContent, FileEntry, FirewallRuleSpec, InstanceState, MediaEntry, MigrateDiskSpec,
-    MigrateSpec, NodeGatewayParity, OrphanedDiskInfo, PassthroughDeviceInfo, PoolInfo,
-    RaidArrayInfo, SmartDiskInfo, VncSessionInfo, VolumeInfo,
+    FileContent, FileEntry, FirewallRuleSpec, InstanceConfiguration, InstanceState, MediaEntry,
+    MigrateDiskSpec, MigrateSpec, NodeGatewayParity, OrphanedDiskInfo, PassthroughDeviceInfo,
+    PoolInfo, RaidArrayInfo, SmartDiskInfo, VncSessionInfo, VolumeInfo,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
@@ -533,6 +533,77 @@ impl NodeGatewayParity for AgentPool {
             hostname: hostname.to_owned(),
         };
         parity_call!(self, node, request, set_hostname).map(|_response| ())
+    }
+
+    async fn update_instance_config(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        config: &InstanceConfiguration,
+    ) -> Result<(), DomainError> {
+        let request = v1::UpdateInstanceConfigRequest {
+            provider_id: provider_id.to_owned(),
+            cores: config.cores,
+            memory_mb: config.memory_mb,
+            disk_gb: config.disk_gb,
+            image: config.image.clone(),
+            environment: config
+                .environment
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect(),
+            startup: config.startup.clone(),
+            allocations: config
+                .allocations
+                .iter()
+                .map(|allocation| v1::InstanceAllocation {
+                    id: allocation.id.clone(),
+                    ip: allocation.ip.clone(),
+                    port: u32::from(allocation.port),
+                    primary: allocation.primary,
+                })
+                .collect(),
+            mounts: config
+                .mounts
+                .iter()
+                .map(|mount| v1::InstanceMount {
+                    source: mount.source.clone(),
+                    target: mount.target.clone(),
+                    read_only: mount.read_only,
+                })
+                .collect(),
+            process_configuration: config.process_configuration.clone(),
+        };
+        parity_call!(self, node, request, update_instance_config).map(|_response| ())
+    }
+
+    async fn run_install_script(&self, node: NodeId, provider_id: &str) -> Result<(), DomainError> {
+        let request = v1::RunInstallScriptRequest {
+            provider_id: provider_id.to_owned(),
+        };
+        let mut stream = parity_stream!(self, node, request, run_install_script)?;
+        drain_progress(node, &mut stream).await
+    }
+
+    async fn set_suspended(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        suspended: bool,
+    ) -> Result<(), DomainError> {
+        let request = v1::SetInstanceSuspendedRequest {
+            provider_id: provider_id.to_owned(),
+            suspended,
+        };
+        parity_call!(self, node, request, set_instance_suspended).map(|_response| ())
+    }
+
+    async fn install_logs(&self, node: NodeId, provider_id: &str) -> Result<String, DomainError> {
+        let request = v1::GetInstallLogsRequest {
+            provider_id: provider_id.to_owned(),
+        };
+        let response = parity_call!(self, node, request, get_install_logs)?;
+        Ok(response.logs)
     }
 
     async fn set_root_password(
@@ -1139,6 +1210,22 @@ impl NodeGatewayParity for AgentPool {
             url: url.to_owned(),
         };
         parity_call_mapped!(self, node, request, restore_backup, backup_error).map(|_response| ())
+    }
+
+    async fn download_backup(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        backup_id: &str,
+        store: &BackupStore,
+    ) -> Result<Vec<u8>, DomainError> {
+        let request = v1::DownloadBackupRequest {
+            provider_id: provider_id.to_owned(),
+            backup_id: backup_id.to_owned(),
+            store: Some(store_to_proto(store)),
+        };
+        let response = parity_call_mapped!(self, node, request, download_backup, backup_error)?;
+        Ok(response.content)
     }
 }
 

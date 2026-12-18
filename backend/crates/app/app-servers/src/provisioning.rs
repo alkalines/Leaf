@@ -18,7 +18,9 @@ use domain_nodes::gateway::{InstanceRequest, PowerAction as NodePowerAction};
 use domain_nodes::{BackupStore, NodeGateway};
 use domain_notifications::{NotificationEvent, Notifier};
 use domain_servers::job::Job;
-use domain_servers::{PowerAction, Server, ServerOwner, ServerRepository, ServerStatus};
+use domain_servers::{
+    PowerAction, Server, ServerKind, ServerOwner, ServerRepository, ServerStatus,
+};
 use leaf_kernel::cipher::SecretCipher;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::ServerId;
@@ -31,6 +33,7 @@ fn instance_request(server: &Server) -> InstanceRequest {
         memory_mb: server.spec().memory_mb(),
         disk_gb: server.spec().disk_gb(),
         image: server.spec().image().to_owned(),
+        skip_install_scripts: server.skip_install_scripts(),
     }
 }
 
@@ -243,6 +246,22 @@ impl ProvisioningService {
         };
 
         stored.set_provider_id(Some(external.clone()));
+        if stored.kind() == ServerKind::Game {
+            if let Err(error) = stored.start_install() {
+                stored.mark_failed(error.to_string());
+                self.servers.update(&stored).await?;
+                return Ok(());
+            }
+            self.servers.update(&stored).await?;
+            let failure = self
+                .run_install(&stored, &external)
+                .await
+                .err()
+                .map(|error| error.to_string());
+            self.report_install_outcome(stored.id(), failure).await?;
+            return Ok(());
+        }
+
         let outcome = stored.mark_running();
         if let Err(error) = &outcome {
             stored.mark_failed(error.to_string());
@@ -260,6 +279,18 @@ impl ProvisioningService {
             self.continue_pending_restore(&mut stored).await?;
         }
         Ok(())
+    }
+
+    /// Run the server's install script on its node, honoring the skip flag.
+    async fn run_install(&self, server: &Server, provider_id: &str) -> Result<(), DomainError> {
+        if server.skip_install_scripts() {
+            return Ok(());
+        }
+        let gateway = self.gateway.clone();
+        let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
+        parity
+            .run_install_script(server.node_id(), provider_id)
+            .await
     }
 
     /// Remove a server from its node and then from the panel.
@@ -385,6 +416,15 @@ impl ProvisioningService {
             self.servers.update(&stored).await?;
             return Ok(());
         };
+        if stored.kind() == ServerKind::Game {
+            let failure = self
+                .run_install(&stored, &provider_id)
+                .await
+                .err()
+                .map(|error| error.to_string());
+            self.report_install_outcome(id, failure).await?;
+            return Ok(());
+        }
         let gateway = self.gateway.clone();
         let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
         match parity
@@ -437,11 +477,16 @@ impl ProvisioningService {
         if stored.status() != ServerStatus::Installing {
             return Ok(Some(stored));
         }
+        let now = self.clock.now();
         let completed = if let Some(reason) = failure {
             let _ = stored.fail_install(reason);
+            stored.set_installed(false, now);
             None
         } else {
             let installed = stored.finish_install().is_ok();
+            if installed {
+                stored.set_installed(true, now);
+            }
             installed.then_some(stored.reinstall_count() > 0)
         };
         self.servers.update(&stored).await?;

@@ -182,3 +182,110 @@ async fn a_call_after_the_agent_restarts_succeeds() {
 
     restarted.abort();
 }
+
+#[tokio::test]
+async fn the_pool_wires_configuration_install_logs_and_backup_download() {
+    use domain_nodes::gateway::{
+        CreateBackupSpec, InstanceAllocation, InstanceConfiguration, InstanceMount,
+        InstanceRequest, NodeGatewayParity,
+    };
+
+    let agent = start_agent().await;
+    wait_for(agent.port).await;
+    let node = NodeId::new();
+    let address = agent.address();
+    let gateway = AgentPool::new(
+        material(&agent),
+        Arc::new(move |id| {
+            let address = address.clone();
+            Box::pin(async move { Ok((id == node).then_some(address)) })
+        }),
+    );
+
+    let id = gateway
+        .create_instance(
+            node,
+            &InstanceRequest {
+                kind: "game".to_owned(),
+                cores: 1,
+                memory_mb: 512,
+                disk_gb: 5,
+                image: "alpine".to_owned(),
+                skip_install_scripts: false,
+            },
+        )
+        .await
+        .expect("the mock creates the instance");
+    let configuration = InstanceConfiguration {
+        cores: 2,
+        memory_mb: 2048,
+        disk_gb: 10,
+        image: "alpine".to_owned(),
+        environment: std::collections::BTreeMap::from([(
+            "SERVER_MEMORY".to_owned(),
+            "2048".to_owned(),
+        )]),
+        startup: "run".to_owned(),
+        allocations: vec![InstanceAllocation {
+            id: "allocation-1".to_owned(),
+            ip: "10.0.0.5".to_owned(),
+            port: 25565,
+            primary: true,
+        }],
+        mounts: vec![InstanceMount {
+            source: "/srv".to_owned(),
+            target: "/data".to_owned(),
+            read_only: false,
+        }],
+        process_configuration: "{}".to_owned(),
+    };
+    gateway
+        .update_instance_config(node, &id, &configuration)
+        .await
+        .expect("the configuration is applied");
+    gateway
+        .run_install_script(node, &id)
+        .await
+        .expect("the install script runs");
+    let logs = gateway
+        .install_logs(node, &id)
+        .await
+        .expect("the install logs are returned");
+    assert!(logs.contains("install script ran"), "{logs}");
+    gateway
+        .set_suspended(node, &id, true)
+        .await
+        .expect("the suspension reaches the node");
+
+    let archive = gateway
+        .create_backup(
+            node,
+            &id,
+            &CreateBackupSpec {
+                backup_id: "backup-1".to_owned(),
+                name: "nightly".to_owned(),
+                ignored_files: Vec::new(),
+                include_configuration: false,
+                configuration: Vec::new(),
+                store: domain_nodes::gateway::BackupStore {
+                    schema: "node_local".to_owned(),
+                    configuration: std::collections::BTreeMap::new(),
+                    location: String::new(),
+                },
+            },
+        )
+        .await
+        .expect("the mock creates the backup");
+    let stored = domain_nodes::gateway::BackupStore {
+        schema: "node_local".to_owned(),
+        configuration: std::collections::BTreeMap::new(),
+        location: archive.location,
+    };
+    let bytes = gateway
+        .download_backup(node, &id, "backup-1", &stored)
+        .await
+        .expect("the archive downloads");
+    assert!(bytes.starts_with(b"mock-backup:"), "{bytes:?}");
+
+    agent.handle.abort();
+}

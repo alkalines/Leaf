@@ -148,6 +148,15 @@ pub struct RestoreBackupRequest {
     pub truncate: bool,
 }
 
+/// What the panel asks the node to download.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadBackupRequest {
+    /// The panel's backup identifier.
+    pub backup_id: String,
+    /// The store holding the archive, with its location set.
+    pub store: BackupStore,
+}
+
 /// Where a provider reports backup progress.
 #[async_trait]
 pub trait BackupProgressSink: Send {
@@ -225,6 +234,21 @@ pub trait BackupProvider: Send + Sync {
         _truncate: bool,
     ) -> Result<(), DomainError> {
         Err(DomainError::unsupported("backup restore from URL"))
+    }
+
+    /// Download a backup archive from its store.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the provider does not serve
+    /// backup downloads, [`DomainError::NotFound`] for an unknown archive, or
+    /// the provider's own failure.
+    async fn download_backup(
+        &self,
+        _id: &ExternalId,
+        _request: DownloadBackupRequest,
+    ) -> Result<Vec<u8>, DomainError> {
+        Err(DomainError::unsupported("backup download"))
     }
 }
 
