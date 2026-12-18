@@ -104,3 +104,14 @@
 - [x] 10.13 Give the worker webhook service the extension points so extension webhook types keep templates and retries
 - [x] 10.14 Create tasks for provisioning and lifecycle operations and pass template and ISO selection to the node
 - [x] 10.15 Refuse rename, description, image, and icon changes with 409 while a server is in a conflict state
+
+## 11. Audit round 5
+
+- [ ] 11.1 Execute manual and scheduled backups against legacy destinations: enqueue the job, call the node, enforce the limit and concurrency, honor the plan target destination, and support download, delete, and restore for legacy destination backups
+- [ ] 11.2 Run S3 and URL restores asynchronously through worker jobs instead of inline in the HTTP handler
+- [ ] 11.3 Keep node maintenance status through the worker heartbeat, update resource readings from the node, add network to the stats snapshot, and accept the locked flag on bulk allocations
+- [ ] 11.4 Use the panel SMTP settings for account emails and render and send the server, bandwidth, auto-suspend, and task failure templates
+- [ ] 11.5 Allow editing a notice through the API and the admin form
+- [ ] 11.6 Add field filters and sorting to the remaining paginated collections (backup destinations, plans, hosts, databases, eggs, mounts, roles)
+- [ ] 11.7 Apply display width and navigation layout settings in the shell, expose console row and font settings in the interface, and make random database host selection configurable
+- [ ] 11.8 Accept hostname and organization ownership when creating a server
