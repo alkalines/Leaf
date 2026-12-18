@@ -617,3 +617,99 @@ async fn updating_a_mount_audits_changed_fields_and_skips_unchanged_saves() {
     assert_eq!(properties["name"]["new"], "renamed");
     assert!(properties.get("source").is_none());
 }
+
+#[tokio::test]
+async fn the_mount_list_filters_sorts_and_paginates() {
+    let fixture = fixture().await;
+    for (name, source, target) in [
+        ("zeta", "/srv/zeta", "/mnt/z"),
+        ("alpha", "/srv/alpha", "/mnt/a"),
+    ] {
+        create_mount(&fixture.app, &fixture.admin, name, source, target).await;
+    }
+    let names = |page: &serde_json::Value| -> Vec<String> {
+        page["data"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .map(|mount| mount["name"].as_str().expect("a name").to_owned())
+            .collect()
+    };
+
+    let filtered = json(
+        call(
+            &fixture.app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/mounts?name=ALP",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(names(&filtered), ["alpha"]);
+    assert_eq!(filtered["meta"]["total"], 1);
+
+    let by_target = json(
+        call(
+            &fixture.app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/mounts?target=/mnt/z",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(names(&by_target), ["zeta"]);
+
+    let by_source = json(
+        call(
+            &fixture.app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/mounts?source=alpha",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(names(&by_source), ["alpha"]);
+
+    let sorted = json(
+        call(
+            &fixture.app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/mounts?sort=name",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(names(&sorted), ["alpha", "zeta"]);
+
+    let descending = json(
+        call(
+            &fixture.app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/mounts?sort=target&direction=desc&per_page=1&page=1",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(names(&descending), ["zeta"]);
+    assert_eq!(descending["meta"]["total"], 2);
+
+    let unknown = call(
+        &fixture.app,
+        "GET",
+        &fixture.admin,
+        "/api/v1/mounts?sort=read_only",
+        None,
+    )
+    .await;
+    assert_eq!(unknown.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}

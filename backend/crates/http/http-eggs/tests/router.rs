@@ -998,6 +998,44 @@ async fn catalog_refreshes_searches_and_installs_from_entry_and_url() {
     assert_eq!(page["meta"]["total"], 1);
     assert_eq!(page["data"][0]["identifier"], "vanilla");
 
+    let sorted = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/egg-catalog?sort=name&direction=desc",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(sorted["data"][0]["identifier"], "vanilla");
+    assert_eq!(sorted["data"][1]["identifier"], "paper");
+
+    let filtered = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/egg-catalog?search=paper&sort=name",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(filtered["meta"]["total"], 1);
+    assert_eq!(filtered["data"][0]["identifier"], "paper");
+
+    let unknown_sort = call(
+        &app,
+        "GET",
+        &fixture.admin,
+        "/api/v1/egg-catalog?sort=description",
+        None,
+    )
+    .await;
+    assert_eq!(unknown_sort.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
     let imported = call(
         &app,
         "POST",
@@ -1230,4 +1268,75 @@ async fn updating_an_egg_audits_only_changed_fields_and_skips_unchanged_saves() 
     assert_eq!(properties["name"]["old"], "Vanilla");
     assert_eq!(properties["name"]["new"], "Renamed");
     assert!(properties.get("author").is_none());
+}
+
+#[tokio::test]
+async fn the_egg_list_filters_sorts_and_paginates() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    for (name, identifier) in [("Zeta Egg", "zeta-egg"), ("Alpha Egg", "alpha-egg")] {
+        let created = call(
+            &app,
+            "POST",
+            &fixture.admin,
+            "/api/v1/eggs",
+            Some(egg_body(name, identifier)),
+        )
+        .await;
+        assert_eq!(created.status(), StatusCode::CREATED, "{name}");
+    }
+    let names = |page: &serde_json::Value| -> Vec<String> {
+        page["data"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .map(|egg| egg["name"].as_str().expect("a name").to_owned())
+            .collect()
+    };
+
+    let filtered =
+        json(call(&app, "GET", &fixture.admin, "/api/v1/eggs?name=ALP", None).await).await;
+    assert_eq!(names(&filtered), ["Alpha Egg"]);
+    assert_eq!(filtered["meta"]["total"], 1);
+
+    let by_identifier = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/eggs?identifier=zeta",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(names(&by_identifier), ["Zeta Egg"]);
+
+    let sorted =
+        json(call(&app, "GET", &fixture.admin, "/api/v1/eggs?sort=name", None).await).await;
+    assert_eq!(names(&sorted), ["Alpha Egg", "Zeta Egg"]);
+
+    let descending = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/eggs?sort=identifier&direction=desc&per_page=1&page=1",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(names(&descending), ["Zeta Egg"]);
+    assert_eq!(descending["meta"]["total"], 2);
+
+    let unknown = call(
+        &app,
+        "GET",
+        &fixture.admin,
+        "/api/v1/eggs?sort=version",
+        None,
+    )
+    .await;
+    assert_eq!(unknown.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }

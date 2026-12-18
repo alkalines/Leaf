@@ -1323,3 +1323,108 @@ async fn panel_backup_throttle_returns_429_on_hosted_backup() {
     let second = create().await;
     assert_eq!(second.status(), StatusCode::TOO_MANY_REQUESTS);
 }
+
+#[tokio::test]
+async fn the_backup_host_list_filters_sorts_and_paginates() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    for body in [
+        serde_json::json!({
+            "name": "zeta-host",
+            "schema": "s3",
+            "configuration": {
+                "bucket": "leaf-backups",
+                "secret_key": "shh"
+            },
+            "nodes": []
+        }),
+        serde_json::json!({
+            "name": "alpha-host",
+            "schema": "node_local",
+            "configuration": {},
+            "nodes": []
+        }),
+    ] {
+        let created = call(
+            &app,
+            "POST",
+            &fixture.admin,
+            "/api/v1/backup-hosts",
+            Some(body),
+        )
+        .await;
+        assert_eq!(created.status(), StatusCode::CREATED);
+    }
+    let names = |page: &serde_json::Value| -> Vec<String> {
+        page["data"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .map(|host| host["name"].as_str().expect("a name").to_owned())
+            .collect()
+    };
+
+    let filtered = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/backup-hosts?name=ALP",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(names(&filtered), ["alpha-host"]);
+    assert_eq!(filtered["meta"]["total"], 1);
+
+    let by_schema = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/backup-hosts?schema=node_local",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(names(&by_schema), ["alpha-host"]);
+
+    let sorted = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/backup-hosts?sort=name",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(names(&sorted), ["alpha-host", "zeta-host"]);
+
+    let descending = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/backup-hosts?sort=schema&direction=desc&per_page=1&page=1",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(names(&descending), ["zeta-host"]);
+    assert_eq!(descending["meta"]["total"], 2);
+
+    let unknown = call(
+        &app,
+        "GET",
+        &fixture.admin,
+        "/api/v1/backup-hosts?sort=configuration",
+        None,
+    )
+    .await;
+    assert_eq!(unknown.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}

@@ -1189,3 +1189,101 @@ async fn a_server_database_backup_reports_its_location_and_records_activity() {
         None
     );
 }
+
+#[tokio::test]
+async fn the_database_host_list_filters_sorts_and_paginates() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    for (name, hostname) in [("zeta", "db-b.internal"), ("alpha", "db-a.internal")] {
+        let created = call(
+            &app,
+            "POST",
+            &fixture.admin,
+            "/api/v1/database-hosts",
+            Some(serde_json::json!({
+                "name": name,
+                "hostname": hostname,
+                "port": 3306,
+                "username": "root",
+                "password": "secret",
+                "max_databases": 10,
+                "nodes": []
+            })),
+        )
+        .await;
+        assert_eq!(created.status(), StatusCode::CREATED, "{name}");
+    }
+    let names = |page: &serde_json::Value| -> Vec<String> {
+        page["data"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .map(|host| host["name"].as_str().expect("a name").to_owned())
+            .collect()
+    };
+
+    let filtered = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/database-hosts?name=ALP",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(names(&filtered), ["alpha"]);
+    assert_eq!(filtered["meta"]["total"], 1);
+
+    let by_hostname = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/database-hosts?hostname=db-a",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(names(&by_hostname), ["alpha"]);
+
+    let sorted = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/database-hosts?sort=hostname",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(names(&sorted), ["alpha", "zeta"]);
+
+    let descending = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/database-hosts?sort=hostname&direction=desc&per_page=1&page=1",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(names(&descending), ["zeta"]);
+    assert_eq!(descending["meta"]["per_page"], 1);
+    assert_eq!(descending["meta"]["total"], 2);
+
+    let unknown = call(
+        &app,
+        "GET",
+        &fixture.admin,
+        "/api/v1/database-hosts?sort=port",
+        None,
+    )
+    .await;
+    assert_eq!(unknown.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}

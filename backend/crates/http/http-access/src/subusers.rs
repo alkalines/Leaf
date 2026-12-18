@@ -4,10 +4,13 @@ use app_access::SubuserEntry;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::{Json, Router};
-use http_core::{Actor, ApiError, AppState, Page, PageQuery};
+use http_core::{
+    Actor, ApiError, AppState, Page, PageQuery, SortDirection, resolve_sort, sort_strings,
+    text_filter, text_matches,
+};
 use leaf_kernel::id::{ServerId, UserId};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 /// One subuser as the API renders it.
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -37,6 +40,21 @@ pub struct UpdateSubuser {
     pub permissions: Vec<String>,
 }
 
+/// The filters, sort, and page of subuser lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SubuserListQuery {
+    /// Only subusers whose email contains this text, ignoring case.
+    pub email: Option<String>,
+    /// Sort key: `email` or `user_id`; defaults to `email`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
 /// `GET /servers/{id}/subusers`: every subuser of a server.
 ///
 /// # Errors
@@ -47,24 +65,40 @@ pub struct UpdateSubuser {
     get,
     path = "/api/v1/servers/{id}/subusers",
     operation_id = "listSubusers",
-    params(("id" = String, description = "The resource id")),
+    params(("id" = String, description = "The resource id"), SubuserListQuery),
     responses((status = 200, body = http_core::PageOf<SubuserView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
 )]
 pub async fn list(
     actor: Actor,
     State(state): State<AppState>,
     Path(id): Path<String>,
-    query: Query<PageQuery>,
+    Query(query): Query<SubuserListQuery>,
 ) -> Result<Json<Page<SubuserView>>, ApiError> {
     let actor = access_actor(&state, actor).await?;
+    let email = text_filter(query.email.as_deref());
+    let sort = resolve_sort(query.sort.as_deref(), "email", &["email", "user_id"])?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let entries = state
         .subusers
         .list(&actor, parse_server(&id)?)
         .await
         .map_err(ApiError::from)?;
-    let views = entries.iter().map(view).collect();
-
-    Ok(Json(query.0.paginate(views)))
+    let mut views: Vec<SubuserView> = entries
+        .iter()
+        .map(view)
+        .filter(|view| text_matches(&view.email, email.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "user_id" => view.user_id.clone(),
+        _ => view.email.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /servers/{id}/subusers`: add a subuser by email.

@@ -625,6 +625,80 @@ pub struct RestoreListQuery {
     pub per_page: Option<u64>,
 }
 
+/// The filters, sort, and page of backup destinations.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DestinationListQuery {
+    /// Only destinations whose name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Only destinations of this storage kind.
+    pub kind: Option<String>,
+    /// Sort key: `name`, `kind`, or `id`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// The filters, sort, and page of backup plans.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct PlanListQuery {
+    /// Only plans whose name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Only plans of this backup type.
+    pub backup_type: Option<String>,
+    /// Sort key: `name`, `backup_type`, `scheme`, or `id`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// The filters, sort, and page of backup hosts.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct BackupHostListQuery {
+    /// Only hosts whose name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Only hosts using this storage schema.
+    pub schema: Option<String>,
+    /// Sort key: `name`, `schema`, or `id`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// The filters, sort, and page of the master backup history.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct HistoryListQuery {
+    /// Only entries whose server name contains this text, ignoring case.
+    pub server_name: Option<String>,
+    /// Only entries whose backup name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Only entries whose backup status contains this text, ignoring case.
+    pub status: Option<String>,
+    /// Sort key: `created_at`, `server_name`, `name`, `status`, or `id`; defaults to `created_at`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
 /// `GET /backups/servers`: every backup destination.
 ///
 /// # Errors
@@ -634,22 +708,42 @@ pub struct RestoreListQuery {
     get,
     path = "/api/v1/backups/servers",
     operation_id = "listBackupDestinations",
+    params(DestinationListQuery),
     responses((status = 200, body = http_core::PageOf<DestinationView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_destinations(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    Query(query): Query<DestinationListQuery>,
 ) -> Result<Json<Page<DestinationView>>, ApiError> {
     actor.require(Permission::BackupList)?;
+    let name = text_filter(query.name.as_deref());
+    let kind = text_filter(query.kind.as_deref());
+    let sort = resolve_sort(query.sort.as_deref(), "name", &["name", "kind", "id"])?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let destinations = state
         .backups
         .list_destinations()
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(query.0.paginate(
-        destinations.iter().map(destination_view).collect(),
-    )))
+    let mut views: Vec<DestinationView> = destinations
+        .iter()
+        .map(destination_view)
+        .filter(|view| text_matches(&view.name, name.as_deref()))
+        .filter(|view| text_matches(&view.kind, kind.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "kind" => view.kind.clone(),
+        "id" => view.id.clone(),
+        _ => view.name.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /backups/servers`: register a backup destination.
@@ -784,17 +878,42 @@ pub async fn test_destination(
     get,
     path = "/api/v1/backups/plans",
     operation_id = "listBackupPlans",
+    params(PlanListQuery),
     responses((status = 200, body = http_core::PageOf<BackupPlanView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_plans(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    Query(query): Query<PlanListQuery>,
 ) -> Result<Json<Page<BackupPlanView>>, ApiError> {
     actor.require(Permission::BackupList)?;
+    let name = text_filter(query.name.as_deref());
+    let backup_type = text_filter(query.backup_type.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "name",
+        &["name", "backup_type", "scheme", "id"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let plans = state.backups.list_plans().await.map_err(ApiError::from)?;
+    let mut views: Vec<BackupPlanView> = plans
+        .iter()
+        .map(plan_view)
+        .filter(|view| text_matches(&view.name, name.as_deref()))
+        .filter(|view| text_matches(&view.backup_type, backup_type.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "backup_type" => view.backup_type.clone(),
+        "scheme" => view.scheme.clone(),
+        "id" => view.id.clone(),
+        _ => view.name.clone(),
+    });
     Ok(Json(
-        query.0.paginate(plans.iter().map(plan_view).collect()),
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
     ))
 }
 
@@ -1354,21 +1473,49 @@ pub async fn restore_server_from_s3_key(
     get,
     path = "/api/v1/backups/history",
     operation_id = "listBackupHistory",
+    params(HistoryListQuery),
     responses((status = 200, body = http_core::PageOf<HistoryView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn master_history(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    Query(query): Query<HistoryListQuery>,
 ) -> Result<Json<Page<HistoryView>>, ApiError> {
     actor.require(Permission::BackupList)?;
+    let server_name = text_filter(query.server_name.as_deref());
+    let name = text_filter(query.name.as_deref());
+    let status = text_filter(query.status.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "created_at",
+        &["created_at", "server_name", "name", "status", "id"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let entries = state
         .backups
         .master_history()
         .await
         .map_err(ApiError::from)?;
+    let mut views: Vec<HistoryView> = entries
+        .iter()
+        .map(history_view)
+        .filter(|view| text_matches(&view.server_name, server_name.as_deref()))
+        .filter(|view| text_matches(&view.backup.name, name.as_deref()))
+        .filter(|view| text_matches(&view.backup.status, status.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "server_name" => view.server_name.clone(),
+        "name" => view.backup.name.clone(),
+        "status" => view.backup.status.clone(),
+        "id" => view.backup.id.clone(),
+        _ => view.backup.created_at.clone(),
+    });
     Ok(Json(
-        query.0.paginate(entries.iter().map(history_view).collect()),
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
     ))
 }
 
@@ -1644,14 +1791,19 @@ pub async fn list_host_schemas(
     get,
     path = "/api/v1/backup-hosts",
     operation_id = "listBackupHosts",
+    params(BackupHostListQuery),
     responses((status = 200, body = http_core::PageOf<BackupHostView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_hosts(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    Query(query): Query<BackupHostListQuery>,
 ) -> Result<Json<Page<BackupHostView>>, ApiError> {
     actor.require(Permission::BackupList)?;
+    let name = text_filter(query.name.as_deref());
+    let schema = text_filter(query.schema.as_deref());
+    let sort = resolve_sort(query.sort.as_deref(), "name", &["name", "schema", "id"])?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let backup_actor = host_actor_for(&state, &actor).await?;
     let hosts = state
         .backups
@@ -1663,7 +1815,20 @@ pub async fn list_hosts(
     for host in &hosts {
         views.push(host_view(&state, host, reveal)?);
     }
-    Ok(Json(query.0.paginate(views)))
+    views.retain(|view| text_matches(&view.name, name.as_deref()));
+    views.retain(|view| text_matches(&view.schema, schema.as_deref()));
+    sort_strings(&mut views, direction, |view| match sort {
+        "schema" => view.schema.clone(),
+        "id" => view.id.clone(),
+        _ => view.name.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /backup-hosts`: register a backup host.

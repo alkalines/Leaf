@@ -1146,3 +1146,176 @@ async fn adding_a_subuser_with_an_api_key_records_the_access_token() {
         .await;
     assert_eq!(recorded, Some(key_id));
 }
+
+async fn role_names(app: &Router, cookie: &str, query: &str) -> Vec<String> {
+    let response = send(
+        app,
+        Request::builder()
+            .uri(format!("/api/v1/roles{query}"))
+            .header("cookie", cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK, "{query}");
+    let page = json(response).await;
+    page["data"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|role| role["name"].as_str().expect("a name").to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_role_list_filters_sorts_and_paginates() {
+    let harness = Harness::new(NodeId::new());
+    let app = app(&harness);
+    let admin = account(&harness, "admin@example.com", "pw").await;
+    harness.grant_root_admin(admin).await;
+    let cookie = login(&app, "admin@example.com", "pw").await;
+    for name in ["zeta", "alpha"] {
+        let created = send(
+            &app,
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/roles")
+                .header("cookie", &cookie)
+                .header("content-type", "application/json")
+                .body(Body::from(format!(
+                    r#"{{"name":"{name}","permissions":["node list"]}}"#
+                )))
+                .expect("a valid request"),
+        )
+        .await;
+        assert_eq!(created.status(), StatusCode::CREATED, "{name}");
+    }
+
+    assert_eq!(role_names(&app, &cookie, "?name=ALP").await, ["alpha"]);
+    assert_eq!(
+        role_names(&app, &cookie, "?sort=name").await,
+        ["Root Admin", "alpha", "zeta"]
+    );
+    assert_eq!(
+        role_names(&app, &cookie, "?sort=name&direction=desc").await,
+        ["zeta", "alpha", "Root Admin"]
+    );
+
+    let paged = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/roles?sort=name&per_page=1&page=2")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(paged.status(), StatusCode::OK);
+    let paged = json(paged).await;
+    assert_eq!(paged["data"][0]["name"], "alpha");
+    assert_eq!(paged["meta"]["total"], 3);
+    assert_eq!(paged["meta"]["page"], 2);
+
+    let unknown = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/roles?sort=permissions")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(unknown.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+async fn subuser_emails(app: &Router, cookie: &str, server: ServerId, query: &str) -> Vec<String> {
+    let response = send(
+        app,
+        Request::builder()
+            .uri(format!("/api/v1/servers/{server}/subusers{query}"))
+            .header("cookie", cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK, "{query}");
+    let page = json(response).await;
+    page["data"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|subuser| subuser["email"].as_str().expect("an email").to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_subuser_list_filters_sorts_and_paginates() {
+    let fixture = subuser_fixture().await;
+    for email in ["member@example.com", "stranger@example.com"] {
+        let added = add_subuser(
+            &fixture.app,
+            &fixture.owner,
+            fixture.server,
+            &format!(r#"{{"email":"{email}","permissions":["file.read"]}}"#),
+        )
+        .await;
+        assert_eq!(added.status(), StatusCode::CREATED, "{email}");
+    }
+
+    assert_eq!(
+        subuser_emails(
+            &fixture.app,
+            &fixture.owner,
+            fixture.server,
+            "?email=stranger"
+        )
+        .await,
+        ["stranger@example.com"]
+    );
+    assert_eq!(
+        subuser_emails(&fixture.app, &fixture.owner, fixture.server, "?sort=email").await,
+        ["member@example.com", "stranger@example.com"]
+    );
+    assert_eq!(
+        subuser_emails(
+            &fixture.app,
+            &fixture.owner,
+            fixture.server,
+            "?sort=email&direction=desc"
+        )
+        .await,
+        ["stranger@example.com", "member@example.com"]
+    );
+
+    let paged = send(
+        &fixture.app,
+        Request::builder()
+            .uri(format!(
+                "/api/v1/servers/{}/subusers?sort=email&per_page=1&page=2",
+                fixture.server
+            ))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(paged.status(), StatusCode::OK);
+    let paged = json(paged).await;
+    assert_eq!(paged["data"][0]["email"], "stranger@example.com");
+    assert_eq!(paged["meta"]["total"], 2);
+    assert_eq!(paged["meta"]["page"], 2);
+
+    let unknown = send(
+        &fixture.app,
+        Request::builder()
+            .uri(format!(
+                "/api/v1/servers/{}/subusers?sort=permissions",
+                fixture.server
+            ))
+            .header("cookie", &fixture.owner)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(unknown.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}

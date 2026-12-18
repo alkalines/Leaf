@@ -125,6 +125,24 @@ pub struct DatabaseListQuery {
     pub per_page: Option<u64>,
 }
 
+/// The filters, sort, and page of database host lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DatabaseHostListQuery {
+    /// Only hosts whose name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Only hosts whose hostname contains this text, ignoring case.
+    pub hostname: Option<String>,
+    /// Sort key: `name`, `hostname`, or `id`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
 /// What a caller posts to create a server database.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct CreateServerDatabase {
@@ -167,14 +185,19 @@ fn default_remote() -> String {
     get,
     path = "/api/v1/database-hosts",
     operation_id = "listDatabaseHosts",
+    params(DatabaseHostListQuery),
     responses((status = 200, body = http_core::PageOf<DatabaseHostView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_database_hosts(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    Query(query): Query<DatabaseHostListQuery>,
 ) -> Result<Json<Page<DatabaseHostView>>, ApiError> {
     actor.require(Permission::DatabaseList)?;
+    let name = text_filter(query.name.as_deref());
+    let hostname = text_filter(query.hostname.as_deref());
+    let sort = resolve_sort(query.sort.as_deref(), "name", &["name", "hostname", "id"])?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let allowed = state
         .access
         .allowed_node_ids(actor.user_id)
@@ -185,8 +208,23 @@ pub async fn list_database_hosts(
         .list_hosts(allowed.as_ref())
         .await
         .map_err(ApiError::from)?;
+    let mut views: Vec<DatabaseHostView> = hosts
+        .iter()
+        .map(host_view)
+        .filter(|view| text_matches(&view.name, name.as_deref()))
+        .filter(|view| text_matches(&view.hostname, hostname.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "hostname" => view.hostname.clone(),
+        "id" => view.id.clone(),
+        _ => view.name.clone(),
+    });
     Ok(Json(
-        query.0.paginate(hosts.iter().map(host_view).collect()),
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
     ))
 }
 

@@ -163,26 +163,73 @@ pub struct ServerMountQuery {
     pub per_page: Option<u64>,
 }
 
-/// `GET /mounts`: every mount visible to the caller.
+/// The filters, sort, and page of `GET /mounts`.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct MountListQuery {
+    /// Only mounts whose name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Only mounts whose target path contains this text, ignoring case.
+    pub target: Option<String>,
+    /// Only mounts whose source path contains this text, ignoring case.
+    pub source: Option<String>,
+    /// Sort key: `name`, `target`, `source`, or `id`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
+/// `GET /mounts`: every mount visible to the caller, filtered and sorted.
 ///
 /// # Errors
 ///
 /// Returns `403` without mount list permission.
-#[utoipa::path(get, path = "/api/v1/mounts", operation_id = "listMounts", params(PageQuery), responses((status = 200, body = http_core::PageOf<MountView>), (status = 401, description = "no session"), (status = 403, description = "refused")))]
+#[utoipa::path(get, path = "/api/v1/mounts", operation_id = "listMounts", params(MountListQuery), responses((status = 200, body = http_core::PageOf<MountView>), (status = 401, description = "no session"), (status = 403, description = "refused")))]
 pub async fn list(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    Query(query): Query<MountListQuery>,
 ) -> Result<Json<Page<MountView>>, ApiError> {
     actor.require(Permission::MountList)?;
+    let name = text_filter(query.name.as_deref());
+    let target = text_filter(query.target.as_deref());
+    let source = text_filter(query.source.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "name",
+        &["name", "target", "source", "id"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let allowed = allowed_nodes(&state, &actor).await?;
     let mounts = state
         .mounts
         .list(allowed.as_ref())
         .await
         .map_err(ApiError::from)?;
-    let views: Vec<MountView> = mounts.iter().map(MountView::from).collect();
-    Ok(Json(query.0.paginate(views)))
+    let mut views: Vec<MountView> = mounts
+        .iter()
+        .map(MountView::from)
+        .filter(|view| text_matches(&view.name, name.as_deref()))
+        .filter(|view| text_matches(&view.target, target.as_deref()))
+        .filter(|view| text_matches(&view.source, source.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "target" => view.target.clone(),
+        "source" => view.source.clone(),
+        "id" => view.id.clone(),
+        _ => view.name.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /mounts`: define a mount.

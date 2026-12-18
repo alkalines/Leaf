@@ -1050,3 +1050,308 @@ async fn a_node_credential_reports_backup_completion_and_failure() {
     assert_eq!(failed.status(), StatusCode::OK);
     assert_eq!(json(failed).await["status"], "failed: disk full");
 }
+
+fn page_names(page: &serde_json::Value) -> Vec<String> {
+    page["data"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .map(|item| item["name"].as_str().expect("a name").to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_backup_destination_list_filters_sorts_and_paginates() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    for body in [
+        serde_json::json!({
+            "name": "zeta",
+            "kind": "s3",
+            "bucket": "leaf-backups",
+            "directory": "prod"
+        }),
+        serde_json::json!({
+            "name": "alpha",
+            "kind": "local",
+            "directory": "/backups"
+        }),
+    ] {
+        let created = call(
+            &app,
+            "POST",
+            &fixture.admin,
+            "/api/v1/backups/servers",
+            Some(body),
+        )
+        .await;
+        assert_eq!(created.status(), StatusCode::CREATED);
+    }
+
+    let filtered = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/backups/servers?name=ALP",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(page_names(&filtered), ["alpha"]);
+    assert_eq!(filtered["meta"]["total"], 1);
+
+    let by_kind = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/backups/servers?kind=local",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(page_names(&by_kind), ["alpha"]);
+
+    let sorted = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/backups/servers?sort=name",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(page_names(&sorted), ["alpha", "zeta"]);
+
+    let descending = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/backups/servers?sort=kind&direction=desc",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(page_names(&descending), ["zeta", "alpha"]);
+
+    let paged = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/backups/servers?sort=name&per_page=1&page=2",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(page_names(&paged), ["zeta"]);
+    assert_eq!(paged["meta"]["total"], 2);
+
+    let unknown = call(
+        &app,
+        "GET",
+        &fixture.admin,
+        "/api/v1/backups/servers?sort=bucket",
+        None,
+    )
+    .await;
+    assert_eq!(unknown.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn the_backup_plan_list_filters_sorts_and_paginates() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let destination = create_destination(&app, &fixture.admin).await;
+    let destination_id = destination["id"].as_str().expect("an id");
+    for (name, backup_type) in [("zeta-plan", "full"), ("alpha-plan", "differential")] {
+        let created = call(
+            &app,
+            "POST",
+            &fixture.admin,
+            "/api/v1/backups/plans",
+            Some(serde_json::json!({
+                "name": name,
+                "backup_type": backup_type,
+                "scheme": "always_full",
+                "frequency_cron": "0 2 * * *",
+                "run_time": "02:00",
+                "rotation": 7,
+                "target": destination_id
+            })),
+        )
+        .await;
+        assert_eq!(created.status(), StatusCode::CREATED, "{name}");
+    }
+
+    let filtered = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/backups/plans?name=ALP",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(page_names(&filtered), ["alpha-plan"]);
+    assert_eq!(filtered["meta"]["total"], 1);
+
+    let by_type = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/backups/plans?backup_type=differ",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(page_names(&by_type), ["alpha-plan"]);
+
+    let sorted = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/backups/plans?sort=backup_type",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(page_names(&sorted), ["alpha-plan", "zeta-plan"]);
+
+    let descending = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            "/api/v1/backups/plans?sort=name&direction=desc&per_page=1&page=1",
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(page_names(&descending), ["zeta-plan"]);
+    assert_eq!(descending["meta"]["total"], 2);
+
+    let unknown = call(
+        &app,
+        "GET",
+        &fixture.admin,
+        "/api/v1/backups/plans?sort=rotation",
+        None,
+    )
+    .await;
+    assert_eq!(unknown.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+async fn get_page(app: &Router, cookie: &str, path: &str) -> serde_json::Value {
+    json(call(app, "GET", cookie, path, None).await).await
+}
+
+#[tokio::test]
+async fn the_backup_history_list_filters_sorts_and_paginates() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let host = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/backup-hosts",
+        Some(serde_json::json!({
+            "name": "history-host",
+            "schema": "s3",
+            "configuration": {
+                "bucket": "leaf-backups",
+                "secret_key": "shh"
+            },
+            "nodes": [fixture.node.to_string()]
+        })),
+    )
+    .await;
+    assert_eq!(host.status(), StatusCode::CREATED);
+    for (server_name, backup_name) in [("web", "alpha-nightly"), ("db", "zeta-nightly")] {
+        let mut record = server(fixture.owner_id, fixture.node, server_name);
+        record.set_feature_limits(domain_servers::FeatureLimits::new(0, 0, 5));
+        record.mark_running().expect("a running server");
+        let server_id = record.id().to_string();
+        fixture
+            .harness
+            .servers
+            .create(&record)
+            .await
+            .expect("stored");
+        let created = call(
+            &app,
+            "POST",
+            &fixture.owner,
+            &format!("/api/v1/servers/{server_id}/backups"),
+            Some(serde_json::json!({ "name": backup_name })),
+        )
+        .await;
+        assert_eq!(created.status(), StatusCode::CREATED, "{server_name}");
+    }
+    let backup_names = |page: &serde_json::Value| -> Vec<String> {
+        page["data"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .map(|entry| entry["backup"]["name"].as_str().expect("a name").to_owned())
+            .collect()
+    };
+
+    let by_server = get_page(
+        &app,
+        &fixture.admin,
+        "/api/v1/backups/history?server_name=web",
+    )
+    .await;
+    assert_eq!(backup_names(&by_server), ["alpha-nightly"]);
+    assert_eq!(by_server["data"][0]["server_name"], "web");
+    assert_eq!(by_server["meta"]["total"], 1);
+
+    let by_name = get_page(&app, &fixture.admin, "/api/v1/backups/history?name=zeta").await;
+    assert_eq!(backup_names(&by_name), ["zeta-nightly"]);
+
+    let by_status = get_page(
+        &app,
+        &fixture.admin,
+        "/api/v1/backups/history?status=pending",
+    )
+    .await;
+    assert_eq!(by_status["meta"]["total"], 2);
+
+    let sorted = get_page(&app, &fixture.admin, "/api/v1/backups/history?sort=name").await;
+    assert_eq!(backup_names(&sorted), ["alpha-nightly", "zeta-nightly"]);
+
+    let descending = get_page(
+        &app,
+        &fixture.admin,
+        "/api/v1/backups/history?sort=name&direction=desc&per_page=1&page=2",
+    )
+    .await;
+    assert_eq!(backup_names(&descending), ["alpha-nightly"]);
+    assert_eq!(descending["meta"]["total"], 2);
+
+    let unknown = call(
+        &app,
+        "GET",
+        &fixture.admin,
+        "/api/v1/backups/history?sort=scheme",
+        None,
+    )
+    .await;
+    assert_eq!(unknown.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}

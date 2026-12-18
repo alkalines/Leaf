@@ -380,6 +380,24 @@ pub struct VariableListQuery {
     pub per_page: Option<u64>,
 }
 
+/// The filters, sort, and page of egg lists.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct EggListQuery {
+    /// Only eggs whose name contains this text, ignoring case.
+    pub name: Option<String>,
+    /// Only eggs whose identifier contains this text, ignoring case.
+    pub identifier: Option<String>,
+    /// Sort key: `name`, `identifier`, `author`, or `id`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+}
+
 /// One variable in an imported egg document.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct EggVariableDocumentRequest {
@@ -556,12 +574,16 @@ pub struct CatalogEntryView {
     pub features: Vec<String>,
 }
 
-/// Search and page parameters for the cached egg catalog.
+/// Search, sort, and page parameters for the cached egg catalog.
 #[derive(Debug, Clone, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct CatalogQuery {
     /// Case-insensitive search text.
     pub search: Option<String>,
+    /// Sort key: `name`, `identifier`, or `author`; defaults to `name`.
+    pub sort: Option<String>,
+    /// Sort direction: `asc` or `desc`; defaults to `asc`.
+    pub direction: Option<String>,
     /// The 1-based page number.
     pub page: Option<u64>,
     /// Items per page, at most 100.
@@ -610,16 +632,43 @@ fn default_egg_version() -> String {
     get,
     path = "/api/v1/eggs",
     operation_id = "listEggs",
+    params(EggListQuery),
     responses((status = 200, body = http_core::PageOf<EggView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_eggs(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    Query(query): Query<EggListQuery>,
 ) -> Result<Json<Page<EggView>>, ApiError> {
     actor.require(Permission::EggList)?;
+    let name = text_filter(query.name.as_deref());
+    let identifier = text_filter(query.identifier.as_deref());
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "name",
+        &["name", "identifier", "author", "id"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let eggs = state.eggs.list_eggs().await.map_err(ApiError::from)?;
-    Ok(Json(query.0.paginate(eggs.iter().map(egg_view).collect())))
+    let mut views: Vec<EggView> = eggs
+        .iter()
+        .map(egg_view)
+        .filter(|view| text_matches(&view.name, name.as_deref()))
+        .filter(|view| text_matches(&view.identifier, identifier.as_deref()))
+        .collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "identifier" => view.identifier.clone(),
+        "author" => view.author.clone(),
+        "id" => view.id.clone(),
+        _ => view.name.clone(),
+    });
+    Ok(Json(
+        PageQuery {
+            page: query.page,
+            per_page: query.per_page,
+        }
+        .paginate(views),
+    ))
 }
 
 /// `POST /eggs`: create an egg.
@@ -1073,18 +1122,28 @@ pub async fn list_catalog(
 ) -> Result<Json<Page<CatalogEntryView>>, ApiError> {
     actor.require(Permission::EggList)?;
     let search = query.search.as_deref().unwrap_or("");
+    let sort = resolve_sort(
+        query.sort.as_deref(),
+        "name",
+        &["name", "identifier", "author"],
+    )?;
+    let direction = SortDirection::parse(query.direction.as_deref())?;
     let entries = state
         .egg_catalog
         .search(search)
         .await
         .map_err(ApiError::from)?;
+    let mut views: Vec<CatalogEntryView> = entries.iter().map(catalog_entry_view).collect();
+    sort_strings(&mut views, direction, |view| match sort {
+        "identifier" => view.identifier.clone(),
+        "author" => view.author.clone(),
+        _ => view.name.clone(),
+    });
     let page = PageQuery {
         page: query.page,
         per_page: query.per_page,
     };
-    Ok(Json(page.paginate(
-        entries.iter().map(catalog_entry_view).collect(),
-    )))
+    Ok(Json(page.paginate(views)))
 }
 
 /// `POST /egg-catalog/refresh`: refresh the catalog from the configured index.
