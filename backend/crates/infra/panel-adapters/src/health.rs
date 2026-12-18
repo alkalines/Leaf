@@ -26,18 +26,20 @@ pub struct SystemHealthProbe {
 }
 
 impl SystemHealthProbe {
-    /// Build the probe for a connection, data directory, and PKI directory.
+    /// Build the probe for a connection, data directory, PKI directory, and
+    /// configured installation marker path.
     #[must_use]
     pub fn new(
         connection: DatabaseConnection,
         data_dir: impl Into<PathBuf>,
         pki_dir: impl Into<PathBuf>,
+        installation_marker: impl Into<PathBuf>,
     ) -> Self {
         let data_dir = data_dir.into();
         let pki_dir = pki_dir.into();
         Self {
             connection,
-            installation_marker: data_dir.join("installed"),
+            installation_marker: installation_marker.into(),
             scheduler_marker: data_dir.join("scheduler.last-run"),
             writable_paths: vec![data_dir.clone(), pki_dir],
             data_dir,
@@ -166,5 +168,27 @@ impl HealthProbe for SystemHealthProbe {
                 .map(|extension| (*extension).to_owned())
                 .collect(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn installation_marker_uses_the_configured_path() {
+        let root = std::env::temp_dir().join(format!("leaf-health-{}", std::process::id()));
+        std::fs::create_dir_all(&root).expect("temp dir");
+        let marker = root.join("custom-installed");
+        std::fs::write(&marker, b"installed").expect("marker");
+        let probe = SystemHealthProbe::new(DatabaseConnection::default(), &root, &root, &marker);
+
+        assert!(
+            probe
+                .installation_marker()
+                .await
+                .expect("the marker check runs")
+        );
+        std::fs::remove_dir_all(&root).expect("cleanup");
     }
 }

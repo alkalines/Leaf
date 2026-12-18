@@ -12,11 +12,13 @@ use http_core::{ApiError, AppState};
 use leaf_kernel::id::{ServerId, UserId};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use utoipa::{IntoParams, ToSchema};
 
 use crate::auth::authenticate;
 
 /// One page of the boot list.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub(crate) struct PageParams {
     #[serde(default)]
     page: usize,
@@ -116,6 +118,12 @@ async fn server_documents(state: &AppState, server: &Server) -> Result<(Value, V
     Ok((settings, process_configuration))
 }
 
+/// `GET /api/remote/servers`: the node's boot list.
+///
+/// # Errors
+///
+/// Returns `403` without a valid node credential.
+#[utoipa::path(get, path = "/api/remote/servers", operation_id = "remoteListServers", params(PageParams), responses((status = 200, body = serde_json::Value), (status = 403, description = "refused")))]
 pub(crate) async fn list_servers(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -159,6 +167,13 @@ pub(crate) async fn list_servers(
     })))
 }
 
+/// `GET /api/remote/servers/{uuid}`: one server's settings and process
+/// configuration.
+///
+/// # Errors
+///
+/// Returns `403` for a server on another node and `404` when absent.
+#[utoipa::path(get, path = "/api/remote/servers/{uuid}", operation_id = "remoteGetServer", params(("uuid" = String, description = "The server id")), responses((status = 200, body = serde_json::Value), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub(crate) async fn get_server(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -173,6 +188,12 @@ pub(crate) async fn get_server(
     })))
 }
 
+/// `GET /api/remote/servers/{uuid}/install`: the server's install script.
+///
+/// # Errors
+///
+/// Returns `403` for a server on another node and `404` when absent.
+#[utoipa::path(get, path = "/api/remote/servers/{uuid}/install", operation_id = "remoteGetInstall", params(("uuid" = String, description = "The server id")), responses((status = 200, body = serde_json::Value), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub(crate) async fn get_install(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -202,7 +223,7 @@ pub(crate) async fn get_install(
     })))
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub(crate) struct InstallReport {
     #[serde(default)]
     successful: bool,
@@ -210,6 +231,12 @@ pub(crate) struct InstallReport {
     reinstall: bool,
 }
 
+/// `POST /api/remote/servers/{uuid}/install`: report an install outcome.
+///
+/// # Errors
+///
+/// Returns `403` for a server on another node and `404` when absent.
+#[utoipa::path(post, path = "/api/remote/servers/{uuid}/install", operation_id = "remotePostInstall", request_body = InstallReport, params(("uuid" = String, description = "The server id")), responses((status = 204, description = "recorded"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub(crate) async fn post_install(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -226,12 +253,18 @@ pub(crate) async fn post_install(
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[derive(Debug, Deserialize, Default)]
+#[derive(Debug, Deserialize, Default, ToSchema)]
 pub(crate) struct SuccessFlag {
     #[serde(default)]
     successful: bool,
 }
 
+/// `POST /api/remote/servers/{uuid}/archive`: report an archive outcome.
+///
+/// # Errors
+///
+/// Returns `403` for a server on another node and `404` when absent.
+#[utoipa::path(post, path = "/api/remote/servers/{uuid}/archive", operation_id = "remotePostArchive", request_body = SuccessFlag, params(("uuid" = String, description = "The server id")), responses((status = 204, description = "recorded"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub(crate) async fn post_archive(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -248,6 +281,14 @@ pub(crate) async fn post_archive(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// `POST /api/remote/servers/{uuid}/transfer/{state}`: report a transfer
+/// outcome.
+///
+/// # Errors
+///
+/// Returns `400` for an unknown state, `403` for the wrong node, and `409`
+/// without an active transfer.
+#[utoipa::path(post, path = "/api/remote/servers/{uuid}/transfer/{state}", operation_id = "remotePostTransfer", params(("uuid" = String, description = "The server id"), ("state" = String, description = "success or failure")), responses((status = 204, description = "recorded"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict")))]
 pub(crate) async fn post_transfer(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -322,12 +363,12 @@ pub(crate) async fn post_transfer(
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub(crate) struct StateChange {
     data: StateChangeBody,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub(crate) struct StateChangeBody {
     #[serde(default, rename = "previous_state")]
     _previous_state: String,
@@ -348,6 +389,13 @@ fn status_from_wings(name: &str) -> ServerStatus {
     }
 }
 
+/// `POST /api/remote/servers/{uuid}/container/status`: report a container
+/// state change.
+///
+/// # Errors
+///
+/// Returns `403` for a server on another node and `404` when absent.
+#[utoipa::path(post, path = "/api/remote/servers/{uuid}/container/status", operation_id = "remotePostStatus", request_body = StateChange, params(("uuid" = String, description = "The server id")), responses((status = 204, description = "recorded"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
 pub(crate) async fn post_status(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -364,6 +412,12 @@ pub(crate) async fn post_status(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// `POST /api/remote/servers/reset`: report a node restart.
+///
+/// # Errors
+///
+/// Returns `403` without a valid node credential.
+#[utoipa::path(post, path = "/api/remote/servers/reset", operation_id = "remoteResetNode", responses((status = 204, description = "recorded"), (status = 403, description = "refused")))]
 pub(crate) async fn reset(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -382,13 +436,13 @@ pub(crate) async fn reset(
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub(crate) struct ActivityEnvelope {
     #[serde(default)]
     data: Vec<RemoteActivityItem>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub(crate) struct RemoteActivityItem {
     event: String,
     #[serde(default)]
@@ -411,6 +465,12 @@ pub(crate) struct RemoteActivityItem {
     metadata: Value,
 }
 
+/// `POST /api/remote/activity`: ingest a batch of daemon activity events.
+///
+/// # Errors
+///
+/// Returns `403` without a valid node credential.
+#[utoipa::path(post, path = "/api/remote/activity", operation_id = "remotePostActivity", request_body = ActivityEnvelope, responses((status = 204, description = "recorded"), (status = 403, description = "refused")))]
 pub(crate) async fn post_activity(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -453,36 +513,10 @@ pub(crate) async fn post_activity(
             },
         });
     }
-    let dispatch = events.clone();
     state
         .activity
         .ingest_node_events(node, &servers, events)
         .await
         .map_err(ApiError::from)?;
-    for event in dispatch {
-        if !event.event.starts_with("server:")
-            || !servers
-                .iter()
-                .any(|server| server.id() == event.server_id && server.node_id() == node)
-        {
-            continue;
-        }
-        let _ = state
-            .webhooks
-            .dispatch(
-                &event.event,
-                Some(event.server_id),
-                event.properties.clone(),
-            )
-            .await;
-        let _ = state
-            .webhooks
-            .dispatch(
-                "activity.logged",
-                Some(event.server_id),
-                json!({ "event": event.event, "properties": event.properties }),
-            )
-            .await;
-    }
     Ok(StatusCode::NO_CONTENT)
 }

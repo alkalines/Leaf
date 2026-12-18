@@ -157,16 +157,41 @@ pub async fn list_server_activity(
         domain_servers::ServerOwner::User(owner) => Some(owner),
         domain_servers::ServerOwner::Organization(_) => None,
     };
-    let records: Vec<ActivityRecord> = records
-        .into_iter()
-        .filter(|record| {
-            !state.activity.hide_admin_activity()
-                || record.actor().is_none()
-                || record.actor() == owner_id
-                || record.actor() == Some(actor.user_id)
-        })
-        .collect();
-    Ok(Json(views(&state, &actor, records, false)))
+    let hide_admin = state.activity.hide_admin_activity();
+    let mut subuser_cache: std::collections::BTreeMap<UserId, bool> =
+        std::collections::BTreeMap::new();
+    let mut visible = Vec::with_capacity(records.len());
+    for record in records {
+        if record.event().starts_with("admin:") {
+            continue;
+        }
+        let keep = if hide_admin {
+            match record.actor() {
+                None => true,
+                Some(actor_id) if Some(actor_id) == owner_id => true,
+                Some(actor_id) => {
+                    if let Some(known) = subuser_cache.get(&actor_id) {
+                        *known
+                    } else {
+                        let is_subuser = state
+                            .subusers
+                            .subuser_permissions(server.id(), actor_id)
+                            .await
+                            .map_err(ApiError::from)?
+                            .is_some();
+                        subuser_cache.insert(actor_id, is_subuser);
+                        is_subuser
+                    }
+                }
+            }
+        } else {
+            true
+        };
+        if keep {
+            visible.push(record);
+        }
+    }
+    Ok(Json(views(&state, &actor, visible, false)))
 }
 
 /// `GET /admin/activity`: the global administrator feed.

@@ -12,13 +12,53 @@ use crate::task::{WebhookDeliveryId, WebhookId};
 /// The events a server-scoped webhook may watch.
 pub const SERVER_EVENTS: &[(&str, &str)] = &[
     ("server:create", "Server created"),
+    ("server:delete", "Server deleted"),
+    ("server:rebuild", "Server rebuilt"),
+    ("server:clone", "Server cloned"),
+    ("server:lock", "Server locked"),
+    ("server:unlock", "Server unlocked"),
+    ("server:archive", "Server archived"),
+    ("server:rescue.enable", "Rescue mode enabled"),
+    ("server:rescue.disable", "Rescue mode disabled"),
     ("server:power.start", "Server started"),
     ("server:power.stop", "Server stopped"),
     ("server:power.restart", "Server restarted"),
     ("server:power.kill", "Server killed"),
+    ("server:command", "Console command sent"),
     ("server:file.write", "File written"),
     ("server:file.delete", "File deleted"),
-    ("server:backup.complete", "Backup completed"),
+    ("server:file.read", "File read"),
+    ("server:install.complete", "Server installed"),
+    ("server:install.fail", "Server install failed"),
+    ("server:reinstall.complete", "Server reinstalled"),
+    ("server:rename", "Server renamed"),
+    ("server:image.update", "Server image updated"),
+    ("server:hostname.update", "Server hostname updated"),
+    (
+        "server:root_password.update",
+        "Server root password updated",
+    ),
+    ("server:notes.update", "Server notes updated"),
+    ("server:advanced.update", "Server advanced settings updated"),
+    ("server:startup.update", "Startup updated"),
+    ("server:settings.update", "Settings updated"),
+    ("server:egg.change", "Server egg changed"),
+    ("server:transfer.start", "Server transfer started"),
+    ("server:transfer.complete", "Server transfer completed"),
+    ("server:transfer.fail", "Server transfer failed"),
+    ("server:transfer.cancel", "Server transfer cancelled"),
+    ("server:migrate.complete", "Server migration completed"),
+    ("server:migrate.fail", "Server migration failed"),
+    ("server:vnc.keymap", "VNC keymap updated"),
+    ("server:vnc.password", "VNC password updated"),
+    ("backup:create", "Backup created"),
+    ("backup:complete", "Backup completed"),
+    ("backup:fail", "Backup failed"),
+    ("backup:restore", "Backup restored"),
+    ("backup:delete", "Backup deleted"),
+    ("backup:rename", "Backup renamed"),
+    ("backup:lock", "Backup locked"),
+    ("backup:unlock", "Backup unlocked"),
     ("server:subuser.create", "Subuser added"),
     ("server:subuser.update", "Subuser updated"),
     ("server:subuser.delete", "Subuser removed"),
@@ -26,24 +66,87 @@ pub const SERVER_EVENTS: &[(&str, &str)] = &[
     ("server:schedule.update", "Schedule updated"),
     ("server:schedule.delete", "Schedule deleted"),
     ("server:schedule.execute", "Schedule executed"),
-    ("server:startup.update", "Startup updated"),
-    ("server:settings.update", "Settings updated"),
+    ("server:schedule.task.create", "Schedule task created"),
+    ("server:schedule.task.update", "Schedule task updated"),
+    ("server:schedule.task.delete", "Schedule task deleted"),
     ("server:allocation.create", "Allocation created"),
+    ("server:allocation.update", "Allocation updated"),
+    ("server:allocation.delete", "Allocation deleted"),
     ("server:database.create", "Database created"),
+    ("server:database.rotate", "Database password rotated"),
+    ("server:database.delete", "Database deleted"),
     ("server:sftp.deny", "SFTP access denied"),
 ];
 
 /// The events a global webhook may watch.
 pub const GLOBAL_EVENTS: &[(&str, &str)] = &[
     ("activity.logged", "Activity logged"),
+    ("admin:node.update", "Node updated"),
     ("server:create", "Server created"),
+    ("server:delete", "Server deleted"),
+    ("server:rebuild", "Server rebuilt"),
+    ("server:clone", "Server cloned"),
+    ("server:lock", "Server locked"),
+    ("server:unlock", "Server unlocked"),
+    ("server:archive", "Server archived"),
+    ("server:rescue.enable", "Rescue mode enabled"),
+    ("server:rescue.disable", "Rescue mode disabled"),
     ("server:power.start", "Server started"),
     ("server:power.stop", "Server stopped"),
     ("server:power.restart", "Server restarted"),
     ("server:power.kill", "Server killed"),
+    ("server:command", "Console command sent"),
+    ("server:file.write", "File written"),
     ("server:file.delete", "File deleted"),
-    ("server:backup.complete", "Backup completed"),
-    ("admin:node.update", "Node updated"),
+    ("server:file.read", "File read"),
+    ("server:install.complete", "Server installed"),
+    ("server:install.fail", "Server install failed"),
+    ("server:reinstall.complete", "Server reinstalled"),
+    ("server:rename", "Server renamed"),
+    ("server:image.update", "Server image updated"),
+    ("server:hostname.update", "Server hostname updated"),
+    (
+        "server:root_password.update",
+        "Server root password updated",
+    ),
+    ("server:notes.update", "Server notes updated"),
+    ("server:advanced.update", "Server advanced settings updated"),
+    ("server:startup.update", "Startup updated"),
+    ("server:settings.update", "Settings updated"),
+    ("server:egg.change", "Server egg changed"),
+    ("server:transfer.start", "Server transfer started"),
+    ("server:transfer.complete", "Server transfer completed"),
+    ("server:transfer.fail", "Server transfer failed"),
+    ("server:transfer.cancel", "Server transfer cancelled"),
+    ("server:migrate.complete", "Server migration completed"),
+    ("server:migrate.fail", "Server migration failed"),
+    ("server:vnc.keymap", "VNC keymap updated"),
+    ("server:vnc.password", "VNC password updated"),
+    ("backup:create", "Backup created"),
+    ("backup:complete", "Backup completed"),
+    ("backup:fail", "Backup failed"),
+    ("backup:restore", "Backup restored"),
+    ("backup:delete", "Backup deleted"),
+    ("backup:rename", "Backup renamed"),
+    ("backup:lock", "Backup locked"),
+    ("backup:unlock", "Backup unlocked"),
+    ("server:subuser.create", "Subuser added"),
+    ("server:subuser.update", "Subuser updated"),
+    ("server:subuser.delete", "Subuser removed"),
+    ("server:schedule.create", "Schedule created"),
+    ("server:schedule.update", "Schedule updated"),
+    ("server:schedule.delete", "Schedule deleted"),
+    ("server:schedule.execute", "Schedule executed"),
+    ("server:schedule.task.create", "Schedule task created"),
+    ("server:schedule.task.update", "Schedule task updated"),
+    ("server:schedule.task.delete", "Schedule task deleted"),
+    ("server:allocation.create", "Allocation created"),
+    ("server:allocation.update", "Allocation updated"),
+    ("server:allocation.delete", "Allocation deleted"),
+    ("server:database.create", "Database created"),
+    ("server:database.rotate", "Database password rotated"),
+    ("server:database.delete", "Database deleted"),
+    ("server:sftp.deny", "SFTP access denied"),
 ];
 
 /// Whether a webhook watches one server or the whole panel.
@@ -355,4 +458,70 @@ pub fn endpoint_host(endpoint: &str) -> String {
         .next()
         .unwrap_or(endpoint)
         .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EMITTED: &[&str] = &[
+        "backup:create",
+        "backup:complete",
+        "backup:fail",
+        "backup:restore",
+        "server:command",
+        "server:schedule.task.create",
+        "server:schedule.task.update",
+        "server:schedule.task.delete",
+        "server:rename",
+        "server:image.update",
+        "server:startup.update",
+        "server:allocation.create",
+        "server:allocation.update",
+        "server:allocation.delete",
+        "server:database.create",
+        "server:database.rotate",
+        "server:database.delete",
+    ];
+
+    #[test]
+    fn catalogs_include_the_emitted_events() {
+        for event in EMITTED {
+            assert!(
+                SERVER_EVENTS.iter().any(|(name, _)| name == event),
+                "server catalog misses {event}"
+            );
+            assert!(
+                GLOBAL_EVENTS.iter().any(|(name, _)| name == event),
+                "global catalog misses {event}"
+            );
+        }
+        assert!(
+            !GLOBAL_EVENTS
+                .iter()
+                .any(|(name, _)| *name == "server:backup.complete"),
+            "the global catalog lists an event that is never emitted"
+        );
+    }
+
+    #[test]
+    fn a_server_webhook_accepts_every_emitted_event() {
+        let webhook = Webhook::new(
+            WebhookId::new(),
+            NewWebhook {
+                name: "all".to_owned(),
+                description: None,
+                endpoint: "https://example.com/hook".to_owned(),
+                events: EMITTED.iter().map(|event| (*event).to_owned()).collect(),
+                webhook_type: "generic".to_owned(),
+                payload_template: None,
+                headers: BTreeMap::new(),
+                secret: "secret".to_owned(),
+                scope: WebhookScope::Server,
+                server_id: Some(ServerId::new()),
+            },
+        )
+        .expect("the server catalog accepts every emitted event");
+        assert_eq!(webhook.events().len(), EMITTED.len());
+    }
 }

@@ -1607,3 +1607,77 @@ async fn unknown_remote_paths_answer_404_naming_the_path() {
     let body = body_json(response).await;
     assert_eq!(body["errors"][0]["code"], "NotImplemented");
 }
+
+#[test]
+fn document_includes_every_remote_path() {
+    let document = serde_json::to_value(http_remote::document()).expect("serializes");
+    let paths = document["paths"].as_object().expect("paths");
+    for path in [
+        "/api/remote/servers",
+        "/api/remote/servers/reset",
+        "/api/remote/servers/{uuid}",
+        "/api/remote/servers/{uuid}/install",
+        "/api/remote/servers/{uuid}/archive",
+        "/api/remote/servers/{uuid}/transfer/{state}",
+        "/api/remote/servers/{uuid}/container/status",
+        "/api/remote/activity",
+        "/api/remote/sftp/auth",
+        "/api/remote/backups/{backup}",
+        "/api/remote/backups/{backup}/restore",
+    ] {
+        assert!(paths.contains_key(path), "the document misses {path}");
+    }
+}
+
+#[tokio::test]
+async fn remote_activity_dispatches_each_webhook_once() {
+    use domain_operations::{NewWebhook, WebhookScope};
+
+    let known = NodeId::new();
+    let harness = Harness::new(known);
+    let (node, token) = add_node(&harness, known, "node-a").await;
+    let owner = UserId::new();
+    let server = create_server(&harness, owner, node, "mine").await;
+    harness
+        .state
+        .webhooks
+        .create(NewWebhook {
+            name: "power".to_owned(),
+            description: None,
+            endpoint: "https://power.example.test/hook".to_owned(),
+            events: vec!["server:power.start".to_owned()],
+            webhook_type: "generic".to_owned(),
+            payload_template: None,
+            headers: BTreeMap::new(),
+            secret: "s3cret".to_owned(),
+            scope: WebhookScope::Server,
+            server_id: Some(server.id()),
+        })
+        .await
+        .expect("webhook created");
+    let app = app(&harness);
+    let response = call(
+        &app,
+        "POST",
+        "/api/remote/activity",
+        Some(&bearer(node, &token)),
+        Some(json!({
+            "data": [{
+                "event": "server:power.start",
+                "server": server.id().to_string(),
+                "properties": { "action": "start" }
+            }]
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    harness.webhook_dispatcher.wait_for_attempts(1).await;
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(
+        harness.webhook_dispatcher.attempts(),
+        1,
+        "daemon activity dispatches once through the activity hook"
+    );
+}

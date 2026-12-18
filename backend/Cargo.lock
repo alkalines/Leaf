@@ -4227,6 +4227,7 @@ dependencies = [
  "tokio",
  "tower",
  "tower-sessions",
+ "utoipa",
  "workspace-hack",
 ]
 
@@ -5271,6 +5272,7 @@ dependencies = [
  "domain-operations",
  "domain-servers",
  "domain-settings",
+ "jiff 1.1.1",
  "jobs",
  "leaf-config",
  "leaf-kernel",

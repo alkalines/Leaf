@@ -1167,6 +1167,45 @@ import type {
   ReleaseServerAllocationData,
   ReleaseServerAllocationErrors,
   ReleaseServerAllocationResponses,
+  RemoteGetBackupData,
+  RemoteGetBackupErrors,
+  RemoteGetBackupResponses,
+  RemoteGetInstallData,
+  RemoteGetInstallErrors,
+  RemoteGetInstallResponses,
+  RemoteGetServerData,
+  RemoteGetServerErrors,
+  RemoteGetServerResponses,
+  RemoteListServersData,
+  RemoteListServersErrors,
+  RemoteListServersResponses,
+  RemotePostActivityData,
+  RemotePostActivityErrors,
+  RemotePostActivityResponses,
+  RemotePostArchiveData,
+  RemotePostArchiveErrors,
+  RemotePostArchiveResponses,
+  RemotePostBackupData,
+  RemotePostBackupErrors,
+  RemotePostBackupResponses,
+  RemotePostInstallData,
+  RemotePostInstallErrors,
+  RemotePostInstallResponses,
+  RemotePostRestoreData,
+  RemotePostRestoreErrors,
+  RemotePostRestoreResponses,
+  RemotePostSftpAuthData,
+  RemotePostSftpAuthErrors,
+  RemotePostSftpAuthResponses,
+  RemotePostStatusData,
+  RemotePostStatusErrors,
+  RemotePostStatusResponses,
+  RemotePostTransferData,
+  RemotePostTransferErrors,
+  RemotePostTransferResponses,
+  RemoteResetNodeData,
+  RemoteResetNodeErrors,
+  RemoteResetNodeResponses,
   RemoveAllocationData,
   RemoveAllocationErrors,
   RemoveAllocationResponses,
@@ -1656,6 +1695,320 @@ export type Options<
    */
   meta?: keyof ClientMeta extends never ? Record<string, unknown> : ClientMeta;
 };
+
+/**
+ * `POST /api/remote/activity`: ingest a batch of daemon activity events.
+ *
+ * # Errors
+ *
+ * Returns `403` without a valid node credential.
+ */
+export const remotePostActivity = <ThrowOnError extends boolean = false>(
+  options: Options<RemotePostActivityData, ThrowOnError>,
+): RequestResult<
+  RemotePostActivityResponses,
+  RemotePostActivityErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    RemotePostActivityResponses,
+    RemotePostActivityErrors,
+    ThrowOnError
+  >({
+    url: "/api/remote/activity",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /api/remote/backups/{backup}`: presigned upload parts for a backup.
+ *
+ * # Errors
+ *
+ * Returns `403` for a backup on another node and `404` when absent.
+ */
+export const remoteGetBackup = <ThrowOnError extends boolean = false>(
+  options: Options<RemoteGetBackupData, ThrowOnError>,
+): RequestResult<
+  RemoteGetBackupResponses,
+  RemoteGetBackupErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    RemoteGetBackupResponses,
+    RemoteGetBackupErrors,
+    ThrowOnError
+  >({ url: "/api/remote/backups/{backup}", ...options });
+
+/**
+ * `POST /api/remote/backups/{backup}`: report a backup outcome.
+ *
+ * # Errors
+ *
+ * Returns `403` for a backup on another node and `404` when absent.
+ */
+export const remotePostBackup = <ThrowOnError extends boolean = false>(
+  options: Options<RemotePostBackupData, ThrowOnError>,
+): RequestResult<
+  RemotePostBackupResponses,
+  RemotePostBackupErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    RemotePostBackupResponses,
+    RemotePostBackupErrors,
+    ThrowOnError
+  >({
+    url: "/api/remote/backups/{backup}",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /api/remote/backups/{backup}/restore`: report a restore outcome.
+ *
+ * # Errors
+ *
+ * Returns `403` for a backup on another node and `404` when absent.
+ */
+export const remotePostRestore = <ThrowOnError extends boolean = false>(
+  options: Options<RemotePostRestoreData, ThrowOnError>,
+): RequestResult<
+  RemotePostRestoreResponses,
+  RemotePostRestoreErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    RemotePostRestoreResponses,
+    RemotePostRestoreErrors,
+    ThrowOnError
+  >({
+    url: "/api/remote/backups/{backup}/restore",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /api/remote/servers`: the node's boot list.
+ *
+ * # Errors
+ *
+ * Returns `403` without a valid node credential.
+ */
+export const remoteListServers = <ThrowOnError extends boolean = false>(
+  options?: Options<RemoteListServersData, ThrowOnError>,
+): RequestResult<
+  RemoteListServersResponses,
+  RemoteListServersErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    RemoteListServersResponses,
+    RemoteListServersErrors,
+    ThrowOnError
+  >({ url: "/api/remote/servers", ...options });
+
+/**
+ * `POST /api/remote/servers/reset`: report a node restart.
+ *
+ * # Errors
+ *
+ * Returns `403` without a valid node credential.
+ */
+export const remoteResetNode = <ThrowOnError extends boolean = false>(
+  options?: Options<RemoteResetNodeData, ThrowOnError>,
+): RequestResult<
+  RemoteResetNodeResponses,
+  RemoteResetNodeErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).post<
+    RemoteResetNodeResponses,
+    RemoteResetNodeErrors,
+    ThrowOnError
+  >({ url: "/api/remote/servers/reset", ...options });
+
+/**
+ * `GET /api/remote/servers/{uuid}`: one server's settings and process
+ * configuration.
+ *
+ * # Errors
+ *
+ * Returns `403` for a server on another node and `404` when absent.
+ */
+export const remoteGetServer = <ThrowOnError extends boolean = false>(
+  options: Options<RemoteGetServerData, ThrowOnError>,
+): RequestResult<
+  RemoteGetServerResponses,
+  RemoteGetServerErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    RemoteGetServerResponses,
+    RemoteGetServerErrors,
+    ThrowOnError
+  >({ url: "/api/remote/servers/{uuid}", ...options });
+
+/**
+ * `POST /api/remote/servers/{uuid}/archive`: report an archive outcome.
+ *
+ * # Errors
+ *
+ * Returns `403` for a server on another node and `404` when absent.
+ */
+export const remotePostArchive = <ThrowOnError extends boolean = false>(
+  options: Options<RemotePostArchiveData, ThrowOnError>,
+): RequestResult<
+  RemotePostArchiveResponses,
+  RemotePostArchiveErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    RemotePostArchiveResponses,
+    RemotePostArchiveErrors,
+    ThrowOnError
+  >({
+    url: "/api/remote/servers/{uuid}/archive",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /api/remote/servers/{uuid}/container/status`: report a container
+ * state change.
+ *
+ * # Errors
+ *
+ * Returns `403` for a server on another node and `404` when absent.
+ */
+export const remotePostStatus = <ThrowOnError extends boolean = false>(
+  options: Options<RemotePostStatusData, ThrowOnError>,
+): RequestResult<
+  RemotePostStatusResponses,
+  RemotePostStatusErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    RemotePostStatusResponses,
+    RemotePostStatusErrors,
+    ThrowOnError
+  >({
+    url: "/api/remote/servers/{uuid}/container/status",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `GET /api/remote/servers/{uuid}/install`: the server's install script.
+ *
+ * # Errors
+ *
+ * Returns `403` for a server on another node and `404` when absent.
+ */
+export const remoteGetInstall = <ThrowOnError extends boolean = false>(
+  options: Options<RemoteGetInstallData, ThrowOnError>,
+): RequestResult<
+  RemoteGetInstallResponses,
+  RemoteGetInstallErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    RemoteGetInstallResponses,
+    RemoteGetInstallErrors,
+    ThrowOnError
+  >({ url: "/api/remote/servers/{uuid}/install", ...options });
+
+/**
+ * `POST /api/remote/servers/{uuid}/install`: report an install outcome.
+ *
+ * # Errors
+ *
+ * Returns `403` for a server on another node and `404` when absent.
+ */
+export const remotePostInstall = <ThrowOnError extends boolean = false>(
+  options: Options<RemotePostInstallData, ThrowOnError>,
+): RequestResult<
+  RemotePostInstallResponses,
+  RemotePostInstallErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    RemotePostInstallResponses,
+    RemotePostInstallErrors,
+    ThrowOnError
+  >({
+    url: "/api/remote/servers/{uuid}/install",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
+ * `POST /api/remote/servers/{uuid}/transfer/{state}`: report a transfer
+ * outcome.
+ *
+ * # Errors
+ *
+ * Returns `400` for an unknown state, `403` for the wrong node, and `409`
+ * without an active transfer.
+ */
+export const remotePostTransfer = <ThrowOnError extends boolean = false>(
+  options: Options<RemotePostTransferData, ThrowOnError>,
+): RequestResult<
+  RemotePostTransferResponses,
+  RemotePostTransferErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    RemotePostTransferResponses,
+    RemotePostTransferErrors,
+    ThrowOnError
+  >({ url: "/api/remote/servers/{uuid}/transfer/{state}", ...options });
+
+/**
+ * `POST /api/remote/sftp/auth`: authenticate an SFTP login.
+ *
+ * # Errors
+ *
+ * Returns `401` for invalid credentials, `403` for a denied login, and `429`
+ * when throttled.
+ */
+export const remotePostSftpAuth = <ThrowOnError extends boolean = false>(
+  options: Options<RemotePostSftpAuthData, ThrowOnError>,
+): RequestResult<
+  RemotePostSftpAuthResponses,
+  RemotePostSftpAuthErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    RemotePostSftpAuthResponses,
+    RemotePostSftpAuthErrors,
+    ThrowOnError
+  >({
+    url: "/api/remote/sftp/auth",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
 
 /**
  * `GET /activity`: the caller's account feed.

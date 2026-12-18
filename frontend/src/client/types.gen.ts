@@ -24,6 +24,10 @@ export type ActiveOrganizationView = {
   organization_id?: string | null;
 };
 
+export type ActivityEnvelope = {
+  data?: Array<RemoteActivityItem>;
+};
+
 /**
  * One subject of an activity record.
  */
@@ -4878,6 +4882,11 @@ export type InstallLogsView = {
    * The latest install output.
    */
   logs: string;
+};
+
+export type InstallReport = {
+  reinstall?: boolean;
+  successful?: boolean;
 };
 
 /**
@@ -9986,6 +9995,19 @@ export type RegisterRequest = {
   username?: string | null;
 };
 
+export type RemoteActivityItem = {
+  actor?: string | null;
+  actor_id?: string | null;
+  description?: string | null;
+  event: string;
+  ip?: string | null;
+  metadata?: unknown;
+  properties?: unknown;
+  server?: string | null;
+  server_id?: string | null;
+  timestamp?: string | null;
+};
+
 /**
  * What an owner posts to rename a file.
  */
@@ -10296,6 +10318,10 @@ export type RestoreHostedBackup = {
    * Whether to remove existing files before extracting.
    */
   truncate?: boolean;
+};
+
+export type RestoreReport = {
+  successful?: boolean;
 };
 
 /**
@@ -11749,6 +11775,13 @@ export type SftpLogin = {
   username: string;
 };
 
+export type SftpRequest = {
+  ip?: string | null;
+  password?: string;
+  type?: string;
+  username: string;
+};
+
 /**
  * What a caller posts to mint a signed transfer URL.
  */
@@ -11927,6 +11960,15 @@ export type StartupView = {
   variables: Array<StartupVariableView>;
 };
 
+export type StateChange = {
+  data: StateChangeBody;
+};
+
+export type StateChangeBody = {
+  new_state: string;
+  previous_state?: string;
+};
+
 /**
  * One stats reading on the wire.
  */
@@ -12033,6 +12075,10 @@ export type SucceedTask = {
    * The result payload.
    */
   result: unknown;
+};
+
+export type SuccessFlag = {
+  successful?: boolean;
 };
 
 /**
@@ -13708,6 +13754,390 @@ export type WebhookView = {
    * The type name.
    */
   type: string;
+};
+
+export type RemotePostActivityData = {
+  body: ActivityEnvelope;
+  path?: never;
+  query?: never;
+  url: "/api/remote/activity";
+};
+
+export type RemotePostActivityErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+};
+
+export type RemotePostActivityResponses = {
+  /**
+   * recorded
+   */
+  204: void;
+};
+
+export type RemotePostActivityResponse =
+  RemotePostActivityResponses[keyof RemotePostActivityResponses];
+
+export type RemoteGetBackupData = {
+  body?: never;
+  path: {
+    /**
+     * The backup id
+     */
+    backup: string;
+  };
+  query?: {
+    size?: number;
+  };
+  url: "/api/remote/backups/{backup}";
+};
+
+export type RemoteGetBackupErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type RemoteGetBackupResponses = {
+  200: unknown;
+};
+
+export type RemotePostBackupData = {
+  body: unknown;
+  path: {
+    /**
+     * The backup id
+     */
+    backup: string;
+  };
+  query?: never;
+  url: "/api/remote/backups/{backup}";
+};
+
+export type RemotePostBackupErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type RemotePostBackupResponses = {
+  /**
+   * recorded
+   */
+  204: void;
+};
+
+export type RemotePostBackupResponse =
+  RemotePostBackupResponses[keyof RemotePostBackupResponses];
+
+export type RemotePostRestoreData = {
+  body: RestoreReport;
+  path: {
+    /**
+     * The backup id
+     */
+    backup: string;
+  };
+  query?: never;
+  url: "/api/remote/backups/{backup}/restore";
+};
+
+export type RemotePostRestoreErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type RemotePostRestoreResponses = {
+  /**
+   * recorded
+   */
+  204: void;
+};
+
+export type RemotePostRestoreResponse =
+  RemotePostRestoreResponses[keyof RemotePostRestoreResponses];
+
+export type RemoteListServersData = {
+  body?: never;
+  path?: never;
+  query?: {
+    page?: number;
+    per_page?: number;
+  };
+  url: "/api/remote/servers";
+};
+
+export type RemoteListServersErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+};
+
+export type RemoteListServersResponses = {
+  200: unknown;
+};
+
+export type RemoteResetNodeData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: "/api/remote/servers/reset";
+};
+
+export type RemoteResetNodeErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+};
+
+export type RemoteResetNodeResponses = {
+  /**
+   * recorded
+   */
+  204: void;
+};
+
+export type RemoteResetNodeResponse =
+  RemoteResetNodeResponses[keyof RemoteResetNodeResponses];
+
+export type RemoteGetServerData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    uuid: string;
+  };
+  query?: never;
+  url: "/api/remote/servers/{uuid}";
+};
+
+export type RemoteGetServerErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type RemoteGetServerResponses = {
+  200: unknown;
+};
+
+export type RemotePostArchiveData = {
+  body: SuccessFlag;
+  path: {
+    /**
+     * The server id
+     */
+    uuid: string;
+  };
+  query?: never;
+  url: "/api/remote/servers/{uuid}/archive";
+};
+
+export type RemotePostArchiveErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type RemotePostArchiveResponses = {
+  /**
+   * recorded
+   */
+  204: void;
+};
+
+export type RemotePostArchiveResponse =
+  RemotePostArchiveResponses[keyof RemotePostArchiveResponses];
+
+export type RemotePostStatusData = {
+  body: StateChange;
+  path: {
+    /**
+     * The server id
+     */
+    uuid: string;
+  };
+  query?: never;
+  url: "/api/remote/servers/{uuid}/container/status";
+};
+
+export type RemotePostStatusErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type RemotePostStatusResponses = {
+  /**
+   * recorded
+   */
+  204: void;
+};
+
+export type RemotePostStatusResponse =
+  RemotePostStatusResponses[keyof RemotePostStatusResponses];
+
+export type RemoteGetInstallData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    uuid: string;
+  };
+  query?: never;
+  url: "/api/remote/servers/{uuid}/install";
+};
+
+export type RemoteGetInstallErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type RemoteGetInstallResponses = {
+  200: unknown;
+};
+
+export type RemotePostInstallData = {
+  body: InstallReport;
+  path: {
+    /**
+     * The server id
+     */
+    uuid: string;
+  };
+  query?: never;
+  url: "/api/remote/servers/{uuid}/install";
+};
+
+export type RemotePostInstallErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type RemotePostInstallResponses = {
+  /**
+   * recorded
+   */
+  204: void;
+};
+
+export type RemotePostInstallResponse =
+  RemotePostInstallResponses[keyof RemotePostInstallResponses];
+
+export type RemotePostTransferData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    uuid: string;
+    /**
+     * success or failure
+     */
+    state: string;
+  };
+  query?: never;
+  url: "/api/remote/servers/{uuid}/transfer/{state}";
+};
+
+export type RemotePostTransferErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * conflict
+   */
+  409: unknown;
+};
+
+export type RemotePostTransferResponses = {
+  /**
+   * recorded
+   */
+  204: void;
+};
+
+export type RemotePostTransferResponse =
+  RemotePostTransferResponses[keyof RemotePostTransferResponses];
+
+export type RemotePostSftpAuthData = {
+  body: SftpRequest;
+  path?: never;
+  query?: never;
+  url: "/api/remote/sftp/auth";
+};
+
+export type RemotePostSftpAuthErrors = {
+  /**
+   * invalid credentials
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * throttled
+   */
+  429: unknown;
+};
+
+export type RemotePostSftpAuthResponses = {
+  200: unknown;
 };
 
 export type ListAccountActivityData = {

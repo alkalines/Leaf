@@ -243,6 +243,8 @@ pub struct WorkerConfig {
     pub signed_url_ttl_seconds: i64,
     /// Where the worker writes its log files.
     pub log_dir: String,
+    /// Where the panel keeps data, including the scheduler heartbeat.
+    pub data_dir: String,
 }
 
 impl Default for WorkerConfig {
@@ -260,6 +262,7 @@ impl Default for WorkerConfig {
             signed_url_secret: "leaf-dev-signed-url-secret".to_owned(),
             signed_url_ttl_seconds: 900,
             log_dir: "./data/logs".to_owned(),
+            data_dir: "./data".to_owned(),
         }
     }
 }

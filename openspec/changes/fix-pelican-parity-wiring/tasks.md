@@ -52,8 +52,8 @@
 
 - [x] 8.1 Consume extension points at runtime in the frontend (language packs, render hooks, admin screens) and expose extension task types in the schedule UI
 - [ ] 8.2 Expose registered extension task types, execute them in the worker, make extension permissions grantable, and run extension background tasks
-- [ ] 8.3 Align the webhook event catalog with emitted event names and dispatch daemon activity webhooks asynchronously
-- [ ] 8.4 Filter administrative audit records out of server feeds and keep subuser records when hiding administrator activity
+- [x] 8.3 Align the webhook event catalog with emitted event names and dispatch daemon activity webhooks asynchronously
+- [x] 8.4 Filter administrative audit records out of server feeds and keep subuser records when hiding administrator activity
 - [x] 8.5 Enforce per-resource rate limits on allocation creation, backup restore, database creation, and schedule creation
 - [ ] 8.6 Record the API key access token on service-level activity paths
 - [ ] 8.7 Refuse power and lifecycle actions while the node is in maintenance
@@ -68,9 +68,9 @@
 - [x] 8.16 Persist S3 multipart upload state across panel restarts
 - [ ] 8.17 Add a game-server reinstall endpoint and flow
 - [x] 8.18 Wire the installer language choice to the installation default language
-- [ ] 8.19 Add the daemon remote routes to OpenAPI
-- [ ] 8.20 Write the scheduler heartbeat file and use the configured installer marker path in the health probe
-- [ ] 8.21 Use the override-aware mailer for notifications in the API and worker
+- [x] 8.19 Add the daemon remote routes to OpenAPI
+- [x] 8.20 Write the scheduler heartbeat file and use the configured installer marker path in the health probe
+- [x] 8.21 Use the override-aware mailer for notifications in the API and worker
 - [x] 8.22 Honor the update entry setting and show update progress on the admin panel screen
 - [x] 8.23 Add the files tab to server detail
 - [ ] 8.24 Load remaining interface strings from the language catalogs

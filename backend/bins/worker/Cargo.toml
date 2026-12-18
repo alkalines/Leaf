@@ -43,3 +43,4 @@ domain-settings = { workspace = true, features = ["fakes"] }
 domain-operations = { workspace = true, features = ["fakes"] }
 leaf-kernel = { workspace = true, features = ["fakes"] }
 serde_json.workspace = true
+jiff.workspace = true

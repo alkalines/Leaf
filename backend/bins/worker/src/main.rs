@@ -87,10 +87,12 @@ async fn main() -> anyhow::Result<()> {
         .load_panel_settings()
         .await
         .context("loading panel settings")?;
-    let mailer: Arc<dyn leaf_kernel::mail::Mailer> = Arc::new(panel_adapters::SmtpMailer::new(
-        panel_settings.clone(),
-        Arc::clone(&cipher),
-    ));
+    let mail_overrides =
+        app_settings::SettingsEnvironment::from_process(false, false).mail_overrides();
+    let mailer: Arc<dyn leaf_kernel::mail::Mailer> = Arc::new(
+        panel_adapters::SmtpMailer::new(panel_settings.clone(), Arc::clone(&cipher))
+            .with_overrides(mail_overrides),
+    );
     let notifications: Arc<dyn domain_notifications::Notifier> =
         Arc::new(app_notifications::NotificationService::new(
             Arc::new(persistence::PgUserRepository::new(connection.clone())),
@@ -255,6 +257,8 @@ fn spawn_background(
     let schedule_ticker = Arc::new(ScheduleTicker {
         runner: schedule_runner,
         interval: Duration::from_secs(config.schedule_poll_seconds),
+        heartbeat_path: std::path::PathBuf::from(&config.data_dir).join("scheduler.last-run"),
+        clock: Arc::new(SystemClock),
     });
     tokio::spawn({
         let schedule_ticker = Arc::clone(&schedule_ticker);
@@ -414,10 +418,13 @@ async fn handle(
     }
 }
 
-/// The schedule ticker: every tick, run the schedules whose next run arrived.
+/// The schedule ticker: every tick, run the schedules whose next run arrived
+/// and record the scheduler heartbeat for the health probe.
 struct ScheduleTicker {
     runner: Arc<ScheduleRunner>,
     interval: Duration,
+    heartbeat_path: std::path::PathBuf,
+    clock: Arc<dyn Clock>,
 }
 
 impl ScheduleTicker {
@@ -426,12 +433,27 @@ impl ScheduleTicker {
 
         loop {
             tick.tick().await;
-
-            if let Err(error) = self.runner.run_due().await {
-                tracing::warn!(%error, "the schedule runner failed");
-            }
+            self.tick_once().await;
         }
     }
+
+    async fn tick_once(&self) {
+        if let Err(error) = self.runner.run_due().await {
+            tracing::warn!(%error, "the schedule runner failed");
+        }
+        if let Err(error) =
+            write_scheduler_heartbeat(&self.heartbeat_path, &self.clock.now().to_string())
+        {
+            tracing::warn!(%error, path = %self.heartbeat_path.display(), "writing the scheduler heartbeat failed");
+        }
+    }
+}
+
+fn write_scheduler_heartbeat(path: &std::path::Path, at: &str) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, at)
 }
 
 /// The backup pruner: every tick, fail backups left in progress past the
@@ -702,5 +724,21 @@ mod tests {
             deliveries[0].attempted_at.to_string(),
             "2026-12-16T12:00:00Z"
         );
+    }
+
+    #[test]
+    fn the_scheduler_heartbeat_writes_a_parseable_timestamp() {
+        let root = std::env::temp_dir().join(format!("leaf-heartbeat-{}", std::process::id()));
+        let path = root.join("scheduler.last-run");
+
+        write_scheduler_heartbeat(&path, "2026-12-18T12:00:00Z").expect("heartbeat written");
+
+        let contents = std::fs::read_to_string(&path).expect("heartbeat readable");
+        assert_eq!(contents, "2026-12-18T12:00:00Z");
+        assert!(
+            contents.parse::<jiff::Timestamp>().is_ok(),
+            "the health probe can parse the heartbeat"
+        );
+        std::fs::remove_dir_all(&root).expect("cleanup");
     }
 }

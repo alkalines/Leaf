@@ -154,7 +154,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     document.merge(http_installer::document());
     document.merge(http_ops::document());
     document.merge(http_extensions::document());
-
+    document.merge(http_remote::document());
     document
 }
 
@@ -649,9 +649,14 @@ async fn build_state(
 
     let cipher: Arc<dyn SecretCipher> =
         Arc::new(AeadCipher::new(&config.secret_key).context("building the secret cipher")?);
+    let settings_environment =
+        SettingsEnvironment::from_process(config.demo_mode, config.settings_read_only);
+    let mail_overrides = settings_environment.mail_overrides();
     let panel_settings = Arc::new(PgPanelSettingsRepository::new(connection.clone()));
-    let panel_mailer: Arc<dyn leaf_kernel::mail::Mailer> =
-        Arc::new(SmtpMailer::new(panel_settings.clone(), cipher.clone()));
+    let panel_mailer: Arc<dyn leaf_kernel::mail::Mailer> = Arc::new(
+        SmtpMailer::new(panel_settings.clone(), cipher.clone())
+            .with_overrides(mail_overrides.clone()),
+    );
     let notifications = Arc::new(NotificationService::new(
         users.clone(),
         Arc::new(PgNotificationPreferenceRepository::new(connection.clone())),
@@ -703,16 +708,6 @@ async fn build_state(
     ));
 
     let audit_logs = Arc::new(PgAuditLogRepository::new(connection.clone()));
-    let cipher: Arc<dyn SecretCipher> =
-        Arc::new(AeadCipher::new(&config.secret_key).context("building the secret cipher")?);
-    let settings_environment =
-        SettingsEnvironment::from_process(config.demo_mode, config.settings_read_only);
-    let mail_overrides = settings_environment.mail_overrides();
-    let panel_settings = Arc::new(PgPanelSettingsRepository::new(connection.clone()));
-    let panel_mailer: Arc<dyn leaf_kernel::mail::Mailer> = Arc::new(
-        SmtpMailer::new(panel_settings.clone(), cipher.clone())
-            .with_overrides(mail_overrides.clone()),
-    );
     let extensions = Arc::new(domain_extensions::ExtensionPointRegistry::new());
     let settings_service = Arc::new(
         SettingsService::with_environment(settings, settings_environment)
@@ -1069,6 +1064,7 @@ async fn build_state(
             connection.clone(),
             &config.data_dir,
             &config.pki_dir,
+            &config.installer_marker_path,
         )),
         nodes: nodes.clone(),
         gateway: gateway.clone(),

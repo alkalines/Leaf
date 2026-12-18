@@ -7,10 +7,11 @@ use axum::http::HeaderMap;
 use http_core::{ApiError, AppState};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use utoipa::ToSchema;
 
 use crate::auth::authenticate;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub(crate) struct SftpRequest {
     #[serde(rename = "type", default = "default_kind")]
     kind: String,
@@ -25,6 +26,13 @@ fn default_kind() -> String {
     "password".to_owned()
 }
 
+/// `POST /api/remote/sftp/auth`: authenticate an SFTP login.
+///
+/// # Errors
+///
+/// Returns `401` for invalid credentials, `403` for a denied login, and `429`
+/// when throttled.
+#[utoipa::path(post, path = "/api/remote/sftp/auth", operation_id = "remotePostSftpAuth", request_body = SftpRequest, responses((status = 200, body = serde_json::Value), (status = 401, description = "invalid credentials"), (status = 403, description = "refused"), (status = 429, description = "throttled")))]
 pub(crate) async fn post_sftp_auth(
     State(state): State<AppState>,
     headers: HeaderMap,

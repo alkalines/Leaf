@@ -5,6 +5,498 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/remote/activity": {
+      "post": {
+        "tags": [
+          "servers"
+        ],
+        "summary": "`POST /api/remote/activity`: ingest a batch of daemon activity events.",
+        "description": "# Errors\n\nReturns `403` without a valid node credential.",
+        "operationId": "remotePostActivity",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActivityEnvelope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "recorded"
+          },
+          "403": {
+            "description": "refused"
+          }
+        }
+      }
+    },
+    "/api/remote/backups/{backup}": {
+      "get": {
+        "tags": [
+          "backups"
+        ],
+        "summary": "`GET /api/remote/backups/{backup}`: presigned upload parts for a backup.",
+        "description": "# Errors\n\nReturns `403` for a backup on another node and `404` when absent.",
+        "operationId": "remoteGetBackup",
+        "parameters": [
+          {
+            "name": "backup",
+            "in": "path",
+            "description": "The backup id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "backups"
+        ],
+        "summary": "`POST /api/remote/backups/{backup}`: report a backup outcome.",
+        "description": "# Errors\n\nReturns `403` for a backup on another node and `404` when absent.",
+        "operationId": "remotePostBackup",
+        "parameters": [
+          {
+            "name": "backup",
+            "in": "path",
+            "description": "The backup id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "recorded"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          }
+        }
+      }
+    },
+    "/api/remote/backups/{backup}/restore": {
+      "post": {
+        "tags": [
+          "backups"
+        ],
+        "summary": "`POST /api/remote/backups/{backup}/restore`: report a restore outcome.",
+        "description": "# Errors\n\nReturns `403` for a backup on another node and `404` when absent.",
+        "operationId": "remotePostRestore",
+        "parameters": [
+          {
+            "name": "backup",
+            "in": "path",
+            "description": "The backup id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "recorded"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          }
+        }
+      }
+    },
+    "/api/remote/servers": {
+      "get": {
+        "tags": [
+          "servers"
+        ],
+        "summary": "`GET /api/remote/servers`: the node's boot list.",
+        "description": "# Errors\n\nReturns `403` without a valid node credential.",
+        "operationId": "remoteListServers",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "refused"
+          }
+        }
+      }
+    },
+    "/api/remote/servers/reset": {
+      "post": {
+        "tags": [
+          "servers"
+        ],
+        "summary": "`POST /api/remote/servers/reset`: report a node restart.",
+        "description": "# Errors\n\nReturns `403` without a valid node credential.",
+        "operationId": "remoteResetNode",
+        "responses": {
+          "204": {
+            "description": "recorded"
+          },
+          "403": {
+            "description": "refused"
+          }
+        }
+      }
+    },
+    "/api/remote/servers/{uuid}": {
+      "get": {
+        "tags": [
+          "servers"
+        ],
+        "summary": "`GET /api/remote/servers/{uuid}`: one server's settings and process\nconfiguration.",
+        "description": "# Errors\n\nReturns `403` for a server on another node and `404` when absent.",
+        "operationId": "remoteGetServer",
+        "parameters": [
+          {
+            "name": "uuid",
+            "in": "path",
+            "description": "The server id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          }
+        }
+      }
+    },
+    "/api/remote/servers/{uuid}/archive": {
+      "post": {
+        "tags": [
+          "servers"
+        ],
+        "summary": "`POST /api/remote/servers/{uuid}/archive`: report an archive outcome.",
+        "description": "# Errors\n\nReturns `403` for a server on another node and `404` when absent.",
+        "operationId": "remotePostArchive",
+        "parameters": [
+          {
+            "name": "uuid",
+            "in": "path",
+            "description": "The server id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuccessFlag"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "recorded"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          }
+        }
+      }
+    },
+    "/api/remote/servers/{uuid}/container/status": {
+      "post": {
+        "tags": [
+          "servers"
+        ],
+        "summary": "`POST /api/remote/servers/{uuid}/container/status`: report a container\nstate change.",
+        "description": "# Errors\n\nReturns `403` for a server on another node and `404` when absent.",
+        "operationId": "remotePostStatus",
+        "parameters": [
+          {
+            "name": "uuid",
+            "in": "path",
+            "description": "The server id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StateChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "recorded"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          }
+        }
+      }
+    },
+    "/api/remote/servers/{uuid}/install": {
+      "get": {
+        "tags": [
+          "servers"
+        ],
+        "summary": "`GET /api/remote/servers/{uuid}/install`: the server's install script.",
+        "description": "# Errors\n\nReturns `403` for a server on another node and `404` when absent.",
+        "operationId": "remoteGetInstall",
+        "parameters": [
+          {
+            "name": "uuid",
+            "in": "path",
+            "description": "The server id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "servers"
+        ],
+        "summary": "`POST /api/remote/servers/{uuid}/install`: report an install outcome.",
+        "description": "# Errors\n\nReturns `403` for a server on another node and `404` when absent.",
+        "operationId": "remotePostInstall",
+        "parameters": [
+          {
+            "name": "uuid",
+            "in": "path",
+            "description": "The server id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstallReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "recorded"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          }
+        }
+      }
+    },
+    "/api/remote/servers/{uuid}/transfer/{state}": {
+      "post": {
+        "tags": [
+          "servers"
+        ],
+        "summary": "`POST /api/remote/servers/{uuid}/transfer/{state}`: report a transfer\noutcome.",
+        "description": "# Errors\n\nReturns `400` for an unknown state, `403` for the wrong node, and `409`\nwithout an active transfer.",
+        "operationId": "remotePostTransfer",
+        "parameters": [
+          {
+            "name": "uuid",
+            "in": "path",
+            "description": "The server id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "path",
+            "description": "success or failure",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "recorded"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          },
+          "409": {
+            "description": "conflict"
+          }
+        }
+      }
+    },
+    "/api/remote/sftp/auth": {
+      "post": {
+        "tags": [
+          "sftp"
+        ],
+        "summary": "`POST /api/remote/sftp/auth`: authenticate an SFTP login.",
+        "description": "# Errors\n\nReturns `401` for invalid credentials, `403` for a denied login, and `429`\nwhen throttled.",
+        "operationId": "remotePostSftpAuth",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SftpRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "invalid credentials"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "429": {
+            "description": "throttled"
+          }
+        }
+      }
+    },
     "/api/v1/activity": {
       "get": {
         "tags": [
@@ -20931,6 +21423,17 @@
           }
         }
       },
+      "ActivityEnvelope": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RemoteActivityItem"
+            }
+          }
+        }
+      },
       "ActivitySubjectView": {
         "type": "object",
         "description": "One subject of an activity record.",
@@ -27941,6 +28444,17 @@
           "logs": {
             "type": "string",
             "description": "The latest install output."
+          }
+        }
+      },
+      "InstallReport": {
+        "type": "object",
+        "properties": {
+          "reinstall": {
+            "type": "boolean"
+          },
+          "successful": {
+            "type": "boolean"
           }
         }
       },
@@ -35314,6 +35828,61 @@
           }
         }
       },
+      "RemoteActivityItem": {
+        "type": "object",
+        "required": [
+          "event"
+        ],
+        "properties": {
+          "actor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actor_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "event": {
+            "type": "string"
+          },
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "metadata": {},
+          "properties": {},
+          "server": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "server_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timestamp": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "RenameFile": {
         "type": "object",
         "description": "What an owner posts to rename a file.",
@@ -35745,6 +36314,14 @@
           "truncate": {
             "type": "boolean",
             "description": "Whether to remove existing files before extracting."
+          }
+        }
+      },
+      "RestoreReport": {
+        "type": "object",
+        "properties": {
+          "successful": {
+            "type": "boolean"
           }
         }
       },
@@ -37825,6 +38402,29 @@
           }
         }
       },
+      "SftpRequest": {
+        "type": "object",
+        "required": [
+          "username"
+        ],
+        "properties": {
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "password": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          }
+        }
+      },
       "SignedUrlRequest": {
         "type": "object",
         "description": "What a caller posts to mint a signed transfer URL.",
@@ -38077,6 +38677,31 @@
           }
         }
       },
+      "StateChange": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/StateChangeBody"
+          }
+        }
+      },
+      "StateChangeBody": {
+        "type": "object",
+        "required": [
+          "new_state"
+        ],
+        "properties": {
+          "new_state": {
+            "type": "string"
+          },
+          "previous_state": {
+            "type": "string"
+          }
+        }
+      },
       "StatsMessage": {
         "type": "object",
         "description": "One stats reading on the wire.",
@@ -38225,6 +38850,14 @@
         "properties": {
           "result": {
             "description": "The result payload."
+          }
+        }
+      },
+      "SuccessFlag": {
+        "type": "object",
+        "properties": {
+          "successful": {
+            "type": "boolean"
           }
         }
       },

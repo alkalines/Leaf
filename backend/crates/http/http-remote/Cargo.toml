@@ -23,6 +23,7 @@ leaf-kernel.workspace = true
 axum.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+utoipa.workspace = true
 jiff.workspace = true
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 

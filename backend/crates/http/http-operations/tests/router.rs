@@ -912,6 +912,109 @@ async fn activity_feeds_filter_visibility_and_hide_administrator_actions() {
 }
 
 #[tokio::test]
+async fn server_activity_omits_admin_records_and_keeps_subuser_activity() {
+    use app_operations::{ActivityDraft, ActivitySubject};
+    use domain_access::{ServerPermissionSet, Subuser, SubuserId, SubuserRepository as _};
+
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let server = server(fixture.owner_id, fixture.node, "visibility-srv");
+    fixture
+        .harness
+        .state
+        .servers
+        .servers()
+        .create(&server)
+        .await
+        .expect("creates the server");
+    let member = fixture
+        .harness
+        .state
+        .auth
+        .register("member@example.com", "pw")
+        .await
+        .expect("registers");
+    fixture
+        .harness
+        .subusers
+        .create(&Subuser::new(
+            SubuserId::new(),
+            server.id(),
+            member.id(),
+            ServerPermissionSet::new([]),
+        ))
+        .await
+        .expect("subuser stored");
+
+    for (event, actor) in [
+        ("admin:server.limits", fixture.admin_id),
+        ("server:power.start", fixture.admin_id),
+        ("server:file.write", member.id()),
+        ("server:rename", fixture.owner_id),
+    ] {
+        fixture
+            .harness
+            .state
+            .activity
+            .record(
+                ActivityDraft::new(event, vec![ActivitySubject::server(server.id())])
+                    .with_actor(actor),
+            )
+            .await
+            .expect("records activity");
+    }
+
+    let visible = json(
+        call(
+            &app,
+            "GET",
+            &fixture.owner,
+            &format!("/api/v1/servers/{}/activity", server.id()),
+            None,
+        )
+        .await,
+    )
+    .await;
+    let events: Vec<&str> = visible
+        .as_array()
+        .expect("an array")
+        .iter()
+        .map(|record| record["event"].as_str().expect("event"))
+        .collect();
+    assert!(!events.contains(&"admin:server.limits"));
+    assert!(events.contains(&"server:power.start"));
+    assert!(events.contains(&"server:file.write"));
+    assert!(events.contains(&"server:rename"));
+
+    fixture.harness.state.activity.set_hide_admin_activity(true);
+    let hidden = json(
+        call(
+            &app,
+            "GET",
+            &fixture.owner,
+            &format!("/api/v1/servers/{}/activity", server.id()),
+            None,
+        )
+        .await,
+    )
+    .await;
+    let events: Vec<&str> = hidden
+        .as_array()
+        .expect("an array")
+        .iter()
+        .map(|record| record["event"].as_str().expect("event"))
+        .collect();
+    assert!(!events.contains(&"server:power.start"));
+    assert!(events.contains(&"server:file.write"));
+    assert!(events.contains(&"server:rename"));
+    fixture
+        .harness
+        .state
+        .activity
+        .set_hide_admin_activity(false);
+}
+
+#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "the scenario covers node registration, credential refusals, and batch ingestion"

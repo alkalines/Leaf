@@ -52,6 +52,44 @@ pub fn router() -> Router<AppState> {
         .fallback(not_implemented)
 }
 
+/// The `OpenAPI` paths this crate owns.
+#[must_use]
+pub fn document() -> utoipa::openapi::OpenApi {
+    #[derive(utoipa::OpenApi)]
+    #[openapi(
+        paths(
+            servers::list_servers,
+            servers::get_server,
+            servers::get_install,
+            servers::post_install,
+            servers::post_archive,
+            servers::post_transfer,
+            servers::post_status,
+            servers::reset,
+            servers::post_activity,
+            backups::get_backup,
+            backups::post_backup,
+            backups::post_restore,
+            sftp::post_sftp_auth
+        ),
+        components(schemas(
+            servers::InstallReport,
+            servers::SuccessFlag,
+            servers::StateChange,
+            servers::StateChangeBody,
+            servers::ActivityEnvelope,
+            servers::RemoteActivityItem,
+            backups::RestoreReport,
+            sftp::SftpRequest
+        ))
+    )]
+    struct Document;
+
+    use utoipa::OpenApi as _;
+
+    Document::openapi()
+}
+
 async fn not_implemented(uri: Uri) -> Response {
     let path = uri.path();
     (
