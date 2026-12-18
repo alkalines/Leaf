@@ -187,7 +187,7 @@ The panel SHALL mint short-lived signed URLs for downloading and uploading files
 - **THEN** the node refuses the request
 
 ### Requirement: Backup operations over the protocol
-The agent SHALL expose backup creation, deletion, and restore for an instance, reporting completion asynchronously with status, size, checksum, and the storage location. A backup host of node-local or S3-compatible kind SHALL be selectable per request, and an extension may register another backup adapter. The agent SHALL report progress and failure with the reason.
+The agent SHALL expose backup creation, deletion, and restore for an instance, reporting completion asynchronously with status, size, checksum, and the storage location. A backup host of node-local or S3-compatible kind SHALL be selectable per request. The agent SHALL report progress and failure with the reason.
 
 #### Scenario: Backup created
 - **WHEN** the panel requests a backup and the agent completes it

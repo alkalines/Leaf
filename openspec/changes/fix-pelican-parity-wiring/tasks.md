@@ -85,3 +85,4 @@
 - [x] 9.6 Support filtering and sorting on the node collection
 - [x] 9.7 Record the new permission set in the subuser change activity record
 - [x] 9.8 Implement backup creation, deletion, restore, and download for Incus instances
+- [x] 9.9 Drop the extension backup adapter from the node protocol requirement; the agent supports node-local and S3 stores only

@@ -29,4 +29,4 @@ The archived `add-pelican-parity` change shipped with green unit tests, but an a
 - `backups`: signed download through the agent and daemon completion credentials.
 - `panel-installer`, `localization`, `deployment`, `nodes`: validation, default language, placement locking, and allocation admin fields.
 
-The specs already state the required behavior; no new requirement text is needed.
+The specs already state the required behavior; no new requirement text is needed, except the agent protocol backup requirement, narrowed so the agent supports node-local and S3 stores without an extension backup adapter.
