@@ -82,13 +82,16 @@ impl ServerService {
 
     /// Clone a server into a new one.
     ///
-    /// The source enters `cloning` while the node copies it. On success the
-    /// clone is stored in `provisioning` and returned; on failure the source
-    /// returns to its prior state and the node's error is returned.
+    /// Cloning is an administrator operation for now; the user-side flow is
+    /// planned in the `add-user-server-clone-migration` change. The source
+    /// enters `cloning` while the node copies it. On success the clone is
+    /// stored in `provisioning` and returned; on failure the source returns to
+    /// its prior state and the node's error is returned.
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::NotFound`] for a server the actor may not see,
+    /// Returns [`DomainError::Forbidden`] for a non-administrator,
+    /// [`DomainError::NotFound`] for a server the actor may not see,
     /// [`DomainError::Conflict`] when the server is locked, in rescue, or
     /// cannot be cloned in its current state, and [`DomainError::Validation`]
     /// when the name is blank.
@@ -104,6 +107,9 @@ impl ServerService {
         include_disks: bool,
         target_node: Option<NodeId>,
     ) -> Result<Server, DomainError> {
+        if !actor.is_admin {
+            return Err(DomainError::Forbidden);
+        }
         if name.trim().is_empty() {
             return Err(DomainError::validation("name", "blank"));
         }
@@ -897,16 +903,13 @@ impl ServerService {
         Ok(server)
     }
 
-    /// Suspend a server as an administrator: stop it and mark it suspended.
+    /// Suspend a server as its owner or an administrator: stop it and mark it
+    /// suspended.
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::NotFound`] for an invisible server and
-    /// [`DomainError::Forbidden`] for a non-administrator.
+    /// Returns [`DomainError::NotFound`] for an invisible server.
     pub async fn suspend(&self, actor: Actor, id: ServerId) -> Result<Server, DomainError> {
-        if !actor.is_admin {
-            return Err(DomainError::Forbidden);
-        }
         let context = actor.audit.clone();
         let mut server = self.get(actor, id).await?;
         server.suspend()?;

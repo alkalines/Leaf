@@ -2761,6 +2761,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             tools::rename_file,
             tools::chmod_file,
             tools::delete_file,
+            tools::get_sftp_credentials,
             tools::generate_sftp_credentials,
             tools::authenticate_sftp,
             tools::list_installers,

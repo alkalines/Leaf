@@ -80,11 +80,11 @@ Opening a server SHALL replace the sidebar with a server-scoped navigation: the 
 
 #### Scenario: Virtual machine sidebar
 - **WHEN** a user opens a virtual machine
-- **THEN** the sidebar shows Console, Monitoring, Activity Log, Firewall, Access Control, Server settings, and Rescue, does not show Containers, and shows the four usage tiles below the name and status
+- **THEN** the sidebar shows Console, Monitoring, Activity Log, Firewall, Access Control, Volumes & Disks, Backups, Server settings, and Rescue, does not show Containers, and shows the four usage tiles below the name and status
 
 #### Scenario: Container sidebar
 - **WHEN** a user opens a container
-- **THEN** the sidebar shows Console, Monitoring, Activity Log, Firewall, Access Control, and Server settings, and does not show Containers or Rescue
+- **THEN** the sidebar shows Console, Monitoring, Activity Log, Firewall, Access Control, Volumes & Disks, Backups, and Server settings, and does not show Containers or Rescue
 
 #### Scenario: Global links removed from the server sidebar
 - **WHEN** a user opens any server
@@ -103,7 +103,7 @@ Opening a server SHALL replace the sidebar with a server-scoped navigation: the 
 - **THEN** the server's Console opens
 
 ### Requirement: Server page set
-Every server SHALL have Console, Monitoring, Activity Log, Firewall, Access Control, and Server settings pages; a virtual machine SHALL also have Rescue. A container SHALL NOT have a Containers page. The Console page SHALL be the server index and SHALL contain only the console.
+Every server SHALL have Console, Monitoring, Activity Log, Firewall, Access Control, Volumes & Disks, Backups, and Server settings pages; a virtual machine SHALL also have Rescue. A container SHALL NOT have a Containers page. The Console page SHALL be the server index and SHALL contain only the console.
 
 #### Scenario: Console is the server index
 - **WHEN** a user opens a server
@@ -112,6 +112,10 @@ Every server SHALL have Console, Monitoring, Activity Log, Firewall, Access Cont
 #### Scenario: Monitoring is a server page
 - **WHEN** a user opens a server
 - **THEN** Monitoring is offered in the sidebar and opens stacked usage charts with a range selector
+
+#### Scenario: Storage and backups are server pages
+- **WHEN** a user opens a server
+- **THEN** Volumes & Disks and Backups are offered in the sidebar and open their own routes
 
 #### Scenario: Container has no Containers page
 - **WHEN** a user opens a container
@@ -235,7 +239,7 @@ Screens SHALL NOT use tab bars for page-level navigation. Settings and organizat
 
 #### Scenario: Server pages are sidebar links
 - **WHEN** a user opens a server
-- **THEN** Console, Monitoring, Activity Log, Firewall, Access Control, and Server settings appear as sidebar links instead of a tab bar
+- **THEN** Console, Monitoring, Activity Log, Firewall, Access Control, Volumes & Disks, Backups, and Server settings appear as sidebar links instead of a tab bar
 
 ### Requirement: Consistent data grids and user identity
 Administration data lists SHALL use the shared ReUI data grid instead of ad hoc table styles, and rows representing accounts or organization members SHALL show the user's avatar beside their identity. Rows representing operating systems SHALL show operating-system artwork instead of an avatar, chosen automatically from the distribution with a generic fallback and overridden by a media group when one is set.
@@ -259,6 +263,10 @@ Administration data lists SHALL use the shared ReUI data grid instead of ad hoc 
 #### Scenario: Media group overrides artwork
 - **WHEN** an operating system belongs to a media group with artwork
 - **THEN** the row shows the media group artwork instead of the distribution artwork or generic fallback
+
+#### Scenario: Server storage and backups use the data grid
+- **WHEN** a user opens Volumes & Disks or Backups for a server
+- **THEN** the list renders in the shared ResourceTable with search and pagination
 
 ## REMOVED Requirements
 

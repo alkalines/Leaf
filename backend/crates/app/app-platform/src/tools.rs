@@ -827,8 +827,8 @@ impl ToolsService {
 
     /// Generate or rotate SFTP credentials for a user on a server.
     ///
-    /// The password is encrypted at rest; the fingerprint is what reads
-    /// return.
+    /// The password is encrypted at rest and returned with the credential so
+    /// the owning user's settings view can show it.
     ///
     /// # Errors
     ///
@@ -848,6 +848,23 @@ impl ToolsService {
         self.sftp.save(&credential).await?;
         let _ = server;
         Ok((credential, password))
+    }
+
+    /// Read a user's stored SFTP credentials on a server, when any.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures and the cipher's failure.
+    pub async fn sftp_credentials(
+        &self,
+        user_id: UserId,
+        server_id: ServerId,
+    ) -> Result<Option<(SftpCredential, String)>, DomainError> {
+        let Some(credential) = self.sftp.find(server_id, user_id).await? else {
+            return Ok(None);
+        };
+        let password = self.cipher.decrypt(credential.password_ciphertext())?;
+        Ok(Some((credential, password)))
     }
 
     /// Verify SFTP credentials against the stored record.

@@ -935,7 +935,7 @@ async fn notes_tags_self_shutdown_and_lock_follow_the_domain_rules() {
 }
 
 #[tokio::test]
-async fn configuration_and_suspension_are_administrator_controls() {
+async fn configuration_is_administrator_only_and_suspension_allows_owner() {
     let lifecycle = lifecycle_fixture().await;
     let app = &lifecycle.app;
     let path = format!("/api/v1/servers/{}", lifecycle.server);
@@ -989,7 +989,19 @@ async fn configuration_and_suspension_are_administrator_controls() {
         None,
     )
     .await;
-    assert_eq!(owner_suspend.status(), StatusCode::FORBIDDEN);
+    assert_eq!(owner_suspend.status(), StatusCode::OK);
+    assert_eq!(lifecycle_json(owner_suspend).await["suspended"], true);
+
+    let owner_unsuspend = lifecycle_call(
+        app,
+        "POST",
+        &lifecycle.owner,
+        &format!("{path}/unsuspend"),
+        None,
+    )
+    .await;
+    assert_eq!(owner_unsuspend.status(), StatusCode::OK);
+    assert_eq!(lifecycle_json(owner_unsuspend).await["suspended"], false);
 
     let suspend = lifecycle_call(
         app,
@@ -1098,7 +1110,7 @@ async fn rebuild_resize_clone_and_rescue_enqueue_or_refuse_by_capability() {
     );
 
     let clone_fixture = lifecycle_fixture().await;
-    let clone = lifecycle_call(
+    let owner_clone = lifecycle_call(
         &clone_fixture.app,
         "POST",
         &clone_fixture.owner,
@@ -1106,8 +1118,17 @@ async fn rebuild_resize_clone_and_rescue_enqueue_or_refuse_by_capability() {
         Some(serde_json::json!({ "name": "clone-1" })),
     )
     .await;
+    assert_eq!(owner_clone.status(), StatusCode::FORBIDDEN);
+
+    let clone = lifecycle_call(
+        &clone_fixture.app,
+        "POST",
+        &clone_fixture.admin,
+        &format!("/api/v1/servers/{}/clone", clone_fixture.server),
+        Some(serde_json::json!({ "name": "clone-1" })),
+    )
+    .await;
     assert_eq!(clone.status(), StatusCode::ACCEPTED);
-    assert_eq!(lifecycle_json(clone).await["status"], "running");
     let clone_jobs = clone_fixture.harness.jobs.enqueued();
     assert!(
         !clone_jobs

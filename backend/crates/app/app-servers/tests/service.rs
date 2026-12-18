@@ -1043,6 +1043,53 @@ async fn overlapping_migrations_reserve_the_destination_only_once() {
 }
 
 #[tokio::test]
+async fn cloning_is_an_administrator_operation() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let server = provisioned(actor.user_id, node);
+    fixture.servers.create(&server).await.expect("stored");
+
+    let refused = fixture
+        .service
+        .clone(actor, server.id(), "copy".to_owned(), true, None)
+        .await
+        .expect_err("a non-administrator cannot clone");
+    assert!(matches!(refused, DomainError::Forbidden), "{refused}");
+    let stored = fixture
+        .servers
+        .find_by_id(server.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the server is present");
+    assert_eq!(stored.status(), ServerStatus::Running);
+    assert!(fixture.jobs.enqueued().is_empty());
+}
+
+#[tokio::test]
+async fn the_owner_can_suspend_and_unsuspend_their_server() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let server = provisioned(actor.user_id, node);
+    fixture.servers.create(&server).await.expect("stored");
+
+    let suspended = fixture
+        .service
+        .suspend(actor.clone(), server.id())
+        .await
+        .expect("the owner suspends their server");
+    assert!(suspended.is_suspended());
+
+    let unsuspended = fixture
+        .service
+        .unsuspend(actor, server.id())
+        .await
+        .expect("the owner unsuspends their server");
+    assert!(!unsuspended.is_suspended());
+}
+
+#[tokio::test]
 async fn cloning_with_an_unknown_target_node_leaves_the_source_untouched() {
     let fixture = fixture(NodeStatus::Online).await;
     let actor = owner();
@@ -1053,7 +1100,7 @@ async fn cloning_with_an_unknown_target_node_leaves_the_source_untouched() {
     let error = fixture
         .service
         .clone(
-            actor,
+            admin(),
             server.id(),
             "copy".to_owned(),
             true,
@@ -1081,7 +1128,7 @@ async fn cloning_with_an_existing_name_is_a_conflict() {
 
     let error = fixture
         .service
-        .clone(actor, server.id(), "mine".to_owned(), true, None)
+        .clone(admin(), server.id(), "mine".to_owned(), true, None)
         .await
         .expect_err("the name is taken on the node");
     assert!(matches!(error, DomainError::Conflict(_)), "{error}");
@@ -1105,7 +1152,7 @@ async fn a_stopped_clone_starts_without_a_second_create() {
 
     let clone = fixture
         .service
-        .clone(actor, server.id(), "copy".to_owned(), true, None)
+        .clone(admin(), server.id(), "copy".to_owned(), true, None)
         .await
         .expect("cloned");
     assert_eq!(clone.status(), ServerStatus::Provisioning);

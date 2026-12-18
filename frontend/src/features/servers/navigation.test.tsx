@@ -109,31 +109,16 @@ const auditEntry = (serverId: string) => ({
   hash: "abc",
 })
 
-function mockSettings(serverId: string) {
-  panel.on("GET /api/v1/templates", () => json(page([])))
-  panel.on("GET /api/v1/vps-plans", () => json(page([])))
-  panel.on("GET /api/v1/nodes/placement", () => json([]))
-  panel.on("GET /api/v1/isos", () => json(page([])))
-  panel.on(`GET /api/v1/servers/${serverId}/volumes`, () => json([]))
-  panel.on(`GET /api/v1/servers/${serverId}/disks`, () => json([]))
-  panel.on(`GET /api/v1/servers/${serverId}/backups`, () => json([]))
-  panel.on("GET /api/v1/backup-destinations", () => json(page([])))
-  panel.on(`GET /api/v1/servers/${serverId}/files`, () => json([]))
-  panel.on("GET /api/v1/installers", () => json([]))
-  panel.on(`GET /api/v1/servers/${serverId}/applications`, () => json([]))
-  panel.on(`GET /api/v1/servers/${serverId}/ha`, () => json(null))
-  panel.on(`GET /api/v1/servers/${serverId}/vnc/keymap`, () =>
-    json({ keymap: "en-us" }),
-  )
-  panel.on(`GET /api/v1/servers/${serverId}/console-sessions`, () => json([]))
-}
-
 beforeEach(() => {
   panel = installPanel()
   panel.on("GET /api/v1/users/me", () => json(admin))
   panel.on("GET /api/v1/organizations", () => json(page([])))
   panel.on("GET /api/v1/organizations/active", () =>
     json({ organization_id: null }),
+  )
+  panel.on(`GET /api/v1/servers/${server("vm").id}/addresses`, () => json([]))
+  panel.on(`GET /api/v1/servers/${server("vm").id}/sftp/credentials`, () =>
+    json(null),
   )
 })
 
@@ -151,6 +136,8 @@ describe("the server sidebar", () => {
       "Activity Log",
       "Firewall",
       "Access Control",
+      "Volumes & Disks",
+      "Backups",
       "Server settings",
       "Rescue",
     ]) {
@@ -190,6 +177,13 @@ describe("the server sidebar", () => {
     expect(
       within(nav).getByRole("link", { name: "Monitoring" }),
     ).toHaveAttribute("href", `/servers/${container.id}/monitoring`)
+    expect(
+      within(nav).getByRole("link", { name: "Volumes & Disks" }),
+    ).toHaveAttribute("href", `/servers/${container.id}/storage`)
+    expect(within(nav).getByRole("link", { name: "Backups" })).toHaveAttribute(
+      "href",
+      `/servers/${container.id}/backups`,
+    )
     expect(
       within(nav).queryByRole("link", { name: "Containers" }),
     ).not.toBeInTheDocument()
@@ -510,67 +504,571 @@ describe("the Monitoring page", () => {
   })
 })
 
+const volume = (serverId: string) => ({
+  id: "6a1c1f1e-0000-4000-8000-0000000000c1",
+  name: "data-vol",
+  pool_id: "pool-1",
+  size_gb: 20,
+  format: "raw",
+  server_id: serverId,
+})
+
+const disk = (serverId: string) => ({
+  name: "root-disk",
+  pool_id: "pool-1",
+  size_gb: 10,
+  format: "qcow2",
+  server_id: serverId,
+  node_id: node.id,
+})
+
+const backup = (serverId: string) => ({
+  id: "6a1c1f1e-0000-4000-8000-0000000000d1",
+  server_id: serverId,
+  destination_id: "6a1c1f1e-0000-4000-8000-0000000000d2",
+  plan_id: null,
+  backup_type: "manual",
+  status: "succeeded",
+  created_at: "2026-12-18T10:00:00Z",
+  archive_path: "/backups/one.tar",
+  size_bytes: 1024,
+  locked: false,
+})
+
+const destination = {
+  id: "6a1c1f1e-0000-4000-8000-0000000000d2",
+  name: "Local",
+  kind: "local",
+  directory: "/backups",
+  bucket: "",
+  endpoint: null,
+  has_credentials: false,
+  nodes: [],
+}
+
 describe("the server settings page", () => {
-  it("stacks the VM sections without tabs", async () => {
+  it("shows only the server details, SFTP credentials, and danger zone cards in order", async () => {
     const vm = server("vm")
     panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
-    mockSettings(vm.id)
+    panel.on(`GET /api/v1/servers/${vm.id}/addresses`, () =>
+      json([
+        { address: "203.0.113.10", primary: true, ipv6: false, pool_id: null },
+      ]),
+    )
 
     renderApp(`/servers/${vm.id}/settings`)
 
-    for (const title of [
-      "Identity",
-      "Reinstall OS",
-      "Volumes",
-      "Backups",
-      "Files",
-      "Advanced configuration",
-      "High availability",
-      "VNC keymap",
-    ]) {
+    expect(
+      await screen.findByRole("heading", { name: "Server details" }),
+    ).toBeInTheDocument()
+    expect(
+      screen
+        .getAllByRole("heading", { level: 2 })
+        .map((heading) => heading.textContent),
+    ).toEqual(["Server details", "SFTP Credentials", "Danger zone"])
+    expect(screen.getByLabelText("Name")).toHaveValue(vm.name)
+    expect(screen.getByLabelText("Description")).toHaveValue(vm.notes)
+    expect(screen.getByLabelText("Tags (comma separated)")).toHaveValue("")
+    await waitFor(() => {
+      expect(screen.getByTestId("sftp-ip")).toHaveTextContent("203.0.113.10")
+    })
+    expect(screen.getByTestId("sftp-ip")).toHaveClass("blur-sm")
+    expect(screen.getByTestId("sftp-username")).toHaveTextContent(
+      "sftp-username",
+    )
+    expect(screen.getByTestId("sftp-username")).toHaveClass("blur-sm")
+    expect(screen.getByTestId("sftp-password")).toHaveTextContent("••••••••")
+    expect(screen.getByTestId("sftp-password")).toHaveClass("blur-sm")
+    expect(screen.getByTestId("sftp-url")).toHaveTextContent(
+      "sftp://sftp-username@203.0.113.10",
+    )
+    expect(screen.getByTestId("sftp-url")).toHaveClass("blur-sm")
+    const dangerCard = screen
+      .getByRole("heading", { name: "Danger zone" })
+      .closest<HTMLElement>('[data-slot="card"]')
+    expect(dangerCard).not.toBeNull()
+    if (dangerCard) {
       expect(
-        await screen.findByRole("heading", { name: title }),
+        within(dangerCard).getByRole("button", { name: "Suspend" }),
+      ).toBeInTheDocument()
+      expect(
+        within(dangerCard).getByRole("button", { name: "Delete" }),
+      ).toBeInTheDocument()
+    }
+    expect(screen.getByRole("button", { name: "Generate" })).toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Regenerate" }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Connect to SFTP" }),
+    ).not.toBeInTheDocument()
+    const sftpHeader = screen
+      .getByRole("heading", { name: "SFTP Credentials" })
+      .closest<HTMLElement>('[data-slot="card-header"]')
+    expect(sftpHeader).not.toBeNull()
+    if (sftpHeader) {
+      expect(within(sftpHeader).getByRole("group")).toBeInTheDocument()
+      expect(
+        within(sftpHeader).getByRole("button", { name: "Generate" }),
       ).toBeInTheDocument()
     }
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument()
+
+    await waitFor(() => {
+      for (const title of [
+        "Reinstall OS",
+        "Clone",
+        "Resize",
+        "Migration",
+        "Lock and suspension",
+        "Ownership",
+        "Self-shutdown",
+        "Volumes",
+        "Backups",
+        "Files",
+        "Web terminal",
+        "Installers",
+        "Advanced configuration",
+        "CD-ROM / ISO",
+        "High availability",
+        "VNC keymap",
+      ]) {
+        expect(
+          screen.queryByRole("heading", { name: title }),
+        ).not.toBeInTheDocument()
+      }
+    })
+    expect(screen.queryByLabelText("Hostname")).not.toBeInTheDocument()
+    expect(screen.queryByLabelText("Root password")).not.toBeInTheDocument()
+    for (const path of [
+      "/api/v1/templates",
+      "/api/v1/vps-plans",
+      "/api/v1/installers",
+      "/api/v1/isos",
+      "/api/v1/nodes/placement",
+      `/api/v1/servers/${vm.id}/files`,
+      `/api/v1/servers/${vm.id}/applications`,
+      `/api/v1/servers/${vm.id}/ha`,
+      `/api/v1/servers/${vm.id}/vnc/keymap`,
+      `/api/v1/servers/${vm.id}/console-sessions`,
+      `/api/v1/servers/${vm.id}/volumes`,
+      `/api/v1/servers/${vm.id}/disks`,
+      `/api/v1/servers/${vm.id}/backups`,
+    ]) {
+      expect(
+        panel.calls.some((call) => new URL(call.url).pathname === path),
+      ).toBe(false)
+    }
   })
 
-  it("omits the VM sections for a container", async () => {
+  it("uses the same cards for a container", async () => {
     const container = server("container")
     panel.on(`GET /api/v1/servers/${container.id}`, () => json(container))
-    mockSettings(container.id)
 
     renderApp(`/servers/${container.id}/settings`)
 
     expect(
-      await screen.findByRole("heading", { name: "Identity" }),
+      await screen.findByRole("heading", { name: "Server details" }),
     ).toBeInTheDocument()
-    await waitFor(() => {
-      expect(
-        screen.queryByRole("heading", { name: "Advanced configuration" }),
-      ).not.toBeInTheDocument()
-    })
     expect(
-      screen.queryByRole("heading", { name: "VNC keymap" }),
+      screen.getByRole("heading", { name: "Danger zone" }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("heading", { name: "SFTP Credentials" }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole("heading", { name: "Reinstall OS" }),
     ).not.toBeInTheDocument()
+    expect(screen.queryByLabelText("Hostname")).not.toBeInTheDocument()
+    expect(screen.queryByLabelText("Root password")).not.toBeInTheDocument()
   })
 
-  it("marks ownership transfer as to be constructed", async () => {
+  it("shows stored SFTP credentials masked and reveals them", async () => {
     const vm = server("vm")
-    panel.on("GET /api/v1/users/me", () =>
-      json({ ...admin, permissions: ["server update"] }),
-    )
     panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
-    mockSettings(vm.id)
+    panel.on(`GET /api/v1/servers/${vm.id}/addresses`, () =>
+      json([
+        { address: "203.0.113.10", primary: true, ipv6: false, pool_id: null },
+      ]),
+    )
+    panel.on(`GET /api/v1/servers/${vm.id}/sftp/credentials`, () =>
+      json({
+        server_id: vm.id,
+        username: "leaf-user",
+        password: "secret-pw",
+        fingerprint: "fp-1",
+      }),
+    )
 
     renderApp(`/servers/${vm.id}/settings`)
 
     expect(
-      await screen.findByRole("heading", { name: "Ownership" }),
+      await screen.findByRole("button", { name: "Show username and password" }),
     ).toBeInTheDocument()
-    expect(screen.getByText("To be constructed")).toBeInTheDocument()
+    const sftpHeader = screen
+      .getByRole("heading", { name: "SFTP Credentials" })
+      .closest<HTMLElement>('[data-slot="card-header"]')
+    expect(sftpHeader).not.toBeNull()
+    if (sftpHeader) {
+      expect(within(sftpHeader).getByRole("group")).toBeInTheDocument()
+      expect(
+        within(sftpHeader).getByRole("button", { name: "Regenerate" }),
+      ).toBeInTheDocument()
+      expect(
+        within(sftpHeader).getByRole("button", {
+          name: "Show username and password",
+        }),
+      ).toBeInTheDocument()
+    }
+    await waitFor(() => {
+      expect(screen.getByTestId("sftp-ip")).toHaveTextContent("203.0.113.10")
+    })
+    expect(screen.getByTestId("sftp-ip")).not.toHaveClass("blur-sm")
+    expect(screen.getByTestId("sftp-username")).toHaveTextContent("••••••••")
+    expect(screen.getByTestId("sftp-password")).toHaveTextContent("••••••••")
+    expect(screen.getByTestId("sftp-url")).toHaveTextContent(
+      "sftp://••••••••@203.0.113.10",
+    )
+    expect(screen.queryByText("leaf-user")).not.toBeInTheDocument()
+    expect(screen.queryByText("secret-pw")).not.toBeInTheDocument()
     expect(
-      screen.queryByRole("button", { name: "Transfer" }),
-    ).not.toBeInTheDocument()
+      screen.getByRole("button", { name: "Regenerate" }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Connect to SFTP" }),
+    ).toBeInTheDocument()
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Show username and password" }),
+    )
+    expect(screen.getByTestId("sftp-username")).toHaveTextContent("leaf-user")
+    expect(screen.getByTestId("sftp-password")).toHaveTextContent("secret-pw")
+    expect(screen.getByTestId("sftp-url")).toHaveTextContent(
+      "sftp://leaf-user@203.0.113.10",
+    )
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Hide username and password" }),
+    )
+    expect(screen.getByTestId("sftp-username")).toHaveTextContent("••••••••")
+    expect(screen.getByTestId("sftp-password")).toHaveTextContent("••••••••")
+    expect(screen.getByTestId("sftp-url")).toHaveTextContent(
+      "sftp://••••••••@203.0.113.10",
+    )
+  })
+
+  it("generates and regenerates SFTP credentials", async () => {
+    const vm = server("vm")
+    panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
+    panel.on(`GET /api/v1/servers/${vm.id}/addresses`, () =>
+      json([
+        { address: "203.0.113.10", primary: true, ipv6: false, pool_id: null },
+      ]),
+    )
+    let generated = 0
+    panel.on(`POST /api/v1/servers/${vm.id}/sftp/credentials`, () => {
+      generated += 1
+
+      return json(
+        {
+          server_id: vm.id,
+          username: "leaf-user",
+          password: `generated-${generated}`,
+          fingerprint: `fp-${generated}`,
+        },
+        201,
+      )
+    })
+
+    renderApp(`/servers/${vm.id}/settings`)
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Generate" }),
+    )
+    expect(
+      await screen.findByRole("button", {
+        name: "Regenerate",
+      }),
+    ).toBeInTheDocument()
+    expect(screen.getByTestId("sftp-username")).toHaveTextContent("••••••••")
+    expect(screen.getByTestId("sftp-username")).not.toHaveClass("blur-sm")
+    expect(screen.getByTestId("sftp-url")).toHaveTextContent(
+      "sftp://••••••••@203.0.113.10",
+    )
+    expect(screen.queryByText("generated-1")).not.toBeInTheDocument()
+    expect(
+      await screen.findByRole("button", { name: "Connect to SFTP" }),
+    ).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole("button", { name: "Regenerate" }))
+    await waitFor(() => {
+      expect(
+        panel.calls.filter(
+          (call) =>
+            call.method === "POST" &&
+            new URL(call.url).pathname ===
+              `/api/v1/servers/${vm.id}/sftp/credentials`,
+        ).length,
+      ).toBe(2)
+    })
+  })
+
+  it("saves the name, description, and tags", async () => {
+    const vm = server("vm")
+    panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
+    panel.on(`PATCH /api/v1/servers/${vm.id}`, () =>
+      json({ ...vm, name: "web-2" }),
+    )
+    panel.on(`PUT /api/v1/servers/${vm.id}/notes`, () =>
+      json({ ...vm, notes: "Primary web", tags: ["prod", "web"] }),
+    )
+
+    renderApp(`/servers/${vm.id}/settings`)
+
+    await screen.findByRole("heading", { name: "Server details" })
+    const name = screen.getByLabelText("Name")
+    await userEvent.clear(name)
+    await userEvent.type(name, "web-2")
+    await userEvent.type(screen.getByLabelText("Description"), "Primary web")
+    await userEvent.type(
+      screen.getByLabelText("Tags (comma separated)"),
+      "prod, web",
+    )
+    await userEvent.click(screen.getByRole("button", { name: "Save" }))
+
+    await waitFor(() => {
+      expect(
+        panel.calls.some(
+          (call) =>
+            call.method === "PATCH" &&
+            new URL(call.url).pathname === `/api/v1/servers/${vm.id}`,
+        ),
+      ).toBe(true)
+    })
+    const patch = panel.calls.find(
+      (call) =>
+        call.method === "PATCH" &&
+        new URL(call.url).pathname === `/api/v1/servers/${vm.id}`,
+    )
+    expect(await patch?.json()).toEqual({ name: "web-2" })
+
+    await waitFor(() => {
+      expect(
+        panel.calls.some(
+          (call) =>
+            call.method === "PUT" &&
+            new URL(call.url).pathname === `/api/v1/servers/${vm.id}/notes`,
+        ),
+      ).toBe(true)
+    })
+    const notes = panel.calls.find(
+      (call) =>
+        call.method === "PUT" &&
+        new URL(call.url).pathname === `/api/v1/servers/${vm.id}/notes`,
+    )
+    expect(await notes?.json()).toEqual({
+      notes: "Primary web",
+      tags: ["prod", "web"],
+    })
+  })
+
+  it("suspends and unsuspends the server", async () => {
+    const vm = server("vm")
+    let suspended = false
+    panel.on(`GET /api/v1/servers/${vm.id}`, () => json({ ...vm, suspended }))
+    panel.on(`POST /api/v1/servers/${vm.id}/suspend`, () => {
+      suspended = true
+
+      return json({ ...vm, suspended })
+    })
+    panel.on(`POST /api/v1/servers/${vm.id}/unsuspend`, () => {
+      suspended = false
+
+      return json({ ...vm, suspended })
+    })
+
+    renderApp(`/servers/${vm.id}/settings`)
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Suspend" }),
+    )
+    expect(
+      await screen.findByRole("button", { name: "Unsuspend" }),
+    ).toBeInTheDocument()
+    await userEvent.click(screen.getByRole("button", { name: "Unsuspend" }))
+    expect(
+      await screen.findByRole("button", { name: "Suspend" }),
+    ).toBeInTheDocument()
+  })
+
+  it("deletes the server after confirmation", async () => {
+    const container = server("container")
+    panel.on(`GET /api/v1/servers/${container.id}`, () => json(container))
+    panel.on(`DELETE /api/v1/servers/${container.id}`, () =>
+      json({ ...container, status: "deleting" }, 202),
+    )
+    panel.on("GET /api/v1/servers", () => json(page([])))
+    panel.on("GET /api/v1/nodes/placement", () => json([]))
+    panel.on("GET /api/v1/templates", () => json(page([])))
+    panel.on("GET /api/v1/isos", () => json(page([])))
+    panel.on("GET /api/v1/vps-plans", () => json(page([])))
+    panel.on("GET /api/v1/vpcs", () => json(page([])))
+
+    renderApp(`/servers/${container.id}/settings`)
+
+    await userEvent.click(await screen.findByRole("button", { name: "Delete" }))
+    const alert = await screen.findByRole("alertdialog")
+    await userEvent.click(within(alert).getByRole("button", { name: "Delete" }))
+    await waitFor(() => {
+      expect(
+        panel.calls.some(
+          (call) =>
+            call.method === "DELETE" &&
+            new URL(call.url).pathname === `/api/v1/servers/${container.id}`,
+        ),
+      ).toBe(true)
+    })
+    expect(
+      await screen.findByRole("heading", { name: "Containers" }),
+    ).toBeInTheDocument()
+  })
+})
+
+describe("the server Volumes & Disks page", () => {
+  it("lists volumes and disks together and detaches a volume", async () => {
+    const vm = server("vm")
+    const attachedVolume = volume(vm.id)
+    panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
+    panel.on(`GET /api/v1/servers/${vm.id}/volumes`, () =>
+      json([attachedVolume]),
+    )
+    panel.on(`GET /api/v1/servers/${vm.id}/disks`, () => json([disk(vm.id)]))
+    panel.on(`POST /api/v1/volumes/${attachedVolume.id}/detach`, () =>
+      json({ ...attachedVolume, server_id: null }),
+    )
+
+    renderApp(`/servers/${vm.id}/storage`)
+
+    expect(
+      await screen.findByRole("heading", { name: "Volumes & Disks" }),
+    ).toBeInTheDocument()
+    expect(await screen.findByText("data-vol")).toBeInTheDocument()
+    const table = screen.getByRole("table")
+    expect(within(table).getByText("root-disk")).toBeInTheDocument()
+    expect(within(table).getByText("Volume")).toBeInTheDocument()
+    expect(within(table).getByText("Disk")).toBeInTheDocument()
+    await userEvent.click(
+      screen.getByRole("button", { name: "Actions for data-vol" }),
+    )
+    await userEvent.click(screen.getByRole("menuitem", { name: "Detach" }))
+    await waitFor(() => {
+      expect(
+        panel.calls.some(
+          (call) =>
+            call.method === "POST" &&
+            new URL(call.url).pathname ===
+              `/api/v1/volumes/${attachedVolume.id}/detach`,
+        ),
+      ).toBe(true)
+    })
+  })
+
+  it("skips the disks request when the caller cannot view disks", async () => {
+    const owner = {
+      id: "6a1c1f1e-0000-4000-8000-000000000001",
+      email: "owner@example.com",
+      is_admin: false,
+      two_factor_active: false,
+    }
+    const container = { ...server("container"), owner_id: owner.id }
+    panel.on("GET /api/v1/users/me", () => json(owner))
+    panel.on(`GET /api/v1/servers/${container.id}`, () => json(container))
+    panel.on(`GET /api/v1/servers/${container.id}/volumes`, () =>
+      json([volume(container.id)]),
+    )
+
+    renderApp(`/servers/${container.id}/storage`)
+
+    expect(await screen.findByText("data-vol")).toBeInTheDocument()
+    expect(
+      panel.calls.some(
+        (call) =>
+          new URL(call.url).pathname ===
+          `/api/v1/servers/${container.id}/disks`,
+      ),
+    ).toBe(false)
+  })
+})
+
+describe("the server Backups page", () => {
+  it("lists backups and restores one", async () => {
+    const vm = server("vm")
+    const record = backup(vm.id)
+    panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
+    panel.on(`GET /api/v1/servers/${vm.id}/backups`, () => json([record]))
+    panel.on(`POST /api/v1/backups/${record.id}/restore`, () =>
+      json({ ...record, status: "restoring" }),
+    )
+
+    renderApp(`/servers/${vm.id}/backups`)
+
+    expect(
+      await screen.findByRole("heading", { name: "Backups" }),
+    ).toBeInTheDocument()
+    expect(await screen.findByText("manual")).toBeInTheDocument()
+    await userEvent.click(
+      screen.getByRole("button", { name: `Actions for ${record.id}` }),
+    )
+    await userEvent.click(screen.getByRole("menuitem", { name: "Restore" }))
+    await waitFor(() => {
+      expect(
+        panel.calls.some(
+          (call) =>
+            call.method === "POST" &&
+            new URL(call.url).pathname ===
+              `/api/v1/backups/${record.id}/restore`,
+        ),
+      ).toBe(true)
+    })
+  })
+
+  it("creates a backup from the sheet", async () => {
+    const vm = server("vm")
+    panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
+    panel.on(`GET /api/v1/servers/${vm.id}/backups`, () => json([]))
+    panel.on("GET /api/v1/backups/servers", () => json(page([destination])))
+    panel.on("POST /api/v1/backups", () => json(backup(vm.id), 201))
+
+    renderApp(`/servers/${vm.id}/backups`)
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Create backup" }),
+    )
+    const sheet = await screen.findByRole("dialog")
+    await userEvent.click(
+      within(sheet).getByRole("combobox", { name: "Destination" }),
+    )
+    await userEvent.click(await screen.findByRole("option", { name: "Local" }))
+    await userEvent.click(within(sheet).getByRole("button", { name: "Create" }))
+
+    await waitFor(() => {
+      expect(
+        panel.calls.some(
+          (call) =>
+            call.method === "POST" &&
+            new URL(call.url).pathname === "/api/v1/backups",
+        ),
+      ).toBe(true)
+    })
+    const call = panel.calls.find(
+      (call) =>
+        call.method === "POST" &&
+        new URL(call.url).pathname === "/api/v1/backups",
+    )
+    expect(await call?.json()).toEqual({
+      server_id: vm.id,
+      destination_id: destination.id,
+      backup_type: "manual",
+    })
   })
 })

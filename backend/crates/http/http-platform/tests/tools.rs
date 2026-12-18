@@ -649,6 +649,17 @@ async fn terminal_files_sftp_and_installers_work_for_the_owner() {
     .await;
     assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
 
+    let stored = call(
+        &app,
+        "GET",
+        &format!("/api/v1/servers/{server}/sftp/credentials"),
+        &fixture.user,
+        None,
+    )
+    .await;
+    assert_eq!(stored.status(), StatusCode::OK);
+    assert!(json(stored).await.is_null());
+
     let credentials = call(
         &app,
         "POST",
@@ -668,6 +679,19 @@ async fn terminal_files_sftp_and_installers_work_for_the_owner() {
         .expect("password")
         .to_owned();
     assert_eq_password(&password);
+
+    let stored = call(
+        &app,
+        "GET",
+        &format!("/api/v1/servers/{server}/sftp/credentials"),
+        &fixture.user,
+        None,
+    )
+    .await;
+    assert_eq!(stored.status(), StatusCode::OK);
+    let stored = json(stored).await;
+    assert_eq!(stored["username"], username);
+    assert_eq!(stored["password"], password);
 
     let authenticated = call(
         &app,

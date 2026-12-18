@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { createFileRoute, Outlet, useNavigate } from "@tanstack/react-router"
-import { removeServer, requestPower } from "@/client"
+import { createFileRoute, Outlet } from "@tanstack/react-router"
+import { requestPower } from "@/client"
 import { Badge, serverStatusTone } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { useServer } from "@/features/servers/detail/server"
@@ -13,7 +13,6 @@ export const Route = createFileRoute("/_app/servers/$serverId")({
 
 function ServerLayout() {
   const { serverId } = Route.useParams()
-  const navigate = useNavigate()
   const queryClient = useQueryClient()
   const server = useServer(serverId)
 
@@ -27,18 +26,6 @@ function ServerLayout() {
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: keys.server(serverId) })
-    },
-  })
-
-  const remove = useMutation({
-    mutationFn: async () => {
-      await removeServer({ path: { id: serverId }, throwOnError: true })
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: keys.servers })
-      void navigate({
-        to: server.data?.kind === "vm" ? "/servers/vms" : "/servers/containers",
-      })
     },
   })
 
@@ -84,14 +71,6 @@ function ServerLayout() {
               {action}
             </Button>
           ))}
-          <Button
-            variant="destructive"
-            size="sm"
-            disabled={remove.isPending}
-            onClick={() => remove.mutate()}
-          >
-            Delete
-          </Button>
         </div>
       </div>
 

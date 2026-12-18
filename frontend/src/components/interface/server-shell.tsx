@@ -1,7 +1,9 @@
 import { Link } from "@tanstack/react-router"
 import {
   Activity,
+  Archive,
   ArrowLeft,
+  HardDrive,
   LifeBuoy,
   Monitor,
   ScrollText,
@@ -71,6 +73,18 @@ export function ServerShell({
       to: "/servers/$serverId/access-control",
       label: "Access Control",
       icon: Users,
+      exact: false,
+    },
+    {
+      to: "/servers/$serverId/storage",
+      label: "Volumes & Disks",
+      icon: HardDrive,
+      exact: false,
+    },
+    {
+      to: "/servers/$serverId/backups",
+      label: "Backups",
+      icon: Archive,
       exact: false,
     },
     {

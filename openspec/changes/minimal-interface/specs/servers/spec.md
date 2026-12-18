@@ -22,15 +22,15 @@ The servers area SHALL split lists by server kind: `/servers/vms` lists virtual 
 - **THEN** the dialog has no kind control and creates the list's kind
 
 ### Requirement: Server pages
-The server detail SHALL present its pages as routes reached from a server-scoped sidebar: Console at the server index, Monitoring, Activity Log, Firewall, Access Control, Server settings, plus Rescue for virtual machines. A container SHALL NOT have a Containers page. Access Control SHALL replace the Subusers label, and a kind-only page opened on the wrong kind SHALL return to the server's Console.
+The server detail SHALL present its pages as routes reached from a server-scoped sidebar: Console at the server index, Monitoring, Activity Log, Firewall, Access Control, Volumes & Disks, Backups, Server settings, plus Rescue for virtual machines. A container SHALL NOT have a Containers page. Access Control SHALL replace the Subusers label, and a kind-only page opened on the wrong kind SHALL return to the server's Console.
 
 #### Scenario: Virtual machine pages
 - **WHEN** a user opens a virtual machine
-- **THEN** the sidebar offers Console, Monitoring, Activity Log, Firewall, Access Control, Server settings, and Rescue, and does not offer Containers
+- **THEN** the sidebar offers Console, Monitoring, Activity Log, Firewall, Access Control, Volumes & Disks, Backups, Server settings, and Rescue, and does not offer Containers
 
 #### Scenario: Container pages
 - **WHEN** a user opens a container
-- **THEN** the sidebar offers Console, Monitoring, Activity Log, Firewall, Access Control, and Server settings, and does not offer Containers or Rescue
+- **THEN** the sidebar offers Console, Monitoring, Activity Log, Firewall, Access Control, Volumes & Disks, Backups, and Server settings, and does not offer Containers or Rescue
 
 #### Scenario: Access Control replaces Subusers
 - **WHEN** a user opens the server's Access Control page
@@ -62,13 +62,6 @@ The owner or a permitted manager SHALL add subusers by email, edit their permiss
 - **WHEN** a manager edits a subuser's permissions or removes a subuser and confirms
 - **THEN** the change is saved through the subuser endpoint and the list reflects it
 
-### Requirement: Server ownership transfer placeholder
-Server Settings SHALL show ownership transfer between users and organizations as a to-be-constructed area with no API calls or controls until the transfer flow lands.
-
-#### Scenario: Ownership transfer is inert
-- **WHEN** an administrator opens Server settings
-- **THEN** the Ownership section renders a to-be-constructed empty state without a transfer form or request
-
 ### Requirement: Server monitoring
 The Monitoring page SHALL stack CPU, RAM, Disk usage, and Network in/out charts and SHALL offer a range selector with Monthly Average, Weekly Average, Hourly Average, Minute Average, and Second live view. The server sidebar SHALL show four live usage tiles below the server name and status whose values match the Monitoring page's live view.
 
@@ -88,20 +81,60 @@ The Monitoring page SHALL stack CPU, RAM, Disk usage, and Network in/out charts 
 - **WHEN** a user opens a server's Console page
 - **THEN** the console renders without usage charts or a specification summary
 
-### Requirement: Server settings sections
-The server settings page SHALL stack the common sections Identity, Reinstall OS, Clone, Resize, Lock and suspension, Ownership, Migration, Self-shutdown, Volumes, Backups, and Tools, and for virtual machines SHALL also show Advanced configuration, CD-ROM/ISO, High availability, and Console settings. Reinstall OS and the root password form SHALL appear for both kinds.
+### Requirement: Server settings
+The Server settings page SHALL show a Server details card, an SFTP Credentials card, and a Danger zone card in that order for both kinds, without tabs. The Server details card SHALL edit the server name, description, and tags in one form and save them through the server and notes endpoints. The Danger zone card SHALL suspend, unsuspend, or delete the server for the owner or an administrator, with Delete confirmed by a dialog. Delete SHALL NOT appear in the server header.
 
-#### Scenario: Server settings stacks sections
-- **WHEN** a user opens Server settings for a virtual machine
-- **THEN** Identity, Reinstall OS, Clone, Resize, Lock and suspension, Ownership, Migration, Self-shutdown, Volumes, Backups, Tools, Advanced configuration, CD-ROM/ISO, High availability, and Console settings appear as stacked sections without tabs
+#### Scenario: Server details card saves identity
+- **WHEN** a user edits the name, description, and tags and saves
+- **THEN** the page sends the name to the server endpoint and the description and tags to the notes endpoint, and the card shows the saved values
 
-#### Scenario: Container settings omit VM sections
-- **WHEN** a user opens Server settings for a container
-- **THEN** Advanced configuration, CD-ROM/ISO, High availability, and Console settings are absent
+#### Scenario: Owner suspends and deletes the server
+- **WHEN** the owner presses Suspend and then Delete in the Danger zone and confirms
+- **THEN** the server is suspended through the suspend endpoint and deleted through the delete endpoint, and the interface returns to the server's kind list
 
-#### Scenario: Reinstall OS and root password stay common
-- **WHEN** a user opens Server settings
-- **THEN** Reinstall OS and the root password form appear in the common sections for both kinds
+### Requirement: SFTP credentials card
+The SFTP Credentials card SHALL show IP, Username, and Password in three boxes, with a URL box below showing the sftp:// URL and a Connect to SFTP button on its side; values SHALL be blurred until credentials are generated. When credentials exist, the card SHALL mask the username and password by default, and a ButtonGroup in the card header SHALL hold a loop-icon Generate/Regenerate button and an eye-icon Show/Hide toggle.
+
+#### Scenario: SFTP fields are blurred before generation
+- **WHEN** a user opens Server settings and no SFTP credentials exist
+- **THEN** the SFTP Credentials card shows blurred IP, Username, Password, and URL boxes and a Generate button in the card header ButtonGroup
+
+#### Scenario: Stored credentials are masked until revealed
+- **WHEN** SFTP credentials exist and the user opens Server settings
+- **THEN** the username, password, and URL mask the username, the card shows a Connect to SFTP button and a card header ButtonGroup with Regenerate and Show/Hide, and the toggle shows and hides the username and password
+
+#### Scenario: SFTP credentials regenerate with the same button
+- **WHEN** the user presses Regenerate in the card header ButtonGroup
+- **THEN** new credentials are requested through the same endpoint and the card keeps them masked
+
+### Requirement: Server settings removals
+Server settings SHALL NOT show Clone, Migration, Reinstall OS, Resize, Self-shutdown, Ownership, Files, Web terminal, Installers, Advanced configuration, CD-ROM/ISO, High availability, Console settings, hostname, or root password sections, and SHALL request no templates, plans, installers, files, applications, ISOs, HA, VNC, console sessions, volumes, disks, or backups.
+
+#### Scenario: Removed sections are absent
+- **WHEN** a user opens Server settings for a virtual machine or a container
+- **THEN** only the Server details, SFTP Credentials, and Danger zone cards appear and none of the removed settings sections or their requests appear
+
+### Requirement: Server Volumes & Disks page
+The Volumes & Disks page SHALL show a server's volumes and disks together in one ResourceTable with name, kind, pool, size, and format columns, and SHALL let the user detach a volume from its row actions. The page SHALL request disks only when the caller holds `storage view`.
+
+#### Scenario: Volumes and disks listed together
+- **WHEN** an administrator opens Volumes & Disks
+- **THEN** the table shows each attached volume and disk with its kind and a Detach action on volumes
+
+#### Scenario: Disks skipped without permission
+- **WHEN** a caller without `storage view` opens Volumes & Disks
+- **THEN** volumes are listed and no disks request is made
+
+### Requirement: Server Backups page
+The Backups page SHALL show the server's backups in a ResourceTable with type, status, created, and size columns and a Restore row action. A caller permitted to manage backups SHALL create a manual backup from a sheet that chooses a destination and backup type.
+
+#### Scenario: Backup history and restore
+- **WHEN** a user opens Backups and restores a backup from its row actions
+- **THEN** the backup appears in the table and the restore endpoint is called
+
+#### Scenario: Create a manual backup
+- **WHEN** a permitted caller chooses a destination and submits the Create backup sheet
+- **THEN** the backup is created for the server and the table refreshes
 
 ## MODIFIED Requirements
 
@@ -126,3 +159,18 @@ The server detail SHALL show the server's state, offer start, stop, restart, and
 #### Scenario: Charts update live
 - **WHEN** the Monitoring page is open for a running server
 - **THEN** the chart gains points as the live series refreshes
+
+### Requirement: Suspension
+The owner or an administrator SHALL suspend a server, which stops the instance and marks it suspended; the owner or an administrator SHALL unsuspend it, which clears suspension and leaves the instance stopped until started. A suspended server SHALL refuse user power and lifecycle actions with 409. Suspension SHALL be recorded as an activity event.
+
+#### Scenario: Suspend running server
+- **WHEN** the owner suspends a running server
+- **THEN** the instance stops and the server reports suspended
+
+#### Scenario: Suspended server refuses power
+- **WHEN** the owner tries to start a suspended server
+- **THEN** the response is 409
+
+#### Scenario: Unsuspend clears suspension
+- **WHEN** the owner unsuspends a suspended server
+- **THEN** the server reports not suspended and can be started

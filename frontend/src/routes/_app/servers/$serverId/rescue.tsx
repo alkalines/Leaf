@@ -1,6 +1,6 @@
 import { createFileRoute, Navigate } from "@tanstack/react-router"
+import { RescuePanel } from "@/features/servers/detail/rescue"
 import { useServer } from "@/features/servers/detail/server"
-import { RescuePanel } from "@/features/servers/detail/settings-sections"
 import { errorMessage } from "@/features/sessions/hooks"
 
 export const Route = createFileRoute("/_app/servers/$serverId/rescue")({

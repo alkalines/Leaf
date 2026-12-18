@@ -110,3 +110,17 @@
 - [x] 18.5 Fix the permission tabs layout by using a compact wrapping tab row, fixed-height triggers, non-stretching tab content, and a selected-count badge inside each tab; assert the tab counter updates in the admin access test.
 - [x] 18.6 Show server access from Users and Organizations with a root permission row for the user or organization owner, recognize organization owners in `ServerAccess` for the subuser endpoints, replace the Server Settings ownership transfer form with a to-be-constructed empty state, and cover the UI behavior with component tests.
 - [x] 18.7 Replace the tabbed permission selector with a nested checklist grouped by resource or area: each category has a toggle-all checkbox with an indeterminate state and a selected-count badge, with its permissions listed underneath; update the admin and server access tests and specs.
+
+## 19. Container settings cleanup
+
+- [x] 19.1 Show hostname, root password, Reinstall OS, Self-shutdown, Files, Web terminal, and Installers only for virtual machines, keep SFTP for containers, and update the settings tests, servers delta spec, and design; verify the frontend checks and `openspec validate --all --strict`.
+
+## 20. Server pages and settings simplification
+
+- [x] 20.1 Move Volumes and Disks into one server page built on ResourceTable, move Backups to its own page with restore and create actions, reduce Server settings to the Server details card, Danger zone card, and SFTP Credentials card, move Delete out of the header, allow owners to suspend, restrict clone to administrators in the API, update the frontend and backend tests and specs, and run the frontend checks and `openspec validate --all --strict`.
+
+- [x] 20.2 Add the SFTP credentials read endpoint and rebuild the SFTP card with IP, Username, and Password blurred until generated, a reveal toggle, a generate/regenerate button, and a Connect to SFTP link, placing the Danger zone card below it; update the settings tests, servers delta spec, and design, and run the frontend checks and `openspec validate --all --strict`.
+
+- [x] 20.3 Lay out the SFTP card as IP, Username, and Password boxes above a URL box with a side Connect to SFTP button, masking the username in the URL while hidden; update the settings tests, servers delta spec, and design, and run the frontend checks and `openspec validate --all --strict`.
+
+- [x] 20.4 Move the SFTP actions into the card header corner using a shadcn ButtonGroup with a loop-icon Generate/Regenerate button and an eye-icon Show/Hide toggle; update the settings tests, servers delta spec, and design, and run the frontend checks and `openspec validate --all --strict`.

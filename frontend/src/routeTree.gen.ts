@@ -89,10 +89,12 @@ import { Route as AppOrganizationSlugViewRouteImport } from './routes/_app/organ
 import { Route as AppServersServerIdIndexRouteImport } from './routes/_app/servers/$serverId/index'
 import { Route as AppServersServerIdAccessControlRouteImport } from './routes/_app/servers/$serverId/access-control'
 import { Route as AppServersServerIdActivityRouteImport } from './routes/_app/servers/$serverId/activity'
+import { Route as AppServersServerIdBackupsRouteImport } from './routes/_app/servers/$serverId/backups'
 import { Route as AppServersServerIdFirewallRouteImport } from './routes/_app/servers/$serverId/firewall'
 import { Route as AppServersServerIdMonitoringRouteImport } from './routes/_app/servers/$serverId/monitoring'
 import { Route as AppServersServerIdRescueRouteImport } from './routes/_app/servers/$serverId/rescue'
 import { Route as AppServersServerIdSettingsRouteImport } from './routes/_app/servers/$serverId/settings'
+import { Route as AppServersServerIdStorageRouteImport } from './routes/_app/servers/$serverId/storage'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -503,6 +505,12 @@ const AppServersServerIdActivityRoute =
     path: '/activity',
     getParentRoute: () => AppServersServerIdRoute,
   } as any)
+const AppServersServerIdBackupsRoute =
+  AppServersServerIdBackupsRouteImport.update({
+    id: '/backups',
+    path: '/backups',
+    getParentRoute: () => AppServersServerIdRoute,
+  } as any)
 const AppServersServerIdFirewallRoute =
   AppServersServerIdFirewallRouteImport.update({
     id: '/firewall',
@@ -525,6 +533,12 @@ const AppServersServerIdSettingsRoute =
   AppServersServerIdSettingsRouteImport.update({
     id: '/settings',
     path: '/settings',
+    getParentRoute: () => AppServersServerIdRoute,
+  } as any)
+const AppServersServerIdStorageRoute =
+  AppServersServerIdStorageRouteImport.update({
+    id: '/storage',
+    path: '/storage',
     getParentRoute: () => AppServersServerIdRoute,
   } as any)
 
@@ -603,10 +617,12 @@ export interface FileRoutesByFullPath {
   '/organization/$slug/$view': typeof AppOrganizationSlugViewRoute
   '/servers/$serverId/access-control': typeof AppServersServerIdAccessControlRoute
   '/servers/$serverId/activity': typeof AppServersServerIdActivityRoute
+  '/servers/$serverId/backups': typeof AppServersServerIdBackupsRoute
   '/servers/$serverId/firewall': typeof AppServersServerIdFirewallRoute
   '/servers/$serverId/monitoring': typeof AppServersServerIdMonitoringRoute
   '/servers/$serverId/rescue': typeof AppServersServerIdRescueRoute
   '/servers/$serverId/settings': typeof AppServersServerIdSettingsRoute
+  '/servers/$serverId/storage': typeof AppServersServerIdStorageRoute
   '/admin/billing/': typeof AppAdminBillingIndexRoute
   '/admin/media/': typeof AppAdminMediaIndexRoute
   '/admin/servers/': typeof AppAdminServersIndexRoute
@@ -680,10 +696,12 @@ export interface FileRoutesByTo {
   '/organization/$slug/$view': typeof AppOrganizationSlugViewRoute
   '/servers/$serverId/access-control': typeof AppServersServerIdAccessControlRoute
   '/servers/$serverId/activity': typeof AppServersServerIdActivityRoute
+  '/servers/$serverId/backups': typeof AppServersServerIdBackupsRoute
   '/servers/$serverId/firewall': typeof AppServersServerIdFirewallRoute
   '/servers/$serverId/monitoring': typeof AppServersServerIdMonitoringRoute
   '/servers/$serverId/rescue': typeof AppServersServerIdRescueRoute
   '/servers/$serverId/settings': typeof AppServersServerIdSettingsRoute
+  '/servers/$serverId/storage': typeof AppServersServerIdStorageRoute
   '/admin/billing': typeof AppAdminBillingIndexRoute
   '/admin/media': typeof AppAdminMediaIndexRoute
   '/admin/servers': typeof AppAdminServersIndexRoute
@@ -767,10 +785,12 @@ export interface FileRoutesById {
   '/_app/organization/$slug/$view': typeof AppOrganizationSlugViewRoute
   '/_app/servers/$serverId/access-control': typeof AppServersServerIdAccessControlRoute
   '/_app/servers/$serverId/activity': typeof AppServersServerIdActivityRoute
+  '/_app/servers/$serverId/backups': typeof AppServersServerIdBackupsRoute
   '/_app/servers/$serverId/firewall': typeof AppServersServerIdFirewallRoute
   '/_app/servers/$serverId/monitoring': typeof AppServersServerIdMonitoringRoute
   '/_app/servers/$serverId/rescue': typeof AppServersServerIdRescueRoute
   '/_app/servers/$serverId/settings': typeof AppServersServerIdSettingsRoute
+  '/_app/servers/$serverId/storage': typeof AppServersServerIdStorageRoute
   '/_app/admin/billing/': typeof AppAdminBillingIndexRoute
   '/_app/admin/media/': typeof AppAdminMediaIndexRoute
   '/_app/admin/servers/': typeof AppAdminServersIndexRoute
@@ -854,10 +874,12 @@ export interface FileRouteTypes {
     | '/organization/$slug/$view'
     | '/servers/$serverId/access-control'
     | '/servers/$serverId/activity'
+    | '/servers/$serverId/backups'
     | '/servers/$serverId/firewall'
     | '/servers/$serverId/monitoring'
     | '/servers/$serverId/rescue'
     | '/servers/$serverId/settings'
+    | '/servers/$serverId/storage'
     | '/admin/billing/'
     | '/admin/media/'
     | '/admin/servers/'
@@ -931,10 +953,12 @@ export interface FileRouteTypes {
     | '/organization/$slug/$view'
     | '/servers/$serverId/access-control'
     | '/servers/$serverId/activity'
+    | '/servers/$serverId/backups'
     | '/servers/$serverId/firewall'
     | '/servers/$serverId/monitoring'
     | '/servers/$serverId/rescue'
     | '/servers/$serverId/settings'
+    | '/servers/$serverId/storage'
     | '/admin/billing'
     | '/admin/media'
     | '/admin/servers'
@@ -1017,10 +1041,12 @@ export interface FileRouteTypes {
     | '/_app/organization/$slug/$view'
     | '/_app/servers/$serverId/access-control'
     | '/_app/servers/$serverId/activity'
+    | '/_app/servers/$serverId/backups'
     | '/_app/servers/$serverId/firewall'
     | '/_app/servers/$serverId/monitoring'
     | '/_app/servers/$serverId/rescue'
     | '/_app/servers/$serverId/settings'
+    | '/_app/servers/$serverId/storage'
     | '/_app/admin/billing/'
     | '/_app/admin/media/'
     | '/_app/admin/servers/'
@@ -1597,6 +1623,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppServersServerIdActivityRouteImport
       parentRoute: typeof AppServersServerIdRoute
     }
+    '/_app/servers/$serverId/backups': {
+      id: '/_app/servers/$serverId/backups'
+      path: '/backups'
+      fullPath: '/servers/$serverId/backups'
+      preLoaderRoute: typeof AppServersServerIdBackupsRouteImport
+      parentRoute: typeof AppServersServerIdRoute
+    }
     '/_app/servers/$serverId/firewall': {
       id: '/_app/servers/$serverId/firewall'
       path: '/firewall'
@@ -1623,6 +1656,13 @@ declare module '@tanstack/react-router' {
       path: '/settings'
       fullPath: '/servers/$serverId/settings'
       preLoaderRoute: typeof AppServersServerIdSettingsRouteImport
+      parentRoute: typeof AppServersServerIdRoute
+    }
+    '/_app/servers/$serverId/storage': {
+      id: '/_app/servers/$serverId/storage'
+      path: '/storage'
+      fullPath: '/servers/$serverId/storage'
+      preLoaderRoute: typeof AppServersServerIdStorageRouteImport
       parentRoute: typeof AppServersServerIdRoute
     }
   }
@@ -1792,20 +1832,24 @@ const AppSettingsRouteWithChildren = AppSettingsRoute._addFileChildren(
 interface AppServersServerIdRouteChildren {
   AppServersServerIdAccessControlRoute: typeof AppServersServerIdAccessControlRoute
   AppServersServerIdActivityRoute: typeof AppServersServerIdActivityRoute
+  AppServersServerIdBackupsRoute: typeof AppServersServerIdBackupsRoute
   AppServersServerIdFirewallRoute: typeof AppServersServerIdFirewallRoute
   AppServersServerIdMonitoringRoute: typeof AppServersServerIdMonitoringRoute
   AppServersServerIdRescueRoute: typeof AppServersServerIdRescueRoute
   AppServersServerIdSettingsRoute: typeof AppServersServerIdSettingsRoute
+  AppServersServerIdStorageRoute: typeof AppServersServerIdStorageRoute
   AppServersServerIdIndexRoute: typeof AppServersServerIdIndexRoute
 }
 
 const AppServersServerIdRouteChildren: AppServersServerIdRouteChildren = {
   AppServersServerIdAccessControlRoute: AppServersServerIdAccessControlRoute,
   AppServersServerIdActivityRoute: AppServersServerIdActivityRoute,
+  AppServersServerIdBackupsRoute: AppServersServerIdBackupsRoute,
   AppServersServerIdFirewallRoute: AppServersServerIdFirewallRoute,
   AppServersServerIdMonitoringRoute: AppServersServerIdMonitoringRoute,
   AppServersServerIdRescueRoute: AppServersServerIdRescueRoute,
   AppServersServerIdSettingsRoute: AppServersServerIdSettingsRoute,
+  AppServersServerIdStorageRoute: AppServersServerIdStorageRoute,
   AppServersServerIdIndexRoute: AppServersServerIdIndexRoute,
 }
 

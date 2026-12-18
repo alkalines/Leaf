@@ -1014,9 +1014,8 @@ fn file_view(entry: &FileEntry) -> FileEntryView {
 
 // --- SFTP -------------------------------------------------------------------
 
-/// Generated SFTP credentials as the API renders them; the password is shown
-/// once.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+/// Generated SFTP credentials as the API renders them; the password is
+/// decrypted for the owning user's settings view.
 pub struct SftpCredentialView {
     /// The server.
     pub server_id: String,
@@ -1037,6 +1036,37 @@ pub struct SftpLogin {
     pub username: String,
     /// The password.
     pub password: String,
+}
+
+/// `GET /servers/{id}/sftp/credentials`: the caller's stored SFTP credentials.
+///
+/// # Errors
+///
+/// Returns `403` without permission and `404` for an invisible server.
+#[utoipa::path(get, path = "/api/v1/servers/{id}/sftp/credentials", operation_id = "getSftpCredentials", params(("id" = String, description = "The server id")), responses((status = 200, body = Option<SftpCredentialView>), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found")))]
+pub async fn get_sftp_credentials(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Option<SftpCredentialView>>, ApiError> {
+    let server = load_server(&state, &actor, &id).await?;
+    let access = server_access(&state, &actor, &server).await?;
+    access
+        .require(ServerPermission::FileSftp)
+        .map_err(ApiError::from)?;
+    let credentials = state
+        .tools
+        .sftp_credentials(actor.user_id, server.id())
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(credentials.map(|(credential, password)| {
+        SftpCredentialView {
+            server_id: credential.server_id().to_string(),
+            username: credential.username().to_owned(),
+            fingerprint: credential.fingerprint().to_owned(),
+            password,
+        }
+    })))
 }
 
 /// `POST /servers/{id}/sftp/credentials`.
@@ -1326,7 +1356,7 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/api/v1/servers/{id}/sftp/credentials",
-            route_post(generate_sftp_credentials),
+            route_get(get_sftp_credentials).post(generate_sftp_credentials),
         )
         .route("/api/v1/sftp/authenticate", route_post(authenticate_sftp))
         .route("/api/v1/installers", route_get(list_installers))
