@@ -960,7 +960,11 @@ pub async fn update(
         &required,
     )
     .await?;
-
+    state
+        .servers
+        .ensure_operable(&server)
+        .await
+        .map_err(ApiError::from)?;
     if let Some(name) = changes.name {
         server = state
             .servers
@@ -2327,6 +2331,11 @@ pub async fn upload_icon(
         &[ServerPermission::SettingsChangeIcon],
     )
     .await?;
+    state
+        .servers
+        .ensure_operable(&server)
+        .await
+        .map_err(ApiError::from)?;
     server.set_icon(Some(request.icon));
     state
         .servers
@@ -2371,6 +2380,11 @@ pub async fn remove_icon(
         &[ServerPermission::SettingsChangeIcon],
     )
     .await?;
+    state
+        .servers
+        .ensure_operable(&server)
+        .await
+        .map_err(ApiError::from)?;
     server.set_icon(None);
     state
         .servers

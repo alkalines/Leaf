@@ -204,9 +204,9 @@ pub struct ServerService {
     pub(crate) logs: Arc<dyn domain_operations::AuditLogRepository>,
     pub(crate) passthrough: Arc<dyn domain_platform::PassthroughDeviceRepository>,
     pub(crate) activity: Arc<dyn app_operations::ActivitySink>,
+    pub(crate) tasks: Arc<dyn domain_operations::TaskRepository>,
     pub(crate) databases: Arc<app_databases::DatabaseService>,
-    /// The clock behind remote report timestamps.
-    clock: Arc<dyn Clock>,
+    pub(crate) clock: Arc<dyn Clock>,
     /// The latest container status a node reported, with its arrival instant.
     reported: std::sync::Mutex<BTreeMap<ServerId, (ServerStatus, jiff::Timestamp)>>,
     /// One admission gate per destination node, so capacity checks and the
@@ -239,6 +239,7 @@ impl ServerService {
         backups: Arc<dyn BackupRepository>,
         restores: Arc<dyn RestoreRepository>,
         databases: Arc<app_databases::DatabaseService>,
+        tasks: Arc<dyn domain_operations::TaskRepository>,
     ) -> Self {
         Self {
             servers,
@@ -255,6 +256,7 @@ impl ServerService {
             vpcs,
             logs,
             passthrough,
+            tasks,
             databases,
             activity,
             clock: Arc::new(SystemClock),
@@ -323,6 +325,104 @@ impl ServerService {
             .await
     }
 
+    /// Queue a task for a server operation.
+    pub(crate) async fn queue_task(
+        &self,
+        task_type: domain_operations::TaskType,
+        subject: domain_operations::TaskSubject,
+        actor: Option<UserId>,
+    ) -> Result<(), DomainError> {
+        crate::tasks::queue(
+            self.tasks.as_ref(),
+            self.clock.as_ref(),
+            task_type,
+            subject,
+            actor,
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Start the active task for a server operation, creating it when absent.
+    pub(crate) async fn start_task(
+        &self,
+        task_type: domain_operations::TaskType,
+        subject: domain_operations::TaskSubject,
+        actor: Option<UserId>,
+    ) -> Result<(), DomainError> {
+        crate::tasks::start(
+            self.tasks.as_ref(),
+            self.clock.as_ref(),
+            task_type,
+            subject,
+            actor,
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Record progress on the active task for a server operation.
+    pub(crate) async fn report_task(
+        &self,
+        task_type: domain_operations::TaskType,
+        subject: domain_operations::TaskSubject,
+        percent: u8,
+    ) -> Result<(), DomainError> {
+        crate::tasks::report_progress(
+            self.tasks.as_ref(),
+            self.clock.as_ref(),
+            task_type,
+            subject,
+            percent,
+        )
+        .await
+    }
+
+    /// Close the active task for a server operation with its outcome.
+    pub(crate) async fn finish_task(
+        &self,
+        task_type: domain_operations::TaskType,
+        subject: domain_operations::TaskSubject,
+        outcome: Result<serde_json::Value, String>,
+    ) -> Result<(), DomainError> {
+        crate::tasks::finish(
+            self.tasks.as_ref(),
+            self.clock.as_ref(),
+            task_type,
+            subject,
+            outcome,
+        )
+        .await
+    }
+
+    /// Queue provisioning for a stored server and record its task.
+    async fn enqueue_provision(&self, server: &Server, actor: &Actor) -> Result<(), DomainError> {
+        let subject = domain_operations::TaskSubject::Server(server.id());
+        self.queue_task(
+            domain_operations::TaskType::Provision,
+            subject,
+            Some(actor.user_id),
+        )
+        .await?;
+        if let Err(error) = self
+            .jobs
+            .enqueue(Job::Provision {
+                server: server.clone(),
+            })
+            .await
+        {
+            let _ = self
+                .finish_task(
+                    domain_operations::TaskType::Provision,
+                    subject,
+                    Err(error.to_string()),
+                )
+                .await;
+            return Err(error);
+        }
+        Ok(())
+    }
+
     /// Rename a server, recording the old and new names.
     ///
     /// # Errors
@@ -338,6 +438,7 @@ impl ServerService {
     ) -> Result<Server, DomainError> {
         let mut server = self.get(actor.clone(), id).await?;
         actor.require_server_permission(domain_access::ServerPermission::SettingsRename)?;
+        self.ensure_operable(&server).await?;
         let old = server.name().to_owned();
         server.rename(name)?;
         self.servers.update(&server).await?;
@@ -531,11 +632,7 @@ impl ServerService {
             let _ = self.addresses.release(server.id(), actor.user_id).await;
             return Err(error);
         }
-        self.jobs
-            .enqueue(Job::Provision {
-                server: server.clone(),
-            })
-            .await?;
+        self.enqueue_provision(&server, &actor).await?;
         self.record_activity(
             &actor,
             "server:create",
@@ -681,7 +778,7 @@ impl ServerService {
         let nodes = self.nodes.list().await?;
         let mut had_capacity = false;
         for node in nodes {
-            if node.status() != NodeStatus::Online {
+            if node.status() != NodeStatus::Online || !node.is_public() {
                 continue;
             }
             let allocated = self.servers.list_by_node(node.id()).await?;
@@ -725,7 +822,7 @@ impl ServerService {
     ///
     /// Returns [`DomainError::Conflict`] for a conflict state or a maintenance
     /// node and propagates node lookup failures.
-    pub(crate) async fn ensure_operable(&self, server: &Server) -> Result<(), DomainError> {
+    pub async fn ensure_operable(&self, server: &Server) -> Result<(), DomainError> {
         if server.is_conflict() {
             return Err(DomainError::conflict("the server is in a conflict state"));
         }

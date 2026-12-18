@@ -98,6 +98,7 @@ async fn fixture_inner(
         Arc::new(domain_backups::fakes::InMemoryBackupRepository::default()),
         Arc::new(domain_backups::fakes::InMemoryRestoreRepository::default()),
         databases.clone(),
+        Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
     ));
     let egg_repo = Arc::new(InMemoryEggRepository::default());
     let variable_repo = Arc::new(InMemoryEggVariableRepository::default());

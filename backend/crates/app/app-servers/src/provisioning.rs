@@ -33,7 +33,29 @@ fn instance_request(server: &Server) -> InstanceRequest {
         memory_mb: server.spec().memory_mb(),
         disk_gb: server.spec().disk_gb(),
         image: server.spec().image().to_owned(),
+        template_id: server.template_id().map(|id| id.to_string()),
+        iso_id: server.iso_id().map(|id| id.to_string()),
         skip_install_scripts: server.skip_install_scripts(),
+    }
+}
+
+/// Turn an install outcome report into a task result.
+fn install_outcome(
+    outcome: Option<Server>,
+    success: serde_json::Value,
+    failure: &str,
+) -> Result<serde_json::Value, String> {
+    match outcome {
+        Some(updated)
+            if matches!(
+                updated.status(),
+                ServerStatus::InstallFailed | ServerStatus::ReinstallFailed | ServerStatus::Error
+            ) =>
+        {
+            Err(updated.error_reason().unwrap_or(failure).to_owned())
+        }
+        Some(_) => Ok(success),
+        None => Err("the server no longer exists".to_owned()),
     }
 }
 
@@ -225,16 +247,35 @@ impl ProvisioningService {
     }
     /// Drive a server to `running`, or to `error` with the reason.
     async fn provision(&self, server: Server) -> Result<(), DomainError> {
+        let task_type = domain_operations::TaskType::Provision;
         let Some(mut stored) = self.servers.find_by_id(server.id()).await? else {
             // The record was removed while the job was queued; nothing to do.
+            self.finish_task(
+                task_type,
+                server.id(),
+                Err("the server no longer exists".to_owned()),
+            )
+            .await?;
             return Ok(());
         };
 
         // Idempotence: a retried job finds the work done.
         if stored.status() != ServerStatus::Provisioning {
+            let outcome = if stored.status() == ServerStatus::Running {
+                Ok(serde_json::json!({ "provider_id": stored.provider_id() }))
+            } else {
+                Err(stored
+                    .error_reason()
+                    .unwrap_or("the server is no longer provisioning")
+                    .to_owned())
+            };
+            self.finish_task(task_type, stored.id(), outcome).await?;
             return Ok(());
         }
 
+        self.start_operation_task(task_type, stored.id()).await?;
+        self.report_task_progress(task_type, stored.id(), 10)
+            .await?;
         let external = match self
             .gateway
             .create_instance(stored.node_id(), &instance_request(&stored))
@@ -242,26 +283,20 @@ impl ProvisioningService {
         {
             Ok(external) => external,
             Err(error) => {
-                stored.mark_failed(error.to_string());
+                let reason = error.to_string();
+                stored.mark_failed(reason.clone());
                 self.servers.update(&stored).await?;
+                self.finish_task(task_type, stored.id(), Err(reason))
+                    .await?;
                 return Ok(());
             }
         };
 
+        self.report_task_progress(task_type, stored.id(), 60)
+            .await?;
         stored.set_provider_id(Some(external.clone()));
         if stored.kind() == ServerKind::Game {
-            if let Err(error) = stored.start_install() {
-                stored.mark_failed(error.to_string());
-                self.servers.update(&stored).await?;
-                return Ok(());
-            }
-            self.servers.update(&stored).await?;
-            let failure = self
-                .run_install(&stored, &external)
-                .await
-                .err()
-                .map(|error| error.to_string());
-            self.report_install_outcome(stored.id(), failure).await?;
+            self.provision_game(&mut stored, &external).await?;
             return Ok(());
         }
 
@@ -270,18 +305,58 @@ impl ProvisioningService {
             stored.mark_failed(error.to_string());
         }
         self.servers.update(&stored).await?;
-        if outcome.is_ok() {
-            self.notify_owner(
-                &stored,
-                NotificationEvent::InstallCompleted {
-                    server_id: stored.id(),
-                    server_name: stored.name().to_owned(),
-                },
-            )
-            .await;
-            self.continue_pending_restore(&mut stored).await?;
+        match outcome {
+            Ok(()) => {
+                self.finish_task(
+                    task_type,
+                    stored.id(),
+                    Ok(serde_json::json!({ "provider_id": external })),
+                )
+                .await?;
+                self.notify_owner(
+                    &stored,
+                    NotificationEvent::InstallCompleted {
+                        server_id: stored.id(),
+                        server_name: stored.name().to_owned(),
+                    },
+                )
+                .await;
+                self.continue_pending_restore(&mut stored).await?;
+            }
+            Err(error) => {
+                self.finish_task(task_type, stored.id(), Err(error.to_string()))
+                    .await?;
+            }
         }
         Ok(())
+    }
+
+    /// Drive a game server through its install script during provisioning.
+    async fn provision_game(&self, stored: &mut Server, external: &str) -> Result<(), DomainError> {
+        let task_type = domain_operations::TaskType::Provision;
+        if let Err(error) = stored.start_install() {
+            let reason = error.to_string();
+            stored.mark_failed(reason.clone());
+            self.servers.update(stored).await?;
+            self.finish_task(task_type, stored.id(), Err(reason))
+                .await?;
+            return Ok(());
+        }
+        self.servers.update(stored).await?;
+        let failure = self
+            .run_install(stored, external)
+            .await
+            .err()
+            .map(|error| error.to_string());
+        self.report_task_progress(task_type, stored.id(), 90)
+            .await?;
+        let outcome = self.report_install_outcome(stored.id(), failure).await?;
+        let result = install_outcome(
+            outcome,
+            serde_json::json!({ "provider_id": external }),
+            "the install failed",
+        );
+        self.finish_task(task_type, stored.id(), result).await
     }
 
     /// Run the server's install script on its node, honoring the skip flag.
@@ -411,29 +486,42 @@ impl ProvisioningService {
         root_password: &str,
         hostname: Option<&str>,
     ) -> Result<(), DomainError> {
+        let task_type = domain_operations::TaskType::Rebuild;
         let Some(mut stored) = self.servers.find_by_id(id).await? else {
+            self.finish_task(task_type, id, Err("the server no longer exists".to_owned()))
+                .await?;
             return Ok(());
         };
         if stored.status() != ServerStatus::Installing {
+            let outcome = if matches!(
+                stored.status(),
+                ServerStatus::Running | ServerStatus::Stopped | ServerStatus::Suspended
+            ) {
+                Ok(serde_json::json!({}))
+            } else {
+                Err(stored
+                    .error_reason()
+                    .unwrap_or("the server is no longer installing")
+                    .to_owned())
+            };
+            self.finish_task(task_type, id, outcome).await?;
             return Ok(());
         }
+        self.start_operation_task(task_type, id).await?;
+        self.report_task_progress(task_type, id, 10).await?;
         let Some(provider_id) = stored.provider_id().map(ToOwned::to_owned) else {
-            let _ = stored.fail_install("the server has no instance on its node");
+            let reason = "the server has no instance on its node".to_owned();
+            let _ = stored.fail_install(reason.clone());
             self.servers.update(&stored).await?;
+            self.finish_task(task_type, id, Err(reason)).await?;
             return Ok(());
         };
         if stored.kind() == ServerKind::Game {
-            let failure = self
-                .run_install(&stored, &provider_id)
-                .await
-                .err()
-                .map(|error| error.to_string());
-            self.report_install_outcome(id, failure).await?;
-            return Ok(());
+            return self.rebuild_game(&stored, &provider_id).await;
         }
         let gateway = self.gateway.clone();
         let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
-        match parity
+        if let Err(error) = parity
             .rebuild(
                 stored.node_id(),
                 &provider_id,
@@ -443,28 +531,51 @@ impl ProvisioningService {
             )
             .await
         {
-            Ok(()) => match stored.finish_install() {
-                Ok(()) => {
-                    self.servers.update(&stored).await?;
-                    self.notify_owner(
-                        &stored,
-                        NotificationEvent::ReinstallCompleted {
-                            server_id: stored.id(),
-                            server_name: stored.name().to_owned(),
-                        },
-                    )
-                    .await;
-                    return Ok(());
-                }
-                Err(error) => {
-                    let _ = stored.fail_install(error.to_string());
-                }
-            },
-            Err(error) => {
-                let _ = stored.fail_install(error.to_string());
-            }
+            let reason = error.to_string();
+            let _ = stored.fail_install(reason.clone());
+            self.servers.update(&stored).await?;
+            self.finish_task(task_type, id, Err(reason)).await?;
+            return Ok(());
         }
-        self.servers.update(&stored).await
+        self.report_task_progress(task_type, id, 80).await?;
+        if let Err(error) = stored.finish_install() {
+            let reason = error.to_string();
+            let _ = stored.fail_install(reason.clone());
+            self.servers.update(&stored).await?;
+            self.finish_task(task_type, id, Err(reason)).await?;
+            return Ok(());
+        }
+        self.servers.update(&stored).await?;
+        self.finish_task(
+            task_type,
+            id,
+            Ok(serde_json::json!({ "template": template })),
+        )
+        .await?;
+        self.notify_owner(
+            &stored,
+            NotificationEvent::ReinstallCompleted {
+                server_id: stored.id(),
+                server_name: stored.name().to_owned(),
+            },
+        )
+        .await;
+        Ok(())
+    }
+
+    /// Reinstall a game server through its egg install script.
+    async fn rebuild_game(&self, stored: &Server, provider_id: &str) -> Result<(), DomainError> {
+        let task_type = domain_operations::TaskType::Rebuild;
+        let failure = self
+            .run_install(stored, provider_id)
+            .await
+            .err()
+            .map(|error| error.to_string());
+        self.report_task_progress(task_type, stored.id(), 80)
+            .await?;
+        let outcome = self.report_install_outcome(stored.id(), failure).await?;
+        let result = install_outcome(outcome, serde_json::json!({}), "the reinstall failed");
+        self.finish_task(task_type, stored.id(), result).await
     }
 
     /// Report the outcome of an install or reinstall to the panel.
@@ -641,21 +752,40 @@ impl ProvisioningService {
         id: ServerId,
         spec: domain_servers::ServerSpec,
     ) -> Result<(), DomainError> {
+        let task_type = domain_operations::TaskType::Resize;
         let Some(mut stored) = self.servers.find_by_id(id).await? else {
+            self.finish_task(task_type, id, Err("the server no longer exists".to_owned()))
+                .await?;
             return Ok(());
         };
         if stored.status() != ServerStatus::Resizing {
+            let outcome = if matches!(
+                stored.status(),
+                ServerStatus::Running | ServerStatus::Stopped | ServerStatus::Suspended
+            ) {
+                Ok(serde_json::json!({}))
+            } else {
+                Err(stored
+                    .error_reason()
+                    .unwrap_or("the server is no longer resizing")
+                    .to_owned())
+            };
+            self.finish_task(task_type, id, outcome).await?;
             return Ok(());
         }
+        self.start_operation_task(task_type, id).await?;
+        self.report_task_progress(task_type, id, 10).await?;
         let live = stored.previous_status() == Some(ServerStatus::Running);
         let Some(provider_id) = stored.provider_id().map(ToOwned::to_owned) else {
-            stored.mark_failed("the server has no instance on its node");
+            let reason = "the server has no instance on its node".to_owned();
+            stored.mark_failed(reason.clone());
             self.servers.update(&stored).await?;
+            self.finish_task(task_type, id, Err(reason)).await?;
             return Ok(());
         };
         let gateway = self.gateway.clone();
         let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
-        match parity
+        let outcome = match parity
             .resize(
                 stored.node_id(),
                 &provider_id,
@@ -667,36 +797,75 @@ impl ProvisioningService {
             .await
         {
             Ok(()) => {
-                if let Err(error) = stored.complete_resize(spec) {
-                    stored.mark_failed(error.to_string());
+                self.report_task_progress(task_type, id, 80).await?;
+                let result = serde_json::json!({
+                    "cores": spec.cores(),
+                    "memory_mb": spec.memory_mb(),
+                    "disk_gb": spec.disk_gb(),
+                });
+                match stored.complete_resize(spec) {
+                    Ok(()) => Ok(result),
+                    Err(error) => {
+                        let reason = error.to_string();
+                        stored.mark_failed(reason.clone());
+                        Err(reason)
+                    }
                 }
             }
-            Err(error) => stored.mark_failed(error.to_string()),
-        }
-        self.servers.update(&stored).await
+            Err(error) => {
+                let reason = error.to_string();
+                stored.mark_failed(reason.clone());
+                Err(reason)
+            }
+        };
+        self.servers.update(&stored).await?;
+        self.finish_task(task_type, id, outcome).await
     }
 
     /// Move a server to its pending node, or record the failure.
     async fn migrate(&self, id: ServerId, live: bool) -> Result<(), DomainError> {
+        let task_type = domain_operations::TaskType::Migrate;
         let Some(mut stored) = self.servers.find_by_id(id).await? else {
+            self.finish_task(task_type, id, Err("the server no longer exists".to_owned()))
+                .await?;
             return Ok(());
         };
         if stored.status() != ServerStatus::Migrating {
+            let outcome = if matches!(
+                stored.status(),
+                ServerStatus::Running | ServerStatus::Stopped | ServerStatus::Suspended
+            ) {
+                Ok(serde_json::json!({}))
+            } else {
+                Err(stored
+                    .error_reason()
+                    .unwrap_or("the server is no longer migrating")
+                    .to_owned())
+            };
+            self.finish_task(task_type, id, outcome).await?;
             return Ok(());
         }
+        self.start_operation_task(task_type, id).await?;
+        self.report_task_progress(task_type, id, 10).await?;
         let Some(target) = stored.pending_node() else {
-            stored.mark_failed("the migration has no destination");
+            let reason = "the migration has no destination".to_owned();
+            stored.mark_failed(reason.clone());
             self.servers.update(&stored).await?;
+            self.finish_task(task_type, id, Err(reason)).await?;
             return Ok(());
         };
         let Some(provider_id) = stored.provider_id().map(ToOwned::to_owned) else {
-            stored.mark_failed("the server has no instance on its node");
+            let reason = "the server has no instance on its node".to_owned();
+            stored.mark_failed(reason.clone());
             self.servers.update(&stored).await?;
+            self.finish_task(task_type, id, Err(reason)).await?;
             return Ok(());
         };
         let Some(destination) = self.nodes.find_by_id(target).await? else {
-            stored.mark_failed("the migration destination is unknown");
+            let reason = "the migration destination is unknown".to_owned();
+            stored.mark_failed(reason.clone());
             self.servers.update(&stored).await?;
+            self.finish_task(task_type, id, Err(reason)).await?;
             return Ok(());
         };
         let spec = domain_nodes::gateway::MigrateSpec {
@@ -712,10 +881,41 @@ impl ProvisioningService {
             .await
         {
             Ok(()) => {
-                if let Err(error) = stored.complete_migrate() {
-                    stored.mark_failed(error.to_string());
-                }
+                self.report_task_progress(task_type, id, 80).await?;
+                let outcome = match stored.complete_migrate() {
+                    Ok(()) => Ok(serde_json::json!({
+                        "target_node": destination.name(),
+                        "live": live,
+                    })),
+                    Err(error) => {
+                        let reason = error.to_string();
+                        stored.mark_failed(reason.clone());
+                        Err(reason)
+                    }
+                };
                 self.servers.update(&stored).await?;
+                self.finish_task(task_type, id, outcome).await?;
+                self.record_migrate_outcome(id, live, Ok(())).await
+            }
+            Err(error) => {
+                let reason = error.to_string();
+                stored.fail_migrate(reason.clone());
+                self.servers.update(&stored).await?;
+                self.finish_task(task_type, id, Err(reason.clone())).await?;
+                self.record_migrate_outcome(id, live, Err(reason)).await
+            }
+        }
+    }
+
+    /// Record the audit and activity entries for a migration outcome.
+    async fn record_migrate_outcome(
+        &self,
+        id: ServerId,
+        live: bool,
+        outcome: Result<(), String>,
+    ) -> Result<(), DomainError> {
+        match outcome {
+            Ok(()) => {
                 self.audit(
                     "migrate server completed",
                     &id.to_string(),
@@ -730,10 +930,7 @@ impl ProvisioningService {
                 )
                 .await
             }
-            Err(error) => {
-                stored.fail_migrate(error.to_string());
-                self.servers.update(&stored).await?;
-                let reason = error.to_string();
+            Err(reason) => {
                 self.audit(
                     "migrate server failed",
                     &id.to_string(),
@@ -1096,6 +1293,40 @@ impl ProvisioningService {
         Ok(())
     }
 
+    /// Start the active task for a server operation, creating it when absent.
+    async fn start_operation_task(
+        &self,
+        task_type: domain_operations::TaskType,
+        server_id: ServerId,
+    ) -> Result<(), DomainError> {
+        crate::tasks::start(
+            self.tasks.as_ref(),
+            self.clock.as_ref(),
+            task_type,
+            domain_operations::TaskSubject::Server(server_id),
+            None,
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Record progress on the active task for a server operation.
+    async fn report_task_progress(
+        &self,
+        task_type: domain_operations::TaskType,
+        server_id: ServerId,
+        percent: u8,
+    ) -> Result<(), DomainError> {
+        crate::tasks::report_progress(
+            self.tasks.as_ref(),
+            self.clock.as_ref(),
+            task_type,
+            domain_operations::TaskSubject::Server(server_id),
+            percent,
+        )
+        .await
+    }
+
     /// Close the server's active task of one type with the outcome.
     async fn finish_task(
         &self,
@@ -1103,30 +1334,13 @@ impl ProvisioningService {
         server_id: ServerId,
         outcome: Result<serde_json::Value, String>,
     ) -> Result<(), DomainError> {
-        let filter = domain_operations::TaskFilter {
-            task_type: Some(task_type),
-            subject: Some(domain_operations::TaskSubject::Server(server_id)),
-            status: None,
-            actor: None,
-        };
-        let Some(mut task) = self
-            .tasks
-            .list(&filter)
-            .await?
-            .into_iter()
-            .rev()
-            .find(|task| task.status().is_active())
-        else {
-            return Ok(());
-        };
-        let now = self.clock.now();
-        if task.status() == domain_operations::TaskStatus::Queued {
-            task.start(now)?;
-        }
-        match outcome {
-            Ok(result) => task.succeed(result, now)?,
-            Err(error) => task.fail(error, now)?,
-        }
-        self.tasks.update(&task).await
+        crate::tasks::finish(
+            self.tasks.as_ref(),
+            self.clock.as_ref(),
+            task_type,
+            domain_operations::TaskSubject::Server(server_id),
+            outcome,
+        )
+        .await
     }
 }

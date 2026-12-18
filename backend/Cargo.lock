@@ -781,6 +781,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "domain-nodes",
+ "domain-operations",
  "domain-servers",
  "domain-storage",
  "futures",

@@ -96,6 +96,7 @@ async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
         backups.clone(),
         restores.clone(),
         databases.clone(),
+        Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
     );
     let provisioning = ProvisioningService::new(
         servers.clone(),
@@ -243,6 +244,7 @@ async fn a_deletion_requested_through_the_service_removes_the_instance_and_the_r
         backups.clone(),
         restores.clone(),
         databases.clone(),
+        Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
     );
     let provisioning = ProvisioningService::new(
         servers.clone(),

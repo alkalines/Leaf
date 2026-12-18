@@ -69,6 +69,8 @@ mod tests {
             extras: [("port".to_owned(), "25565".to_owned())]
                 .into_iter()
                 .collect(),
+            template_id: "template-1".to_owned(),
+            iso_id: "iso-1".to_owned(),
         });
     }
 

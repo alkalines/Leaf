@@ -329,6 +329,8 @@ impl app_organizations::OrganizationResources for HarnessResources {
 pub struct Harness {
     /// The state every router is built over.
     pub state: AppState,
+    /// The tasks every service records.
+    pub tasks: Arc<InMemoryTaskRepository>,
     /// The accounts, so a test can assert what the API stored.
     pub users: Arc<InMemoryUserRepository>,
     /// The roles.
@@ -452,6 +454,7 @@ impl Harness {
         let nodes = Arc::new(InMemoryNodeRepository::default());
         let servers = Arc::new(InMemoryServerRepository::default());
         let jobs = Arc::new(FakeJobQueue::default());
+        let tasks = Arc::new(InMemoryTaskRepository::default());
         let gateway = Arc::new(FakeNodeGateway::answering_for(known_node));
         let fixed_clock = Arc::new(FixedClock::new(NOW.parse().expect("a valid instant")));
         let clock: Arc<dyn Clock> = fixed_clock.clone();
@@ -580,6 +583,7 @@ impl Harness {
                 backup_records.clone(),
                 restores.clone(),
                 databases.clone(),
+                tasks.clone(),
             )
             .with_clock(Arc::clone(&clock)),
         );
@@ -611,7 +615,7 @@ impl Harness {
             Arc::new(InMemoryDistributionRepository::default()),
             gateway.clone(),
             nodes.clone(),
-            Arc::new(InMemoryTaskRepository::default()),
+            tasks.clone(),
         ));
         let storage = Arc::new(StorageService::new(
             Arc::new(InMemoryPoolRepository::default()),
@@ -620,6 +624,7 @@ impl Harness {
             Arc::new(InMemoryDiskRepository::default()),
             gateway.clone(),
             servers.clone(),
+            tasks.clone(),
         ));
         let ip_pools = Arc::new(InMemoryIpPoolRepository::default());
         let networking = Arc::new(NetworkingService::new(
@@ -652,7 +657,7 @@ impl Harness {
                 restores.clone(),
                 servers.clone(),
                 jobs.clone(),
-                Arc::new(InMemoryTaskRepository::default()),
+                tasks.clone(),
                 backup_hosts.clone(),
                 backup_settings.clone(),
                 gateway.clone(),
@@ -681,7 +686,7 @@ impl Harness {
             .with_task_types(task_types),
         );
         let operations = Arc::new(OperationsService::new(
-            Arc::new(InMemoryTaskRepository::default()),
+            tasks.clone(),
             audit_logs.clone(),
             Arc::new(InMemoryMonitoringRepository::default()),
             servers.clone(),
@@ -731,7 +736,7 @@ impl Harness {
             Arc::new(FakeCipher),
             Arc::clone(&clock),
             gateway.clone(),
-            Arc::new(InMemoryTaskRepository::default()),
+            tasks.clone(),
             jobs.clone(),
             activity_service.clone(),
         ));
@@ -939,6 +944,7 @@ impl Harness {
             servers,
             jobs,
             gateway,
+            tasks,
             isos,
             database_hosts,
             server_databases,

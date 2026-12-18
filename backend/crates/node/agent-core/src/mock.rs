@@ -95,6 +95,31 @@ struct MockInstance {
     install_logs: String,
 }
 
+/// Build the spec a resize or configuration change produces, keeping the
+/// template and ISO selections the instance was created with.
+fn rebuild_spec(
+    spec: &InstanceSpec,
+    cores: u32,
+    memory_mb: u64,
+    disk_gb: u64,
+    image: &str,
+) -> Result<InstanceSpec, DomainError> {
+    let mut next = InstanceSpec::new(
+        spec.kind(),
+        cores,
+        memory_mb,
+        disk_gb,
+        image,
+        spec.extras().clone(),
+    )?;
+    if let Some(template_id) = spec.template_id() {
+        next = next.with_template_id(template_id.to_owned());
+    }
+    if let Some(iso_id) = spec.iso_id() {
+        next = next.with_iso_id(iso_id.to_owned());
+    }
+    Ok(next)
+}
 impl MockProvider {
     /// A mock serving the kinds it is built with.
     #[must_use]
@@ -176,6 +201,16 @@ impl MockProvider {
             .lock()
             .expect("no task panics while holding it")
             .clone()
+    }
+
+    /// The spec one instance was created with.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding the internal lock.
+    #[must_use]
+    pub fn spec_of(&self, id: &ExternalId) -> Option<InstanceSpec> {
+        self.lock().get(id).map(|instance| instance.spec.clone())
     }
 
     /// How many times a configuration change was applied to one instance.
@@ -509,14 +544,12 @@ impl StorageProvider for MockProvider {
         let instance = instances
             .get_mut(id)
             .ok_or_else(|| DomainError::not_found("instance"))?;
-        let extras = instance.spec.extras().clone();
-        let spec = InstanceSpec::new(
-            instance.spec.kind(),
+        let spec = rebuild_spec(
+            &instance.spec,
             instance.spec.cores(),
             instance.spec.memory_mb(),
             size_gb,
             instance.spec.image(),
-            extras,
         )?;
         instance.spec = spec;
         Ok(DiskResizeResult {
@@ -617,14 +650,12 @@ impl LifecycleProvider for MockProvider {
             let instance = instances
                 .get_mut(id)
                 .ok_or_else(|| DomainError::not_found("instance"))?;
-            let extras = instance.spec.extras().clone();
-            instance.spec = InstanceSpec::new(
-                instance.spec.kind(),
+            instance.spec = rebuild_spec(
+                &instance.spec,
                 request.cores,
                 request.memory_mb,
                 request.disk_gb,
                 instance.spec.image(),
-                extras,
             )?;
         }
         progress.step("resized", Some(100)).await;
@@ -681,14 +712,12 @@ impl LifecycleProvider for MockProvider {
         if instance.config.as_ref() == Some(&config) {
             return Ok(());
         }
-        let extras = instance.spec.extras().clone();
-        instance.spec = InstanceSpec::new(
-            instance.spec.kind(),
+        instance.spec = rebuild_spec(
+            &instance.spec,
             config.cores,
             config.memory_mb,
             config.disk_gb,
-            config.image.clone(),
-            extras,
+            &config.image,
         )?;
         instance.config = Some(config);
         instance.config_applications = instance.config_applications.saturating_add(1);

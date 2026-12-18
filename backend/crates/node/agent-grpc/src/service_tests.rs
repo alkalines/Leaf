@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use crate::{NodeAgentService, NodeIdentity, NodeSystemSource, StreamTiming};
 use agent_core::{
-    InstanceKind, InstanceSpec, MockProvider, NodeDiagnostics, NodeSystemInfo, ProviderRegistry,
-    TransferVerifier,
+    ExternalId, InstanceKind, InstanceSpec, MockProvider, NodeDiagnostics, NodeSystemInfo,
+    ProviderRegistry, TransferVerifier,
 };
 use futures::StreamExt;
 use leaf_kernel::id::ServerId;
@@ -205,13 +205,19 @@ fn create_request(kind: InstanceKind) -> v1::CreateInstanceRequest {
             disk_gb: 5,
             image: "alpine".to_owned(),
             extras: std::collections::HashMap::new(),
+            template_id: String::new(),
+            iso_id: String::new(),
         }),
     }
 }
 
 async fn created_id(service: &NodeAgentService, kind: InstanceKind) -> String {
+    created_id_for(service, create_request(kind)).await
+}
+
+async fn created_id_for(service: &NodeAgentService, request: v1::CreateInstanceRequest) -> String {
     let mut stream = service
-        .create_instance(tonic::Request::new(create_request(kind)))
+        .create_instance(tonic::Request::new(request))
         .await
         .expect("the mock serves the kind")
         .into_inner();
@@ -584,6 +590,24 @@ async fn every_kind_the_mock_serves_creates() {
 
         assert!(provider_id.starts_with("mock-"), "{kind}: {provider_id}");
     }
+}
+
+#[tokio::test]
+async fn template_and_iso_selections_reach_the_provider_spec() {
+    let provider = Arc::new(MockProvider::every_kind());
+    let service = service_over(provider.clone());
+    let mut request = create_request(InstanceKind::Container);
+    let spec = request.spec.as_mut().expect("a spec");
+    spec.template_id = "template-1".to_owned();
+    spec.iso_id = "iso-1".to_owned();
+
+    let provider_id = created_id_for(&service, request).await;
+    let stored = provider
+        .spec_of(&ExternalId::new(provider_id))
+        .expect("the provider kept the instance");
+
+    assert_eq!(stored.template_id(), Some("template-1"));
+    assert_eq!(stored.iso_id(), Some("iso-1"));
 }
 
 #[tokio::test]

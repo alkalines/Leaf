@@ -4251,3 +4251,111 @@ async fn a_power_action_with_an_api_key_records_the_access_token() {
         .await;
     assert_eq!(recorded, Some(key_id));
 }
+
+#[tokio::test]
+async fn settings_changes_are_refused_with_409_in_every_conflict_state() {
+    let states = [
+        "suspended",
+        "installing",
+        "uninstalled",
+        "restoring",
+        "migrating",
+        "maintenance",
+    ];
+    for state in states {
+        let fixture = fixture().await;
+        if state == "maintenance" {
+            let mut node = fixture
+                .harness
+                .nodes
+                .find_by_id(fixture.node)
+                .await
+                .expect("reads")
+                .expect("exists");
+            node.set_status(domain_nodes::NodeStatus::Maintenance);
+            fixture.harness.nodes.update(&node).await.expect("updated");
+        } else {
+            let mut server = fixture
+                .harness
+                .servers
+                .find_by_id(fixture.server)
+                .await
+                .expect("reads")
+                .expect("exists");
+            match state {
+                "suspended" => server.suspend().expect("suspended"),
+                "installing" => server.start_install().expect("installing"),
+                "uninstalled" => server.set_installed(false, jiff::Timestamp::now()),
+                "restoring" => server.begin_restore().expect("restoring"),
+                "migrating" => server.begin_migrate(NodeId::new()).expect("migrating"),
+                other => panic!("unknown state {other}"),
+            }
+            fixture
+                .harness
+                .servers
+                .update(&server)
+                .await
+                .expect("updated");
+        }
+
+        let app = app(&fixture.harness);
+        let path = format!("/api/v1/servers/{}", fixture.server);
+        let rename = lifecycle_call(
+            &app,
+            "PATCH",
+            &fixture.owner,
+            &path,
+            Some(serde_json::json!({ "name": "renamed" })),
+        )
+        .await;
+        assert_eq!(rename.status(), StatusCode::CONFLICT, "{state}: rename");
+
+        let description = lifecycle_call(
+            &app,
+            "PATCH",
+            &fixture.owner,
+            &path,
+            Some(serde_json::json!({ "description": "changed" })),
+        )
+        .await;
+        assert_eq!(
+            description.status(),
+            StatusCode::CONFLICT,
+            "{state}: description"
+        );
+
+        let image = lifecycle_call(
+            &app,
+            "PATCH",
+            &fixture.owner,
+            &path,
+            Some(serde_json::json!({ "image": "images:alpine/3.22" })),
+        )
+        .await;
+        assert_eq!(image.status(), StatusCode::CONFLICT, "{state}: image");
+
+        let icon = lifecycle_call(
+            &app,
+            "POST",
+            &fixture.owner,
+            &format!("{path}/icon"),
+            Some(serde_json::json!({ "icon": "data:image/png;base64,AA==" })),
+        )
+        .await;
+        assert_eq!(icon.status(), StatusCode::CONFLICT, "{state}: upload icon");
+
+        let remove_icon = lifecycle_call(
+            &app,
+            "DELETE",
+            &fixture.owner,
+            &format!("{path}/icon"),
+            None,
+        )
+        .await;
+        assert_eq!(
+            remove_icon.status(),
+            StatusCode::CONFLICT,
+            "{state}: remove icon"
+        );
+    }
+}

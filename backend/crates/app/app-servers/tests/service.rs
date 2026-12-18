@@ -108,6 +108,7 @@ struct Fixture {
     server_databases: Arc<domain_databases::fakes::InMemoryServerDatabaseRepository>,
     database_port: Arc<domain_databases::fakes::FakeDatabaseHost>,
     databases: Arc<app_databases::DatabaseService>,
+    tasks: Arc<domain_operations::fakes::InMemoryTaskRepository>,
 }
 
 #[expect(
@@ -161,6 +162,7 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         .create_allocation(&allocation)
         .await
         .expect("allocation stored");
+    let tasks = Arc::new(domain_operations::fakes::InMemoryTaskRepository::default());
     let service = ServerService::new(
         servers.clone(),
         nodes.clone(),
@@ -178,6 +180,7 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         backups.clone(),
         restores.clone(),
         databases.clone(),
+        tasks.clone(),
     );
     let provisioning = ProvisioningService::new(
         servers.clone(),
@@ -185,7 +188,7 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         gateway.clone(),
         backups.clone(),
         logs.clone(),
-        Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
+        tasks.clone(),
         Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
         Arc::new(leaf_kernel::clock::SystemClock),
         restores.clone(),
@@ -217,6 +220,7 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         server_databases,
         database_port,
         databases,
+        tasks,
     }
 }
 
@@ -3398,6 +3402,339 @@ async fn game_provisioning_skips_the_install_script_when_marked() {
             .calls()
             .iter()
             .any(|call| call.starts_with("run_install_script")),
+        "{:?}",
+        fixture.gateway.calls()
+    );
+}
+
+#[tokio::test]
+async fn private_nodes_are_excluded_from_automatic_placement() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let mut node = fixture.nodes.list().await.expect("lists")[0].clone();
+    node.set_public(false);
+    fixture.nodes.update(&node).await.expect("updated");
+
+    let error = fixture
+        .service
+        .select_node(1, 512, 5)
+        .await
+        .expect_err("a private node is not placed on automatically");
+    assert!(matches!(error, DomainError::Conflict(_)), "{error}");
+
+    node.set_public(true);
+    fixture.nodes.update(&node).await.expect("updated");
+    let selected = fixture
+        .service
+        .select_node(1, 512, 5)
+        .await
+        .expect("the public node is selected");
+    assert_eq!(selected, node.id());
+}
+
+#[tokio::test]
+async fn template_and_iso_selection_reaches_the_node_request() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let template = uuid::Uuid::new_v4();
+    let iso = uuid::Uuid::new_v4();
+    let mut request = new_server(node);
+    request.template_id = Some(template);
+    request.iso_id = Some(iso);
+    let created = fixture
+        .service
+        .create(owner(), request)
+        .await
+        .expect("created");
+
+    fixture
+        .provisioning
+        .run(Job::Provision {
+            server: created.clone(),
+        })
+        .await
+        .expect("the provision job runs");
+
+    let requests = fixture.gateway.instance_requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0].template_id.as_deref(),
+        Some(template.to_string().as_str())
+    );
+    assert_eq!(
+        requests[0].iso_id.as_deref(),
+        Some(iso.to_string().as_str())
+    );
+}
+
+#[tokio::test]
+async fn provisioning_creates_a_task_and_closes_it_with_the_outcome() {
+    use domain_operations::{TaskFilter, TaskRepository as _, TaskStatus, TaskSubject, TaskType};
+
+    let successful = fixture(NodeStatus::Online).await;
+    let node = successful.nodes.list().await.expect("lists")[0].id();
+    let created = successful
+        .service
+        .create(owner(), new_server(node))
+        .await
+        .expect("created");
+    let filter = TaskFilter {
+        task_type: Some(TaskType::Provision),
+        subject: Some(TaskSubject::Server(created.id())),
+        status: None,
+        actor: None,
+    };
+    let queued = successful.tasks.list(&filter).await.expect("tasks");
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].status(), TaskStatus::Queued);
+
+    successful
+        .provisioning
+        .run(Job::Provision {
+            server: created.clone(),
+        })
+        .await
+        .expect("the provision job runs");
+    let finished = successful.tasks.list(&filter).await.expect("tasks");
+    assert_eq!(finished.len(), 1);
+    assert_eq!(finished[0].status(), TaskStatus::Succeeded);
+    assert_eq!(finished[0].progress(), 100);
+
+    let failing = fixture(NodeStatus::Online).await;
+    let node = failing.nodes.list().await.expect("lists")[0].id();
+    let created = failing
+        .service
+        .create(owner(), new_server(node))
+        .await
+        .expect("created");
+    failing.gateway.refuse("the image is gone");
+    failing
+        .provisioning
+        .run(Job::Provision {
+            server: created.clone(),
+        })
+        .await
+        .expect("the handler records the failure");
+    let filter = TaskFilter {
+        task_type: Some(TaskType::Provision),
+        subject: Some(TaskSubject::Server(created.id())),
+        status: None,
+        actor: None,
+    };
+    let failed = failing.tasks.list(&filter).await.expect("tasks");
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].status(), TaskStatus::Failed);
+    assert!(
+        failed[0]
+            .error()
+            .is_some_and(|error| error.contains("image")),
+        "{:?}",
+        failed[0].error()
+    );
+}
+
+async fn tasks_of(
+    tasks: &Arc<domain_operations::fakes::InMemoryTaskRepository>,
+    task_type: domain_operations::TaskType,
+) -> Vec<domain_operations::Task> {
+    use domain_operations::{TaskFilter, TaskRepository as _};
+    tasks
+        .list(&TaskFilter {
+            task_type: Some(task_type),
+            ..TaskFilter::default()
+        })
+        .await
+        .expect("tasks")
+}
+
+#[tokio::test]
+async fn rebuild_clone_resize_and_migrate_record_tasks() {
+    use domain_operations::{TaskStatus, TaskType};
+
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let server = provisioned(actor.user_id, node);
+    fixture.servers.create(&server).await.expect("stored");
+
+    fixture
+        .service
+        .rebuild(
+            actor.clone(),
+            server.id(),
+            "alpine".to_owned(),
+            "long-enough-password".to_owned(),
+            None,
+        )
+        .await
+        .expect("rebuild accepted");
+    fixture
+        .provisioning
+        .run(Job::Rebuild {
+            server_id: server.id(),
+            template: "alpine".to_owned(),
+            root_password: "long-enough-password".to_owned(),
+            hostname: None,
+        })
+        .await
+        .expect("rebuild runs");
+    let rebuild = tasks_of(&fixture.tasks, TaskType::Rebuild).await;
+    assert_eq!(rebuild.len(), 1);
+    assert_eq!(rebuild[0].status(), TaskStatus::Succeeded);
+
+    let clone_source = provisioned(actor.user_id, node);
+    fixture.servers.create(&clone_source).await.expect("stored");
+    fixture
+        .service
+        .clone(
+            actor.clone(),
+            clone_source.id(),
+            "clone-1".to_owned(),
+            true,
+            None,
+        )
+        .await
+        .expect("clone accepted");
+    let clone = tasks_of(&fixture.tasks, TaskType::Clone).await;
+    assert_eq!(clone.len(), 1);
+    assert_eq!(clone[0].status(), TaskStatus::Succeeded);
+
+    let resized = provisioned(actor.user_id, node);
+    fixture.servers.create(&resized).await.expect("stored");
+    let larger = ServerSpec::builder()
+        .cores(4)
+        .memory_mb(2048)
+        .disk_gb(20)
+        .image("images:alpine/3.22")
+        .build()
+        .expect("a valid spec");
+    fixture
+        .service
+        .resize(actor.clone(), resized.id(), larger.clone())
+        .await
+        .expect("resize accepted");
+    fixture
+        .provisioning
+        .run(Job::Resize {
+            server_id: resized.id(),
+            spec: larger,
+        })
+        .await
+        .expect("resize runs");
+    let resize = tasks_of(&fixture.tasks, TaskType::Resize).await;
+    assert_eq!(resize.len(), 1);
+    assert_eq!(resize[0].status(), TaskStatus::Succeeded);
+
+    let destination = domain_nodes::Node::new(
+        NodeId::new(),
+        "node-b".to_owned(),
+        "10.0.0.6".to_owned(),
+        7171,
+        "rack-b".to_owned(),
+        NodeStatus::Online,
+    )
+    .expect("a valid node");
+    fixture.nodes.create(&destination).await.expect("stored");
+    let migrating = provisioned(actor.user_id, node);
+    fixture.servers.create(&migrating).await.expect("stored");
+    fixture
+        .service
+        .migrate(admin(), migrating.id(), destination.id(), false)
+        .await
+        .expect("migrate accepted");
+    fixture
+        .provisioning
+        .run(Job::Migrate {
+            server_id: migrating.id(),
+            live: false,
+        })
+        .await
+        .expect("migrate runs");
+    let migrate = tasks_of(&fixture.tasks, TaskType::Migrate).await;
+    assert_eq!(migrate.len(), 1);
+    assert_eq!(migrate[0].status(), TaskStatus::Succeeded);
+}
+
+#[tokio::test]
+async fn rescue_iso_template_and_disk_operations_record_tasks() {
+    use domain_operations::{TaskStatus, TaskType};
+
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+
+    let rescue = provisioned(actor.user_id, node);
+    fixture.servers.create(&rescue).await.expect("stored");
+    let error = fixture
+        .service
+        .enable_rescue(actor.clone(), rescue.id(), "rescue-pw".to_owned())
+        .await
+        .expect_err("the fake node does not serve rescue");
+    assert!(matches!(error, DomainError::Unsupported(_)), "{error}");
+    let rescue_tasks = tasks_of(&fixture.tasks, TaskType::Rescue).await;
+    assert_eq!(rescue_tasks.len(), 1);
+    assert_eq!(rescue_tasks[0].status(), TaskStatus::Failed);
+
+    let iso = provisioned(actor.user_id, node);
+    fixture.servers.create(&iso).await.expect("stored");
+    fixture
+        .service
+        .attach_iso(
+            actor.clone(),
+            iso.id(),
+            uuid::Uuid::new_v4(),
+            domain_servers::CdRomSlot::Primary,
+            false,
+        )
+        .await
+        .expect("iso attached");
+    let iso_tasks = tasks_of(&fixture.tasks, TaskType::IsoAttach).await;
+    assert_eq!(iso_tasks.len(), 1);
+    assert_eq!(iso_tasks[0].status(), TaskStatus::Succeeded);
+
+    let disk = provisioned(actor.user_id, node);
+    fixture.servers.create(&disk).await.expect("stored");
+    let error = fixture
+        .service
+        .migrate_disk(
+            admin(),
+            disk.id(),
+            "leaf".to_owned(),
+            "leaf2".to_owned(),
+            None,
+        )
+        .await
+        .expect_err("the fake node does not serve disk migration");
+    assert!(matches!(error, DomainError::Unsupported(_)), "{error}");
+    let disk_tasks = tasks_of(&fixture.tasks, TaskType::Migrate).await;
+    assert_eq!(disk_tasks.len(), 1);
+    assert_eq!(disk_tasks[0].status(), TaskStatus::Failed);
+
+    let mut template_source = provisioned(actor.user_id, node);
+    template_source.mark_stopped().expect("stopped");
+    fixture
+        .servers
+        .create(&template_source)
+        .await
+        .expect("stored");
+    fixture
+        .service
+        .create_template_from_server(
+            admin(),
+            template_source.id(),
+            "golden".to_owned(),
+            "golden image".to_owned(),
+        )
+        .await
+        .expect("template created");
+    let template_tasks = tasks_of(&fixture.tasks, TaskType::TemplateCreate).await;
+    assert_eq!(template_tasks.len(), 1);
+    assert_eq!(template_tasks[0].status(), TaskStatus::Succeeded);
+    assert!(
+        fixture
+            .gateway
+            .calls()
+            .iter()
+            .any(|call| call == "create_template fake-container golden golden image"),
         "{:?}",
         fixture.gateway.calls()
     );

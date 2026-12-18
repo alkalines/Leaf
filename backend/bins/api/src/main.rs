@@ -818,6 +818,7 @@ async fn build_state(
             Arc::new(PgBackupRepository::new(connection.clone())),
             Arc::new(PgRestoreRepository::new(connection.clone())),
             databases.clone(),
+            Arc::new(PgTaskRepository::new(connection.clone())),
         )
         .with_clock(Arc::clone(&clock)),
     );
@@ -919,6 +920,7 @@ async fn build_state(
         Arc::new(PgDiskRepository::new(connection.clone())),
         gateway.clone(),
         servers.clone(),
+        Arc::new(PgTaskRepository::new(connection.clone())),
     ));
     let firewall = Arc::new(FirewallService::new(
         Arc::new(PgFirewallPlanRepository::new(connection.clone())),

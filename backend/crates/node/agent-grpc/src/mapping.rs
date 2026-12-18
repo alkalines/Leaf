@@ -88,7 +88,7 @@ pub fn power_from_proto(action: i32) -> Result<PowerAction, DomainError> {
 /// Returns [`DomainError::Validation`] for an unknown kind or a resource the
 /// spec's own constructor rejects.
 pub fn spec_from_proto(spec: &v1::InstanceSpec) -> Result<InstanceSpec, DomainError> {
-    InstanceSpec::new(
+    let mut parsed = InstanceSpec::new(
         kind_from_proto(spec.kind)?,
         spec.cores,
         spec.memory_mb,
@@ -98,7 +98,14 @@ pub fn spec_from_proto(spec: &v1::InstanceSpec) -> Result<InstanceSpec, DomainEr
             .iter()
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect::<BTreeMap<_, _>>(),
-    )
+    )?;
+    if !spec.template_id.trim().is_empty() {
+        parsed = parsed.with_template_id(spec.template_id.clone());
+    }
+    if !spec.iso_id.trim().is_empty() {
+        parsed = parsed.with_iso_id(spec.iso_id.clone());
+    }
+    Ok(parsed)
 }
 
 /// Read a full instance configuration off the wire.
@@ -296,12 +303,16 @@ mod tests {
             extras: [("port".to_owned(), "25565".to_owned())]
                 .into_iter()
                 .collect(),
+            template_id: "template-1".to_owned(),
+            iso_id: "iso-1".to_owned(),
         };
 
         let spec = spec_from_proto(&wire).expect("a valid spec");
 
         assert_eq!(spec.kind(), InstanceKind::Game);
         assert_eq!(spec.extras()["port"], "25565");
+        assert_eq!(spec.template_id(), Some("template-1"));
+        assert_eq!(spec.iso_id(), Some("iso-1"));
     }
 
     #[test]

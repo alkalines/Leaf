@@ -369,6 +369,8 @@ impl NodeGateway for AgentPool {
             disk_gb: request.disk_gb,
             image: request.image.clone(),
             extras,
+            template_id: request.template_id.clone().unwrap_or_default(),
+            iso_id: request.iso_id.clone().unwrap_or_default(),
         };
 
         let mut stream = self

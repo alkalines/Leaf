@@ -897,9 +897,14 @@ fn parse_subject(text: &str) -> Result<TaskSubject, ApiError> {
             uuid::Uuid::parse_str(rest).map_err(|_| ApiError::bad_request("malformed media id"))?;
         return Ok(TaskSubject::Media(id));
     }
+    if let Some(rest) = text.strip_prefix("volume:") {
+        let id = uuid::Uuid::parse_str(rest)
+            .map_err(|_| ApiError::bad_request("malformed volume id"))?;
+        return Ok(TaskSubject::Volume(id));
+    }
     Err(DomainError::validation(
         "subject",
-        "use `panel`, `server:<id>`, `node:<id>`, `template:<id>`, or `media:<id>`",
+        "use `panel`, `server:<id>`, `node:<id>`, `template:<id>`, `media:<id>`, or `volume:<id>`",
     )
     .into())
 }
@@ -923,6 +928,10 @@ fn parse_subject_parts(kind: &str, id: Option<&str>) -> Result<TaskSubject, ApiE
         ("media", Some(text)) => Ok(TaskSubject::Media(
             uuid::Uuid::parse_str(text).map_err(|_| ApiError::bad_request("malformed media id"))?,
         )),
+        ("volume", Some(text)) => Ok(TaskSubject::Volume(
+            uuid::Uuid::parse_str(text)
+                .map_err(|_| ApiError::bad_request("malformed volume id"))?,
+        )),
         (other, _) => Err(DomainError::validation(
             "subject_kind",
             format!("unknown subject kind `{other}`"),
@@ -930,7 +939,6 @@ fn parse_subject_parts(kind: &str, id: Option<&str>) -> Result<TaskSubject, ApiE
         .into()),
     }
 }
-
 fn parse_bulk_action(text: &str) -> Result<BulkAction, ApiError> {
     match text {
         "start" => Ok(BulkAction::Start),
@@ -956,6 +964,7 @@ fn task_view(task: &Task) -> TaskView {
             TaskSubject::Node(id) => format!("node:{id}"),
             TaskSubject::Template(id) => format!("template:{id}"),
             TaskSubject::Media(id) => format!("media:{id}"),
+            TaskSubject::Volume(id) => format!("volume:{id}"),
             TaskSubject::Panel => "panel".to_owned(),
         },
         actor_id: task.actor().map(|id| id.to_string()),

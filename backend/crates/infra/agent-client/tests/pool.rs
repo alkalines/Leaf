@@ -26,6 +26,20 @@ impl Agent {
     }
 }
 
+/// The instance request the configuration test creates.
+fn game_request() -> domain_nodes::gateway::InstanceRequest {
+    domain_nodes::gateway::InstanceRequest {
+        kind: "game".to_owned(),
+        cores: 1,
+        memory_mb: 512,
+        disk_gb: 5,
+        image: "alpine".to_owned(),
+        template_id: None,
+        iso_id: None,
+        skip_install_scripts: false,
+    }
+}
+
 /// Issue the certificates, start the agent on a free port, and wait for it.
 async fn start_agent() -> Agent {
     let pki = TempDir::new().expect("a temporary PKI directory");
@@ -187,7 +201,7 @@ async fn a_call_after_the_agent_restarts_succeeds() {
 async fn the_pool_wires_configuration_install_logs_and_backup_download() {
     use domain_nodes::gateway::{
         CreateBackupSpec, InstanceAllocation, InstanceConfiguration, InstanceMount,
-        InstanceRequest, NodeGatewayParity,
+        NodeGatewayParity,
     };
 
     let agent = start_agent().await;
@@ -203,17 +217,7 @@ async fn the_pool_wires_configuration_install_logs_and_backup_download() {
     );
 
     let id = gateway
-        .create_instance(
-            node,
-            &InstanceRequest {
-                kind: "game".to_owned(),
-                cores: 1,
-                memory_mb: 512,
-                disk_gb: 5,
-                image: "alpine".to_owned(),
-                skip_install_scripts: false,
-            },
-        )
+        .create_instance(node, &game_request())
         .await
         .expect("the mock creates the instance");
     let configuration = InstanceConfiguration {

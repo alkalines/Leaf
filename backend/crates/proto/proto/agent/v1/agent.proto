@@ -179,6 +179,10 @@ message InstanceSpec {
   uint64 disk_gb = 4;
   string image = 5;
   map<string, string> extras = 6;
+  // The OS template the instance is created from, when one was selected.
+  string template_id = 7;
+  // The ISO the instance is created from, when one was selected.
+  string iso_id = 8;
 }
 
 message NodeInfoRequest {}

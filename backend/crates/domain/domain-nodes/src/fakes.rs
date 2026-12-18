@@ -101,6 +101,7 @@ pub struct FakeNodeGateway {
     exec_exit_code: Arc<Mutex<i32>>,
     install_failure: Arc<Mutex<Option<String>>>,
     instance_configs: Arc<Mutex<Vec<(String, InstanceConfiguration)>>>,
+    instance_requests: Arc<Mutex<Vec<InstanceRequest>>>,
 }
 
 impl FakeNodeGateway {
@@ -161,6 +162,7 @@ impl FakeNodeGateway {
             extra_known: Arc::new(Mutex::new(Vec::new())),
             install_failure: Arc::new(Mutex::new(None)),
             instance_configs: Arc::new(Mutex::new(Vec::new())),
+            instance_requests: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -321,6 +323,19 @@ impl FakeNodeGateway {
     #[must_use]
     pub fn calls(&self) -> Vec<String> {
         self.calls
+            .lock()
+            .expect("no test panics while holding it")
+            .clone()
+    }
+
+    /// The create requests the panel sent, oldest first.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding the internal lock.
+    #[must_use]
+    pub fn instance_requests(&self) -> Vec<InstanceRequest> {
+        self.instance_requests
             .lock()
             .expect("no test panics while holding it")
             .clone()
@@ -584,6 +599,10 @@ impl NodeGateway for FakeNodeGateway {
         }
 
         self.record(format!("create:{}", request.kind));
+        self.instance_requests
+            .lock()
+            .expect("no test panics while holding it")
+            .push(request.clone());
 
         Ok(format!("fake-{}", request.kind))
     }
@@ -805,6 +824,25 @@ impl NodeGatewayParity for FakeNodeGateway {
         self.record(format!(
             "migrate {provider_id} {} live={}",
             spec.target_node, spec.live
+        ));
+        Ok(())
+    }
+
+    async fn resize(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        cores: u32,
+        memory_mb: u64,
+        disk_gb: u64,
+        live: bool,
+    ) -> Result<(), DomainError> {
+        self.ensure_known(node)?;
+        if let Some(reason) = self.refusal() {
+            return Err(DomainError::unavailable(reason));
+        }
+        self.record(format!(
+            "resize {provider_id} {cores} {memory_mb} {disk_gb} live={live}"
         ));
         Ok(())
     }

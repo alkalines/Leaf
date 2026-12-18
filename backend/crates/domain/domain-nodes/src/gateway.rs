@@ -104,6 +104,10 @@ pub struct InstanceRequest {
     pub disk_gb: u64,
     /// The image to create it from.
     pub image: String,
+    /// The OS template the instance is created from, when one was selected.
+    pub template_id: Option<String>,
+    /// The ISO the instance is created from, when one was selected.
+    pub iso_id: Option<String>,
     /// Whether the node skips the instance's egg install script.
     pub skip_install_scripts: bool,
 }

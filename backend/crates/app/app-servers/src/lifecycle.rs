@@ -52,14 +52,35 @@ impl ServerService {
         }
         server.begin_reinstall(is_admin)?;
         self.servers.update(&server).await?;
-        self.jobs
+        let subject = domain_operations::TaskSubject::Server(id);
+        crate::tasks::queue(
+            self.tasks.as_ref(),
+            self.clock.as_ref(),
+            domain_operations::TaskType::Rebuild,
+            subject,
+            Some(actor.user_id),
+        )
+        .await?;
+        if let Err(error) = self
+            .jobs
             .enqueue(Job::Rebuild {
                 server_id: id,
                 template: template.clone(),
                 root_password,
                 hostname: hostname.clone(),
             })
-            .await?;
+            .await
+        {
+            let _ = crate::tasks::finish(
+                self.tasks.as_ref(),
+                self.clock.as_ref(),
+                domain_operations::TaskType::Rebuild,
+                subject,
+                Err(error.to_string()),
+            )
+            .await;
+            return Err(error);
+        }
         self.record_activity(
             &actor,
             "server:rebuild",
@@ -100,14 +121,35 @@ impl ServerService {
         }
         server.begin_reinstall(is_admin)?;
         self.servers.update(&server).await?;
-        self.jobs
+        let subject = domain_operations::TaskSubject::Server(id);
+        crate::tasks::queue(
+            self.tasks.as_ref(),
+            self.clock.as_ref(),
+            domain_operations::TaskType::Rebuild,
+            subject,
+            Some(actor.user_id),
+        )
+        .await?;
+        if let Err(error) = self
+            .jobs
             .enqueue(Job::Rebuild {
                 server_id: id,
                 template: String::new(),
                 root_password: String::new(),
                 hostname: None,
             })
-            .await?;
+            .await
+        {
+            let _ = crate::tasks::finish(
+                self.tasks.as_ref(),
+                self.clock.as_ref(),
+                domain_operations::TaskType::Rebuild,
+                subject,
+                Err(error.to_string()),
+            )
+            .await;
+            return Err(error);
+        }
         self.record_activity(&actor, "server:reinstall", id, serde_json::json!({}))
             .await?;
         self.audit(
@@ -144,31 +186,14 @@ impl ServerService {
             return Err(DomainError::validation("name", "blank"));
         }
         let target_node_name = match target_node {
-            Some(node) => Some(
-                self.nodes
-                    .find_by_id(node)
-                    .await?
-                    .ok_or_else(|| DomainError::not_found("node"))?
-                    .name()
-                    .to_owned(),
-            ),
+            Some(node) => Some(self.node_name(node).await?),
             None => None,
         };
         let mut server = self.get(actor.clone(), id).await?;
         actor.require_full_access()?;
         self.ensure_operable(&server).await?;
-        let placement = target_node.unwrap_or(server.node_id());
-        if self
-            .servers
-            .list_by_node(placement)
-            .await?
-            .iter()
-            .any(|existing| existing.name() == name && existing.status() != ServerStatus::Deleting)
-        {
-            return Err(DomainError::conflict(
-                "a server with this name already exists on the node",
-            ));
-        }
+        self.ensure_clone_name_free(target_node.unwrap_or(server.node_id()), &name)
+            .await?;
         let live = server.status() == ServerStatus::Running;
         server.begin_clone()?;
         let provider_id = server
@@ -177,6 +202,14 @@ impl ServerService {
             .to_owned();
         let source_node = server.node_id();
         self.servers.update(&server).await?;
+
+        let subject = domain_operations::TaskSubject::Server(id);
+        let clone_task = domain_operations::TaskType::Clone;
+        self.queue_task(clone_task, subject, Some(actor.user_id))
+            .await?;
+        self.start_task(clone_task, subject, Some(actor.user_id))
+            .await?;
+        self.report_task(clone_task, subject, 10).await?;
 
         let spec = CloneSpec {
             name: name.clone(),
@@ -191,6 +224,9 @@ impl ServerService {
             Err(error) => {
                 let _ = server.complete_operation();
                 self.servers.update(&server).await?;
+                let _ = self
+                    .finish_task(clone_task, subject, Err(error.to_string()))
+                    .await;
                 return Err(error);
             }
         };
@@ -211,7 +247,12 @@ impl ServerService {
             // The node cloned a running instance, so the copy is running too.
             clone.mark_running()?;
         }
-        self.servers.create(&clone).await?;
+        if let Err(error) = self.servers.create(&clone).await {
+            let _ = self
+                .finish_task(clone_task, subject, Err(error.to_string()))
+                .await;
+            return Err(error);
+        }
         if !live {
             // The copy already exists on the node; starting it is the rest of
             // the provisioning flow. A second create would duplicate it.
@@ -222,12 +263,25 @@ impl ServerService {
                 })
                 .await?;
         }
+        self.record_clone_completion(&actor, id, &clone, include_disks)
+            .await?;
+        Ok(clone)
+    }
+
+    /// Record the clone activity and close the clone task.
+    async fn record_clone_completion(
+        &self,
+        actor: &Actor,
+        source: ServerId,
+        clone: &Server,
+        include_disks: bool,
+    ) -> Result<(), DomainError> {
         self.activity
             .record(
                 app_operations::ActivityDraft::new(
                     "server:clone",
                     vec![
-                        domain_operations::ActivitySubject::server(id),
+                        domain_operations::ActivitySubject::server(source),
                         domain_operations::ActivitySubject::server(clone.id()),
                     ],
                 )
@@ -240,7 +294,39 @@ impl ServerService {
                 })),
             )
             .await?;
-        Ok(clone)
+        self.finish_task(
+            domain_operations::TaskType::Clone,
+            domain_operations::TaskSubject::Server(source),
+            Ok(serde_json::json!({ "clone": clone.id().to_string() })),
+        )
+        .await
+    }
+
+    /// The name of a node the caller targets, or a not-found error.
+    async fn node_name(&self, node: NodeId) -> Result<String, DomainError> {
+        Ok(self
+            .nodes
+            .find_by_id(node)
+            .await?
+            .ok_or_else(|| DomainError::not_found("node"))?
+            .name()
+            .to_owned())
+    }
+
+    /// Refuse a clone name that another live server already uses on a node.
+    async fn ensure_clone_name_free(&self, node: NodeId, name: &str) -> Result<(), DomainError> {
+        if self
+            .servers
+            .list_by_node(node)
+            .await?
+            .iter()
+            .any(|existing| existing.name() == name && existing.status() != ServerStatus::Deleting)
+        {
+            return Err(DomainError::conflict(
+                "a server with this name already exists on the node",
+            ));
+        }
+        Ok(())
     }
 
     /// Enable rescue mode.
@@ -267,6 +353,31 @@ impl ServerService {
             .ok_or_else(|| DomainError::conflict("the server has no provider id"))?
             .to_owned();
         self.servers.update(&server).await?;
+        let subject = domain_operations::TaskSubject::Server(id);
+        crate::tasks::queue(
+            self.tasks.as_ref(),
+            self.clock.as_ref(),
+            domain_operations::TaskType::Rescue,
+            subject,
+            Some(actor.user_id),
+        )
+        .await?;
+        crate::tasks::start(
+            self.tasks.as_ref(),
+            self.clock.as_ref(),
+            domain_operations::TaskType::Rescue,
+            subject,
+            Some(actor.user_id),
+        )
+        .await?;
+        crate::tasks::report_progress(
+            self.tasks.as_ref(),
+            self.clock.as_ref(),
+            domain_operations::TaskType::Rescue,
+            subject,
+            10,
+        )
+        .await?;
         if let Err(error) = self
             .gateway()
             .rescue(node_id, &provider_id, &password)
@@ -274,8 +385,24 @@ impl ServerService {
         {
             let _ = server.disable_rescue();
             self.servers.update(&server).await?;
+            let _ = crate::tasks::finish(
+                self.tasks.as_ref(),
+                self.clock.as_ref(),
+                domain_operations::TaskType::Rescue,
+                subject,
+                Err(error.to_string()),
+            )
+            .await;
             return Err(error);
         }
+        crate::tasks::finish(
+            self.tasks.as_ref(),
+            self.clock.as_ref(),
+            domain_operations::TaskType::Rescue,
+            subject,
+            Ok(serde_json::json!({ "rescue": true })),
+        )
+        .await?;
         self.record_activity(&actor, "server:rescue.enable", id, serde_json::json!({}))
             .await?;
         Ok(server)
@@ -298,7 +425,42 @@ impl ServerService {
             .ok_or_else(|| DomainError::conflict("the server has no provider id"))?
             .to_owned();
         self.servers.update(&server).await?;
-        self.gateway().disable_rescue(node_id, &provider_id).await?;
+        let subject = domain_operations::TaskSubject::Server(id);
+        crate::tasks::queue(
+            self.tasks.as_ref(),
+            self.clock.as_ref(),
+            domain_operations::TaskType::Rescue,
+            subject,
+            Some(actor.user_id),
+        )
+        .await?;
+        crate::tasks::start(
+            self.tasks.as_ref(),
+            self.clock.as_ref(),
+            domain_operations::TaskType::Rescue,
+            subject,
+            Some(actor.user_id),
+        )
+        .await?;
+        if let Err(error) = self.gateway().disable_rescue(node_id, &provider_id).await {
+            let _ = crate::tasks::finish(
+                self.tasks.as_ref(),
+                self.clock.as_ref(),
+                domain_operations::TaskType::Rescue,
+                subject,
+                Err(error.to_string()),
+            )
+            .await;
+            return Err(error);
+        }
+        crate::tasks::finish(
+            self.tasks.as_ref(),
+            self.clock.as_ref(),
+            domain_operations::TaskType::Rescue,
+            subject,
+            Ok(serde_json::json!({ "rescue": false })),
+        )
+        .await?;
         self.record_activity(&actor, "server:rescue.disable", id, serde_json::json!({}))
             .await?;
         Ok(server)
@@ -532,6 +694,15 @@ impl ServerService {
 
         server.begin_resize()?;
         self.servers.update(&server).await?;
+        let subject = domain_operations::TaskSubject::Server(id);
+        crate::tasks::queue(
+            self.tasks.as_ref(),
+            self.clock.as_ref(),
+            domain_operations::TaskType::Resize,
+            subject,
+            Some(actor.user_id),
+        )
+        .await?;
         self.record_activity(
             &actor,
             "server:resize",
@@ -543,12 +714,24 @@ impl ServerService {
             }),
         )
         .await?;
-        self.jobs
+        if let Err(error) = self
+            .jobs
             .enqueue(Job::Resize {
                 server_id: id,
                 spec,
             })
-            .await?;
+            .await
+        {
+            let _ = crate::tasks::finish(
+                self.tasks.as_ref(),
+                self.clock.as_ref(),
+                domain_operations::TaskType::Resize,
+                subject,
+                Err(error.to_string()),
+            )
+            .await;
+            return Err(error);
+        }
         Ok(server)
     }
 
@@ -634,6 +817,15 @@ impl ServerService {
             ));
         }
         self.admit_migration_capacity(&server, &destination).await?;
+        let subject = domain_operations::TaskSubject::Server(id);
+        crate::tasks::queue(
+            self.tasks.as_ref(),
+            self.clock.as_ref(),
+            domain_operations::TaskType::Migrate,
+            subject,
+            Some(actor.user_id),
+        )
+        .await?;
         if let Err(error) = self
             .jobs
             .enqueue(Job::Migrate {
@@ -645,6 +837,14 @@ impl ServerService {
             let reason = error.to_string();
             server.fail_migrate(reason.clone());
             self.servers.update(&server).await?;
+            let _ = crate::tasks::finish(
+                self.tasks.as_ref(),
+                self.clock.as_ref(),
+                domain_operations::TaskType::Migrate,
+                subject,
+                Err(reason.clone()),
+            )
+            .await;
             let _ = self
                 .audit(
                     "migrate server failed",
@@ -766,9 +966,49 @@ impl ServerService {
             to_pool,
             format,
         };
-        self.gateway()
+        let subject = domain_operations::TaskSubject::Server(id);
+        crate::tasks::queue(
+            self.tasks.as_ref(),
+            self.clock.as_ref(),
+            domain_operations::TaskType::Migrate,
+            subject,
+            Some(actor.user_id),
+        )
+        .await?;
+        crate::tasks::start(
+            self.tasks.as_ref(),
+            self.clock.as_ref(),
+            domain_operations::TaskType::Migrate,
+            subject,
+            Some(actor.user_id),
+        )
+        .await?;
+        if let Err(error) = self
+            .gateway()
             .migrate_disk(node_id, &provider_id, &spec)
-            .await?;
+            .await
+        {
+            let _ = crate::tasks::finish(
+                self.tasks.as_ref(),
+                self.clock.as_ref(),
+                domain_operations::TaskType::Migrate,
+                subject,
+                Err(error.to_string()),
+            )
+            .await;
+            return Err(error);
+        }
+        crate::tasks::finish(
+            self.tasks.as_ref(),
+            self.clock.as_ref(),
+            domain_operations::TaskType::Migrate,
+            subject,
+            Ok(serde_json::json!({
+                "from_pool": &spec.from_pool,
+                "to_pool": &spec.to_pool,
+            })),
+        )
+        .await?;
         self.record_activity(
             &actor,
             "server:disk.migrate",
@@ -875,6 +1115,84 @@ impl ServerService {
         Ok(server)
     }
 
+    /// Create a template from a stopped server's disks, recording the node's
+    /// work as a task.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Forbidden`] for a non-administrator,
+    /// [`DomainError::NotFound`] for an invisible server,
+    /// [`DomainError::Conflict`] when the server is not stopped or has no
+    /// instance on its node, and propagates the node's failure.
+    pub async fn create_template_from_server(
+        &self,
+        actor: Actor,
+        id: ServerId,
+        name: String,
+        description: String,
+    ) -> Result<(), DomainError> {
+        if !actor.is_admin {
+            return Err(DomainError::Forbidden);
+        }
+        if name.trim().is_empty() {
+            return Err(DomainError::validation("name", "blank"));
+        }
+        let server = self.as_template_source(actor.clone(), id).await?;
+        let provider_id = server
+            .provider_id()
+            .ok_or_else(|| DomainError::conflict("the server has no provider id"))?
+            .to_owned();
+        let subject = domain_operations::TaskSubject::Server(id);
+        crate::tasks::queue(
+            self.tasks.as_ref(),
+            self.clock.as_ref(),
+            domain_operations::TaskType::TemplateCreate,
+            subject,
+            Some(actor.user_id),
+        )
+        .await?;
+        crate::tasks::start(
+            self.tasks.as_ref(),
+            self.clock.as_ref(),
+            domain_operations::TaskType::TemplateCreate,
+            subject,
+            Some(actor.user_id),
+        )
+        .await?;
+        let gateway = self.gateway();
+        let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
+        if let Err(error) = parity
+            .create_template(server.node_id(), &provider_id, &name, &description)
+            .await
+        {
+            let _ = crate::tasks::finish(
+                self.tasks.as_ref(),
+                self.clock.as_ref(),
+                domain_operations::TaskType::TemplateCreate,
+                subject,
+                Err(error.to_string()),
+            )
+            .await;
+            return Err(error);
+        }
+        crate::tasks::finish(
+            self.tasks.as_ref(),
+            self.clock.as_ref(),
+            domain_operations::TaskType::TemplateCreate,
+            subject,
+            Ok(serde_json::json!({ "name": name })),
+        )
+        .await?;
+        self.record_activity(
+            &actor,
+            "server:template.create",
+            id,
+            serde_json::json!({ "name": name }),
+        )
+        .await?;
+        Ok(())
+    }
+
     /// Attach an ISO to one of the server's CD-ROM slots.
     ///
     /// # Errors
@@ -907,10 +1225,27 @@ impl ServerService {
             order.insert(0, domain_servers::BootDevice::CdRom);
             advanced.set_boot_order(order)?;
         }
+        let subject = domain_operations::TaskSubject::Server(id);
+        crate::tasks::queue(
+            self.tasks.as_ref(),
+            self.clock.as_ref(),
+            domain_operations::TaskType::IsoAttach,
+            subject,
+            Some(actor.user_id),
+        )
+        .await?;
+        crate::tasks::start(
+            self.tasks.as_ref(),
+            self.clock.as_ref(),
+            domain_operations::TaskType::IsoAttach,
+            subject,
+            Some(actor.user_id),
+        )
+        .await?;
         if let Some(provider_id) = provider_id {
             let gateway = self.gateway();
             let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
-            parity
+            if let Err(error) = parity
                 .attach_iso(
                     server.node_id(),
                     &provider_id,
@@ -918,8 +1253,30 @@ impl ServerService {
                     slot.as_str(),
                     boot,
                 )
-                .await?;
+                .await
+            {
+                let _ = crate::tasks::finish(
+                    self.tasks.as_ref(),
+                    self.clock.as_ref(),
+                    domain_operations::TaskType::IsoAttach,
+                    subject,
+                    Err(error.to_string()),
+                )
+                .await;
+                return Err(error);
+            }
         }
+        crate::tasks::finish(
+            self.tasks.as_ref(),
+            self.clock.as_ref(),
+            domain_operations::TaskType::IsoAttach,
+            subject,
+            Ok(serde_json::json!({
+                "iso": iso_id.to_string(),
+                "slot": slot.as_str(),
+            })),
+        )
+        .await?;
         server.set_advanced(advanced);
         self.servers.update(&server).await?;
         self.record_activity(
