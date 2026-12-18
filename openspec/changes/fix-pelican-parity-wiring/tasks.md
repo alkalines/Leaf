@@ -74,3 +74,14 @@
 - [x] 8.22 Honor the update entry setting and show update progress on the admin panel screen
 - [x] 8.23 Add the files tab to server detail
 - [x] 8.24 Load remaining interface strings from the language catalogs
+
+## 9. Audit round 3
+
+- [ ] 9.1 Check extension update sources, report available updates, and update an extension from its update source
+- [ ] 9.2 List registered task types in the schedule task UI and list server permissions in the subuser permission UI
+- [ ] 9.3 Validate schedule imports through the task type registry and enforce the task limit, task permissions, and backup limits
+- [ ] 9.4 Import the eggs chosen in the installer into the panel egg library on completion
+- [ ] 9.5 Move the remaining hardcoded interface strings into the language catalogs
+- [ ] 9.6 Support filtering and sorting on the node collection
+- [ ] 9.7 Record the new permission set in the subuser change activity record
+- [ ] 9.8 Implement backup creation, deletion, restore, and download for Incus instances
