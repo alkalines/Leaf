@@ -228,6 +228,7 @@ oauth2 = "5.0.0"
 prost = "0.14.6"
 prost-types = "0.14.6"
 rcgen = { version = "0.14.12", features = ["x509-parser"] }
+regex = "1"
 sea-orm = { version = "2.0.4", features = ["sqlx-postgres", "runtime-tokio-rustls", "macros"] }
 sea-orm-migration = "2.0.4"
 sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls-ring"] }

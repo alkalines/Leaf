@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{NodeId, ServerId};
+use leaf_kernel::id::{EggId, NodeId, ServerId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -107,6 +107,12 @@ pub struct Server {
     vnc_keymap: String,
     #[serde(default)]
     vnc_password_ciphertext: Option<String>,
+    #[serde(default)]
+    egg_id: Option<EggId>,
+    #[serde(default)]
+    startup: Option<String>,
+    #[serde(default)]
+    egg_variables: BTreeMap<String, String>,
 }
 
 impl Server {
@@ -172,6 +178,9 @@ impl Server {
             pending_node: None,
             vnc_keymap: "en-us".to_owned(),
             vnc_password_ciphertext: None,
+            egg_id: None,
+            startup: None,
+            egg_variables: BTreeMap::new(),
         })
     }
 
@@ -394,6 +403,50 @@ impl Server {
     /// Returns [`DomainError::Validation`] when the image is blank.
     pub fn set_image(&mut self, image: impl Into<String>) -> Result<(), DomainError> {
         self.spec.set_image(image)
+    }
+
+    /// The egg this server was created from, when any.
+    #[must_use]
+    pub fn egg_id(&self) -> Option<EggId> {
+        self.egg_id
+    }
+
+    /// Record the egg the server uses.
+    pub fn set_egg_id(&mut self, egg_id: Option<EggId>) {
+        self.egg_id = egg_id;
+    }
+
+    /// The selected startup command, when any.
+    #[must_use]
+    pub fn startup(&self) -> Option<&str> {
+        self.startup.as_deref()
+    }
+
+    /// Replace the selected startup command.
+    pub fn set_startup(&mut self, startup: Option<String>) {
+        self.startup = startup;
+    }
+
+    /// The stored values of the egg's variables, keyed by environment name.
+    #[must_use]
+    pub fn egg_variables(&self) -> &BTreeMap<String, String> {
+        &self.egg_variables
+    }
+
+    /// The stored value of one variable, when the server has one.
+    #[must_use]
+    pub fn variable_value(&self, env_variable: &str) -> Option<&str> {
+        self.egg_variables.get(env_variable).map(String::as_str)
+    }
+
+    /// Replace the stored values of the egg's variables.
+    pub fn set_egg_variables(&mut self, values: BTreeMap<String, String>) {
+        self.egg_variables = values;
+    }
+
+    /// Store one variable value.
+    pub fn set_variable(&mut self, env_variable: impl Into<String>, value: impl Into<String>) {
+        self.egg_variables.insert(env_variable.into(), value.into());
     }
 
     /// The resource limits applied to the instance.

@@ -25,6 +25,7 @@ pub mod m20261220_000014_notifications;
 pub mod m20261220_000017_backups;
 pub mod m20261220_000018_node_connection;
 pub mod m20261220_000021_egg_catalog;
+pub mod m20261220_000022_server_startup;
 
 /// Every migration, in the order they apply.
 pub struct Migrator;
@@ -57,6 +58,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261220_000017_backups::Migration),
             Box::new(m20261220_000018_node_connection::Migration),
             Box::new(m20261220_000021_egg_catalog::Migration),
+            Box::new(m20261220_000022_server_startup::Migration),
         ]
     }
 }

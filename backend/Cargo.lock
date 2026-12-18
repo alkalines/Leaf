@@ -679,6 +679,7 @@ dependencies = [
  "async-trait",
  "domain-access",
  "domain-backups",
+ "domain-eggs",
  "domain-networking",
  "domain-nodes",
  "domain-notifications",
@@ -2550,6 +2551,7 @@ dependencies = [
  "futures",
  "jiff 1.1.1",
  "leaf-kernel",
+ "regex",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -4108,11 +4110,13 @@ dependencies = [
 name = "http-servers"
 version = "0.1.0"
 dependencies = [
+ "app-eggs",
  "app-operations",
  "app-servers",
  "app-settings",
  "axum",
  "domain-access",
+ "domain-eggs",
  "domain-media",
  "domain-nodes",
  "domain-operations",

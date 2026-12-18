@@ -70,6 +70,9 @@ pub struct Model {
     pub vnc_keymap: String,
     pub vnc_password_ciphertext: Option<String>,
     pub egg_id: Option<Uuid>,
+    pub startup: Option<String>,
+    #[sea_orm(column_type = "JsonBinary")]
+    pub egg_variables: Json,
 }
 
 /// A server points at its owner and node; the repository filters by the id

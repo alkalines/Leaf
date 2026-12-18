@@ -74,6 +74,8 @@ pub struct AppState {
     pub servers: Arc<ServerService>,
     /// Database hosts and server databases.
     pub databases: Arc<DatabaseService>,
+    /// Server startup selection, variable editing, and resolved commands.
+    pub startup: Arc<app_servers::StartupService>,
     /// Server subuser management and the server access helper.
     pub subusers: Arc<SubuserService>,
     /// Media: templates, ISOs, groups, and distributions.

@@ -9,7 +9,7 @@ use domain_servers::{
     ServerRepository, ServerSpec, ServerStatus,
 };
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{AllocationId, NodeId, OrganizationId, ServerId, UserId};
+use leaf_kernel::id::{AllocationId, EggId, NodeId, OrganizationId, ServerId, UserId};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait,
     QueryFilter, QueryOrder, Set, TransactionTrait,
@@ -98,7 +98,9 @@ impl ServerRepository for PgServerRepository {
             pending_node: Set(server.pending_node().map(|node| node.as_uuid())),
             vnc_keymap: Set(server.vnc_keymap().to_owned()),
             vnc_password_ciphertext: Set(server.vnc_password_ciphertext().map(str::to_owned)),
-            egg_id: Set(None),
+            egg_id: Set(server.egg_id().map(|id| id.as_uuid())),
+            startup: Set(server.startup().map(str::to_owned)),
+            egg_variables: Set(to_json(server.egg_variables())),
         }
         .insert(&self.connection)
         .await
@@ -184,6 +186,9 @@ impl ServerRepository for PgServerRepository {
         active.pending_node = Set(server.pending_node().map(|node| node.as_uuid()));
         active.vnc_keymap = Set(server.vnc_keymap().to_owned());
         active.vnc_password_ciphertext = Set(server.vnc_password_ciphertext().map(str::to_owned));
+        active.egg_id = Set(server.egg_id().map(|id| id.as_uuid()));
+        active.startup = Set(server.startup().map(str::to_owned));
+        active.egg_variables = Set(to_json(server.egg_variables()));
         active
             .update(&self.connection)
             .await
@@ -577,6 +582,9 @@ fn to_domain(row: server::Model) -> Result<Server, DomainError> {
         row.pending_node.map(NodeId::from_uuid),
     )?;
     server.restore_vnc(row.vnc_keymap, row.vnc_password_ciphertext);
+    server.set_egg_id(row.egg_id.map(EggId::from_uuid));
+    server.set_startup(row.startup);
+    server.set_egg_variables(from_json(&row.egg_variables));
     Ok(server)
 }
 

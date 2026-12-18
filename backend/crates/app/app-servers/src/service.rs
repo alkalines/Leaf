@@ -145,6 +145,12 @@ pub struct NewServer {
     pub ipv6: bool,
     /// Resource limits applied to the instance.
     pub resource_limits: domain_servers::ResourceLimits,
+    /// The egg the server uses, when it is a game server.
+    pub egg_id: Option<leaf_kernel::id::EggId>,
+    /// The selected startup command, when any.
+    pub startup: Option<String>,
+    /// Initial values of the egg's variables.
+    pub egg_variables: std::collections::BTreeMap<String, String>,
     /// Feature quotas the server carries.
     pub feature_limits: domain_servers::FeatureLimits,
 }
@@ -442,6 +448,9 @@ impl ServerService {
                 .set_bandwidth_limit(domain_servers::BandwidthLimitGb::from_gb(new.bandwidth_gb)?);
         }
         server.set_resource_limits(new.resource_limits);
+        server.set_egg_id(new.egg_id);
+        server.set_startup(new.startup);
+        server.set_egg_variables(new.egg_variables);
         server.set_feature_limits(new.feature_limits);
 
         self.addresses

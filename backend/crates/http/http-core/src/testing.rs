@@ -646,6 +646,12 @@ impl Harness {
             catalog_cache.clone(),
             Arc::new(JsonEggDocumentImporter),
         ));
+        let startup_service = Arc::new(app_servers::StartupService::new(
+            server_service.clone(),
+            egg_repo.clone(),
+            egg_variables.clone(),
+            activity_service.clone(),
+        ));
 
         let webhook_service = Arc::new(app_operations::WebhookService::new(
             Arc::new(domain_operations::fakes::InMemoryWebhookRepository::default()),
@@ -681,6 +687,7 @@ impl Harness {
                 notifications: notifications.clone(),
                 nodes: node_service,
                 servers: server_service,
+                startup: startup_service,
                 subusers: subuser_service,
                 media,
                 storage,

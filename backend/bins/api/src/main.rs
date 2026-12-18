@@ -28,7 +28,7 @@ use app_notifications::{NotificationService, PanelNotificationSettings};
 use app_operations::OperationsService;
 use app_organizations::OrganizationService;
 use app_platform::{PanelPorts, PanelService, PlatformService, ToolsService};
-use app_servers::{ScheduleService, ServerService};
+use app_servers::{ScheduleService, ServerService, StartupService};
 use app_settings::{SettingsEnvironment, SettingsService};
 use app_sso::{SsoPorts, SsoService};
 use app_storage::StorageService;
@@ -692,9 +692,11 @@ async fn build_state(
         activity_service.clone(),
         Arc::clone(&clock),
     ));
+    let egg_repo = Arc::new(PgEggRepository::new(connection.clone()));
+    let egg_variables = Arc::new(PgEggVariableRepository::new(connection.clone()));
     let eggs = Arc::new(EggService::new(
-        Arc::new(PgEggRepository::new(connection.clone())),
-        Arc::new(PgEggVariableRepository::new(connection.clone())),
+        egg_repo.clone(),
+        egg_variables.clone(),
         Arc::new(PgEggUsage::new(connection.clone())),
     ));
     let egg_catalog = Arc::new(EggCatalogService::new(
@@ -718,6 +720,12 @@ async fn build_state(
         Arc::new(PgVpcRepository::new(connection.clone())),
         audit_logs.clone(),
         Arc::new(PgPassthroughDeviceRepository::new(connection.clone())),
+        activity_service.clone(),
+    ));
+    let startup_service = Arc::new(StartupService::new(
+        server_service.clone(),
+        egg_repo,
+        egg_variables,
         activity_service.clone(),
     ));
     let sftp_credentials = Arc::new(PgSftpCredentialRepository::new(connection.clone()));
@@ -969,6 +977,7 @@ async fn build_state(
         notifications: notifications.clone(),
         nodes: node_service,
         servers: server_service,
+        startup: startup_service,
         subusers: subuser_service,
         media,
         storage,

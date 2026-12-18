@@ -7,6 +7,7 @@ pub mod console;
 pub mod lifecycle;
 
 pub mod schedules;
+pub mod startup;
 
 use std::sync::Arc;
 
@@ -52,6 +53,12 @@ pub struct CreateServer {
     /// The image to create it from.
     #[serde(default)]
     pub image: String,
+    /// The egg the server uses, when any.
+    #[serde(default)]
+    pub egg_id: Option<String>,
+    /// The selected startup command; defaults to the egg's first command.
+    #[serde(default)]
+    pub startup: Option<String>,
     /// The OS template to create it from, when chosen.
     #[serde(default)]
     pub template_id: Option<String>,
@@ -544,6 +551,22 @@ pub async fn create(
             .map_err(ApiError::from)?,
     };
     let kind = parse_kind(&request.kind)?;
+    let egg = match request.egg_id.as_deref() {
+        Some(text) => Some(
+            state
+                .eggs
+                .get_egg(
+                    text.parse()
+                        .map_err(|_| ApiError::bad_request("malformed egg id"))?,
+                )
+                .await
+                .map_err(ApiError::from)?,
+        ),
+        None => None,
+    };
+    if request.startup.is_some() && egg.is_none() {
+        return Err(DomainError::validation("startup", "requires an egg").into());
+    }
     let actor = actor(&state, user).await?;
 
     let template = match request.template_id.as_deref() {
@@ -558,12 +581,14 @@ pub async fn create(
         if let Some(text) = request.plan_id.as_deref() {
             let plan = resolve_plan(&state, actor.clone(), text).await?;
             let resources = plan.resources();
-            let image = match &template {
-                Some(template) => template.name().to_owned(),
-                None if request.image.is_empty() => {
-                    return Err(DomainError::validation("image", "blank").into());
-                }
-                None => request.image.clone(),
+            let image = if let Some(template) = &template {
+                template.name().to_owned()
+            } else if !request.image.trim().is_empty() {
+                request.image.clone()
+            } else if let Some(egg) = &egg {
+                egg.docker_images()[0].clone()
+            } else {
+                return Err(DomainError::validation("image", "blank").into());
             };
             let spec = ServerSpec::builder()
                 .cores(resources.cores())
@@ -579,12 +604,14 @@ pub async fn create(
                 resources.bandwidth_gb(),
             )
         } else {
-            let image = match &template {
-                Some(template) => template.name().to_owned(),
-                None if request.image.trim().is_empty() => {
-                    return Err(DomainError::validation("image", "blank").into());
-                }
-                None => request.image.clone(),
+            let image = if let Some(template) = &template {
+                template.name().to_owned()
+            } else if !request.image.trim().is_empty() {
+                request.image.clone()
+            } else if let Some(egg) = &egg {
+                egg.docker_images()[0].clone()
+            } else {
+                return Err(DomainError::validation("image", "blank").into());
             };
             let spec = ServerSpec::builder()
                 .cores(request.cores)
@@ -597,6 +624,51 @@ pub async fn create(
         };
 
     enforce_user_caps(&state, actor.clone(), &spec).await?;
+    if let Some(egg) = &egg
+        && !egg
+            .docker_images()
+            .iter()
+            .any(|allowed| allowed == spec.image())
+    {
+        return Err(DomainError::validation("image", "not one of the egg's images").into());
+    }
+    let startup = match &egg {
+        Some(egg) => {
+            let selected = request
+                .startup
+                .clone()
+                .unwrap_or_else(|| egg.startup_commands()[0].clone());
+            if !egg
+                .startup_commands()
+                .iter()
+                .any(|command| command == &selected)
+            {
+                return Err(DomainError::validation(
+                    "startup",
+                    "not one of the egg's startup commands",
+                )
+                .into());
+            }
+            Some(selected)
+        }
+        None => None,
+    };
+    let egg_variables = match &egg {
+        Some(egg) => state
+            .eggs
+            .list_variables(egg.id())
+            .await
+            .map_err(ApiError::from)?
+            .into_iter()
+            .map(|variable| {
+                (
+                    variable.env_variable().to_owned(),
+                    variable.default_value().to_owned(),
+                )
+            })
+            .collect(),
+        None => std::collections::BTreeMap::new(),
+    };
     enforce_node_kind(&state, node_id, kind).await?;
 
     let template_id = template.as_ref().map(|template| template.id().as_uuid());
@@ -639,6 +711,9 @@ pub async fn create(
                 ipv6: request.ipv6,
                 resource_limits,
                 feature_limits,
+                egg_id: egg.as_ref().map(domain_eggs::Egg::id),
+                startup,
+                egg_variables,
             },
         )
         .await
@@ -891,6 +966,11 @@ pub async fn update(
             .map_err(ApiError::from)?;
     }
     if let Some(image) = changes.image {
+        state
+            .startup
+            .validate_image(&server, &image)
+            .await
+            .map_err(ApiError::from)?;
         server.set_image(image).map_err(ApiError::from)?;
         state
             .servers
@@ -2893,6 +2973,7 @@ pub fn router() -> Router<AppState> {
             axum::routing::patch(update_limits),
         )
         .merge(lifecycle::router())
+        .merge(startup::router())
         .merge(console::router())
         .merge(schedules::router())
 }
@@ -2968,7 +3049,11 @@ pub fn document() -> utoipa::openapi::OpenApi {
             schedules::update,
             schedules::remove,
             schedules::export,
-            schedules::import
+            schedules::import,
+            startup::get_startup,
+            startup::update_startup,
+            startup::update_variable,
+            startup::update_image,
         ),
         components(schemas(
             ServerView,
@@ -3023,7 +3108,12 @@ pub fn document() -> utoipa::openapi::OpenApi {
             schedules::ScheduleTaskView,
             schedules::ScheduleDocumentView,
             schedules::ScheduleTaskDocumentView,
-            schedules::ImportScheduleRequest
+            schedules::ImportScheduleRequest,
+            startup::StartupView,
+            startup::StartupVariableView,
+            startup::UpdateStartupVariableRequest,
+            startup::UpdateDockerImageRequest,
+            startup::UpdateStartupCommandRequest,
         ))
     )]
     struct Document;

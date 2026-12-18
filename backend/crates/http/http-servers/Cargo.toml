@@ -17,6 +17,7 @@ serde_json.workspace = true
 utoipa.workspace = true
 thiserror.workspace = true
 domain-nodes.workspace = true
+domain-eggs.workspace = true
 domain-servers.workspace = true
 domain-access.workspace = true
 domain-organizations.workspace = true
@@ -44,6 +45,7 @@ tower.workspace = true
 tower-sessions.workspace = true
 tokio.workspace = true
 serde_json.workspace = true
+app-eggs.workspace = true
 
 [lints]
 workspace = true

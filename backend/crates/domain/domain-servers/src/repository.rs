@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{AllocationId, NodeId, OrganizationId, ServerId, UserId};
+use leaf_kernel::id::{AllocationId, EggId, NodeId, OrganizationId, ServerId, UserId};
 
 use crate::allocation::Allocation;
 use crate::owner::ServerOwner;
@@ -257,6 +257,14 @@ async fn persists_provider_id_and_extras((repository, seed): (Arc<dyn ServerRepo
             .into_iter()
             .collect(),
     );
+    let egg_id = EggId::new();
+    stored.set_egg_id(Some(egg_id));
+    stored.set_startup(Some("java -jar server.jar".to_owned()));
+    stored.set_egg_variables(
+        [("JAVA_VERSION".to_owned(), "21".to_owned())]
+            .into_iter()
+            .collect(),
+    );
     repository.update(&stored).await.expect("update succeeds");
 
     let found = repository
@@ -270,6 +278,9 @@ async fn persists_provider_id_and_extras((repository, seed): (Arc<dyn ServerRepo
         found.extras().get("variant").map(String::as_str),
         Some("java")
     );
+    assert_eq!(found.egg_id(), Some(egg_id));
+    assert_eq!(found.startup(), Some("java -jar server.jar"));
+    assert_eq!(found.variable_value("JAVA_VERSION"), Some("21"));
 }
 
 async fn deletes_a_server((repository, seed): (Arc<dyn ServerRepository>, Seed)) {

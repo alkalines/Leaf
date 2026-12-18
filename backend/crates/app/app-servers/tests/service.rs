@@ -187,6 +187,9 @@ fn new_server(node: NodeId) -> NewServer {
         feature_limits: domain_servers::FeatureLimits::default(),
         bandwidth_gb: 0,
         ipv6: false,
+        egg_id: None,
+        startup: None,
+        egg_variables: std::collections::BTreeMap::new(),
     }
 }
 
