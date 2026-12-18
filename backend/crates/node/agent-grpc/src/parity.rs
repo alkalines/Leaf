@@ -748,10 +748,25 @@ impl NodeAgentService {
         request: v1::RestoreBackupRequest,
     ) -> Result<tonic::Response<v1::RestoreBackupResponse>, tonic::Status> {
         let id = ExternalId::new(request.provider_id);
-        if let Some(store) = request.store.as_ref() {
-            if request.backup_id.trim().is_empty() {
-                return Err(tonic::Status::invalid_argument("a backup needs an id"));
+        if !request.url.trim().is_empty() {
+            if request.store.is_some()
+                || !request.archive.trim().is_empty()
+                || !request.backup_id.trim().is_empty()
+            {
+                return Err(tonic::Status::invalid_argument(
+                    "a restore names one source",
+                ));
             }
+            let provider = self
+                .registry_ref()
+                .backups_for_instance(&id)
+                .await
+                .map_err(|error| status_from_error(&error))?;
+            provider
+                .restore_backup_from_url(&id, &request.url, request.truncate)
+                .await
+                .map_err(|error| status_from_error(&error))?;
+        } else if let Some(store) = request.store.as_ref() {
             let store =
                 backup_store_from_proto(store).map_err(|error| status_from_error(&error))?;
             store
@@ -776,7 +791,7 @@ impl NodeAgentService {
         } else {
             if request.archive.trim().is_empty() {
                 return Err(tonic::Status::invalid_argument(
-                    "a restore needs an archive or a backup store",
+                    "a restore needs an archive, a backup store, or a URL",
                 ));
             }
             let provider = self

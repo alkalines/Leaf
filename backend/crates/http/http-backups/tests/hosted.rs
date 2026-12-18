@@ -945,3 +945,108 @@ async fn extension_backup_adapter_appears_in_schemas_and_is_selectable() {
     .await;
     assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }
+#[tokio::test]
+async fn restore_from_url_and_s3_key_endpoints_and_prune_settings() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let host = create_host(&app, &fixture.admin, &[fixture.node]).await;
+    let host_id = host["id"].as_str().expect("a host id");
+    let record = server(fixture.owner_id, fixture.node, "web", 5);
+    let server_id = record.id().to_string();
+    fixture
+        .harness
+        .servers
+        .create(&record)
+        .await
+        .expect("stored");
+
+    let saved = call(
+        &app,
+        "PUT",
+        &fixture.admin,
+        "/api/v1/backups/settings",
+        Some(serde_json::json!({
+            "random_host_selection": false,
+            "throttle_limit": 0,
+            "throttle_period_seconds": 0,
+            "prune_age_seconds": 120
+        })),
+    )
+    .await;
+    assert_eq!(saved.status(), StatusCode::OK);
+    assert_eq!(json(saved).await["prune_age_seconds"], 120);
+    let refused_age = call(
+        &app,
+        "PUT",
+        &fixture.admin,
+        "/api/v1/backups/settings",
+        Some(serde_json::json!({
+            "random_host_selection": false,
+            "throttle_limit": 0,
+            "throttle_period_seconds": 0,
+            "prune_age_seconds": 0
+        })),
+    )
+    .await;
+    assert_eq!(refused_age.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let public = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &format!("/api/v1/servers/{server_id}/backups/restore-url"),
+        Some(serde_json::json!({
+            "url": "https://93.184.216.34/a.tar.gz",
+            "truncate": true
+        })),
+    )
+    .await;
+    assert_eq!(public.status(), StatusCode::OK);
+    let public = json(public).await;
+    assert_eq!(public["status"], "completed");
+    assert_eq!(public["source_url"], "https://93.184.216.34/a.tar.gz");
+
+    let private = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &format!("/api/v1/servers/{server_id}/backups/restore-url"),
+        Some(serde_json::json!({
+            "url": "http://127.0.0.1/a.tar.gz",
+            "truncate": false
+        })),
+    )
+    .await;
+    assert_eq!(private.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let refused = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &format!("/api/v1/servers/{server_id}/backups/restore-url"),
+        Some(serde_json::json!({
+            "url": "https://93.184.216.34/a.tar.gz",
+            "truncate": false
+        })),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+
+    let key = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &format!("/api/v1/servers/{server_id}/backups/restore-s3"),
+        Some(serde_json::json!({
+            "host_id": host_id,
+            "key": "keys/nightly.tar.gz",
+            "truncate": true
+        })),
+    )
+    .await;
+    assert_eq!(key.status(), StatusCode::OK);
+    let key = json(key).await;
+    assert_eq!(key["status"], "completed");
+    assert_eq!(key["host_id"], host_id);
+    assert_eq!(key["archive"], "keys/nightly.tar.gz");
+}

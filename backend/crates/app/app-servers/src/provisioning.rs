@@ -753,7 +753,13 @@ impl ProvisioningService {
                 )
                 .await;
         };
-        let outcome = if let Some(host_id) = restore.host_id() {
+        let outcome = if let Some(url) = restore.source_url() {
+            let gateway = self.gateway.clone();
+            let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
+            parity
+                .restore_backup_from_url(server.node_id(), &provider_id, url, restore.truncate())
+                .await
+        } else if let Some(host_id) = restore.host_id() {
             self.restore_from_host(server, restore, host_id, &provider_id)
                 .await
         } else {
@@ -813,9 +819,6 @@ impl ProvisioningService {
         let Some(host) = self.hosts.find_by_id(host_id).await? else {
             return Err(DomainError::not_found("backup host"));
         };
-        let Some(backup_id) = restore.backup_id() else {
-            return Err(DomainError::conflict("the restore has no backup"));
-        };
         let Some(location) = restore.archive() else {
             return Err(DomainError::conflict("the restore has no archive"));
         };
@@ -829,15 +832,21 @@ impl ProvisioningService {
         };
         let gateway = self.gateway.clone();
         let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
-        parity
-            .restore_backup_from_store(
-                server.node_id(),
-                provider_id,
-                &backup_id.to_string(),
-                &store,
-                restore.truncate(),
-            )
-            .await
+        if let Some(backup_id) = restore.backup_id() {
+            parity
+                .restore_backup_from_store(
+                    server.node_id(),
+                    provider_id,
+                    &backup_id.to_string(),
+                    &store,
+                    restore.truncate(),
+                )
+                .await
+        } else {
+            parity
+                .restore_backup_from_key(server.node_id(), provider_id, &store, restore.truncate())
+                .await
+        }
     }
 
     /// Record a failed restore on the server, its record, and its task.

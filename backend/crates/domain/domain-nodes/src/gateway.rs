@@ -1236,6 +1236,38 @@ pub trait NodeGatewayParity: Send + Sync {
         Err(DomainError::unsupported("backup restore"))
     }
 
+    /// Restore an object from a store location without a recorded backup.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve
+    /// backups.
+    async fn restore_backup_from_key(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _store: &BackupStore,
+        _truncate: bool,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("backup restore from key"))
+    }
+
+    /// Restore an archive the node downloads from a public URL.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not serve
+    /// backups.
+    async fn restore_backup_from_url(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+        _url: &str,
+        _truncate: bool,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("backup restore from URL"))
+    }
+
     /// Download a backup archive from its store.
     ///
     /// # Errors

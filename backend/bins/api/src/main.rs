@@ -869,7 +869,8 @@ async fn build_state(
             Arc::clone(&clock),
         )
         .with_notifier(notifications.clone())
-        .with_extension_points(Arc::clone(&extensions)),
+        .with_extension_points(Arc::clone(&extensions))
+        .with_host_resolver(Arc::new(panel_adapters::SystemHostResolver)),
     );
     let mut task_types = app_servers::TaskTypeRegistry::builtin();
     task_types

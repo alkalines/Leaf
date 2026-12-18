@@ -117,13 +117,19 @@ async fn main() -> anyhow::Result<()> {
         .recover_interrupted_installs()
         .await
         .context("recovering interrupted installs")?;
-    let schedule_runner = Arc::new(build_schedule_runner(&ports, backup));
+    let schedule_runner = Arc::new(build_schedule_runner(&ports, Arc::clone(&backup)));
     provisioning
         .recover_interrupted_restores()
         .await
         .context("recovering interrupted restores")?;
 
-    spawn_background(nodes, gateway, Arc::clone(&schedule_runner), &config);
+    spawn_background(
+        nodes,
+        gateway,
+        Arc::clone(&schedule_runner),
+        backup,
+        &config,
+    );
 
     tracing::info!(
         heartbeat_seconds = config.heartbeat_seconds,
@@ -174,11 +180,12 @@ async fn run_job_worker(
     worker.run().await.context("running the worker")
 }
 
-/// Start the node heartbeat and the schedule ticker.
+/// Start the node heartbeat, the schedule ticker, and the backup pruner.
 fn spawn_background(
     nodes: Arc<PgNodeRepository>,
     gateway: Arc<dyn NodeGateway>,
     schedule_runner: Arc<ScheduleRunner>,
+    backup: Arc<BackupService>,
     config: &WorkerConfig,
 ) {
     let heartbeat = Arc::new(Heartbeat {
@@ -200,6 +207,15 @@ fn spawn_background(
         let schedule_ticker = Arc::clone(&schedule_ticker);
 
         async move { schedule_ticker.run().await }
+    });
+    let pruner = Arc::new(BackupPruner {
+        service: backup,
+        interval: Duration::from_secs(config.backup_prune_seconds.max(1)),
+    });
+    tokio::spawn({
+        let pruner = Arc::clone(&pruner);
+
+        async move { pruner.run().await }
     });
 }
 
@@ -242,7 +258,8 @@ fn build_backup_service(ports: &WorkerPorts) -> Arc<BackupService> {
             )),
             Arc::new(SystemClock),
         )
-        .with_notifier(Arc::clone(&ports.notifications)),
+        .with_notifier(Arc::clone(&ports.notifications))
+        .with_host_resolver(Arc::new(panel_adapters::SystemHostResolver)),
     )
 }
 
@@ -316,6 +333,30 @@ impl ScheduleTicker {
     }
 }
 
+/// The backup pruner: every tick, fail backups left in progress past the
+/// configured prune age.
+struct BackupPruner {
+    service: Arc<BackupService>,
+    interval: Duration,
+}
+
+impl BackupPruner {
+    async fn run(&self) {
+        let mut tick = tokio::time::interval(self.interval);
+
+        loop {
+            tick.tick().await;
+
+            match self.service.prune_stale_backups().await {
+                Ok(pruned) if !pruned.is_empty() => {
+                    tracing::info!(count = pruned.len(), "pruned stale backups");
+                }
+                Ok(_) => {}
+                Err(error) => tracing::warn!(%error, "the backup pruner failed"),
+            }
+        }
+    }
+}
 /// The node heartbeat: every tick, ask each node's agent who it is and record
 /// the answer, which is what turns a node `online`.
 struct Heartbeat {

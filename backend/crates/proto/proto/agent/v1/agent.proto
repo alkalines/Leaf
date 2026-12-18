@@ -555,14 +555,17 @@ message SetRootPasswordResponse {}
 
 message RestoreBackupRequest {
   string provider_id = 1;
-  // An archive already on the node, used when no backup store is named.
+  // An archive already on the node, used when no backup store or URL is named.
   string archive = 2;
   // Whether to remove existing files before extracting the archive.
   bool truncate = 3;
-  // The panel's backup identifier, when restoring through a backup store.
+  // The panel's backup identifier, when restoring a recorded backup. Empty
+  // with a store restores the store location directly.
   string backup_id = 4;
-  // The store holding the archive; absent for a node-local archive path.
+  // The store holding the archive; absent for a node-local archive path or URL.
   BackupStore store = 5;
+  // A public archive URL to download and restore; absent otherwise.
+  string url = 6;
 }
 
 message RestoreBackupResponse {}

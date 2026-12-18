@@ -1427,6 +1427,41 @@ impl NodeGatewayParity for FakeNodeGateway {
         Ok(())
     }
 
+    async fn restore_backup_from_key(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        store: &BackupStore,
+        truncate: bool,
+    ) -> Result<(), DomainError> {
+        self.ensure_known(node)?;
+        if let Some(reason) = self.refusal() {
+            return Err(DomainError::unavailable(reason));
+        }
+        self.record(format!(
+            "restore_backup_from_key {provider_id} {} {} truncate={truncate}",
+            store.schema, store.location
+        ));
+        Ok(())
+    }
+
+    async fn restore_backup_from_url(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        url: &str,
+        truncate: bool,
+    ) -> Result<(), DomainError> {
+        self.ensure_known(node)?;
+        if let Some(reason) = self.refusal() {
+            return Err(DomainError::unavailable(reason));
+        }
+        self.record(format!(
+            "restore_backup_from_url {provider_id} {url} truncate={truncate}"
+        ));
+        Ok(())
+    }
+
     async fn download_backup(
         &self,
         node: NodeId,

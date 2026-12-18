@@ -1,5 +1,7 @@
 //! In-memory doubles for the backup repository ports, behind the `fakes` feature.
 
+use std::collections::BTreeMap;
+use std::net::IpAddr;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
@@ -16,6 +18,7 @@ use crate::ports::{
     BackupSettingsRepository, RestoreRepository, ScheduledBackup,
 };
 use crate::restore::RestoreRecord;
+use crate::source::HostResolver;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -337,5 +340,28 @@ impl RestoreRepository for InMemoryRestoreRepository {
         let mut restores = lock(&self.restores).clone();
         restores.sort_by_key(RestoreRecord::created_at);
         Ok(restores)
+    }
+}
+
+/// A [`HostResolver`] that answers from a fixed host-to-address table.
+#[derive(Debug, Default)]
+pub struct FakeHostResolver {
+    addresses: Mutex<BTreeMap<String, Vec<IpAddr>>>,
+}
+
+impl FakeHostResolver {
+    /// Resolve `host` to `addresses` for every later lookup.
+    pub fn resolve_to(&self, host: &str, addresses: Vec<IpAddr>) {
+        lock(&self.addresses).insert(host.to_ascii_lowercase(), addresses);
+    }
+}
+
+#[async_trait]
+impl HostResolver for FakeHostResolver {
+    async fn resolve(&self, host: &str, _port: u16) -> Result<Vec<IpAddr>, DomainError> {
+        lock(&self.addresses)
+            .get(&host.to_ascii_lowercase())
+            .cloned()
+            .ok_or_else(|| DomainError::validation("url", "the URL host could not be resolved"))
     }
 }

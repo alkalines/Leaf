@@ -565,39 +565,76 @@ impl agent_core::BackupProvider for WingsProvider {
 
         let adapter = backup_adapter(request.store.schema())?;
         let location = request.store.require_location()?;
+        if request.backup_id.is_empty() && request.store.schema() != STORE_S3 {
+            return Err(DomainError::validation(
+                "store",
+                "a direct restore requires an S3 store",
+            ));
+        }
         let download_url = if adapter == "s3" {
             let store = S3BackupStore::from_store(&request.store)?;
             store.presign_get(location, wings_shim::PART_URL_EXPIRY_SECONDS)?
         } else {
             String::new()
         };
+        let tracking_id = if request.backup_id.is_empty() {
+            uuid::Uuid::new_v4().to_string()
+        } else {
+            request.backup_id.clone()
+        };
+        self.run_restore(uuid, &tracking_id, adapter, request.truncate, &download_url)
+            .await
+    }
 
+    async fn restore_backup_from_url(
+        &self,
+        id: &ExternalId,
+        url: &str,
+        truncate: bool,
+    ) -> Result<(), DomainError> {
+        if url.trim().is_empty() {
+            return Err(DomainError::validation("url", "must not be blank"));
+        }
+        let uuid = uuid_of(id);
+        self.client
+            .server(uuid)
+            .await
+            .map_err(|error| domain_error(&error))?;
+        let tracking_id = uuid::Uuid::new_v4().to_string();
+        self.run_restore(uuid, &tracking_id, "s3", truncate, url)
+            .await
+    }
+}
+
+impl WingsProvider {
+    /// Ask Wings to restore one archive and wait for its report.
+    async fn run_restore(
+        &self,
+        uuid: &str,
+        tracking_id: &str,
+        adapter: &str,
+        truncate: bool,
+        download_url: &str,
+    ) -> Result<(), DomainError> {
         let subscription = self
             .shim
             .track_restore(RestoreRecord {
-                backup_id: request.backup_id.clone(),
+                backup_id: tracking_id.to_owned(),
                 server_uuid: uuid.to_owned(),
                 node_id: self.shim.node_id().to_owned(),
             })
             .await;
         if let Err(error) = self
             .client
-            .restore_backup(
-                uuid,
-                &request.backup_id,
-                adapter,
-                request.truncate,
-                &download_url,
-                None,
-            )
+            .restore_backup(uuid, tracking_id, adapter, truncate, download_url, None)
             .await
         {
-            self.shim.untrack_restore(&request.backup_id).await;
+            self.shim.untrack_restore(tracking_id).await;
             return Err(domain_error(&error));
         }
 
         let outcome = tokio::time::timeout(RESTORE_TIMEOUT, subscription.wait()).await;
-        self.shim.untrack_restore(&request.backup_id).await;
+        self.shim.untrack_restore(tracking_id).await;
         match outcome {
             Ok(Some(true)) => Ok(()),
             Ok(Some(false)) => Err(DomainError::unavailable("wings reported a failed restore")),
@@ -1455,6 +1492,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the scenario covers S3 create, recorded restore, direct key restore, and URL restore against the fake fork"
+    )]
     #[tokio::test]
     async fn s3_backups_use_presigned_parts_and_restore_urls() {
         let directory = temp_directory("s3-backup");
@@ -1532,7 +1573,7 @@ mod tests {
             &id,
             RestoreBackupRequest {
                 backup_id: "backup-1".to_owned(),
-                store: restore_store,
+                store: restore_store.clone(),
                 truncate: true,
             },
         )
@@ -1546,6 +1587,41 @@ mod tests {
             let url = sent["download_url"].as_str().expect("a download URL");
             assert!(url.starts_with("http://127.0.0.1:9000/leaf-backups/"));
             assert!(url.contains("X-Amz-Signature="));
+        }
+
+        agent_core::BackupProvider::restore_backup(
+            &provider,
+            &id,
+            RestoreBackupRequest {
+                backup_id: String::new(),
+                store: restore_store,
+                truncate: true,
+            },
+        )
+        .await
+        .expect("a direct key restore runs");
+        {
+            let state = fake.state.lock().expect("not poisoned");
+            let sent = state.last_restore.as_ref().expect("a restore request");
+            assert_eq!(sent["adapter"], "s3");
+            let url = sent["download_url"].as_str().expect("a download URL");
+            assert!(url.starts_with("http://127.0.0.1:9000/leaf-backups/"));
+        }
+
+        agent_core::BackupProvider::restore_backup_from_url(
+            &provider,
+            &id,
+            "https://example.com/a.tar.gz",
+            false,
+        )
+        .await
+        .expect("a URL restore runs");
+        {
+            let state = fake.state.lock().expect("not poisoned");
+            let sent = state.last_restore.as_ref().expect("a restore request");
+            assert_eq!(sent["adapter"], "s3");
+            assert_eq!(sent["download_url"], "https://example.com/a.tar.gz");
+            assert_eq!(sent["truncate_directory"], false);
         }
         let _ = std::fs::remove_dir_all(&directory);
     }

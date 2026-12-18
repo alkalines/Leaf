@@ -1230,6 +1230,7 @@ async fn backups_stream_completion_and_round_trip_through_the_service() {
             truncate: true,
             backup_id: "backup-1".to_owned(),
             store: Some(stored.clone()),
+            url: String::new(),
         }))
         .await
         .expect("the mock restores the backup");
@@ -1240,6 +1241,7 @@ async fn backups_stream_completion_and_round_trip_through_the_service() {
             truncate: false,
             backup_id: String::new(),
             store: None,
+            url: String::new(),
         }))
         .await
         .expect("an archive-only restore uses the lifecycle provider");
@@ -1261,6 +1263,40 @@ async fn backups_stream_completion_and_round_trip_through_the_service() {
         .await
         .expect_err("a deleted backup is gone");
     assert_eq!(status.code(), tonic::Code::NotFound);
+}
+
+#[tokio::test]
+async fn direct_key_and_url_restores_round_trip_through_the_service() {
+    let service = service();
+    let id = created_id(&service, InstanceKind::Container).await;
+    let store = v1::BackupStore {
+        schema: "s3".to_owned(),
+        configuration: std::collections::HashMap::new(),
+        location: "keys/a.tar.gz".to_owned(),
+    };
+
+    service
+        .restore_backup(tonic::Request::new(v1::RestoreBackupRequest {
+            provider_id: id.clone(),
+            archive: String::new(),
+            truncate: true,
+            backup_id: String::new(),
+            store: Some(store),
+            url: String::new(),
+        }))
+        .await
+        .expect("a direct store key restore uses the backup provider");
+    service
+        .restore_backup(tonic::Request::new(v1::RestoreBackupRequest {
+            provider_id: id.clone(),
+            archive: String::new(),
+            truncate: false,
+            backup_id: String::new(),
+            store: None,
+            url: "https://example.com/a.tar.gz".to_owned(),
+        }))
+        .await
+        .expect("a URL restore uses the backup provider");
 }
 
 #[tokio::test]

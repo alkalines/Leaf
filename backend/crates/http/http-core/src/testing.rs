@@ -40,8 +40,9 @@ use domain_access::fakes::{
 };
 use domain_access::{Permission, RoleRepository};
 use domain_backups::fakes::{
-    InMemoryBackupHostRepository, InMemoryBackupPlanRepository, InMemoryBackupRepository,
-    InMemoryBackupServerRepository, InMemoryBackupSettingsRepository, InMemoryRestoreRepository,
+    FakeHostResolver, InMemoryBackupHostRepository, InMemoryBackupPlanRepository,
+    InMemoryBackupRepository, InMemoryBackupServerRepository, InMemoryBackupSettingsRepository,
+    InMemoryRestoreRepository,
 };
 use domain_databases::fakes::{
     FakeDatabaseHost, InMemoryDatabaseHostRepository, InMemoryServerDatabaseRepository,
@@ -536,7 +537,8 @@ impl Harness {
                 Arc::clone(&clock),
             )
             .with_notifier(notifications.clone())
-            .with_extension_points(Arc::clone(&extensions)),
+            .with_extension_points(Arc::clone(&extensions))
+            .with_host_resolver(Arc::new(FakeHostResolver::default())),
         );
         let mut task_types = app_servers::TaskTypeRegistry::builtin();
         task_types

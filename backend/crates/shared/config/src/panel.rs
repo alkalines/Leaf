@@ -207,6 +207,8 @@ pub struct WorkerConfig {
     pub job_poll_interval_ms: u64,
     /// How often the worker scans for due schedules, in seconds.
     pub schedule_poll_seconds: u64,
+    /// How often the worker prunes stale in-progress backups, in seconds.
+    pub backup_prune_seconds: u64,
     /// Secret used to decrypt stored credentials, shared with the panel.
     pub secret_key: String,
     /// Where the worker writes its log files.
@@ -221,6 +223,7 @@ impl Default for WorkerConfig {
             heartbeat_seconds: 30,
             job_poll_interval_ms: 500,
             schedule_poll_seconds: 15,
+            backup_prune_seconds: 60,
             secret_key: "leaf-development-secret".to_owned(),
             log_dir: "./data/logs".to_owned(),
         }

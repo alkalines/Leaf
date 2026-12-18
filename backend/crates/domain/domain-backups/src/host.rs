@@ -312,22 +312,44 @@ impl BackupThrottle {
     }
 }
 
-/// The panel's backup host selection and creation throttle settings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+/// The default age, in seconds, after which an in-progress backup is pruned.
+pub const DEFAULT_PRUNE_AGE_SECONDS: u64 = 86_400;
+
+fn default_prune_age_seconds() -> u64 {
+    DEFAULT_PRUNE_AGE_SECONDS
+}
+
+/// The panel's backup host selection, creation throttle, and stale backup
+/// pruning settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackupSettings {
     #[serde(default)]
     random_host_selection: bool,
     #[serde(default)]
     throttle: Option<BackupThrottle>,
+    #[serde(default = "default_prune_age_seconds")]
+    prune_age_seconds: u64,
+}
+
+impl Default for BackupSettings {
+    fn default() -> Self {
+        Self {
+            random_host_selection: false,
+            throttle: None,
+            prune_age_seconds: DEFAULT_PRUNE_AGE_SECONDS,
+        }
+    }
 }
 
 impl BackupSettings {
-    /// Build settings from their two independent parts.
+    /// Build settings from their independent parts, using the default prune
+    /// age.
     #[must_use]
     pub fn new(random_host_selection: bool, throttle: Option<BackupThrottle>) -> Self {
         Self {
             random_host_selection,
             throttle,
+            prune_age_seconds: DEFAULT_PRUNE_AGE_SECONDS,
         }
     }
 
@@ -343,6 +365,12 @@ impl BackupSettings {
         self.throttle
     }
 
+    /// How long an in-progress backup may run before it is pruned.
+    #[must_use]
+    pub fn prune_age_seconds(&self) -> u64 {
+        self.prune_age_seconds
+    }
+
     /// Enable or disable random host selection.
     pub fn set_random_host_selection(&mut self, enabled: bool) {
         self.random_host_selection = enabled;
@@ -351,6 +379,22 @@ impl BackupSettings {
     /// Replace the creation throttle.
     pub fn set_throttle(&mut self, throttle: Option<BackupThrottle>) {
         self.throttle = throttle;
+    }
+
+    /// Replace the prune age.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the age is zero.
+    pub fn set_prune_age_seconds(&mut self, seconds: u64) -> Result<(), DomainError> {
+        if seconds == 0 {
+            return Err(DomainError::validation(
+                "prune_age_seconds",
+                "must be positive",
+            ));
+        }
+        self.prune_age_seconds = seconds;
+        Ok(())
     }
 }
 
@@ -429,5 +473,15 @@ mod tests {
         let throttle = BackupThrottle::new(2, 60).expect("valid");
         assert_eq!(throttle.limit(), 2);
         assert_eq!(throttle.period_seconds(), 60);
+    }
+
+    #[test]
+    fn settings_default_and_validate_the_prune_age() {
+        let settings = BackupSettings::default();
+        assert_eq!(settings.prune_age_seconds(), DEFAULT_PRUNE_AGE_SECONDS);
+        let mut settings = BackupSettings::new(false, None);
+        assert!(settings.set_prune_age_seconds(0).is_err());
+        settings.set_prune_age_seconds(60).expect("a positive age");
+        assert_eq!(settings.prune_age_seconds(), 60);
     }
 }

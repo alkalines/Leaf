@@ -688,6 +688,7 @@ impl NodeGatewayParity for AgentPool {
             truncate: false,
             backup_id: String::new(),
             store: None,
+            url: String::new(),
         };
         parity_call!(self, node, request, restore_backup).map(|_response| ())
     }
@@ -1069,6 +1070,43 @@ impl NodeGatewayParity for AgentPool {
             truncate,
             backup_id: backup_id.to_owned(),
             store: Some(store_to_proto(store)),
+            url: String::new(),
+        };
+        parity_call_mapped!(self, node, request, restore_backup, backup_error).map(|_response| ())
+    }
+
+    async fn restore_backup_from_key(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        store: &BackupStore,
+        truncate: bool,
+    ) -> Result<(), DomainError> {
+        let request = v1::RestoreBackupRequest {
+            provider_id: provider_id.to_owned(),
+            archive: String::new(),
+            truncate,
+            backup_id: String::new(),
+            store: Some(store_to_proto(store)),
+            url: String::new(),
+        };
+        parity_call_mapped!(self, node, request, restore_backup, backup_error).map(|_response| ())
+    }
+
+    async fn restore_backup_from_url(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        url: &str,
+        truncate: bool,
+    ) -> Result<(), DomainError> {
+        let request = v1::RestoreBackupRequest {
+            provider_id: provider_id.to_owned(),
+            archive: String::new(),
+            truncate,
+            backup_id: String::new(),
+            store: None,
+            url: url.to_owned(),
         };
         parity_call_mapped!(self, node, request, restore_backup, backup_error).map(|_response| ())
     }

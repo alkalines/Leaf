@@ -7,12 +7,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use app_operations::{ActivityDraft, ActivitySink};
 use domain_access::{ServerAccess, ServerPermission};
 use domain_backups::{
-    Backup, BackupCredentials, BackupHistoryEntry, BackupHost, BackupHostId, BackupHostRepository,
-    BackupHostSchema, BackupId, BackupPlan, BackupPlanId, BackupPlanRepository, BackupRepository,
-    BackupServer, BackupServerId, BackupServerKind, BackupServerRepository, BackupSettings,
-    BackupSettingsRepository, BackupStatus, BackupThrottle, BackupType, PanelDatabaseBackup,
-    RestoreId, RestoreRecord, RestoreRepository, eligible_hosts, plan_rotation,
-    redact_configuration,
+    ArchiveUrl, Backup, BackupCredentials, BackupHistoryEntry, BackupHost, BackupHostId,
+    BackupHostRepository, BackupHostSchema, BackupId, BackupPlan, BackupPlanId,
+    BackupPlanRepository, BackupRepository, BackupServer, BackupServerId, BackupServerKind,
+    BackupServerRepository, BackupSettings, BackupSettingsRepository, BackupStatus, BackupThrottle,
+    BackupType, HostResolver, PanelDatabaseBackup, RestoreId, RestoreRecord, RestoreRepository,
+    eligible_hosts, is_public_address, plan_rotation, redact_configuration,
 };
 use domain_extensions::ExtensionPointRegistry;
 use domain_nodes::{BackupStore, CreateBackupSpec, NodeGateway, NodeGatewayParity};
@@ -180,6 +180,7 @@ pub struct BackupService {
     settings: Arc<dyn BackupSettingsRepository>,
     gateway: Arc<dyn NodeGateway>,
     cipher: Arc<dyn SecretCipher>,
+    resolver: Option<Arc<dyn HostResolver>>,
     activity: Arc<dyn ActivitySink>,
     signer: Arc<TransferSigner>,
     clock: Arc<dyn Clock>,
@@ -223,6 +224,7 @@ impl BackupService {
             settings,
             gateway,
             cipher,
+            resolver: None,
             activity,
             signer,
             clock,
@@ -288,6 +290,14 @@ impl BackupService {
     #[must_use]
     pub fn with_notifier(mut self, notifier: Arc<dyn Notifier>) -> Self {
         self.notifier = Some(notifier);
+        self
+    }
+
+    /// Attach the resolver used to reject URLs that point at private
+    /// addresses.
+    #[must_use]
+    pub fn with_host_resolver(mut self, resolver: Arc<dyn HostResolver>) -> Self {
+        self.resolver = Some(resolver);
         self
     }
 
@@ -1030,6 +1040,40 @@ impl BackupService {
         Ok(settings)
     }
 
+    /// Mark every backup left in progress past the configured prune age as
+    /// failed with zero bytes so it can be deleted.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn prune_stale_backups(&self) -> Result<Vec<Backup>, DomainError> {
+        let settings = self.settings.load().await?;
+        let age = jiff::SignedDuration::from_secs(
+            i64::try_from(settings.prune_age_seconds()).unwrap_or(i64::MAX),
+        );
+        let cutoff = self.clock.now() - age;
+        let mut pruned = Vec::new();
+        for mut backup in self.backups.list_all().await? {
+            if !backup.is_in_progress() || backup.created_at() >= cutoff {
+                continue;
+            }
+            backup.mark_failed("the backup stayed in progress beyond the prune age");
+            self.backups.update(&backup).await?;
+            self.record_activity(
+                backup.created_by(),
+                "backup:fail",
+                backup.server_id(),
+                serde_json::json!({
+                    "backup": backup.id().to_string(),
+                    "reason": "pruned",
+                }),
+            )
+            .await?;
+            pruned.push(backup);
+        }
+        Ok(pruned)
+    }
+
     fn backup_store(&self, host: &BackupHost, location: &str) -> Result<BackupStore, DomainError> {
         Ok(BackupStore {
             schema: host.schema().as_str().to_owned(),
@@ -1642,10 +1686,6 @@ impl BackupService {
     /// [`DomainError::Conflict`] when the server is not installed, suspended,
     /// already restoring, locked, or otherwise busy, and propagates node
     /// failures after returning the server to its prior state.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the restore flow validates the server, records the restoring state, calls the node, and records the outcome"
-    )]
     pub async fn restore_hosted_backup(
         &self,
         actor: &BackupActor,
@@ -1669,23 +1709,7 @@ impl BackupService {
             .find_by_id(backup.server_id())
             .await?
             .ok_or_else(|| DomainError::not_found("server"))?;
-        if !server.is_installed() {
-            return Err(DomainError::conflict(
-                "a server that is not installed cannot be restored",
-            ));
-        }
-        if server.is_suspended() {
-            return Err(DomainError::conflict(
-                "a suspended server cannot be restored",
-            ));
-        }
-        if server.status() == domain_servers::ServerStatus::RestoringBackup {
-            return Err(DomainError::conflict("the server is already restoring"));
-        }
-        let provider_id = server
-            .provider_id()
-            .ok_or_else(|| DomainError::conflict("the server has no instance on its node"))?
-            .to_owned();
+        let provider_id = Self::ensure_restoreable(&server)?;
         let host_id = backup
             .host_id()
             .ok_or_else(|| DomainError::conflict("the backup has no host"))?;
@@ -1735,46 +1759,261 @@ impl BackupService {
             .await
         {
             Ok(()) => {
-                let outcome = server.complete_restore();
-                if let Err(error) = &outcome {
-                    let _ = server.fail_restore(error.to_string());
-                }
-                self.servers.update(&server).await?;
-                backup.mark_restored();
-                self.backups.update(&backup).await?;
-                restore.complete(self.clock.now())?;
-                self.restores.update(&restore).await?;
-                self.record_activity(
-                    Some(actor.user_id),
-                    "backup:restore.complete",
-                    server.id(),
-                    serde_json::json!({ "backup": backup.id().to_string() }),
-                )
-                .await?;
-                self.notify_restore(&server, outcome.map_err(|error| error.to_string()))
-                    .await;
+                self.complete_restore(actor.user_id, &mut server, &mut restore, Some(&mut backup))
+                    .await?;
                 Ok(backup)
             }
             Err(error) => {
-                let reason = error.to_string();
-                let _ = server.fail_restore(reason.clone());
-                self.servers.update(&server).await?;
-                let _ = restore.fail(error.to_string(), self.clock.now());
-                self.restores.update(&restore).await?;
-                self.record_activity(
-                    Some(actor.user_id),
-                    "backup:restore.fail",
-                    server.id(),
-                    serde_json::json!({
-                        "backup": backup.id().to_string(),
-                        "reason": reason,
-                    }),
-                )
-                .await?;
-                self.notify_restore(&server, Err(reason)).await;
+                self.fail_restore(actor.user_id, &mut server, &mut restore, error.to_string())
+                    .await?;
                 Err(error)
             }
         }
+    }
+
+    /// Restore an S3 object key from a configured backup host into a server.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Forbidden`] for a non-administrator,
+    /// [`DomainError::Validation`] for a blank key or a host that is not an
+    /// S3 host, [`DomainError::NotFound`] for an invisible server or host,
+    /// [`DomainError::Conflict`] when the server cannot be restored, and
+    /// propagates node failures after returning the server to its prior state.
+    pub async fn restore_from_s3_key(
+        &self,
+        actor: &BackupActor,
+        server_id: ServerId,
+        host_id: BackupHostId,
+        key: String,
+        truncate: bool,
+    ) -> Result<RestoreRecord, DomainError> {
+        if !actor.is_admin {
+            return Err(DomainError::Forbidden);
+        }
+        let key = key.trim().to_owned();
+        if key.is_empty() {
+            return Err(DomainError::validation("key", "must not be blank"));
+        }
+        let (mut server, provider_id) = self.restore_target(actor, server_id).await?;
+        let host = self.host(actor, host_id).await?;
+        if *host.schema() != BackupHostSchema::S3 {
+            return Err(DomainError::validation(
+                "host_id",
+                "the backup host is not an S3 host",
+            ));
+        }
+        let store = self.backup_store(&host, &key)?;
+        let now = self.clock.now();
+        server.begin_restore()?;
+        let mut restore = RestoreRecord::pending(
+            RestoreId::new(),
+            server.id(),
+            None,
+            Some(host_id),
+            Some(key.clone()),
+            truncate,
+            now,
+        );
+        self.restores.create(&restore).await?;
+        self.servers.update(&server).await?;
+        restore.start(now)?;
+        self.restores.update(&restore).await?;
+        self.record_activity(
+            Some(actor.user_id),
+            "backup:restore",
+            server.id(),
+            serde_json::json!({
+                "host": host_id.to_string(),
+                "key": key,
+                "truncate": truncate,
+            }),
+        )
+        .await?;
+
+        let gateway = self.gateway.clone();
+        let parity: &dyn NodeGatewayParity = gateway.as_ref();
+        match parity
+            .restore_backup_from_key(server.node_id(), &provider_id, &store, truncate)
+            .await
+        {
+            Ok(()) => {
+                self.complete_restore(actor.user_id, &mut server, &mut restore, None)
+                    .await?;
+                Ok(restore)
+            }
+            Err(error) => {
+                self.fail_restore(actor.user_id, &mut server, &mut restore, error.to_string())
+                    .await?;
+                Err(error)
+            }
+        }
+    }
+
+    /// Restore a public archive URL into a server.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Forbidden`] for a non-administrator,
+    /// [`DomainError::Validation`] for a malformed URL or one resolving to a
+    /// private address, [`DomainError::NotFound`] for an invisible server,
+    /// [`DomainError::Conflict`] when the server cannot be restored, and
+    /// propagates node failures after returning the server to its prior state.
+    pub async fn restore_from_url(
+        &self,
+        actor: &BackupActor,
+        server_id: ServerId,
+        url: String,
+        truncate: bool,
+    ) -> Result<RestoreRecord, DomainError> {
+        if !actor.is_admin {
+            return Err(DomainError::Forbidden);
+        }
+        let url = ArchiveUrl::parse(&url)?;
+        self.ensure_public_archive_url(&url).await?;
+        let (mut server, provider_id) = self.restore_target(actor, server_id).await?;
+        let now = self.clock.now();
+        server.begin_restore()?;
+        let mut restore = RestoreRecord::pending_url(
+            RestoreId::new(),
+            server.id(),
+            url.as_str().to_owned(),
+            truncate,
+            now,
+        );
+        self.restores.create(&restore).await?;
+        self.servers.update(&server).await?;
+        restore.start(now)?;
+        self.restores.update(&restore).await?;
+        self.record_activity(
+            Some(actor.user_id),
+            "backup:restore",
+            server.id(),
+            serde_json::json!({
+                "source": "url",
+                "truncate": truncate,
+            }),
+        )
+        .await?;
+
+        let gateway = self.gateway.clone();
+        let parity: &dyn NodeGatewayParity = gateway.as_ref();
+        match parity
+            .restore_backup_from_url(server.node_id(), &provider_id, url.as_str(), truncate)
+            .await
+        {
+            Ok(()) => {
+                self.complete_restore(actor.user_id, &mut server, &mut restore, None)
+                    .await?;
+                Ok(restore)
+            }
+            Err(error) => {
+                self.fail_restore(actor.user_id, &mut server, &mut restore, error.to_string())
+                    .await?;
+                Err(error)
+            }
+        }
+    }
+
+    fn ensure_restoreable(server: &Server) -> Result<String, DomainError> {
+        if !server.is_installed() {
+            return Err(DomainError::conflict(
+                "a server that is not installed cannot be restored",
+            ));
+        }
+        if server.is_suspended() {
+            return Err(DomainError::conflict(
+                "a suspended server cannot be restored",
+            ));
+        }
+        if server.status() == domain_servers::ServerStatus::RestoringBackup {
+            return Err(DomainError::conflict("the server is already restoring"));
+        }
+        server
+            .provider_id()
+            .map(ToOwned::to_owned)
+            .ok_or_else(|| DomainError::conflict("the server has no instance on its node"))
+    }
+
+    async fn restore_target(
+        &self,
+        actor: &BackupActor,
+        server_id: ServerId,
+    ) -> Result<(Server, String), DomainError> {
+        let server = self
+            .authorize_server(actor, server_id, ServerPermission::BackupRestore)
+            .await?;
+        let provider_id = Self::ensure_restoreable(&server)?;
+        Ok((server, provider_id))
+    }
+
+    async fn ensure_public_archive_url(&self, url: &ArchiveUrl) -> Result<(), DomainError> {
+        let Some(domain) = url.domain() else {
+            return Ok(());
+        };
+        let Some(resolver) = &self.resolver else {
+            return Err(DomainError::validation(
+                "url",
+                "the URL host could not be resolved",
+            ));
+        };
+        let addresses = resolver.resolve(domain, url.port()).await?;
+        if addresses.is_empty() || addresses.iter().any(|address| !is_public_address(*address)) {
+            return Err(DomainError::validation(
+                "url",
+                "the URL resolves to a private address",
+            ));
+        }
+        Ok(())
+    }
+
+    async fn complete_restore(
+        &self,
+        actor: UserId,
+        server: &mut Server,
+        restore: &mut RestoreRecord,
+        backup: Option<&mut Backup>,
+    ) -> Result<(), DomainError> {
+        let outcome = server.complete_restore();
+        if let Err(error) = &outcome {
+            let _ = server.fail_restore(error.to_string());
+        }
+        self.servers.update(server).await?;
+        if let Some(backup) = backup {
+            backup.mark_restored();
+            self.backups.update(backup).await?;
+        }
+        restore.complete(self.clock.now())?;
+        self.restores.update(restore).await?;
+        self.record_activity(
+            Some(actor),
+            "backup:restore.complete",
+            server.id(),
+            restore_properties(restore),
+        )
+        .await?;
+        self.notify_restore(server, outcome.map_err(|error| error.to_string()))
+            .await;
+        Ok(())
+    }
+
+    async fn fail_restore(
+        &self,
+        actor: UserId,
+        server: &mut Server,
+        restore: &mut RestoreRecord,
+        reason: String,
+    ) -> Result<(), DomainError> {
+        let _ = server.fail_restore(reason.clone());
+        self.servers.update(server).await?;
+        let _ = restore.fail(reason.clone(), self.clock.now());
+        self.restores.update(restore).await?;
+        let mut properties = restore_properties(restore);
+        properties["reason"] = serde_json::Value::String(reason.clone());
+        self.record_activity(Some(actor), "backup:restore.fail", server.id(), properties)
+            .await?;
+        self.notify_restore(server, Err(reason)).await;
+        Ok(())
     }
 
     /// Export a server's configuration document for an administrator.
@@ -1876,6 +2115,14 @@ impl BackupService {
                     || backup.created_by() == Some(actor.user_id)
             })
             .collect())
+    }
+}
+
+fn restore_properties(restore: &RestoreRecord) -> serde_json::Value {
+    if let Some(backup_id) = restore.backup_id() {
+        serde_json::json!({ "backup": backup_id.to_string() })
+    } else {
+        serde_json::json!({ "restore": restore.id().to_string() })
     }
 }
 

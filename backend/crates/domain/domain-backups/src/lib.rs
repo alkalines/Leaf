@@ -5,6 +5,7 @@ pub mod destination;
 pub mod host;
 pub mod ports;
 pub mod restore;
+pub mod source;
 
 #[cfg(feature = "fakes")]
 pub mod fakes;
@@ -17,14 +18,15 @@ pub use destination::{
     BackupServerId, BackupServerKind, BackupType, ConnectivityResult, RestoreId,
 };
 pub use host::{
-    BackupHost, BackupHostSchema, BackupSettings, BackupThrottle, eligible_hosts,
-    is_secret_configuration_key, redact_configuration,
+    BackupHost, BackupHostSchema, BackupSettings, BackupThrottle, DEFAULT_PRUNE_AGE_SECONDS,
+    eligible_hosts, is_secret_configuration_key, redact_configuration,
 };
 pub use ports::{
     BackupHostRepository, BackupPlanRepository, BackupRepository, BackupServerRepository,
     BackupSettingsRepository, RestoreRepository, ScheduledBackup,
 };
 pub use restore::{RestoreRecord, RestoreStatus};
+pub use source::{ArchiveUrl, HostResolver, is_public_address};
 
 #[cfg(feature = "fakes")]
 #[cfg(test)]

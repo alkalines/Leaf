@@ -36,6 +36,8 @@ pub struct RestoreRecord {
     #[serde(default)]
     archive: Option<String>,
     #[serde(default)]
+    source_url: Option<String>,
+    #[serde(default)]
     truncate: bool,
     status: RestoreStatus,
     #[serde(default)]
@@ -65,6 +67,7 @@ impl RestoreRecord {
             backup_id,
             host_id,
             archive,
+            source_url: None,
             truncate,
             status: RestoreStatus::Pending,
             error: None,
@@ -72,6 +75,20 @@ impl RestoreRecord {
             started_at: None,
             completed_at: None,
         }
+    }
+
+    /// Record a restore accepted from a public archive URL.
+    #[must_use]
+    pub fn pending_url(
+        id: RestoreId,
+        server_id: ServerId,
+        url: String,
+        truncate: bool,
+        created_at: jiff::Timestamp,
+    ) -> Self {
+        let mut record = Self::pending(id, server_id, None, None, None, truncate, created_at);
+        record.source_url = Some(url);
+        record
     }
 
     /// The restore identifier.
@@ -102,6 +119,11 @@ impl RestoreRecord {
     #[must_use]
     pub fn archive(&self) -> Option<&str> {
         self.archive.as_deref()
+    }
+    /// The public archive URL, when the restore downloads from a URL.
+    #[must_use]
+    pub fn source_url(&self) -> Option<&str> {
+        self.source_url.as_deref()
     }
 
     /// Whether the restore replaces existing files.
@@ -264,5 +286,19 @@ mod tests {
         assert!(restore.start(at).is_err());
         assert!(restore.complete(at).is_err());
         assert!(restore.fail("again", at).is_err());
+    }
+
+    #[test]
+    fn a_url_restore_records_its_source() {
+        let record = RestoreRecord::pending_url(
+            RestoreId::new(),
+            ServerId::new(),
+            "https://example.com/a.tar.gz".to_owned(),
+            true,
+            "2026-12-17T12:00:00Z".parse().expect("valid"),
+        );
+        assert_eq!(record.source_url(), Some("https://example.com/a.tar.gz"));
+        assert!(record.backup_id().is_none());
+        assert!(record.truncate());
     }
 }

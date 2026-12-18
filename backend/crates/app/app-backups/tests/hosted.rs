@@ -11,8 +11,9 @@ use app_backups::{
 };
 use app_operations::ActivityService;
 use domain_backups::fakes::{
-    InMemoryBackupHostRepository, InMemoryBackupPlanRepository, InMemoryBackupRepository,
-    InMemoryBackupServerRepository, InMemoryBackupSettingsRepository, InMemoryRestoreRepository,
+    FakeHostResolver, InMemoryBackupHostRepository, InMemoryBackupPlanRepository,
+    InMemoryBackupRepository, InMemoryBackupServerRepository, InMemoryBackupSettingsRepository,
+    InMemoryRestoreRepository,
 };
 use domain_backups::{
     Backup, BackupHost, BackupId, BackupRepository as _, BackupSettings, BackupStatus,
@@ -41,6 +42,7 @@ struct Fixture {
     clock: Arc<FixedClock>,
     notifier: Arc<RecordingNotifier>,
     extensions: Arc<ExtensionPointRegistry>,
+    resolver: Arc<FakeHostResolver>,
     node: NodeId,
     owner: UserId,
 }
@@ -67,6 +69,7 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
     ));
     let notifier = Arc::new(RecordingNotifier::default());
     let extensions = Arc::new(ExtensionPointRegistry::new());
+    let resolver = Arc::new(FakeHostResolver::default());
     let service = BackupService::new(
         Arc::new(InMemoryBackupServerRepository::default()),
         Arc::new(InMemoryBackupPlanRepository::default()),
@@ -84,7 +87,8 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
         clock_dyn,
     )
     .with_notifier(notifier.clone())
-    .with_extension_points(Arc::clone(&extensions));
+    .with_extension_points(Arc::clone(&extensions))
+    .with_host_resolver(resolver.clone());
     Fixture {
         service,
         backups,
@@ -94,6 +98,7 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
         clock,
         notifier,
         extensions,
+        resolver,
         node,
         owner: UserId::new(),
     }
@@ -1022,6 +1027,7 @@ async fn scheduled_backup_runs_without_a_user_actor() {
     assert_eq!(history[0].created_by(), None);
     assert_eq!(history[0].status(), &BackupStatus::Successful);
 }
+#[tokio::test]
 async fn configuration_included_keeps_startup_resources_and_egg_values() {
     let fixture = fixture();
     let mut server = store_server(&fixture, 5).await;
@@ -1199,4 +1205,265 @@ async fn extension_backup_adapter_is_selectable_for_hosts() {
         .await
         .expect_err("unregistered schema is refused");
     assert!(matches!(refused, DomainError::Validation { .. }));
+}
+
+#[tokio::test]
+async fn stale_in_progress_backups_are_pruned_and_deletable() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    let host = create_host(&fixture, vec![fixture.node]).await;
+    let mut settings = BackupSettings::new(false, None);
+    settings.set_prune_age_seconds(60).expect("a valid age");
+    fixture
+        .service
+        .save_backup_settings(&admin(), settings)
+        .await
+        .expect("settings saved");
+
+    let mut stale = Backup::new_hosted(
+        BackupId::new(),
+        server.id(),
+        host.id(),
+        "stale".to_owned(),
+        Some(fixture.owner),
+        fixture.clock.now(),
+    )
+    .expect("a valid backup");
+    stale.set_locked(true);
+    fixture.backups.create(&stale).await.expect("stored");
+    fixture.clock.advance(120);
+    let fresh = Backup::new_hosted(
+        BackupId::new(),
+        server.id(),
+        host.id(),
+        "fresh".to_owned(),
+        Some(fixture.owner),
+        fixture.clock.now(),
+    )
+    .expect("a valid backup");
+    fixture.backups.create(&fresh).await.expect("stored");
+
+    let pruned = fixture
+        .service
+        .prune_stale_backups()
+        .await
+        .expect("pruning runs");
+    assert_eq!(pruned.len(), 1);
+    assert_eq!(pruned[0].id(), stale.id());
+    let stored = fixture
+        .backups
+        .find_by_id(stale.id())
+        .await
+        .expect("lookup")
+        .expect("present");
+    assert!(
+        matches!(stored.status(), BackupStatus::Failed(_)),
+        "{:?}",
+        stored.status()
+    );
+    assert_eq!(stored.size_bytes(), 0);
+    assert!(!stored.is_locked());
+    assert!(stored.ensure_deletable().is_ok());
+
+    let untouched = fixture
+        .backups
+        .find_by_id(fresh.id())
+        .await
+        .expect("lookup")
+        .expect("present");
+    assert!(untouched.is_in_progress());
+
+    fixture
+        .service
+        .delete_backup(&admin(), stale.id())
+        .await
+        .expect("a pruned backup is deletable");
+}
+
+#[tokio::test]
+async fn restore_from_s3_key_uses_the_host_store_and_notifies() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    let host = create_host(&fixture, vec![fixture.node]).await;
+
+    let record = fixture
+        .service
+        .restore_from_s3_key(
+            &admin(),
+            server.id(),
+            host.id(),
+            "keys/nightly.tar.gz".to_owned(),
+            true,
+        )
+        .await
+        .expect("the S3 key restores");
+    assert_eq!(record.status(), domain_backups::RestoreStatus::Completed);
+    assert_eq!(record.host_id(), Some(host.id()));
+    assert_eq!(record.archive(), Some("keys/nightly.tar.gz"));
+    assert!(record.backup_id().is_none());
+    let stored = fixture
+        .servers
+        .find_by_id(server.id())
+        .await
+        .expect("lookup")
+        .expect("present");
+    assert_eq!(stored.status(), ServerStatus::Running);
+    assert!(
+        fixture.gateway.calls().iter().any(|call| {
+            call.contains("restore_backup_from_key")
+                && call.contains("s3 keys/nightly.tar.gz truncate=true")
+        }),
+        "{:?}",
+        fixture.gateway.calls()
+    );
+    let events = fixture.notifier.delivered_to(fixture.owner);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            NotificationEvent::RestoreCompleted { server_id, .. } if *server_id == server.id()
+        )),
+        "{events:?}"
+    );
+}
+
+#[tokio::test]
+async fn restore_from_public_url_downloads_and_private_addresses_are_rejected() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    fixture.resolver.resolve_to(
+        "archive.example.com",
+        vec!["93.184.216.34".parse().expect("an address")],
+    );
+    let record = fixture
+        .service
+        .restore_from_url(
+            &admin(),
+            server.id(),
+            "https://archive.example.com/a.tar.gz".to_owned(),
+            true,
+        )
+        .await
+        .expect("the URL restores");
+    assert_eq!(record.status(), domain_backups::RestoreStatus::Completed);
+    assert_eq!(
+        record.source_url(),
+        Some("https://archive.example.com/a.tar.gz")
+    );
+    assert!(
+        fixture.gateway.calls().iter().any(|call| {
+            call.contains("restore_backup_from_url")
+                && call.contains("https://archive.example.com/a.tar.gz")
+                && call.contains("truncate=true")
+        }),
+        "{:?}",
+        fixture.gateway.calls()
+    );
+    let events = fixture.notifier.delivered_to(fixture.owner);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            NotificationEvent::RestoreCompleted { server_id, .. } if *server_id == server.id()
+        )),
+        "{events:?}"
+    );
+
+    fixture.resolver.resolve_to(
+        "internal.example.com",
+        vec!["10.0.0.5".parse().expect("an address")],
+    );
+    let error = fixture
+        .service
+        .restore_from_url(
+            &admin(),
+            server.id(),
+            "https://internal.example.com/a.tar.gz".to_owned(),
+            false,
+        )
+        .await
+        .expect_err("a private resolved address is refused");
+    assert!(matches!(error, DomainError::Validation { .. }), "{error}");
+
+    let literal = fixture
+        .service
+        .restore_from_url(
+            &admin(),
+            server.id(),
+            "http://127.0.0.1/a.tar.gz".to_owned(),
+            false,
+        )
+        .await
+        .expect_err("a private literal address is refused");
+    assert!(
+        matches!(literal, DomainError::Validation { .. }),
+        "{literal}"
+    );
+
+    let refused = fixture
+        .service
+        .restore_from_url(
+            &owner_actor(&fixture),
+            server.id(),
+            "https://archive.example.com/a.tar.gz".to_owned(),
+            false,
+        )
+        .await
+        .expect_err("only an administrator restores from a URL");
+    assert!(matches!(refused, DomainError::Forbidden), "{refused}");
+    let stored = fixture
+        .servers
+        .find_by_id(server.id())
+        .await
+        .expect("lookup")
+        .expect("present");
+    assert_eq!(stored.status(), ServerStatus::Running);
+}
+
+#[tokio::test]
+async fn restore_failures_from_url_and_key_notify_with_the_reason() {
+    let node = NodeId::new();
+    let fixture = fixture_with(FakeNodeGateway::refusing(node, "archive corrupt"), node);
+    let server = store_server(&fixture, 5).await;
+    let host = create_host(&fixture, vec![node]).await;
+    fixture.resolver.resolve_to(
+        "archive.example.com",
+        vec!["93.184.216.34".parse().expect("an address")],
+    );
+
+    let error = fixture
+        .service
+        .restore_from_url(
+            &admin(),
+            server.id(),
+            "https://archive.example.com/a.tar.gz".to_owned(),
+            false,
+        )
+        .await
+        .expect_err("the node refuses the URL restore");
+    assert!(matches!(error, DomainError::Unavailable(_)), "{error}");
+    let error = fixture
+        .service
+        .restore_from_s3_key(
+            &admin(),
+            server.id(),
+            host.id(),
+            "keys/nightly.tar.gz".to_owned(),
+            false,
+        )
+        .await
+        .expect_err("the node refuses the key restore");
+    assert!(matches!(error, DomainError::Unavailable(_)), "{error}");
+
+    let events = fixture.notifier.delivered_to(fixture.owner);
+    let failures = events
+        .iter()
+        .filter(|event| matches!(event, NotificationEvent::RestoreFailed { .. }))
+        .count();
+    assert_eq!(failures, 2, "{events:?}");
+    let stored = fixture
+        .servers
+        .find_by_id(server.id())
+        .await
+        .expect("lookup")
+        .expect("present");
+    assert_eq!(stored.status(), ServerStatus::Running);
 }

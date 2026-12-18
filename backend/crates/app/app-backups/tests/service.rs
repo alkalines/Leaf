@@ -6,8 +6,9 @@ use std::sync::Arc;
 use app_backups::{BackupCompletionReport, BackupService};
 use async_trait::async_trait;
 use domain_backups::fakes::{
-    InMemoryBackupHostRepository, InMemoryBackupPlanRepository, InMemoryBackupRepository,
-    InMemoryBackupServerRepository, InMemoryBackupSettingsRepository, InMemoryRestoreRepository,
+    FakeHostResolver, InMemoryBackupHostRepository, InMemoryBackupPlanRepository,
+    InMemoryBackupRepository, InMemoryBackupServerRepository, InMemoryBackupSettingsRepository,
+    InMemoryRestoreRepository,
 };
 use domain_backups::{
     Backup, BackupId, BackupRepository, BackupServerId, BackupStatus, BackupType,
@@ -92,7 +93,8 @@ fn fixture() -> Fixture {
         signer,
         clock,
     )
-    .with_notifier(notifier.clone());
+    .with_notifier(notifier.clone())
+    .with_host_resolver(Arc::new(FakeHostResolver::default()));
 
     Fixture {
         service,
@@ -322,7 +324,8 @@ async fn restore_enqueue_failure_notifies_the_owner_with_the_reason() {
         signer,
         clock,
     )
-    .with_notifier(notifier.clone());
+    .with_notifier(notifier.clone())
+    .with_host_resolver(Arc::new(FakeHostResolver::default()));
     let server = server();
     let ServerOwner::User(owner) = server.owner() else {
         panic!("the fixture server has a user owner");

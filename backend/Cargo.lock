@@ -2518,6 +2518,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "url",
  "uuid",
  "workspace-hack",
 ]
@@ -5949,6 +5950,7 @@ dependencies = [
  "async-trait",
  "base64 0.23.1",
  "db-migration",
+ "domain-backups",
  "domain-databases",
  "domain-eggs",
  "domain-nodes",

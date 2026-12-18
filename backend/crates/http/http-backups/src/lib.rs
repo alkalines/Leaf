@@ -282,13 +282,15 @@ pub struct BackupThrottleView {
     pub period_seconds: u64,
 }
 
-/// The backup selection and throttle settings.
+/// The backup selection, throttle, and pruning settings.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct BackupSettingsView {
     /// Whether a node without an associated host may use a global host.
     pub random_host_selection: bool,
     /// The creation throttle, when configured.
     pub throttle: Option<BackupThrottleView>,
+    /// How long an in-progress backup may run before it is pruned, in seconds.
+    pub prune_age_seconds: u64,
 }
 
 /// What an administrator posts to save the backup settings.
@@ -303,6 +305,9 @@ pub struct SaveBackupSettings {
     /// The period length, in seconds.
     #[serde(default)]
     pub throttle_period_seconds: u64,
+    /// How long an in-progress backup may run before it is pruned, in seconds.
+    #[serde(default)]
+    pub prune_age_seconds: Option<u64>,
 }
 
 /// What a caller posts to request a hosted backup of a server.
@@ -333,6 +338,28 @@ pub struct UpdateBackup {
 /// What a caller posts to restore a hosted backup.
 #[derive(Debug, Clone, Default, Deserialize, ToSchema)]
 pub struct RestoreHostedBackup {
+    /// Whether to remove existing files before extracting.
+    #[serde(default)]
+    pub truncate: bool,
+}
+
+/// What an administrator posts to restore a server from a public URL.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct RestoreFromUrl {
+    /// The public archive URL.
+    pub url: String,
+    /// Whether to remove existing files before extracting.
+    #[serde(default)]
+    pub truncate: bool,
+}
+
+/// What an administrator posts to restore a server from an S3 object key.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct RestoreFromS3Key {
+    /// The backup host holding the object.
+    pub host_id: String,
+    /// The object key inside the host's bucket.
+    pub key: String,
     /// Whether to remove existing files before extracting.
     #[serde(default)]
     pub truncate: bool,
@@ -436,6 +463,8 @@ pub struct RestoreView {
     pub host_id: Option<String>,
     /// The archive location, when known.
     pub archive: Option<String>,
+    /// The public archive URL, when the restore downloads from a URL.
+    pub source_url: Option<String>,
     /// Whether existing files are removed first.
     pub truncate: bool,
     /// `pending`, `running`, `completed` or `failed`.
@@ -964,6 +993,85 @@ pub async fn restore_backup(
     Ok(Json(backup_view(&backup)))
 }
 
+/// `POST /servers/{id}/backups/restore-url`: restore a server from a public
+/// archive URL.
+///
+/// # Errors
+///
+/// Returns `403` for a non-administrator, `404` for an invisible server,
+/// `409` when the server cannot be restored, and `422` for a malformed or
+/// non-public URL.
+#[utoipa::path(
+    post,
+    path = "/api/v1/servers/{id}/backups/restore-url",
+    operation_id = "restoreServerFromUrl",
+    request_body = RestoreFromUrl,
+    params(("id" = String, description = "The server id")),
+    responses((status = 200, body = RestoreView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"), (status = 422, description = "validation"))
+)]
+pub async fn restore_server_from_url(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<RestoreFromUrl>,
+) -> Result<Json<RestoreView>, ApiError> {
+    let server_id: ServerId = id
+        .parse()
+        .map_err(|_| ApiError::bad_request("malformed server id"))?;
+    let backup_actor =
+        backup_actor_for(&state, user.id, user.is_admin, &user.permissions, server_id).await?;
+    let record = state
+        .backups
+        .restore_from_url(&backup_actor, server_id, request.url, request.truncate)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(restore_view(&record)))
+}
+
+/// `POST /servers/{id}/backups/restore-s3`: restore a server from an S3 object
+/// key on a configured host.
+///
+/// # Errors
+///
+/// Returns `403` for a non-administrator, `404` for an invisible server or
+/// host, `409` when the server cannot be restored, and `422` for a blank key
+/// or a host that is not an S3 host.
+#[utoipa::path(
+    post,
+    path = "/api/v1/servers/{id}/backups/restore-s3",
+    operation_id = "restoreServerFromS3Key",
+    request_body = RestoreFromS3Key,
+    params(("id" = String, description = "The server id")),
+    responses((status = 200, body = RestoreView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"), (status = 422, description = "validation"))
+)]
+pub async fn restore_server_from_s3_key(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<RestoreFromS3Key>,
+) -> Result<Json<RestoreView>, ApiError> {
+    let server_id: ServerId = id
+        .parse()
+        .map_err(|_| ApiError::bad_request("malformed server id"))?;
+    let host_id: BackupHostId = request
+        .host_id
+        .parse()
+        .map_err(|_| ApiError::bad_request("malformed host id"))?;
+    let backup_actor =
+        backup_actor_for(&state, user.id, user.is_admin, &user.permissions, server_id).await?;
+    let record = state
+        .backups
+        .restore_from_s3_key(
+            &backup_actor,
+            server_id,
+            host_id,
+            request.key,
+            request.truncate,
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(restore_view(&record)))
+}
 /// `GET /backups/history`: the master backup history across servers.
 ///
 /// # Errors
@@ -1165,6 +1273,7 @@ fn settings_view(settings: BackupSettings) -> BackupSettingsView {
             limit: throttle.limit(),
             period_seconds: throttle.period_seconds(),
         }),
+        prune_age_seconds: settings.prune_age_seconds(),
     }
 }
 
@@ -1417,12 +1526,15 @@ pub async fn save_backup_settings(
         )
     };
     let backup_actor = host_actor_for(&state, &actor).await?;
+    let mut settings = BackupSettings::new(request.random_host_selection, throttle);
+    if let Some(prune_age_seconds) = request.prune_age_seconds {
+        settings
+            .set_prune_age_seconds(prune_age_seconds)
+            .map_err(ApiError::from)?;
+    }
     let settings = state
         .backups
-        .save_backup_settings(
-            &backup_actor,
-            BackupSettings::new(request.random_host_selection, throttle),
-        )
+        .save_backup_settings(&backup_actor, settings)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(settings_view(settings)))
@@ -2083,6 +2195,7 @@ fn restore_view(record: &RestoreRecord) -> RestoreView {
         backup_id: record.backup_id().map(|id| id.to_string()),
         host_id: record.host_id().map(|id| id.to_string()),
         archive: record.archive().map(ToOwned::to_owned),
+        source_url: record.source_url().map(ToOwned::to_owned),
         truncate: record.truncate(),
         status: match record.status() {
             RestoreStatus::Pending => "pending",
@@ -2166,6 +2279,14 @@ pub fn router() -> Router<AppState> {
             route_post(create_server_from_backup),
         )
         .route("/api/v1/servers/{id}/restores", route_get(server_restores))
+        .route(
+            "/api/v1/servers/{id}/backups/restore-url",
+            route_post(restore_server_from_url),
+        )
+        .route(
+            "/api/v1/servers/{id}/backups/restore-s3",
+            route_post(restore_server_from_s3_key),
+        )
         .route("/api/v1/restores/{id}", route_get(get_restore))
 }
 
@@ -2186,6 +2307,8 @@ pub fn document() -> utoipa::openapi::OpenApi {
             complete_backup,
             fail_backup,
             restore_backup,
+            restore_server_from_url,
+            restore_server_from_s3_key,
             master_history,
             server_history,
             panel_backups,
@@ -2234,6 +2357,8 @@ pub fn document() -> utoipa::openapi::OpenApi {
             CreateHostedBackup,
             UpdateBackup,
             RestoreHostedBackup,
+            RestoreFromUrl,
+            RestoreFromS3Key,
             BackupDownloadView,
             FeatureLimitsView,
             ServerConfigurationView,

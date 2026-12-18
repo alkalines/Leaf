@@ -1483,8 +1483,8 @@ impl BackupProvider for MockProvider {
         }
         request.store.require_location()?;
 
-        let key = (id.clone(), request.backup_id);
-        {
+        if !request.backup_id.is_empty() {
+            let key = (id.clone(), request.backup_id);
             let backups = self
                 .backups
                 .lock()
@@ -1505,6 +1505,27 @@ impl BackupProvider for MockProvider {
         }
 
         if request.truncate {
+            self.files
+                .lock()
+                .expect("no task panics while holding it")
+                .remove(id);
+        }
+        Ok(())
+    }
+
+    async fn restore_backup_from_url(
+        &self,
+        id: &ExternalId,
+        url: &str,
+        truncate: bool,
+    ) -> Result<(), DomainError> {
+        if !self.lock().contains_key(id) {
+            return Err(DomainError::not_found("instance"));
+        }
+        if url.trim().is_empty() {
+            return Err(DomainError::validation("url", "must not be blank"));
+        }
+        if truncate {
             self.files
                 .lock()
                 .expect("no task panics while holding it")

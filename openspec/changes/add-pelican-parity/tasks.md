@@ -68,7 +68,7 @@ Personal and organization API keys and bearer authentication were delivered by `
 - [x] 7.6 Add backup hosts (encrypted configuration, schema selection, node associations, global fallback) and the backup service with limits, throttles, serialization, completion reporting, locking, rename, download, deletion, restore, and keep-backups, and verify every backup scenario
 - [x] 7.7 Add the Wings shim remote backup endpoints (presigned upload parts, completion report, restore report) that Wings calls and forward them to the agent and panel services, and verify the shim contract tests
 - [x] 7.8 Add server configuration export and import, create-from-backup/configuration, the restore lifecycle record with pending/running/completed/failed status and node-restart recovery, and the scheduled backup marker, and verify the config, create, restore-status, and scheduled-marker scenarios
-- [ ] 7.9 Add stale in-progress backup pruning, restore from S3 key and public URL with private-address rejection, backup-host node restriction and configuration visibility, and restore completion and failure notifications, and verify each scenario
+- [x] 7.9 Add stale in-progress backup pruning, restore from S3 key and public URL with private-address rejection, backup-host node restriction and configuration visibility, and restore completion and failure notifications, and verify each scenario
 - [x] 7.10 Add the Wings shim daemon endpoints (SFTP authentication, server listing and state reset, server details, install script and completion report, transfer callbacks, container status) and verify each shim scenario
 
 ## 8. Schedules

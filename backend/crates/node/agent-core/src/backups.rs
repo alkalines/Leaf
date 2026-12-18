@@ -139,7 +139,8 @@ pub struct DeleteBackupRequest {
 /// What the panel asks the node to restore.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestoreBackupRequest {
-    /// The panel's backup identifier.
+    /// The panel's backup identifier, or empty to restore the store location
+    /// directly without a recorded backup.
     pub backup_id: String,
     /// The store holding the archive, with its location set.
     pub store: BackupStore,
@@ -208,6 +209,22 @@ pub trait BackupProvider: Send + Sync {
         _request: RestoreBackupRequest,
     ) -> Result<(), DomainError> {
         Err(DomainError::unsupported("backup restore"))
+    }
+
+    /// Restore an archive the node downloads from a public URL.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the provider does not serve
+    /// URL restores, [`DomainError::NotFound`] for an unknown instance, or the
+    /// provider's own failure with the reason.
+    async fn restore_backup_from_url(
+        &self,
+        _id: &ExternalId,
+        _url: &str,
+        _truncate: bool,
+    ) -> Result<(), DomainError> {
+        Err(DomainError::unsupported("backup restore from URL"))
     }
 }
 
