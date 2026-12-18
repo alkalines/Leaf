@@ -1236,6 +1236,10 @@ export type BulkAllocationRequest = {
    */
   alias?: string | null;
   /**
+   * Whether an administrator locks every created allocation.
+   */
+  locked?: boolean | null;
+  /**
    * The optional notes for every created allocation.
    */
   notes?: string | null;
@@ -2696,6 +2700,10 @@ export type CreateServer = {
    */
   external_id?: string | null;
   /**
+   * The guest hostname, when set at creation.
+   */
+  hostname?: string | null;
+  /**
    * The image to create it from.
    */
   image?: string;
@@ -2731,6 +2739,10 @@ export type CreateServer = {
    * Whether the OOM killer is enabled.
    */
   oom_killer?: boolean | null;
+  /**
+   * The organization that owns the server, when not the caller's personal account.
+   */
+  organization_id?: string | null;
   /**
    * The VPS plan to place it on, when chosen.
    */
@@ -14166,6 +14178,14 @@ export type StatsMessage = {
    * Memory in use, in megabytes.
    */
   memory_used_mb: number;
+  /**
+   * Bytes received by the instance.
+   */
+  rx_bytes: number;
+  /**
+   * Bytes transmitted by the instance.
+   */
+  tx_bytes: number;
 };
 
 /**
@@ -16978,7 +16998,32 @@ export type RevokeApiKeyResponse =
 export type ListBackupHostsData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Only hosts whose name contains this text, ignoring case.
+     */
+    name?: string;
+    /**
+     * Only hosts using this storage schema.
+     */
+    schema?: string;
+    /**
+     * Sort key: `name`, `schema`, or `id`; defaults to `name`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/backup-hosts";
 };
 
@@ -17216,7 +17261,36 @@ export type CreateBackupResponse =
 export type ListBackupHistoryData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Only entries whose server name contains this text, ignoring case.
+     */
+    server_name?: string;
+    /**
+     * Only entries whose backup name contains this text, ignoring case.
+     */
+    name?: string;
+    /**
+     * Only entries whose backup status contains this text, ignoring case.
+     */
+    status?: string;
+    /**
+     * Sort key: `created_at`, `server_name`, `name`, `status`, or `id`; defaults to `created_at`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/backups/history";
 };
 
@@ -17362,7 +17436,32 @@ export type RecordPanelBackupResponse =
 export type ListBackupPlansData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Only plans whose name contains this text, ignoring case.
+     */
+    name?: string;
+    /**
+     * Only plans of this backup type.
+     */
+    backup_type?: string;
+    /**
+     * Sort key: `name`, `backup_type`, `scheme`, or `id`; defaults to `name`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/backups/plans";
 };
 
@@ -17457,7 +17556,32 @@ export type DeleteBackupPlanResponse =
 export type ListBackupDestinationsData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Only destinations whose name contains this text, ignoring case.
+     */
+    name?: string;
+    /**
+     * Only destinations of this storage kind.
+     */
+    kind?: string;
+    /**
+     * Sort key: `name`, `kind`, or `id`; defaults to `name`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/backups/servers";
 };
 
@@ -18031,7 +18155,32 @@ export type GetPublicBrandingResponse =
 export type ListDatabaseHostsData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Only hosts whose name contains this text, ignoring case.
+     */
+    name?: string;
+    /**
+     * Only hosts whose hostname contains this text, ignoring case.
+     */
+    hostname?: string;
+    /**
+     * Sort key: `name`, `hostname`, or `id`; defaults to `name`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/database-hosts";
 };
 
@@ -18781,6 +18930,14 @@ export type ListEggCatalogData = {
      */
     search?: string;
     /**
+     * Sort key: `name`, `identifier`, or `author`; defaults to `name`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
      * The 1-based page number.
      */
     page?: number;
@@ -18887,7 +19044,32 @@ export type RefreshEggCatalogResponse =
 export type ListEggsData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Only eggs whose name contains this text, ignoring case.
+     */
+    name?: string;
+    /**
+     * Only eggs whose identifier contains this text, ignoring case.
+     */
+    identifier?: string;
+    /**
+     * Sort key: `name`, `identifier`, `author`, or `id`; defaults to `name`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/eggs";
 };
 
@@ -21884,6 +22066,26 @@ export type ListMountsData = {
   body?: never;
   path?: never;
   query?: {
+    /**
+     * Only mounts whose name contains this text, ignoring case.
+     */
+    name?: string;
+    /**
+     * Only mounts whose target path contains this text, ignoring case.
+     */
+    target?: string;
+    /**
+     * Only mounts whose source path contains this text, ignoring case.
+     */
+    source?: string;
+    /**
+     * Sort key: `name`, `target`, `source`, or `id`; defaults to `name`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
     /**
      * The 1-based page number.
      */
@@ -25848,7 +26050,28 @@ export type GetRestoreResponse = GetRestoreResponses[keyof GetRestoreResponses];
 export type ListRolesData = {
   body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Only roles whose name contains this text, ignoring case.
+     */
+    name?: string;
+    /**
+     * Sort key: `name` or `id`; defaults to `name`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/roles";
 };
 
@@ -31226,7 +31449,28 @@ export type ListSubusersData = {
      */
     id: string;
   };
-  query?: never;
+  query?: {
+    /**
+     * Only subusers whose email contains this text, ignoring case.
+     */
+    email?: string;
+    /**
+     * Sort key: `email` or `user_id`; defaults to `email`.
+     */
+    sort?: string;
+    /**
+     * Sort direction: `asc` or `desc`; defaults to `asc`.
+     */
+    direction?: string;
+    /**
+     * The 1-based page number.
+     */
+    page?: number;
+    /**
+     * Items per page, at most 100.
+     */
+    per_page?: number;
+  };
   url: "/api/v1/servers/{id}/subusers";
 };
 

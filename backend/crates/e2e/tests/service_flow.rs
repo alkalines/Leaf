@@ -67,6 +67,7 @@ async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
     let backups = Arc::new(domain_backups::fakes::InMemoryBackupRepository::default());
     let restores = Arc::new(domain_backups::fakes::InMemoryRestoreRepository::default());
     let hosts = Arc::new(domain_backups::fakes::InMemoryBackupHostRepository::default());
+    let destinations = Arc::new(domain_backups::fakes::InMemoryBackupServerRepository::default());
     let activity_service = Arc::new(app_operations::ActivityService::new(
         Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
         Arc::new(leaf_kernel::clock::SystemClock),
@@ -109,6 +110,7 @@ async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
         Arc::new(leaf_kernel::clock::SystemClock),
         restores,
         hosts,
+        destinations,
         Arc::new(leaf_kernel::fakes::ReverseCipher),
         activity_service,
         databases.clone(),
@@ -131,6 +133,8 @@ async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
                 name: "mine".to_owned(),
                 kind: ServerKind::Container,
                 spec: spec(),
+                hostname: None,
+                organization_id: None,
                 template_id: None,
                 iso_id: None,
                 plan_id: None,
@@ -215,6 +219,7 @@ async fn a_deletion_requested_through_the_service_removes_the_instance_and_the_r
     let backups = Arc::new(domain_backups::fakes::InMemoryBackupRepository::default());
     let restores = Arc::new(domain_backups::fakes::InMemoryRestoreRepository::default());
     let hosts = Arc::new(domain_backups::fakes::InMemoryBackupHostRepository::default());
+    let destinations = Arc::new(domain_backups::fakes::InMemoryBackupServerRepository::default());
     let activity_service = Arc::new(app_operations::ActivityService::new(
         Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
         Arc::new(leaf_kernel::clock::SystemClock),
@@ -257,6 +262,7 @@ async fn a_deletion_requested_through_the_service_removes_the_instance_and_the_r
         Arc::new(leaf_kernel::clock::SystemClock),
         restores,
         hosts,
+        destinations,
         Arc::new(leaf_kernel::fakes::ReverseCipher),
         activity_service,
         databases.clone(),
@@ -279,6 +285,8 @@ async fn a_deletion_requested_through_the_service_removes_the_instance_and_the_r
                 name: "mine".to_owned(),
                 kind: ServerKind::Container,
                 spec: spec(),
+                hostname: None,
+                organization_id: None,
                 template_id: None,
                 iso_id: None,
                 plan_id: None,

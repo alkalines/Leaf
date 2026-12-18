@@ -41,6 +41,7 @@ import {
 } from "@/components/ui/table"
 import { SelectInput, SelectOption } from "@/features/admin/kit"
 import { errorMessage } from "@/features/sessions/hooks"
+import { useOrganizations } from "@/features/settings/hooks"
 import { keys, toApiError } from "@/lib/api"
 import { useTranslation } from "@/lib/i18n"
 
@@ -53,6 +54,8 @@ function ServersScreen() {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [name, setName] = useState("")
+  const [hostname, setHostname] = useState("")
+  const [organizationId, setOrganizationId] = useState("")
   const [kind, setKind] = useState("container")
   const [nodeId, setNodeId] = useState("")
   const [cores, setCores] = useState("2")
@@ -66,6 +69,7 @@ function ServersScreen() {
   const [tagFilter, setTagFilter] = useState("")
   const [kindFilter, setKindFilter] = useState("")
   const [stateFilter, setStateFilter] = useState("")
+  const organizations = useOrganizations()
 
   const filters = {
     ...(tagFilter === "" ? {} : { tag: tagFilter }),
@@ -181,6 +185,8 @@ function ServersScreen() {
           memory_mb: Number(memory),
           disk_gb: Number(disk),
           image: kind === "game" ? "pelican:vanilla" : "images:alpine/3.22",
+          ...(hostname === "" ? {} : { hostname }),
+          ...(organizationId === "" ? {} : { organization_id: organizationId }),
           ...(templateId === "" ? {} : { template_id: templateId }),
           ...(isoId === "" ? {} : { iso_id: isoId }),
           ...(planId === "" ? {} : { plan_id: planId }),
@@ -202,6 +208,8 @@ function ServersScreen() {
     onSuccess: () => {
       setOpen(false)
       setName("")
+      setHostname("")
+      setOrganizationId("")
       setTemplateId("")
       setIsoId("")
       setPlanId("")
@@ -267,6 +275,14 @@ function ServersScreen() {
                 />
               </div>
               <div className="flex flex-col gap-1.5">
+                <Label htmlFor="hostname">{t("common.hostname")}</Label>
+                <Input
+                  id="hostname"
+                  value={hostname}
+                  onChange={(event) => setHostname(event.target.value)}
+                />
+              </div>
+              <div className="flex flex-col gap-1.5">
                 <Label htmlFor="kind">{t("common.kind")}</Label>
                 <Select value={kind} onValueChange={setKind}>
                   <SelectTrigger id="kind" className="w-full">
@@ -302,6 +318,23 @@ function ServersScreen() {
                     ))}
                   </SelectContent>
                 </Select>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="organization">{t("servers.list.owner")}</Label>
+                <SelectInput
+                  id="organization"
+                  value={organizationId}
+                  onChange={setOrganizationId}
+                >
+                  <SelectOption value="">
+                    {t("servers.list.personal")}
+                  </SelectOption>
+                  {(organizations.data ?? []).map((organization) => (
+                    <SelectOption key={organization.id} value={organization.id}>
+                      {organization.name}
+                    </SelectOption>
+                  ))}
+                </SelectInput>
               </div>
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="template">{t("servers.list.template")}</Label>

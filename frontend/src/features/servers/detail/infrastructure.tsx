@@ -151,7 +151,7 @@ export function BackupsTab({ server }: { server: ServerView }) {
     },
   )
   const [destinationId, setDestinationId] = useState("")
-  const [backupType, setBackupType] = useText("manual")
+  const [backupType, setBackupType] = useText("full")
   const [downloadUrl, setDownloadUrl] = useState("")
   const [restoreUrl, setRestoreUrl] = useText()
   const [restoreTruncate, setRestoreTruncate] = useState(false)

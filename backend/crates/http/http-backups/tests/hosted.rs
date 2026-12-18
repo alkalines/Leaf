@@ -850,6 +850,7 @@ async fn server_restore_from_url_and_s3_are_rate_limited() {
     let url_path = format!("/api/v1/servers/{server_id}/backups/restore-url");
     let first = call(&app, "POST", &fixture.admin, &url_path, url.clone()).await;
     assert_eq!(first.status(), StatusCode::OK);
+    run_jobs(&fixture.harness).await;
     let limited = call(&app, "POST", &fixture.admin, &url_path, url).await;
     assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
     let problem = json(limited).await;
@@ -1138,6 +1139,10 @@ async fn extension_backup_adapter_appears_in_schemas_and_is_selectable() {
     .await;
     assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }
+#[expect(
+    clippy::too_many_lines,
+    reason = "the test covers settings validation, URL restores, S3 restores, and permission refusals"
+)]
 #[tokio::test]
 async fn restore_from_url_and_s3_key_endpoints_and_prune_settings() {
     let fixture = fixture().await;
@@ -1196,8 +1201,25 @@ async fn restore_from_url_and_s3_key_endpoints_and_prune_settings() {
     .await;
     assert_eq!(public.status(), StatusCode::OK);
     let public = json(public).await;
-    assert_eq!(public["status"], "completed");
+    assert_eq!(
+        public["status"], "running",
+        "the handler returns before the worker restores"
+    );
     assert_eq!(public["source_url"], "https://93.184.216.34/a.tar.gz");
+    let public_id = public["id"].as_str().expect("a restore id").to_owned();
+    run_jobs(&fixture.harness).await;
+    let completed = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            &format!("/api/v1/restores/{public_id}"),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(completed["status"], "completed");
 
     let private = call(
         &app,
@@ -1239,9 +1261,23 @@ async fn restore_from_url_and_s3_key_endpoints_and_prune_settings() {
     .await;
     assert_eq!(key.status(), StatusCode::OK);
     let key = json(key).await;
-    assert_eq!(key["status"], "completed");
+    assert_eq!(key["status"], "running");
     assert_eq!(key["host_id"], host_id);
     assert_eq!(key["archive"], "keys/nightly.tar.gz");
+    let key_id = key["id"].as_str().expect("a restore id").to_owned();
+    run_jobs(&fixture.harness).await;
+    let completed = json(
+        call(
+            &app,
+            "GET",
+            &fixture.admin,
+            &format!("/api/v1/restores/{key_id}"),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(completed["status"], "completed");
 }
 
 #[tokio::test]

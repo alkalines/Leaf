@@ -4,7 +4,7 @@ use leaf_kernel::error::DomainError;
 use leaf_kernel::id::ServerId;
 use serde::{Deserialize, Serialize};
 
-use crate::destination::{BackupHostId, BackupId, RestoreId};
+use crate::destination::{BackupHostId, BackupId, BackupServerId, RestoreId};
 
 /// Where a restore attempt stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,6 +33,8 @@ pub struct RestoreRecord {
     backup_id: Option<BackupId>,
     #[serde(default)]
     host_id: Option<BackupHostId>,
+    #[serde(default)]
+    destination_id: Option<BackupServerId>,
     #[serde(default)]
     archive: Option<String>,
     #[serde(default)]
@@ -68,6 +70,7 @@ impl RestoreRecord {
             server_id,
             backup_id,
             host_id,
+            destination_id: None,
             archive,
             source_url: None,
             truncate,
@@ -116,6 +119,18 @@ impl RestoreRecord {
     #[must_use]
     pub fn host_id(&self) -> Option<BackupHostId> {
         self.host_id
+    }
+
+    /// The legacy destination holding the archive, when the backup is
+    /// destination-backed.
+    #[must_use]
+    pub fn destination_id(&self) -> Option<BackupServerId> {
+        self.destination_id
+    }
+
+    /// Record the legacy destination holding the archive.
+    pub fn set_destination_id(&mut self, destination_id: Option<BackupServerId>) {
+        self.destination_id = destination_id;
     }
 
     /// The archive location on the host or node, when known.
@@ -320,5 +335,16 @@ mod tests {
         assert_eq!(record.source_url(), Some("https://example.com/a.tar.gz"));
         assert!(record.backup_id().is_none());
         assert!(record.truncate());
+    }
+
+    #[test]
+    fn a_destination_restore_records_its_destination() {
+        let mut record = record();
+        let destination = BackupServerId::new();
+        record.set_destination_id(Some(destination));
+        assert_eq!(record.destination_id(), Some(destination));
+        let serialized = serde_json::to_string(&record).expect("serializes");
+        let parsed: RestoreRecord = serde_json::from_str(&serialized).expect("deserializes");
+        assert_eq!(parsed.destination_id(), Some(destination));
     }
 }

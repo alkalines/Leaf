@@ -1342,6 +1342,66 @@
         "summary": "`GET /backup-hosts`: every backup host the administrator may see.",
         "description": "# Errors\n\nReturns `403` without backup list permission.",
         "operationId": "listBackupHosts",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "description": "Only hosts whose name contains this text, ignoring case.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "schema",
+            "in": "query",
+            "description": "Only hosts using this storage schema.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "Sort key: `name`, `schema`, or `id`; defaults to `name`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "Sort direction: `asc` or `desc`; defaults to `asc`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 100.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1637,6 +1697,75 @@
         "summary": "`GET /backups/history`: the master backup history across servers.",
         "description": "# Errors\n\nReturns `403` for a non-administrator.",
         "operationId": "listBackupHistory",
+        "parameters": [
+          {
+            "name": "server_name",
+            "in": "query",
+            "description": "Only entries whose server name contains this text, ignoring case.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "description": "Only entries whose backup name contains this text, ignoring case.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Only entries whose backup status contains this text, ignoring case.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "Sort key: `created_at`, `server_name`, `name`, `status`, or `id`; defaults to `created_at`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "Sort direction: `asc` or `desc`; defaults to `asc`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 100.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1856,6 +1985,66 @@
         "summary": "`GET /backups/plans`: every backup plan.",
         "description": "# Errors\n\nReturns `403` for a non-administrator.",
         "operationId": "listBackupPlans",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "description": "Only plans whose name contains this text, ignoring case.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "backup_type",
+            "in": "query",
+            "description": "Only plans of this backup type.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "Sort key: `name`, `backup_type`, `scheme`, or `id`; defaults to `name`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "Sort direction: `asc` or `desc`; defaults to `asc`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 100.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1953,6 +2142,66 @@
         "summary": "`GET /backups/servers`: every backup destination.",
         "description": "# Errors\n\nReturns `403` for a non-administrator.",
         "operationId": "listBackupDestinations",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "description": "Only destinations whose name contains this text, ignoring case.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Only destinations of this storage kind.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "Sort key: `name`, `kind`, or `id`; defaults to `name`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "Sort direction: `asc` or `desc`; defaults to `asc`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 100.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -2633,6 +2882,66 @@
         "summary": "`GET /database-hosts`: the database hosts the administrator may see.",
         "description": "# Errors\n\nReturns `403` for a non-administrator.",
         "operationId": "listDatabaseHosts",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "description": "Only hosts whose name contains this text, ignoring case.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hostname",
+            "in": "query",
+            "description": "Only hosts whose hostname contains this text, ignoring case.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "Sort key: `name`, `hostname`, or `id`; defaults to `name`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "Sort direction: `asc` or `desc`; defaults to `asc`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 100.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -3506,6 +3815,24 @@
             }
           },
           {
+            "name": "sort",
+            "in": "query",
+            "description": "Sort key: `name`, `identifier`, or `author`; defaults to `name`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "Sort direction: `asc` or `desc`; defaults to `asc`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "page",
             "in": "query",
             "description": "The 1-based page number.",
@@ -3634,6 +3961,66 @@
         "summary": "`GET /eggs`: every egg, with inherited configuration resolved.",
         "description": "# Errors\n\nReturns `403` for a caller without `egg list`.",
         "operationId": "listEggs",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "description": "Only eggs whose name contains this text, ignoring case.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "identifier",
+            "in": "query",
+            "description": "Only eggs whose identifier contains this text, ignoring case.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "Sort key: `name`, `identifier`, `author`, or `id`; defaults to `name`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "Sort direction: `asc` or `desc`; defaults to `asc`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 100.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -7482,10 +7869,55 @@
     "/api/v1/mounts": {
       "get": {
         "tags": [],
-        "summary": "`GET /mounts`: every mount visible to the caller.",
+        "summary": "`GET /mounts`: every mount visible to the caller, filtered and sorted.",
         "description": "# Errors\n\nReturns `403` without mount list permission.",
         "operationId": "listMounts",
         "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "description": "Only mounts whose name contains this text, ignoring case.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "target",
+            "in": "query",
+            "description": "Only mounts whose target path contains this text, ignoring case.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "description": "Only mounts whose source path contains this text, ignoring case.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "Sort key: `name`, `target`, `source`, or `id`; defaults to `name`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "Sort direction: `asc` or `desc`; defaults to `asc`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "name": "page",
             "in": "query",
@@ -12606,6 +13038,57 @@
         "summary": "`GET /roles`: every role.",
         "description": "# Errors\n\nReturns `403` without the role list permission.",
         "operationId": "listRoles",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "description": "Only roles whose name contains this text, ignoring case.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "Sort key: `name` or `id`; defaults to `name`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "Sort direction: `asc` or `desc`; defaults to `asc`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 100.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -20072,6 +20555,55 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "email",
+            "in": "query",
+            "description": "Only subusers whose email contains this text, ignoring case.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "Sort key: `email` or `user_id`; defaults to `email`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "description": "Sort direction: `asc` or `desc`; defaults to `asc`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The 1-based page number.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "description": "Items per page, at most 100.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
           }
         ],
         "responses": {
@@ -27059,6 +27591,13 @@
             ],
             "description": "The optional alias for every created allocation."
           },
+          "locked": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether an administrator locks every created allocation."
+          },
           "notes": {
             "type": [
               "string",
@@ -29166,6 +29705,13 @@
             ],
             "description": "The external identifier, when set."
           },
+          "hostname": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The guest hostname, when set at creation."
+          },
           "image": {
             "type": "string",
             "description": "The image to create it from."
@@ -29217,6 +29763,13 @@
               "null"
             ],
             "description": "Whether the OOM killer is enabled."
+          },
+          "organization_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The organization that owns the server, when not the caller's personal account."
           },
           "plan_id": {
             "type": [
@@ -45627,7 +46180,9 @@
           "memory_used_mb",
           "memory_limit_mb",
           "memory_limit_display",
-          "disk_used_gb"
+          "disk_used_gb",
+          "rx_bytes",
+          "tx_bytes"
         ],
         "properties": {
           "cpu_centi": {
@@ -45656,6 +46211,18 @@
             "type": "integer",
             "format": "int64",
             "description": "Memory in use, in megabytes.",
+            "minimum": 0
+          },
+          "rx_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes received by the instance.",
+            "minimum": 0
+          },
+          "tx_bytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes transmitted by the instance.",
             "minimum": 0
           }
         }

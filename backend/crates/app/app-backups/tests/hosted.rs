@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use app_backups::{
     BackupActor, BackupCompletionReport, BackupHostChanges, BackupService, NewBackupHost,
-    NewBackupPlan, NewHostedBackup,
+    NewBackupPlan, NewBackupServer, NewHostedBackup,
 };
 use app_operations::ActivityService;
 use domain_backups::fakes::{
@@ -17,7 +17,8 @@ use domain_backups::fakes::{
 };
 use domain_backups::{
     Backup, BackupHost, BackupId, BackupPriority, BackupRepository as _, BackupScheme,
-    BackupSettings, BackupStatus, BackupThrottle, BackupType, RestoreId, RestoreRepository as _,
+    BackupServerKind, BackupSettings, BackupStatus, BackupThrottle, BackupType, RestoreId,
+    RestoreRepository as _,
 };
 use domain_extensions::ExtensionPointRegistry;
 use domain_nodes::fakes::FakeNodeGateway;
@@ -256,6 +257,26 @@ async fn create_host(fixture: &Fixture, nodes: Vec<NodeId>) -> BackupHost {
         )
         .await
         .expect("the host is created")
+}
+
+async fn create_destination(fixture: &Fixture) -> domain_backups::BackupServer {
+    fixture
+        .service
+        .create_destination(
+            admin().user_id,
+            None,
+            NewBackupServer {
+                name: "local".to_owned(),
+                kind: BackupServerKind::Local,
+                bucket: String::new(),
+                directory: "/backups".to_owned(),
+                endpoint: None,
+                credentials: None,
+                nodes: vec![fixture.node],
+            },
+        )
+        .await
+        .expect("the destination is created")
 }
 
 fn request() -> NewHostedBackup {
@@ -1411,11 +1432,27 @@ async fn restore_from_s3_key_uses_the_host_store_and_notifies() {
             true,
         )
         .await
-        .expect("the S3 key restores");
-    assert_eq!(record.status(), domain_backups::RestoreStatus::Completed);
+        .expect("the S3 key restore is queued");
+    assert_eq!(record.status(), domain_backups::RestoreStatus::Running);
     assert_eq!(record.host_id(), Some(host.id()));
     assert_eq!(record.archive(), Some("keys/nightly.tar.gz"));
     assert!(record.backup_id().is_none());
+    assert!(
+        fixture.jobs.enqueued().iter().any(|job| matches!(
+            job,
+            domain_servers::job::Job::RestoreHosted { restore_id, .. }
+                if *restore_id == record.id().as_uuid()
+        )),
+        "the restore is queued for the worker"
+    );
+    run_jobs(&fixture).await;
+    let completed = fixture
+        .restores
+        .find_by_id(record.id())
+        .await
+        .expect("lookup")
+        .expect("present");
+    assert_eq!(completed.status(), domain_backups::RestoreStatus::Completed);
     let stored = fixture
         .servers
         .find_by_id(server.id())
@@ -1458,12 +1495,20 @@ async fn restore_from_public_url_downloads_and_private_addresses_are_rejected() 
             true,
         )
         .await
-        .expect("the URL restores");
-    assert_eq!(record.status(), domain_backups::RestoreStatus::Completed);
+        .expect("the URL restore is queued");
+    assert_eq!(record.status(), domain_backups::RestoreStatus::Running);
     assert_eq!(
         record.source_url(),
         Some("https://archive.example.com/a.tar.gz")
     );
+    run_jobs(&fixture).await;
+    let completed = fixture
+        .restores
+        .find_by_id(record.id())
+        .await
+        .expect("lookup")
+        .expect("present");
+    assert_eq!(completed.status(), domain_backups::RestoreStatus::Completed);
     assert!(
         fixture.gateway.calls().iter().any(|call| {
             call.contains("restore_backup_from_url")
@@ -1544,7 +1589,7 @@ async fn restore_failures_from_url_and_key_notify_with_the_reason() {
         vec!["93.184.216.34".parse().expect("an address")],
     );
 
-    let error = fixture
+    let record = fixture
         .service
         .restore_from_url(
             &admin(),
@@ -1553,9 +1598,10 @@ async fn restore_failures_from_url_and_key_notify_with_the_reason() {
             false,
         )
         .await
-        .expect_err("the node refuses the URL restore");
-    assert!(matches!(error, DomainError::Unavailable(_)), "{error}");
-    let error = fixture
+        .expect("the URL restore is queued");
+    assert_eq!(record.status(), domain_backups::RestoreStatus::Running);
+    run_jobs(&fixture).await;
+    let record = fixture
         .service
         .restore_from_s3_key(
             &admin(),
@@ -1565,8 +1611,9 @@ async fn restore_failures_from_url_and_key_notify_with_the_reason() {
             false,
         )
         .await
-        .expect_err("the node refuses the key restore");
-    assert!(matches!(error, DomainError::Unavailable(_)), "{error}");
+        .expect("the key restore is queued");
+    assert_eq!(record.status(), domain_backups::RestoreStatus::Running);
+    run_jobs(&fixture).await;
 
     let events = fixture.notifier.delivered_to(fixture.owner);
     let failures = events
@@ -2173,7 +2220,7 @@ async fn hosted_s3_and_url_restores_create_tasks_and_restore_the_server() {
         .expect("tasks list");
     assert_eq!(completed[0].status(), TaskStatus::Succeeded);
 
-    fixture
+    let queued_s3 = fixture
         .service
         .restore_from_s3_key(
             &admin(),
@@ -2183,7 +2230,9 @@ async fn hosted_s3_and_url_restores_create_tasks_and_restore_the_server() {
             true,
         )
         .await
-        .expect("the S3 restore completes");
+        .expect("the S3 restore is queued");
+    assert_eq!(queued_s3.status(), domain_backups::RestoreStatus::Running);
+    run_jobs(&fixture).await;
     let after_s3 = fixture
         .tasks
         .list(&TaskFilter {
@@ -2199,7 +2248,7 @@ async fn hosted_s3_and_url_restores_create_tasks_and_restore_the_server() {
         "archive.example.com",
         vec!["93.184.216.34".parse().expect("an address")],
     );
-    fixture
+    let queued_url = fixture
         .service
         .restore_from_url(
             &admin(),
@@ -2208,7 +2257,9 @@ async fn hosted_s3_and_url_restores_create_tasks_and_restore_the_server() {
             true,
         )
         .await
-        .expect("the URL restore completes");
+        .expect("the URL restore is queued");
+    assert_eq!(queued_url.status(), domain_backups::RestoreStatus::Running);
+    run_jobs(&fixture).await;
     let after_url = fixture
         .tasks
         .list(&TaskFilter {
@@ -2226,4 +2277,278 @@ async fn hosted_s3_and_url_restores_create_tasks_and_restore_the_server() {
         .expect("lookup")
         .expect("present");
     assert_eq!(stored.status(), ServerStatus::Running);
+}
+
+#[tokio::test]
+async fn legacy_manual_backup_enqueues_a_job_and_completes_on_the_node() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    let destination = create_destination(&fixture).await;
+
+    let backup = fixture
+        .service
+        .create_backup(
+            server.id(),
+            destination.id(),
+            None,
+            BackupType::Full,
+            Some(fixture.owner),
+            None,
+            fixture.clock.now(),
+        )
+        .await
+        .expect("the backup is queued");
+    assert_eq!(backup.status(), &BackupStatus::Pending);
+    assert_eq!(backup.destination_id(), Some(destination.id()));
+    let jobs = fixture.jobs.take();
+    assert_eq!(jobs.len(), 1, "one backup job is queued");
+    assert!(matches!(
+        &jobs[0],
+        domain_servers::job::Job::Backup { backup_id } if *backup_id == backup.id().as_uuid()
+    ));
+
+    fixture
+        .service
+        .run_backup(backup.id())
+        .await
+        .expect("the backup job runs");
+    let stored = fixture
+        .backups
+        .find_by_id(backup.id())
+        .await
+        .expect("lookup")
+        .expect("present");
+    assert_eq!(stored.status(), &BackupStatus::Successful);
+    assert_eq!(stored.checksum(), Some("fake-checksum"));
+    assert!(stored.size_bytes() >= 1024);
+    assert!(stored.archive_path().is_some());
+    assert!(
+        fixture
+            .gateway
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("create_backup fake-container")
+                && call.contains("node_local")),
+        "{:?}",
+        fixture.gateway.calls()
+    );
+}
+
+#[tokio::test]
+async fn legacy_backup_limit_and_concurrent_creates_are_serialized() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 1).await;
+    let destination = create_destination(&fixture).await;
+    let now = fixture.clock.now();
+
+    let (first, second) = tokio::join!(
+        fixture.service.create_backup(
+            server.id(),
+            destination.id(),
+            None,
+            BackupType::Full,
+            Some(fixture.owner),
+            None,
+            now,
+        ),
+        fixture.service.create_backup(
+            server.id(),
+            destination.id(),
+            None,
+            BackupType::Full,
+            Some(fixture.owner),
+            None,
+            now,
+        ),
+    );
+    let accepted = [first, second].into_iter().flatten().count();
+    assert_eq!(accepted, 1, "exactly one create wins the limit");
+    assert_eq!(
+        fixture
+            .backups
+            .list_by_server(server.id())
+            .await
+            .expect("lists")
+            .len(),
+        1
+    );
+
+    let zero = store_server(&fixture, 0).await;
+    let refused = fixture
+        .service
+        .create_backup(
+            zero.id(),
+            destination.id(),
+            None,
+            BackupType::Full,
+            Some(fixture.owner),
+            None,
+            now,
+        )
+        .await
+        .expect_err("a zero limit refuses backups");
+    assert!(matches!(refused, DomainError::Conflict(_)), "{refused}");
+}
+
+#[tokio::test]
+async fn scheduled_plan_targeting_a_legacy_destination_stores_there() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    let destination = create_destination(&fixture).await;
+    let plan = fixture
+        .service
+        .create_plan(
+            admin().user_id,
+            None,
+            NewBackupPlan {
+                name: "nightly".to_owned(),
+                backup_type: BackupType::Full,
+                scheme: BackupScheme::AlwaysFull,
+                frequency_cron: "0 12 * * *".to_owned(),
+                run_time: "12:00".to_owned(),
+                rotation: 2,
+                chain_rotation: None,
+                incremental_rotation: None,
+                compression: false,
+                process_priority: BackupPriority::Normal,
+                io_priority: BackupPriority::Normal,
+                io_speed_limit: 0,
+                target: Some(destination.id()),
+                host_id: None,
+                backup_limit: None,
+                restore_limit: None,
+            },
+        )
+        .await
+        .expect("the plan is created");
+
+    let created = fixture
+        .service
+        .run_due_scheduled_backups()
+        .await
+        .expect("the plan runs");
+    assert_eq!(created.len(), 1, "one server matched the plan");
+    assert_eq!(created[0].server_id(), server.id());
+    assert_eq!(created[0].plan_id(), Some(plan.id()));
+    assert_eq!(created[0].destination_id(), Some(destination.id()));
+    assert_eq!(created[0].host_id(), None);
+    assert!(created[0].is_scheduled());
+    run_jobs(&fixture).await;
+
+    let stored = fixture
+        .backups
+        .find_by_id(created[0].id())
+        .await
+        .expect("lookup")
+        .expect("present");
+    assert_eq!(stored.status(), &BackupStatus::Successful);
+    assert_eq!(stored.destination_id(), Some(destination.id()));
+    assert!(
+        fixture
+            .gateway
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("create_backup") && call.contains("node_local")),
+        "{:?}",
+        fixture.gateway.calls()
+    );
+}
+
+#[tokio::test]
+async fn legacy_destination_backup_downloads_deletes_and_restores_through_the_destination() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    let destination = create_destination(&fixture).await;
+    let queued = fixture
+        .service
+        .create_backup(
+            server.id(),
+            destination.id(),
+            None,
+            BackupType::Full,
+            Some(fixture.owner),
+            None,
+            fixture.clock.now(),
+        )
+        .await
+        .expect("the backup is queued");
+    run_jobs(&fixture).await;
+    let backup = fixture
+        .backups
+        .find_by_id(queued.id())
+        .await
+        .expect("lookup")
+        .expect("present");
+    assert_eq!(backup.status(), &BackupStatus::Successful);
+    let actor = owner_actor(&fixture);
+
+    fixture.gateway.set_backup_archive(b"legacy-bytes".to_vec());
+    let link = fixture
+        .service
+        .download_link(&actor, backup.id())
+        .await
+        .expect("the download link is minted");
+    let token = link
+        .url
+        .strip_prefix("/api/v1/signed/backups/")
+        .expect("a token");
+    let bytes = fixture
+        .service
+        .download_archive(token)
+        .await
+        .expect("the archive downloads");
+    assert_eq!(bytes, b"legacy-bytes");
+    assert!(
+        fixture
+            .gateway
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("download_backup") && call.contains("node_local")),
+        "{:?}",
+        fixture.gateway.calls()
+    );
+
+    fixture
+        .service
+        .restore(backup.id(), None)
+        .await
+        .expect("the restore is queued");
+    let restores = fixture
+        .restores
+        .list_by_server(server.id())
+        .await
+        .expect("restores list");
+    assert_eq!(restores.len(), 1);
+    assert_eq!(restores[0].destination_id(), Some(destination.id()));
+    assert!(
+        fixture
+            .jobs
+            .enqueued()
+            .iter()
+            .any(|job| matches!(job, domain_servers::job::Job::Restore { .. })),
+        "the restore job is queued"
+    );
+
+    fixture
+        .service
+        .delete_backup(&actor, backup.id())
+        .await
+        .expect("the backup deletes");
+    assert!(
+        fixture
+            .gateway
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("delete_backup") && call.contains("node_local")),
+        "{:?}",
+        fixture.gateway.calls()
+    );
+    assert!(
+        fixture
+            .backups
+            .find_by_id(backup.id())
+            .await
+            .expect("lookup")
+            .is_none()
+    );
 }

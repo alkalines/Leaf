@@ -378,6 +378,123 @@ async fn creating_a_server_returns_202_and_enqueues_provisioning() {
 }
 
 #[tokio::test]
+async fn creating_a_server_with_a_hostname_stores_it() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let body = format!(
+        r#"{{"node_id":"{}","name":"named","kind":"container","cores":1,"memory_mb":512,"disk_gb":5,"image":"images:alpine/3.22","hostname":"web-1.example.com"}}"#,
+        fixture.node
+    );
+    let response = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/servers")
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let view: serde_json::Value = serde_json::from_slice(&body).expect("a server document");
+    assert_eq!(view["hostname"], "web-1.example.com", "{view}");
+}
+
+#[tokio::test]
+async fn creating_a_server_with_an_invalid_hostname_is_422() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    let body = format!(
+        r#"{{"node_id":"{}","name":"bad","kind":"container","cores":1,"memory_mb":512,"disk_gb":5,"image":"images:alpine/3.22","hostname":"-bad.example.com"}}"#,
+        fixture.node
+    );
+    let response = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/servers")
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        fixture.harness.jobs.enqueued(),
+        Vec::<domain_servers::job::Job>::new()
+    );
+}
+
+#[tokio::test]
+async fn an_organization_owner_creates_a_server_owned_by_the_organization() {
+    let fixture = fixture().await;
+    let org = organization(&fixture.harness, fixture.owner_id, "acme").await;
+    let app = app(&fixture.harness);
+
+    let body = format!(
+        r#"{{"node_id":"{}","name":"shared","kind":"container","cores":1,"memory_mb":512,"disk_gb":5,"image":"images:alpine/3.22","organization_id":"{org}"}}"#,
+        fixture.node
+    );
+    let response = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/servers")
+            .header("cookie", &fixture.owner)
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let view: serde_json::Value = serde_json::from_slice(&body).expect("a server document");
+    assert_eq!(view["owner_type"], "organization", "{view}");
+    assert_eq!(view["organization_id"], org.to_string(), "{view}");
+}
+
+#[tokio::test]
+async fn creating_a_server_for_an_organization_without_management_is_forbidden() {
+    let fixture = fixture().await;
+    let org = organization(&fixture.harness, fixture.owner_id, "acme").await;
+    let app = app(&fixture.harness);
+
+    let body = format!(
+        r#"{{"node_id":"{}","name":"taken","kind":"container","cores":1,"memory_mb":512,"disk_gb":5,"image":"images:alpine/3.22","organization_id":"{org}"}}"#,
+        fixture.node
+    );
+    let response = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/servers")
+            .header("cookie", &fixture.stranger)
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        fixture.harness.jobs.enqueued(),
+        Vec::<domain_servers::job::Job>::new()
+    );
+}
+
+#[tokio::test]
 async fn creating_a_server_without_an_image_or_template_is_rejected() {
     let fixture = fixture().await;
     let app = app(&fixture.harness);

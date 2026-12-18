@@ -274,6 +274,7 @@ async fn the_whole_api_flow_works_against_a_fresh_stack() {
                 "memory_mb": 1024,
                 "disk_gb": 10,
                 "image": "images:alpine/3.22",
+                "backup_limit": 5,
             }),
         )
         .await;
@@ -779,20 +780,24 @@ async fn parity_backups_flow(panel: &Panel, server_id: &str) {
         "manual backup created",
     )
     .await;
-    let backup_id = backup["id"].as_str().expect("a backup id");
+    let backup_id = backup["id"].as_str().expect("a backup id").to_owned();
 
-    let completed = expect_status(
-        panel
-            .post_json(
-                &format!("/api/v1/backups/{backup_id}/complete"),
-                json!({ "archive_path": "/backups/e2e.tar.zst", "size_bytes": 4096 }),
-            )
-            .await,
-        StatusCode::OK,
-        "backup completed",
-    )
+    let completed = wait_for("the manual backup to complete", || {
+        let panel = panel;
+        let path = format!("/api/v1/backups/{backup_id}");
+
+        async move {
+            let response = panel
+                .request(reqwest::Method::GET, &path)
+                .send()
+                .await
+                .ok()?;
+            let backup: Value = response.json().await.ok()?;
+            (backup["status"] == "successful").then_some(backup)
+        }
+    })
     .await;
-    assert_eq!(completed["status"], "successful");
+    assert!(completed["size_bytes"].as_u64().expect("a size") > 0);
 
     let restored = expect_status(
         panel

@@ -5713,7 +5713,7 @@ export const deleteMediaGroup = <ThrowOnError extends boolean = false>(
   >({ url: "/api/v1/media-groups/{id}", ...options });
 
 /**
- * `GET /mounts`: every mount visible to the caller.
+ * `GET /mounts`: every mount visible to the caller, filtered and sorted.
  *
  * # Errors
  *

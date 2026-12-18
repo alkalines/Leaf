@@ -7,7 +7,9 @@ use axum::http::{Request, StatusCode};
 use axum::response::Response;
 use domain_backups::{BackupId, BackupPlanId, BackupServerId};
 use domain_nodes::NodeRepository as _;
-use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec};
+use domain_servers::{
+    FeatureLimits, Server, ServerKind, ServerOwner, ServerRepository, ServerSpec,
+};
 use http_core::testing::Harness;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
 use tower::ServiceExt;
@@ -77,7 +79,7 @@ async fn call(
 }
 
 fn server(owner: UserId, node: NodeId, name: &str) -> Server {
-    Server::new(
+    let mut server = Server::new(
         ServerId::new(),
         ServerOwner::User(owner),
         node,
@@ -91,7 +93,10 @@ fn server(owner: UserId, node: NodeId, name: &str) -> Server {
             .build()
             .expect("a valid spec"),
     )
-    .expect("a valid server")
+    .expect("a valid server");
+    server.set_provider_id(Some("fake-container".to_owned()));
+    server.set_feature_limits(FeatureLimits::new(0, 0, 5));
+    server
 }
 
 struct Fixture {
@@ -603,6 +608,15 @@ async fn a_manual_backup_completes_rotates_and_restores_only_after_success() {
     let backup = json(created).await;
     assert_eq!(backup["status"], "pending");
     let backup_id = backup["id"].as_str().expect("an id");
+    assert!(
+        fixture
+            .harness
+            .jobs
+            .enqueued()
+            .iter()
+            .any(|job| matches!(job, domain_servers::job::Job::Backup { .. })),
+        "the manual backup is queued for the worker"
+    );
 
     let early_restore = call(
         &app,
@@ -614,21 +628,48 @@ async fn a_manual_backup_completes_rotates_and_restores_only_after_success() {
     .await;
     assert_eq!(early_restore.status(), StatusCode::CONFLICT);
 
+    let backup_job = fixture
+        .harness
+        .jobs
+        .take()
+        .into_iter()
+        .find_map(|job| match job {
+            domain_servers::job::Job::Backup { backup_id } => {
+                Some(domain_backups::BackupId::from_uuid(backup_id))
+            }
+            _ => None,
+        })
+        .expect("a backup job was queued");
+    fixture
+        .harness
+        .state
+        .backups
+        .run_backup(backup_job)
+        .await
+        .expect("the backup job runs");
     let completed = call(
         &app,
-        "POST",
+        "GET",
         &fixture.admin,
-        &format!("/api/v1/backups/{backup_id}/complete"),
-        Some(serde_json::json!({
-            "archive_path": "/backups/web.tar.zst",
-            "size_bytes": 4096
-        })),
+        &format!("/api/v1/backups/{backup_id}"),
+        None,
     )
     .await;
     assert_eq!(completed.status(), StatusCode::OK);
     let completed = json(completed).await;
     assert_eq!(completed["status"], "successful");
-    assert_eq!(completed["size_bytes"], 4096);
+    assert_eq!(completed["size_bytes"], 1024);
+    assert_eq!(completed["checksum"], "fake-checksum");
+    assert!(
+        fixture
+            .harness
+            .gateway
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("create_backup fake-container") && call.contains("s3")),
+        "the node received the backup request: {:?}",
+        fixture.harness.gateway.calls()
+    );
 
     let history = json(
         call(
@@ -1354,4 +1395,86 @@ async fn the_backup_history_list_filters_sorts_and_paginates() {
     )
     .await;
     assert_eq!(unknown.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn a_server_at_its_backup_limit_refuses_another_legacy_backup() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let destination = create_destination(&app, &fixture.admin).await;
+    let destination_id = destination["id"].as_str().expect("an id");
+    let mut record = server(fixture.owner_id, fixture.node, "limited");
+    record.set_feature_limits(FeatureLimits::new(0, 0, 1));
+    fixture
+        .harness
+        .servers
+        .create(&record)
+        .await
+        .expect("stored");
+    let body = serde_json::json!({
+        "server_id": record.id().to_string(),
+        "destination_id": destination_id,
+        "backup_type": "full"
+    });
+
+    let first = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        "/api/v1/backups",
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(first.status(), StatusCode::CREATED);
+    let second = call(&app, "POST", &fixture.owner, "/api/v1/backups", Some(body)).await;
+    assert_eq!(second.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn concurrent_legacy_backups_are_serialized_by_the_limit() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let destination = create_destination(&app, &fixture.admin).await;
+    let destination_id = destination["id"].as_str().expect("an id");
+    let mut record = server(fixture.owner_id, fixture.node, "limited");
+    record.set_feature_limits(FeatureLimits::new(0, 0, 1));
+    fixture
+        .harness
+        .servers
+        .create(&record)
+        .await
+        .expect("stored");
+    let body = serde_json::json!({
+        "server_id": record.id().to_string(),
+        "destination_id": destination_id,
+        "backup_type": "full"
+    });
+
+    let (first, second) = tokio::join!(
+        call(
+            &app,
+            "POST",
+            &fixture.owner,
+            "/api/v1/backups",
+            Some(body.clone())
+        ),
+        call(&app, "POST", &fixture.owner, "/api/v1/backups", Some(body)),
+    );
+    let statuses = [first.status(), second.status()];
+    assert_eq!(
+        statuses
+            .iter()
+            .filter(|status| **status == StatusCode::CREATED)
+            .count(),
+        1,
+        "{statuses:?}"
+    );
+    assert_eq!(
+        statuses
+            .iter()
+            .filter(|status| **status == StatusCode::CONFLICT)
+            .count(),
+        1,
+        "{statuses:?}"
+    );
 }

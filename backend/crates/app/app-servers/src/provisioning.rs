@@ -11,8 +11,8 @@ use std::sync::Arc;
 use app_operations::{ActivityDraft, ActivitySink};
 
 use domain_backups::{
-    BackupHostRepository, BackupId, BackupRepository, RestoreRecord, RestoreRepository,
-    RestoreStatus,
+    BackupHostRepository, BackupId, BackupRepository, BackupServerRepository, RestoreRecord,
+    RestoreRepository, RestoreStatus,
 };
 use domain_nodes::gateway::{InstanceRequest, PowerAction as NodePowerAction};
 use domain_nodes::{BackupStore, NodeGateway};
@@ -77,6 +77,7 @@ pub struct ProvisioningService {
     backups: Arc<dyn BackupRepository>,
     restores: Arc<dyn RestoreRepository>,
     hosts: Arc<dyn BackupHostRepository>,
+    destinations: Arc<dyn BackupServerRepository>,
     cipher: Arc<dyn SecretCipher>,
     logs: Arc<dyn domain_operations::AuditLogRepository>,
     tasks: Arc<dyn domain_operations::TaskRepository>,
@@ -105,6 +106,7 @@ impl ProvisioningService {
         clock: Arc<dyn leaf_kernel::clock::Clock>,
         restores: Arc<dyn RestoreRepository>,
         hosts: Arc<dyn BackupHostRepository>,
+        destinations: Arc<dyn BackupServerRepository>,
         cipher: Arc<dyn SecretCipher>,
         activity: Arc<dyn ActivitySink>,
         databases: Arc<app_databases::DatabaseService>,
@@ -116,6 +118,7 @@ impl ProvisioningService {
             backups,
             restores,
             hosts,
+            destinations,
             cipher,
             logs,
             tasks,
@@ -967,27 +970,24 @@ impl ProvisioningService {
         if stored.status() != ServerStatus::RestoringBackup {
             return Ok(());
         }
-        let mut record = self
+        let record = self
             .restores
             .list_by_server(stored.id())
             .await?
             .into_iter()
             .rev()
             .find(RestoreRecord::is_in_progress);
-        if let Some(restore) = &mut record
-            && restore.status() == RestoreStatus::Pending
-        {
-            restore.start(self.clock.now())?;
-            self.restores.update(restore).await?;
+        if let Some(mut restore) = record {
+            if restore.status() == RestoreStatus::Pending {
+                restore.start(self.clock.now())?;
+                self.restores.update(&restore).await?;
+            }
+            return self.execute_restore(&mut stored, &mut restore).await;
         }
         let Some(provider_id) = stored.provider_id().map(ToOwned::to_owned) else {
             let reason = "the server has no instance on its node".to_owned();
             let _ = stored.fail_restore(reason.clone());
             self.servers.update(&stored).await?;
-            if let Some(restore) = &mut record {
-                let _ = restore.fail(reason.clone(), self.clock.now());
-                let _ = self.restores.update(restore).await;
-            }
             self.finish_task(
                 domain_operations::TaskType::Restore,
                 stored.id(),
@@ -1018,10 +1018,6 @@ impl ProvisioningService {
                     backup.mark_restored();
                     self.backups.update(&backup).await?;
                 }
-                if let Some(restore) = &mut record {
-                    let _ = restore.complete(self.clock.now());
-                    let _ = self.restores.update(restore).await;
-                }
                 self.finish_task(
                     domain_operations::TaskType::Restore,
                     stored.id(),
@@ -1036,10 +1032,6 @@ impl ProvisioningService {
                 let reason = error.to_string();
                 let _ = stored.fail_restore(reason.clone());
                 self.servers.update(&stored).await?;
-                if let Some(restore) = &mut record {
-                    let _ = restore.fail(reason.clone(), self.clock.now());
-                    let _ = self.restores.update(restore).await;
-                }
                 self.finish_task(
                     domain_operations::TaskType::Restore,
                     stored.id(),
@@ -1090,27 +1082,7 @@ impl ProvisioningService {
                 )
                 .await;
         };
-        let outcome = if let Some(url) = restore.source_url() {
-            let gateway = self.gateway.clone();
-            let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
-            parity
-                .restore_backup_from_url(server.node_id(), &provider_id, url, restore.truncate())
-                .await
-        } else if let Some(host_id) = restore.host_id() {
-            self.restore_from_host(server, restore, host_id, &provider_id)
-                .await
-        } else {
-            let Some(archive) = restore.archive() else {
-                return self
-                    .fail_restore_record(server, restore, "the restore has no archive".to_owned())
-                    .await;
-            };
-            let gateway = self.gateway.clone();
-            let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
-            parity
-                .restore_backup(server.node_id(), &provider_id, archive)
-                .await
-        };
+        let outcome = self.dispatch_restore(server, restore, &provider_id).await;
         match outcome {
             Ok(()) => {
                 let completed = server.complete_restore();
@@ -1165,6 +1137,82 @@ impl ProvisioningService {
         let store = BackupStore {
             schema: host.schema().as_str().to_owned(),
             configuration,
+            location: location.to_owned(),
+        };
+        let gateway = self.gateway.clone();
+        let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
+        if let Some(backup_id) = restore.backup_id() {
+            parity
+                .restore_backup_from_store(
+                    server.node_id(),
+                    provider_id,
+                    &backup_id.to_string(),
+                    &store,
+                    restore.truncate(),
+                )
+                .await
+        } else {
+            parity
+                .restore_backup_from_key(server.node_id(), provider_id, &store, restore.truncate())
+                .await
+        }
+    }
+
+    /// Ask the node to restore the archive the record names, from its URL,
+    /// backup host, legacy destination, or node-local path.
+    async fn dispatch_restore(
+        &self,
+        server: &Server,
+        restore: &RestoreRecord,
+        provider_id: &str,
+    ) -> Result<(), DomainError> {
+        let gateway = self.gateway.clone();
+        let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
+        if let Some(url) = restore.source_url() {
+            return parity
+                .restore_backup_from_url(server.node_id(), provider_id, url, restore.truncate())
+                .await;
+        }
+        if let Some(host_id) = restore.host_id() {
+            return self
+                .restore_from_host(server, restore, host_id, provider_id)
+                .await;
+        }
+        if let Some(destination_id) = restore.destination_id() {
+            return self
+                .restore_from_destination(server, restore, destination_id, provider_id)
+                .await;
+        }
+        let Some(archive) = restore.archive() else {
+            return Err(DomainError::conflict("the restore has no archive"));
+        };
+        parity
+            .restore_backup(server.node_id(), provider_id, archive)
+            .await
+    }
+
+    /// Restore a legacy destination backup archive through its destination
+    /// store.
+    async fn restore_from_destination(
+        &self,
+        server: &Server,
+        restore: &RestoreRecord,
+        destination_id: domain_backups::BackupServerId,
+        provider_id: &str,
+    ) -> Result<(), DomainError> {
+        let Some(destination) = self.destinations.find_by_id(destination_id).await? else {
+            return Err(DomainError::not_found("backup server"));
+        };
+        let Some(location) = restore.archive() else {
+            return Err(DomainError::conflict("the restore has no archive"));
+        };
+        let credentials = destination
+            .credentials_ciphertext()
+            .map(|ciphertext| self.cipher.decrypt(ciphertext))
+            .transpose()?;
+        let store = BackupStore {
+            schema: destination.store_schema().to_owned(),
+            configuration: destination.store_configuration(credentials.as_deref()),
             location: location.to_owned(),
         };
         let gateway = self.gateway.clone();

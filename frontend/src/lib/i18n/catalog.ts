@@ -160,6 +160,8 @@ export const enUS = {
   "common.open": "Open",
   "common.current": "current",
   "servers.list.title": "Servers",
+  "servers.list.owner": "Owner",
+  "servers.list.personal": "Personal",
   "servers.list.new": "New server",
   "servers.list.newDescription":
     "It is created on the node you pick and provisioned by the worker.",
@@ -2038,6 +2040,8 @@ export const ptBR = {
   "common.open": "Abrir",
   "common.current": "atual",
   "servers.list.title": "Servidores",
+  "servers.list.owner": "Proprietário",
+  "servers.list.personal": "Pessoal",
   "servers.list.new": "Novo servidor",
   "servers.list.newDescription":
     "Ele é criado no nó que você escolher e provisionado pelo worker.",

@@ -147,6 +147,12 @@ pub struct CreateServer {
     /// The selected startup command; defaults to the egg's first command.
     #[serde(default)]
     pub startup: Option<String>,
+    /// The guest hostname, when set at creation.
+    #[serde(default)]
+    pub hostname: Option<String>,
+    /// The organization that owns the server, when not the caller's personal account.
+    #[serde(default)]
+    pub organization_id: Option<String>,
     /// The OS template to create it from, when chosen.
     #[serde(default)]
     pub template_id: Option<String>,
@@ -794,6 +800,13 @@ pub async fn create(
         None => std::collections::BTreeMap::new(),
     };
     enforce_node_kind(&state, node_id, kind).await?;
+    let organization_id = match request.organization_id.as_deref() {
+        Some(text) => Some(
+            text.parse()
+                .map_err(|_| ApiError::bad_request("malformed organization id"))?,
+        ),
+        None => None,
+    };
 
     let template_id = template.as_ref().map(|template| template.id().as_uuid());
     let iso_id = match request.iso_id.as_deref() {
@@ -827,6 +840,8 @@ pub async fn create(
                 name: request.name,
                 kind,
                 spec,
+                hostname: request.hostname,
+                organization_id,
                 template_id,
                 iso_id,
                 plan_id,

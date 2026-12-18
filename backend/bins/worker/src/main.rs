@@ -417,6 +417,7 @@ fn build_provisioning_service(ports: &WorkerPorts) -> ProvisioningService {
         Arc::new(SystemClock),
         Arc::clone(&ports.restores),
         Arc::clone(&ports.hosts),
+        Arc::new(PgBackupServerRepository::new(ports.connection.clone())),
         Arc::clone(&ports.cipher),
         Arc::clone(&ports.activity),
         Arc::clone(&ports.databases),

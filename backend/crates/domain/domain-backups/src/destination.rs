@@ -1,11 +1,11 @@
 //! Backup destinations and backup plans.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
 
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::NodeId;
+use leaf_kernel::id::{NodeId, ServerId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -328,6 +328,61 @@ impl BackupServer {
     #[must_use]
     pub fn is_allowed_for(&self, node: NodeId) -> bool {
         self.nodes.is_empty() || self.nodes.contains(&node)
+    }
+
+    /// The node backup store schema that reaches this destination.
+    #[must_use]
+    pub fn store_schema(&self) -> &'static str {
+        match self.kind {
+            BackupServerKind::Local => "node_local",
+            BackupServerKind::S3 => "s3",
+            other => other.as_str(),
+        }
+    }
+
+    /// The node backup store configuration that reaches this destination.
+    ///
+    /// The decrypted credentials may be a JSON object of store settings, such
+    /// as `{"access_key":"...","secret_key":"..."}`; any other text is kept as
+    /// the store's secret for object storage or as the destination credentials.
+    #[must_use]
+    pub fn store_configuration(&self, credentials: Option<&str>) -> BTreeMap<String, String> {
+        let mut configuration = BTreeMap::new();
+        let bucket = self.bucket.trim();
+        if !bucket.is_empty() {
+            configuration.insert("bucket".to_owned(), bucket.to_owned());
+        }
+        let directory = self.directory.trim();
+        if !directory.is_empty() {
+            configuration.insert("directory".to_owned(), directory.to_owned());
+        }
+        if let Some(endpoint) = self.endpoint.as_deref().map(str::trim)
+            && !endpoint.is_empty()
+        {
+            configuration.insert("endpoint".to_owned(), endpoint.to_owned());
+        }
+        if let Some(credentials) = credentials.map(str::trim).filter(|value| !value.is_empty()) {
+            if let Ok(entries) = serde_json::from_str::<BTreeMap<String, String>>(credentials) {
+                configuration.extend(entries);
+            } else if self.kind == BackupServerKind::S3 {
+                configuration.insert("secret_key".to_owned(), credentials.to_owned());
+            } else {
+                configuration.insert("credentials".to_owned(), credentials.to_owned());
+            }
+        }
+        configuration
+    }
+
+    /// The archive location this destination stores for a server's backup.
+    #[must_use]
+    pub fn archive_location(&self, server_id: ServerId, backup_id: BackupId) -> String {
+        let archive = format!("{server_id}/{backup_id}.tar.gz");
+        let directory = self.directory.trim().trim_matches('/');
+        if self.kind == BackupServerKind::Local || directory.is_empty() {
+            archive
+        } else {
+            format!("{directory}/{archive}")
+        }
     }
 }
 
@@ -990,5 +1045,78 @@ mod tests {
         assert!(BackupServerKind::from_str("ftp").is_ok());
         assert!(BackupServerKind::from_str("backuply").is_ok());
         assert!(BackupServerKind::from_str("carrier-pigeon").is_err());
+    }
+
+    #[test]
+    fn destination_maps_to_a_node_backup_store() {
+        let local = BackupServer::new(
+            BackupServerId::new(),
+            "local".to_owned(),
+            BackupServerKind::Local,
+            String::new(),
+            "/var/backups".to_owned(),
+        )
+        .expect("valid");
+        assert_eq!(local.store_schema(), "node_local");
+        let configuration = local.store_configuration(None);
+        assert_eq!(
+            configuration.get("directory").map(String::as_str),
+            Some("/var/backups")
+        );
+        assert!(!configuration.contains_key("bucket"));
+        let server_id = ServerId::new();
+        let backup_id = BackupId::new();
+        assert_eq!(
+            local.archive_location(server_id, backup_id),
+            format!("{server_id}/{backup_id}.tar.gz")
+        );
+
+        let mut s3 = BackupServer::new(
+            BackupServerId::new(),
+            "s3".to_owned(),
+            BackupServerKind::S3,
+            "leaf-backups".to_owned(),
+            "prod".to_owned(),
+        )
+        .expect("valid");
+        s3.set_endpoint(Some("s3.example.com".to_owned()));
+        assert_eq!(s3.store_schema(), "s3");
+        let configuration =
+            s3.store_configuration(Some(r#"{"access_key":"key","secret_key":"secret"}"#));
+        assert_eq!(
+            configuration.get("bucket").map(String::as_str),
+            Some("leaf-backups")
+        );
+        assert_eq!(
+            configuration.get("endpoint").map(String::as_str),
+            Some("s3.example.com")
+        );
+        assert_eq!(
+            configuration.get("access_key").map(String::as_str),
+            Some("key")
+        );
+        assert_eq!(
+            configuration.get("secret_key").map(String::as_str),
+            Some("secret")
+        );
+        assert_eq!(
+            s3.archive_location(server_id, backup_id),
+            format!("prod/{server_id}/{backup_id}.tar.gz")
+        );
+        let opaque = s3.store_configuration(Some("s3-secret"));
+        assert_eq!(
+            opaque.get("secret_key").map(String::as_str),
+            Some("s3-secret")
+        );
+
+        let ssh = BackupServer::new(
+            BackupServerId::new(),
+            "ssh".to_owned(),
+            BackupServerKind::Ssh,
+            String::new(),
+            "/backups".to_owned(),
+        )
+        .expect("valid");
+        assert_eq!(ssh.store_schema(), "ssh");
     }
 }

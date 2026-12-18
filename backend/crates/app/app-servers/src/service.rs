@@ -140,6 +140,10 @@ pub struct NewServer {
     pub kind: ServerKind,
     /// Cores, memory, disk and image.
     pub spec: ServerSpec,
+    /// The guest hostname, when set at creation.
+    pub hostname: Option<String>,
+    /// The organization that owns the server, when not the caller.
+    pub organization_id: Option<OrganizationId>,
     /// The OS template the server is created from, when any.
     pub template_id: Option<uuid::Uuid>,
     /// The ISO the server is created from, when any.
@@ -186,6 +190,23 @@ pub struct NewServerFromBackup {
     pub name: Option<String>,
     /// The successful backup to restore into the new server.
     pub backup_id: BackupId,
+}
+
+/// The owner a created server gets: the caller's organization when named and
+/// manageable, otherwise the caller.
+fn owner_for_creation(
+    actor: &Actor,
+    organization: Option<OrganizationId>,
+) -> Result<ServerOwner, DomainError> {
+    match organization {
+        Some(organization) => {
+            if !actor.may_manage_organization(organization) {
+                return Err(DomainError::Forbidden);
+            }
+            Ok(ServerOwner::Organization(organization))
+        }
+        None => Ok(ServerOwner::User(actor.user_id)),
+    }
 }
 
 /// Server use cases: reading, creating, powering, deleting.
@@ -603,6 +624,7 @@ impl ServerService {
     /// or has no free allocation, and [`DomainError::Validation`] for a name
     /// or spec the domain rejects.
     pub async fn create(&self, actor: Actor, new: NewServer) -> Result<Server, DomainError> {
+        let owner = owner_for_creation(&actor, new.organization_id)?;
         let node = self
             .nodes
             .find_by_id(new.node_id)
@@ -644,12 +666,15 @@ impl ServerService {
 
         let mut server = Server::new(
             ServerId::new(),
-            ServerOwner::User(actor.user_id),
+            owner,
             new.node_id,
             new.name,
             new.kind,
             new.spec,
         )?;
+        if let Some(hostname) = new.hostname {
+            server.set_hostname(hostname)?;
+        }
         server.set_template_id(new.template_id);
         server.set_iso_id(new.iso_id);
         server.set_plan_id(new.plan_id);
@@ -723,6 +748,8 @@ impl ServerService {
             name,
             kind: configuration.kind(),
             spec: configuration.spec().clone(),
+            hostname: None,
+            organization_id: None,
             template_id: None,
             iso_id: None,
             plan_id: None,
@@ -783,7 +810,7 @@ impl ServerService {
                 },
             )
             .await?;
-        let restore = RestoreRecord::pending(
+        let mut restore = RestoreRecord::pending(
             RestoreId::new(),
             server.id(),
             Some(backup.id()),
@@ -792,6 +819,7 @@ impl ServerService {
             true,
             jiff::Timestamp::now(),
         );
+        restore.set_destination_id(backup.destination_id());
         self.restores.create(&restore).await?;
         Ok(server)
     }
