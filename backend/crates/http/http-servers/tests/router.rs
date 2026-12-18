@@ -2717,6 +2717,9 @@ async fn single_transfer_reserves_allocations_reports_and_blocks_power() {
 
 #[tokio::test]
 async fn batch_transfers_refuse_conflicts_capacity_and_cancel() {
+    use domain_servers::Allocation;
+    use leaf_kernel::id::AllocationId;
+
     let fixture = fixture().await;
     let app = app(&fixture.harness);
     let target_id = NodeId::new();
@@ -2733,6 +2736,18 @@ async fn batch_transfers_refuse_conflicts_capacity_and_cancel() {
         .set_capacity_details(8, 4096, 100, 0, 0, 0)
         .expect("capacity");
     fixture.harness.nodes.create(&target).await.expect("stored");
+    let allocation = Allocation::new(
+        AllocationId::new(),
+        target_id,
+        "10.0.0.6".parse().expect("ip"),
+        25565,
+    );
+    fixture
+        .harness
+        .servers
+        .create_allocation(&allocation)
+        .await
+        .expect("stored");
     let start = |body: String| {
         let app = app.clone();
         let cookie = fixture.admin.clone();
@@ -3327,6 +3342,9 @@ async fn client_allocations_use_the_configured_port_range_and_create_one() {
 
 #[tokio::test]
 async fn transfer_batch_timeout_marks_waiting_items_failed() {
+    use domain_servers::Allocation;
+    use leaf_kernel::id::AllocationId;
+
     let fixture = fixture().await;
     let app = app(&fixture.harness);
     let target_id = NodeId::new();
@@ -3343,6 +3361,18 @@ async fn transfer_batch_timeout_marks_waiting_items_failed() {
         .set_capacity_details(8, 4096, 100, 0, 0, 0)
         .expect("capacity");
     fixture.harness.nodes.create(&target).await.expect("stored");
+    let allocation = Allocation::new(
+        AllocationId::new(),
+        target_id,
+        "10.0.0.6".parse().expect("ip"),
+        25565,
+    );
+    fixture
+        .harness
+        .servers
+        .create_allocation(&allocation)
+        .await
+        .expect("stored");
     let started = send(
         &app,
         Request::builder()
@@ -3358,6 +3388,13 @@ async fn transfer_batch_timeout_marks_waiting_items_failed() {
     )
     .await;
     assert_eq!(started.status(), StatusCode::ACCEPTED);
+    fixture
+        .harness
+        .state
+        .transfers
+        .drive_batches(0)
+        .await
+        .expect("starts the item");
 
     fixture
         .harness

@@ -65,6 +65,8 @@ pub struct Backup {
     orphaned: bool,
     #[serde(default)]
     scheduled: bool,
+    #[serde(default)]
+    dispatched_at: Option<jiff::Timestamp>,
 }
 
 impl Backup {
@@ -104,6 +106,7 @@ impl Backup {
             server_owner: None,
             orphaned: false,
             scheduled: false,
+            dispatched_at: None,
         }
     }
 
@@ -148,6 +151,7 @@ impl Backup {
             server_owner: None,
             orphaned: false,
             scheduled: false,
+            dispatched_at: None,
         })
     }
 
@@ -216,6 +220,23 @@ impl Backup {
             self.status,
             BackupStatus::Successful | BackupStatus::Restored
         )
+    }
+
+    /// When the panel sent the backup request to the node.
+    #[must_use]
+    pub fn dispatched_at(&self) -> Option<jiff::Timestamp> {
+        self.dispatched_at
+    }
+
+    /// Whether the panel already sent the backup request to the node.
+    #[must_use]
+    pub fn is_dispatched(&self) -> bool {
+        self.dispatched_at.is_some()
+    }
+
+    /// Record that the panel sent the backup request to the node.
+    pub fn mark_dispatched(&mut self, at: jiff::Timestamp) {
+        self.dispatched_at = Some(at);
     }
 
     /// The display name.

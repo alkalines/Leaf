@@ -41,6 +41,10 @@ pub mod item {
         pub was_running: bool,
         pub error: Option<String>,
         pub started_at: Option<DateTimeWithTimeZone>,
+        #[sea_orm(column_type = "JsonBinary")]
+        pub allocations: Json,
+        #[sea_orm(column_type = "JsonBinary")]
+        pub backups: Json,
     }
 
     /// No relation is declared; adapters filter by the batch id.

@@ -45,6 +45,8 @@ pub struct Transfer {
     error: Option<String>,
     created_at: jiff::Timestamp,
     finished_at: Option<jiff::Timestamp>,
+    #[serde(default)]
+    dispatched_at: Option<jiff::Timestamp>,
 }
 
 impl Transfer {
@@ -70,6 +72,7 @@ impl Transfer {
             error: None,
             created_at,
             finished_at: None,
+            dispatched_at: None,
         }
     }
 
@@ -122,6 +125,22 @@ impl Transfer {
     #[must_use]
     pub fn finished_at(&self) -> Option<jiff::Timestamp> {
         self.finished_at
+    }
+    /// When the panel asked the node to start the transfer.
+    #[must_use]
+    pub fn dispatched_at(&self) -> Option<jiff::Timestamp> {
+        self.dispatched_at
+    }
+    /// Whether the panel already asked the node to start the transfer.
+    #[must_use]
+    pub fn is_dispatched(&self) -> bool {
+        self.dispatched_at.is_some()
+    }
+    /// Record that the panel asked the node to start the transfer.
+    pub fn mark_dispatched(&mut self, at: jiff::Timestamp) {
+        if self.is_active() {
+            self.dispatched_at = Some(at);
+        }
     }
     /// Whether the transfer is still running.
     #[must_use]
@@ -206,6 +225,8 @@ pub async fn run_transfer_batch_contract(
             was_running: true,
             error: None,
             started_at: None,
+            allocations: vec![leaf_kernel::id::AllocationId::new()],
+            backups: vec!["backup-a".to_owned()],
         }],
         created,
     );
@@ -313,6 +334,12 @@ pub struct BatchItem {
     /// When the item started moving, for timeout accounting.
     #[serde(default)]
     pub started_at: Option<jiff::Timestamp>,
+    /// The target allocations reserved for the server.
+    #[serde(default)]
+    pub allocations: Vec<AllocationId>,
+    /// The backup identifiers chosen to move with the server.
+    #[serde(default)]
+    pub backups: Vec<String>,
 }
 
 /// A batch transfer of several servers between two nodes.

@@ -94,6 +94,7 @@ pub struct FakeNodeGateway {
     exec_stdout: Arc<Mutex<String>>,
     stats_memory_limit_mb: Arc<Mutex<u64>>,
     backup_archive: Arc<Mutex<Vec<u8>>>,
+    backup_status: Arc<Mutex<String>>,
     files: Arc<Mutex<BTreeMap<(String, String), FakeFile>>>,
     pushed_configs: Arc<Mutex<Vec<NodeConfig>>>,
     instance_state: Arc<Mutex<InstanceState>>,
@@ -152,6 +153,7 @@ impl FakeNodeGateway {
             exec_stdout: Arc::new(Mutex::new(String::new())),
             stats_memory_limit_mb: Arc::new(Mutex::new(1024)),
             backup_archive: Arc::new(Mutex::new(Vec::new())),
+            backup_status: Arc::new(Mutex::new("successful".to_owned())),
             files: Arc::new(Mutex::new(BTreeMap::new())),
             pushed_configs: Arc::new(Mutex::new(Vec::new())),
             instance_state: Arc::new(Mutex::new(InstanceState::Running)),
@@ -355,6 +357,20 @@ impl FakeNodeGateway {
             .backup_archive
             .lock()
             .expect("no test panics while holding it") = bytes;
+    }
+
+    /// Set the status the gateway reports from a backup request.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding the internal lock.
+    pub fn set_backup_status(&self, status: &str) {
+        status.clone_into(
+            &mut self
+                .backup_status
+                .lock()
+                .expect("no test panics while holding it"),
+        );
     }
 
     /// Set the state the gateway reports for instances.
@@ -1527,7 +1543,11 @@ impl NodeGatewayParity for FakeNodeGateway {
         ));
         Ok(BackupArchive {
             backup_id: spec.backup_id.clone(),
-            status: "successful".to_owned(),
+            status: self
+                .backup_status
+                .lock()
+                .expect("no test panics while holding it")
+                .clone(),
             size_bytes: 1024 + u64::try_from(spec.configuration.len()).unwrap_or(0),
             checksum: "fake-checksum".to_owned(),
             location: if spec.store.location.is_empty() {

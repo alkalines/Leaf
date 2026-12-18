@@ -100,6 +100,7 @@ fn to_active(transfer: &Transfer) -> transfer::ActiveModel {
         error: Set(transfer.error().map(str::to_owned)),
         created_at: Set(to_db(transfer.created_at())),
         finished_at: Set(transfer.finished_at().map(to_db)),
+        dispatched_at: Set(transfer.dispatched_at().map(to_db)),
     }
 }
 
@@ -120,6 +121,9 @@ fn row_to_transfer(row: transfer::Model) -> Result<Transfer, DomainError> {
         backups,
         from_db(row.created_at),
     );
+    if let Some(at) = row.dispatched_at {
+        transfer.mark_dispatched(from_db(at));
+    }
     let finished = row
         .finished_at
         .map_or_else(|| from_db(row.created_at), from_db);
@@ -267,6 +271,13 @@ fn item_to_active(
         was_running: Set(item.was_running),
         error: Set(item.error.clone()),
         started_at: Set(item.started_at.map(to_db)),
+        allocations: Set(serde_json::json!(
+            item.allocations
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+        )),
+        backups: Set(serde_json::json!(item.backups)),
     }
 }
 
@@ -285,12 +296,21 @@ fn row_to_item(row: item_row::Model) -> Result<BatchItem, DomainError> {
             ));
         }
     };
+    let allocations: Vec<AllocationId> = serde_json::from_value::<Vec<String>>(row.allocations)
+        .map_err(|_| DomainError::validation("allocations", "malformed stored allocations"))?
+        .into_iter()
+        .map(|text| text.parse())
+        .collect::<Result<_, _>>()?;
+    let backups: Vec<String> = serde_json::from_value(row.backups)
+        .map_err(|_| DomainError::validation("backups", "malformed stored backups"))?;
     Ok(BatchItem {
         server_id: ServerId::from_uuid(row.server_id),
         status,
         was_running: row.was_running,
         error: row.error,
         started_at: row.started_at.map(from_db),
+        allocations,
+        backups,
     })
 }
 

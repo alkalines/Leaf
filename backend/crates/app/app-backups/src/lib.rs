@@ -1647,6 +1647,9 @@ impl BackupService {
         if !backup.is_in_progress() {
             return Ok(());
         }
+        if backup.is_dispatched() {
+            return Ok(());
+        }
         let server = self
             .servers
             .find_by_id(backup.server_id())
@@ -1681,6 +1684,8 @@ impl BackupService {
         let created_by = backup.created_by();
         let gateway = self.gateway.clone();
         let parity: &dyn NodeGatewayParity = gateway.as_ref();
+        backup.mark_dispatched(self.clock.now());
+        self.backups.update(&backup).await?;
         match parity
             .create_backup(server.node_id(), &provider_id, &spec)
             .await
@@ -2127,6 +2132,9 @@ impl BackupService {
         if !restore.is_in_progress() {
             return Ok(());
         }
+        if restore.is_dispatched() {
+            return Ok(());
+        }
         let mut server = self
             .servers
             .find_by_id(restore.server_id())
@@ -2159,8 +2167,9 @@ impl BackupService {
             .to_owned();
         if restore.status() == RestoreStatus::Pending {
             restore.start(self.clock.now())?;
-            self.restores.update(&restore).await?;
         }
+        restore.mark_dispatched(self.clock.now());
+        self.restores.update(&restore).await?;
         let truncate = restore.truncate();
         let gateway = self.gateway.clone();
         let parity: &dyn NodeGatewayParity = gateway.as_ref();

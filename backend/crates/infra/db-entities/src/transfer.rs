@@ -19,6 +19,7 @@ pub struct Model {
     pub error: Option<String>,
     pub created_at: DateTimeWithTimeZone,
     pub finished_at: Option<DateTimeWithTimeZone>,
+    pub dispatched_at: Option<DateTimeWithTimeZone>,
 }
 
 /// The repository queries by id columns directly, so no relation is declared.

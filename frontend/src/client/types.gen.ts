@@ -1039,6 +1039,12 @@ export type BatchItemView = {
  */
 export type BatchStartRequest = {
   /**
+   * Backup identifiers to move, keyed by server id.
+   */
+  backups?: {
+    [key: string]: Array<string>;
+  };
+  /**
    * The servers to move.
    */
   servers: Array<string>;

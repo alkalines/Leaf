@@ -17,7 +17,7 @@ use domain_backups::fakes::{
 };
 use domain_backups::{
     Backup, BackupHost, BackupId, BackupRepository as _, BackupSettings, BackupStatus,
-    BackupThrottle, BackupType, RestoreId,
+    BackupThrottle, BackupType, RestoreId, RestoreRepository as _,
 };
 use domain_extensions::ExtensionPointRegistry;
 use domain_nodes::fakes::FakeNodeGateway;
@@ -36,6 +36,7 @@ use leaf_kernel::transfer::{TransferAction, TransferGrant, TransferSigner};
 struct Fixture {
     service: BackupService,
     backups: Arc<InMemoryBackupRepository>,
+    restores: Arc<InMemoryRestoreRepository>,
     servers: Arc<InMemoryServerRepository>,
     hosts: Arc<InMemoryBackupHostRepository>,
     settings: Arc<InMemoryBackupSettingsRepository>,
@@ -104,6 +105,7 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
         service,
         jobs,
         backups,
+        restores,
         servers,
         hosts,
         settings,
@@ -1612,6 +1614,96 @@ async fn a_queued_backup_job_runs_once_and_a_retry_does_not_repeat_node_work() {
         .expect("lookup")
         .expect("present");
     assert_eq!(stored.status(), &BackupStatus::Successful);
+}
+
+#[tokio::test]
+async fn a_retried_backup_job_does_not_repeat_node_work_while_the_node_is_working() {
+    let fixture = fixture();
+    fixture.gateway.set_backup_status("pending");
+    let server = store_server(&fixture, 5).await;
+    let _host = create_host(&fixture, vec![fixture.node]).await;
+    let pending = fixture
+        .service
+        .create_hosted_backup(&owner_actor(&fixture), server.id(), request(), false)
+        .await
+        .expect("the backup is queued");
+    let jobs = fixture.jobs.take();
+    let domain_servers::job::Job::Backup { backup_id } = &jobs[0] else {
+        panic!("expected a backup job, got {:?}", jobs[0]);
+    };
+
+    fixture
+        .service
+        .run_backup(BackupId::from_uuid(*backup_id))
+        .await
+        .expect("the backup job runs");
+    fixture
+        .service
+        .run_backup(BackupId::from_uuid(*backup_id))
+        .await
+        .expect("the retried job is a no-op");
+
+    let calls = fixture
+        .gateway
+        .calls()
+        .iter()
+        .filter(|call| call.starts_with("create_backup"))
+        .count();
+    assert_eq!(calls, 1, "{:?}", fixture.gateway.calls());
+    let stored = fixture
+        .backups
+        .find_by_id(pending.id())
+        .await
+        .expect("lookup")
+        .expect("present");
+    assert_eq!(stored.status(), &BackupStatus::Pending);
+    assert!(stored.is_dispatched());
+}
+
+#[tokio::test]
+async fn a_retried_hosted_restore_job_does_not_repeat_the_node_request() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    let host = create_host(&fixture, vec![fixture.node]).await;
+    let backup = seed_successful_backup(&fixture, &server, &host).await;
+    fixture
+        .service
+        .restore_hosted_backup(&owner_actor(&fixture), backup.id(), true)
+        .await
+        .expect("the restore is queued");
+    let jobs = fixture.jobs.take();
+    let domain_servers::job::Job::RestoreHosted { restore_id, actor } = &jobs[0] else {
+        panic!("expected a restore job, got {:?}", jobs[0]);
+    };
+    let restore_id = RestoreId::from_uuid(*restore_id);
+    let mut restore = fixture
+        .restores
+        .find_by_id(restore_id)
+        .await
+        .expect("lookup")
+        .expect("present");
+    restore.mark_dispatched(fixture.clock.now());
+    fixture.restores.update(&restore).await.expect("stored");
+
+    fixture
+        .service
+        .run_hosted_restore(restore_id, *actor)
+        .await
+        .expect("the retried job is a no-op");
+    let calls = fixture
+        .gateway
+        .calls()
+        .iter()
+        .filter(|call| call.contains("restore_backup_from_store"))
+        .count();
+    assert_eq!(calls, 0, "{:?}", fixture.gateway.calls());
+    let stored = fixture
+        .restores
+        .find_by_id(restore_id)
+        .await
+        .expect("lookup")
+        .expect("present");
+    assert_eq!(stored.status(), domain_backups::RestoreStatus::Running);
 }
 
 #[tokio::test]

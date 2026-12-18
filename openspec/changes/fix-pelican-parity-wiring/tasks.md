@@ -58,8 +58,8 @@
 - [x] 8.6 Record the API key access token on service-level activity paths
 - [x] 8.7 Refuse power and lifecycle actions while the node is in maintenance
 - [x] 8.8 Drop server databases and reset allocation attributes on server deletion
-- [ ] 8.9 Reserve free target allocations and select backups in batch transfers and fix queued-item expiry timing
-- [ ] 8.10 Make worker retries idempotent for transfer, backup, and restore node requests
+- [x] 8.9 Reserve free target allocations and select backups in batch transfers and fix queued-item expiry timing
+- [x] 8.10 Make worker retries idempotent for transfer, backup, and restore node requests
 - [x] 8.11 Fail server creation when no free allocation exists
 - [x] 8.12 Add the Suspended server state and transition the status on suspend and unsuspend
 - [x] 8.13 Restrict the node deletion guard to running transfer batches and add node terminal and DHCP rebuild endpoints and node view allocation and version details

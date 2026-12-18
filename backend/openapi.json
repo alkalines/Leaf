@@ -23085,6 +23085,19 @@
           "servers"
         ],
         "properties": {
+          "backups": {
+            "type": "object",
+            "description": "Backup identifiers to move, keyed by server id.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
           "servers": {
             "type": "array",
             "items": {

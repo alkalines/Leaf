@@ -234,6 +234,10 @@ async fn a_node_that_hosts_a_server_cannot_be_deleted() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the test registers an account, creates a node and server, reserves an allocation, and checks the deletion guard"
+)]
 async fn a_node_in_a_transfer_batch_cannot_be_deleted() {
     let harness = Harness::new(NodeId::new());
     let admin = harness
@@ -303,6 +307,17 @@ async fn a_node_in_a_transfer_batch_cannot_be_deleted() {
         .set_capacity_details(8, 4096, 100, 0, 0, 0)
         .expect("capacity");
     harness.nodes.create(&target).await.expect("stored");
+    let allocation = domain_servers::Allocation::new(
+        leaf_kernel::id::AllocationId::new(),
+        target_id,
+        "10.0.0.6".parse().expect("ip"),
+        25565,
+    );
+    harness
+        .servers
+        .create_allocation(&allocation)
+        .await
+        .expect("stored");
 
     let started = send(
         &app,
@@ -364,6 +379,8 @@ async fn a_persisted_transfer_batch_blocks_node_deletion() {
             was_running: false,
             error: None,
             started_at: None,
+            allocations: Vec::new(),
+            backups: Vec::new(),
         }],
         "2026-12-17T12:00:00Z".parse().expect("a valid instant"),
     );
@@ -2201,6 +2218,8 @@ async fn a_node_with_only_finished_transfer_batches_can_be_deleted() {
             was_running: false,
             error: None,
             started_at: None,
+            allocations: Vec::new(),
+            backups: Vec::new(),
         }],
         BatchStatus::Completed,
         created,

@@ -1,11 +1,12 @@
 //! Transfers and batch transfers: persistence, worker driving, cancellation,
 //! timeouts, and backup handling on success.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use app_operations::ActivityService;
 use app_servers::Actor;
-use app_servers::transfer::{TransferRequest, TransferService};
+use app_servers::transfer::{BatchRequest, TransferRequest, TransferService};
 use domain_backups::{Backup, BackupId, BackupRepository as _, BackupServerId, BackupType};
 use domain_nodes::fakes::{FakeNodeGateway, InMemoryNodeRepository};
 use domain_nodes::{Node, NodeRepository as _, NodeStatus};
@@ -14,14 +15,14 @@ use domain_servers::fakes::{
     InMemoryTransferRepository,
 };
 use domain_servers::{
-    BatchItemStatus, BatchStatus, Server, ServerKind, ServerOwner, ServerRepository as _,
-    ServerSpec, ServerStatus, TransferBatch, TransferBatchRepository as _, TransferRepository as _,
-    TransferStatus,
+    Allocation, BatchItemStatus, BatchStatus, Server, ServerKind, ServerOwner,
+    ServerRepository as _, ServerSpec, ServerStatus, TransferBatch, TransferBatchRepository as _,
+    TransferRepository as _, TransferStatus,
 };
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::fakes::FixedClock;
-use leaf_kernel::id::{NodeId, ServerId, TransferBatchId, UserId};
+use leaf_kernel::id::{AllocationId, NodeId, ServerId, TransferBatchId, UserId};
 
 fn admin() -> Actor {
     Actor {
@@ -101,6 +102,18 @@ async fn fixture() -> Fixture {
     nodes.create(&source_node).await.expect("stored");
     nodes.create(&target_node).await.expect("stored");
     let servers = Arc::new(InMemoryServerRepository::default());
+    for port in [25565_u16, 25566] {
+        let allocation = Allocation::new(
+            AllocationId::new(),
+            target,
+            "10.0.0.6".parse().expect("a valid address"),
+            port,
+        );
+        servers
+            .create_allocation(&allocation)
+            .await
+            .expect("stored");
+    }
     let gateway = Arc::new(FakeNodeGateway::answering_for(source));
     gateway.also_answering_for(target);
     let backups = Arc::new(domain_backups::fakes::InMemoryBackupRepository::default());
@@ -206,6 +219,14 @@ fn called(fixture: &Fixture, expected: &str) -> bool {
     fixture.gateway.calls().iter().any(|call| call == expected)
 }
 
+fn batch_request(target: NodeId, servers: Vec<ServerId>) -> BatchRequest {
+    BatchRequest {
+        target_node: target,
+        servers,
+        backups: BTreeMap::new(),
+    }
+}
+
 #[tokio::test]
 async fn batches_survive_a_service_rebuild() {
     let fixture = fixture().await;
@@ -214,7 +235,11 @@ async fn batches_survive_a_service_rebuild() {
 
     let batch = fixture
         .service
-        .start_batch(&admin(), fixture.source, fixture.target, vec![server.id()])
+        .start_batch(
+            &admin(),
+            fixture.source,
+            batch_request(fixture.target, vec![server.id()]),
+        )
         .await
         .expect("started");
 
@@ -242,8 +267,7 @@ async fn worker_drives_a_batch_stops_transfers_and_restarts_running_servers() {
         .start_batch(
             &admin(),
             fixture.source,
-            fixture.target,
-            vec![running.id(), stopped.id()],
+            batch_request(fixture.target, vec![running.id(), stopped.id()]),
         )
         .await
         .expect("started");
@@ -326,8 +350,7 @@ async fn cancelling_a_batch_aborts_the_active_item_on_the_node() {
         .start_batch(
             &admin(),
             fixture.source,
-            fixture.target,
-            vec![first.id(), second.id()],
+            batch_request(fixture.target, vec![first.id(), second.id()]),
         )
         .await
         .expect("started");
@@ -400,8 +423,7 @@ async fn a_timed_out_item_fails_and_the_batch_continues_with_the_rest() {
         .start_batch(
             &admin(),
             fixture.source,
-            fixture.target,
-            vec![first.id(), second.id()],
+            batch_request(fixture.target, vec![first.id(), second.id()]),
         )
         .await
         .expect("started");
@@ -467,7 +489,11 @@ async fn a_batch_timeout_of_zero_waits_without_limit() {
 
     let batch = fixture
         .service
-        .start_batch(&admin(), fixture.source, fixture.target, vec![server.id()])
+        .start_batch(
+            &admin(),
+            fixture.source,
+            batch_request(fixture.target, vec![server.id()]),
+        )
         .await
         .expect("started");
     fixture
@@ -584,7 +610,11 @@ async fn transfer_failure_marks_the_batch_item_failed_and_settles() {
     fixture.servers.create(&server).await.expect("stored");
     let batch = fixture
         .service
-        .start_batch(&admin(), fixture.source, fixture.target, vec![server.id()])
+        .start_batch(
+            &admin(),
+            fixture.source,
+            batch_request(fixture.target, vec![server.id()]),
+        )
         .await
         .expect("started");
     fixture
@@ -616,13 +646,274 @@ async fn a_second_batch_on_the_same_node_is_refused() {
     fixture.servers.create(&server).await.expect("stored");
     fixture
         .service
-        .start_batch(&admin(), fixture.source, fixture.target, vec![server.id()])
+        .start_batch(
+            &admin(),
+            fixture.source,
+            batch_request(fixture.target, vec![server.id()]),
+        )
         .await
         .expect("started");
     let refused = fixture
         .service
-        .start_batch(&admin(), fixture.source, fixture.target, vec![server.id()])
+        .start_batch(
+            &admin(),
+            fixture.source,
+            batch_request(fixture.target, vec![server.id()]),
+        )
         .await
         .expect_err("conflict");
     assert!(matches!(refused, DomainError::Conflict(_)), "{refused}");
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one end-to-end test asserts reservation, dispatch, primary allocation, old allocation release, and backup selection"
+)]
+async fn batch_reserves_target_allocations_and_moves_selected_backups() {
+    let fixture = fixture().await;
+    let server = server_on(fixture.source, "instance-a", false);
+    fixture.servers.create(&server).await.expect("stored");
+    let mut old_allocation = Allocation::new(
+        AllocationId::new(),
+        fixture.source,
+        "10.0.0.5".parse().expect("a valid address"),
+        25565,
+    );
+    old_allocation.bind(server.id()).expect("bound");
+    fixture
+        .servers
+        .create_allocation(&old_allocation)
+        .await
+        .expect("stored");
+    let now = fixture.clock.now();
+    let make_backup = |name: &str| {
+        let mut backup = Backup::new(
+            BackupId::new(),
+            server.id(),
+            None,
+            BackupServerId::new(),
+            BackupType::Full,
+            None,
+            now,
+        );
+        backup.set_node_id(Some(fixture.source));
+        backup.rename(name.to_owned()).expect("a valid name");
+        backup
+    };
+    let listed = make_backup("listed");
+    let unlisted = make_backup("unlisted");
+    fixture.backups.create(&listed).await.expect("stored");
+    fixture.backups.create(&unlisted).await.expect("stored");
+    let expected = fixture
+        .servers
+        .list_allocations(fixture.target)
+        .await
+        .expect("listed")
+        .into_iter()
+        .filter(Allocation::is_free)
+        .min_by_key(Allocation::port)
+        .expect("a free target allocation")
+        .id();
+    let batch = fixture
+        .service
+        .start_batch(
+            &admin(),
+            fixture.source,
+            BatchRequest {
+                target_node: fixture.target,
+                servers: vec![server.id()],
+                backups: BTreeMap::from([(server.id(), vec![listed.id().to_string()])]),
+            },
+        )
+        .await
+        .expect("started");
+    assert_eq!(batch.items()[0].allocations, vec![expected]);
+    assert_eq!(batch.items()[0].backups, vec![listed.id().to_string()]);
+    let reserved = fixture
+        .servers
+        .find_allocation(expected)
+        .await
+        .expect("found")
+        .expect("present");
+    assert_eq!(reserved.server_id(), Some(server.id()));
+
+    fixture.service.drive_batches(0).await.expect("starts");
+    drain_jobs(&fixture).await;
+    assert!(
+        fixture
+            .gateway
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("transfer_instance instance-a")
+                && call.contains(&expected.to_string())),
+        "{:?}",
+        fixture.gateway.calls()
+    );
+    fixture
+        .service
+        .report(server.id(), true, None)
+        .await
+        .expect("reported");
+    let moved = stored_server(&fixture, server.id()).await;
+    assert_eq!(moved.node_id(), fixture.target);
+    let primary = fixture
+        .servers
+        .find_allocation(expected)
+        .await
+        .expect("found")
+        .expect("present");
+    assert_eq!(primary.server_id(), Some(server.id()));
+    assert!(
+        primary.is_primary(),
+        "the reserved allocation becomes primary"
+    );
+    let old = fixture
+        .servers
+        .find_allocation(old_allocation.id())
+        .await
+        .expect("found")
+        .expect("present");
+    assert!(old.is_free(), "the old allocation is released");
+    let moved_backup = fixture
+        .backups
+        .find_by_id(listed.id())
+        .await
+        .expect("found")
+        .expect("present");
+    assert_eq!(moved_backup.node_id(), Some(fixture.target));
+    assert!(
+        fixture
+            .backups
+            .find_by_id(unlisted.id())
+            .await
+            .expect("found")
+            .is_none(),
+        "an unselected backup on the old node is removed"
+    );
+}
+
+#[tokio::test]
+async fn batch_rolls_back_target_allocations_when_one_cannot_be_reserved() {
+    let fixture = fixture().await;
+    let first = server_on(fixture.source, "instance-first", false);
+    let second = server_on(fixture.source, "instance-second", false);
+    fixture.servers.create(&first).await.expect("stored");
+    fixture.servers.create(&second).await.expect("stored");
+    let target_allocations = fixture
+        .servers
+        .list_allocations(fixture.target)
+        .await
+        .expect("listed");
+    assert_eq!(target_allocations.len(), 2);
+    fixture
+        .servers
+        .delete_allocation(target_allocations[1].id())
+        .await
+        .expect("deleted");
+
+    let error = fixture
+        .service
+        .start_batch(
+            &admin(),
+            fixture.source,
+            batch_request(fixture.target, vec![first.id(), second.id()]),
+        )
+        .await
+        .expect_err("the target lacks free allocations");
+    assert!(matches!(error, DomainError::NotAcceptable(_)), "{error}");
+    let remaining = fixture
+        .servers
+        .find_allocation(target_allocations[0].id())
+        .await
+        .expect("found")
+        .expect("present");
+    assert!(
+        remaining.is_free(),
+        "the partial reservation is rolled back"
+    );
+    assert_eq!(fixture.batches.list().await.expect("listed"), Vec::new());
+}
+
+#[tokio::test]
+async fn a_queued_batch_item_is_not_expired_before_it_starts() {
+    let fixture = fixture().await;
+    let server = server_on(fixture.source, "instance-a", false);
+    fixture.servers.create(&server).await.expect("stored");
+    let batch = fixture
+        .service
+        .start_batch(
+            &admin(),
+            fixture.source,
+            batch_request(fixture.target, vec![server.id()]),
+        )
+        .await
+        .expect("started");
+    let allocation = batch.items()[0].allocations[0];
+    fixture.clock.advance(61 * 60);
+    let expired = fixture.service.expire_batches(60).await.expect("expired");
+    assert!(expired.is_empty(), "a queued item has not started");
+    let stored = stored_batch(&fixture, batch.id()).await;
+    assert_eq!(stored.items()[0].status, BatchItemStatus::Queued);
+    assert!(stored.is_active());
+
+    fixture.service.drive_batches(0).await.expect("starts");
+    fixture.clock.advance(61 * 60);
+    let expired = fixture.service.expire_batches(60).await.expect("expired");
+    assert_eq!(expired.len(), 1);
+    let stored = stored_batch(&fixture, batch.id()).await;
+    assert_eq!(stored.items()[0].status, BatchItemStatus::Failed);
+    let released = fixture
+        .servers
+        .find_allocation(allocation)
+        .await
+        .expect("found")
+        .expect("present");
+    assert!(released.is_free(), "the reservation is released on timeout");
+}
+
+#[tokio::test]
+async fn a_retried_transfer_job_does_not_duplicate_the_node_request() {
+    let fixture = fixture().await;
+    let server = server_on(fixture.source, "instance-a", false);
+    fixture.servers.create(&server).await.expect("stored");
+    let transfer = fixture
+        .service
+        .start(
+            &admin(),
+            server.id(),
+            TransferRequest {
+                target_node: fixture.target,
+                allocations: Vec::new(),
+                backups: Vec::new(),
+            },
+        )
+        .await
+        .expect("started");
+
+    fixture
+        .service
+        .run_transfer(transfer.id())
+        .await
+        .expect("runs");
+    fixture
+        .service
+        .run_transfer(transfer.id())
+        .await
+        .expect("the retry is a no-op");
+
+    let calls = fixture
+        .gateway
+        .calls()
+        .iter()
+        .filter(|call| call.starts_with("transfer_instance instance-a"))
+        .count();
+    assert_eq!(calls, 1, "{:?}", fixture.gateway.calls());
+    let stored = fixture
+        .transfers
+        .find_by_id(transfer.id())
+        .await
+        .expect("found")
+        .expect("present");
+    assert!(stored.is_dispatched());
 }

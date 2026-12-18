@@ -47,6 +47,8 @@ pub struct RestoreRecord {
     started_at: Option<jiff::Timestamp>,
     #[serde(default)]
     completed_at: Option<jiff::Timestamp>,
+    #[serde(default)]
+    dispatched_at: Option<jiff::Timestamp>,
 }
 
 impl RestoreRecord {
@@ -74,6 +76,7 @@ impl RestoreRecord {
             created_at,
             started_at: None,
             completed_at: None,
+            dispatched_at: None,
         }
     }
 
@@ -166,6 +169,23 @@ impl RestoreRecord {
     #[must_use]
     pub fn is_in_progress(&self) -> bool {
         matches!(self.status, RestoreStatus::Pending | RestoreStatus::Running)
+    }
+
+    /// When the panel sent the restore request to the node.
+    #[must_use]
+    pub fn dispatched_at(&self) -> Option<jiff::Timestamp> {
+        self.dispatched_at
+    }
+
+    /// Whether the panel already sent the restore request to the node.
+    #[must_use]
+    pub fn is_dispatched(&self) -> bool {
+        self.dispatched_at.is_some()
+    }
+
+    /// Record that the panel sent the restore request to the node.
+    pub fn mark_dispatched(&mut self, at: jiff::Timestamp) {
+        self.dispatched_at = Some(at);
     }
 
     /// Mark the restore as running on the node.

@@ -2935,6 +2935,17 @@ async fn batch_transfers_record_activity_with_actor_and_subjects() {
     )
     .expect("a valid node");
     fixture.nodes.create(&target).await.expect("stored");
+    let allocation = Allocation::new(
+        AllocationId::new(),
+        target.id(),
+        "10.0.0.6".parse().expect("a valid address"),
+        25565,
+    );
+    fixture
+        .servers
+        .create_allocation(&allocation)
+        .await
+        .expect("stored");
     let actor = owner();
     let server = provisioned(actor.user_id, source);
     fixture.servers.create(&server).await.expect("stored");
@@ -2958,7 +2969,15 @@ async fn batch_transfers_record_activity_with_actor_and_subjects() {
     );
     let admin_actor = admin();
     let batch = transfers
-        .start_batch(&admin_actor, source, target.id(), vec![server.id()])
+        .start_batch(
+            &admin_actor,
+            source,
+            app_servers::transfer::BatchRequest {
+                target_node: target.id(),
+                servers: vec![server.id()],
+                backups: BTreeMap::new(),
+            },
+        )
         .await
         .expect("started");
     transfers

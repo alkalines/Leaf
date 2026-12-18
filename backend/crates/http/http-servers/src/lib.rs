@@ -10,6 +10,7 @@ pub mod lifecycle;
 pub mod schedules;
 pub mod startup;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use app_servers::service::{Actor, NewServer};
@@ -2886,6 +2887,9 @@ pub struct BatchStartRequest {
     pub target_node: String,
     /// The servers to move.
     pub servers: Vec<String>,
+    /// Backup identifiers to move, keyed by server id.
+    #[serde(default)]
+    pub backups: BTreeMap<String, Vec<String>>,
 }
 
 /// One batch item as the API renders it.
@@ -2966,6 +2970,16 @@ pub async fn start_batch(
                 .map_err(|_| ApiError::bad_request("malformed server id"))
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let backups = request
+        .backups
+        .iter()
+        .map(|(server, backups)| {
+            let server: ServerId = server
+                .parse()
+                .map_err(|_| ApiError::bad_request("malformed server id"))?;
+            Ok((server, backups.clone()))
+        })
+        .collect::<Result<BTreeMap<_, _>, ApiError>>()?;
     let is_admin = actor.is_admin();
     let (_, app_actor) = actor_for_server(
         &state,
@@ -2982,7 +2996,15 @@ pub async fn start_batch(
     .await?;
     let batch = state
         .transfers
-        .start_batch(&app_actor, source_node, target_node, servers)
+        .start_batch(
+            &app_actor,
+            source_node,
+            app_servers::transfer::BatchRequest {
+                target_node,
+                servers,
+                backups,
+            },
+        )
         .await
         .map_err(ApiError::from)?;
     Ok((StatusCode::ACCEPTED, Json(batch.into())))
