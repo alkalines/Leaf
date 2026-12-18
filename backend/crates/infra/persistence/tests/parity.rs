@@ -29,6 +29,7 @@ async fn clear(connection: &DatabaseConnection) {
     for table in [
         "egg_variables",
         "eggs",
+        "mounts",
         "domain_forwardings",
         "dns_zones",
         "dns_servers",
@@ -457,6 +458,19 @@ async fn pg_dns_repositories_honour_the_contract() {
         let connection = connection.clone();
         Arc::new(PgDomainForwardingRepository::new(connection))
             as Arc<dyn domain_networking::DomainForwardingRepository>
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn pg_mount_repository_honours_the_contract() {
+    let connection = connect_locked().await;
+
+    clear(&connection).await;
+    domain_mounts::ports::run_mount_contract(|| {
+        let connection = connection.clone();
+        Arc::new(persistence::PgMountRepository::new(connection))
+            as Arc<dyn domain_mounts::MountRepository>
     })
     .await;
 }

@@ -547,6 +547,9 @@ impl Harness {
             Arc::clone(&clock),
             Arc::new(app_operations::DisabledDispatcher),
         ));
+        let mounts = Arc::new(app_mounts::MountService::new(Arc::new(
+            domain_mounts::fakes::InMemoryMountRepository::default(),
+        )));
         Self {
             state: AppState {
                 auth,
@@ -559,6 +562,7 @@ impl Harness {
                 media,
                 storage,
                 networking,
+                mounts,
                 firewall,
                 backups,
                 operations,

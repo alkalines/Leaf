@@ -335,6 +335,16 @@ pub enum Permission {
     EggUpdate,
     /// Delete an egg.
     EggDelete,
+    /// Read mounts.
+    MountList,
+    /// Read one mount.
+    MountView,
+    /// Create a mount.
+    MountCreate,
+    /// Change a mount.
+    MountUpdate,
+    /// Delete a mount.
+    MountDelete,
     /// The special grant held only by the Root Admin role.
     RootAdmin,
 }
@@ -502,6 +512,11 @@ impl Permission {
         Self::EggCreate,
         Self::EggUpdate,
         Self::EggDelete,
+        Self::MountList,
+        Self::MountView,
+        Self::MountCreate,
+        Self::MountUpdate,
+        Self::MountDelete,
         Self::RootAdmin,
     ];
 
@@ -673,6 +688,11 @@ impl Permission {
             Self::EggCreate => "egg create",
             Self::EggUpdate => "egg update",
             Self::EggDelete => "egg delete",
+            Self::MountList => "mount list",
+            Self::MountView => "mount view",
+            Self::MountCreate => "mount create",
+            Self::MountUpdate => "mount update",
+            Self::MountDelete => "mount delete",
             Self::RootAdmin => "root admin",
         }
     }

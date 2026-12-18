@@ -20,6 +20,7 @@ use app_dns::DnsService;
 use app_eggs::EggService;
 use app_firewall::FirewallService;
 use app_media::MediaService;
+use app_mounts::MountService;
 use app_networking::NetworkingService;
 use app_nodes::NodeService;
 use app_operations::OperationsService;
@@ -55,7 +56,7 @@ use persistence::{
     PgFileRepository, PgFirewallPlanRepository, PgHighAvailabilityRepository, PgHookRepository,
     PgIdentityProviderRepository, PgImportSourceRepository, PgInstalledApplicationRepository,
     PgIpPoolRepository, PgIpv6SubnetRepository, PgIsoRepository, PgLinkedIdentityRepository,
-    PgLoadBalancerRepository, PgMediaGroupRepository, PgMonitoringRepository,
+    PgLoadBalancerRepository, PgMediaGroupRepository, PgMonitoringRepository, PgMountRepository,
     PgNetworkOperationsRepository, PgNodeGroupRepository, PgNodeRepository, PgNoticeRepository,
     PgOrganizationRepository, PgPanelSettingsRepository, PgPasskeyRepository,
     PgPassthroughDeviceRepository, PgPoolRepository, PgRecipeRepository, PgRoleRepository,
@@ -128,6 +129,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     document.merge(http_networking::document());
     document.merge(http_firewall::document());
     document.merge(http_backups::document());
+    document.merge(http_mounts::document());
     document.merge(http_operations::document());
     document.merge(http_eggs::document());
     document.merge(http_platform::document());
@@ -858,6 +860,9 @@ async fn build_state(
         .await
         .context("seeding the Root Admin role")?;
 
+    let mounts = Arc::new(MountService::new(Arc::new(PgMountRepository::new(
+        connection.clone(),
+    ))));
     let webhook_service = Arc::new(app_operations::WebhookService::new(
         Arc::new(persistence::PgWebhookRepository::new(connection.clone())),
         Arc::clone(&clock),
@@ -883,6 +888,7 @@ async fn build_state(
         editable_descriptions: config.editable_descriptions,
         activity: activity_service,
         webhooks: webhook_service,
+        mounts,
         transfers: transfer_service,
         transfer_repo,
         eggs,
@@ -1021,6 +1027,7 @@ fn app(
         .merge(http_operations::router())
         .merge(http_platform::router())
         .merge(http_eggs::router())
+        .merge(http_mounts::router())
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             http_core::maintenance_guard,

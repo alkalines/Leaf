@@ -80,6 +80,9 @@ members = [
     "crates/domain/domain-eggs",
     "crates/app/app-eggs",
     "crates/http/http-eggs",
+    "crates/domain/domain-mounts",
+    "crates/app/app-mounts",
+    "crates/http/http-mounts",
 ]
 
 [workspace.package]
@@ -145,6 +148,9 @@ http-platform = { path = "crates/http/http-platform" }
 domain-eggs = { path = "crates/domain/domain-eggs" }
 app-eggs = { path = "crates/app/app-eggs" }
 http-eggs = { path = "crates/http/http-eggs" }
+domain-mounts = { path = "crates/domain/domain-mounts" }
+app-mounts = { path = "crates/app/app-mounts" }
+http-mounts = { path = "crates/http/http-mounts" }
 domain-sessions = { path = "crates/domain/domain-sessions" }
 domain-organizations = { path = "crates/domain/domain-organizations" }
 domain-api-keys = { path = "crates/domain/domain-api-keys" }

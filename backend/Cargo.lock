@@ -471,6 +471,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "app-mounts"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-mounts",
+ "futures",
+ "leaf-kernel",
+ "serde",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
 name = "app-networking"
 version = "0.1.0"
 dependencies = [
@@ -2314,6 +2329,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "domain-mounts"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-mounts",
+ "futures",
+ "leaf-kernel",
+ "serde",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
 name = "domain-networking"
 version = "0.1.0"
 dependencies = [
@@ -3366,6 +3395,7 @@ dependencies = [
  "app-eggs",
  "app-firewall",
  "app-media",
+ "app-mounts",
  "app-networking",
  "app-nodes",
  "app-operations",
@@ -3383,6 +3413,7 @@ dependencies = [
  "domain-eggs",
  "domain-firewall",
  "domain-media",
+ "domain-mounts",
  "domain-networking",
  "domain-nodes",
  "domain-operations",
@@ -3467,6 +3498,31 @@ dependencies = [
  "domain-platform",
  "domain-servers",
  "futures",
+ "http-core",
+ "http-sessions",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "tower-sessions",
+ "tracing",
+ "utoipa",
+ "workspace-hack",
+]
+
+[[package]]
+name = "http-mounts"
+version = "0.1.0"
+dependencies = [
+ "app-mounts",
+ "axum",
+ "domain-access",
+ "domain-mounts",
+ "domain-servers",
+ "futures",
+ "http-access",
  "http-core",
  "http-sessions",
  "leaf-kernel",
@@ -4490,6 +4546,7 @@ dependencies = [
  "app-eggs",
  "app-firewall",
  "app-media",
+ "app-mounts",
  "app-networking",
  "app-nodes",
  "app-operations",
@@ -4507,6 +4564,7 @@ dependencies = [
  "db-entities",
  "domain-access",
  "domain-api-keys",
+ "domain-mounts",
  "domain-nodes",
  "domain-operations",
  "domain-organizations",
@@ -4523,6 +4581,7 @@ dependencies = [
  "http-eggs",
  "http-firewall",
  "http-media",
+ "http-mounts",
  "http-networking",
  "http-nodes",
  "http-operations",
@@ -5519,6 +5578,7 @@ dependencies = [
  "domain-eggs",
  "domain-firewall",
  "domain-media",
+ "domain-mounts",
  "domain-networking",
  "domain-nodes",
  "domain-operations",

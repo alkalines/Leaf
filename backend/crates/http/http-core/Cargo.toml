@@ -28,6 +28,7 @@ testing = [
     "domain-platform/fakes",
     "leaf-kernel/fakes",
     "domain-eggs/fakes",
+    "domain-mounts/fakes",
 ]
 
 [dependencies]
@@ -45,6 +46,7 @@ app-storage.workspace = true
 app-networking.workspace = true
 app-firewall.workspace = true
 app-backups.workspace = true
+app-mounts.workspace = true
 app-operations.workspace = true
 app-clustering.workspace = true
 app-platform.workspace = true
@@ -61,6 +63,7 @@ domain-media.workspace = true
 domain-storage.workspace = true
 domain-networking.workspace = true
 domain-firewall.workspace = true
+domain-mounts.workspace = true
 domain-backups.workspace = true
 domain-sessions.workspace = true
 domain-settings.workspace = true

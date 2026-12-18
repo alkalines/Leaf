@@ -86,6 +86,8 @@ pub struct AppState {
     pub activity: Arc<app_operations::ActivityService>,
     /// Webhook configuration and delivery.
     pub webhooks: Arc<app_operations::WebhookService>,
+    /// Mount administration, associations, and server mount resolution.
+    pub mounts: Arc<app_mounts::MountService>,
     /// Plans, notices, email, recipes, hooks, and panel operations.
     pub platform: Arc<PlatformService>,
     /// DNS servers, zones, records, reverse zones, plans, and forwarding.

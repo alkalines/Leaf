@@ -15,6 +15,7 @@ pub mod eggs;
 pub mod email_log;
 pub mod error;
 pub mod identity;
+pub mod mount;
 pub mod node;
 pub mod organization;
 pub mod parity;
@@ -41,6 +42,7 @@ pub use identity::{
     PgEmailChangeRepository, PgIdentityProviderRepository, PgLinkedIdentityRepository,
     PgPasskeyRepository,
 };
+pub use mount::PgMountRepository;
 pub use node::PgNodeRepository;
 pub use organization::PgOrganizationRepository;
 pub use parity::*;
