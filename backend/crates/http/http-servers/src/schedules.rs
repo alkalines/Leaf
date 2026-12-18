@@ -1,12 +1,13 @@
 //! `/servers/{id}/schedules`: per-server cron schedules and their tasks.
 
-use app_servers::{NewTask, ScheduleEntry};
+use app_servers::{NewTask, ScheduleDocument, ScheduleEntry, ScheduleTaskDocument};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::{Json, Router};
 use domain_access::ServerPermission;
 use domain_servers::{NewSchedule, Schedule, ScheduleChanges, ScheduleTask, ScheduleTaskChanges};
 use http_core::{ApiError, AppState, CurrentUser};
+use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{ScheduleId, ScheduleTaskId, ServerId};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -162,6 +163,60 @@ pub struct ScheduleView {
     pub updated_at: String,
     /// The schedule's tasks in sequence order.
     pub tasks: Vec<ScheduleTaskView>,
+}
+
+/// A schedule as a portable document.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduleDocumentView {
+    /// The document format version.
+    pub version: u32,
+    /// The display name.
+    pub name: String,
+    /// The cron minute field.
+    pub minute: String,
+    /// The cron hour field.
+    pub hour: String,
+    /// The cron day-of-month field.
+    pub day_of_month: String,
+    /// The cron month field.
+    pub month: String,
+    /// The cron day-of-week field.
+    pub day_of_week: String,
+    /// The IANA time zone name.
+    pub timezone: String,
+    /// Whether the schedule runs at its next run time.
+    pub active: bool,
+    /// Whether the schedule skips when the server is not online.
+    pub online_only: bool,
+    /// The tasks in sequence order.
+    pub tasks: Vec<ScheduleTaskDocumentView>,
+}
+
+/// One task in a portable schedule document.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduleTaskDocumentView {
+    /// The task action.
+    pub action: String,
+    /// The action payload.
+    pub payload: String,
+    /// Seconds to wait after the schedule starts, from 0 to 900.
+    pub offset: u32,
+    /// Whether the task waits for the server's queue.
+    pub queued: bool,
+    /// Whether a failure lets the next task run.
+    pub continue_on_failure: bool,
+}
+
+/// What a caller posts to import a schedule: a document or a URL serving one.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ImportScheduleRequest {
+    /// The schedule document to import.
+    pub document: Option<ScheduleDocumentView>,
+    /// A URL that serves a schedule document.
+    pub url: Option<String>,
 }
 
 /// `GET /servers/{id}/schedules`: every schedule of a server.
@@ -524,6 +579,107 @@ pub async fn remove_task(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// `GET /servers/{id}/schedules/{schedule}/export`: export a schedule as a
+/// portable document.
+///
+/// # Errors
+///
+/// Returns `404` for an invisible server or an unknown schedule and `403`
+/// without schedule read permission.
+#[utoipa::path(
+    get,
+    path = "/api/v1/servers/{id}/schedules/{schedule}/export",
+    operation_id = "exportServerSchedule",
+    params(
+        ("id" = String, description = "The server id"),
+        ("schedule" = String, description = "The schedule id")
+    ),
+    responses((status = 200, body = ScheduleDocumentView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
+)]
+pub async fn export(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path((id, schedule)): Path<(String, String)>,
+) -> Result<Json<ScheduleDocumentView>, ApiError> {
+    let server_id = parse_server(&id)?;
+    let (server, actor) = crate::actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        server_id,
+        &[ServerPermission::ScheduleRead],
+    )
+    .await?;
+
+    let document = state
+        .schedules
+        .export(&actor, server.id(), parse_schedule(&schedule)?)
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(Json(document.into()))
+}
+
+/// `POST /servers/{id}/schedules/import`: import a schedule from a portable
+/// document or a URL that serves one.
+///
+/// # Errors
+///
+/// Returns `404` for an invisible server, `403` without schedule create
+/// permission, and `422` for a malformed or invalid document.
+#[utoipa::path(
+    post,
+    path = "/api/v1/servers/{id}/schedules/import",
+    operation_id = "importServerSchedule",
+    request_body = ImportScheduleRequest,
+    params(("id" = String, description = "The server id")),
+    responses((status = 201, body = ScheduleView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation"))
+)]
+pub async fn import(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<ImportScheduleRequest>,
+) -> Result<(StatusCode, Json<ScheduleView>), ApiError> {
+    let server_id = parse_server(&id)?;
+    let (server, actor) = crate::actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        server_id,
+        &[ServerPermission::ScheduleCreate],
+    )
+    .await?;
+
+    let entry = match (request.document, request.url) {
+        (Some(document), None) => {
+            state
+                .schedules
+                .import(&actor, server.id(), document.into())
+                .await
+        }
+        (None, Some(url)) => {
+            state
+                .schedules
+                .import_from_url(&actor, server.id(), &url)
+                .await
+        }
+        (Some(_), Some(_)) => Err(DomainError::validation(
+            "document",
+            "provide either a document or a url, not both",
+        )),
+        (None, None) => Err(DomainError::validation(
+            "document",
+            "provide a document or a url",
+        )),
+    }
+    .map_err(ApiError::from)?;
+
+    Ok((StatusCode::CREATED, Json(view(&entry))))
+}
+
 /// Build the schedule router.
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -542,6 +698,14 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v1/servers/{id}/schedules/{schedule}/tasks/{task}",
             axum::routing::patch(update_task).delete(remove_task),
+        )
+        .route(
+            "/api/v1/servers/{id}/schedules/import",
+            axum::routing::post(import),
+        )
+        .route(
+            "/api/v1/servers/{id}/schedules/{schedule}/export",
+            axum::routing::get(export),
         )
 }
 
@@ -651,5 +815,65 @@ fn task_view(task: &ScheduleTask) -> ScheduleTaskView {
         offset: task.offset_seconds(),
         queued: task.is_queued(),
         continue_on_failure: task.continue_on_failure(),
+    }
+}
+
+impl From<ScheduleDocument> for ScheduleDocumentView {
+    fn from(document: ScheduleDocument) -> Self {
+        Self {
+            version: document.version,
+            name: document.name,
+            minute: document.minute,
+            hour: document.hour,
+            day_of_month: document.day_of_month,
+            month: document.month,
+            day_of_week: document.day_of_week,
+            timezone: document.timezone,
+            active: document.active,
+            online_only: document.online_only,
+            tasks: document.tasks.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<ScheduleDocumentView> for ScheduleDocument {
+    fn from(document: ScheduleDocumentView) -> Self {
+        Self {
+            version: document.version,
+            name: document.name,
+            minute: document.minute,
+            hour: document.hour,
+            day_of_month: document.day_of_month,
+            month: document.month,
+            day_of_week: document.day_of_week,
+            timezone: document.timezone,
+            active: document.active,
+            online_only: document.online_only,
+            tasks: document.tasks.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+impl From<ScheduleTaskDocument> for ScheduleTaskDocumentView {
+    fn from(task: ScheduleTaskDocument) -> Self {
+        Self {
+            action: task.action,
+            payload: task.payload,
+            offset: task.offset,
+            queued: task.queued,
+            continue_on_failure: task.continue_on_failure,
+        }
+    }
+}
+
+impl From<ScheduleTaskDocumentView> for ScheduleTaskDocument {
+    fn from(task: ScheduleTaskDocumentView) -> Self {
+        Self {
+            action: task.action,
+            payload: task.payload,
+            offset: task.offset,
+            queued: task.queued,
+            continue_on_failure: task.continue_on_failure,
+        }
     }
 }

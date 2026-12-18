@@ -13,6 +13,10 @@ use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{ScheduleId, ScheduleTaskId, ServerId};
 
 use crate::Actor;
+use crate::schedule_document::{
+    MAX_SCHEDULE_DOCUMENT_BYTES, SCHEDULE_DOCUMENT_VERSION, ScheduleDocument, ScheduleTaskDocument,
+    task_error, validate_task,
+};
 use crate::task_types::TaskTypeRegistry;
 
 /// The number of tasks a schedule holds when the panel does not configure a
@@ -409,6 +413,129 @@ impl ScheduleService {
         Ok(())
     }
 
+    /// Export a schedule and its tasks as a portable document.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an invisible server or a schedule
+    /// that does not belong to it, and [`DomainError::Forbidden`] without
+    /// schedule read permission.
+    pub async fn export(
+        &self,
+        actor: &Actor,
+        server_id: ServerId,
+        schedule_id: ScheduleId,
+    ) -> Result<ScheduleDocument, DomainError> {
+        self.authorize(actor, server_id, ServerPermission::ScheduleRead)
+            .await?;
+        let entry = self.entry(server_id, schedule_id).await?;
+        Ok(document(&entry))
+    }
+
+    /// Import a schedule and its tasks from a portable document.
+    ///
+    /// Every field and task is validated before anything is stored, so a
+    /// rejected document leaves no schedule behind.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an invisible server,
+    /// [`DomainError::Forbidden`] without schedule create permission, and
+    /// [`DomainError::Validation`] for a malformed document, invalid cron
+    /// field, unknown task action, or invalid task payload.
+    pub async fn import(
+        &self,
+        actor: &Actor,
+        server_id: ServerId,
+        document: ScheduleDocument,
+    ) -> Result<ScheduleEntry, DomainError> {
+        self.authorize(actor, server_id, ServerPermission::ScheduleCreate)
+            .await?;
+
+        if document.version != SCHEDULE_DOCUMENT_VERSION {
+            return Err(DomainError::validation(
+                "version",
+                format!(
+                    "unsupported schedule document version {}; expected {SCHEDULE_DOCUMENT_VERSION}",
+                    document.version
+                ),
+            ));
+        }
+
+        let schedule = Schedule::new(
+            ScheduleId::new(),
+            server_id,
+            NewSchedule {
+                name: document.name,
+                minute: document.minute,
+                hour: document.hour,
+                day_of_month: document.day_of_month,
+                month: document.month,
+                day_of_week: document.day_of_week,
+                timezone: document.timezone,
+                active: document.active,
+                online_only: document.online_only,
+            },
+            self.clock.now(),
+        )?;
+
+        let mut tasks = Vec::with_capacity(document.tasks.len());
+        for (index, task) in document.tasks.into_iter().enumerate() {
+            let sequence = u32::try_from(index + 1)
+                .map_err(|_| DomainError::validation("tasks", "too many tasks"))?;
+            let built = ScheduleTask::new(
+                ScheduleTaskId::new(),
+                NewScheduleTask {
+                    schedule_id: schedule.id(),
+                    action: task.action,
+                    payload: task.payload,
+                    sequence,
+                    offset_seconds: task.offset,
+                    queued: task.queued,
+                    continue_on_failure: task.continue_on_failure,
+                },
+            )
+            .and_then(|built| {
+                validate_task(built.action(), built.payload())?;
+                Ok(built)
+            })
+            .map_err(|error| task_error(index, error))?;
+            tasks.push(built);
+        }
+
+        self.schedules.create(&schedule).await?;
+        for task in &tasks {
+            if let Err(error) = self.schedules.create_task(task).await {
+                let _ = self.schedules.delete(schedule.id()).await;
+                return Err(error);
+            }
+        }
+        self.record(actor, "server:schedule.create", server_id, &schedule)
+            .await?;
+
+        Ok(ScheduleEntry { schedule, tasks })
+    }
+
+    /// Import a schedule from a document served at an HTTP or HTTPS URL.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an invisible server,
+    /// [`DomainError::Forbidden`] without schedule create permission,
+    /// [`DomainError::Validation`] for an invalid URL or document, and
+    /// [`DomainError::Unavailable`] when the URL cannot be read.
+    pub async fn import_from_url(
+        &self,
+        actor: &Actor,
+        server_id: ServerId,
+        url: &str,
+    ) -> Result<ScheduleEntry, DomainError> {
+        self.authorize(actor, server_id, ServerPermission::ScheduleCreate)
+            .await?;
+        let document = fetch_document(url).await?;
+        self.import(actor, server_id, document).await
+    }
+
     async fn authorize(
         &self,
         actor: &Actor,
@@ -524,4 +651,73 @@ fn moved_to(task: &ScheduleTask, sequence: u32) -> Result<ScheduleTask, DomainEr
         ..ScheduleTaskChanges::default()
     })?;
     Ok(moved)
+}
+fn document(entry: &ScheduleEntry) -> ScheduleDocument {
+    let schedule = &entry.schedule;
+    ScheduleDocument {
+        version: SCHEDULE_DOCUMENT_VERSION,
+        name: schedule.name().to_owned(),
+        minute: schedule.minute().to_owned(),
+        hour: schedule.hour().to_owned(),
+        day_of_month: schedule.day_of_month().to_owned(),
+        month: schedule.month().to_owned(),
+        day_of_week: schedule.day_of_week().to_owned(),
+        timezone: schedule.timezone().to_owned(),
+        active: schedule.is_active(),
+        online_only: schedule.is_online_only(),
+        tasks: entry
+            .tasks
+            .iter()
+            .map(|task| ScheduleTaskDocument {
+                action: task.action().to_owned(),
+                payload: task.payload().to_owned(),
+                offset: task.offset_seconds(),
+                queued: task.is_queued(),
+                continue_on_failure: task.continue_on_failure(),
+            })
+            .collect(),
+    }
+}
+
+async fn fetch_document(url: &str) -> Result<ScheduleDocument, DomainError> {
+    let parsed: reqwest::Url = url
+        .trim()
+        .parse()
+        .map_err(|_| DomainError::validation("url", "must be an absolute http or https URL"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(DomainError::validation("url", "must use http or https"));
+    }
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::limited(5))
+        .build()
+        .map_err(|error| DomainError::unavailable(format!("schedule import: {error}")))?;
+    let mut response = client
+        .get(parsed)
+        .send()
+        .await
+        .map_err(|error| DomainError::unavailable(format!("schedule document URL: {error}")))?;
+    if !response.status().is_success() {
+        return Err(DomainError::validation(
+            "url",
+            format!("document URL answered HTTP {}", response.status()),
+        ));
+    }
+
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| DomainError::unavailable(format!("schedule document URL: {error}")))?
+    {
+        if body.len() + chunk.len() > MAX_SCHEDULE_DOCUMENT_BYTES {
+            return Err(DomainError::validation("document", "document is too large"));
+        }
+        body.extend_from_slice(&chunk);
+    }
+
+    serde_json::from_slice(&body).map_err(|error| {
+        DomainError::validation("document", format!("invalid schedule document: {error}"))
+    })
 }

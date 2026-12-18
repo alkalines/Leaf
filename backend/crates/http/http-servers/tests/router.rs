@@ -3390,3 +3390,345 @@ async fn schedule_task_action_permissions_and_scoping_are_enforced() {
     .await;
     assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
 }
+#[expect(
+    clippy::too_many_lines,
+    reason = "the round-trip scenario covers export, import, re-export, listing, and task fields"
+)]
+#[tokio::test]
+async fn schedules_export_and_import_round_trip() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let base = format!("/api/v1/servers/{}/schedules", fixture.server);
+
+    let created = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &base,
+        Some(serde_json::json!({
+            "name": "daily",
+            "minute": "0",
+            "hour": "4",
+            "day_of_month": "*",
+            "month": "*",
+            "day_of_week": "*",
+            "timezone": "UTC"
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created = schedule_json(created).await;
+    let schedule_id: leaf_kernel::id::ScheduleId = created["id"]
+        .as_str()
+        .expect("the schedule id")
+        .parse()
+        .expect("a valid schedule id");
+    for task in [
+        ScheduleTask::new(
+            ScheduleTaskId::new(),
+            NewScheduleTask {
+                schedule_id,
+                action: "power".to_owned(),
+                payload: "restart".to_owned(),
+                sequence: 1,
+                offset_seconds: 60,
+                queued: false,
+                continue_on_failure: false,
+            },
+        )
+        .expect("a valid task"),
+        ScheduleTask::new(
+            ScheduleTaskId::new(),
+            NewScheduleTask {
+                schedule_id,
+                action: "command".to_owned(),
+                payload: "say hello".to_owned(),
+                sequence: 2,
+                offset_seconds: 120,
+                queued: true,
+                continue_on_failure: true,
+            },
+        )
+        .expect("a valid task"),
+    ] {
+        fixture
+            .harness
+            .state
+            .schedules
+            .schedules()
+            .create_task(&task)
+            .await
+            .expect("the task is stored");
+    }
+
+    let exported = schedule_call(
+        &app,
+        "GET",
+        &fixture.owner,
+        &format!("{base}/{schedule_id}/export"),
+        None,
+    )
+    .await;
+    assert_eq!(exported.status(), StatusCode::OK);
+    let exported = schedule_json(exported).await;
+    assert_eq!(exported["version"], 1);
+    assert_eq!(exported["name"], "daily");
+    assert_eq!(exported["minute"], "0");
+    assert_eq!(exported["hour"], "4");
+    assert_eq!(exported["day_of_month"], "*");
+    assert_eq!(exported["month"], "*");
+    assert_eq!(exported["day_of_week"], "*");
+    assert_eq!(exported["timezone"], "UTC");
+    assert_eq!(exported["active"], true);
+    assert_eq!(exported["online_only"], false);
+    let exported_tasks = exported["tasks"].as_array().expect("tasks");
+    assert_eq!(exported_tasks.len(), 2);
+    assert_eq!(exported_tasks[0]["action"], "power");
+    assert_eq!(exported_tasks[0]["payload"], "restart");
+    assert_eq!(exported_tasks[0]["offset"], 60);
+    assert_eq!(exported_tasks[0]["queued"], false);
+    assert_eq!(exported_tasks[0]["continue_on_failure"], false);
+    assert_eq!(exported_tasks[1]["action"], "command");
+    assert_eq!(exported_tasks[1]["payload"], "say hello");
+    assert_eq!(exported_tasks[1]["offset"], 120);
+    assert_eq!(exported_tasks[1]["queued"], true);
+    assert_eq!(exported_tasks[1]["continue_on_failure"], true);
+
+    let imported = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &format!("{base}/import"),
+        Some(serde_json::json!({ "document": exported })),
+    )
+    .await;
+    assert_eq!(imported.status(), StatusCode::CREATED);
+    let imported = schedule_json(imported).await;
+    assert_ne!(imported["id"], created["id"]);
+    assert_eq!(imported["name"], "daily");
+    assert_eq!(imported["minute"], "0");
+    assert_eq!(imported["hour"], "4");
+    assert_eq!(imported["day_of_month"], "*");
+    assert_eq!(imported["month"], "*");
+    assert_eq!(imported["day_of_week"], "*");
+    assert_eq!(imported["timezone"], "UTC");
+    assert_eq!(imported["active"], true);
+    assert_eq!(imported["online_only"], false);
+    assert_eq!(imported["next_run_at"], created["next_run_at"]);
+    let imported_tasks = imported["tasks"].as_array().expect("tasks");
+    assert_eq!(imported_tasks.len(), 2);
+    for (imported_task, exported_task) in imported_tasks.iter().zip(exported_tasks) {
+        for field in [
+            "action",
+            "payload",
+            "offset",
+            "queued",
+            "continue_on_failure",
+        ] {
+            assert_eq!(
+                imported_task[field], exported_task[field],
+                "task field {field}"
+            );
+        }
+    }
+    assert_eq!(imported_tasks[0]["sequence"], 1);
+    assert_eq!(imported_tasks[1]["sequence"], 2);
+
+    let listed = schedule_call(&app, "GET", &fixture.owner, &base, None).await;
+    assert_eq!(
+        schedule_json(listed).await.as_array().map(Vec::len),
+        Some(2)
+    );
+
+    let imported_id = imported["id"].as_str().expect("the imported id");
+    let reexported = schedule_call(
+        &app,
+        "GET",
+        &fixture.owner,
+        &format!("{base}/{imported_id}/export"),
+        None,
+    )
+    .await;
+    assert_eq!(reexported.status(), StatusCode::OK);
+    assert_eq!(schedule_json(reexported).await, exported);
+}
+
+#[tokio::test]
+async fn schedule_import_rejects_invalid_documents() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let base = format!("/api/v1/servers/{}/schedules", fixture.server);
+    let import_path = format!("{base}/import");
+    let mut document = serde_json::json!({
+        "version": 1,
+        "name": "broken",
+        "minute": "0",
+        "hour": "4",
+        "day_of_month": "*",
+        "month": "*",
+        "day_of_week": "*",
+        "timezone": "UTC",
+        "active": true,
+        "online_only": false,
+        "tasks": [{
+            "action": "explode",
+            "payload": "",
+            "offset": 0,
+            "queued": false,
+            "continue_on_failure": false
+        }]
+    });
+
+    let rejected = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &import_path,
+        Some(serde_json::json!({ "document": document })),
+    )
+    .await;
+    assert_eq!(rejected.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let problem = schedule_json(rejected).await;
+    assert_eq!(problem["status"], 422);
+    let errors = problem["errors"]["tasks"].as_array().expect("task errors");
+    assert!(
+        errors.iter().any(|message| {
+            message
+                .as_str()
+                .is_some_and(|text| text.contains("unknown task action `explode`"))
+        }),
+        "unexpected problem: {problem}"
+    );
+
+    document["tasks"][0]["action"] = serde_json::json!("power");
+    document["tasks"][0]["payload"] = serde_json::json!("explode");
+    let rejected = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &import_path,
+        Some(serde_json::json!({ "document": document })),
+    )
+    .await;
+    assert_eq!(rejected.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let malformed = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &import_path,
+        Some(serde_json::json!({
+            "document": { "version": 1, "name": "broken" }
+        })),
+    )
+    .await;
+    assert_eq!(malformed.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let mut invalid_cron = document.clone();
+    invalid_cron["tasks"] = serde_json::json!([]);
+    invalid_cron["minute"] = serde_json::json!("61");
+    let rejected = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &import_path,
+        Some(serde_json::json!({ "document": invalid_cron })),
+    )
+    .await;
+    assert_eq!(rejected.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let problem = schedule_json(rejected).await;
+    assert!(problem["errors"]["minute"].is_array());
+
+    let empty = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &import_path,
+        Some(serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(empty.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let listed = schedule_call(&app, "GET", &fixture.owner, &base, None).await;
+    assert_eq!(
+        schedule_json(listed).await.as_array().map(Vec::len),
+        Some(0),
+        "no invalid document creates a schedule"
+    );
+}
+
+#[tokio::test]
+async fn schedule_import_reads_a_document_from_a_url() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let base = format!("/api/v1/servers/{}/schedules", fixture.server);
+    let import_path = format!("{base}/import");
+    let document = serde_json::json!({
+        "version": 1,
+        "name": "from-url",
+        "minute": "0",
+        "hour": "4",
+        "day_of_month": "*",
+        "month": "*",
+        "day_of_week": "*",
+        "timezone": "UTC",
+        "active": true,
+        "online_only": false,
+        "tasks": [{
+            "action": "power",
+            "payload": "restart",
+            "offset": 60,
+            "queued": false,
+            "continue_on_failure": false
+        }]
+    });
+    let payload = document.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a free port");
+    let address = listener.local_addr().expect("a bound address");
+    let server = tokio::spawn(async move {
+        let route = axum::routing::get(move || {
+            let document = payload.clone();
+            async move { axum::Json(document) }
+        });
+        let _ = axum::serve(listener, Router::new().route("/schedule.json", route)).await;
+    });
+
+    let imported = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &import_path,
+        Some(serde_json::json!({
+            "url": format!("http://{address}/schedule.json")
+        })),
+    )
+    .await;
+    assert_eq!(imported.status(), StatusCode::CREATED);
+    let imported = schedule_json(imported).await;
+    assert_eq!(imported["name"], "from-url");
+    assert_eq!(imported["tasks"].as_array().map(Vec::len), Some(1));
+    assert_eq!(imported["tasks"][0]["action"], "power");
+    assert_eq!(imported["tasks"][0]["payload"], "restart");
+
+    let invalid = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &import_path,
+        Some(serde_json::json!({ "url": "ftp://example.test/schedule.json" })),
+    )
+    .await;
+    assert_eq!(invalid.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    server.abort();
+}
+
+#[test]
+fn openapi_document_lists_schedule_import_and_export() {
+    let document = http_servers::document().to_json().expect("serializes");
+    let document: serde_json::Value = serde_json::from_str(&document).expect("JSON");
+    let paths = document["paths"].as_object().expect("paths");
+    assert!(paths.contains_key("/api/v1/servers/{id}/schedules/import"));
+    assert!(paths.contains_key("/api/v1/servers/{id}/schedules/{schedule}/export"));
+}

@@ -2966,7 +2966,9 @@ pub fn document() -> utoipa::openapi::OpenApi {
             schedules::create,
             schedules::get,
             schedules::update,
-            schedules::remove
+            schedules::remove,
+            schedules::export,
+            schedules::import
         ),
         components(schemas(
             ServerView,
@@ -3018,7 +3020,10 @@ pub fn document() -> utoipa::openapi::OpenApi {
             schedules::CreateSchedule,
             schedules::UpdateSchedule,
             schedules::ScheduleView,
-            schedules::ScheduleTaskView
+            schedules::ScheduleTaskView,
+            schedules::ScheduleDocumentView,
+            schedules::ScheduleTaskDocumentView,
+            schedules::ImportScheduleRequest
         ))
     )]
     struct Document;

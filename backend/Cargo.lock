@@ -690,6 +690,7 @@ dependencies = [
  "futures",
  "jiff 1.1.1",
  "leaf-kernel",
+ "reqwest 0.13.5",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
