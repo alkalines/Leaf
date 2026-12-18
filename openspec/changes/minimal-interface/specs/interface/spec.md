@@ -89,6 +89,10 @@ Administration data lists SHALL read their rows from the resource's dedicated en
 - **WHEN** an administrator types a search term in a list toolbar
 - **THEN** the grid requests the list with the search term and shows only matching rows from the server
 
+#### Scenario: Loading shows placeholders
+- **WHEN** a data grid loads its first page
+- **THEN** the grid shows skeleton rows and pagination placeholders instead of a spinner, and keeps existing rows visible while loading another page or search
+
 #### Scenario: Search stays inside the caller's scope
 - **WHEN** a caller searches a list for a row they are not allowed to see
 - **THEN** the response omits that row and the list only returns rows the caller may read

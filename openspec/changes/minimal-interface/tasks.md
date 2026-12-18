@@ -78,3 +78,8 @@
 - [x] 14.4 Convert the Directory and Servers lists (Users, Organizations, Access Control, VMs, Operating Systems, Media Groups) to `ResourceTable` with sheet create/edit forms, row-action menus, delete confirmation, and memoized columns; update their tests.
 - [x] 14.5 Convert the Infrastructure, Monitoring, Settings, and Platform lists (Network, Firewalls, Storage, Nodes, Backups, Operations, Clustering, SSO providers, notices, email, hooks, plans, recipes, credentials) to `ResourceTable` with sheet forms and row-action menus; update their tests.
 - [ ] 14.6 Finish verification: run `just verify` with the backend container (frontend `bun run test`, `bun run lint`, and `bun run build` are green; docs `interface.md` and `frontend.md` are updated; `DataTable`/`DataGridCard` remain only for non-admin server screens and the cursor-based audit feed).
+
+## 15. Session fixes
+
+- [x] 15.1 Render `ResourceTable` loading with skeleton rows, per-column skeleton cells, and pagination placeholders instead of a spinner; write a red component test first, then verify it passes.
+- [x] 15.2 Parse `page` and `per_page` from query strings in `SearchPageQuery` so flattened list queries accept them; add a red router test for `/api/v1/admin/servers` and `/api/v1/servers`.

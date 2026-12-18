@@ -82,6 +82,36 @@ describe("the resource table", () => {
     expect(screen.getByText("1 - 41 of 41")).toBeInTheDocument()
   })
 
+  it("shows skeleton rows and pagination placeholders while the first page loads", async () => {
+    let resolve: (response: Response) => void = () => {}
+    const pending = new Promise<Response>((done) => {
+      resolve = done
+    })
+    panel.on("GET /api/v1/things", () => pending)
+
+    renderTable()
+
+    await waitFor(() => {
+      expect(
+        document.querySelectorAll('tbody [data-slot="skeleton"]').length,
+      ).toBeGreaterThan(0)
+    })
+    expect(screen.queryByTitle("Loading")).not.toBeInTheDocument()
+    expect(
+      document.querySelector(
+        '[data-slot="data-grid-pagination"] [data-slot="skeleton"]',
+      ),
+    ).not.toBeNull()
+
+    resolve(
+      json({
+        data: [{ id: "1", name: "Alpha" }],
+        meta: { page: 1, per_page: 50, total: 1 },
+      }),
+    )
+    expect(await screen.findByText("Alpha")).toBeInTheDocument()
+  })
+
   it("offers the standard page sizes and a custom size", async () => {
     panel.on("GET /api/v1/things", () =>
       json({ data: [], meta: { page: 1, per_page: 50, total: 0 } }),

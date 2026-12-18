@@ -196,6 +196,8 @@ Replace the two client-side grid shells (`DataGridCard` and the read-only `DataT
 - **Why:** the current screens fetch the whole collection, ignore the response `meta`, and silently show only the first 25 rows; moving paging, search, and totals to each resource's endpoint fixes the truncation and keeps authorization in the backend where the rules live.
 - **Alternative rejected:** a generic query endpoint that takes table, fields, and filters. It concentrates authorization in one dispatcher and invites scope leaks; dedicated endpoints keep each permission and visibility check beside the resource it protects.
 - **Verification:** component tests drive the mocked HTTP surface and assert the requests carry `page`, `per_page`, and `search` and that the grid renders the server total; backend router tests assert search stays within the caller's scope; `just verify` gates the change.
+- **Query strings:** list query structs that flatten `SearchPageQuery` (`AdminListQuery`, `ListQuery`, `TemplateQuery`, `TaskQuery`) receive flattened values from `serde_urlencoded` as strings, so `SearchPageQuery` parses `page` and `per_page` from their string form; direct and flattened list routes both accept `?page=1&per_page=50`.
+- **Loading state:** while a grid's first page loads, `ResourceTable` shows skeleton rows capped below the page size, a skeleton cell per column, and skeleton pagination controls instead of a spinner; later pages and searches keep the previous rows visible while refetching.
 
 ## Risks / Trade-offs
 

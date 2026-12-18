@@ -213,6 +213,10 @@ Administration list screens SHALL manage their resources through the shared serv
 - **WHEN** an administrator opens a row's overflow menu on a list screen
 - **THEN** the permitted actions appear, with Delete last and confirmed by a dialog
 
+#### Scenario: Paged list accepts query-string numbers
+- **WHEN** an administrator opens or pages a list with `page` and `per_page` query parameters
+- **THEN** the list endpoint accepts the string values and returns the requested page with its metadata
+
 #### Scenario: Lists follow permissions
 - **WHEN** an administrator lacks the permission for a list action
 - **THEN** the add button and the action are not rendered

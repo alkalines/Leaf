@@ -1411,3 +1411,32 @@ async fn an_administrator_filters_servers_by_owner_and_organization() {
     .await;
     assert_eq!(refused.status(), StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn paged_server_lists_accept_query_string_page_numbers() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+
+    for (path, cookie) in [
+        ("/api/v1/admin/servers?page=1&per_page=25", fixture.admin.as_str()),
+        ("/api/v1/servers?page=1&per_page=25", fixture.owner.as_str()),
+    ] {
+        let response = send(
+            &app,
+            Request::builder()
+                .uri(path)
+                .header("cookie", cookie)
+                .body(Body::empty())
+                .expect("a valid request"),
+        )
+        .await;
+
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .expect("a readable body");
+        let page: serde_json::Value = serde_json::from_slice(&body).expect("a page document");
+        assert_eq!(page["meta"]["page"], 1, "{page}");
+        assert_eq!(page["meta"]["per_page"], 25, "{page}");
+    }
+}

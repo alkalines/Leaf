@@ -26,7 +26,7 @@ use axum::response::{IntoResponse, Response};
 use domain_access::{Permission, PermissionSet};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::UserId;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use tower_sessions::Session;
 use utoipa::{IntoParams, ToSchema};
 
@@ -359,11 +359,28 @@ impl PageQuery {
 #[derive(Debug, Clone, Default, Deserialize, IntoParams)]
 pub struct SearchPageQuery {
     /// The 1-based page number.
+    #[serde(default, deserialize_with = "deserialize_optional_u64")]
     pub page: Option<u64>,
     /// Items per page, at most 200.
+    #[serde(default, deserialize_with = "deserialize_optional_u64")]
     pub per_page: Option<u64>,
     /// Case-insensitive text matched against the resource's label fields.
     pub search: Option<String>,
+}
+
+/// Read an optional query-string integer.
+///
+/// `serde_urlencoded` hands flattened query fields to serde as strings, so a
+/// plain `Option<u64>` rejects `?page=1` when another query struct flattens
+/// this one. Parsing the string form here keeps direct and flattened queries
+/// alike.
+fn deserialize_optional_u64<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let raw = Option::<String>::deserialize(deserializer)?;
+
+    raw.map(|value| value.parse::<u64>()).transpose().map_err(serde::de::Error::custom)
 }
 
 impl SearchPageQuery {

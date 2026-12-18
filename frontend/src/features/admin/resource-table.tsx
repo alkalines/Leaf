@@ -44,6 +44,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
+import { Skeleton } from "@/components/ui/skeleton"
 import { errorMessage } from "@/features/sessions/hooks"
 import type { Page, PageRequest } from "./query"
 
@@ -113,6 +114,7 @@ const SEARCH_DELAY_MS = 250
 const ACTIONS_COLUMN_ID = "actions"
 const ACTIONS_COLUMN_SIZE = 64
 const PAGE_SIZES = [25, 50, 100, 150, 200]
+const SKELETON_ROWS = 10
 /// A card-framed data grid that reads one server page at a time.
 export function ResourceTable<TData extends object>({
   title,
@@ -144,6 +146,17 @@ export function ResourceTable<TData extends object>({
     )
 
     return columns.map((column, index) => {
+      const skeleton = column.meta?.skeleton ?? (
+        <Skeleton
+          className={
+            column.id === ACTIONS_COLUMN_ID
+              ? "ms-auto size-7"
+              : "h-4 w-24 max-w-full"
+          }
+        />
+      )
+      const meta = { ...column.meta, skeleton }
+
       if (column.id === ACTIONS_COLUMN_ID) {
         return {
           ...column,
@@ -151,7 +164,7 @@ export function ResourceTable<TData extends object>({
           minSize: ACTIONS_COLUMN_SIZE,
           maxSize: ACTIONS_COLUMN_SIZE,
           meta: {
-            ...column.meta,
+            ...meta,
             cellClassName: cn(column.meta?.cellClassName, "text-right"),
           },
         }
@@ -160,11 +173,11 @@ export function ResourceTable<TData extends object>({
       if (index === firstDataIndex) {
         return {
           ...column,
-          meta: { ...column.meta, fillWidth: true },
+          meta: { ...meta, fillWidth: true },
         }
       }
 
-      return column
+      return { ...column, meta }
     })
   }, [columns])
   const [sorting, setSorting] = useState<SortingState>([])
@@ -202,6 +215,14 @@ export function ResourceTable<TData extends object>({
 
   const rows = result.data?.data ?? []
   const total = result.data?.meta.total ?? 0
+  const tablePagination = result.isLoading
+    ? { ...pagination, pageSize: Math.min(pagination.pageSize, SKELETON_ROWS) }
+    : pagination
+  const showEmpty =
+    !result.isLoading &&
+    !result.isFetching &&
+    !result.error &&
+    rows.length === 0
 
   const table = useTable({
     features: dataGridFeatures,
@@ -211,7 +232,7 @@ export function ResourceTable<TData extends object>({
     rowCount: total,
     autoResetPageIndex: false,
     getRowId,
-    state: { pagination, sorting, columnPinning },
+    state: { pagination: tablePagination, sorting, columnPinning },
     onPaginationChange: setPagination,
     onSortingChange: setSorting,
     onColumnPinningChange: setColumnPinning,
@@ -222,7 +243,7 @@ export function ResourceTable<TData extends object>({
       table={table}
       recordCount={total}
       isLoading={result.isLoading}
-      loadingMode="spinner"
+      loadingMode="skeleton"
       tableClassNames={{ edgeCell: "px-4" }}
       tableLayout={{
         columnsPinnable: true,
@@ -261,7 +282,7 @@ export function ResourceTable<TData extends object>({
             {errorMessage(result.error)}
           </p>
         ) : null}
-        {!result.isFetching && rows.length === 0 ? (
+        {showEmpty ? (
           <p className="px-4 text-sm text-muted-foreground">{empty}</p>
         ) : (
           <DataGridContainer className="border-y">
@@ -270,7 +291,7 @@ export function ResourceTable<TData extends object>({
             </DataGridScrollArea>
           </DataGridContainer>
         )}
-        {total > 0 ? (
+        {result.isLoading || total > 0 ? (
           <CardFooter className="border-none bg-transparent! px-4 py-2.5">
             <DataGridPagination
               sizes={PAGE_SIZES}
