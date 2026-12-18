@@ -27,6 +27,8 @@ async fn connect_locked() -> DatabaseConnection {
 /// Empty the parity tables, in foreign-key-free order.
 async fn clear(connection: &DatabaseConnection) {
     for table in [
+        "transfer_batch_items",
+        "transfer_batches",
         "egg_variables",
         "eggs",
         "mounts",
@@ -322,6 +324,22 @@ async fn pg_firewall_backup_operation_repositories_honour_the_contract() {
             as Arc<dyn domain_operations::MonitoringRepository>
     })
     .await;
+}
+
+#[tokio::test]
+async fn pg_transfer_batch_repository_honours_the_contract() {
+    use persistence::PgTransferBatchRepository;
+
+    let connection = connect_locked().await;
+
+    clear(&connection).await;
+    domain_servers::transfer::run_transfer_batch_contract(|| {
+        let connection = connection.clone();
+        Arc::new(PgTransferBatchRepository::new(connection))
+            as Arc<dyn domain_servers::TransferBatchRepository>
+    })
+    .await;
+    clear(&connection).await;
 }
 
 #[tokio::test]

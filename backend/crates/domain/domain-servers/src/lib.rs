@@ -49,6 +49,6 @@ pub use shutdown::SelfShutdown;
 pub use spec::ServerSpec;
 pub use status::ServerStatus;
 pub use transfer::{
-    BatchItem, BatchItemStatus, BatchStatus, Transfer, TransferBatch, TransferRepository,
-    TransferStatus,
+    BatchItem, BatchItemStatus, BatchStatus, Transfer, TransferBatch, TransferBatchRepository,
+    TransferRepository, TransferStatus, run_transfer_batch_contract,
 };

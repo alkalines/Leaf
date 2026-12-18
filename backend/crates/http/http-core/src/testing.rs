@@ -337,6 +337,8 @@ pub struct Harness {
     pub mounts: Arc<domain_mounts::fakes::InMemoryMountRepository>,
     /// The restore lifecycle records the service stores.
     pub restores: Arc<InMemoryRestoreRepository>,
+    /// The transfer batches the service stores.
+    pub transfer_batches: Arc<domain_servers::fakes::InMemoryTransferBatchRepository>,
     /// The panel log files behind the log service.
     pub panel_logs: Arc<InMemoryPanelLogStore>,
     /// The support endpoint fake behind the log service.
@@ -441,15 +443,19 @@ impl Harness {
         let audit_logs = Arc::new(InMemoryAuditLogRepository::default());
         let transfer_repo: Arc<dyn domain_servers::TransferRepository> =
             Arc::new(domain_servers::fakes::InMemoryTransferRepository::default());
+        let transfer_batches =
+            Arc::new(domain_servers::fakes::InMemoryTransferBatchRepository::default());
+        let backup_records = Arc::new(InMemoryBackupRepository::default());
         let transfer_service = Arc::new(app_servers::transfer::TransferService::new(
             servers.clone(),
             nodes.clone(),
             transfer_repo.clone(),
+            transfer_batches.clone(),
             gateway.clone(),
             activity_service.clone(),
+            backup_records.clone(),
             Arc::clone(&clock),
         ));
-        let backup_records = Arc::new(InMemoryBackupRepository::default());
         let restores = Arc::new(InMemoryRestoreRepository::default());
         let server_service = Arc::new(ServerService::new(
             servers.clone(),
@@ -855,6 +861,7 @@ impl Harness {
             store: MemoryStore::default(),
             clock,
             fixed_clock,
+            transfer_batches,
             backup_hosts,
             backup_settings,
             mounts: mount_repo,

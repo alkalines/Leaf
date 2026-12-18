@@ -2891,15 +2891,13 @@ pub async fn list_batches(
         .settings
         .current_panel_settings()
         .transfer_batch_timeout_minutes();
-    let _ = state.transfers.expire_batches(timeout);
-    Ok(Json(
-        state
-            .transfers
-            .list_batches(Some(node))
-            .into_iter()
-            .map(BatchView::from)
-            .collect(),
-    ))
+    let _ = state.transfers.expire_batches(timeout).await;
+    let batches = state
+        .transfers
+        .list_batches(Some(node))
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(batches.into_iter().map(BatchView::from).collect()))
 }
 
 /// `DELETE /transfer-batches/{id}`: cancel a batch transfer.

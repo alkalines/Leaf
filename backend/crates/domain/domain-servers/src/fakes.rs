@@ -5,7 +5,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{
-    AllocationId, NodeId, OrganizationId, ScheduleId, ScheduleTaskId, ServerId, TransferId, UserId,
+    AllocationId, NodeId, OrganizationId, ScheduleId, ScheduleTaskId, ServerId, TransferBatchId,
+    TransferId, UserId,
 };
 use uuid::Uuid;
 
@@ -17,7 +18,7 @@ use crate::power::{PowerAction, PowerActionRecord, PowerActionStatus};
 use crate::repository::ServerRepository;
 use crate::schedule::{Schedule, ScheduleRepository, ScheduleTask};
 use crate::server::Server;
-use crate::transfer::{Transfer, TransferRepository};
+use crate::transfer::{Transfer, TransferBatch, TransferBatchRepository, TransferRepository};
 
 /// The records the fake keeps, so one lock guards one consistent snapshot.
 #[derive(Debug, Default)]
@@ -374,6 +375,51 @@ impl TransferRepository for InMemoryTransferRepository {
     async fn list(&self) -> Result<Vec<Transfer>, DomainError> {
         Ok(self
             .transfers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone())
+    }
+}
+
+/// A [`TransferBatchRepository`] that keeps batches in memory.
+#[derive(Debug, Default)]
+pub struct InMemoryTransferBatchRepository {
+    batches: Mutex<Vec<TransferBatch>>,
+}
+
+#[async_trait]
+impl TransferBatchRepository for InMemoryTransferBatchRepository {
+    async fn create(&self, batch: &TransferBatch) -> Result<(), DomainError> {
+        self.batches
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(batch.clone());
+        Ok(())
+    }
+
+    async fn update(&self, batch: &TransferBatch) -> Result<(), DomainError> {
+        let mut batches = self.batches.lock().unwrap_or_else(PoisonError::into_inner);
+        let existing = batches
+            .iter_mut()
+            .find(|item| item.id() == batch.id())
+            .ok_or_else(|| DomainError::not_found("transfer batch"))?;
+        *existing = batch.clone();
+        Ok(())
+    }
+
+    async fn find_by_id(&self, id: TransferBatchId) -> Result<Option<TransferBatch>, DomainError> {
+        Ok(self
+            .batches
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|item| item.id() == id)
+            .cloned())
+    }
+
+    async fn list(&self) -> Result<Vec<TransferBatch>, DomainError> {
+        Ok(self
+            .batches
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone())

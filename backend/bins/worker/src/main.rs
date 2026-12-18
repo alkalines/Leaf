@@ -14,6 +14,7 @@ use apalis::prelude::WorkerBuilder;
 use app_backups::BackupService;
 use app_operations::ActivityService;
 use app_servers::{ProvisioningService, ScheduleRunner, TokioSleeper};
+use app_settings::SettingsService;
 use domain_backups::ScheduledBackup;
 use domain_nodes::{NodeGateway, NodeRepository};
 use domain_servers::job::Job;
@@ -26,7 +27,7 @@ use leaf_kernel::transfer::TransferSigner;
 use persistence::{
     PgActivityRepository, PgBackupHostRepository, PgBackupPlanRepository, PgBackupServerRepository,
     PgBackupSettingsRepository, PgNodeRepository, PgScheduleRepository, PgServerRepository,
-    PgTaskRepository,
+    PgSettingsRepository, PgTaskRepository, PgTransferBatchRepository, PgTransferRepository,
 };
 use sea_orm::Database;
 
@@ -96,6 +97,9 @@ async fn main() -> anyhow::Result<()> {
         Arc::new(PgActivityRepository::new(connection.clone())),
         Arc::new(SystemClock),
     ));
+    let settings = Arc::new(SettingsService::new(Arc::new(PgSettingsRepository::new(
+        connection.clone(),
+    ))));
     let ports = WorkerPorts {
         connection,
         servers,
@@ -122,12 +126,24 @@ async fn main() -> anyhow::Result<()> {
         .recover_interrupted_restores()
         .await
         .context("recovering interrupted restores")?;
+    let transfers = Arc::new(app_servers::transfer::TransferService::new(
+        Arc::clone(&ports.servers),
+        Arc::clone(&ports.nodes),
+        Arc::new(PgTransferRepository::new(ports.connection.clone())),
+        Arc::new(PgTransferBatchRepository::new(ports.connection.clone())),
+        Arc::clone(&ports.gateway),
+        Arc::clone(&ports.activity),
+        Arc::clone(&ports.backups),
+        Arc::new(SystemClock),
+    ));
 
     spawn_background(
         nodes,
         gateway,
         Arc::clone(&schedule_runner),
         backup,
+        transfers,
+        settings,
         &config,
     );
 
@@ -180,12 +196,15 @@ async fn run_job_worker(
     worker.run().await.context("running the worker")
 }
 
-/// Start the node heartbeat, the schedule ticker, and the backup pruner.
+/// Start the node heartbeat, the schedule ticker, the backup pruner, and the
+/// transfer batch driver.
 fn spawn_background(
     nodes: Arc<PgNodeRepository>,
     gateway: Arc<dyn NodeGateway>,
     schedule_runner: Arc<ScheduleRunner>,
     backup: Arc<BackupService>,
+    transfers: Arc<app_servers::transfer::TransferService>,
+    settings: Arc<SettingsService>,
     config: &WorkerConfig,
 ) {
     let heartbeat = Arc::new(Heartbeat {
@@ -216,6 +235,16 @@ fn spawn_background(
         let pruner = Arc::clone(&pruner);
 
         async move { pruner.run().await }
+    });
+    let batch_driver = Arc::new(TransferBatchTicker {
+        service: transfers,
+        settings,
+        interval: Duration::from_millis(config.job_poll_interval_ms.max(1)),
+    });
+    tokio::spawn({
+        let batch_driver = Arc::clone(&batch_driver);
+
+        async move { batch_driver.run().await }
     });
 }
 
@@ -354,6 +383,35 @@ impl BackupPruner {
                 }
                 Ok(_) => {}
                 Err(error) => tracing::warn!(%error, "the backup pruner failed"),
+            }
+        }
+    }
+}
+
+/// The transfer batch driver: every tick, expire timed-out items and advance
+/// active batches.
+struct TransferBatchTicker {
+    service: Arc<app_servers::transfer::TransferService>,
+    settings: Arc<SettingsService>,
+    interval: Duration,
+}
+
+impl TransferBatchTicker {
+    async fn run(&self) {
+        let mut tick = tokio::time::interval(self.interval);
+
+        loop {
+            tick.tick().await;
+
+            let timeout = match self.settings.refresh_panel_settings().await {
+                Ok(settings) => settings.transfer_batch_timeout_minutes(),
+                Err(error) => {
+                    tracing::warn!(%error, "loading panel settings for transfer batches failed");
+                    0
+                }
+            };
+            if let Err(error) = self.service.drive_batches(timeout).await {
+                tracing::warn!(%error, "the transfer batch driver failed");
             }
         }
     }

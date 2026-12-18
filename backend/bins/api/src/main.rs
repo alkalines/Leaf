@@ -71,8 +71,8 @@ use persistence::{
     PgServerDatabaseRepository, PgServerFirewallRepository, PgServerGroupRepository,
     PgServerRepository, PgSessionRepository, PgSettingsRepository, PgSftpCredentialRepository,
     PgStorageServerRepository, PgSubuserRepository, PgTaskRepository, PgTemplateRepository,
-    PgTokenRepository, PgUserPlanRepository, PgUserRepository, PgVirtAiStore, PgVolumeRepository,
-    PgVpcRepository, PgVpsPlanRepository,
+    PgTokenRepository, PgTransferBatchRepository, PgUserPlanRepository, PgUserRepository,
+    PgVirtAiStore, PgVolumeRepository, PgVpcRepository, PgVpsPlanRepository,
 };
 use pki::CertificateAuthority;
 use sea_orm::{Database, DatabaseConnection};
@@ -718,12 +718,16 @@ async fn build_state(
     ));
     let transfer_repo: Arc<dyn domain_servers::TransferRepository> =
         Arc::new(persistence::PgTransferRepository::new(connection.clone()));
+    let batch_repo: Arc<dyn domain_servers::TransferBatchRepository> =
+        Arc::new(PgTransferBatchRepository::new(connection.clone()));
     let transfer_service = Arc::new(app_servers::transfer::TransferService::new(
         servers.clone(),
         nodes.clone(),
         transfer_repo.clone(),
+        batch_repo,
         gateway.clone(),
         activity_service.clone(),
+        Arc::new(PgBackupRepository::new(connection.clone())),
         Arc::clone(&clock),
     ));
     let egg_repo = Arc::new(PgEggRepository::new(connection.clone()));

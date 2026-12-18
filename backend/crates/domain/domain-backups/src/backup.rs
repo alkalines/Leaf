@@ -1,7 +1,7 @@
 //! Backup records, rotation, and history.
 
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{ServerId, UserId};
+use leaf_kernel::id::{NodeId, ServerId, UserId};
 use serde::{Deserialize, Serialize};
 
 use crate::destination::{BackupHostId, BackupId, BackupPlanId, BackupServerId, BackupType};
@@ -35,6 +35,8 @@ pub struct Backup {
     destination_id: Option<BackupServerId>,
     #[serde(default)]
     host_id: Option<BackupHostId>,
+    #[serde(default)]
+    node_id: Option<NodeId>,
     kind: BackupType,
     status: BackupStatus,
     archive_path: Option<String>,
@@ -83,6 +85,7 @@ impl Backup {
             plan_id,
             destination_id: Some(destination_id),
             host_id: None,
+            node_id: None,
             kind: backup_type,
             status: BackupStatus::Pending,
             archive_path: None,
@@ -126,6 +129,7 @@ impl Backup {
             plan_id: None,
             destination_id: None,
             host_id: Some(host_id),
+            node_id: None,
             kind: BackupType::Full,
             status: BackupStatus::Pending,
             archive_path: None,
@@ -175,6 +179,16 @@ impl Backup {
     #[must_use]
     pub fn host_id(&self) -> Option<BackupHostId> {
         self.host_id
+    }
+    /// The node that holds the archive, when it lives on a node.
+    #[must_use]
+    pub fn node_id(&self) -> Option<NodeId> {
+        self.node_id
+    }
+
+    /// Record the node that holds the archive.
+    pub fn set_node_id(&mut self, node: Option<NodeId>) {
+        self.node_id = node;
     }
 
     /// The backup type.

@@ -1,12 +1,18 @@
-//! `PgTransferRepository`: server transfers in Postgres.
+//! `PgTransferRepository` and `PgTransferBatchRepository`: server transfers
+//! in Postgres.
 
 use async_trait::async_trait;
 use db_entities::transfer;
-use domain_servers::{Transfer, TransferRepository};
+use db_entities::transfer_batch::{batch as batch_row, item as item_row};
+use domain_servers::{
+    BatchItem, BatchItemStatus, BatchStatus, Transfer, TransferBatch, TransferBatchRepository,
+    TransferRepository,
+};
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{AllocationId, NodeId, ServerId, TransferId};
+use leaf_kernel::id::{AllocationId, NodeId, ServerId, TransferBatchId, TransferId};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, Set,
+    TransactionTrait,
 };
 
 use crate::timestamp::{from_db, to_db};
@@ -130,4 +136,186 @@ fn row_to_transfer(row: transfer::Model) -> Result<Transfer, DomainError> {
         }
     }
     Ok(transfer)
+}
+
+/// Stores batch transfers and their items in Postgres.
+#[derive(Debug, Clone)]
+pub struct PgTransferBatchRepository {
+    connection: DatabaseConnection,
+}
+
+impl PgTransferBatchRepository {
+    /// Wrap an open connection.
+    #[must_use]
+    pub fn new(connection: DatabaseConnection) -> Self {
+        Self { connection }
+    }
+
+    async fn load_items(&self, batch_id: TransferBatchId) -> Result<Vec<BatchItem>, DomainError> {
+        let rows = item_row::Entity::find()
+            .filter(item_row::Column::BatchId.eq(batch_id.as_uuid()))
+            .order_by_asc(item_row::Column::Position)
+            .all(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+        rows.into_iter().map(row_to_item).collect()
+    }
+}
+
+#[async_trait]
+impl TransferBatchRepository for PgTransferBatchRepository {
+    async fn create(&self, batch: &TransferBatch) -> Result<(), DomainError> {
+        let transaction = self
+            .connection
+            .begin()
+            .await
+            .map_err(crate::error::from_db_err)?;
+        to_batch_active(batch)
+            .insert(&transaction)
+            .await
+            .map_err(crate::error::from_db_err)?;
+        for (position, item) in batch.items().iter().enumerate() {
+            item_to_active(batch.id(), position, item)
+                .insert(&transaction)
+                .await
+                .map_err(crate::error::from_db_err)?;
+        }
+        transaction
+            .commit()
+            .await
+            .map_err(crate::error::from_db_err)?;
+        Ok(())
+    }
+
+    async fn update(&self, batch: &TransferBatch) -> Result<(), DomainError> {
+        let transaction = self
+            .connection
+            .begin()
+            .await
+            .map_err(crate::error::from_db_err)?;
+        to_batch_active(batch)
+            .update(&transaction)
+            .await
+            .map_err(crate::error::from_db_err)?;
+        item_row::Entity::delete_many()
+            .filter(item_row::Column::BatchId.eq(batch.id().as_uuid()))
+            .exec(&transaction)
+            .await
+            .map_err(crate::error::from_db_err)?;
+        for (position, item) in batch.items().iter().enumerate() {
+            item_to_active(batch.id(), position, item)
+                .insert(&transaction)
+                .await
+                .map_err(crate::error::from_db_err)?;
+        }
+        transaction
+            .commit()
+            .await
+            .map_err(crate::error::from_db_err)?;
+        Ok(())
+    }
+
+    async fn find_by_id(&self, id: TransferBatchId) -> Result<Option<TransferBatch>, DomainError> {
+        let row = batch_row::Entity::find_by_id(id.as_uuid())
+            .one(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let items = self.load_items(id).await?;
+        row_to_batch(&row, items).map(Some)
+    }
+
+    async fn list(&self) -> Result<Vec<TransferBatch>, DomainError> {
+        let rows = batch_row::Entity::find()
+            .order_by_asc(batch_row::Column::CreatedAt)
+            .all(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+        let mut batches = Vec::with_capacity(rows.len());
+        for row in rows {
+            let id = TransferBatchId::from_uuid(row.id);
+            let items = self.load_items(id).await?;
+            batches.push(row_to_batch(&row, items)?);
+        }
+        Ok(batches)
+    }
+}
+
+fn to_batch_active(batch: &TransferBatch) -> batch_row::ActiveModel {
+    batch_row::ActiveModel {
+        id: Set(batch.id().as_uuid()),
+        source_node: Set(batch.source_node().as_uuid()),
+        target_node: Set(batch.target_node().as_uuid()),
+        status: Set(batch.status().as_str().to_owned()),
+        created_at: Set(to_db(batch.created_at())),
+        finished_at: Set(batch.finished_at().map(to_db)),
+    }
+}
+
+fn item_to_active(
+    batch_id: TransferBatchId,
+    position: usize,
+    item: &BatchItem,
+) -> item_row::ActiveModel {
+    item_row::ActiveModel {
+        batch_id: Set(batch_id.as_uuid()),
+        server_id: Set(item.server_id.as_uuid()),
+        position: Set(i32::try_from(position).unwrap_or(i32::MAX)),
+        status: Set(item.status.as_str().to_owned()),
+        was_running: Set(item.was_running),
+        error: Set(item.error.clone()),
+        started_at: Set(item.started_at.map(to_db)),
+    }
+}
+
+fn row_to_item(row: item_row::Model) -> Result<BatchItem, DomainError> {
+    let status = match row.status.as_str() {
+        "queued" => BatchItemStatus::Queued,
+        "stopping" => BatchItemStatus::Stopping,
+        "transferring" => BatchItemStatus::Transferring,
+        "successful" => BatchItemStatus::Successful,
+        "failed" => BatchItemStatus::Failed,
+        "cancelled" => BatchItemStatus::Cancelled,
+        other => {
+            return Err(DomainError::validation(
+                "status",
+                format!("unknown transfer batch item status `{other}`"),
+            ));
+        }
+    };
+    Ok(BatchItem {
+        server_id: ServerId::from_uuid(row.server_id),
+        status,
+        was_running: row.was_running,
+        error: row.error,
+        started_at: row.started_at.map(from_db),
+    })
+}
+
+fn row_to_batch(
+    row: &batch_row::Model,
+    items: Vec<BatchItem>,
+) -> Result<TransferBatch, DomainError> {
+    let status = match row.status.as_str() {
+        "in_progress" => BatchStatus::InProgress,
+        "completed" => BatchStatus::Completed,
+        "cancelled" => BatchStatus::Cancelled,
+        other => {
+            return Err(DomainError::validation(
+                "status",
+                format!("unknown transfer batch status `{other}`"),
+            ));
+        }
+    };
+    TransferBatch::restore(
+        TransferBatchId::from_uuid(row.id),
+        NodeId::from_uuid(row.source_node),
+        NodeId::from_uuid(row.target_node),
+        items,
+        status,
+        from_db(row.created_at),
+        row.finished_at.map(from_db),
+    )
 }

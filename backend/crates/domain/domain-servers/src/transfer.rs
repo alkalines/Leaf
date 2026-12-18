@@ -166,6 +166,82 @@ pub trait TransferRepository: Send + Sync {
     /// List every transfer.
     async fn list(&self) -> Result<Vec<Transfer>, DomainError>;
 }
+
+/// Storage for batch transfers and their items.
+#[async_trait]
+pub trait TransferBatchRepository: Send + Sync {
+    /// Store a new batch and its items.
+    async fn create(&self, batch: &TransferBatch) -> Result<(), DomainError>;
+    /// Replace an existing batch and its items.
+    async fn update(&self, batch: &TransferBatch) -> Result<(), DomainError>;
+    /// Find a batch by id.
+    async fn find_by_id(&self, id: TransferBatchId) -> Result<Option<TransferBatch>, DomainError>;
+    /// List every batch.
+    async fn list(&self) -> Result<Vec<TransferBatch>, DomainError>;
+}
+
+/// Run the [`TransferBatchRepository`] contract against one implementation.
+///
+/// # Panics
+///
+/// Panics when the implementation under test breaks the contract.
+pub async fn run_transfer_batch_contract(
+    build: impl Fn() -> std::sync::Arc<dyn TransferBatchRepository>,
+) {
+    let repository = build();
+    let id = TransferBatchId::new();
+    let source = NodeId::new();
+    let target = NodeId::new();
+    let server = ServerId::new();
+    let created = "2026-12-17T12:00:00Z"
+        .parse()
+        .expect("the contract instant is valid");
+    let batch = TransferBatch::new(
+        id,
+        source,
+        target,
+        vec![BatchItem {
+            server_id: server,
+            status: BatchItemStatus::Queued,
+            was_running: true,
+            error: None,
+            started_at: None,
+        }],
+        created,
+    );
+    repository.create(&batch).await.expect("creates the batch");
+    let found = repository
+        .find_by_id(id)
+        .await
+        .expect("finds the batch")
+        .expect("the batch exists");
+    assert_eq!(found, batch);
+
+    let mut updated = found;
+    updated.items_mut()[0].status = BatchItemStatus::Successful;
+    updated.items_mut()[0].started_at = Some(created);
+    updated.settle(created);
+    repository
+        .update(&updated)
+        .await
+        .expect("updates the batch");
+    let reloaded = repository
+        .find_by_id(id)
+        .await
+        .expect("finds the batch")
+        .expect("the batch exists");
+    assert_eq!(reloaded, updated);
+
+    let listed = repository.list().await.expect("lists the batches");
+    assert!(listed.iter().any(|batch| batch.id() == id));
+    assert!(
+        repository
+            .find_by_id(TransferBatchId::new())
+            .await
+            .expect("finds nothing")
+            .is_none()
+    );
+}
 /// The status of one batch item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -234,6 +310,9 @@ pub struct BatchItem {
     pub was_running: bool,
     /// The failure reason, when failed.
     pub error: Option<String>,
+    /// When the item started moving, for timeout accounting.
+    #[serde(default)]
+    pub started_at: Option<jiff::Timestamp>,
 }
 
 /// A batch transfer of several servers between two nodes.
@@ -267,6 +346,43 @@ impl TransferBatch {
             created_at,
             finished_at: None,
         }
+    }
+    /// Rebuild a batch from storage.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the finished timestamp disagrees
+    /// with the batch status.
+    pub fn restore(
+        id: TransferBatchId,
+        source_node: NodeId,
+        target_node: NodeId,
+        items: Vec<BatchItem>,
+        status: BatchStatus,
+        created_at: jiff::Timestamp,
+        finished_at: Option<jiff::Timestamp>,
+    ) -> Result<Self, DomainError> {
+        if status == BatchStatus::InProgress && finished_at.is_some() {
+            return Err(DomainError::validation(
+                "finished_at",
+                "an in-progress batch has no finish time",
+            ));
+        }
+        if status != BatchStatus::InProgress && finished_at.is_none() {
+            return Err(DomainError::validation(
+                "finished_at",
+                "a finished batch needs a finish time",
+            ));
+        }
+        Ok(Self {
+            id,
+            source_node,
+            target_node,
+            items,
+            status,
+            created_at,
+            finished_at,
+        })
     }
     /// The batch id.
     #[must_use]
@@ -336,5 +452,20 @@ impl TransferBatch {
         }
         self.status = BatchStatus::Cancelled;
         self.finished_at = Some(at);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::run_transfer_batch_contract;
+
+    #[tokio::test]
+    async fn in_memory_transfer_batch_repository_honours_the_contract() {
+        run_transfer_batch_contract(|| {
+            Arc::new(crate::fakes::InMemoryTransferBatchRepository::default())
+        })
+        .await;
     }
 }

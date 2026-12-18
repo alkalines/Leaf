@@ -7,8 +7,10 @@ use axum::response::Response;
 use domain_access::RoleRepository as _;
 use domain_nodes::NodeRepository as _;
 use domain_servers::ServerRepository;
+use domain_servers::{BatchItem, BatchItemStatus, TransferBatch, TransferBatchRepository as _};
 use http_core::testing::Harness;
 use leaf_kernel::id::NodeId;
+use leaf_kernel::id::ServerId;
 use tower::ServiceExt;
 use tower_sessions::SessionManagerLayer;
 
@@ -326,6 +328,61 @@ async fn a_node_in_a_transfer_batch_cannot_be_deleted() {
     )
     .await;
     assert_eq!(guarded.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn a_persisted_transfer_batch_blocks_node_deletion() {
+    let harness = Harness::new(NodeId::new());
+    let admin = harness
+        .state
+        .auth
+        .register("admin@example.com", "pw")
+        .await
+        .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
+    let app = app(&harness);
+    let cookie = login(&app, "admin@example.com", "pw").await;
+    let node = domain_nodes::Node::new(
+        NodeId::new(),
+        "node-a".to_owned(),
+        "10.0.0.5".to_owned(),
+        7171,
+        "rack-a".to_owned(),
+        domain_nodes::NodeStatus::Online,
+    )
+    .expect("a valid node");
+    harness.nodes.create(&node).await.expect("stored");
+    let batch = TransferBatch::new(
+        leaf_kernel::id::TransferBatchId::new(),
+        NodeId::new(),
+        node.id(),
+        vec![BatchItem {
+            server_id: ServerId::new(),
+            status: BatchItemStatus::Queued,
+            was_running: false,
+            error: None,
+            started_at: None,
+        }],
+        "2026-12-17T12:00:00Z".parse().expect("a valid instant"),
+    );
+    harness
+        .transfer_batches
+        .create(&batch)
+        .await
+        .expect("stored");
+
+    let response = send(
+        &app,
+        Request::builder()
+            .method("DELETE")
+            .uri(format!("/api/v1/nodes/{}", node.id()))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::CONFLICT);
 }
 
 /// The allocation routes live under the same `/api/v1` prefix as the rest of the

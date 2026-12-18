@@ -8,10 +8,10 @@
 
 ## 2. Transfers
 
-- [ ] 2.1 Persist transfer batches and items and drive them from a worker loop: start queued items, advance finished items, stop and restart running servers, expire timed-out items
-- [ ] 2.2 Make batch cancellation abort the active item on the node, and guard node deletion against persisted batches
+- [x] 2.1 Persist transfer batches and items and drive them from a worker loop: start queued items, advance finished items, stop and restart running servers, expire timed-out items
+- [x] 2.2 Make batch cancellation abort the active item on the node, and guard node deletion against persisted batches
 - [ ] 2.3 Add export/import transfer RPCs to the agent protocol with a scoped expiring credential and wire agent-client, agent-grpc, and providers
-- [ ] 2.4 Move selected backups and delete the rest on transfer success report, and ask the old node to delete its copy
+- [x] 2.4 Move selected backups and delete the rest on transfer success report, and ask the old node to delete its copy
 
 ## 3. Webhooks
 

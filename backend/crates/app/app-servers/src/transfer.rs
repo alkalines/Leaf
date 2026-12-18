@@ -2,11 +2,12 @@
 
 use std::sync::Arc;
 
+use domain_backups::BackupRepository;
 use domain_nodes::NodeGateway;
 use domain_nodes::NodeRepository;
 use domain_servers::{
-    BatchItem, BatchItemStatus, BatchStatus, ServerRepository, ServerStatus, Transfer,
-    TransferBatch, TransferRepository,
+    BatchItem, BatchItemStatus, ServerRepository, ServerStatus, Transfer, TransferBatch,
+    TransferBatchRepository, TransferRepository, TransferStatus,
 };
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
@@ -30,31 +31,39 @@ pub struct TransferService {
     servers: Arc<dyn ServerRepository>,
     nodes: Arc<dyn NodeRepository>,
     transfers: Arc<dyn TransferRepository>,
+    batches: Arc<dyn TransferBatchRepository>,
     gateway: Arc<dyn NodeGateway>,
     activity: Arc<dyn app_operations::ActivitySink>,
+    backups: Arc<dyn BackupRepository>,
     clock: Arc<dyn Clock>,
-    batches: std::sync::Mutex<Vec<TransferBatch>>,
 }
 
 impl TransferService {
     /// Build the service over its ports.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the transfer service composes its repositories, gateway, activity sink, and clock in one place"
+    )]
     #[must_use]
     pub fn new(
         servers: Arc<dyn ServerRepository>,
         nodes: Arc<dyn NodeRepository>,
         transfers: Arc<dyn TransferRepository>,
+        batches: Arc<dyn TransferBatchRepository>,
         gateway: Arc<dyn NodeGateway>,
         activity: Arc<dyn app_operations::ActivitySink>,
+        backups: Arc<dyn BackupRepository>,
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
             servers,
             nodes,
             transfers,
+            batches,
             gateway,
             activity,
+            backups,
             clock,
-            batches: std::sync::Mutex::new(Vec::new()),
         }
     }
 
@@ -72,6 +81,7 @@ impl TransferService {
         }
         self.activity.record(draft).await
     }
+
     /// Start a transfer of one server to another node.
     ///
     /// # Errors
@@ -79,10 +89,6 @@ impl TransferService {
     /// Returns `403` for a non-administrator, `404` for an invisible server or
     /// node, `406` when the target lacks capacity, `409` when the server is
     /// busy, and `422` for an invalid target allocation.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the transfer start validates state, capacity, allocations, and node dispatch in one flow"
-    )]
     pub async fn start(
         &self,
         actor: &Actor,
@@ -92,6 +98,19 @@ impl TransferService {
         if !actor.is_admin {
             return Err(DomainError::Forbidden);
         }
+        self.begin_transfer(Some(actor.user_id), id, request).await
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the transfer start validates state, capacity, allocations, and node dispatch in one flow"
+    )]
+    async fn begin_transfer(
+        &self,
+        actor: Option<UserId>,
+        id: ServerId,
+        request: TransferRequest,
+    ) -> Result<Transfer, DomainError> {
         let mut server = self
             .servers
             .find_by_id(id)
@@ -193,18 +212,17 @@ impl TransferService {
             }
             return Err(error);
         }
-        self.activity
-            .record(
-                app_operations::ActivityDraft::new(
-                    "server:transfer.start",
-                    vec![app_operations::ActivitySubject::server(id)],
-                )
-                .with_actor(actor.user_id)
-                .with_properties(serde_json::json!({
-                    "target_node": target.id().to_string(),
-                })),
-            )
-            .await?;
+        let mut draft = app_operations::ActivityDraft::new(
+            "server:transfer.start",
+            vec![app_operations::ActivitySubject::server(id)],
+        )
+        .with_properties(serde_json::json!({
+            "target_node": target.id().to_string(),
+        }));
+        if let Some(actor) = actor {
+            draft = draft.with_actor(actor);
+        }
+        self.activity.record(draft).await?;
         Ok(transfer)
     }
 
@@ -247,17 +265,20 @@ impl TransferService {
                 None,
                 "server:transfer.fail",
                 vec![app_operations::ActivitySubject::server(id)],
-                serde_json::json!({ "reason": reason_text }),
+                serde_json::json!({ "reason": reason_text.clone() }),
             )
             .await?;
+            self.finish_batch_item_for_server(id, false, Some(reason_text))
+                .await?;
             return Ok(transfer);
         }
         let Some(mut server) = self.servers.find_by_id(id).await? else {
             return Err(DomainError::not_found("server"));
         };
+        let old_node = server.node_id();
         let old_allocations: Vec<AllocationId> = self
             .servers
-            .list_allocations(server.node_id())
+            .list_allocations(old_node)
             .await?
             .into_iter()
             .filter(|allocation| allocation.server_id() == Some(id))
@@ -276,6 +297,10 @@ impl TransferService {
             allocation.set_primary(true);
             self.servers.update_allocation(&allocation).await?;
         }
+        self.settle_backups(&transfer, id, old_node).await?;
+        if let Some(provider_id) = server.provider_id() {
+            let _ = self.gateway.delete_instance(old_node, provider_id).await;
+        }
         transfer.succeed(self.clock.now());
         self.transfers.update(&transfer).await?;
         self.record_activity(
@@ -285,7 +310,31 @@ impl TransferService {
             serde_json::json!({}),
         )
         .await?;
+        self.finish_batch_item_for_server(id, true, None).await?;
         Ok(transfer)
+    }
+
+    /// Move listed backups to the target node and drop unlisted backups held
+    /// by the old node; backups on other nodes stay untouched.
+    async fn settle_backups(
+        &self,
+        transfer: &Transfer,
+        server_id: ServerId,
+        old_node: NodeId,
+    ) -> Result<(), DomainError> {
+        let listed = transfer.backups();
+        for mut backup in self.backups.list_by_server(server_id).await? {
+            if backup.node_id() != Some(old_node) {
+                continue;
+            }
+            if listed.iter().any(|id| *id == backup.id().to_string()) {
+                backup.set_node_id(Some(transfer.target_node()));
+                self.backups.update(&backup).await?;
+            } else {
+                self.backups.delete(backup.id()).await?;
+            }
+        }
+        Ok(())
     }
 
     /// Cancel an active transfer.
@@ -348,21 +397,15 @@ impl TransferService {
                 "source and target must differ",
             ));
         }
-        {
-            let batches = self
-                .batches
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if batches.iter().any(|batch| {
-                batch.is_active()
-                    && [batch.source_node(), batch.target_node()]
-                        .iter()
-                        .any(|node| *node == source_node || *node == target_node)
-            }) {
-                return Err(DomainError::conflict(
-                    "a batch transfer is already running on one of the nodes",
-                ));
-            }
+        if self.batches.list().await?.iter().any(|batch| {
+            batch.is_active()
+                && [batch.source_node(), batch.target_node()]
+                    .iter()
+                    .any(|node| *node == source_node || *node == target_node)
+        }) {
+            return Err(DomainError::conflict(
+                "a batch transfer is already running on one of the nodes",
+            ));
         }
         let target = self
             .nodes
@@ -394,6 +437,7 @@ impl TransferService {
                 status: BatchItemStatus::Queued,
                 was_running: server.status() == ServerStatus::Running,
                 error: None,
+                started_at: None,
             });
         }
         if !target.viable_for(0, 0, 0, allocated_cpu, allocated_memory, allocated_disk) {
@@ -408,10 +452,7 @@ impl TransferService {
             items,
             self.clock.now(),
         );
-        self.batches
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(batch.clone());
+        self.batches.create(&batch).await?;
         self.record_activity(
             Some(actor.user_id),
             "server:transfer.batch",
@@ -426,7 +467,7 @@ impl TransferService {
         Ok(batch)
     }
 
-    /// Cancel a batch transfer.
+    /// Cancel a batch transfer, aborting its active item on the node.
     ///
     /// # Errors
     ///
@@ -439,21 +480,31 @@ impl TransferService {
         if !actor.is_admin {
             return Err(DomainError::Forbidden);
         }
-        let batch = {
-            let mut batches = self
-                .batches
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let batch = batches
-                .iter_mut()
-                .find(|batch| batch.id() == id)
-                .ok_or_else(|| DomainError::not_found("transfer batch"))?;
-            if !batch.is_active() {
-                return Err(DomainError::not_acceptable("the batch is not active"));
-            }
-            batch.cancel(self.clock.now());
-            batch.clone()
-        };
+        let mut batch = self
+            .batches
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("transfer batch"))?;
+        if !batch.is_active() {
+            return Err(DomainError::not_acceptable("the batch is not active"));
+        }
+        if let Some(active) = batch
+            .items()
+            .iter()
+            .find(|item| {
+                matches!(
+                    item.status,
+                    BatchItemStatus::Stopping | BatchItemStatus::Transferring
+                )
+            })
+            .cloned()
+        {
+            self.abort_item_on_node(&batch, active.server_id, false)
+                .await?;
+        }
+        batch.cancel(self.clock.now());
+        self.batches.update(&batch).await?;
+        self.restart_running_servers(&batch).await?;
         self.record_activity(
             Some(actor.user_id),
             "server:transfer.batch.cancel",
@@ -464,39 +515,82 @@ impl TransferService {
         Ok(batch)
     }
 
+    /// Ask the source node to stop the active item and release its transfer.
+    async fn abort_item_on_node(
+        &self,
+        batch: &TransferBatch,
+        server_id: ServerId,
+        timed_out: bool,
+    ) -> Result<(), DomainError> {
+        let Some(server) = self.servers.find_by_id(server_id).await? else {
+            return Ok(());
+        };
+        let provider_id = server.provider_id().unwrap_or_default().to_owned();
+        let _ = self
+            .gateway
+            .cancel_transfer(batch.source_node(), &provider_id)
+            .await;
+        if let Some(mut transfer) = self.transfers.active_for_server(server_id).await? {
+            let now = self.clock.now();
+            let reason = if timed_out {
+                "transfer timed out".to_owned()
+            } else {
+                "transfer cancelled".to_owned()
+            };
+            if timed_out {
+                transfer.fail(reason.clone(), now);
+            } else {
+                transfer.cancel(now);
+            }
+            self.transfers.update(&transfer).await?;
+            for claimed in transfer.allocations() {
+                let _ = self.servers.release_allocation(*claimed).await;
+            }
+            if let Some(mut server) = self.servers.find_by_id(server_id).await? {
+                server.fail_migrate(reason);
+                self.servers.update(&server).await?;
+            }
+        }
+        Ok(())
+    }
+
     /// List transfer batches, optionally only those touching a node.
-    #[must_use]
-    pub fn list_batches(&self, node: Option<NodeId>) -> Vec<TransferBatch> {
-        self.batches
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .iter()
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn list_batches(
+        &self,
+        node: Option<NodeId>,
+    ) -> Result<Vec<TransferBatch>, DomainError> {
+        Ok(self
+            .batches
+            .list()
+            .await?
+            .into_iter()
             .filter(|batch| {
                 node.is_none_or(|node| batch.source_node() == node || batch.target_node() == node)
             })
-            .cloned()
-            .collect()
+            .collect())
     }
 
-    /// Mark a batch item complete and settle the batch when done.
+    /// Mark a batch item complete, settle the batch when done, and restart
+    /// servers that were running before the batch.
     ///
     /// # Errors
     ///
     /// Returns `404` for an unknown batch.
-    pub fn finish_batch_item(
+    pub async fn finish_batch_item(
         &self,
         id: TransferBatchId,
         server_id: ServerId,
         success: bool,
         error: Option<String>,
     ) -> Result<TransferBatch, DomainError> {
-        let mut batches = self
+        let mut batch = self
             .batches
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let batch = batches
-            .iter_mut()
-            .find(|batch| batch.id() == id)
+            .find_by_id(id)
+            .await?
             .ok_or_else(|| DomainError::not_found("transfer batch"))?;
         if let Some(item) = batch
             .items_mut()
@@ -511,46 +605,288 @@ impl TransferService {
             item.error = error;
         }
         batch.settle(self.clock.now());
-        let _ = BatchStatus::InProgress;
-        Ok(batch.clone())
+        self.batches.update(&batch).await?;
+        if !batch.is_active() {
+            self.restart_running_servers(&batch).await?;
+        }
+        Ok(batch)
+    }
+
+    async fn finish_batch_item_for_server(
+        &self,
+        server_id: ServerId,
+        success: bool,
+        error: Option<String>,
+    ) -> Result<(), DomainError> {
+        let Some(batch) = self.batches.list().await?.into_iter().find(|batch| {
+            batch.is_active()
+                && batch.items().iter().any(|item| {
+                    item.server_id == server_id
+                        && matches!(
+                            item.status,
+                            BatchItemStatus::Stopping | BatchItemStatus::Transferring
+                        )
+                })
+        }) else {
+            return Ok(());
+        };
+        let _ = self
+            .finish_batch_item(batch.id(), server_id, success, error)
+            .await?;
+        Ok(())
+    }
+
+    /// Restart every server that was running before the batch and is stopped
+    /// now that the batch settled.
+    async fn restart_running_servers(&self, batch: &TransferBatch) -> Result<(), DomainError> {
+        for item in batch.items() {
+            if !item.was_running {
+                continue;
+            }
+            let Some(mut server) = self.servers.find_by_id(item.server_id).await? else {
+                continue;
+            };
+            if server.status() != ServerStatus::Stopped {
+                continue;
+            }
+            let Some(provider_id) = server.provider_id().map(ToOwned::to_owned) else {
+                continue;
+            };
+            let started = self
+                .gateway
+                .power_instance(
+                    server.node_id(),
+                    &provider_id,
+                    domain_nodes::gateway::PowerAction::Start,
+                )
+                .await
+                .is_ok();
+            if started && server.mark_running().is_ok() {
+                self.servers.update(&server).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Drive every active batch one step: expire timed-out items, start queued
+    /// items, and advance items whose transfer finished.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage and node failures.
+    pub async fn drive_batches(&self, timeout_minutes: u32) -> Result<(), DomainError> {
+        let _ = self.expire_batches(timeout_minutes).await?;
+        for batch in self.batches.list().await? {
+            if batch.is_active() {
+                self.advance_batch(batch).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn advance_batch(&self, mut batch: TransferBatch) -> Result<(), DomainError> {
+        if let Some(index) = batch.items().iter().position(|item| {
+            matches!(
+                item.status,
+                BatchItemStatus::Stopping | BatchItemStatus::Transferring
+            )
+        }) {
+            return match batch.items()[index].status {
+                BatchItemStatus::Stopping => self.begin_item_transfer(batch, index).await,
+                BatchItemStatus::Transferring => self.check_item_transfer(batch, index).await,
+                _ => Ok(()),
+            };
+        }
+        let Some(index) = batch
+            .items()
+            .iter()
+            .position(|item| item.status == BatchItemStatus::Queued)
+        else {
+            batch.settle(self.clock.now());
+            if !batch.is_active() {
+                self.batches.update(&batch).await?;
+                self.restart_running_servers(&batch).await?;
+            }
+            return Ok(());
+        };
+        self.start_batch_item(batch, index).await
+    }
+
+    async fn start_batch_item(
+        &self,
+        mut batch: TransferBatch,
+        index: usize,
+    ) -> Result<(), DomainError> {
+        let server_id = batch.items()[index].server_id;
+        let was_running = batch.items()[index].was_running;
+        let Some(mut server) = self.servers.find_by_id(server_id).await? else {
+            return self
+                .fail_batch_item(batch, index, "the server no longer exists".to_owned())
+                .await;
+        };
+        let Some(provider_id) = server.provider_id().map(ToOwned::to_owned) else {
+            return self
+                .fail_batch_item(
+                    batch,
+                    index,
+                    "the server has no instance on its node".to_owned(),
+                )
+                .await;
+        };
+        if was_running && server.status() == ServerStatus::Running {
+            if let Err(error) = self
+                .gateway
+                .power_instance(
+                    batch.source_node(),
+                    &provider_id,
+                    domain_nodes::gateway::PowerAction::Stop,
+                )
+                .await
+            {
+                return self.fail_batch_item(batch, index, error.to_string()).await;
+            }
+            server.mark_stopped()?;
+            self.servers.update(&server).await?;
+            let now = self.clock.now();
+            let item = &mut batch.items_mut()[index];
+            item.status = BatchItemStatus::Stopping;
+            item.started_at = Some(now);
+            self.batches.update(&batch).await?;
+            return Ok(());
+        }
+        self.begin_item_transfer(batch, index).await
+    }
+
+    async fn begin_item_transfer(
+        &self,
+        mut batch: TransferBatch,
+        index: usize,
+    ) -> Result<(), DomainError> {
+        let server_id = batch.items()[index].server_id;
+        let request = TransferRequest {
+            target_node: batch.target_node(),
+            allocations: Vec::new(),
+            backups: Vec::new(),
+        };
+        match self.begin_transfer(None, server_id, request).await {
+            Ok(_) => {
+                let now = self.clock.now();
+                let item = &mut batch.items_mut()[index];
+                item.status = BatchItemStatus::Transferring;
+                item.started_at.get_or_insert(now);
+                self.batches.update(&batch).await?;
+                Ok(())
+            }
+            Err(error) => self.fail_batch_item(batch, index, error.to_string()).await,
+        }
+    }
+
+    async fn check_item_transfer(
+        &self,
+        batch: TransferBatch,
+        index: usize,
+    ) -> Result<(), DomainError> {
+        let server_id = batch.items()[index].server_id;
+        if self.transfers.active_for_server(server_id).await?.is_some() {
+            return Ok(());
+        }
+        let latest = self
+            .transfers
+            .list()
+            .await?
+            .into_iter()
+            .filter(|transfer| transfer.server_id() == server_id)
+            .max_by_key(Transfer::created_at);
+        let (success, error) = match latest {
+            Some(transfer) if transfer.status() == TransferStatus::Successful => (true, None),
+            Some(transfer) => (
+                false,
+                Some(transfer.error().map_or_else(
+                    || "the transfer did not complete".to_owned(),
+                    ToOwned::to_owned,
+                )),
+            ),
+            None => (false, Some("the transfer record is missing".to_owned())),
+        };
+        let _ = self
+            .finish_batch_item(batch.id(), server_id, success, error)
+            .await?;
+        Ok(())
+    }
+
+    async fn fail_batch_item(
+        &self,
+        mut batch: TransferBatch,
+        index: usize,
+        reason: String,
+    ) -> Result<(), DomainError> {
+        let item = &mut batch.items_mut()[index];
+        item.status = BatchItemStatus::Failed;
+        item.error = Some(reason);
+        batch.settle(self.clock.now());
+        self.batches.update(&batch).await?;
+        if !batch.is_active() {
+            self.restart_running_servers(&batch).await?;
+        }
+        Ok(())
     }
 
     /// Mark unfinished items of batches waiting longer than `timeout_minutes`
-    /// as failed and settle their batches.
-    pub fn expire_batches(&self, timeout_minutes: u32) -> Vec<TransferBatch> {
+    /// as failed and continue the remaining items.
+    ///
+    /// A timeout of zero waits without limit.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage and node failures.
+    pub async fn expire_batches(
+        &self,
+        timeout_minutes: u32,
+    ) -> Result<Vec<TransferBatch>, DomainError> {
         if timeout_minutes == 0 {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let now = self.clock.now();
         let timeout = jiff::SignedDuration::from_secs(i64::from(timeout_minutes) * 60);
-        let mut batches = self
-            .batches
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut expired = Vec::new();
-        for batch in &mut *batches {
-            if !batch.is_active() || now - batch.created_at() < timeout {
+        for mut batch in self.batches.list().await? {
+            if !batch.is_active() {
                 continue;
             }
-            let mut changed = false;
-            for item in batch.items_mut() {
-                if matches!(
+            let Some(index) = batch.items().iter().position(|item| {
+                matches!(
                     item.status,
                     BatchItemStatus::Queued
                         | BatchItemStatus::Stopping
                         | BatchItemStatus::Transferring
-                ) {
-                    item.status = BatchItemStatus::Failed;
-                    item.error = Some("timed out waiting".to_owned());
-                    changed = true;
-                }
+                )
+            }) else {
+                continue;
+            };
+            let item = &batch.items()[index];
+            let since = item.started_at.unwrap_or_else(|| batch.created_at());
+            if now - since < timeout {
+                continue;
             }
-            if changed {
-                batch.settle(now);
-                expired.push(batch.clone());
+            let server_id = item.server_id;
+            let status = item.status;
+            if matches!(
+                status,
+                BatchItemStatus::Stopping | BatchItemStatus::Transferring
+            ) {
+                self.abort_item_on_node(&batch, server_id, true).await?;
             }
+            let item = &mut batch.items_mut()[index];
+            item.status = BatchItemStatus::Failed;
+            item.error = Some("timed out waiting".to_owned());
+            batch.settle(now);
+            self.batches.update(&batch).await?;
+            if !batch.is_active() {
+                self.restart_running_servers(&batch).await?;
+            }
+            expired.push(batch);
         }
-        expired
+        Ok(expired)
     }
 }
 

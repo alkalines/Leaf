@@ -596,7 +596,7 @@ impl BackupService {
                 "the destination is not allowed for the server's node",
             ));
         }
-        let backup = Backup::new(
+        let mut backup = Backup::new(
             BackupId::new(),
             server,
             plan,
@@ -605,6 +605,7 @@ impl BackupService {
             created_by,
             now,
         );
+        backup.set_node_id(Some(server_record.node_id()));
         self.backups.create(&backup).await?;
         self.record_activity(
             created_by,
@@ -1474,6 +1475,7 @@ impl BackupService {
             created_by,
             now,
         )?;
+        backup.set_node_id(Some(server.node_id()));
         backup.set_server_name(server.name().to_owned());
         backup.set_server_owner(match server.owner() {
             ServerOwner::User(owner) => Some(owner),

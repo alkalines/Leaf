@@ -80,6 +80,7 @@ impl NodeRepository for InMemoryNodeRepository {
 #[derive(Debug, Clone)]
 pub struct FakeNodeGateway {
     known: NodeId,
+    extra_known: Arc<Mutex<Vec<NodeId>>>,
     info: NodeInfo,
     stats: NodeStats,
     system_info: NodeSystemInfo,
@@ -148,6 +149,7 @@ impl FakeNodeGateway {
             pushed_configs: Arc::new(Mutex::new(Vec::new())),
             instance_state: Arc::new(Mutex::new(InstanceState::Running)),
             exec_exit_code: Arc::new(Mutex::new(0)),
+            extra_known: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -156,6 +158,18 @@ impl FakeNodeGateway {
     pub fn with_version(mut self, version: impl Into<String>) -> Self {
         self.info.version = version.into();
         self
+    }
+
+    /// Let the gateway answer for one more node.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding the internal lock.
+    pub fn also_answering_for(&self, node: NodeId) {
+        self.extra_known
+            .lock()
+            .expect("no test panics while holding it")
+            .push(node);
     }
 
     /// Make the agent unreachable for identity, stats, and diagnostics calls.
@@ -303,7 +317,13 @@ impl FakeNodeGateway {
             .expect("the exec lock is not poisoned") = exit_code;
     }
     fn ensure_known(&self, node: NodeId) -> Result<(), DomainError> {
-        if node == self.known {
+        if node == self.known
+            || self
+                .extra_known
+                .lock()
+                .expect("no test panics while holding it")
+                .contains(&node)
+        {
             Ok(())
         } else {
             Err(DomainError::not_found("node"))

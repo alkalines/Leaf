@@ -5173,6 +5173,7 @@ dependencies = [
  "app-notifications",
  "app-operations",
  "app-servers",
+ "app-settings",
  "crypto",
  "domain-backups",
  "domain-nodes",

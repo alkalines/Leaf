@@ -64,6 +64,6 @@ pub use server::PgServerRepository;
 pub use session::PgSessionRepository;
 pub use session_issuer::DeviceSessionIssuer;
 pub use settings::PgSettingsRepository;
-pub use transfer::PgTransferRepository;
+pub use transfer::{PgTransferBatchRepository, PgTransferRepository};
 pub use user::PgUserRepository;
 pub use webhook::PgWebhookRepository;

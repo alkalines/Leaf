@@ -2345,12 +2345,15 @@ async fn batch_transfers_record_activity_with_actor_and_subjects() {
     let server = provisioned(actor.user_id, source);
     fixture.servers.create(&server).await.expect("stored");
     let transfer_repo = Arc::new(domain_servers::fakes::InMemoryTransferRepository::default());
+    let batch_repo = Arc::new(domain_servers::fakes::InMemoryTransferBatchRepository::default());
     let transfers = app_servers::transfer::TransferService::new(
         fixture.servers.clone(),
         fixture.nodes.clone(),
         transfer_repo,
+        batch_repo,
         fixture.gateway.clone(),
         fixture.activity_service.clone(),
+        fixture.backups.clone(),
         Arc::new(leaf_kernel::clock::SystemClock),
     );
     let admin_actor = admin();

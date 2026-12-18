@@ -29,6 +29,7 @@ pub mod m20261220_000021_egg_catalog;
 pub mod m20261220_000022_server_startup;
 pub mod m20261220_000023_restore_lifecycle;
 pub mod m20261221_000001_schedule_processing;
+pub mod m20261221_000002_transfer_batches;
 
 /// Every migration, in the order they apply.
 pub struct Migrator;
@@ -65,6 +66,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261220_000022_server_startup::Migration),
             Box::new(m20261220_000023_restore_lifecycle::Migration),
             Box::new(m20261221_000001_schedule_processing::Migration),
+            Box::new(m20261221_000002_transfer_batches::Migration),
         ]
     }
 }
