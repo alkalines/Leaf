@@ -364,8 +364,14 @@ impl SubuserService {
                 previous_permissions: None,
             })
             .await?;
-        self.record_activity(actor, "server:subuser.create", server.id(), user.id())
-            .await?;
+        self.record_activity(
+            actor,
+            "server:subuser.create",
+            server.id(),
+            user.id(),
+            serde_json::Value::Null,
+        )
+        .await?;
         self.notify(
             user.id(),
             NotificationEvent::SubuserAdded {
@@ -433,8 +439,14 @@ impl SubuserService {
                 previous_permissions: Some(previous),
             })
             .await?;
-        self.record_activity(actor, "server:subuser.update", server.id(), user_id)
-            .await?;
+        self.record_activity(
+            actor,
+            "server:subuser.update",
+            server.id(),
+            user_id,
+            serde_json::json!({ "permissions": subuser.permissions().names() }),
+        )
+        .await?;
 
         Ok(SubuserEntry { subuser, email })
     }
@@ -479,11 +491,17 @@ impl SubuserService {
                 subject_user_id: user_id,
                 server_id: server.id(),
                 permissions: Vec::new(),
-                previous_permissions: Some(previous),
+                previous_permissions: Some(previous.clone()),
             })
             .await?;
-        self.record_activity(actor, "server:subuser.delete", server.id(), user_id)
-            .await?;
+        self.record_activity(
+            actor,
+            "server:subuser.delete",
+            server.id(),
+            user_id,
+            serde_json::json!({ "permissions": previous }),
+        )
+        .await?;
         self.notify(
             user_id,
             NotificationEvent::SubuserRemoved {
@@ -520,6 +538,7 @@ impl SubuserService {
         event: &str,
         server: ServerId,
         user: UserId,
+        properties: serde_json::Value,
     ) -> Result<(), DomainError> {
         self.activity
             .record(
@@ -531,7 +550,8 @@ impl SubuserService {
                     ],
                 )
                 .with_actor(actor.user_id())
-                .with_optional_access_token(actor.access_token()),
+                .with_optional_access_token(actor.access_token())
+                .with_properties(properties),
             )
             .await
     }

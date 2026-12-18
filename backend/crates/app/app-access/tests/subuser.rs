@@ -12,6 +12,8 @@ use domain_access::{
 };
 use domain_notifications::NotificationEvent;
 use domain_notifications::fakes::RecordingNotifier;
+use domain_operations::fakes::InMemoryActivityRepository;
+use domain_operations::{ActivityFilter, ActivityRepository};
 use domain_servers::fakes::InMemoryServerRepository;
 use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec};
 use domain_users::fakes::InMemoryUserRepository;
@@ -81,6 +83,7 @@ struct SubuserFixture {
     revoker: Arc<RecordingSftpRevoker>,
     events: Arc<InMemoryAccessEvents>,
     notifier: Arc<RecordingNotifier>,
+    activity: Arc<InMemoryActivityRepository>,
 }
 
 fn subuser_fixture() -> SubuserFixture {
@@ -90,6 +93,7 @@ fn subuser_fixture() -> SubuserFixture {
     let revoker = Arc::new(RecordingSftpRevoker::default());
     let events = Arc::new(InMemoryAccessEvents::default());
     let notifier = Arc::new(RecordingNotifier::default());
+    let activity = Arc::new(InMemoryActivityRepository::default());
 
     let clock: Arc<dyn leaf_kernel::clock::Clock> = Arc::new(leaf_kernel::clock::FixedClock::new(
         "2026-12-17T12:00:00Z".parse().expect("instant"),
@@ -106,7 +110,7 @@ fn subuser_fixture() -> SubuserFixture {
             clock,
         )),
         Arc::new(app_operations::ActivityService::new(
-            Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
+            activity.clone(),
             Arc::new(leaf_kernel::clock::SystemClock),
         )),
     )
@@ -120,6 +124,7 @@ fn subuser_fixture() -> SubuserFixture {
         revoker,
         events,
         notifier,
+        activity,
     }
 }
 
@@ -439,6 +444,73 @@ async fn changing_permissions_is_logged_with_the_new_set() {
         fixture.revoker.revocations(),
         vec![(server.id(), member.id())]
     );
+    let records = fixture
+        .activity
+        .list(&ActivityFilter {
+            event: Some("server:subuser.update".to_owned()),
+            ..ActivityFilter::default()
+        })
+        .await
+        .expect("listed");
+    assert_eq!(records.len(), 1);
+    let recorded = records[0]
+        .properties()
+        .get("permissions")
+        .and_then(serde_json::Value::as_array)
+        .expect("permissions recorded");
+    let mut expected = entry.subuser.permissions().names();
+    expected.sort();
+    let mut actual: Vec<String> = recorded
+        .iter()
+        .map(|value| value.as_str().expect("permission name").to_owned())
+        .collect();
+    actual.sort();
+    assert_eq!(actual, expected);
+}
+
+#[tokio::test]
+async fn removing_a_subuser_logs_the_removed_permissions() {
+    let fixture = subuser_fixture();
+    let owner = user("owner@example.com");
+    let member = user("member@example.com");
+    fixture.users.create(&owner).await.expect("stored");
+    fixture.users.create(&member).await.expect("stored");
+    let server = server(owner.id(), NodeId::new());
+    fixture.servers.create(&server).await.expect("stored");
+    let owner_actor = Actor::regular(owner.id());
+    fixture
+        .service
+        .add(
+            &owner_actor,
+            server.id(),
+            member.email().as_str(),
+            &["file.read".to_owned()],
+        )
+        .await
+        .expect("added");
+
+    fixture
+        .service
+        .remove(&owner_actor, server.id(), member.id())
+        .await
+        .expect("removed");
+
+    let records = fixture
+        .activity
+        .list(&ActivityFilter {
+            event: Some("server:subuser.delete".to_owned()),
+            ..ActivityFilter::default()
+        })
+        .await
+        .expect("listed");
+    assert_eq!(records.len(), 1);
+    let removed = records[0]
+        .properties()
+        .get("permissions")
+        .and_then(serde_json::Value::as_array)
+        .expect("removed permissions recorded");
+    assert!(removed.contains(&serde_json::json!("file.read")));
+    assert!(removed.contains(&serde_json::json!("websocket.connect")));
 }
 
 #[tokio::test]

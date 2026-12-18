@@ -83,5 +83,5 @@
 - [ ] 9.4 Import the eggs chosen in the installer into the panel egg library on completion
 - [ ] 9.5 Move the remaining hardcoded interface strings into the language catalogs
 - [ ] 9.6 Support filtering and sorting on the node collection
-- [ ] 9.7 Record the new permission set in the subuser change activity record
+- [x] 9.7 Record the new permission set in the subuser change activity record
 - [x] 9.8 Implement backup creation, deletion, restore, and download for Incus instances
