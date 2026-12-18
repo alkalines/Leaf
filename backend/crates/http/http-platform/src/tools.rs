@@ -1745,7 +1745,8 @@ async fn server_access(
         .await
         .map_err(ApiError::from)?;
     let subuser_actor =
-        app_access::Actor::new(actor.user_id, actor.permissions.clone(), allowed_nodes);
+        app_access::Actor::new(actor.user_id, actor.permissions.clone(), allowed_nodes)
+            .with_read_only(state.settings.demo_mode());
     state
         .subusers
         .access_for(&subuser_actor, server)

@@ -1693,3 +1693,33 @@ async fn file_edit_limit_rejects_a_file_over_the_configured_size() {
     .await;
     assert_eq!(allowed.status(), StatusCode::OK);
 }
+
+#[tokio::test]
+async fn demo_mode_restricts_tools_to_read_only_server_permissions() {
+    let fixture = fixture().await;
+    let mut environment = app_settings::SettingsEnvironment::default();
+    environment.set_demo_mode(true);
+    fixture.harness.state.settings.set_environment(environment);
+    let app = app(&fixture.harness);
+    let server = fixture.server;
+
+    let listed = call(
+        &app,
+        "GET",
+        &format!("/api/v1/servers/{server}/files"),
+        &fixture.user,
+        None,
+    )
+    .await;
+    assert_eq!(listed.status(), StatusCode::OK);
+
+    let uploaded = call(
+        &app,
+        "POST",
+        &format!("/api/v1/servers/{server}/files"),
+        &fixture.user,
+        Some(serde_json::json!({ "path": "/etc/a.txt", "content": "x" })),
+    )
+    .await;
+    assert_eq!(uploaded.status(), StatusCode::FORBIDDEN);
+}

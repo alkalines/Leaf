@@ -18,6 +18,7 @@ pub struct Actor {
     user_id: UserId,
     permissions: PermissionSet,
     allowed_nodes: Option<BTreeSet<NodeId>>,
+    read_only: bool,
 }
 
 impl Actor {
@@ -32,6 +33,7 @@ impl Actor {
             user_id,
             permissions,
             allowed_nodes,
+            read_only: false,
         }
     }
 
@@ -42,6 +44,7 @@ impl Actor {
             user_id,
             permissions: PermissionSet::empty(),
             allowed_nodes: None,
+            read_only: false,
         }
     }
 
@@ -53,6 +56,7 @@ impl Actor {
             user_id,
             permissions: PermissionSet::from_roles(&[Role::root_admin(RoleId::new())]),
             allowed_nodes: None,
+            read_only: false,
         }
     }
 
@@ -61,6 +65,19 @@ impl Actor {
     pub fn with_allowed_nodes(mut self, allowed_nodes: Option<BTreeSet<NodeId>>) -> Self {
         self.allowed_nodes = allowed_nodes;
         self
+    }
+
+    /// Restrict the actor to read-only server permissions, as demo mode does.
+    #[must_use]
+    pub fn with_read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
+        self
+    }
+
+    /// Whether the actor is restricted to read-only server permissions.
+    #[must_use]
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
     }
 
     /// The account id.

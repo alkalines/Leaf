@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use app_backups::BackupService;
+use async_trait::async_trait;
 use domain_backups::fakes::{
     InMemoryBackupHostRepository, InMemoryBackupPlanRepository, InMemoryBackupRepository,
     InMemoryBackupServerRepository, InMemoryBackupSettingsRepository,
@@ -11,7 +12,7 @@ use domain_backups::fakes::{
 use domain_backups::{Backup, BackupId, BackupRepository, BackupServerId, BackupType};
 use domain_nodes::fakes::FakeNodeGateway;
 use domain_servers::fakes::{FakeJobQueue, InMemoryServerRepository};
-use domain_servers::job::Job;
+use domain_servers::job::{Job, JobQueue};
 use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec, ServerStatus};
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
@@ -259,5 +260,74 @@ async fn completing_a_scheduled_backup_notifies_the_owner_as_scheduled() {
             } if *server_id == server.id() && backup == "/backups/nightly.tar"
         )),
         "the owner receives the scheduled backup notification: {events:?}"
+    );
+}
+
+struct RefusingJobQueue;
+
+#[async_trait]
+impl JobQueue for RefusingJobQueue {
+    async fn enqueue(&self, _job: Job) -> Result<(), DomainError> {
+        Err(DomainError::unavailable("queue"))
+    }
+}
+
+#[tokio::test]
+async fn restore_enqueue_failure_notifies_the_owner_with_the_reason() {
+    let backups = Arc::new(InMemoryBackupRepository::default());
+    let servers = Arc::new(InMemoryServerRepository::default());
+    let notifier = Arc::new(domain_notifications::fakes::RecordingNotifier::default());
+    let clock: Arc<dyn Clock> = Arc::new(FixedClock::new(
+        "2026-12-17T12:00:00Z".parse().expect("a valid instant"),
+    ));
+    let signer = Arc::new(TransferSigner::new(
+        b"test-backup-secret".to_vec(),
+        Arc::clone(&clock),
+        900,
+    ));
+    let activity = Arc::new(app_operations::ActivityService::new(
+        Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
+        Arc::clone(&clock),
+    ));
+    let service = BackupService::new(
+        Arc::new(InMemoryBackupServerRepository::default()),
+        Arc::new(InMemoryBackupPlanRepository::default()),
+        backups.clone(),
+        servers.clone(),
+        Arc::new(RefusingJobQueue),
+        Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
+        Arc::new(InMemoryBackupHostRepository::default()),
+        Arc::new(InMemoryBackupSettingsRepository::default()),
+        Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
+        Arc::new(ReverseCipher),
+        activity,
+        signer,
+        clock,
+    )
+    .with_notifier(notifier.clone());
+    let server = server();
+    let ServerOwner::User(owner) = server.owner() else {
+        panic!("the fixture server has a user owner");
+    };
+    servers.create(&server).await.expect("stored");
+    let backup = backup(server.id(), true);
+    backups.create(&backup).await.expect("stored");
+
+    service
+        .restore(backup.id())
+        .await
+        .expect_err("the queue refuses the restore job");
+
+    let events = notifier.delivered_to(owner);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            domain_notifications::NotificationEvent::RestoreFailed {
+                server_id,
+                reason,
+                ..
+            } if *server_id == server.id() && reason.contains("queue")
+        )),
+        "the owner receives the restore failure notification: {events:?}"
     );
 }

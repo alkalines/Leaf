@@ -223,11 +223,10 @@ async fn access_actor(state: &AppState, actor: Actor) -> Result<app_access::Acto
         .await
         .map_err(ApiError::from)?;
 
-    Ok(app_access::Actor::new(
-        actor.user_id,
-        actor.permissions,
-        allowed_nodes,
-    ))
+    Ok(
+        app_access::Actor::new(actor.user_id, actor.permissions, allowed_nodes)
+            .with_read_only(state.settings.demo_mode()),
+    )
 }
 
 fn view(entry: &SubuserEntry) -> SubuserView {

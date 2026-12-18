@@ -261,6 +261,26 @@ impl BackupService {
         };
         notifier.notify(owner, event).await;
     }
+    async fn notify_restore(&self, server: &Server, outcome: Result<(), String>) {
+        let Some(notifier) = &self.notifier else {
+            return;
+        };
+        let ServerOwner::User(owner) = server.owner() else {
+            return;
+        };
+        let event = match outcome {
+            Ok(()) => NotificationEvent::RestoreCompleted {
+                server_id: server.id(),
+                server_name: server.name().to_owned(),
+            },
+            Err(reason) => NotificationEvent::RestoreFailed {
+                server_id: server.id(),
+                server_name: server.name().to_owned(),
+                reason,
+            },
+        };
+        notifier.notify(owner, event).await;
+    }
     /// Register a backup destination.
     ///
     /// # Errors
@@ -583,12 +603,14 @@ impl BackupService {
             })
             .await
         {
-            let _ = server.fail_restore(error.to_string());
+            let reason = error.to_string();
+            let _ = server.fail_restore(reason.clone());
             let _ = self.servers.update(&server).await;
             let now = jiff::Timestamp::now();
             let _ = task.start(now);
-            let _ = task.fail(error.to_string(), now);
+            let _ = task.fail(reason.clone(), now);
             let _ = self.tasks.update(&task).await;
+            self.notify_restore(&server, Err(reason)).await;
             return Err(error);
         }
         Ok(backup)
@@ -1586,7 +1608,8 @@ impl BackupService {
             .await
         {
             Ok(()) => {
-                if let Err(error) = server.complete_restore() {
+                let outcome = server.complete_restore();
+                if let Err(error) = &outcome {
                     let _ = server.fail_restore(error.to_string());
                 }
                 self.servers.update(&server).await?;
@@ -1599,10 +1622,13 @@ impl BackupService {
                     serde_json::json!({ "backup": backup.id().to_string() }),
                 )
                 .await?;
+                self.notify_restore(&server, outcome.map_err(|error| error.to_string()))
+                    .await;
                 Ok(backup)
             }
             Err(error) => {
-                let _ = server.fail_restore(error.to_string());
+                let reason = error.to_string();
+                let _ = server.fail_restore(reason.clone());
                 self.servers.update(&server).await?;
                 self.record_activity(
                     Some(actor.user_id),
@@ -1610,10 +1636,11 @@ impl BackupService {
                     server.id(),
                     serde_json::json!({
                         "backup": backup.id().to_string(),
-                        "reason": error.to_string(),
+                        "reason": reason,
                     }),
                 )
                 .await?;
+                self.notify_restore(&server, Err(reason)).await;
                 Err(error)
             }
         }

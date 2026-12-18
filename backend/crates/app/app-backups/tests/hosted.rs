@@ -19,6 +19,8 @@ use domain_backups::{
     BackupThrottle, BackupType,
 };
 use domain_nodes::fakes::FakeNodeGateway;
+use domain_notifications::NotificationEvent;
+use domain_notifications::fakes::RecordingNotifier;
 use domain_servers::fakes::{FakeJobQueue, InMemoryServerRepository};
 use domain_servers::{
     FeatureLimits, Server, ServerKind, ServerOwner, ServerRepository as _, ServerSpec, ServerStatus,
@@ -36,6 +38,7 @@ struct Fixture {
     gateway: Arc<FakeNodeGateway>,
     activity: Arc<ActivityService>,
     clock: Arc<FixedClock>,
+    notifier: Arc<RecordingNotifier>,
     node: NodeId,
     owner: UserId,
 }
@@ -59,6 +62,7 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
         Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
         Arc::clone(&clock_dyn),
     ));
+    let notifier = Arc::new(RecordingNotifier::default());
     let service = BackupService::new(
         Arc::new(InMemoryBackupServerRepository::default()),
         Arc::new(InMemoryBackupPlanRepository::default()),
@@ -73,7 +77,8 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
         activity.clone(),
         signer,
         clock_dyn,
-    );
+    )
+    .with_notifier(notifier.clone());
     Fixture {
         service,
         backups,
@@ -81,6 +86,7 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
         gateway,
         activity,
         clock,
+        notifier,
         node,
         owner: UserId::new(),
     }
@@ -665,6 +671,62 @@ async fn restore_failure_returns_the_server_to_normal() {
         .expect("lookup")
         .expect("present");
     assert_eq!(stored_backup.status(), &BackupStatus::Successful);
+}
+
+#[tokio::test]
+async fn restore_completion_notifies_the_owner() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    let host = create_host(&fixture, vec![fixture.node]).await;
+    let backup = seed_successful_backup(&fixture, &server, &host).await;
+
+    fixture
+        .service
+        .restore_hosted_backup(&owner_actor(&fixture), backup.id(), true)
+        .await
+        .expect("restore completes");
+
+    let events = fixture.notifier.delivered_to(fixture.owner);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            NotificationEvent::RestoreCompleted {
+                server_id,
+                server_name,
+            } if *server_id == server.id() && server_name == "web"
+        )),
+        "the owner receives the restore completion notification: {events:?}"
+    );
+}
+
+#[tokio::test]
+async fn restore_failure_notifies_the_owner_with_the_reason() {
+    let node = NodeId::new();
+    let fixture = fixture_with(FakeNodeGateway::refusing(node, "archive corrupt"), node);
+    let server = store_server(&fixture, 5).await;
+    let host = create_host(&fixture, vec![node]).await;
+    let backup = seed_successful_backup(&fixture, &server, &host).await;
+
+    fixture
+        .service
+        .restore_hosted_backup(&owner_actor(&fixture), backup.id(), false)
+        .await
+        .expect_err("the node refuses the restore");
+
+    let events = fixture.notifier.delivered_to(fixture.owner);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            NotificationEvent::RestoreFailed {
+                server_id,
+                server_name,
+                reason,
+            } if *server_id == server.id()
+                && server_name == "web"
+                && reason.contains("archive corrupt")
+        )),
+        "the owner receives the restore failure notification: {events:?}"
+    );
 }
 
 #[tokio::test]

@@ -503,4 +503,63 @@ mod tests {
         );
         assert_eq!(owner.effective_permissions(), ServerPermissionSet::all());
     }
+
+    #[test]
+    fn read_only_owner_keeps_only_read_permissions() {
+        let owner = UserId::new();
+        let access = ServerAccess::new(
+            owner,
+            PermissionSet::empty(),
+            None,
+            Some(owner),
+            NodeId::new(),
+            None,
+        )
+        .with_read_only(true);
+
+        assert!(access.is_visible());
+        assert!(!access.holds_all_permissions());
+        assert!(access.allows(ServerPermission::FileRead));
+        assert!(access.allows(ServerPermission::BackupDownload));
+        assert!(!access.allows(ServerPermission::FileCreate));
+        assert!(!access.allows(ServerPermission::ControlStart));
+        assert!(!access.allows(ServerPermission::BackupRestore));
+        assert_eq!(access.require(ServerPermission::FileRead), Ok(()));
+        assert_eq!(
+            access.require(ServerPermission::ControlStart),
+            Err(DomainError::Forbidden)
+        );
+        assert_eq!(
+            access.effective_permissions(),
+            ServerPermissionSet::read_only()
+        );
+        assert_eq!(
+            access.require_subuser_management(
+                Permission::SubuserCreate,
+                ServerPermission::UserCreate
+            ),
+            Err(DomainError::Forbidden)
+        );
+    }
+
+    #[test]
+    fn read_only_root_admin_cannot_mutate_servers() {
+        let access = ServerAccess::new(
+            UserId::new(),
+            PermissionSet::from_roles(&[Role::root_admin(RoleId::new())]),
+            None,
+            Some(UserId::new()),
+            NodeId::new(),
+            None,
+        )
+        .with_read_only(true);
+
+        assert!(!access.holds_all_permissions());
+        assert!(access.allows(ServerPermission::StartupRead));
+        assert!(!access.allows(ServerPermission::StartupUpdate));
+        assert_eq!(
+            access.effective_permissions(),
+            ServerPermissionSet::read_only()
+        );
+    }
 }

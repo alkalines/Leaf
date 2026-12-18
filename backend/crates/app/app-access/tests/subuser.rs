@@ -712,3 +712,35 @@ async fn adding_an_unknown_email_creates_the_account_with_a_notification() {
         "the new account also receives the server assignment notification"
     );
 }
+
+#[tokio::test]
+async fn read_only_actor_cannot_manage_subusers_but_reads_the_server() {
+    let fixture = subuser_fixture();
+    let owner = user("owner@example.com");
+    let member = user("member@example.com");
+    fixture.users.create(&owner).await.expect("stored");
+    fixture.users.create(&member).await.expect("stored");
+    let server = server(owner.id(), NodeId::new());
+    fixture.servers.create(&server).await.expect("stored");
+    let read_only = Actor::regular(owner.id()).with_read_only(true);
+
+    let error = fixture
+        .service
+        .add(
+            &read_only,
+            server.id(),
+            member.email().as_str(),
+            &["file.read".to_owned()],
+        )
+        .await
+        .expect_err("a read-only actor cannot add a subuser");
+    assert!(matches!(error, DomainError::Forbidden), "{error}");
+
+    let access = fixture
+        .service
+        .access_for(&read_only, &server)
+        .await
+        .expect("the server stays visible");
+    assert!(access.allows(ServerPermission::FileRead));
+    assert!(!access.allows(ServerPermission::FileCreate));
+}

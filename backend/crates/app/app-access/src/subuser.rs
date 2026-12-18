@@ -518,6 +518,7 @@ fn build_access(
         server.node_id(),
         subuser_permissions,
     )
+    .with_read_only(actor.is_read_only())
 }
 
 fn clamp(
