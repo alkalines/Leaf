@@ -380,7 +380,7 @@ async fn the_whole_api_flow_works_against_a_fresh_stack() {
     let history = panel
         .get_json(&format!("/api/v1/servers/{server_id}/power-actions"))
         .await;
-    let actions: Vec<&str> = history
+    let actions: Vec<&str> = history["data"]
         .as_array()
         .expect("a history list")
         .iter()
@@ -808,7 +808,7 @@ async fn parity_backups_flow(panel: &Panel, server_id: &str) {
         let history = panel
             .get_json(&format!("/api/v1/servers/{server_id}/backups"))
             .await;
-        history
+        history["data"]
             .as_array()
             .and_then(|items| items.first())
             .and_then(|backup| backup["status"].as_str())
@@ -820,7 +820,7 @@ async fn parity_backups_flow(panel: &Panel, server_id: &str) {
     let history = panel
         .get_json(&format!("/api/v1/servers/{server_id}/backups"))
         .await;
-    assert_eq!(history.as_array().expect("a list").len(), 1);
+    assert_eq!(history["data"].as_array().expect("a list").len(), 1);
 
     let panel_backup = expect_status(
         panel
@@ -921,7 +921,7 @@ async fn parity_operations_flow(panel: &Panel, server_id: &str, node_id: &str) {
     assert_eq!(server_sample["metric"], "cpu");
 
     let alerts = panel.get_json("/api/v1/alerts").await;
-    let alerts = alerts.as_array().expect("a list");
+    let alerts = alerts["data"].as_array().expect("a list");
     assert_eq!(alerts.len(), 1);
     let alert_id = alerts[0]["id"].as_str().expect("an alert id");
     expect_status(

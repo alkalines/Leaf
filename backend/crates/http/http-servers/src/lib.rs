@@ -1291,11 +1291,19 @@ pub async fn power_history(
     )
     .await?;
     let status = text_filter(query.status.as_deref());
-    let sort = resolve_sort(
-        query.sort.as_deref(),
-        "action",
-        &["action", "status", "requested_by"],
-    )?;
+    let sort = query
+        .sort
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let sort = match sort {
+        Some(key) => Some(resolve_sort(
+            Some(key),
+            "action",
+            &["action", "status", "requested_by"],
+        )?),
+        None => None,
+    };
     let direction = SortDirection::parse(query.direction.as_deref())?;
     let records = state
         .servers
@@ -1310,11 +1318,13 @@ pub async fn power_history(
                 || text_matches(&view.status, status.as_deref())
         })
         .collect();
-    sort_strings(&mut views, direction, |view| match sort {
-        "status" => view.status.clone(),
-        "requested_by" => view.requested_by.clone(),
-        _ => view.action.clone(),
-    });
+    if let Some(sort) = sort {
+        sort_strings(&mut views, direction, |view| match sort {
+            "status" => view.status.clone(),
+            "requested_by" => view.requested_by.clone(),
+            _ => view.action.clone(),
+        });
+    }
     Ok(Json(
         PageQuery {
             page: query.page,
