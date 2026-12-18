@@ -168,6 +168,15 @@ pub enum AuditScope {
         /// The authenticated caller.
         user_id: UserId,
     },
+    /// One server's audit feed.
+    Server {
+        /// The server being read.
+        server_id: ServerId,
+        /// The authenticated caller.
+        caller_id: UserId,
+        /// Whether the caller may see every actor's client details.
+        sees_client_details: bool,
+    },
     /// An API-token scope confined to its organization or owner.
     Token {
         /// The token owner.
@@ -211,6 +220,13 @@ impl AuditScope {
                 }
             }
             Self::Global { .. } | Self::SelfOnly { .. } => {}
+            Self::Server { server_id, .. } => {
+                if let Some(requested) = query.server_id
+                    && requested != *server_id
+                {
+                    return Err(DomainError::not_found("server"));
+                }
+            }
         }
         Ok(())
     }
@@ -229,6 +245,7 @@ impl AuditScope {
                     && (role.sees_full_log() || entry.actor().user_id() == Some(*caller_id))
             }
             Self::SelfOnly { user_id } => entry.actor().user_id() == Some(*user_id),
+            Self::Server { server_id, .. } => entry.server_id() == Some(*server_id),
             Self::Token {
                 owner_id,
                 organization_id,
@@ -253,6 +270,11 @@ impl AuditScope {
                 caller_id, role, ..
             } if !role.sees_full_log() => entry.actor().user_id() == Some(*caller_id),
             Self::SelfOnly { user_id } => entry.actor().user_id() == Some(*user_id),
+            Self::Server {
+                caller_id,
+                sees_client_details,
+                ..
+            } => *sees_client_details || entry.actor().user_id() == Some(*caller_id),
             _ => true,
         }
     }

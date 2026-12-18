@@ -256,6 +256,25 @@ describe("the normal application shell", () => {
       await screen.findByRole("heading", { name: "Administration" }),
     ).toBeInTheDocument()
   })
+  it("lists the server kinds under the Servers category", async () => {
+    panel.on("GET /api/v1/users/me", () => json(member))
+
+    renderApp("/")
+
+    const main = await screen.findByRole("navigation", { name: "Main" })
+    const servers = within(main).getByRole("button", { name: "Servers" })
+    await userEvent.click(servers)
+
+    expect(
+      within(main).getByRole("link", { name: "Virtual machines" }),
+    ).toHaveAttribute("href", "/servers/vms")
+    expect(
+      within(main).getByRole("link", { name: "Containers" }),
+    ).toHaveAttribute("href", "/servers/containers")
+    expect(
+      within(main).getByRole("link", { name: "Settings" }),
+    ).toHaveAttribute("href", "/settings/account")
+  })
 })
 
 describe("the administration shell", () => {

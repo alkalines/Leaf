@@ -85,3 +85,18 @@
 - [x] 15.2 Parse `page` and `per_page` from query strings in `SearchPageQuery` so flattened list queries accept them; add a red router test for `/api/v1/admin/servers` and `/api/v1/servers`.
 - [x] 15.3 Place Back to dashboard at the top of the administration sidebar directly below the brand link; write a red shell test first, then verify it passes.
 - [x] 15.4 Reorder the account menu to Account, Security, Appearance, Organizations, Admin Dashboard, Theme, API Keys, Language, and Logout with separators between the groups, replace the Admin Dashboard icon, and show Leave Admin Dashboard inside administration; write red shell tests first, then verify they pass.
+
+## 16. Server navigation and pages
+
+- [ ] 16.1 Add `GET /api/v1/servers/{id}/audit-logs` with a server audit scope limited to the server's read access, a forced server filter, and hidden client details for non-administrators; write red backend tests first and verify the focused tests (the endpoint, scope, and tests are written; cargo could not run because the Docker socket is unreachable).
+- [ ] 16.2 Regenerate the OpenAPI client with `just gen-api` (blocked: the Docker socket is unreachable; the frontend calls the endpoint through the existing audit URL helper and `AuditListResponse` type).
+- [x] 16.3 Split the servers area into `/servers/vms` and `/servers/containers`, redirect `/servers` to the virtual machines list, make Servers a collapsible sidebar category with both lists, and fix the kind in the creation dialog; write red component tests first.
+- [x] 16.4 Replace the server tab screen with a server-scoped sidebar shell and routes: Console index, Activity Log, Firewall, Access Control, Server settings, plus Rescue for virtual machines; write red component tests first.
+- [x] 16.5 Merge the console and VNC settings into the Console page with a VNC/Serial switch defaulting to VNC, move VNC settings into Server settings, replace Power history with Activity Log, and rename Subusers to Access Control; update the tests.
+- [x] 16.6 Update `docs/agents/interface.md` and `docs/agents/frontend.md`, then run `openspec validate --all --strict` and the frontend checks.
+
+## 17. Server monitoring and sidebar usage
+
+- [x] 17.1 Remove the global Servers and Settings links from the server sidebar, remove the container Containers page, and add four live usage tiles below the server name and status; write red component tests first.
+- [x] 17.2 Add the Monitoring page with stacked CPU, RAM, Disk usage, and Network in/out charts and the five-range selector, sharing the mock monitoring query with the sidebar tiles; write red component tests first.
+- [x] 17.3 Simplify the Console page to the console only, update the interface and servers delta specs, design, docs, and e2e screenshot flow, then run the frontend checks and `openspec validate --all --strict`.

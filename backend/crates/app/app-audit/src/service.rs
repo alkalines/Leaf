@@ -12,7 +12,7 @@ use domain_audit::{
 use domain_organizations::{MemberRole, OrganizationRepository};
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{AuditEntryId, AuditEventId, NodeId, OrganizationId, UserId};
+use leaf_kernel::id::{AuditEntryId, AuditEventId, NodeId, OrganizationId, ServerId, UserId};
 
 /// The cache-control value every audit query response carries.
 pub const AUDIT_CACHE_CONTROL: &str = "no-store";
@@ -254,6 +254,33 @@ impl AuditService {
         let user_id = caller.context.user_id().ok_or(DomainError::Forbidden)?;
         let scope = AuditScope::SelfOnly { user_id };
         self.query_in_scope(query, &scope).await
+    }
+
+    /// Query one server's audit feed.
+    ///
+    /// The query is forced to the path server, so a caller cannot widen the
+    /// feed by supplying another server id. Client details are visible only
+    /// to administrators and to the actor's own entries.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Forbidden`] for an actor without a user id and
+    /// propagates storage failures.
+    pub async fn query_server(
+        &self,
+        caller: &AuditCaller,
+        server_id: ServerId,
+        query: &AuditQuery,
+    ) -> Result<AuditResponse, DomainError> {
+        let user_id = caller.context.user_id().ok_or(DomainError::Forbidden)?;
+        let scope = AuditScope::Server {
+            server_id,
+            caller_id: user_id,
+            sees_client_details: caller.permissions.is_admin(),
+        };
+        let mut scoped = query.clone();
+        scoped.server_id = Some(server_id);
+        self.query_in_scope(&scoped, &scope).await
     }
 
     /// Find one entry visible to the caller, requiring `log view`.

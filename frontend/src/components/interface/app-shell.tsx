@@ -1,6 +1,7 @@
-import { Link } from "@tanstack/react-router"
-import { Server, Settings } from "lucide-react"
-import type { ReactNode } from "react"
+import { Link, useRouterState } from "@tanstack/react-router"
+import { cn } from "cn"
+import { ChevronDown, Container, Monitor, Server, Settings } from "lucide-react"
+import { type ReactNode, useEffect, useState } from "react"
 import { OrganizationSwitcher } from "@/components/auth/organization/organization-switcher"
 import { UserButton } from "@/components/auth/user/user-button"
 import { BrandingFooter, Brandmark } from "@/lib/branding"
@@ -12,6 +13,20 @@ const navClass =
 /// with the brand home link, primary navigation and the organization switcher
 /// at the bottom, a topbar with the icon-only account menu, and the page body.
 export function AppShell({ children }: { children: ReactNode }) {
+  const pathname = useRouterState({
+    select: (state) => state.location.pathname,
+  })
+  const inServers = pathname === "/servers" || pathname.startsWith("/servers/")
+  const [serversOpen, setServersOpen] = useState(inServers)
+
+  // Navigating into a server list opens the category without collapsing the
+  // other choices the user already made.
+  useEffect(() => {
+    if (inServers) {
+      setServersOpen(true)
+    }
+  }, [inServers])
+
   return (
     <div className="flex min-h-dvh flex-col bg-background md:flex-row">
       <aside className="sticky top-0 z-30 flex shrink-0 flex-col gap-2 border-b bg-sidebar p-2 text-sidebar-foreground md:h-dvh md:w-60 md:border-r md:border-b-0 md:p-3">
@@ -26,10 +41,39 @@ export function AppShell({ children }: { children: ReactNode }) {
           aria-label="Main"
           className="no-scrollbar flex items-center gap-1 overflow-x-auto md:flex-col md:items-stretch md:overflow-visible"
         >
-          <Link to="/servers" className={navClass}>
-            <Server className="size-4" />
-            Servers
-          </Link>
+          <div className="flex flex-col gap-0.5">
+            <button
+              type="button"
+              aria-expanded={serversOpen}
+              aria-controls="main-servers"
+              onClick={() => setServersOpen(!serversOpen)}
+              className={navClass}
+            >
+              <Server className="size-4" />
+              <span className="whitespace-nowrap">Servers</span>
+              <ChevronDown
+                className={cn(
+                  "ml-auto size-3.5 transition-transform",
+                  serversOpen && "rotate-180",
+                )}
+              />
+            </button>
+            {serversOpen ? (
+              <div
+                id="main-servers"
+                className="ml-3 flex flex-col gap-0.5 border-l pl-2"
+              >
+                <Link to="/servers/vms" className={navClass}>
+                  <Monitor className="size-4" />
+                  Virtual machines
+                </Link>
+                <Link to="/servers/containers" className={navClass}>
+                  <Container className="size-4" />
+                  Containers
+                </Link>
+              </div>
+            ) : null}
+          </div>
           <Link to="/settings/account" className={navClass}>
             <Settings className="size-4" />
             Settings

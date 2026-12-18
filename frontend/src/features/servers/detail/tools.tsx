@@ -3,25 +3,17 @@ import type { ServerView } from "@/client"
 import {
   chmodServerFile,
   deleteServerFile,
-  deployCompose,
   generateSftpCredentials,
   getServerVncKeymap,
   installApplication,
-  listContainerImages,
-  listContainers,
   listInstalledApplications,
   listInstallers,
   listServerConsoleSessions,
   listServerFiles,
   openTerminal,
-  removeContainer,
   renameServerFile,
-  runContainer,
-  setContainerRestartPolicy,
   setServerVncKeymap,
   setServerVncPassword,
-  startContainer,
-  stopContainer,
   uploadServerFile,
 } from "@/client"
 import { Button } from "@/components/ui/button"
@@ -38,241 +30,8 @@ import {
 } from "@/features/admin/kit"
 import { keys } from "@/lib/api"
 
-/// Docker and Podman containers on a server.
-export function ContainersTab({ server }: { server: ServerView }) {
-  const containers = useList(["server", server.id, "containers"], async () => {
-    const { data } = await listContainers({
-      path: { id: server.id },
-      throwOnError: true,
-    })
-
-    return data ?? []
-  })
-  const images = useList(
-    ["server", server.id, "container-images"],
-    async () => {
-      const { data } = await listContainerImages({
-        path: { id: server.id },
-        throwOnError: true,
-      })
-
-      return data ?? []
-    },
-  )
-  const invalidate = [["server", server.id, "containers"]]
-
-  const start = useAction(
-    (container: string) =>
-      startContainer({
-        path: { id: server.id, container },
-        throwOnError: true,
-      }),
-    invalidate,
-  )
-  const stop = useAction(
-    (container: string) =>
-      stopContainer({
-        path: { id: server.id, container },
-        throwOnError: true,
-      }),
-    invalidate,
-  )
-  const remove = useAction(
-    (container: string) =>
-      removeContainer({
-        path: { id: server.id, container },
-        throwOnError: true,
-      }),
-    invalidate,
-  )
-  const setPolicy = useAction(
-    (input: { container: string; policy: string }) =>
-      setContainerRestartPolicy({
-        path: { id: server.id, container: input.container },
-        body: { policy: input.policy },
-        throwOnError: true,
-      }),
-    invalidate,
-  )
-
-  const [name, setName] = useText()
-  const [image, setImage] = useText()
-  const [cores, setCores] = useText("1")
-  const [memory, setMemory] = useText("256")
-  const [restartPolicy, setRestartPolicy] = useText("unless-stopped")
-  const run = useAction(async () => {
-    await runContainer({
-      path: { id: server.id },
-      body: {
-        name,
-        image,
-        cores: Number(cores),
-        memory_mb: Number(memory),
-        restart_policy: restartPolicy,
-      },
-      throwOnError: true,
-    })
-  }, invalidate)
-
-  const [compose, setCompose] = useText()
-  const [composeName, setComposeName] = useText()
-  const deploy = useAction(async () => {
-    await deployCompose({
-      path: { id: server.id },
-      body: { compose, ...(composeName === "" ? {} : { name: composeName }) },
-      throwOnError: true,
-    })
-  }, invalidate)
-
-  return (
-    <div className="flex flex-col gap-4">
-      <Section
-        title="Containers"
-        error={
-          containers.error ??
-          start.error ??
-          stop.error ??
-          remove.error ??
-          setPolicy.error ??
-          run.error ??
-          deploy.error
-        }
-      >
-        <FormRow
-          submit="Run container"
-          pending={run.isPending}
-          onSubmit={() => run.mutate(undefined)}
-        >
-          <Field
-            id="container-name"
-            label="Name"
-            value={name}
-            onChange={setName}
-            required
-          />
-          <div className="flex flex-col gap-1.5">
-            <SelectInput id="container-image" value={image} onChange={setImage}>
-              <SelectOption value="">Pick an image</SelectOption>
-              {(images.data ?? []).map((value) => (
-                <SelectOption key={value} value={value}>
-                  {value}
-                </SelectOption>
-              ))}
-            </SelectInput>
-          </div>
-          <Field
-            id="container-cores"
-            label="Cores"
-            type="number"
-            value={cores}
-            onChange={setCores}
-            required
-          />
-          <Field
-            id="container-memory"
-            label="Memory MB"
-            type="number"
-            value={memory}
-            onChange={setMemory}
-            required
-          />
-          <Field
-            id="container-restart"
-            label="Restart policy"
-            value={restartPolicy}
-            onChange={setRestartPolicy}
-          />
-        </FormRow>
-
-        <DataTable
-          rows={containers.data ?? []}
-          rowKey={(row) => row.id}
-          columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Image", render: (row) => row.image },
-            { header: "Status", render: (row) => row.status },
-            { header: "Cores", render: (row) => row.cores },
-            { header: "Memory", render: (row) => row.memory_mb },
-            {
-              header: "Restart",
-              render: (row) => row.restart_policy,
-            },
-            {
-              header: "",
-              render: (row) => (
-                <span className="flex gap-1">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={start.isPending}
-                    onClick={() => start.mutate(row.name)}
-                  >
-                    Start
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={stop.isPending}
-                    onClick={() => stop.mutate(row.name)}
-                  >
-                    Stop
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={setPolicy.isPending}
-                    onClick={() =>
-                      setPolicy.mutate({
-                        container: row.name,
-                        policy:
-                          row.restart_policy === "always" ? "no" : "always",
-                      })
-                    }
-                  >
-                    Toggle restart
-                  </Button>
-                  <Button
-                    variant="destructive"
-                    size="sm"
-                    disabled={remove.isPending}
-                    onClick={() => remove.mutate(row.name)}
-                  >
-                    Remove
-                  </Button>
-                </span>
-              ),
-            },
-          ]}
-        />
-      </Section>
-
-      <Section title="Compose" error={deploy.error}>
-        <FormRow
-          submit="Deploy compose"
-          pending={deploy.isPending}
-          onSubmit={() => deploy.mutate(undefined)}
-        >
-          <Field
-            id="compose-name"
-            label="Project name"
-            value={composeName}
-            onChange={setComposeName}
-          />
-          <Field
-            id="compose-yaml"
-            label="Compose YAML"
-            value={compose}
-            onChange={setCompose}
-            required
-          />
-        </FormRow>
-      </Section>
-    </div>
-  )
-}
-
 /// The file manager, web terminal, SFTP credentials, and installers.
-export function ToolsTab({ server }: { server: ServerView }) {
+export function ToolsPanel({ server }: { server: ServerView }) {
   const files = useList(["server", server.id, "files"], async () => {
     const { data } = await listServerFiles({
       path: { id: server.id },
@@ -565,7 +324,7 @@ export function ToolsTab({ server }: { server: ServerView }) {
 }
 
 /// Console settings: VNC keymap and password, and recorded sessions.
-export function ConsoleSettingsTab({ server }: { server: ServerView }) {
+export function ConsoleSettingsPanel({ server }: { server: ServerView }) {
   const keymap = useList(["server", server.id, "vnc-keymap"], async () => {
     const { data } = await getServerVncKeymap({
       path: { id: server.id },

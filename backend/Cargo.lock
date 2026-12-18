@@ -3309,6 +3309,7 @@ dependencies = [
  "domain-api-keys",
  "domain-audit",
  "domain-organizations",
+ "domain-servers",
  "hex",
  "http-core",
  "http-sessions",

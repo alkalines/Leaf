@@ -356,7 +356,9 @@ pub async fn set_lock(
     Json(request): Json<LockRequest>,
 ) -> Result<Json<ServerView>, ApiError> {
     request_actor.require(domain_access::Permission::ServerUpdate)?;
-    let actor = crate::actor_for(&state, request_actor.user_id, request_actor.is_admin()).await?;
+    let actor =
+        http_core::server_actor_for(&state, request_actor.user_id, request_actor.is_admin())
+            .await?;
     let server = state
         .servers
         .set_lock(actor, parse_server(&id)?, request.locked)
@@ -486,7 +488,9 @@ pub async fn set_configuration(
     Json(request): Json<AdvancedRequest>,
 ) -> Result<Json<ServerView>, ApiError> {
     request_actor.require(domain_access::Permission::ServerUpdate)?;
-    let actor = crate::actor_for(&state, request_actor.user_id, request_actor.is_admin()).await?;
+    let actor =
+        http_core::server_actor_for(&state, request_actor.user_id, request_actor.is_admin())
+            .await?;
     let server = state
         .servers
         .get(actor.clone(), parse_server(&id)?)
@@ -613,7 +617,9 @@ pub async fn migrate(
         .target_node
         .parse()
         .map_err(|_| ApiError::bad_request("malformed node id"))?;
-    let actor = crate::actor_for(&state, request_actor.user_id, request_actor.is_admin()).await?;
+    let actor =
+        http_core::server_actor_for(&state, request_actor.user_id, request_actor.is_admin())
+            .await?;
     let server = state
         .servers
         .migrate(actor, parse_server(&id)?, target, request.live)
@@ -644,7 +650,9 @@ pub async fn migrate_disk(
     Json(request): Json<MigrateDiskRequest>,
 ) -> Result<(StatusCode, Json<ServerView>), ApiError> {
     request_actor.require(domain_access::Permission::ServerUpdate)?;
-    let actor = crate::actor_for(&state, request_actor.user_id, request_actor.is_admin()).await?;
+    let actor =
+        http_core::server_actor_for(&state, request_actor.user_id, request_actor.is_admin())
+            .await?;
     let server = state
         .servers
         .migrate_disk(
@@ -717,7 +725,9 @@ pub async fn suspend(
     Path(id): Path<String>,
 ) -> Result<Json<ServerView>, ApiError> {
     request_actor.require(domain_access::Permission::ServerUpdate)?;
-    let actor = crate::actor_for(&state, request_actor.user_id, request_actor.is_admin()).await?;
+    let actor =
+        http_core::server_actor_for(&state, request_actor.user_id, request_actor.is_admin())
+            .await?;
     let server = state
         .servers
         .suspend(actor, parse_server(&id)?)

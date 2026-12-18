@@ -8,8 +8,9 @@ use domain_access::{Permission, Role, RoleRepository as _};
 use domain_api_keys::KeyOwner;
 use domain_audit::{Actor, AuditEvent, AuditOutcome, AuditSubject, AuthMethod};
 use domain_organizations::MemberRole;
+use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec};
 use http_core::testing::Harness;
-use leaf_kernel::id::{NodeId, OrganizationId, RoleId, UserId};
+use leaf_kernel::id::{NodeId, OrganizationId, RoleId, ServerId, UserId};
 use tower::ServiceExt;
 use tower_sessions::SessionManagerLayer;
 
@@ -603,4 +604,154 @@ async fn self_feed_returns_only_own_entries() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0]["id"], own.id().to_string());
     assert_eq!(entries[0]["ip"], "203.0.113.1");
+}
+
+async fn seed_server(harness: &Harness, owner: UserId, name: &str) -> Server {
+    let spec = ServerSpec::builder()
+        .cores(2)
+        .memory_mb(1024)
+        .disk_gb(10)
+        .image("images:alpine/3.22")
+        .build()
+        .expect("a valid spec");
+    let server = Server::new(
+        ServerId::new(),
+        ServerOwner::User(owner),
+        NodeId::new(),
+        name.to_owned(),
+        ServerKind::Vm,
+        spec,
+    )
+    .expect("a valid server");
+    harness.servers.create(&server).await.expect("stored");
+    server
+}
+
+async fn seed_server_entry(
+    harness: &Harness,
+    event: AuditEvent,
+    context: &domain_audit::AuditContext,
+    server: ServerId,
+    second: i64,
+) -> domain_audit::AuditEntry {
+    let draft = context
+        .draft(event, at(second))
+        .with_outcome(AuditOutcome::Success)
+        .with_server(server)
+        .with_subject(AuditSubject::server(server, None));
+    harness
+        .state
+        .audit
+        .record(&draft)
+        .await
+        .expect("audit recorded")
+}
+
+#[tokio::test]
+async fn server_feed_scopes_to_the_server_and_hides_other_actors_client_details() {
+    let harness = Harness::new(NodeId::new());
+    let app = app(&harness);
+    let owner = harness
+        .state
+        .auth
+        .register("owner@example.com", "pw")
+        .await
+        .expect("registers");
+    let other = harness
+        .state
+        .auth
+        .register("other@example.com", "pw")
+        .await
+        .expect("registers");
+    let admin = harness
+        .state
+        .auth
+        .register("admin@example.com", "pw")
+        .await
+        .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
+    harness
+        .state
+        .auth
+        .register("stranger@example.com", "pw")
+        .await
+        .expect("registers");
+    let server = seed_server(&harness, owner.id(), "web").await;
+    let other_server = seed_server(&harness, other.id(), "other").await;
+    let owner_context = actor(owner.id(), "owner@example.com", "203.0.113.1");
+    let other_context = actor(other.id(), "other@example.com", "203.0.113.2");
+    let own = seed_server_entry(
+        &harness,
+        AuditEvent::ServerPowerRequested,
+        &owner_context,
+        server.id(),
+        10,
+    )
+    .await;
+    let foreign = seed_server_entry(
+        &harness,
+        AuditEvent::ServerPowerRequested,
+        &other_context,
+        other_server.id(),
+        20,
+    )
+    .await;
+    let other_on_server = seed_server_entry(
+        &harness,
+        AuditEvent::ServerUpdated,
+        &other_context,
+        server.id(),
+        30,
+    )
+    .await;
+
+    let owner_cookie = login(&app, "owner@example.com", "pw").await;
+    let path = format!(
+        "/api/v1/servers/{}/audit-logs?server_id={}",
+        server.id(),
+        other_server.id()
+    );
+    let response = call(&app, "GET", &owner_cookie, &path).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response
+            .headers()
+            .get("cache-control")
+            .and_then(|value| value.to_str().ok()),
+        Some("no-store")
+    );
+    let body = json(response).await;
+    let entries = body["data"].as_array().expect("a page");
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0]["id"], other_on_server.id().to_string());
+    assert_eq!(entries[1]["id"], own.id().to_string());
+    assert!(
+        entries
+            .iter()
+            .all(|entry| entry["id"] != foreign.id().to_string())
+    );
+    assert_eq!(entries[1]["ip"], "203.0.113.1");
+    assert!(entries[0]["ip"].is_null());
+
+    let stranger_cookie = login(&app, "stranger@example.com", "pw").await;
+    let response = call(
+        &app,
+        "GET",
+        &stranger_cookie,
+        &format!("/api/v1/servers/{}/audit-logs", server.id()),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    let admin_cookie = login(&app, "admin@example.com", "pw").await;
+    let response = call(
+        &app,
+        "GET",
+        &admin_cookie,
+        &format!("/api/v1/servers/{}/audit-logs", server.id()),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json(response).await;
+    assert_eq!(body["data"][0]["ip"], "203.0.113.2");
 }

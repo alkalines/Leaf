@@ -395,6 +395,48 @@ pub async fn list_my_logs(
     Ok(no_store(list_response(&response)))
 }
 
+/// `GET /servers/{id}/audit-logs`: one server's audit feed.
+///
+/// # Errors
+///
+/// Returns `404` for a server the caller may not read and `422` for a
+/// malformed id or filters.
+#[utoipa::path(
+    get,
+    path = "/api/v1/servers/{id}/audit-logs",
+    operation_id = "listServerAuditLogs",
+    params(("id" = String, description = "The server id"), AuditQueryParams),
+    responses(
+        (status = 200, body = AuditListResponse),
+        (status = 401, description = "no session"),
+        (status = 404, description = "not found"),
+        (status = 422, description = "validation")
+    )
+)]
+pub async fn list_server_logs(
+    actor: HttpActor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(params): Query<AuditQueryParams>,
+) -> Result<Response, ApiError> {
+    let server_id = parse_value::<ServerId>(&id)?;
+    let server_actor = http_core::server_actor(&state, &actor).await?;
+    state
+        .servers
+        .get(server_actor, server_id)
+        .await
+        .map_err(ApiError::from)?;
+    let caller = caller(&state, &actor).await?;
+    let mut query = params.into_query()?;
+    query.server_id = Some(server_id);
+    let response = state
+        .audit
+        .query_server(&caller, server_id, &query)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(no_store(list_response(&response)))
+}
+
 async fn caller(state: &AppState, actor: &HttpActor) -> Result<app_audit::AuditCaller, ApiError> {
     let allowed_nodes = state
         .access
@@ -515,6 +557,10 @@ pub fn router() -> Router<AppState> {
             route_get(list_organization_logs),
         )
         .route("/api/v1/me/audit-logs", route_get(list_my_logs))
+        .route(
+            "/api/v1/servers/{id}/audit-logs",
+            route_get(list_server_logs),
+        )
 }
 
 /// The `OpenAPI` paths this crate owns.
@@ -522,7 +568,14 @@ pub fn router() -> Router<AppState> {
 pub fn document() -> utoipa::openapi::OpenApi {
     #[derive(utoipa::OpenApi)]
     #[openapi(
-        paths(list_logs, get_log, integrity, list_organization_logs, list_my_logs),
+        paths(
+            list_logs,
+            get_log,
+            integrity,
+            list_organization_logs,
+            list_my_logs,
+            list_server_logs
+        ),
         components(schemas(
             AuditActorView,
             AuditSubjectView,

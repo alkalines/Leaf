@@ -16,7 +16,6 @@ use axum::response::Response;
 use axum::routing::{get as route_get, post};
 use axum::{Json, Router};
 use domain_nodes::gateway::ConsoleFrame;
-use domain_organizations::MemberRole;
 use domain_servers::{
     PowerAction, PowerActionRecord, PowerActionStatus, Server, ServerKind, ServerOwner, ServerSpec,
 };
@@ -386,7 +385,9 @@ pub async fn admin_list(
         ),
         None => None,
     };
-    let actor = actor_for(&state, request_actor.user_id, request_actor.is_admin()).await?;
+    let actor =
+        http_core::server_actor_for(&state, request_actor.user_id, request_actor.is_admin())
+            .await?;
     let servers = state
         .servers
         .list_admin(actor, owner, organization)
@@ -1007,42 +1008,8 @@ pub async fn transfer(
     Ok(Json(view(&server)))
 }
 
-/// The acting user's organization memberships, with their roles.
-async fn memberships(
-    state: &AppState,
-    user_id: UserId,
-) -> Result<Vec<(OrganizationId, MemberRole)>, ApiError> {
-    let memberships = state
-        .organizations
-        .memberships_of_user(user_id)
-        .await
-        .map_err(ApiError::from)?;
-    Ok(memberships
-        .into_iter()
-        .map(|membership| (membership.organization_id(), membership.role()))
-        .collect())
-}
-
 pub(crate) async fn actor(state: &AppState, user: CurrentUser) -> Result<Actor, ApiError> {
-    actor_for(state, user.id, user.is_admin).await
-}
-
-pub(crate) async fn actor_for(
-    state: &AppState,
-    user_id: UserId,
-    is_admin: bool,
-) -> Result<Actor, ApiError> {
-    Ok(Actor {
-        user_id,
-        is_admin,
-        organizations: memberships(state, user_id).await?,
-        allowed_nodes: state
-            .access
-            .allowed_node_ids(user_id)
-            .await
-            .map_err(ApiError::from)?,
-        audit: domain_audit::AuditContext::user(user_id),
-    })
+    http_core::server_actor_for(state, user.id, user.is_admin).await
 }
 
 fn parse_owner(owner_type: &str, owner_id: &str) -> Result<ServerOwner, ApiError> {

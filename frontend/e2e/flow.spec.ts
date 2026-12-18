@@ -59,7 +59,8 @@ test("an administrator brings a node online and a user runs a server on it", asy
     page.getByRole("heading", { name: "Dashboard", exact: true }),
   ).toBeVisible()
 
-  await page.getByRole("link", { name: "Servers", exact: true }).click()
+  await page.getByRole("button", { name: "Servers", exact: true }).click()
+  await page.getByRole("link", { name: "Containers", exact: true }).click()
   await page.getByRole("button", { name: "New server" }).click()
   await page.locator("#name").fill("browser-server")
   await page.getByRole("button", { name: "Create" }).click()

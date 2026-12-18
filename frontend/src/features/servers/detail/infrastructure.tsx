@@ -33,7 +33,7 @@ import {
 import { keys } from "@/lib/api"
 
 /// Volumes and disks attached to a server.
-export function VolumesTab({ server }: { server: ServerView }) {
+export function VolumesPanel({ server }: { server: ServerView }) {
   const volumes = useList(["server", server.id, "volumes"], async () => {
     const { data } = await listServerVolumes({
       path: { id: server.id },
@@ -105,7 +105,7 @@ export function VolumesTab({ server }: { server: ServerView }) {
 }
 
 /// Backups and restores for a server.
-export function BackupsTab({ server }: { server: ServerView }) {
+export function BackupsPanel({ server }: { server: ServerView }) {
   const backups = useList(["server", server.id, "backups"], async () => {
     const { data } = await listServerBackups({
       path: { id: server.id },
@@ -199,7 +199,7 @@ export function BackupsTab({ server }: { server: ServerView }) {
 }
 
 /// The server firewall and its rules.
-export function FirewallTab({ server }: { server: ServerView }) {
+export function FirewallPanel({ server }: { server: ServerView }) {
   const firewall = useList(["server", server.id, "firewall"], async () => {
     const { data } = await getServerFirewall({
       path: { id: server.id },
@@ -303,7 +303,7 @@ export function FirewallTab({ server }: { server: ServerView }) {
 }
 
 /// Advanced VM configuration and high availability.
-export function ConfigurationTab({ server }: { server: ServerView }) {
+export function VmConfigurationPanel({ server }: { server: ServerView }) {
   const advanced = server.advanced
   const [bootOrder, setBootOrder] = useText(advanced.boot_order.join(","))
   const [cpuMode, setCpuMode] = useText(advanced.cpu_mode)

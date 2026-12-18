@@ -24,6 +24,7 @@ http-core = { workspace = true, features = ["testing"] }
 http-sessions.workspace = true
 http-users.workspace = true
 domain-organizations.workspace = true
+domain-servers.workspace = true
 domain-api-keys.workspace = true
 tower.workspace = true
 tower-sessions.workspace = true

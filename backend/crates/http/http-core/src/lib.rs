@@ -979,3 +979,46 @@ mod tests {
         assert_eq!(matching, [1, 2, 3]);
     }
 }
+
+/// Build the server service actor for an authenticated request.
+///
+/// # Errors
+///
+/// Propagates organization membership and node-visibility lookup failures.
+pub async fn server_actor_for(
+    state: &AppState,
+    user_id: UserId,
+    is_admin: bool,
+) -> Result<app_servers::service::Actor, ApiError> {
+    let memberships = state
+        .organizations
+        .memberships_of_user(user_id)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(app_servers::service::Actor {
+        user_id,
+        is_admin,
+        organizations: memberships
+            .into_iter()
+            .map(|membership| (membership.organization_id(), membership.role()))
+            .collect(),
+        allowed_nodes: state
+            .access
+            .allowed_node_ids(user_id)
+            .await
+            .map_err(ApiError::from)?,
+        audit: domain_audit::AuditContext::user(user_id),
+    })
+}
+
+/// Build the server service actor for a request actor.
+///
+/// # Errors
+///
+/// Propagates organization membership and node-visibility lookup failures.
+pub async fn server_actor(
+    state: &AppState,
+    actor: &Actor,
+) -> Result<app_servers::service::Actor, ApiError> {
+    server_actor_for(state, actor.user_id, actor.is_admin()).await
+}

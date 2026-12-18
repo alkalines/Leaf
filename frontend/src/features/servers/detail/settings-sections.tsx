@@ -34,10 +34,9 @@ import {
 import { errorMessage } from "@/features/sessions/hooks"
 import { keys } from "@/lib/api"
 
-/// Lifecycle operations on a server: rebuild, clone, rescue, lock, hostname,
-/// root password, notes, tags, resize, plan upgrade, migration, self-shutdown,
-/// and suspension.
-export function LifecycleTab({
+/// The common server settings sections: reinstall, clone, identity, resize,
+/// plan upgrade, admin migration/lock/ownership, and self-shutdown.
+export function ServerSettingsSections({
   server,
   canAdmin,
 }: {
@@ -68,7 +67,6 @@ export function LifecycleTab({
   const [hostname, setHostname] = useText()
   const [cloneName, setCloneName] = useText()
   const [cloneNode, setCloneNode] = useState("")
-  const [rescuePassword, setRescuePassword] = useText()
   const [resizeCores, setResizeCores] = useText(String(server.cores))
   const [resizeMemory, setResizeMemory] = useText(String(server.memory_mb))
   const [resizeDisk, setResizeDisk] = useText(String(server.disk_gb))
@@ -103,16 +101,6 @@ export function LifecycleTab({
       },
       throwOnError: true,
     })
-  }, invalidate)
-  const rescue = useAction(async () => {
-    await enableRescue({
-      path: { id: server.id },
-      body: { password: rescuePassword },
-      throwOnError: true,
-    })
-  }, invalidate)
-  const unrescue = useAction(async () => {
-    await disableRescue({ path: { id: server.id }, throwOnError: true })
   }, invalidate)
   const lock = useAction(async () => {
     await setServerLock({
@@ -205,8 +193,6 @@ export function LifecycleTab({
   const failure =
     rebuild.error ??
     clone.error ??
-    rescue.error ??
-    unrescue.error ??
     lock.error ??
     setHost.error ??
     setRoot.error ??
@@ -227,7 +213,10 @@ export function LifecycleTab({
         </p>
       ) : null}
 
-      <Section title="Rebuild" description="Reinstall the OS from a template.">
+      <Section
+        title="Reinstall OS"
+        description="Reinstall the OS from a template."
+      >
         <FormRow
           submit="Rebuild"
           pending={rebuild.isPending}
@@ -294,33 +283,6 @@ export function LifecycleTab({
             </SelectInput>
           </div>
         </FormRow>
-      </Section>
-
-      <Section title="Rescue mode">
-        {server.rescue_enabled ? (
-          <Button
-            variant="outline"
-            disabled={unrescue.isPending}
-            onClick={() => unrescue.mutate(undefined)}
-          >
-            Disable rescue
-          </Button>
-        ) : (
-          <FormRow
-            submit="Enable rescue"
-            pending={rescue.isPending}
-            onSubmit={() => rescue.mutate(undefined)}
-          >
-            <Field
-              id="rescue-password"
-              label="Rescue password"
-              type="password"
-              value={rescuePassword}
-              onChange={setRescuePassword}
-              required
-            />
-          </FormRow>
-        )}
       </Section>
 
       <Section title="Identity">
@@ -538,6 +500,59 @@ export function LifecycleTab({
             required
           />
         </FormRow>
+      </Section>
+    </div>
+  )
+}
+
+/// Rescue mode for a virtual machine.
+export function RescuePanel({ server }: { server: ServerView }) {
+  const invalidate = [keys.server(server.id), keys.servers]
+  const [rescuePassword, setRescuePassword] = useText()
+  const rescue = useAction(async () => {
+    await enableRescue({
+      path: { id: server.id },
+      body: { password: rescuePassword },
+      throwOnError: true,
+    })
+  }, invalidate)
+  const unrescue = useAction(async () => {
+    await disableRescue({ path: { id: server.id }, throwOnError: true })
+  }, invalidate)
+  const failure = rescue.error ?? unrescue.error
+
+  return (
+    <div className="flex flex-col gap-4">
+      {failure ? (
+        <p role="alert" className="text-sm text-destructive">
+          {errorMessage(failure)}
+        </p>
+      ) : null}
+      <Section title="Rescue mode">
+        {server.rescue_enabled ? (
+          <Button
+            variant="outline"
+            disabled={unrescue.isPending}
+            onClick={() => unrescue.mutate(undefined)}
+          >
+            Disable rescue
+          </Button>
+        ) : (
+          <FormRow
+            submit="Enable rescue"
+            pending={rescue.isPending}
+            onSubmit={() => rescue.mutate(undefined)}
+          >
+            <Field
+              id="rescue-password"
+              label="Rescue password"
+              type="password"
+              value={rescuePassword}
+              onChange={setRescuePassword}
+              required
+            />
+          </FormRow>
+        )}
       </Section>
     </div>
   )

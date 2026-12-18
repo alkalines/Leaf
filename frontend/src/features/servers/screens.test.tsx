@@ -142,21 +142,20 @@ describe("the server list", () => {
 })
 
 describe("the server detail", () => {
-  it("shows the specification and offers every power action", async () => {
+  it("offers every power action and shows the console", async () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
-    panel.on(`GET /api/v1/servers/${server("running").id}`, () =>
-      json(server("running")),
-    )
-    panel.on(`GET /api/v1/servers/${server("running").id}/power-actions`, () =>
-      json([]),
+    panel.on(`GET /api/v1/servers/${server("stopped").id}`, () =>
+      json(server("stopped")),
     )
 
-    renderApp(`/servers/${server("running").id}`)
+    renderApp(`/servers/${server("stopped").id}`)
 
     expect(
-      await screen.findByText("e2e-server", {}, { timeout: 5_000 }),
+      await screen.findByRole("heading", { name: "e2e-server" }),
     ).toBeInTheDocument()
-    expect(screen.getByText("running")).toBeInTheDocument()
+    expect(screen.getByRole("heading", { name: "Console" })).toBeInTheDocument()
+    expect(screen.queryByText("Live usage")).not.toBeInTheDocument()
+    expect(screen.queryByText("Specification")).not.toBeInTheDocument()
 
     for (const action of ["start", "stop", "restart", "kill"]) {
       expect(screen.getByRole("button", { name: action })).toBeInTheDocument()
@@ -167,7 +166,6 @@ describe("the server detail", () => {
     const vm = { ...server("running"), kind: "vm" }
     panel.on("GET /api/v1/users/me", () => json(admin))
     panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
-    panel.on(`GET /api/v1/servers/${vm.id}/power-actions`, () => json([]))
     panel.on(`POST /api/v1/servers/${vm.id}/vnc/sessions`, () =>
       json({
         host: "127.0.0.1",
@@ -179,8 +177,6 @@ describe("the server detail", () => {
 
     renderApp(`/servers/${vm.id}`)
 
-    await userEvent.click(await screen.findByRole("tab", { name: "Console" }))
-
     expect(await screen.findByTestId("vnc-console")).toBeInTheDocument()
   })
 
@@ -189,13 +185,8 @@ describe("the server detail", () => {
     panel.on(`GET /api/v1/servers/${server("stopped").id}`, () =>
       json(server("stopped")),
     )
-    panel.on(`GET /api/v1/servers/${server("stopped").id}/power-actions`, () =>
-      json([]),
-    )
 
     renderApp(`/servers/${server("stopped").id}`)
-
-    await userEvent.click(await screen.findByRole("tab", { name: "Console" }))
 
     expect(
       await screen.findByText(/Start the server to attach a console/),

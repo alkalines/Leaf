@@ -28,7 +28,7 @@ function parsePermissions(text: string): string[] {
 }
 
 /// Per-server subuser management.
-export function SubusersTab({ server }: { server: ServerView }) {
+export function AccessControlPanel({ server }: { server: ServerView }) {
   const subusers = useList(["server", server.id, "subusers"], async () => {
     const { data } = await listSubusers({
       path: { id: server.id },
@@ -70,7 +70,7 @@ export function SubusersTab({ server }: { server: ServerView }) {
 
   return (
     <Section
-      title="Subusers"
+      title="Access Control"
       description="Accounts granted access to this server."
       error={subusers.error ?? add.error ?? update.error ?? remove.error}
     >

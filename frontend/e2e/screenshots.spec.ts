@@ -39,11 +39,12 @@ test("capture the panel", async ({ page }) => {
   })
   await page.screenshot({ path: `${shots}/05-admin-nodes.png` })
 
-  // Two servers: a container and a game server.
+  // A container and a virtual machine, one from each kind list.
   await page
     .getByRole("link", { name: "Back to dashboard", exact: true })
     .click()
-  await page.getByRole("link", { name: "Servers", exact: true }).click()
+  await page.getByRole("button", { name: "Servers", exact: true }).click()
+  await page.getByRole("link", { name: "Containers", exact: true }).click()
   await page.getByRole("button", { name: "New server" }).click()
   await page.locator("#name").fill("web-01")
   await page.getByRole("button", { name: "Create" }).click()
@@ -51,13 +52,13 @@ test("capture the panel", async ({ page }) => {
     timeout: 60_000,
   })
 
+  await page
+    .getByRole("link", { name: "Virtual machines", exact: true })
+    .click()
   await page.getByRole("button", { name: "New server" }).click()
-  await page.locator("#name").fill("minecraft-01")
-  await page.getByLabel("Kind").click()
-  await page.getByRole("option", { name: "Game server" }).click()
-  await expect(page.getByLabel("Kind")).toContainText("Game server")
+  await page.locator("#name").fill("vm-01")
   await page.getByRole("button", { name: "Create" }).click()
-  await expect(page.getByRole("cell", { name: "minecraft-01" })).toBeVisible()
+  await expect(page.getByRole("cell", { name: "vm-01" })).toBeVisible()
 
   // The dialog, open, on the same screen a person meets it.
   await page.getByRole("button", { name: "New server" }).click()
@@ -65,34 +66,38 @@ test("capture the panel", async ({ page }) => {
   await page.screenshot({ path: `${shots}/04-servers-dialog.png` })
   await page.getByRole("button", { name: "Close" }).click()
 
+  await page.getByRole("link", { name: "Containers", exact: true }).click()
   await page.screenshot({ path: `${shots}/03-servers.png` })
 
-  // The detail screen of the running container: live usage and the spec.
+  // The detail screen of the running container opens on the console.
   await page
     .getByRole("row", { name: /web-01/ })
     .getByRole("link", { name: "Open", exact: true })
     .click()
-  await expect(page.getByText("Live usage")).toBeVisible()
-  // Recharts draws a curve once it has two points, and the stream ticks every
-  // 200ms, so this waits for the drawing rather than for a fixed time. The path
-  // is not "visible" to Playwright inside a horizontally scrollable box, so what
-  // is asserted is the drawing itself: a path with a real coordinate pair.
+  await expect(page.getByRole("heading", { name: "Console" })).toBeVisible()
+  await page.screenshot({ path: `${shots}/06-server-detail.png` })
+
+  // Monitoring stacks the mock usage charts and switches its time range.
+  await page.getByRole("link", { name: "Monitoring", exact: true }).click()
+  await expect(page.getByRole("heading", { name: "Monitoring" })).toBeVisible()
   await expect
     .poll(
       async () =>
         page
-          .locator("path.recharts-line-curve")
+          .locator("path.recharts-area-area")
           .first()
           .getAttribute("d")
           .then((path) => (path ?? "").includes("C")),
       { timeout: 20_000 },
     )
     .toBe(true)
-  await page.screenshot({ path: `${shots}/06-server-detail.png` })
+  await page.getByRole("button", { name: "Second live view" }).click()
+  await page.screenshot({ path: `${shots}/08-server-monitoring.png` })
+  await page.getByRole("link", { name: "Console", exact: true }).click()
 
   // The mock provider echoes what it receives, so typing is what puts the
   // console in the state a person sees it: a prompt that answers.
-  await page.getByRole("tab", { name: "Console" }).click()
+
   await page.getByTestId("console").click()
   await page.keyboard.type("help\n")
   await expect

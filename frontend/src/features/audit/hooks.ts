@@ -1,7 +1,8 @@
 //! Audit ledger queries: server-side filters and cursor pages.
 //!
-//! The three audit views share these hooks: the global administrator feed,
-//! one organization's membership-scoped log, and the caller's own activity.
+//! The four audit views share these hooks: the global administrator feed,
+//! one organization's membership-scoped log, the caller's own activity, and
+//! one server's audit feed.
 
 import { useInfiniteQuery } from "@tanstack/react-query"
 import type { AuditListResponse } from "@/client"
@@ -50,11 +51,12 @@ export function normalizeAuditFilters(filters: AuditFilters): AuditFilters {
 }
 
 /// The scope of an audit list: the global administrator feed, one
-/// organization, or the caller's own activity.
+/// organization, the caller's own activity, or one server.
 export type AuditScope =
   | { kind: "global" }
   | { kind: "organization"; organizationId: string }
   | { kind: "account" }
+  | { kind: "server"; serverId: string }
 
 function auditUrl(scope: AuditScope): string {
   switch (scope.kind) {
@@ -64,6 +66,8 @@ function auditUrl(scope: AuditScope): string {
       return `/api/v1/organizations/${scope.organizationId}/audit-logs`
     case "account":
       return "/api/v1/me/audit-logs"
+    case "server":
+      return `/api/v1/servers/${scope.serverId}/audit-logs`
   }
 }
 

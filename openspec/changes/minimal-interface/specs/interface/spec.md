@@ -75,6 +75,48 @@ Administration routes SHALL render a dedicated shell replacing the normal sideba
 - **WHEN** a non-administrator navigates to an administration route
 - **THEN** the interface redirects them to the normal dashboard without rendering the administration shell
 
+### Requirement: Server-scoped navigation
+Opening a server SHALL replace the sidebar with a server-scoped navigation: the brand home link, a link back to the server's kind list, the server name and status, four live usage tiles, the server's page links, and the organization switcher. The sidebar SHALL NOT show the normal Servers and Settings links. Server pages SHALL be routes selected from the sidebar rather than tabs, and a kind-only route opened on the wrong kind SHALL return to the server's Console.
+
+#### Scenario: Virtual machine sidebar
+- **WHEN** a user opens a virtual machine
+- **THEN** the sidebar shows Console, Monitoring, Activity Log, Firewall, Access Control, Server settings, and Rescue, does not show Containers, and shows the four usage tiles below the name and status
+
+#### Scenario: Container sidebar
+- **WHEN** a user opens a container
+- **THEN** the sidebar shows Console, Monitoring, Activity Log, Firewall, Access Control, and Server settings, and does not show Containers or Rescue
+
+#### Scenario: Global links removed from the server sidebar
+- **WHEN** a user opens any server
+- **THEN** Servers and Settings are not shown in the server sidebar, and the organization switcher remains at the bottom
+
+#### Scenario: Usage tiles follow the live view
+- **WHEN** a user opens any server
+- **THEN** CPU, RAM, Disk usage, and Network in/out tiles appear below the server name and status and show the same values as the Monitoring page's live view
+
+#### Scenario: Server pages are routes
+- **WHEN** a user opens a server's Firewall or Server settings page
+- **THEN** the page renders at its own route without a tab bar
+
+#### Scenario: Wrong kind route returns to Console
+- **WHEN** a container is opened at the Rescue route
+- **THEN** the server's Console opens
+
+### Requirement: Server page set
+Every server SHALL have Console, Monitoring, Activity Log, Firewall, Access Control, and Server settings pages; a virtual machine SHALL also have Rescue. A container SHALL NOT have a Containers page. The Console page SHALL be the server index and SHALL contain only the console.
+
+#### Scenario: Console is the server index
+- **WHEN** a user opens a server
+- **THEN** the Console page renders the console without usage charts or a specification summary
+
+#### Scenario: Monitoring is a server page
+- **WHEN** a user opens a server
+- **THEN** Monitoring is offered in the sidebar and opens stacked usage charts with a range selector
+
+#### Scenario: Container has no Containers page
+- **WHEN** a user opens a container
+- **THEN** no Containers page is offered or routed
+
 ### Requirement: Server-driven data grids
 Administration data lists SHALL read their rows from the resource's dedicated endpoint with server-side pagination, search, and filters. Each request SHALL carry the page, page size, and search term, and the grid SHALL show the total reported by the response metadata. A list SHALL NOT truncate to the first server page or paginate a fully loaded collection in the browser.
 
@@ -127,11 +169,15 @@ Administration lists SHALL place row-specific actions in a per-row overflow menu
 ## MODIFIED Requirements
 
 ### Requirement: Authenticated application shell
-The authenticated interface outside administration SHALL render a sidebar with the brand home link, primary navigation, and the organization switcher at the bottom, alongside a topbar with an icon-only account menu trigger. The Dashboard SHALL NOT be a sidebar entry; the brand link opens it. The organization switcher SHALL NOT live in the account menu, and a regular member SHALL NOT see any administration entry.
+Outside administration the interface SHALL render a sidebar with the brand home link, primary navigation, and the organization switcher, plus a topbar with an icon-only account menu trigger. Primary navigation SHALL list a collapsible Servers category (Virtual machines, Containers) and Settings. The brand link opens the Dashboard, not a sidebar entry; the organization switcher SHALL NOT live in the account menu; a regular member SHALL NOT see any administration entry.
 
 #### Scenario: Sidebar and topbar layout
 - **WHEN** a signed-in user opens the dashboard
-- **THEN** the sidebar lists Servers and Settings plus the organization switcher at the bottom, and the topbar shows the account icon
+- **THEN** the sidebar lists the Servers category with Virtual machines and Containers, Settings, and the organization switcher at the bottom, and the topbar shows the account icon
+
+#### Scenario: Servers category splits by kind
+- **WHEN** the user opens the Servers category
+- **THEN** Virtual machines and Containers appear as its links, and each opens its own list
 
 #### Scenario: Brand link opens the dashboard
 - **WHEN** a user clicks the brand name or logo in the sidebar
@@ -169,7 +215,7 @@ The interface SHALL build screens from shared primitives: a compact page header 
 - **THEN** each summary card presents its value with a distinct semantic tone while the card surface stays neutral
 
 ### Requirement: Page-level navigation avoids tabs
-Screens SHALL NOT use tab bars for page-level navigation. Settings and organization navigation SHALL use vertical navigation link lists, administration navigation SHALL use collapsible category buttons, and long settings pages SHALL use stacked sections, so related controls remain reachable without switching tabs or tab-like horizontal strips.
+Screens SHALL NOT use tab bars for page-level navigation. Settings and organization navigation SHALL use vertical navigation link lists, server navigation SHALL use the server-scoped sidebar of navigation links, administration navigation SHALL use collapsible category buttons, and long settings pages SHALL use stacked sections, so related controls remain reachable without switching tabs or tab-like horizontal strips.
 
 #### Scenario: General Settings has no tabs
 - **WHEN** an administrator opens Panel Settings
@@ -186,6 +232,10 @@ Screens SHALL NOT use tab bars for page-level navigation. Settings and organizat
 #### Scenario: Operating Systems has no tabs
 - **WHEN** an administrator opens Operating Systems
 - **THEN** OS Templates and ISOs are reachable without a tab bar and Media Groups open in a dialog
+
+#### Scenario: Server pages are sidebar links
+- **WHEN** a user opens a server
+- **THEN** Console, Monitoring, Activity Log, Firewall, Access Control, and Server settings appear as sidebar links instead of a tab bar
 
 ### Requirement: Consistent data grids and user identity
 Administration data lists SHALL use the shared ReUI data grid instead of ad hoc table styles, and rows representing accounts or organization members SHALL show the user's avatar beside their identity. Rows representing operating systems SHALL show operating-system artwork instead of an avatar, chosen automatically from the distribution with a generic fallback and overridden by a media group when one is set.

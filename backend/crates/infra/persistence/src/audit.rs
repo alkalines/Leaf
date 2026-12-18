@@ -170,6 +170,9 @@ impl AuditRepository for PgAuditRepository {
             AuditScope::SelfOnly { user_id } => {
                 condition = condition.add(audit_entry::Column::ActorId.eq(user_id.as_uuid()));
             }
+            AuditScope::Server { server_id, .. } => {
+                condition = condition.add(audit_entry::Column::ServerId.eq(server_id.as_uuid()));
+            }
             AuditScope::Token {
                 owner_id,
                 organization_id,

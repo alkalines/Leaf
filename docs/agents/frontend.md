@@ -30,10 +30,11 @@ src/
 
 - `__root.tsx`: QueryClient, branding and theme providers, Toaster, devtools in dev
 - `login.tsx`, `register.tsx`, `auth/*`: unauthenticated auth views in the centered `max-w-sm` card layout
-- `_app.tsx`: authenticated guard via `GET /users/me`; chooses `AppShell` or `AdminShell` from the pathname
+- `_app.tsx`: authenticated guard via `GET /users/me`; chooses `AppShell`, `ServerShell`, or `AdminShell` from the pathname
 - `_app/index.tsx`: dashboard with operational metric cards (servers up, errors, stopped, notifications) and recent servers
-- `_app/servers/index.tsx`: table + "New server" dialog
-- `_app/servers/$serverId.tsx`: tabs Overview (power + charts via WS), Console (xterm via WS; VM shows the noVNC placeholder), Settings, and lifecycle/infrastructure tools
+- `_app/servers/index.tsx`: redirects to `/servers/vms`
+- `_app/servers/vms.tsx`, `_app/servers/containers.tsx`: kind-filtered server lists with the "New server" dialog fixed to that kind
+- `_app/servers/$serverId.tsx` and children: server layout with status and power actions; `index` is Console (console only: VNC/Serial switch for VMs, xterm for containers), `monitoring` stacks CPU, RAM, Disk usage, and Network charts with a range selector backed by the shared mock monitoring hook, `activity` is the audit feed, `firewall`, `access-control`, `settings` (stacked sections), and `rescue` (VM only)
 - `_app/settings/*`: account, security, appearance, and organizations views with link navigation (no tabs)
 - `_app/organization/$slug/$view.tsx`: organization settings, people, and roles with link navigation (no tabs)
 - `_app/admin.tsx` and `_app/admin/*`: dedicated admin shell guarded by permissions; the admin overview shows operational metrics, Panel Settings and Virtualization Settings use stacked sections instead of tabs, Servers holds VMs, Containers, Docker Images, and Operating Systems, and Directory holds Users and Organizations

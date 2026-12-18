@@ -199,6 +199,34 @@ Replace the two client-side grid shells (`DataGridCard` and the read-only `DataT
 - **Query strings:** list query structs that flatten `SearchPageQuery` (`AdminListQuery`, `ListQuery`, `TemplateQuery`, `TaskQuery`) receive flattened values from `serde_urlencoded` as strings, so `SearchPageQuery` parses `page` and `per_page` from their string form; direct and flattened list routes both accept `?page=1&per_page=50`.
 - **Loading state:** while a grid's first page loads, `ResourceTable` shows skeleton rows capped below the page size, a skeleton cell per column, and skeleton pagination controls instead of a spinner; later pages and searches keep the previous rows visible while refetching.
 
+### 14. Server area: kind lists and a server-scoped sidebar
+
+The normal servers area splits into `/servers/vms` (kind `vm`) and `/servers/containers` (kind `container`), with `/servers` redirecting to `/servers/vms`. The normal sidebar's Servers entry becomes a collapsible category listing Virtual machines and Containers, mirroring the administration category pattern. Each list calls `GET /api/v1/servers?kind=...`, drops the kind column and filter, and fixes the kind in the creation dialog; the API keeps its `kind` filter and `game` kind for the Pelican-parity change, but the two lists do not offer game creation until that surface exists.
+
+Opening a server replaces the normal sidebar with a server-scoped sidebar chosen from the server's kind: brand link, Back to servers, server name and status, four live usage tiles (CPU, RAM, Disk usage, Network in/out) below the name and status, page links, and the organization switcher. The server sidebar does not repeat the normal Servers and Settings links. `_app.tsx` selects the `ServerShell` from the pathname, matching how it selects `AdminShell`; `ServerShell` reads the server through the same `keys.server(id)` query the layout uses, so the shell and page share one fetch. `_app/servers/$serverId.tsx` becomes a layout route that owns loading and error handling, the server header (status badges, power actions, delete), and the child `<Outlet />`.
+
+Server pages are routes, not tabs:
+
+| Route | Page | Kind |
+|---|---|---|
+| `/servers/$serverId` | Console (index: console only) | all |
+| `/servers/$serverId/monitoring` | Monitoring (stacked CPU, RAM, Disk usage, Network in/out charts with range selector) | all |
+| `/servers/$serverId/activity` | Activity Log | all |
+| `/servers/$serverId/firewall` | Firewall | all |
+| `/servers/$serverId/access-control` | Access Control | all |
+| `/servers/$serverId/settings` | Server settings (stacked sections) | all |
+| `/servers/$serverId/rescue` | Rescue | VM |
+
+Kind-only routes redirect to the server's Console when opened on the wrong kind. A container has no Containers page. The old Lifecycle tab is dissolved: its common sections move to Server settings (Identity, Reinstall OS, Clone, Resize, Lock and suspension, Ownership, Migration, Self-shutdown), its VM-only sections join Advanced configuration, CD-ROM/ISO, High availability, and Console settings as VM-only sections of Server settings, and Rescue becomes the VM-only page. Migration is an administrator section for every kind, not a VM page. Subusers is relabelled Access Control in the interface while the API keeps `/servers/{id}/subusers`.
+
+The Console page is only the console: the old Overview live usage chart and specification summary are removed from it. A VM defaults to noVNC over `/servers/{id}/vnc` and offers a corner switch to Serial, which attaches xterm to the existing `/servers/{id}/console` WebSocket. The node's Incus provider `console()` is currently an echo stub, so real VM serial output depends on the node implementing the Incus console WebSocket; the switch is still wired to the panel endpoint. The old VNC tab's keymap, password, and session history move to Server settings.
+
+Activity Log replaces Power history. It reads the audit ledger through a new server-scoped endpoint, `GET /api/v1/servers/{id}/audit-logs`: the handler authorizes through the server read path, builds an `AuditScope::Server` that filters on `server_id`, forces the query's server filter to the path id, and hides client address and user agent for entries by other actors unless the caller is an administrator. The endpoint is an audit-ledger view, not the future Pelican operational activity feed; when that feed lands, it can replace the data source without changing the page. The frontend adds a `{ kind: "server", serverId }` scope to `AuditScope` and reuses `AuditLogView`.
+
+Root password and hostname changes use the Incus exec path today: on a VM the guest needs the QEMU guest agent and a running instance, hostname change is refused for VMs by the Incus provider, and cloud-init is not implemented yet. The interface keeps the forms for both kinds and surfaces API refusals; exposing agent availability requires a backend capability field, which is out of scope here.
+
+Monitoring and the sidebar usage tiles read the shared `useServerMonitoring` query in `frontend/src/features/servers/monitoring.ts`. Until the backend exposes usage history, that hook returns mock series seeded from the server id and refreshes every second; replacing its query function with the real endpoint changes no component. The page stacks four gradient area charts built on the shadcn `components/ui/chart` wrapper in the ReUI `c-chart-13` style, with chart color tokens `--chart-1` through `--chart-5` added to `index.css`. The range selector is a row of buttons with `aria-pressed`, not tabs. The sidebar tiles use the same snapshot as the Monitoring page's live view, so both always agree.
+
 ## Risks / Trade-offs
 
 - [Re-adding shadcn components overwrites `components/ui` restyles] → Keep the styling in tokens where possible, note in `docs/agents/interface.md` that `components/ui` is customized, and install the ReUI chart components from `add-node-monitoring` after this base lands, re-checking the token mapping.

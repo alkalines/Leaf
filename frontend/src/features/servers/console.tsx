@@ -3,16 +3,17 @@ import { Terminal } from "@xterm/xterm"
 import { useEffect, useRef, useState } from "react"
 import "@xterm/xterm/css/xterm.css"
 import { openServerVncSession } from "@/client"
+import { Button } from "@/components/ui/button"
 import { toApiError } from "@/lib/api"
 import { connect, socketUrl } from "@/lib/socket"
 
 /// The browser console attached to a server.
 ///
 /// A container or a game server gets the xterm console over the panel's
-/// websocket. A VM gets the noVNC client attached to the panel's VNC websocket
-/// proxy, which opens the node session with the server's stored keymap and
-/// password. The socket is the panel's, and the panel relays it to the agent,
-/// so the browser never reaches a node.
+/// websocket. A VM defaults to the noVNC client attached to the panel's VNC
+/// websocket proxy and offers a corner switch to the serial console, which
+/// uses the same xterm path as the other kinds. The socket is the panel's,
+/// and the panel relays it to the agent, so the browser never reaches a node.
 export function Console({
   serverId,
   kind,
@@ -25,9 +26,12 @@ export function Console({
   const host = useRef<HTMLDivElement | null>(null)
   const terminal = useRef<Terminal | null>(null)
   const [vncError, setVncError] = useState<string | null>(null)
+  const [mode, setMode] = useState<"vnc" | "serial">("vnc")
+  const usesVnc = kind === "vm" && mode === "vnc"
+  const usesTerminal = kind !== "vm" || mode === "serial"
 
   useEffect(() => {
-    if (kind === "vm" || !running || !host.current) {
+    if (!usesTerminal || !running || !host.current) {
       return
     }
 
@@ -68,13 +72,13 @@ export function Console({
       term.dispose()
       terminal.current = null
     }
-  }, [serverId, kind, running])
+  }, [serverId, usesTerminal, running])
 
   // A VM's console is the noVNC client over the panel's VNC websocket proxy.
   // The session call returns the password the node expects; the proxy itself
   // opens the node session with the server's stored keymap and password.
   useEffect(() => {
-    if (kind !== "vm" || !running || !host.current) {
+    if (!usesVnc || !running || !host.current) {
       return
     }
 
@@ -118,34 +122,58 @@ export function Console({
         client = null
       }
     }
-  }, [serverId, kind, running])
+  }, [serverId, usesVnc, running])
 
   if (kind === "vm") {
-    if (!running) {
-      return (
-        <div className="flex h-64 items-center justify-center rounded-lg border bg-muted/40 text-sm text-muted-foreground">
-          Start the server to attach a console.
-        </div>
-      )
-    }
-
-    if (vncError) {
-      return (
-        <div
-          role="alert"
-          className="flex h-64 items-center justify-center rounded-lg border bg-muted/40 text-sm text-destructive"
-        >
-          {vncError}
-        </div>
-      )
-    }
-
     return (
-      <div
-        ref={host}
-        data-testid="vnc-console"
-        className="h-64 overflow-hidden rounded-lg border bg-black"
-      />
+      <div className="relative">
+        <div className="absolute top-2 right-2 z-10 flex gap-1">
+          <Button
+            type="button"
+            size="sm"
+            variant={mode === "vnc" ? "default" : "outline"}
+            aria-pressed={mode === "vnc"}
+            onClick={() => setMode("vnc")}
+          >
+            VNC
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={mode === "serial" ? "default" : "outline"}
+            aria-pressed={mode === "serial"}
+            onClick={() => setMode("serial")}
+          >
+            Serial
+          </Button>
+        </div>
+        {!running ? (
+          <div className="flex h-64 items-center justify-center rounded-lg border bg-muted/40 text-sm text-muted-foreground">
+            Start the server to attach a console.
+          </div>
+        ) : mode === "vnc" ? (
+          vncError ? (
+            <div
+              role="alert"
+              className="flex h-64 items-center justify-center rounded-lg border bg-muted/40 text-sm text-destructive"
+            >
+              {vncError}
+            </div>
+          ) : (
+            <div
+              ref={host}
+              data-testid="vnc-console"
+              className="h-64 overflow-hidden rounded-lg border bg-black"
+            />
+          )
+        ) : (
+          <div
+            ref={host}
+            data-testid="console"
+            className="h-64 overflow-hidden rounded-lg border bg-black p-1"
+          />
+        )}
+      </div>
     )
   }
 
