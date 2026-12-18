@@ -1,16 +1,15 @@
-import { useQuery } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
 import { useState } from "react"
-import { adminListServers, type ServerView } from "@/client"
-import { DataGridCard } from "@/components/data-grid"
+import type { ServerView } from "@/client"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
 import { Badge, serverStatusTone } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { toApiError } from "@/lib/api"
-import { AdminPageHeader, ErrorAlert } from "./common"
+import { fetchPage } from "@/features/admin/query"
+import { ResourceTable } from "@/features/admin/resource-table"
+import { AdminPageHeader } from "./common"
 import { adminKeys } from "./query-keys"
 
 const serverId = (server: ServerView) => server.id
@@ -86,28 +85,6 @@ export function AdminServersScreen() {
   const [organizationInput, setOrganizationInput] = useState("")
   const [filters, setFilters] = useState({ ownerId: "", organizationId: "" })
 
-  const servers = useQuery({
-    queryKey: adminKeys.servers(filters.ownerId, filters.organizationId),
-    queryFn: async () => {
-      try {
-        const { data } = await adminListServers({
-          query: {
-            owner_id: filters.ownerId === "" ? undefined : filters.ownerId,
-            organization_id:
-              filters.organizationId === ""
-                ? undefined
-                : filters.organizationId,
-          },
-          throwOnError: true,
-        })
-
-        return data?.data ?? []
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
-  })
-
   const applyFilters = () => {
     setFilters({
       ownerId: ownerInput.trim(),
@@ -158,14 +135,23 @@ export function AdminServersScreen() {
         </Button>
       </form>
 
-      <ErrorAlert error={servers.error} />
-
-      <DataGridCard
+      <ResourceTable
+        key={`${filters.ownerId}:${filters.organizationId}`}
         title="VM inventory"
         description="Filter by owner or organization to narrow the list."
         columns={columns}
-        data={servers.data ?? []}
         getRowId={serverId}
+        queryKey={adminKeys.servers(filters.ownerId, filters.organizationId)}
+        query={(request) =>
+          fetchPage<ServerView>("/api/v1/admin/servers", {
+            ...request,
+            filters: {
+              owner_id: filters.ownerId,
+              organization_id: filters.organizationId,
+            },
+          })
+        }
+        searchPlaceholder="Search VMs…"
       />
     </div>
   )

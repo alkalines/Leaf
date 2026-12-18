@@ -105,11 +105,11 @@ function mockPanelSettingsReads() {
   panel.on("GET /api/v1/panel/certificate", () => json(null))
   panel.on("GET /api/v1/panel/license", () => json(null))
   panel.on("GET /api/v1/panel/cloud-setup", () => json(null))
-  panel.on("GET /api/v1/api-credentials", () => json([]))
-  panel.on("GET /api/v1/notices", () => json([]))
-  panel.on("GET /api/v1/email/templates", () => json([]))
+  panel.on("GET /api/v1/api-credentials", () => json(page([])))
+  panel.on("GET /api/v1/notices", () => json(page([])))
+  panel.on("GET /api/v1/email/templates", () => json(page([])))
   panel.on("GET /api/v1/email/settings", () => json(null))
-  panel.on("GET /api/v1/hooks", () => json([]))
+  panel.on("GET /api/v1/hooks", () => json(page([])))
 }
 
 /// The reads the Virtualization Settings screen makes on mount.
@@ -284,6 +284,95 @@ describe("the admin user screen", () => {
     expect(screen.getByText("US")).toBeInTheDocument()
   })
 
+  it("pages and searches the account list on the server", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/users", () =>
+      json({
+        data: [admin, plain],
+        meta: { page: 1, per_page: 20, total: 41 },
+      }),
+    )
+    panel.on("GET /api/v1/roles", () => json(page([])))
+
+    renderApp("/admin/users")
+
+    await screen.findByText("user@example.com")
+    expect(screen.getByText("1 - 20 of 41")).toBeInTheDocument()
+
+    await userEvent.type(
+      screen.getByRole("searchbox", { name: "Search Accounts" }),
+      "user",
+    )
+
+    await waitFor(() => {
+      expect(
+        panel.calls.some((call) => {
+          const url = new URL(call.url)
+          return (
+            url.pathname === "/api/v1/users" &&
+            url.searchParams.get("search") === "user" &&
+            url.searchParams.get("page") === "1"
+          )
+        }),
+      ).toBe(true)
+    })
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Go to next page" }),
+    )
+
+    await waitFor(() => {
+      expect(
+        panel.calls.some((call) => {
+          const url = new URL(call.url)
+          return (
+            url.pathname === "/api/v1/users" &&
+            url.searchParams.get("search") === "user" &&
+            url.searchParams.get("page") === "2"
+          )
+        }),
+      ).toBe(true)
+    })
+  })
+
+  it("creates an account from the add user sheet", async () => {
+    let body: Record<string, unknown> | undefined
+
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/users", () => json(page([admin])))
+    panel.on("GET /api/v1/roles", () => json(page([])))
+    panel.on("POST /api/v1/users", async (request) => {
+      body = (await request.json()) as Record<string, unknown>
+
+      return json({ ...plain, email: "new@example.com" }, 201)
+    })
+
+    renderApp("/admin/users")
+
+    await screen.findByText("admin@example.com")
+    await userEvent.click(screen.getByRole("button", { name: "Add user" }))
+
+    const dialog = await screen.findByRole("dialog")
+    await userEvent.type(
+      within(dialog).getByLabelText("Email"),
+      "new@example.com",
+    )
+    await userEvent.type(
+      within(dialog).getByLabelText("Password"),
+      "secret-pass-123",
+    )
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Create" }),
+    )
+
+    await waitFor(() => {
+      expect(body?.email).toBe("new@example.com")
+    })
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    })
+  })
+
   it("edits a user profile and roles from the row actions menu", async () => {
     const role = {
       id: "6a1c1f1e-0000-4000-8000-0000000000c1",
@@ -453,7 +542,10 @@ describe("the admin organizations screen", () => {
     expect(await screen.findByText("Acme")).toBeInTheDocument()
     expect(screen.getByText("acme")).toBeInTheDocument()
 
-    await userEvent.click(screen.getByRole("button", { name: "Inspect" }))
+    await userEvent.click(
+      screen.getByRole("button", { name: "Actions for Acme" }),
+    )
+    await userEvent.click(screen.getByRole("menuitem", { name: "Inspect" }))
 
     const dialog = await screen.findByRole("dialog")
     expect(within(dialog).getByText("user@example.com")).toBeInTheDocument()
@@ -1070,7 +1162,7 @@ describe("the admin audit logs screen", () => {
 
     panel.on("GET /api/v1/users/me", () => json(limited))
     panel.on("GET /api/v1/nodes", () => json(page([])))
-    panel.on("GET /api/v1/notices", () => json([]))
+    panel.on("GET /api/v1/notices", () => json(page([])))
 
     renderApp("/admin/audit-logs")
 
@@ -1216,28 +1308,39 @@ describe("the admin network screen", () => {
     expect(
       await screen.findByRole("heading", { name: "Network" }),
     ).toBeInTheDocument()
+    await userEvent.click(screen.getByRole("button", { name: "Add IP group" }))
+    const dialog = await screen.findByRole("dialog")
     const nameInput = document.getElementById("pool-name")
     if (!(nameInput instanceof HTMLInputElement)) {
       throw new Error("missing pool name input")
     }
     await userEvent.type(nameInput, "public")
     await userEvent.type(
-      screen.getByLabelText("Network (CIDR)"),
+      within(dialog).getByLabelText("Network (CIDR)"),
       "203.0.113.0/28",
     )
     await userEvent.type(
       document.getElementById("pool-gateway") as HTMLInputElement,
       "203.0.113.1",
     )
-    await userEvent.type(screen.getByLabelText("Nameserver 1"), "1.1.1.1")
     await userEvent.type(
-      screen.getByLabelText("Node IDs (comma-separated)"),
+      within(dialog).getByLabelText("Nameserver 1"),
+      "1.1.1.1",
+    )
+    await userEvent.type(
+      within(dialog).getByLabelText("Node IDs (comma-separated)"),
       "node-1",
     )
-    await userEvent.type(screen.getByLabelText("First IP"), "203.0.113.2")
-    await userEvent.type(screen.getByLabelText("Last IP"), "203.0.113.4")
+    await userEvent.type(
+      within(dialog).getByLabelText("First IP"),
+      "203.0.113.2",
+    )
+    await userEvent.type(
+      within(dialog).getByLabelText("Last IP"),
+      "203.0.113.4",
+    )
     await userEvent.click(
-      screen.getByRole("button", { name: "Create IP group" }),
+      within(dialog).getByRole("button", { name: "Create IP group" }),
     )
 
     await waitFor(() => {

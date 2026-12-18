@@ -1,0 +1,238 @@
+//! The administration data table: a server-paged ReUI grid with a search
+//! toolbar and a per-row overflow menu.
+//!
+//! The table never builds a URL. Each screen hands it a query function that
+//! calls the resource's own endpoint, so pagination and search stay behind that
+//! endpoint's permission and visibility checks. Screens MUST memoize the
+//! `columns` array: TanStack Table v9 re-models rows whenever the column array
+//! identity changes, which remounts the row DOM.
+
+import { keepPreviousData, useQuery } from "@tanstack/react-query"
+import {
+  type ColumnDef,
+  type PaginationState,
+  type SortingState,
+  useTable,
+} from "@tanstack/react-table"
+import { MoreHorizontal, Search } from "lucide-react"
+import type { ReactNode } from "react"
+import { useEffect, useState } from "react"
+import {
+  DataGrid,
+  DataGridContainer,
+  type DataGridFeatures,
+  dataGridFeatures,
+} from "@/components/reui/data-grid/data-grid"
+import { DataGridPagination } from "@/components/reui/data-grid/data-grid-pagination"
+import { DataGridScrollArea } from "@/components/reui/data-grid/data-grid-scroll-area"
+import { DataGridTable } from "@/components/reui/data-grid/data-grid-table"
+import { Button } from "@/components/ui/button"
+import {
+  Card,
+  CardAction,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import { Input } from "@/components/ui/input"
+import { errorMessage } from "@/features/sessions/hooks"
+import type { Page, PageRequest } from "./query"
+
+/// One item in a row's overflow menu.
+export type RowAction = {
+  label: string
+  onSelect: () => void
+  destructive?: boolean
+  disabled?: boolean
+}
+
+/// Overflow menu at the end of a table row.
+export function RowActions({
+  label,
+  actions,
+}: {
+  label: string
+  actions: RowAction[]
+}) {
+  if (actions.length === 0) {
+    return null
+  }
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={`Actions for ${label}`}
+        >
+          <MoreHorizontal className="size-4" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {actions.map((action) => (
+          <DropdownMenuItem
+            key={action.label}
+            variant={action.destructive ? "destructive" : undefined}
+            disabled={action.disabled}
+            onClick={action.onSelect}
+          >
+            {action.label}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+export type ResourceTableProps<TData extends object> = {
+  title: string
+  description?: string
+  columns: ColumnDef<DataGridFeatures, TData>[]
+  getRowId: (row: TData) => string
+  queryKey: readonly unknown[]
+  query: (request: PageRequest) => Promise<Page<TData>>
+  actions?: ReactNode
+  searchPlaceholder?: string
+  empty?: string
+  initialPageSize?: number
+  refetchInterval?: (page: Page<TData> | undefined) => number | false
+}
+
+const SEARCH_DELAY_MS = 250
+
+/// A card-framed data grid that reads one server page at a time.
+export function ResourceTable<TData extends object>({
+  title,
+  description,
+  columns,
+  getRowId,
+  queryKey,
+  query,
+  actions,
+  searchPlaceholder = "Search…",
+  empty = "Nothing yet.",
+  initialPageSize = 20,
+  refetchInterval,
+}: ResourceTableProps<TData>) {
+  const [pagination, setPagination] = useState<PaginationState>({
+    pageIndex: 0,
+    pageSize: initialPageSize,
+  })
+  const [sorting, setSorting] = useState<SortingState>([])
+  const [search, setSearch] = useState("")
+  const [debounced, setDebounced] = useState("")
+
+  useEffect(() => {
+    const trimmed = search.trim()
+    if (trimmed === debounced) {
+      return
+    }
+
+    const timer = setTimeout(() => {
+      setDebounced(trimmed)
+      setPagination((current) => ({ ...current, pageIndex: 0 }))
+    }, SEARCH_DELAY_MS)
+
+    return () => clearTimeout(timer)
+  }, [search, debounced])
+
+  const request: PageRequest = {
+    page: pagination.pageIndex + 1,
+    perPage: pagination.pageSize,
+    search: debounced,
+  }
+
+  const result = useQuery({
+    queryKey: [...queryKey, request],
+    queryFn: () => query(request),
+    placeholderData: keepPreviousData,
+    refetchInterval: refetchInterval
+      ? (query) => refetchInterval(query.state.data)
+      : undefined,
+  })
+
+  const rows = result.data?.data ?? []
+  const total = result.data?.meta.total ?? 0
+
+  const table = useTable({
+    features: dataGridFeatures,
+    columns,
+    data: rows,
+    manualPagination: true,
+    rowCount: total,
+    autoResetPageIndex: false,
+    getRowId,
+    state: { pagination, sorting },
+    onPaginationChange: setPagination,
+    onSortingChange: setSorting,
+  })
+
+  return (
+    <DataGrid
+      table={table}
+      recordCount={total}
+      isLoading={result.isFetching}
+      tableClassNames={{ edgeCell: "px-5" }}
+      tableLayout={{
+        columnsPinnable: true,
+        columnsResizable: true,
+        columnsMovable: true,
+        columnsVisibility: true,
+      }}
+    >
+      <Card className="w-full gap-3 py-3.5">
+        <CardHeader className="flex items-center justify-between gap-3 px-3.5">
+          <div className="flex flex-col gap-0.5">
+            <CardTitle>
+              <h2>{title}</h2>
+            </CardTitle>
+            {description ? (
+              <CardDescription>{description}</CardDescription>
+            ) : null}
+          </div>
+          <CardAction className="flex items-center gap-2 self-center">
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                type="search"
+                aria-label={`Search ${title}`}
+                placeholder={searchPlaceholder}
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                className="w-56 pl-8"
+              />
+            </div>
+            {actions}
+          </CardAction>
+        </CardHeader>
+        {result.error ? (
+          <p role="alert" className="px-3.5 text-sm text-destructive">
+            {errorMessage(result.error)}
+          </p>
+        ) : null}
+        {!result.isFetching && rows.length === 0 ? (
+          <p className="px-3.5 text-sm text-muted-foreground">{empty}</p>
+        ) : (
+          <DataGridContainer className="border-y">
+            <DataGridScrollArea>
+              <DataGridTable />
+            </DataGridScrollArea>
+          </DataGridContainer>
+        )}
+        {total > 0 ? (
+          <CardFooter className="border-none bg-transparent! px-3.5 py-0">
+            <DataGridPagination />
+          </CardFooter>
+        ) : null}
+      </Card>
+    </DataGrid>
+  )
+}

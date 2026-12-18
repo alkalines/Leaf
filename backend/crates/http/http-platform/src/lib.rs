@@ -20,7 +20,7 @@ use domain_platform::{
     PassthroughDevice, PassthroughDeviceId, PlanFeatures, PlanResources, Recipe, RecipeId,
     ServerGroup, ServerGroupId, UserPlan, UserPlanCaps, VpsPlan, VpsPlanId,
 };
-use http_core::{Actor, ApiError, AppState, CurrentUser, Page, PageQuery};
+use http_core::{Actor, ApiError, AppState, CurrentUser, Page, SearchPageQuery};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
 use serde::{Deserialize, Serialize};
@@ -650,21 +650,23 @@ pub struct SetHa {
     get,
     path = "/api/v1/plans/vps",
     operation_id = "listVpsPlans",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<VpsPlanView>), (status = 401, description = "no session"))
 )]
 pub async fn list_vps_plans(
     _user: CurrentUser,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<VpsPlanView>>, ApiError> {
     let plans = state
         .platform
         .list_vps_plans()
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(
-        query.0.paginate(plans.iter().map(vps_plan_view).collect()),
-    ))
+    Ok(Json(query.0.filter_and_paginate(
+        plans.iter().map(vps_plan_view).collect(),
+        |view| view.name.clone(),
+    )))
 }
 
 /// `POST /plans/vps`: create a VPS plan.
@@ -745,12 +747,13 @@ pub async fn delete_vps_plan(
     get,
     path = "/api/v1/plans/user",
     operation_id = "listUserPlans",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<UserPlanView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_user_plans(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<UserPlanView>>, ApiError> {
     actor.require(Permission::PlanList)?;
     let plans = state
@@ -758,9 +761,10 @@ pub async fn list_user_plans(
         .list_user_plans()
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(
-        query.0.paginate(plans.iter().map(user_plan_view).collect()),
-    ))
+    Ok(Json(query.0.filter_and_paginate(
+        plans.iter().map(user_plan_view).collect(),
+        |view| view.name.clone(),
+    )))
 }
 
 /// `POST /plans/user`: create a user plan.
@@ -1230,12 +1234,13 @@ pub async fn save_email_settings(
     get,
     path = "/api/v1/recipes",
     operation_id = "listRecipes",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<RecipeView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_recipes(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<RecipeView>>, ApiError> {
     actor.require(Permission::RecipeList)?;
     let recipes = state
@@ -1243,9 +1248,10 @@ pub async fn list_recipes(
         .list_recipes()
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(
-        query.0.paginate(recipes.iter().map(recipe_view).collect()),
-    ))
+    Ok(Json(query.0.filter_and_paginate(
+        recipes.iter().map(recipe_view).collect(),
+        |view| format!("{} {}", view.name, view.description),
+    )))
 }
 
 /// `POST /recipes`: create a recipe.
@@ -1342,7 +1348,10 @@ pub async fn register_hook(
     get,
     path = "/api/v1/hooks",
     operation_id = "listHooks",
-    params(("point" = String, Query, description = "The hook point")),
+    params(
+        ("point" = String, Query, description = "The hook point"),
+        ("search" = Option<String>, Query, description = "Case-insensitive text matched against the hook point or extension")
+    ),
     responses((status = 200, body = Vec<HookView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_hooks(
@@ -1362,7 +1371,14 @@ pub async fn list_hooks(
         .hooks_at(point)
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(hooks.iter().map(hook_view).collect()))
+    let search = SearchPageQuery {
+        search: query.search,
+        ..SearchPageQuery::default()
+    };
+    let views: Vec<HookView> = hooks.iter().map(hook_view).collect();
+    Ok(Json(search.matching(views, |view| {
+        format!("{} {}", view.point, view.extension)
+    })))
 }
 
 /// The hook list query.
@@ -1370,6 +1386,8 @@ pub async fn list_hooks(
 pub struct HookQuery {
     /// The hook point.
     pub point: Option<String>,
+    /// Case-insensitive text matched against the hook point or extension.
+    pub search: Option<String>,
 }
 
 /// `DELETE /hooks/{point}/{extension}`: unregister a hook.
@@ -1553,12 +1571,13 @@ pub async fn set_discovered(
     get,
     path = "/api/v1/baremetal",
     operation_id = "listBaremetal",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<BaremetalView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_baremetal(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<BaremetalView>>, ApiError> {
     actor.require(Permission::BaremetalList)?;
     let servers = state
@@ -1566,11 +1585,15 @@ pub async fn list_baremetal(
         .list_baremetal()
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(
-        query
-            .0
-            .paginate(servers.iter().map(baremetal_view).collect()),
-    ))
+    Ok(Json(query.0.filter_and_paginate(
+        servers.iter().map(baremetal_view).collect(),
+        |view| {
+            format!(
+                "{} {} {}",
+                view.name, view.hardware, view.management_address
+            )
+        },
+    )))
 }
 
 /// `POST /baremetal`: register a baremetal server.
@@ -1654,12 +1677,13 @@ pub async fn set_baremetal_power(
     get,
     path = "/api/v1/load-balancers",
     operation_id = "listLoadBalancers",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<LoadBalancerView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_load_balancers(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<LoadBalancerView>>, ApiError> {
     actor.require(Permission::LoadBalancerList)?;
     let balancers = state
@@ -1667,8 +1691,9 @@ pub async fn list_load_balancers(
         .list_load_balancers()
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(query.0.paginate(
+    Ok(Json(query.0.filter_and_paginate(
         balancers.iter().map(load_balancer_view).collect(),
+        |view| format!("{} {}", view.name, view.address),
     )))
 }
 

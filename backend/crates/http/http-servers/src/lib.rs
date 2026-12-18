@@ -21,7 +21,7 @@ use domain_servers::{
     PowerAction, PowerActionRecord, PowerActionStatus, Server, ServerKind, ServerOwner, ServerSpec,
 };
 use futures::{SinkExt, StreamExt};
-use http_core::{ApiError, AppState, CurrentUser, Page, PageQuery};
+use http_core::{ApiError, AppState, CurrentUser, Page, SearchPageQuery};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, OrganizationId, ServerId, UserId};
 use serde::{Deserialize, Serialize};
@@ -289,7 +289,10 @@ pub async fn addresses(
         ("owner_id" = Option<String>, Query, description = "Only this owner's servers"),
         ("tag" = Option<String>, Query, description = "Only servers carrying this tag"),
         ("kind" = Option<String>, Query, description = "Only servers of this kind"),
-        ("state" = Option<String>, Query, description = "Only servers in this state")
+        ("state" = Option<String>, Query, description = "Only servers in this state"),
+        ("page" = Option<u64>, Query, description = "The 1-based page number"),
+        ("per_page" = Option<u64>, Query, description = "Items per page, at most 100"),
+        ("search" = Option<String>, Query, description = "Case-insensitive text matched against the server name, owner, or organization")
     ),
     responses((status = 200, body = http_core::PageOf<ServerView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
@@ -332,9 +335,17 @@ pub async fn list(
         })
         .collect();
 
-    Ok(Json(
-        query.page.paginate(matching.iter().map(view).collect()),
-    ))
+    let views: Vec<ServerView> = matching.iter().map(view).collect();
+
+    Ok(Json(query.page.filter_and_paginate(views, |view| {
+        format!(
+            "{} {} {} {}",
+            view.name,
+            view.hostname.as_deref().unwrap_or_default(),
+            view.owner_id,
+            view.organization_id.as_deref().unwrap_or_default()
+        )
+    })))
 }
 
 /// `GET /api/v1/admin/servers`: every server, for administration.
@@ -348,7 +359,10 @@ pub async fn list(
     operation_id = "adminListServers",
     params(
         ("owner_id" = Option<String>, Query, description = "Only this user's servers"),
-        ("organization_id" = Option<String>, Query, description = "Only this organization's servers")
+        ("organization_id" = Option<String>, Query, description = "Only this organization's servers"),
+        ("page" = Option<u64>, Query, description = "The 1-based page number"),
+        ("per_page" = Option<u64>, Query, description = "Items per page, at most 100"),
+        ("search" = Option<String>, Query, description = "Case-insensitive text matched against the server name, owner, or organization")
     ),
     responses((status = 200, body = http_core::PageOf<ServerView>), (status = 403, description = "refused"))
 )]
@@ -379,9 +393,17 @@ pub async fn admin_list(
         .await
         .map_err(ApiError::from)?;
 
-    Ok(Json(
-        query.page.paginate(servers.iter().map(view).collect()),
-    ))
+    let views: Vec<ServerView> = servers.iter().map(view).collect();
+
+    Ok(Json(query.page.filter_and_paginate(views, |view| {
+        format!(
+            "{} {} {} {}",
+            view.name,
+            view.hostname.as_deref().unwrap_or_default(),
+            view.owner_id,
+            view.organization_id.as_deref().unwrap_or_default()
+        )
+    })))
 }
 
 /// The list filters of `GET /admin/servers`.
@@ -393,7 +415,7 @@ pub struct AdminListQuery {
     pub organization_id: Option<String>,
     /// The page to read.
     #[serde(flatten)]
-    pub page: PageQuery,
+    pub page: SearchPageQuery,
 }
 
 /// The list filters of `GET /servers`.
@@ -409,7 +431,7 @@ pub struct ListQuery {
     pub state: Option<String>,
     /// The page to read.
     #[serde(flatten)]
-    pub page: PageQuery,
+    pub page: SearchPageQuery,
 }
 
 /// `POST /servers`: create a server and start provisioning.

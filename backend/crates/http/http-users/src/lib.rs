@@ -8,7 +8,7 @@ use axum::routing::{get as route_get, post as route_post, put as route_put};
 use axum::{Json, Router};
 use domain_access::Permission;
 use domain_users::{AppearanceMode, ProfilePreferences, User, Username};
-use http_core::{Actor, ApiError, AppState, CurrentUser, Page, PageQuery};
+use http_core::{Actor, ApiError, AppState, CurrentUser, Page, SearchPageQuery};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::UserId;
 use serde::{Deserialize, Serialize};
@@ -201,13 +201,14 @@ pub struct UsernameAvailability {
     get,
     path = "/api/v1/users",
     operation_id = "listUsers",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<UserView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list(
     actor: Actor,
     _support: SupportGrantActive,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<UserView>>, ApiError> {
     actor.require(Permission::UserList)?;
 
@@ -218,7 +219,14 @@ pub async fn list(
         views.push(view_with_roles(&state, &user).await?);
     }
 
-    Ok(Json(query.0.paginate(views)))
+    Ok(Json(query.0.filter_and_paginate(views, |view| {
+        format!(
+            "{} {} {}",
+            view.email,
+            view.username.as_deref().unwrap_or_default(),
+            view.display_name.as_deref().unwrap_or_default()
+        )
+    })))
 }
 
 /// `POST /users`: register an account.

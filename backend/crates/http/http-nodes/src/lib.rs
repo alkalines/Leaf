@@ -12,7 +12,7 @@ use domain_access::Permission;
 use domain_nodes::NodeStatus;
 use domain_servers::Allocation;
 use futures::SinkExt;
-use http_core::{Actor, ApiError, AppState, Page, PageQuery};
+use http_core::{Actor, ApiError, AppState, Page, PageQuery, SearchPageQuery};
 use leaf_kernel::id::{AllocationId, NodeId};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -109,12 +109,13 @@ pub struct CreateAllocation {
     get,
     path = "/api/v1/nodes",
     operation_id = "listNodes",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<NodeView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<NodeView>>, ApiError> {
     actor.require(Permission::NodeList)?;
     let nodes = state.nodes.list().await.map_err(ApiError::from)?;
@@ -130,7 +131,9 @@ pub async fn list(
         .map(view)
         .collect();
 
-    Ok(Json(query.0.paginate(views)))
+    Ok(Json(query.0.filter_and_paginate(views, |view| {
+        format!("{} {} {}", view.name, view.hostname, view.location)
+    })))
 }
 
 /// `POST /nodes`: register a node.

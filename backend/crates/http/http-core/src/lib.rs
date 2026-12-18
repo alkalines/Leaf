@@ -355,6 +355,57 @@ impl PageQuery {
     }
 }
 
+/// `?page=1&per_page=25&search=text`: a page request with an optional search term.
+#[derive(Debug, Clone, Default, Deserialize, IntoParams)]
+pub struct SearchPageQuery {
+    /// The 1-based page number.
+    pub page: Option<u64>,
+    /// Items per page, at most 100.
+    pub per_page: Option<u64>,
+    /// Case-insensitive text matched against the resource's label fields.
+    pub search: Option<String>,
+}
+
+impl SearchPageQuery {
+    /// The page request on its own.
+    #[must_use]
+    pub fn page_query(&self) -> PageQuery {
+        PageQuery {
+            page: self.page,
+            per_page: self.per_page,
+        }
+    }
+
+    /// The trimmed lowercase search term, absent when empty.
+    #[must_use]
+    pub fn term(&self) -> Option<String> {
+        self.search
+            .as_deref()
+            .map(str::trim)
+            .filter(|term| !term.is_empty())
+            .map(str::to_lowercase)
+    }
+
+    /// Keep the items whose label contains the search term, ignoring case.
+    #[must_use]
+    pub fn matching<T>(&self, items: Vec<T>, label: impl Fn(&T) -> String) -> Vec<T> {
+        let Some(term) = self.term() else {
+            return items;
+        };
+
+        items
+            .into_iter()
+            .filter(|item| label(item).to_lowercase().contains(&term))
+            .collect()
+    }
+
+    /// Keep the matching items and cut the result down to this page.
+    #[must_use]
+    pub fn filter_and_paginate<T>(&self, items: Vec<T>, label: impl Fn(&T) -> String) -> Page<T> {
+        self.page_query().paginate(self.matching(items, label))
+    }
+}
+
 /// Parse `?page=&per_page=` from the request.
 ///
 /// # Errors
@@ -880,5 +931,34 @@ mod tests {
 
         assert!(page.data.is_empty(), "{:?}", page.data);
         assert_eq!(page.meta.total, 3);
+    }
+
+    #[test]
+    fn a_search_term_filters_before_paging_and_counts_matches() {
+        let query = SearchPageQuery {
+            page: Some(1),
+            per_page: Some(1),
+            search: Some("  WEB  ".to_owned()),
+        };
+
+        let page = query.filter_and_paginate(
+            vec!["web-1".to_owned(), "db-1".to_owned(), "web-2".to_owned()],
+            |item| item.clone(),
+        );
+
+        assert_eq!(page.data, ["web-1"]);
+        assert_eq!(page.meta.total, 2);
+    }
+
+    #[test]
+    fn a_blank_search_term_keeps_every_item() {
+        let query = SearchPageQuery {
+            search: Some("   ".to_owned()),
+            ..SearchPageQuery::default()
+        };
+
+        let matching = query.matching(vec![1, 2, 3], |item| item.to_string());
+
+        assert_eq!(matching, [1, 2, 3]);
     }
 }

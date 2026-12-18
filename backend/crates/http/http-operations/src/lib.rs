@@ -10,7 +10,7 @@ use domain_operations::{
     Alert, AlertId, AlertSeverity, BulkAction, BulkOperationReport, CpuAutoSuspendPolicy,
     MonitoringSample, Task, TaskFilter, TaskId, TaskStatus, TaskSubject, TaskType,
 };
-use http_core::{Actor, ApiError, AppState, CurrentUser, Page, PageQuery};
+use http_core::{Actor, ApiError, AppState, CurrentUser, Page, SearchPageQuery};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId};
 use serde::{Deserialize, Serialize};
@@ -54,7 +54,7 @@ pub struct TaskQuery {
     pub status: Option<String>,
     /// The page to read.
     #[serde(flatten)]
-    pub page: PageQuery,
+    pub page: SearchPageQuery,
 }
 
 /// What a caller posts to queue a task.
@@ -219,6 +219,8 @@ pub struct AlertView {
 pub struct AlertQuery {
     /// Only alerts raised at or after this instant.
     pub since: Option<String>,
+    /// Case-insensitive text matched against the alert kind, severity, or message.
+    pub search: Option<String>,
 }
 
 /// `GET /tasks`: tasks visible to the caller.
@@ -230,6 +232,14 @@ pub struct AlertQuery {
     get,
     path = "/api/v1/tasks",
     operation_id = "listTasks",
+    params(
+        ("task_type" = Option<String>, Query, description = "Filter by task type"),
+        ("subject" = Option<String>, Query, description = "Filter by subject"),
+        ("status" = Option<String>, Query, description = "Filter by status"),
+        ("page" = Option<u64>, Query, description = "The 1-based page number"),
+        ("per_page" = Option<u64>, Query, description = "Items per page, at most 100"),
+        ("search" = Option<String>, Query, description = "Case-insensitive text matched against the task type, subject, or status")
+    ),
     responses((status = 200, body = http_core::PageOf<TaskView>), (status = 401, description = "no session"))
 )]
 pub async fn list_tasks(
@@ -263,9 +273,10 @@ pub async fn list_tasks(
         .list_tasks(&filter)
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(
-        query.page.paginate(tasks.iter().map(task_view).collect()),
-    ))
+    Ok(Json(query.page.filter_and_paginate(
+        tasks.iter().map(task_view).collect(),
+        |view| format!("{} {} {}", view.task_type, view.subject, view.status),
+    )))
 }
 
 /// `POST /tasks`: queue a task.
@@ -642,6 +653,10 @@ pub async fn list_server_samples(
     get,
     path = "/api/v1/alerts",
     operation_id = "listAlerts",
+    params(
+        ("since" = Option<String>, Query, description = "Only alerts raised at or after this instant"),
+        ("search" = Option<String>, Query, description = "Case-insensitive text matched against the alert kind, severity, or message")
+    ),
     responses((status = 200, body = Vec<AlertView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_alerts(
@@ -656,7 +671,14 @@ pub async fn list_alerts(
         .alerts(since)
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(alerts.iter().map(alert_view).collect()))
+    let search = SearchPageQuery {
+        search: query.search,
+        ..SearchPageQuery::default()
+    };
+    let views: Vec<AlertView> = alerts.iter().map(alert_view).collect();
+    Ok(Json(search.matching(views, |view| {
+        format!("{} {} {}", view.kind, view.severity, view.message)
+    })))
 }
 
 /// `POST /alerts/{id}/acknowledge`: acknowledge an alert.

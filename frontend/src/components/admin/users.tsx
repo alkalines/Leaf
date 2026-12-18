@@ -1,16 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import { toast } from "sonner"
 import {
   listRoles,
-  listUsers,
+  registerUser,
   removeUser,
   sendUserPasswordReset,
   type UserView,
 } from "@/client"
 import { UserAvatar } from "@/components/auth/user/user-avatar"
-import { DataGridCard } from "@/components/data-grid"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
 import {
@@ -24,6 +23,13 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { FormSheet } from "@/features/admin/form-sheet"
+import { fetchPage } from "@/features/admin/query"
+import { ResourceTable } from "@/features/admin/resource-table"
 import { useSession } from "@/features/sessions/hooks"
 import { keys, toApiError } from "@/lib/api"
 import { AdminPageHeader, ErrorAlert } from "./common"
@@ -34,11 +40,28 @@ import { EditUserDialog } from "./user-edit-dialog"
 
 const userId = (user: UserView) => user.id
 
+type CreateDraft = {
+  email: string
+  username: string
+  password: string
+  displayName: string
+  isAdmin: boolean
+}
+
+const emptyCreateDraft: CreateDraft = {
+  email: "",
+  username: "",
+  password: "",
+  displayName: "",
+  isAdmin: false,
+}
+
 export function AdminUsersScreen() {
   const queryClient = useQueryClient()
   const session = useSession()
   const account = session.data
   const canUpdate = account ? hasPermission(account, "user update") : false
+  const canCreate = account ? hasPermission(account, "user create") : false
   const canDelete = account ? hasPermission(account, "user delete") : false
   const canAssign = account ? hasPermission(account, "role assign") : false
   const canReset = account
@@ -47,17 +70,27 @@ export function AdminUsersScreen() {
   const canEdit = canUpdate || canAssign
   const [editing, setEditing] = useState<UserView | null>(null)
   const [deleting, setDeleting] = useState<UserView | null>(null)
+  const [creating, setCreating] = useState(false)
+  const [createDraft, setCreateDraft] = useState<CreateDraft>(emptyCreateDraft)
 
-  const users = useQuery({
-    queryKey: keys.users,
-    queryFn: async () => {
-      try {
-        const { data } = await listUsers({ throwOnError: true })
-
-        return data?.data ?? []
-      } catch (error) {
-        throw toApiError(error)
-      }
+  const create = useMutation({
+    mutationFn: async () => {
+      await registerUser({
+        body: {
+          email: createDraft.email.trim(),
+          username: createDraft.username.trim() || null,
+          password: createDraft.password,
+          display_name: createDraft.displayName.trim() || null,
+          is_admin: createDraft.isAdmin,
+        },
+        throwOnError: true,
+      })
+    },
+    onSuccess: () => {
+      setCreating(false)
+      setCreateDraft(emptyCreateDraft)
+      toast.success("Account created.")
+      void queryClient.invalidateQueries({ queryKey: keys.users })
     },
   })
 
@@ -95,115 +128,115 @@ export function AdminUsersScreen() {
     },
   })
 
-  const failure = reset.error ?? remove.error
-  const editingUser = editing
-    ? ((users.data ?? []).find((user) => user.id === editing.id) ?? editing)
-    : null
+  const failure = create.error ?? reset.error ?? remove.error
 
-  const columns: ColumnDef<DataGridFeatures, UserView>[] = [
-    {
-      accessorKey: "email",
-      id: "account",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="Account" column={column} visibility />
-      ),
-      cell: ({ row }) => (
-        <div className="flex items-center gap-2.5">
-          <UserAvatar user={row.original} className="size-7" />
-          <div className="min-w-0 space-y-px">
-            <p className="truncate font-medium">{row.original.email}</p>
-            {row.original.username ? (
-              <p className="truncate text-xs text-muted-foreground">
-                {row.original.username}
-              </p>
+  const columns = useMemo<ColumnDef<DataGridFeatures, UserView>[]>(
+    () => [
+      {
+        accessorKey: "email",
+        id: "account",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Account" column={column} visibility />
+        ),
+        cell: ({ row }) => (
+          <div className="flex items-center gap-2.5">
+            <UserAvatar user={row.original} className="size-7" />
+            <div className="min-w-0 space-y-px">
+              <p className="truncate font-medium">{row.original.email}</p>
+              {row.original.username ? (
+                <p className="truncate text-xs text-muted-foreground">
+                  {row.original.username}
+                </p>
+              ) : null}
+            </div>
+          </div>
+        ),
+        minSize: 220,
+        enableSorting: true,
+        enableHiding: false,
+        enableResizing: true,
+      },
+      {
+        id: "roles",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Roles" column={column} visibility />
+        ),
+        cell: ({ row }) => (
+          <div className="flex flex-wrap gap-1">
+            {row.original.roles.length === 0 ? (
+              <span className="text-xs text-muted-foreground">No roles</span>
+            ) : (
+              row.original.roles.map((role) => (
+                <Badge key={role} variant="secondary">
+                  {role}
+                </Badge>
+              ))
+            )}
+          </div>
+        ),
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "two_factor",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="2FA" column={column} visibility />
+        ),
+        cell: ({ row }) => (row.original.two_factor_active ? "on" : "off"),
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "status",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Status" column={column} visibility />
+        ),
+        cell: ({ row }) => (
+          <div className="flex flex-wrap gap-1">
+            {row.original.is_admin ? (
+              <Badge variant="default">administrator</Badge>
+            ) : (
+              <Badge variant="outline">user</Badge>
+            )}
+            {row.original.externally_managed ? (
+              <Badge variant="secondary">locked</Badge>
             ) : null}
           </div>
-        </div>
-      ),
-      minSize: 220,
-      enableSorting: true,
-      enableHiding: false,
-      enableResizing: true,
-    },
-    {
-      id: "roles",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="Roles" column={column} visibility />
-      ),
-      cell: ({ row }) => (
-        <div className="flex flex-wrap gap-1">
-          {row.original.roles.length === 0 ? (
-            <span className="text-xs text-muted-foreground">No roles</span>
-          ) : (
-            row.original.roles.map((role) => (
-              <Badge key={role} variant="secondary">
-                {role}
-              </Badge>
-            ))
-          )}
-        </div>
-      ),
-      enableSorting: false,
-      enableHiding: true,
-      enableResizing: false,
-    },
-    {
-      id: "two_factor",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="2FA" column={column} visibility />
-      ),
-      cell: ({ row }) => (row.original.two_factor_active ? "on" : "off"),
-      enableSorting: false,
-      enableHiding: true,
-      enableResizing: false,
-    },
-    {
-      id: "status",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="Status" column={column} visibility />
-      ),
-      cell: ({ row }) => (
-        <div className="flex flex-wrap gap-1">
-          {row.original.is_admin ? (
-            <Badge variant="default">administrator</Badge>
-          ) : (
-            <Badge variant="outline">user</Badge>
-          )}
-          {row.original.externally_managed ? (
-            <Badge variant="secondary">locked</Badge>
-          ) : null}
-        </div>
-      ),
-      enableSorting: false,
-      enableHiding: true,
-      enableResizing: false,
-    },
-    {
-      id: "actions",
-      header: () => null,
-      cell: ({ row }) => (
-        <UserRowActions
-          user={row.original}
-          canEdit={canEdit}
-          canReset={canReset}
-          canDelete={canDelete}
-          onEdit={(user) => {
-            setEditing(user)
-          }}
-          onReset={(user) => {
-            reset.mutate(user.id)
-          }}
-          onDelete={(user) => {
-            setDeleting(user)
-          }}
-        />
-      ),
-      size: 56,
-      enableSorting: false,
-      enableHiding: false,
-      enableResizing: false,
-    },
-  ]
+        ),
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "actions",
+        header: () => null,
+        cell: ({ row }) => (
+          <UserRowActions
+            user={row.original}
+            canEdit={canEdit}
+            canReset={canReset}
+            canDelete={canDelete}
+            onEdit={(user) => {
+              setEditing(user)
+            }}
+            onReset={(user) => {
+              reset.mutate(user.id)
+            }}
+            onDelete={(user) => {
+              setDeleting(user)
+            }}
+          />
+        ),
+        size: 56,
+        enableSorting: false,
+        enableHiding: false,
+        enableResizing: false,
+      },
+    ],
+    [canEdit, canReset, canDelete, reset.mutate],
+  )
 
   return (
     <div className="flex flex-col gap-6">
@@ -213,17 +246,103 @@ export function AdminUsersScreen() {
       />
       <ErrorAlert error={failure} />
 
-      <DataGridCard
+      <ResourceTable
         title="Accounts"
         description="Every account in the installation."
         columns={columns}
-        data={users.data ?? []}
         getRowId={userId}
+        queryKey={keys.users}
+        query={(request) => fetchPage<UserView>("/api/v1/users", request)}
+        searchPlaceholder="Search accounts…"
+        actions={
+          canCreate ? (
+            <Button
+              onClick={() => {
+                setCreateDraft(emptyCreateDraft)
+                setCreating(true)
+              }}
+            >
+              Add user
+            </Button>
+          ) : null
+        }
       />
 
-      {editingUser ? (
+      <FormSheet
+        open={creating}
+        onOpenChange={setCreating}
+        title="Add user"
+        description="Create a panel account."
+        submitLabel="Create"
+        pending={create.isPending}
+        error={create.error}
+        onSubmit={() => create.mutate()}
+      >
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="create-user-email">Email</Label>
+          <Input
+            id="create-user-email"
+            type="email"
+            required
+            value={createDraft.email}
+            onChange={(event) =>
+              setCreateDraft({ ...createDraft, email: event.target.value })
+            }
+          />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="create-user-username">Username</Label>
+          <Input
+            id="create-user-username"
+            value={createDraft.username}
+            onChange={(event) =>
+              setCreateDraft({ ...createDraft, username: event.target.value })
+            }
+          />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="create-user-password">Password</Label>
+          <Input
+            id="create-user-password"
+            type="password"
+            required
+            value={createDraft.password}
+            onChange={(event) =>
+              setCreateDraft({ ...createDraft, password: event.target.value })
+            }
+          />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="create-user-display">Display name</Label>
+          <Input
+            id="create-user-display"
+            value={createDraft.displayName}
+            onChange={(event) =>
+              setCreateDraft({
+                ...createDraft,
+                displayName: event.target.value,
+              })
+            }
+          />
+        </div>
+        <label
+          htmlFor="create-user-admin"
+          className="flex items-center gap-2 text-sm"
+        >
+          <Checkbox
+            id="create-user-admin"
+            checked={createDraft.isAdmin}
+            onCheckedChange={(checked) =>
+              setCreateDraft({ ...createDraft, isAdmin: checked === true })
+            }
+          />
+          Administrator
+        </label>
+      </FormSheet>
+
+      {editing ? (
         <EditUserDialog
-          user={editingUser}
+          user={editing}
           roles={roles.data ?? []}
           canUpdate={canUpdate}
           canAssign={canAssign}

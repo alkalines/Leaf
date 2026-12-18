@@ -198,6 +198,25 @@ The admin Monitoring screen SHALL show node and fleet health, resource utilizati
 - **WHEN** the monitoring capability is available and an administrator opens Monitoring
 - **THEN** current node utilization is shown
 
+### Requirement: Administration list management
+Administration list screens SHALL manage their resources through the shared server-driven data grid: each list SHALL query its dedicated endpoint with page, page size, and search parameters, expose its create action from the list header in a side sheet, and expose edit and delete for each row in an overflow menu with delete confirmation. Screens SHALL NOT silently show only the first server page and SHALL NOT render always-visible add forms above a list.
+
+#### Scenario: Users list pages and searches on the server
+- **WHEN** an administrator pages or searches the users list
+- **THEN** the screen requests `/api/v1/users` with the page, page size, and search term and renders the returned page with its total
+
+#### Scenario: Nodes list creates in a sheet
+- **WHEN** an administrator chooses Add node
+- **THEN** a side sheet opens with the node form, and saving registers the node and refreshes the list
+
+#### Scenario: Row actions open from the overflow menu
+- **WHEN** an administrator opens a row's overflow menu on a list screen
+- **THEN** the permitted actions appear, with Delete last and confirmed by a dialog
+
+#### Scenario: Lists follow permissions
+- **WHEN** an administrator lacks the permission for a list action
+- **THEN** the add button and the action are not rendered
+
 ## MODIFIED Requirements
 
 ### Requirement: Server management screen

@@ -1,31 +1,29 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import { toast } from "sonner"
-import {
-  listNodes,
-  type NodeView,
-  registerNode,
-  removeNode,
-  updateNode,
-} from "@/client"
-import { DataGridCard } from "@/components/data-grid"
+import { type NodeView, registerNode, removeNode, updateNode } from "@/client"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Badge, nodeStatusTone } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { FormSheet } from "@/features/admin/form-sheet"
+import { fetchPage } from "@/features/admin/query"
+import { ResourceTable, RowActions } from "@/features/admin/resource-table"
 import { useSession } from "@/features/sessions/hooks"
-import { keys, toApiError } from "@/lib/api"
+import { keys } from "@/lib/api"
 import { formatAge } from "@/lib/time"
 import { AdminPageHeader, ErrorAlert } from "./common"
 import { hasPermission } from "./permissions"
@@ -35,6 +33,13 @@ type NodeDraft = {
   hostname: string
   port: string
   location: string
+}
+
+const emptyDraft: NodeDraft = {
+  name: "",
+  hostname: "",
+  port: "7171",
+  location: "",
 }
 
 function draftFromNode(node: NodeView): NodeDraft {
@@ -53,40 +58,15 @@ export function AdminNodesScreen() {
   const canCreate = account ? hasPermission(account, "node create") : false
   const canUpdate = account ? hasPermission(account, "node update") : false
   const canDelete = account ? hasPermission(account, "node delete") : false
-  const [draft, setDraft] = useState<NodeDraft>({
-    name: "",
-    hostname: "",
-    port: "7171",
-    location: "",
-  })
+  const [creating, setCreating] = useState(false)
+  const [draft, setDraft] = useState<NodeDraft>(emptyDraft)
   const [editing, setEditing] = useState<NodeView | null>(null)
-  const [editDraft, setEditDraft] = useState<NodeDraft>({
-    name: "",
-    hostname: "",
-    port: "7171",
-    location: "",
-  })
-
-  const nodes = useQuery({
-    queryKey: keys.nodes,
-    queryFn: async () => {
-      try {
-        const { data } = await listNodes({ throwOnError: true })
-
-        return data?.data ?? []
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
-    refetchInterval: (query) =>
-      (query.state.data ?? []).some((node) => node.status !== "online")
-        ? 1_000
-        : false,
-  })
+  const [editDraft, setEditDraft] = useState<NodeDraft>(emptyDraft)
+  const [deleting, setDeleting] = useState<NodeView | null>(null)
 
   const register = useMutation({
     mutationFn: async () => {
-      const { data } = await registerNode({
+      await registerNode({
         body: {
           name: draft.name,
           hostname: draft.hostname,
@@ -95,11 +75,10 @@ export function AdminNodesScreen() {
         },
         throwOnError: true,
       })
-
-      return data
     },
     onSuccess: () => {
-      setDraft({ name: "", hostname: "", port: "7171", location: "" })
+      setCreating(false)
+      setDraft(emptyDraft)
       toast.success("Node registered.")
       void queryClient.invalidateQueries({ queryKey: keys.nodes })
     },
@@ -107,7 +86,7 @@ export function AdminNodesScreen() {
 
   const edit = useMutation({
     mutationFn: async (input: { id: string; draft: NodeDraft }) => {
-      const { data } = await updateNode({
+      await updateNode({
         path: { id: input.id },
         body: {
           name: input.draft.name,
@@ -117,8 +96,6 @@ export function AdminNodesScreen() {
         },
         throwOnError: true,
       })
-
-      return data
     },
     onSuccess: () => {
       setEditing(null)
@@ -146,6 +123,7 @@ export function AdminNodesScreen() {
       await removeNode({ path: { id }, throwOnError: true })
     },
     onSuccess: () => {
+      setDeleting(null)
       toast.success("Node removed.")
       void queryClient.invalidateQueries({ queryKey: keys.nodes })
     },
@@ -154,279 +132,278 @@ export function AdminNodesScreen() {
   const failure =
     register.error ?? edit.error ?? setStatus.error ?? remove.error
 
-  const columns: ColumnDef<DataGridFeatures, NodeView>[] = [
-    {
-      accessorKey: "name",
-      id: "name",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="Name" column={column} visibility />
-      ),
-      cell: ({ row }) => (
-        <span className="font-medium">{row.original.name}</span>
-      ),
-      minSize: 140,
-      enableSorting: true,
-      enableHiding: false,
-      enableResizing: true,
-    },
-    {
-      id: "address",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="Address" column={column} visibility />
-      ),
-      cell: ({ row }) => `${row.original.hostname}:${row.original.port}`,
-      enableSorting: false,
-      enableHiding: true,
-      enableResizing: false,
-    },
-    {
-      id: "location",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="Location" column={column} visibility />
-      ),
-      cell: ({ row }) => row.original.location,
-      enableSorting: false,
-      enableHiding: true,
-      enableResizing: false,
-    },
-    {
-      id: "status",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="Status" column={column} visibility />
-      ),
-      cell: ({ row }) => (
-        <Badge variant={nodeStatusTone(row.original.status)}>
-          {row.original.status}
-        </Badge>
-      ),
-      enableSorting: false,
-      enableHiding: true,
-      enableResizing: false,
-    },
-    {
-      id: "last_seen",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="Last seen" column={column} visibility />
-      ),
-      cell: ({ row }) => (
-        <span className="text-muted-foreground">
-          {formatAge(row.original.last_seen)}
-        </span>
-      ),
-      enableSorting: false,
-      enableHiding: true,
-      enableResizing: false,
-    },
-    {
-      id: "actions",
-      header: () => null,
-      cell: ({ row }) => (
-        <div className="flex flex-nowrap gap-2">
-          {canUpdate ? (
-            <>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={setStatus.isPending}
-                onClick={() => {
-                  setStatus.mutate({
-                    id: row.original.id,
-                    status:
-                      row.original.status === "maintenance"
-                        ? "online"
-                        : "maintenance",
-                  })
-                }}
-              >
-                {row.original.status === "maintenance"
-                  ? "Resume"
-                  : "Maintenance"}
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setEditing(row.original)
-                  setEditDraft(draftFromNode(row.original))
-                }}
-              >
-                Edit
-              </Button>
-            </>
-          ) : null}
-          {canDelete ? (
-            <Button
-              variant="destructive"
-              size="sm"
-              disabled={remove.isPending}
-              onClick={() => {
-                remove.mutate(row.original.id)
-              }}
-            >
-              Remove
-            </Button>
-          ) : null}
-        </div>
-      ),
-      size: 220,
-      enableSorting: false,
-      enableHiding: false,
-      enableResizing: false,
-    },
-  ]
+  const columns = useMemo<ColumnDef<DataGridFeatures, NodeView>[]>(
+    () => [
+      {
+        accessorKey: "name",
+        id: "name",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Name" column={column} visibility />
+        ),
+        cell: ({ row }) => (
+          <span className="font-medium">{row.original.name}</span>
+        ),
+        minSize: 140,
+        enableSorting: true,
+        enableHiding: false,
+        enableResizing: true,
+      },
+      {
+        id: "address",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Address" column={column} visibility />
+        ),
+        cell: ({ row }) => `${row.original.hostname}:${row.original.port}`,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "location",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Location" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.location,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "status",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Status" column={column} visibility />
+        ),
+        cell: ({ row }) => (
+          <Badge variant={nodeStatusTone(row.original.status)}>
+            {row.original.status}
+          </Badge>
+        ),
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "last_seen",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Last seen" column={column} visibility />
+        ),
+        cell: ({ row }) => (
+          <span className="text-muted-foreground">
+            {formatAge(row.original.last_seen)}
+          </span>
+        ),
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "actions",
+        header: () => null,
+        cell: ({ row }) => (
+          <RowActions
+            label={row.original.name}
+            actions={[
+              ...(canUpdate
+                ? [
+                    {
+                      label:
+                        row.original.status === "maintenance"
+                          ? "Resume"
+                          : "Maintenance",
+                      disabled: setStatus.isPending,
+                      onSelect: () => {
+                        setStatus.mutate({
+                          id: row.original.id,
+                          status:
+                            row.original.status === "maintenance"
+                              ? "online"
+                              : "maintenance",
+                        })
+                      },
+                    },
+                    {
+                      label: "Edit",
+                      onSelect: () => {
+                        setEditing(row.original)
+                        setEditDraft(draftFromNode(row.original))
+                      },
+                    },
+                  ]
+                : []),
+              ...(canDelete
+                ? [
+                    {
+                      label: "Remove",
+                      destructive: true,
+                      onSelect: () => {
+                        setDeleting(row.original)
+                      },
+                    },
+                  ]
+                : []),
+            ]}
+          />
+        ),
+        size: 56,
+        enableSorting: false,
+        enableHiding: false,
+        enableResizing: false,
+      },
+    ],
+    [canUpdate, canDelete, setStatus.isPending, setStatus.mutate],
+  )
 
   return (
     <div className="flex flex-col gap-4">
       <AdminPageHeader title="Nodes" description="Agents that host servers." />
-
-      {canCreate ? (
-        <form
-          className="grid gap-3 rounded-xl border p-3 sm:grid-cols-2 lg:grid-cols-5"
-          onSubmit={(event) => {
-            event.preventDefault()
-            register.mutate()
-          }}
-        >
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="node-name">Name</Label>
-            <Input
-              id="node-name"
-              required
-              value={draft.name}
-              onChange={(event) =>
-                setDraft({ ...draft, name: event.target.value })
-              }
-            />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="node-hostname">Hostname</Label>
-            <Input
-              id="node-hostname"
-              required
-              value={draft.hostname}
-              onChange={(event) =>
-                setDraft({ ...draft, hostname: event.target.value })
-              }
-            />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="node-port">Port</Label>
-            <Input
-              id="node-port"
-              type="number"
-              required
-              value={draft.port}
-              onChange={(event) =>
-                setDraft({ ...draft, port: event.target.value })
-              }
-            />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="node-location">Location</Label>
-            <Input
-              id="node-location"
-              required
-              value={draft.location}
-              onChange={(event) =>
-                setDraft({ ...draft, location: event.target.value })
-              }
-            />
-          </div>
-          <div className="flex items-end">
-            <Button type="submit" disabled={register.isPending}>
-              {register.isPending ? "Registering" : "Register node"}
-            </Button>
-          </div>
-        </form>
-      ) : null}
-
       <ErrorAlert error={failure} />
 
-      <DataGridCard
+      <ResourceTable
         title="Node inventory"
         description="Every agent registered with the panel."
         columns={columns}
-        data={nodes.data ?? []}
         getRowId={(node) => node.id}
+        queryKey={keys.nodes}
+        query={(request) => fetchPage<NodeView>("/api/v1/nodes", request)}
+        searchPlaceholder="Search nodes…"
+        refetchInterval={(page) =>
+          (page?.data ?? []).some((node) => node.status !== "online")
+            ? 1_000
+            : false
+        }
+        actions={
+          canCreate ? (
+            <Button
+              onClick={() => {
+                setDraft(emptyDraft)
+                setCreating(true)
+              }}
+            >
+              Add node
+            </Button>
+          ) : null
+        }
       />
 
-      <Dialog
+      <FormSheet
+        open={creating}
+        onOpenChange={setCreating}
+        title="Add node"
+        description="Register an agent with the panel."
+        submitLabel="Register"
+        pending={register.isPending}
+        error={register.error}
+        onSubmit={() => register.mutate()}
+      >
+        <NodeFields idPrefix="create-node" draft={draft} onChange={setDraft} />
+      </FormSheet>
+
+      <FormSheet
         open={editing !== null}
         onOpenChange={(open) => {
           if (!open) {
             setEditing(null)
           }
         }}
+        title="Edit node"
+        description="Change the address and label the panel uses for this node."
+        submitLabel="Save"
+        pending={edit.isPending}
+        error={edit.error}
+        onSubmit={() => {
+          if (editing) {
+            edit.mutate({ id: editing.id, draft: editDraft })
+          }
+        }}
       >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Edit node</DialogTitle>
-            <DialogDescription>
-              Change the address and label the panel uses for this node.
-            </DialogDescription>
-          </DialogHeader>
-          <form
-            className="flex flex-col gap-3"
-            onSubmit={(event) => {
-              event.preventDefault()
-              if (editing) {
-                edit.mutate({ id: editing.id, draft: editDraft })
-              }
-            }}
-          >
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="edit-node-name">Name</Label>
-              <Input
-                id="edit-node-name"
-                required
-                value={editDraft.name}
-                onChange={(event) =>
-                  setEditDraft({ ...editDraft, name: event.target.value })
-                }
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="edit-node-hostname">Hostname</Label>
-              <Input
-                id="edit-node-hostname"
-                required
-                value={editDraft.hostname}
-                onChange={(event) =>
-                  setEditDraft({ ...editDraft, hostname: event.target.value })
-                }
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="edit-node-port">Port</Label>
-              <Input
-                id="edit-node-port"
-                type="number"
-                required
-                value={editDraft.port}
-                onChange={(event) =>
-                  setEditDraft({ ...editDraft, port: event.target.value })
-                }
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="edit-node-location">Location</Label>
-              <Input
-                id="edit-node-location"
-                required
-                value={editDraft.location}
-                onChange={(event) =>
-                  setEditDraft({ ...editDraft, location: event.target.value })
-                }
-              />
-            </div>
-            <DialogFooter>
-              <Button type="submit" disabled={edit.isPending}>
-                {edit.isPending ? "Saving" : "Save"}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+        <NodeFields
+          idPrefix="edit-node"
+          draft={editDraft}
+          onChange={setEditDraft}
+        />
+      </FormSheet>
+
+      <AlertDialog
+        open={deleting !== null}
+        onOpenChange={(open) => !open && setDeleting(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove node</AlertDialogTitle>
+            <AlertDialogDescription>
+              Remove {deleting?.name}? Servers on it keep their configuration.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={remove.isPending}
+              onClick={() => {
+                if (deleting) remove.mutate(deleting.id)
+              }}
+            >
+              Remove
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
+  )
+}
+
+function NodeFields({
+  idPrefix,
+  draft,
+  onChange,
+}: {
+  idPrefix: string
+  draft: NodeDraft
+  onChange: (draft: NodeDraft) => void
+}) {
+  return (
+    <>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor={`${idPrefix}-name`}>Name</Label>
+        <Input
+          id={`${idPrefix}-name`}
+          required
+          value={draft.name}
+          onChange={(event) => onChange({ ...draft, name: event.target.value })}
+        />
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor={`${idPrefix}-hostname`}>Hostname</Label>
+        <Input
+          id={`${idPrefix}-hostname`}
+          required
+          value={draft.hostname}
+          onChange={(event) =>
+            onChange({ ...draft, hostname: event.target.value })
+          }
+        />
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor={`${idPrefix}-port`}>Port</Label>
+        <Input
+          id={`${idPrefix}-port`}
+          type="number"
+          required
+          value={draft.port}
+          onChange={(event) => onChange({ ...draft, port: event.target.value })}
+        />
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor={`${idPrefix}-location`}>Location</Label>
+        <Input
+          id={`${idPrefix}-location`}
+          required
+          value={draft.location}
+          onChange={(event) =>
+            onChange({ ...draft, location: event.target.value })
+          }
+        />
+      </div>
+    </>
   )
 }

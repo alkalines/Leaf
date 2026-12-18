@@ -1,31 +1,47 @@
-import { useState } from "react"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
+import type { ColumnDef } from "@tanstack/react-table"
+import { useMemo, useState } from "react"
 import {
   createMediaGroup,
   deleteMediaGroup,
-  listMediaGroups,
+  type MediaGroupView,
   updateMediaGroup,
 } from "@/client"
 import { ErrorAlert } from "@/components/admin/common"
+import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
+import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
-import {
-  DataTable,
-  Field,
-  FormRow,
-  Section,
-  useAction,
-  useList,
-  useText,
-} from "@/features/admin/kit"
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet"
+import { fetchPage } from "@/features/admin/query"
+import { ResourceTable, RowActions } from "@/features/admin/resource-table"
 
-/// Dialog for creating, editing, and deleting media groups and their artwork
+type GroupDraft = {
+  name: string
+  artwork: string
+}
+
+const emptyDraft: GroupDraft = { name: "", artwork: "" }
+
+/// Sheet for creating, editing, and deleting media groups and their artwork
 /// overrides. Mounted only while open so no requests run before it is opened.
 export function MediaGroupsDialog({
   open,
@@ -38,144 +54,252 @@ export function MediaGroupsDialog({
     return null
   }
 
-  return <MediaGroupsDialogBody onOpenChange={onOpenChange} />
+  return <MediaGroupsSheetBody onOpenChange={onOpenChange} />
 }
 
-function MediaGroupsDialogBody({
+function MediaGroupsSheetBody({
   onOpenChange,
 }: {
   onOpenChange: (open: boolean) => void
 }) {
-  const groups = useList(["media", "groups"], async () => {
-    const { data } = await listMediaGroups({ throwOnError: true })
+  const queryClient = useQueryClient()
+  const [editor, setEditor] = useState<{
+    id: string | null
+    draft: GroupDraft
+  } | null>(null)
+  const [deleting, setDeleting] = useState<MediaGroupView | null>(null)
 
-    return data?.data ?? []
-  })
-  const invalidate = [["media", "groups"]]
-  const [editingId, setEditingId] = useState<string | null>(null)
-  const [name, setName] = useText()
-  const [artwork, setArtwork] = useText()
-
-  function resetForm() {
-    setEditingId(null)
-    setName("")
-    setArtwork("")
+  const invalidate = () => {
+    void queryClient.invalidateQueries({ queryKey: ["media", "groups"] })
   }
 
-  const saveGroup = useAction(async () => {
-    const body = {
-      name,
-      artwork: artwork.trim() === "" ? null : artwork.trim(),
-    }
+  const saveGroup = useMutation({
+    mutationFn: async () => {
+      if (!editor) return
+      const body = {
+        name: editor.draft.name,
+        artwork:
+          editor.draft.artwork.trim() === ""
+            ? null
+            : editor.draft.artwork.trim(),
+      }
 
-    if (editingId === null) {
-      await createMediaGroup({ body, throwOnError: true })
-    } else {
-      await updateMediaGroup({
-        path: { id: editingId },
-        body,
-        throwOnError: true,
-      })
-    }
+      if (editor.id === null) {
+        await createMediaGroup({ body, throwOnError: true })
+      } else {
+        await updateMediaGroup({
+          path: { id: editor.id },
+          body,
+          throwOnError: true,
+        })
+      }
+    },
+    onSuccess: () => {
+      setEditor(null)
+      invalidate()
+    },
+  })
 
-    resetForm()
-  }, invalidate)
+  const removeGroup = useMutation({
+    mutationFn: (id: string) =>
+      deleteMediaGroup({ path: { id }, throwOnError: true }),
+    onSuccess: () => {
+      setDeleting(null)
+      invalidate()
+    },
+  })
 
-  const removeGroup = useAction(
-    (id: string) => deleteMediaGroup({ path: { id }, throwOnError: true }),
-    invalidate,
-  )
-
-  return (
-    <Dialog open onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>Media groups</DialogTitle>
-          <DialogDescription>
-            Group templates and ISOs for visibility and artwork overrides.
-          </DialogDescription>
-        </DialogHeader>
-
-        <Section
-          title="Groups"
-          error={groups.error ?? saveGroup.error ?? removeGroup.error}
-        >
-          <ErrorAlert
-            error={groups.error ?? saveGroup.error ?? removeGroup.error}
-          />
-          <FormRow
-            submit={editingId === null ? "Add group" : "Save group"}
-            pending={saveGroup.isPending}
-            onSubmit={() => saveGroup.mutate(undefined)}
-          >
-            <Field
-              id="media-group-name"
-              label="Name"
-              value={name}
-              onChange={setName}
-              required
+  const columns = useMemo<ColumnDef<DataGridFeatures, MediaGroupView>[]>(
+    () => [
+      {
+        accessorKey: "name",
+        id: "name",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Name" column={column} visibility />
+        ),
+        cell: ({ row }) => (
+          <span className="font-medium">{row.original.name}</span>
+        ),
+        enableSorting: true,
+        enableHiding: false,
+        enableResizing: true,
+      },
+      {
+        id: "artwork",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Artwork" column={column} visibility />
+        ),
+        cell: ({ row }) =>
+          row.original.artwork ? (
+            <img
+              src={row.original.artwork}
+              alt=""
+              className="size-8 rounded-sm border object-cover"
             />
-            <Field
-              id="media-group-artwork"
-              label="Artwork URL"
-              value={artwork}
-              onChange={setArtwork}
-            />
-            {editingId === null ? null : (
-              <Button type="button" variant="outline" onClick={resetForm}>
-                Cancel edit
-              </Button>
-            )}
-          </FormRow>
-          <DataTable
-            rows={groups.data ?? []}
-            rowKey={(row) => row.id}
-            columns={[
-              { header: "Name", render: (row) => row.name },
+          ) : (
+            <Badge variant="outline">automatic</Badge>
+          ),
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "members",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Members" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.member_count,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "actions",
+        header: () => null,
+        cell: ({ row }) => (
+          <RowActions
+            label={row.original.name}
+            actions={[
               {
-                header: "Artwork",
-                render: (row) =>
-                  row.artwork ? (
-                    <img
-                      src={row.artwork}
-                      alt=""
-                      className="size-8 rounded-sm border object-cover"
-                    />
-                  ) : (
-                    <Badge variant="outline">automatic</Badge>
-                  ),
+                label: "Edit",
+                onSelect: () =>
+                  setEditor({
+                    id: row.original.id,
+                    draft: {
+                      name: row.original.name,
+                      artwork: row.original.artwork ?? "",
+                    },
+                  }),
               },
-              { header: "Members", render: (row) => row.member_count },
               {
-                header: "",
-                render: (row) => (
-                  <div className="flex flex-nowrap gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setEditingId(row.id)
-                        setName(row.name)
-                        setArtwork(row.artwork ?? "")
-                      }}
-                    >
-                      Edit
-                    </Button>
-                    <Button
-                      variant="destructive"
-                      size="sm"
-                      disabled={removeGroup.isPending}
-                      onClick={() => removeGroup.mutate(row.id)}
-                    >
-                      Delete
-                    </Button>
-                  </div>
-                ),
+                label: "Delete",
+                destructive: true,
+                onSelect: () => setDeleting(row.original),
               },
             ]}
           />
-        </Section>
-      </DialogContent>
-    </Dialog>
+        ),
+        size: 56,
+        enableSorting: false,
+        enableHiding: false,
+        enableResizing: false,
+      },
+    ],
+    [],
+  )
+
+  return (
+    <Sheet open onOpenChange={onOpenChange}>
+      <SheetContent side="right" className="sm:max-w-2xl">
+        <SheetHeader>
+          <SheetTitle>
+            {editor
+              ? editor.id === null
+                ? "Add group"
+                : "Edit group"
+              : "Media groups"}
+          </SheetTitle>
+          <SheetDescription>
+            Group templates and ISOs for visibility and artwork overrides.
+          </SheetDescription>
+        </SheetHeader>
+
+        {editor ? (
+          <form
+            className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto"
+            onSubmit={(event) => {
+              event.preventDefault()
+              saveGroup.mutate()
+            }}
+          >
+            <ErrorAlert error={saveGroup.error} />
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="media-group-name">Name</Label>
+              <Input
+                id="media-group-name"
+                required
+                value={editor.draft.name}
+                onChange={(event) =>
+                  setEditor({
+                    ...editor,
+                    draft: { ...editor.draft, name: event.target.value },
+                  })
+                }
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="media-group-artwork">Artwork URL</Label>
+              <Input
+                id="media-group-artwork"
+                value={editor.draft.artwork}
+                onChange={(event) =>
+                  setEditor({
+                    ...editor,
+                    draft: { ...editor.draft, artwork: event.target.value },
+                  })
+                }
+              />
+            </div>
+            <div className="mt-auto flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setEditor(null)}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={saveGroup.isPending}>
+                {saveGroup.isPending ? "Saving" : "Save group"}
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <ResourceTable
+            title="Groups"
+            columns={columns}
+            getRowId={(group) => group.id}
+            queryKey={["media", "groups"]}
+            query={(request) =>
+              fetchPage<MediaGroupView>("/api/v1/media-groups", request)
+            }
+            searchPlaceholder="Search groups…"
+            actions={
+              <Button
+                size="sm"
+                onClick={() => setEditor({ id: null, draft: emptyDraft })}
+              >
+                Add group
+              </Button>
+            }
+          />
+        )}
+
+        <AlertDialog
+          open={deleting !== null}
+          onOpenChange={(open) => !open && setDeleting(null)}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Delete media group</AlertDialogTitle>
+              <AlertDialogDescription>
+                Delete {deleting?.name}? Members lose their artwork override.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                variant="destructive"
+                disabled={removeGroup.isPending}
+                onClick={() => {
+                  if (deleting) removeGroup.mutate(deleting.id)
+                }}
+              >
+                Delete
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      </SheetContent>
+    </Sheet>
   )
 }

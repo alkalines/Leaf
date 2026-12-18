@@ -13,7 +13,7 @@ use axum::http::StatusCode;
 use axum::routing::{get as route_get, post as route_post};
 use axum::{Json, Router};
 use domain_access::{Permission, Role};
-use http_core::{Actor, ApiError, AppState, Page, PageQuery};
+use http_core::{Actor, ApiError, AppState, Page, SearchPageQuery};
 use leaf_kernel::id::{NodeId, RoleId, UserId};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -108,15 +108,16 @@ pub async fn list_permissions(actor: Actor) -> Result<Json<PermissionCatalogView
     get,
     path = "/api/v1/roles",
     operation_id = "listRoles",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<RoleView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_roles(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<RoleView>>, ApiError> {
     actor.require(Permission::RoleList)?;
-    let roles = state
+    let roles: Vec<RoleView> = state
         .access
         .list_roles()
         .await
@@ -124,7 +125,10 @@ pub async fn list_roles(
         .iter()
         .map(view)
         .collect();
-    Ok(Json(query.0.paginate(roles)))
+
+    Ok(Json(
+        query.0.filter_and_paginate(roles, |view| view.name.clone()),
+    ))
 }
 
 /// `POST /roles`: create a role.

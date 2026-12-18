@@ -1,5 +1,7 @@
+import { useQuery } from "@tanstack/react-query"
 import { createFileRoute } from "@tanstack/react-router"
-import { useState } from "react"
+import type { ColumnDef } from "@tanstack/react-table"
+import { useMemo, useState } from "react"
 import {
   attachVolume,
   createStoragePool,
@@ -8,28 +10,41 @@ import {
   deleteStoragePool,
   deleteVolume,
   detachVolume,
-  listOrphanedDisks,
-  listStoragePools,
-  listStorageServers,
-  listVolumes,
+  type OrphanView,
+  type PoolView,
   removeOrphanedDisk,
   resizeVolume,
+  type StorageServerView,
+  type VolumeView,
 } from "@/client"
-import { AdminPageHeader } from "@/components/admin/common"
+import { AdminPageHeader, ErrorAlert } from "@/components/admin/common"
 import { requireAdminPermission } from "@/components/admin/guard"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
+import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
+import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
 import {
-  DataTable,
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
+import { Button } from "@/components/ui/button"
+import { FormSheet } from "@/features/admin/form-sheet"
+import {
   Field,
-  FormRow,
-  Section,
   SelectInput,
   SelectOption,
   useAction,
-  useList,
-  useText,
 } from "@/features/admin/kit"
+import { fetchPage } from "@/features/admin/query"
+import {
+  ResourceTable,
+  type RowAction,
+  RowActions,
+} from "@/features/admin/resource-table"
 
 export const Route = createFileRoute("/_app/admin/storage")({
   beforeLoad: async ({ context }) => {
@@ -41,28 +56,37 @@ export const Route = createFileRoute("/_app/admin/storage")({
   component: StorageScreen,
 })
 
+type PoolDraft = {
+  name: string
+  kind: string
+  path: string
+}
+
+const emptyPoolDraft: PoolDraft = { name: "", kind: "file", path: "" }
+
+type ServerDraft = {
+  name: string
+  kind: string
+  address: string
+}
+
+const emptyServerDraft: ServerDraft = { name: "", kind: "ssh", address: "" }
+
+type VolumeDraft = {
+  name: string
+  pool: string
+  size: string
+  format: string
+}
+
+const emptyVolumeDraft: VolumeDraft = {
+  name: "",
+  pool: "",
+  size: "10",
+  format: "raw",
+}
+
 function StorageScreen() {
-  const pools = useList(["storage", "pools"], async () => {
-    const { data } = await listStoragePools({ throwOnError: true })
-
-    return data?.data ?? []
-  })
-  const servers = useList(["storage", "servers"], async () => {
-    const { data } = await listStorageServers({ throwOnError: true })
-
-    return data?.data ?? []
-  })
-  const volumes = useList(["storage", "volumes"], async () => {
-    const { data } = await listVolumes({ throwOnError: true })
-
-    return data?.data ?? []
-  })
-  const orphans = useList(["storage", "orphans"], async () => {
-    const { data } = await listOrphanedDisks({ throwOnError: true })
-
-    return data?.data ?? []
-  })
-
   const invalidate = [
     ["storage", "pools"],
     ["storage", "servers"],
@@ -115,44 +139,397 @@ function StorageScreen() {
     invalidate,
   )
 
-  const [poolName, setPoolName] = useText()
-  const [poolKind, setPoolKind] = useText("file")
-  const [poolPath, setPoolPath] = useText()
+  const [creatingPool, setCreatingPool] = useState(false)
+  const [poolDraft, setPoolDraft] = useState<PoolDraft>(emptyPoolDraft)
+  const [deletingPool, setDeletingPool] = useState<PoolView | null>(null)
+
   const createPool = useAction(async () => {
     await createStoragePool({
-      body: { name: poolName, kind: poolKind, path: poolPath },
-      throwOnError: true,
-    })
-  }, invalidate)
-
-  const [serverName, setServerName] = useText()
-  const [serverKind, setServerKind] = useText("ssh")
-  const [serverAddress, setServerAddress] = useText()
-  const createServer = useAction(async () => {
-    await createStorageServer({
-      body: { name: serverName, kind: serverKind, address: serverAddress },
-      throwOnError: true,
-    })
-  }, invalidate)
-
-  const [volumeName, setVolumeName] = useText()
-  const [volumePool, setVolumePool] = useText()
-  const [volumeSize, setVolumeSize] = useText("10")
-  const [volumeFormat, setVolumeFormat] = useText("raw")
-  const createVolumeAction = useAction(async () => {
-    await createVolume({
       body: {
-        name: volumeName,
-        pool_id: volumePool,
-        size_gb: Number(volumeSize),
-        format: volumeFormat,
+        name: poolDraft.name,
+        kind: poolDraft.kind,
+        path: poolDraft.path,
       },
       throwOnError: true,
     })
   }, invalidate)
 
-  const [attachTarget, setAttachTarget] = useState<Record<string, string>>({})
-  const [resizeTarget, setResizeTarget] = useState<Record<string, string>>({})
+  const [creatingServer, setCreatingServer] = useState(false)
+  const [serverDraft, setServerDraft] = useState<ServerDraft>(emptyServerDraft)
+  const createServer = useAction(async () => {
+    await createStorageServer({
+      body: {
+        name: serverDraft.name,
+        kind: serverDraft.kind,
+        address: serverDraft.address,
+      },
+      throwOnError: true,
+    })
+  }, invalidate)
+
+  const [creatingVolume, setCreatingVolume] = useState(false)
+  const [volumeDraft, setVolumeDraft] = useState<VolumeDraft>(emptyVolumeDraft)
+  const createVolumeAction = useAction(async () => {
+    await createVolume({
+      body: {
+        name: volumeDraft.name,
+        pool_id: volumeDraft.pool,
+        size_gb: Number(volumeDraft.size),
+        format: volumeDraft.format,
+      },
+      throwOnError: true,
+    })
+  }, invalidate)
+
+  const [attaching, setAttaching] = useState<VolumeView | null>(null)
+  const [attachServer, setAttachServer] = useState("")
+  const [resizing, setResizing] = useState<VolumeView | null>(null)
+  const [resizeSize, setResizeSize] = useState("")
+  const [deletingVolume, setDeletingVolume] = useState<VolumeView | null>(null)
+  const [removingOrphan, setRemovingOrphan] = useState<OrphanView | null>(null)
+
+  const poolOptions = useQuery({
+    queryKey: ["storage", "pools", "options"],
+    queryFn: () =>
+      fetchPage<PoolView>("/api/v1/storage/pools", { page: 1, perPage: 100 }),
+    enabled: creatingVolume,
+  })
+  const pools = poolOptions.data?.data ?? []
+
+  const poolColumns = useMemo<ColumnDef<DataGridFeatures, PoolView>[]>(
+    () => [
+      {
+        accessorKey: "name",
+        id: "name",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Name" column={column} visibility />
+        ),
+        cell: ({ row }) => (
+          <span className="font-medium">{row.original.name}</span>
+        ),
+        minSize: 140,
+        enableSorting: true,
+        enableHiding: false,
+        enableResizing: true,
+      },
+      {
+        id: "kind",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Kind" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.kind,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "path",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Path" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.path,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "used",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Used" column={column} visibility />
+        ),
+        cell: ({ row }) =>
+          row.original.used_bytes == null ? "unknown" : row.original.used_bytes,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "total",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Total" column={column} visibility />
+        ),
+        cell: ({ row }) =>
+          row.original.total_bytes == null
+            ? "unknown"
+            : row.original.total_bytes,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "actions",
+        header: () => null,
+        cell: ({ row }) => (
+          <RowActions
+            label={row.original.name}
+            actions={[
+              {
+                label: "Delete",
+                destructive: true,
+                onSelect: () => setDeletingPool(row.original),
+              },
+            ]}
+          />
+        ),
+        size: 56,
+        enableSorting: false,
+        enableHiding: false,
+        enableResizing: false,
+      },
+    ],
+    [],
+  )
+
+  const serverColumns = useMemo<
+    ColumnDef<DataGridFeatures, StorageServerView>[]
+  >(
+    () => [
+      {
+        accessorKey: "name",
+        id: "name",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Name" column={column} visibility />
+        ),
+        cell: ({ row }) => (
+          <span className="font-medium">{row.original.name}</span>
+        ),
+        minSize: 140,
+        enableSorting: true,
+        enableHiding: false,
+        enableResizing: true,
+      },
+      {
+        id: "kind",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Kind" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.kind,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "address",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Address" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.address,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "credentials",
+        header: ({ column }) => (
+          <DataGridColumnHeader
+            title="Credentials"
+            column={column}
+            visibility
+          />
+        ),
+        cell: ({ row }) => (row.original.has_credentials ? "stored" : "none"),
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+    ],
+    [],
+  )
+
+  const volumeColumns = useMemo<ColumnDef<DataGridFeatures, VolumeView>[]>(
+    () => [
+      {
+        accessorKey: "name",
+        id: "name",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Name" column={column} visibility />
+        ),
+        cell: ({ row }) => (
+          <span className="font-medium">{row.original.name}</span>
+        ),
+        minSize: 140,
+        enableSorting: true,
+        enableHiding: false,
+        enableResizing: true,
+      },
+      {
+        id: "pool",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Pool" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.pool_id,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "size_gb",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Size GB" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.size_gb,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "format",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Format" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.format,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "server",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Server" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.server_id ?? "—",
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "actions",
+        header: () => null,
+        cell: ({ row }) => {
+          const actions: RowAction[] = []
+
+          if (row.original.server_id) {
+            actions.push({
+              label: "Detach",
+              disabled: detach.isPending,
+              onSelect: () => detach.mutate(row.original.id),
+            })
+          } else {
+            actions.push({
+              label: "Attach",
+              disabled: attach.isPending,
+              onSelect: () => {
+                setAttachServer("")
+                setAttaching(row.original)
+              },
+            })
+          }
+
+          actions.push({
+            label: "Resize",
+            disabled: resize.isPending,
+            onSelect: () => {
+              setResizeSize("")
+              setResizing(row.original)
+            },
+          })
+          actions.push({
+            label: "Delete",
+            destructive: true,
+            onSelect: () => setDeletingVolume(row.original),
+          })
+
+          return <RowActions label={row.original.name} actions={actions} />
+        },
+        size: 56,
+        enableSorting: false,
+        enableHiding: false,
+        enableResizing: false,
+      },
+    ],
+    [attach.isPending, detach.isPending, detach.mutate, resize.isPending],
+  )
+
+  const orphanColumns = useMemo<ColumnDef<DataGridFeatures, OrphanView>[]>(
+    () => [
+      {
+        accessorKey: "name",
+        id: "name",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Name" column={column} visibility />
+        ),
+        cell: ({ row }) => (
+          <span className="font-medium">{row.original.name}</span>
+        ),
+        minSize: 140,
+        enableSorting: true,
+        enableHiding: false,
+        enableResizing: true,
+      },
+      {
+        id: "node",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Node" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.node_id,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "pool",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Pool" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.pool_id,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "size_gb",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Size GB" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.size_gb,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "format",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Format" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.format,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "actions",
+        header: () => null,
+        cell: ({ row }) => (
+          <RowActions
+            label={row.original.name}
+            actions={[
+              {
+                label: "Remove",
+                destructive: true,
+                onSelect: () => setRemovingOrphan(row.original),
+              },
+            ]}
+          />
+        ),
+        size: 56,
+        enableSorting: false,
+        enableHiding: false,
+        enableResizing: false,
+      },
+    ],
+    [],
+  )
+
+  const failure =
+    createPool.error ??
+    removePool.error ??
+    createServer.error ??
+    createVolumeAction.error ??
+    removeVolume.error ??
+    attach.error ??
+    detach.error ??
+    resize.error ??
+    removeOrphan.error
 
   return (
     <div className="flex flex-col gap-4">
@@ -160,305 +537,372 @@ function StorageScreen() {
         title="Storage"
         description="Storage pools, servers, volumes, and orphaned disks."
       />
+      <ErrorAlert error={failure} />
 
-      <Section
+      <ResourceTable
         title="Storage pools"
-        error={pools.error ?? createPool.error ?? removePool.error}
-      >
-        <FormRow
-          submit="Create pool"
-          pending={createPool.isPending}
-          onSubmit={() => createPool.mutate(undefined)}
-        >
-          <Field
-            id="pool-name"
-            label="Name"
-            value={poolName}
-            onChange={setPoolName}
-            required
-          />
-          <Field
-            id="pool-kind"
-            label="Kind"
-            value={poolKind}
-            onChange={setPoolKind}
-            required
-          />
-          <Field
-            id="pool-path"
-            label="Path"
-            value={poolPath}
-            onChange={setPoolPath}
-            required
-          />
-        </FormRow>
-        <DataTable
-          rows={pools.data ?? []}
-          rowKey={(row) => row.id}
-          columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Kind", render: (row) => row.kind },
-            { header: "Path", render: (row) => row.path },
-            {
-              header: "Used",
-              render: (row) =>
-                row.used_bytes == null ? "unknown" : row.used_bytes,
-            },
-            {
-              header: "Total",
-              render: (row) =>
-                row.total_bytes == null ? "unknown" : row.total_bytes,
-            },
-            {
-              header: "",
-              render: (row) => (
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  disabled={removePool.isPending}
-                  onClick={() => removePool.mutate(row.id)}
-                >
-                  Delete
-                </Button>
-              ),
-            },
-          ]}
-        />
-      </Section>
+        columns={poolColumns}
+        getRowId={(pool) => pool.id}
+        queryKey={["storage", "pools"]}
+        query={(request) =>
+          fetchPage<PoolView>("/api/v1/storage/pools", request)
+        }
+        searchPlaceholder="Search pools…"
+        actions={
+          <Button
+            onClick={() => {
+              setPoolDraft(emptyPoolDraft)
+              setCreatingPool(true)
+            }}
+          >
+            Add pool
+          </Button>
+        }
+      />
 
-      <Section
+      <ResourceTable
         title="Storage servers"
-        error={servers.error ?? createServer.error}
-      >
-        <FormRow
-          submit="Add storage server"
-          pending={createServer.isPending}
-          onSubmit={() => createServer.mutate(undefined)}
-        >
-          <Field
-            id="storage-server-name"
-            label="Name"
-            value={serverName}
-            onChange={setServerName}
-            required
-          />
-          <Field
-            id="storage-server-kind"
-            label="Kind"
-            value={serverKind}
-            onChange={setServerKind}
-            required
-          />
-          <Field
-            id="storage-server-address"
-            label="Address"
-            value={serverAddress}
-            onChange={setServerAddress}
-            required
-          />
-        </FormRow>
-        <DataTable
-          rows={servers.data ?? []}
-          rowKey={(row) => row.id}
-          columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Kind", render: (row) => row.kind },
-            { header: "Address", render: (row) => row.address },
-            {
-              header: "Credentials",
-              render: (row) => (row.has_credentials ? "stored" : "none"),
-            },
-          ]}
-        />
-      </Section>
+        columns={serverColumns}
+        getRowId={(server) => server.id}
+        queryKey={["storage", "servers"]}
+        query={(request) =>
+          fetchPage<StorageServerView>("/api/v1/storage/servers", request)
+        }
+        searchPlaceholder="Search storage servers…"
+        actions={
+          <Button
+            onClick={() => {
+              setServerDraft(emptyServerDraft)
+              setCreatingServer(true)
+            }}
+          >
+            Add storage server
+          </Button>
+        }
+      />
 
-      <Section
+      <ResourceTable
         title="Volumes"
-        error={
-          volumes.error ??
-          createVolumeAction.error ??
-          removeVolume.error ??
-          attach.error ??
-          detach.error ??
-          resize.error
+        columns={volumeColumns}
+        getRowId={(volume) => volume.id}
+        queryKey={["storage", "volumes"]}
+        query={(request) => fetchPage<VolumeView>("/api/v1/volumes", request)}
+        searchPlaceholder="Search volumes…"
+        actions={
+          <Button
+            onClick={() => {
+              setVolumeDraft(emptyVolumeDraft)
+              setCreatingVolume(true)
+            }}
+          >
+            Add volume
+          </Button>
+        }
+      />
+
+      <ResourceTable
+        title="Orphaned disks"
+        columns={orphanColumns}
+        getRowId={(orphan) => orphan.id}
+        queryKey={["storage", "orphans"]}
+        query={(request) =>
+          fetchPage<OrphanView>("/api/v1/storage/orphans", request)
+        }
+        searchPlaceholder="Search orphaned disks…"
+      />
+
+      <FormSheet
+        open={creatingPool}
+        onOpenChange={setCreatingPool}
+        title="Add pool"
+        description="Register a storage pool."
+        submitLabel="Create pool"
+        pending={createPool.isPending}
+        error={createPool.error}
+        onSubmit={() =>
+          createPool.mutate(undefined, {
+            onSuccess: () => {
+              setCreatingPool(false)
+              setPoolDraft(emptyPoolDraft)
+            },
+          })
         }
       >
-        <FormRow
-          submit="Create volume"
-          pending={createVolumeAction.isPending}
-          onSubmit={() => createVolumeAction.mutate(undefined)}
-        >
-          <Field
-            id="volume-name"
-            label="Name"
-            value={volumeName}
-            onChange={setVolumeName}
-            required
-          />
-          <div className="flex flex-col gap-1.5">
-            <SelectInput
-              id="volume-pool"
-              value={volumePool}
-              onChange={setVolumePool}
-            >
-              <SelectOption value="">Pick a pool</SelectOption>
-              {(pools.data ?? []).map((pool) => (
-                <SelectOption key={pool.id} value={pool.id}>
-                  {pool.name}
-                </SelectOption>
-              ))}
-            </SelectInput>
-          </div>
-          <Field
-            id="volume-size"
-            label="Size GB"
-            type="number"
-            value={volumeSize}
-            onChange={setVolumeSize}
-            required
-          />
-          <Field
-            id="volume-format"
-            label="Format"
-            value={volumeFormat}
-            onChange={setVolumeFormat}
-            required
-          />
-        </FormRow>
-        <DataTable
-          rows={volumes.data ?? []}
-          rowKey={(row) => row.id}
-          columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Pool", render: (row) => row.pool_id },
-            { header: "Size GB", render: (row) => row.size_gb },
-            { header: "Format", render: (row) => row.format },
-            {
-              header: "Server",
-              render: (row) =>
-                row.server_id ? (
-                  <span className="flex items-center gap-2">
-                    {row.server_id}
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={detach.isPending}
-                      onClick={() => detach.mutate(row.id)}
-                    >
-                      Detach
-                    </Button>
-                  </span>
-                ) : (
-                  <span className="flex items-center gap-2">
-                    <Input
-                      aria-label={`Server for ${row.name}`}
-                      placeholder="Server id"
-                      value={attachTarget[row.id] ?? ""}
-                      onChange={(event) =>
-                        setAttachTarget((previous) => ({
-                          ...previous,
-                          [row.id]: event.target.value,
-                        }))
-                      }
-                    />
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={
-                        attach.isPending || (attachTarget[row.id] ?? "") === ""
-                      }
-                      onClick={() =>
-                        attach.mutate({
-                          id: row.id,
-                          serverId: attachTarget[row.id] ?? "",
-                        })
-                      }
-                    >
-                      Attach
-                    </Button>
-                  </span>
-                ),
-            },
-            {
-              header: "Resize",
-              render: (row) => (
-                <span className="flex items-center gap-2">
-                  <Input
-                    aria-label={`New size for ${row.name}`}
-                    type="number"
-                    placeholder="GB"
-                    value={resizeTarget[row.id] ?? ""}
-                    onChange={(event) =>
-                      setResizeTarget((previous) => ({
-                        ...previous,
-                        [row.id]: event.target.value,
-                      }))
-                    }
-                  />
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={
-                      resize.isPending || (resizeTarget[row.id] ?? "") === ""
-                    }
-                    onClick={() =>
-                      resize.mutate({
-                        id: row.id,
-                        sizeGb: Number(resizeTarget[row.id] ?? "0"),
-                      })
-                    }
-                  >
-                    Resize
-                  </Button>
-                </span>
-              ),
-            },
-            {
-              header: "",
-              render: (row) => (
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  disabled={removeVolume.isPending}
-                  onClick={() => removeVolume.mutate(row.id)}
-                >
-                  Delete
-                </Button>
-              ),
-            },
-          ]}
+        <Field
+          id="pool-name"
+          label="Name"
+          value={poolDraft.name}
+          onChange={(name) => setPoolDraft({ ...poolDraft, name })}
+          required
         />
-      </Section>
+        <Field
+          id="pool-kind"
+          label="Kind"
+          value={poolDraft.kind}
+          onChange={(kind) => setPoolDraft({ ...poolDraft, kind })}
+          required
+        />
+        <Field
+          id="pool-path"
+          label="Path"
+          value={poolDraft.path}
+          onChange={(path) => setPoolDraft({ ...poolDraft, path })}
+          required
+        />
+      </FormSheet>
 
-      <Section
-        title="Orphaned disks"
-        error={orphans.error ?? removeOrphan.error}
-      >
-        <DataTable
-          rows={orphans.data ?? []}
-          rowKey={(row) => row.id}
-          columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Node", render: (row) => row.node_id },
-            { header: "Pool", render: (row) => row.pool_id },
-            { header: "Size GB", render: (row) => row.size_gb },
-            { header: "Format", render: (row) => row.format },
-            {
-              header: "",
-              render: (row) => (
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  disabled={removeOrphan.isPending}
-                  onClick={() => removeOrphan.mutate(row.id)}
-                >
-                  Remove
-                </Button>
-              ),
+      <FormSheet
+        open={creatingServer}
+        onOpenChange={setCreatingServer}
+        title="Add storage server"
+        description="Register a remote storage server."
+        submitLabel="Add storage server"
+        pending={createServer.isPending}
+        error={createServer.error}
+        onSubmit={() =>
+          createServer.mutate(undefined, {
+            onSuccess: () => {
+              setCreatingServer(false)
+              setServerDraft(emptyServerDraft)
             },
-          ]}
+          })
+        }
+      >
+        <Field
+          id="storage-server-name"
+          label="Name"
+          value={serverDraft.name}
+          onChange={(name) => setServerDraft({ ...serverDraft, name })}
+          required
         />
-      </Section>
+        <Field
+          id="storage-server-kind"
+          label="Kind"
+          value={serverDraft.kind}
+          onChange={(kind) => setServerDraft({ ...serverDraft, kind })}
+          required
+        />
+        <Field
+          id="storage-server-address"
+          label="Address"
+          value={serverDraft.address}
+          onChange={(address) => setServerDraft({ ...serverDraft, address })}
+          required
+        />
+      </FormSheet>
+
+      <FormSheet
+        open={creatingVolume}
+        onOpenChange={setCreatingVolume}
+        title="Add volume"
+        description="Create a volume in a storage pool."
+        submitLabel="Create volume"
+        pending={createVolumeAction.isPending}
+        error={createVolumeAction.error}
+        onSubmit={() =>
+          createVolumeAction.mutate(undefined, {
+            onSuccess: () => {
+              setCreatingVolume(false)
+              setVolumeDraft(emptyVolumeDraft)
+            },
+          })
+        }
+      >
+        <Field
+          id="volume-name"
+          label="Name"
+          value={volumeDraft.name}
+          onChange={(name) => setVolumeDraft({ ...volumeDraft, name })}
+          required
+        />
+        <div className="flex flex-col gap-1.5">
+          <SelectInput
+            id="volume-pool"
+            value={volumeDraft.pool}
+            onChange={(pool) => setVolumeDraft({ ...volumeDraft, pool })}
+          >
+            <SelectOption value="">Pick a pool</SelectOption>
+            {pools.map((pool) => (
+              <SelectOption key={pool.id} value={pool.id}>
+                {pool.name}
+              </SelectOption>
+            ))}
+          </SelectInput>
+        </div>
+        <Field
+          id="volume-size"
+          label="Size GB"
+          type="number"
+          value={volumeDraft.size}
+          onChange={(size) => setVolumeDraft({ ...volumeDraft, size })}
+          required
+        />
+        <Field
+          id="volume-format"
+          label="Format"
+          value={volumeDraft.format}
+          onChange={(format) => setVolumeDraft({ ...volumeDraft, format })}
+          required
+        />
+      </FormSheet>
+
+      <FormSheet
+        open={attaching !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setAttaching(null)
+          }
+        }}
+        title="Attach volume"
+        description={
+          attaching ? `Attach ${attaching.name} to a server.` : undefined
+        }
+        submitLabel="Attach"
+        pending={attach.isPending}
+        error={attach.error}
+        onSubmit={() => {
+          if (attaching && attachServer !== "") {
+            attach.mutate(
+              { id: attaching.id, serverId: attachServer },
+              { onSuccess: () => setAttaching(null) },
+            )
+          }
+        }}
+      >
+        <Field
+          id="volume-attach-server"
+          label="Server id"
+          placeholder="Server id"
+          value={attachServer}
+          onChange={setAttachServer}
+          required
+        />
+      </FormSheet>
+
+      <FormSheet
+        open={resizing !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setResizing(null)
+          }
+        }}
+        title="Resize volume"
+        description={
+          resizing ? `Change the size of ${resizing.name}.` : undefined
+        }
+        submitLabel="Resize"
+        pending={resize.isPending}
+        error={resize.error}
+        onSubmit={() => {
+          if (resizing && resizeSize !== "") {
+            resize.mutate(
+              { id: resizing.id, sizeGb: Number(resizeSize) },
+              { onSuccess: () => setResizing(null) },
+            )
+          }
+        }}
+      >
+        <Field
+          id="volume-resize-size"
+          label="New size (GB)"
+          type="number"
+          placeholder="GB"
+          value={resizeSize}
+          onChange={setResizeSize}
+          required
+        />
+      </FormSheet>
+
+      <AlertDialog
+        open={deletingPool !== null}
+        onOpenChange={(open) => !open && setDeletingPool(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete pool</AlertDialogTitle>
+            <AlertDialogDescription>
+              Delete {deletingPool?.name}? Volumes stored in it may become
+              unreachable.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={removePool.isPending}
+              onClick={() => {
+                if (deletingPool) {
+                  removePool.mutate(deletingPool.id, {
+                    onSuccess: () => setDeletingPool(null),
+                  })
+                }
+              }}
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={deletingVolume !== null}
+        onOpenChange={(open) => !open && setDeletingVolume(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete volume</AlertDialogTitle>
+            <AlertDialogDescription>
+              Delete {deletingVolume?.name}? This cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={removeVolume.isPending}
+              onClick={() => {
+                if (deletingVolume) {
+                  removeVolume.mutate(deletingVolume.id, {
+                    onSuccess: () => setDeletingVolume(null),
+                  })
+                }
+              }}
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={removingOrphan !== null}
+        onOpenChange={(open) => !open && setRemovingOrphan(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove orphaned disk</AlertDialogTitle>
+            <AlertDialogDescription>
+              Remove {removingOrphan?.name}? This cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={removeOrphan.isPending}
+              onClick={() => {
+                if (removingOrphan) {
+                  removeOrphan.mutate(removingOrphan.id, {
+                    onSuccess: () => setRemovingOrphan(null),
+                  })
+                }
+              }}
+            >
+              Remove
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

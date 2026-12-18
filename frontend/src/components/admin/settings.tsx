@@ -1,18 +1,30 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { useEffect, useState } from "react"
+import type { ColumnDef } from "@tanstack/react-table"
+import { useEffect, useMemo, useState } from "react"
 import { toast } from "sonner"
 import {
   type BrandingView,
   createSsoProvider,
   deleteSsoProvider,
   getBranding,
-  listSsoProviders,
   type ProviderView,
   setSsoProviderEnabled,
   updateBranding,
   updateSsoProvider,
 } from "@/client"
 import { SettingsGroup, SettingsRow } from "@/components/interface/primitives"
+import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
+import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -27,14 +39,6 @@ import {
   ColorPickerTrigger,
   ColorPickerView,
 } from "@/components/ui/color-picker"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import {
   InputGroup,
@@ -50,7 +54,9 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
-import { DataTable } from "@/features/admin/kit"
+import { FormSheet } from "@/features/admin/form-sheet"
+import { fetchPage } from "@/features/admin/query"
+import { ResourceTable, RowActions } from "@/features/admin/resource-table"
 import { useSession } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
 import { ErrorAlert } from "./common"
@@ -189,6 +195,9 @@ export function AdminGeneralSettingsSections() {
   const [providerForm, setProviderForm] = useState<ProviderDraft>(
     providerDraft(null),
   )
+  const [deletingProvider, setDeletingProvider] = useState<ProviderView | null>(
+    null,
+  )
 
   const branding = useQuery({
     queryKey: adminKeys.branding,
@@ -208,20 +217,6 @@ export function AdminGeneralSettingsSections() {
       setDraft(draftFromBranding(branding.data))
     }
   }, [branding.data, draft])
-
-  const providers = useQuery({
-    queryKey: adminKeys.ssoProviders,
-    enabled: canSsoList,
-    queryFn: async () => {
-      try {
-        const { data } = await listSsoProviders({ throwOnError: true })
-
-        return data?.data ?? []
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
-  })
 
   const saveBranding = useMutation({
     mutationFn: async (input: BrandingDraft) => {
@@ -314,6 +309,7 @@ export function AdminGeneralSettingsSections() {
       await deleteSsoProvider({ path: { id }, throwOnError: true })
     },
     onSuccess: () => {
+      setDeletingProvider(null)
       toast.success("Authentication provider removed.")
       void queryClient.invalidateQueries({ queryKey: adminKeys.ssoProviders })
     },
@@ -324,6 +320,100 @@ export function AdminGeneralSettingsSections() {
     saveProvider.error ??
     toggleProvider.error ??
     removeProvider.error
+
+  const providerColumns = useMemo<ColumnDef<DataGridFeatures, ProviderView>[]>(
+    () => [
+      {
+        accessorKey: "provider_id",
+        id: "provider",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Provider" column={column} visibility />
+        ),
+        cell: ({ row }) => (
+          <span className="font-medium">{row.original.provider_id}</span>
+        ),
+        enableSorting: true,
+        enableHiding: false,
+        enableResizing: true,
+      },
+      {
+        accessorKey: "kind",
+        id: "kind",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Kind" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.kind,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "status",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Status" column={column} visibility />
+        ),
+        cell: ({ row }) => (
+          <Badge variant={row.original.enabled ? "default" : "outline"}>
+            {row.original.enabled ? "enabled" : "disabled"}
+          </Badge>
+        ),
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "actions",
+        header: () => null,
+        cell: ({ row }) => (
+          <RowActions
+            label={row.original.provider_id}
+            actions={[
+              ...(canSsoUpdate
+                ? [
+                    {
+                      label: row.original.enabled ? "Disable" : "Enable",
+                      disabled: toggleProvider.isPending,
+                      onSelect: () => {
+                        toggleProvider.mutate({
+                          id: row.original.id,
+                          enabled: !row.original.enabled,
+                        })
+                      },
+                    },
+                    {
+                      label: "Edit",
+                      onSelect: () => {
+                        setProviderEditor({ provider: row.original })
+                        setProviderForm(providerDraft(row.original))
+                      },
+                    },
+                  ]
+                : []),
+              ...(canSsoDelete
+                ? [
+                    {
+                      label: "Remove",
+                      destructive: true,
+                      onSelect: () => setDeletingProvider(row.original),
+                    },
+                  ]
+                : []),
+            ]}
+          />
+        ),
+        size: 56,
+        enableSorting: false,
+        enableHiding: false,
+        enableResizing: false,
+      },
+    ],
+    [
+      canSsoUpdate,
+      canSsoDelete,
+      toggleProvider.isPending,
+      toggleProvider.mutate,
+    ],
+  )
 
   return (
     <div className="flex flex-col gap-8">
@@ -555,9 +645,17 @@ export function AdminGeneralSettingsSections() {
       ) : null}
 
       {canSsoList ? (
-        <SettingsGroup
+        <ResourceTable
           title="Authentication providers"
           description="Configure OIDC, social, and organization-scoped sign-in providers."
+          columns={providerColumns}
+          getRowId={(provider) => provider.id}
+          queryKey={adminKeys.ssoProviders}
+          query={(request) =>
+            fetchPage<ProviderView>("/api/v1/sso/providers", request)
+          }
+          searchPlaceholder="Search providers…"
+          empty="No authentication providers configured."
           actions={
             canSsoCreate ? (
               <Button
@@ -572,245 +670,193 @@ export function AdminGeneralSettingsSections() {
               </Button>
             ) : null
           }
-        >
-          <div className="p-4">
-            <DataTable
-              rows={providers.data ?? []}
-              rowKey={(provider) => provider.id}
-              empty="No authentication providers configured."
-              columns={[
-                {
-                  header: "Provider",
-                  render: (provider) => (
-                    <span className="font-medium">{provider.provider_id}</span>
-                  ),
-                },
-                { header: "Kind", render: (provider) => provider.kind },
-                {
-                  header: "Status",
-                  render: (provider) => (
-                    <Badge variant={provider.enabled ? "default" : "outline"}>
-                      {provider.enabled ? "enabled" : "disabled"}
-                    </Badge>
-                  ),
-                },
-                {
-                  header: "",
-                  render: (provider: ProviderView) => (
-                    <div className="flex flex-nowrap gap-2">
-                      {canSsoUpdate ? (
-                        <>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            disabled={toggleProvider.isPending}
-                            onClick={() => {
-                              toggleProvider.mutate({
-                                id: provider.id,
-                                enabled: !provider.enabled,
-                              })
-                            }}
-                          >
-                            {provider.enabled ? "Disable" : "Enable"}
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => {
-                              setProviderEditor({ provider })
-                              setProviderForm(providerDraft(provider))
-                            }}
-                          >
-                            Edit
-                          </Button>
-                        </>
-                      ) : null}
-                      {canSsoDelete ? (
-                        <Button
-                          variant="destructive"
-                          size="sm"
-                          disabled={removeProvider.isPending}
-                          onClick={() => {
-                            removeProvider.mutate(provider.id)
-                          }}
-                        >
-                          Remove
-                        </Button>
-                      ) : null}
-                    </div>
-                  ),
-                },
-              ]}
-            />
-          </div>
-        </SettingsGroup>
+        />
       ) : null}
 
-      {providerEditor ? (
-        <Dialog open onOpenChange={(open) => !open && setProviderEditor(null)}>
-          <DialogContent className="max-w-lg">
-            <DialogHeader>
-              <DialogTitle>
-                {providerEditor.provider
-                  ? "Edit authentication provider"
-                  : "Add authentication provider"}
-              </DialogTitle>
-              <DialogDescription>
-                Configure an OIDC, social, or organization-scoped provider.
-              </DialogDescription>
-            </DialogHeader>
-            <form
-              className="flex flex-col gap-3"
-              onSubmit={(event) => {
-                event.preventDefault()
-                saveProvider.mutate({
-                  id: providerEditor.provider?.id ?? null,
-                  draft: providerForm,
-                })
+      <FormSheet
+        open={providerEditor !== null}
+        onOpenChange={(open) => {
+          if (!open) setProviderEditor(null)
+        }}
+        title={
+          providerEditor?.provider
+            ? "Edit authentication provider"
+            : "Add authentication provider"
+        }
+        description="Configure an OIDC, social, or organization-scoped provider."
+        submitLabel="Save provider"
+        pending={saveProvider.isPending}
+        error={saveProvider.error}
+        onSubmit={() => {
+          if (providerEditor) {
+            saveProvider.mutate({
+              id: providerEditor.provider?.id ?? null,
+              draft: providerForm,
+            })
+          }
+        }}
+      >
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="provider-kind">Kind</Label>
+          <Select
+            value={providerForm.kind}
+            onValueChange={(value) =>
+              setProviderForm({ ...providerForm, kind: value })
+            }
+          >
+            <SelectTrigger id="provider-kind" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {PROVIDER_KINDS.map((kind) => (
+                <SelectItem key={kind} value={kind}>
+                  {kind}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="provider-id">Provider id</Label>
+          <Input
+            id="provider-id"
+            required
+            value={providerForm.providerId}
+            onChange={(event) =>
+              setProviderForm({
+                ...providerForm,
+                providerId: event.target.value,
+              })
+            }
+          />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="provider-issuer">Issuer URL</Label>
+          <Input
+            id="provider-issuer"
+            value={providerForm.issuer}
+            onChange={(event) =>
+              setProviderForm({
+                ...providerForm,
+                issuer: event.target.value,
+              })
+            }
+          />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="provider-client-id">Client id</Label>
+          <Input
+            id="provider-client-id"
+            required
+            value={providerForm.clientId}
+            onChange={(event) =>
+              setProviderForm({
+                ...providerForm,
+                clientId: event.target.value,
+              })
+            }
+          />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="provider-client-secret">Client secret</Label>
+          <Input
+            id="provider-client-secret"
+            type="password"
+            required
+            value={providerForm.clientSecret}
+            onChange={(event) =>
+              setProviderForm({
+                ...providerForm,
+                clientSecret: event.target.value,
+              })
+            }
+          />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="provider-callback-url">Callback URL</Label>
+          <Input
+            id="provider-callback-url"
+            required
+            value={providerForm.callbackUrl}
+            onChange={(event) =>
+              setProviderForm({
+                ...providerForm,
+                callbackUrl: event.target.value,
+              })
+            }
+          />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="provider-scopes">Scopes (comma-separated)</Label>
+          <Input
+            id="provider-scopes"
+            value={providerForm.scopes}
+            onChange={(event) =>
+              setProviderForm({
+                ...providerForm,
+                scopes: event.target.value,
+              })
+            }
+          />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="provider-organization">
+            Organization id (for organization-scoped providers)
+          </Label>
+          <Input
+            id="provider-organization"
+            value={providerForm.organizationId}
+            onChange={(event) =>
+              setProviderForm({
+                ...providerForm,
+                organizationId: event.target.value,
+              })
+            }
+          />
+        </div>
+        <label
+          htmlFor="provider-enabled"
+          className="flex items-center gap-2 text-sm"
+        >
+          <Switch
+            id="provider-enabled"
+            checked={providerForm.enabled}
+            onCheckedChange={(checked) =>
+              setProviderForm({ ...providerForm, enabled: checked })
+            }
+          />
+          Enable provider
+        </label>
+      </FormSheet>
+
+      <AlertDialog
+        open={deletingProvider !== null}
+        onOpenChange={(open) => !open && setDeletingProvider(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove provider</AlertDialogTitle>
+            <AlertDialogDescription>
+              Remove {deletingProvider?.provider_id}? Accounts that sign in
+              through it lose that method.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={removeProvider.isPending}
+              onClick={() => {
+                if (deletingProvider) {
+                  removeProvider.mutate(deletingProvider.id)
+                }
               }}
             >
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="provider-kind">Kind</Label>
-                <Select
-                  value={providerForm.kind}
-                  onValueChange={(value) =>
-                    setProviderForm({ ...providerForm, kind: value })
-                  }
-                >
-                  <SelectTrigger id="provider-kind" className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {PROVIDER_KINDS.map((kind) => (
-                      <SelectItem key={kind} value={kind}>
-                        {kind}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="provider-id">Provider id</Label>
-                <Input
-                  id="provider-id"
-                  required
-                  value={providerForm.providerId}
-                  onChange={(event) =>
-                    setProviderForm({
-                      ...providerForm,
-                      providerId: event.target.value,
-                    })
-                  }
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="provider-issuer">Issuer URL</Label>
-                <Input
-                  id="provider-issuer"
-                  value={providerForm.issuer}
-                  onChange={(event) =>
-                    setProviderForm({
-                      ...providerForm,
-                      issuer: event.target.value,
-                    })
-                  }
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="provider-client-id">Client id</Label>
-                <Input
-                  id="provider-client-id"
-                  required
-                  value={providerForm.clientId}
-                  onChange={(event) =>
-                    setProviderForm({
-                      ...providerForm,
-                      clientId: event.target.value,
-                    })
-                  }
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="provider-client-secret">Client secret</Label>
-                <Input
-                  id="provider-client-secret"
-                  type="password"
-                  required
-                  value={providerForm.clientSecret}
-                  onChange={(event) =>
-                    setProviderForm({
-                      ...providerForm,
-                      clientSecret: event.target.value,
-                    })
-                  }
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="provider-callback-url">Callback URL</Label>
-                <Input
-                  id="provider-callback-url"
-                  required
-                  value={providerForm.callbackUrl}
-                  onChange={(event) =>
-                    setProviderForm({
-                      ...providerForm,
-                      callbackUrl: event.target.value,
-                    })
-                  }
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="provider-scopes">
-                  Scopes (comma-separated)
-                </Label>
-                <Input
-                  id="provider-scopes"
-                  value={providerForm.scopes}
-                  onChange={(event) =>
-                    setProviderForm({
-                      ...providerForm,
-                      scopes: event.target.value,
-                    })
-                  }
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="provider-organization">
-                  Organization id (for organization-scoped providers)
-                </Label>
-                <Input
-                  id="provider-organization"
-                  value={providerForm.organizationId}
-                  onChange={(event) =>
-                    setProviderForm({
-                      ...providerForm,
-                      organizationId: event.target.value,
-                    })
-                  }
-                />
-              </div>
-              <label
-                htmlFor="provider-enabled"
-                className="flex items-center gap-2 text-sm"
-              >
-                <Switch
-                  id="provider-enabled"
-                  checked={providerForm.enabled}
-                  onCheckedChange={(checked) =>
-                    setProviderForm({ ...providerForm, enabled: checked })
-                  }
-                />
-                Enable provider
-              </label>
-              <DialogFooter>
-                <Button type="submit" disabled={saveProvider.isPending}>
-                  {saveProvider.isPending ? "Saving" : "Save provider"}
-                </Button>
-              </DialogFooter>
-            </form>
-          </DialogContent>
-        </Dialog>
-      ) : null}
+              Remove
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <LdapSettingsTab />
       <LoginThrottleSettingsTab />

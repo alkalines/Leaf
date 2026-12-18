@@ -10,7 +10,7 @@ use domain_media::{
     Architecture, Distribution, DistributionId, Iso, IsoId, MediaGroup, MediaGroupId, MediaSource,
     Template, TemplateFormat, TemplateId,
 };
-use http_core::{Actor, ApiError, AppState, Page, PageQuery};
+use http_core::{Actor, ApiError, AppState, Page, SearchPageQuery};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
 use serde::{Deserialize, Serialize};
@@ -195,6 +195,14 @@ pub struct CreateDistribution {
     get,
     path = "/api/v1/templates",
     operation_id = "listTemplates",
+    params(
+        ("distribution" = Option<String>, Query, description = "Only templates of this distribution"),
+        ("architecture" = Option<String>, Query, description = "Only templates of this architecture"),
+        ("node_id" = Option<String>, Query, description = "Only templates available on this node"),
+        ("page" = Option<u64>, Query, description = "The 1-based page number"),
+        ("per_page" = Option<u64>, Query, description = "Items per page, at most 100"),
+        ("search" = Option<String>, Query, description = "Case-insensitive text matched against the template name, distribution, version, or architecture")
+    ),
     responses((status = 200, body = http_core::PageOf<TemplateView>), (status = 401, description = "no session"))
 )]
 pub async fn list_templates(
@@ -225,7 +233,12 @@ pub async fn list_templates(
         .map_err(ApiError::from)?;
     let views = templates.iter().map(template_view).collect();
 
-    Ok(Json(query.page.paginate(views)))
+    Ok(Json(query.page.filter_and_paginate(views, |view| {
+        format!(
+            "{} {} {} {}",
+            view.name, view.distribution, view.version, view.architecture
+        )
+    })))
 }
 
 /// The list filters of `GET /templates`.
@@ -239,7 +252,7 @@ pub struct TemplateQuery {
     pub node_id: Option<String>,
     /// The page to read.
     #[serde(flatten)]
-    pub page: PageQuery,
+    pub page: SearchPageQuery,
 }
 
 /// `POST /templates`: register a template.
@@ -405,21 +418,24 @@ pub struct DeleteTemplateQuery {
     get,
     path = "/api/v1/isos",
     operation_id = "listIsos",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<IsoView>), (status = 401, description = "no session"))
 )]
 pub async fn list_isos(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<IsoView>>, ApiError> {
     let isos = state
         .media
         .list_isos(Some(actor.user_id), actor.is_admin())
         .await
         .map_err(ApiError::from)?;
-    let views = isos.iter().map(iso_view).collect();
+    let views: Vec<IsoView> = isos.iter().map(iso_view).collect();
 
-    Ok(Json(query.0.paginate(views)))
+    Ok(Json(query.0.filter_and_paginate(views, |view| {
+        format!("{} {} {}", view.name, view.distribution, view.architecture)
+    })))
 }
 
 /// `POST /isos`: register an ISO.
@@ -520,18 +536,21 @@ pub async fn delete_iso(
     get,
     path = "/api/v1/media-groups",
     operation_id = "listMediaGroups",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<MediaGroupView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_media_groups(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<MediaGroupView>>, ApiError> {
     actor.require(Permission::MediaList)?;
     let groups = state.media.list_groups().await.map_err(ApiError::from)?;
-    let views = groups.iter().map(group_view).collect();
+    let views: Vec<MediaGroupView> = groups.iter().map(group_view).collect();
 
-    Ok(Json(query.0.paginate(views)))
+    Ok(Json(
+        query.0.filter_and_paginate(views, |view| view.name.clone()),
+    ))
 }
 
 /// `POST /media-groups`: create a media group.
@@ -625,12 +644,13 @@ pub async fn delete_media_group(
     get,
     path = "/api/v1/distributions",
     operation_id = "listDistributions",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<DistributionView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_distributions(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<DistributionView>>, ApiError> {
     actor.require(Permission::MediaList)?;
     let distributions = state
@@ -638,9 +658,11 @@ pub async fn list_distributions(
         .list_distributions()
         .await
         .map_err(ApiError::from)?;
-    let views = distributions.iter().map(distribution_view).collect();
+    let views: Vec<DistributionView> = distributions.iter().map(distribution_view).collect();
 
-    Ok(Json(query.0.paginate(views)))
+    Ok(Json(query.0.filter_and_paginate(views, |view| {
+        format!("{} {} {}", view.name, view.family, view.version)
+    })))
 }
 
 /// `POST /distributions`: create an OS distribution.

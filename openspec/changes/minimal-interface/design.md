@@ -183,6 +183,20 @@ Rename System to Settings and reduce it to four sections:
 - **Why:** a single global DNS/gateway setting is wrong on a multi-node, multi-region fleet; IP groups carry the local network parameters.
 - **Alternative rejected:** a separate global DNS setting or a UI-only range filler that loops one request per address. A range endpoint is atomic and idempotent for large ranges.
 
+### 13. Server-driven admin data grids with sheet forms
+
+Replace the two client-side grid shells (`DataGridCard` and the read-only `DataTable` in `features/admin/kit.tsx`) with one admin `ResourceTable` that reads a server page instead of a fully-loaded array. The table is a client of the resource's own endpoint; there is no generic `/api/query` endpoint.
+
+- **Dedicated endpoints:** each list screen passes a typed query function that calls its resource's endpoint (for example `GET /api/v1/users`, `GET /api/v1/nodes`, `GET /api/v1/admin/servers`) with `page`, `per_page`, `search`, and resource filters. The frontend never composes an ad-hoc query language or calls another resource's route.
+- **Query contract:** `http-core` exposes a `SearchPageQuery` (`page`, `per_page`, `search`) whose `IntoParams` derive is declared in each list route's `utoipa::path` `params(...)`, so the generated OpenAPI client carries the parameters. `per_page` keeps the existing default of 25 and cap of 100; `search` is trimmed and matched case-insensitively.
+- **Security checkpoints stay per endpoint:** every list route keeps its permission extractor (`actor.require(Permission::…)`), its visibility scoping (owner, organization, node visibility), and its audit context. Search filters only rows already inside that scope, so a search term cannot widen what the caller may see. Sorting, where offered, uses an explicit column allowlist per endpoint.
+- **SQL push-down:** the persistence adapters apply `LIMIT`/`OFFSET` and the search predicate in the query and return the total with the rows, so the database does the work instead of the HTTP layer slicing a fully loaded vector. Routes that still slice in memory stay correct but move to the pushed-down repository method.
+- **Row actions and sheets:** rows render a `…` `DropdownMenu` (the existing `UserRowActions` pattern) with the permitted actions and Delete last, guarded by the shared `AlertDialog`. Create and Edit open a side `Sheet` (new shadcn primitive on the same `radix-ui` Dialog package) from an Add button in the list header; the always-visible inline `FormRow` stacks are removed.
+- **Stable columns:** screens memoize their `columns` array with `useMemo`. TanStack Table v9 re-models rows whenever the column array identity changes, which remounts row DOM and drops focus; a stable reference keeps rows in place across unrelated re-renders.
+- **Why:** the current screens fetch the whole collection, ignore the response `meta`, and silently show only the first 25 rows; moving paging, search, and totals to each resource's endpoint fixes the truncation and keeps authorization in the backend where the rules live.
+- **Alternative rejected:** a generic query endpoint that takes table, fields, and filters. It concentrates authorization in one dispatcher and invites scope leaks; dedicated endpoints keep each permission and visibility check beside the resource it protects.
+- **Verification:** component tests drive the mocked HTTP surface and assert the requests carry `page`, `per_page`, and `search` and that the grid renders the server total; backend router tests assert search stays within the caller's scope; `just verify` gates the change.
+
 ## Risks / Trade-offs
 
 - [Re-adding shadcn components overwrites `components/ui` restyles] → Keep the styling in tokens where possible, note in `docs/agents/interface.md` that `components/ui` is customized, and install the ReUI chart components from `add-node-monitoring` after this base lands, re-checking the token mapping.

@@ -8,7 +8,8 @@ use axum::{Json, Router};
 use domain_access::Permission;
 use domain_sso::{IdentityProvider, LinkedIdentity, PasskeyCredential, ProviderKind};
 use http_core::{
-    Actor, ApiError, AppState, CurrentUser, Page, PageQuery, SESSION_DEVICE_KEY, SESSION_USER_KEY,
+    Actor, ApiError, AppState, CurrentUser, Page, SESSION_DEVICE_KEY, SESSION_USER_KEY,
+    SearchPageQuery,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{IdentityProviderId, OrganizationId, PasskeyId, UserId};
@@ -224,18 +225,21 @@ pub struct PasskeyView {
     get,
     path = "/api/v1/sso/providers",
     operation_id = "listSsoProviders",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<ProviderView>), (status = 403, description = "refused"))
 )]
 pub async fn list_providers(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<ProviderView>>, ApiError> {
     actor.require(Permission::SsoList)?;
     let providers = state.sso.list_providers().await.map_err(ApiError::from)?;
     let views: Vec<ProviderView> = providers.iter().map(provider_view).collect();
 
-    Ok(Json(query.0.paginate(views)))
+    Ok(Json(query.0.filter_and_paginate(views, |view| {
+        format!("{} {}", view.provider_id, view.kind)
+    })))
 }
 
 /// `POST /sso/providers`: create a provider configuration.

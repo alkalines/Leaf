@@ -1,32 +1,70 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import {
   createDistribution,
   createTemplate,
+  type DistributionView,
   deleteDistribution,
   deleteTemplate,
-  listDistributions,
-  listTemplates,
   type MediaGroupView,
   type TemplateView,
 } from "@/client"
-import { DataGridCard } from "@/components/data-grid"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  DataTable,
-  Field,
-  FormRow,
-  Section,
-  SelectInput,
-  SelectOption,
-  useAction,
-  useList,
-  useText,
-} from "@/features/admin/kit"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { FormSheet } from "@/features/admin/form-sheet"
+import { SelectInput, SelectOption } from "@/features/admin/kit"
+import { fetchPage } from "@/features/admin/query"
+import { ResourceTable, RowActions } from "@/features/admin/resource-table"
 import { OsArtwork } from "./os-artwork"
+
+type TemplateDraft = {
+  name: string
+  distribution: string
+  version: string
+  architecture: string
+  format: string
+  source: string
+  mediaGroup: string
+}
+
+const emptyTemplateDraft: TemplateDraft = {
+  name: "",
+  distribution: "",
+  version: "",
+  architecture: "x86_64",
+  format: "qcow2",
+  source: "",
+  mediaGroup: "",
+}
+
+type DistributionDraft = {
+  name: string
+  family: string
+  version: string
+  architecture: string
+}
+
+const emptyDistributionDraft: DistributionDraft = {
+  name: "",
+  family: "",
+  version: "",
+  architecture: "x86_64",
+}
 
 /// OS templates and their distributions, stacked without a page header.
 export function AdminMediaTemplatesSections({
@@ -34,325 +72,562 @@ export function AdminMediaTemplatesSections({
 }: {
   groups: MediaGroupView[]
 }) {
-  const templates = useList(["media", "templates"], async () => {
-    const { data } = await listTemplates({ throwOnError: true })
-
-    return data?.data ?? []
-  })
-  const distributions = useList(["media", "distributions"], async () => {
-    const { data } = await listDistributions({ throwOnError: true })
-
-    return data?.data ?? []
-  })
-
-  const invalidate = [
-    ["media", "templates"],
-    ["media", "distributions"],
-  ]
-
-  const removeTemplate = useAction(
-    (id: string) => deleteTemplate({ path: { id }, throwOnError: true }),
-    invalidate,
+  const queryClient = useQueryClient()
+  const [templateDraft, setTemplateDraft] =
+    useState<TemplateDraft>(emptyTemplateDraft)
+  const [creatingTemplate, setCreatingTemplate] = useState(false)
+  const [deletingTemplate, setDeletingTemplate] = useState<TemplateView | null>(
+    null,
   )
-  const removeDistribution = useAction(
-    (id: string) => deleteDistribution({ path: { id }, throwOnError: true }),
-    invalidate,
+  const [distDraft, setDistDraft] = useState<DistributionDraft>(
+    emptyDistributionDraft,
   )
+  const [creatingDistribution, setCreatingDistribution] = useState(false)
+  const [deletingDistribution, setDeletingDistribution] =
+    useState<DistributionView | null>(null)
 
-  const [templateName, setTemplateName] = useState("")
-  const [templateDist, setTemplateDist] = useState("")
-  const [templateVersion, setTemplateVersion] = useState("")
-  const [templateArch, setTemplateArch] = useState("x86_64")
-  const [templateFormat, setTemplateFormat] = useState("qcow2")
-  const [templateSource, setTemplateSource] = useState("")
-  const [templateGroup, setTemplateGroup] = useState("")
-
-  const createTemplateAction = useAction(async () => {
-    await createTemplate({
-      body: {
-        name: templateName,
-        distribution: templateDist,
-        version: templateVersion,
-        architecture: templateArch,
-        format: templateFormat,
-        source: templateSource,
-        source_kind: "url",
-        media_group: templateGroup === "" ? null : templateGroup,
-      },
-      throwOnError: true,
+  const invalidate = () => {
+    void queryClient.invalidateQueries({ queryKey: ["media", "templates"] })
+    void queryClient.invalidateQueries({
+      queryKey: ["media", "distributions"],
     })
-  }, invalidate)
+  }
 
-  const [distName, setDistName] = useText()
-  const [distFamily, setDistFamily] = useText()
-  const [distVersion, setDistVersion] = useText()
-  const [distArch, setDistArch] = useText("x86_64")
-  const createDist = useAction(async () => {
-    await createDistribution({
-      body: {
-        name: distName,
-        family: distFamily,
-        version: distVersion,
-        architecture: distArch,
+  const createTemplateAction = useMutation({
+    mutationFn: async () => {
+      await createTemplate({
+        body: {
+          name: templateDraft.name,
+          distribution: templateDraft.distribution,
+          version: templateDraft.version,
+          architecture: templateDraft.architecture,
+          format: templateDraft.format,
+          source: templateDraft.source,
+          source_kind: "url",
+          media_group:
+            templateDraft.mediaGroup === "" ? null : templateDraft.mediaGroup,
+        },
+        throwOnError: true,
+      })
+    },
+    onSuccess: () => {
+      setCreatingTemplate(false)
+      setTemplateDraft(emptyTemplateDraft)
+      invalidate()
+    },
+  })
+
+  const removeTemplate = useMutation({
+    mutationFn: (id: string) =>
+      deleteTemplate({ path: { id }, throwOnError: true }),
+    onSuccess: () => {
+      setDeletingTemplate(null)
+      invalidate()
+    },
+  })
+
+  const createDist = useMutation({
+    mutationFn: async () => {
+      await createDistribution({
+        body: {
+          name: distDraft.name,
+          family: distDraft.family,
+          version: distDraft.version,
+          architecture: distDraft.architecture,
+        },
+        throwOnError: true,
+      })
+    },
+    onSuccess: () => {
+      setCreatingDistribution(false)
+      setDistDraft(emptyDistributionDraft)
+      invalidate()
+    },
+  })
+
+  const removeDistribution = useMutation({
+    mutationFn: (id: string) =>
+      deleteDistribution({ path: { id }, throwOnError: true }),
+    onSuccess: () => {
+      setDeletingDistribution(null)
+      invalidate()
+    },
+  })
+
+  const templateColumns = useMemo<ColumnDef<DataGridFeatures, TemplateView>[]>(
+    () => [
+      {
+        accessorKey: "name",
+        id: "name",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Name" column={column} visibility />
+        ),
+        cell: ({ row }) => (
+          <div className="flex items-center gap-2">
+            <OsArtwork
+              distribution={row.original.distribution}
+              mediaGroupArtwork={
+                groups.find((group) => group.id === row.original.media_group)
+                  ?.artwork
+              }
+            />
+            <span className="font-medium">{row.original.name}</span>
+          </div>
+        ),
+        minSize: 180,
+        enableSorting: true,
+        enableHiding: false,
+        enableResizing: true,
       },
-      throwOnError: true,
-    })
-  }, invalidate)
-
-  const columns: ColumnDef<DataGridFeatures, TemplateView>[] = [
-    {
-      accessorKey: "name",
-      id: "name",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="Name" column={column} visibility />
-      ),
-      cell: ({ row }) => (
-        <div className="flex items-center gap-2">
-          <OsArtwork
-            distribution={row.original.distribution}
-            mediaGroupArtwork={
-              groups.find((group) => group.id === row.original.media_group)
-                ?.artwork
-            }
+      {
+        id: "distribution",
+        header: ({ column }) => (
+          <DataGridColumnHeader
+            title="Distribution"
+            column={column}
+            visibility
           />
-          <span className="font-medium">{row.original.name}</span>
-        </div>
-      ),
-      minSize: 180,
-      enableSorting: true,
-      enableHiding: false,
-      enableResizing: true,
-    },
-    {
-      id: "distribution",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="Distribution" column={column} visibility />
-      ),
-      cell: ({ row }) => row.original.distribution,
-      enableSorting: false,
-      enableHiding: true,
-      enableResizing: false,
-    },
-    {
-      id: "version",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="Version" column={column} visibility />
-      ),
-      cell: ({ row }) => row.original.version,
-      enableSorting: false,
-      enableHiding: true,
-      enableResizing: false,
-    },
-    {
-      id: "architecture",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="Architecture" column={column} visibility />
-      ),
-      cell: ({ row }) => row.original.architecture,
-      enableSorting: false,
-      enableHiding: true,
-      enableResizing: false,
-    },
-    {
-      id: "format",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="Format" column={column} visibility />
-      ),
-      cell: ({ row }) => row.original.format,
-      enableSorting: false,
-      enableHiding: true,
-      enableResizing: false,
-    },
-    {
-      id: "media-group",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="Media group" column={column} visibility />
-      ),
-      cell: ({ row }) =>
-        groups.find((group) => group.id === row.original.media_group)?.name ??
-        "—",
-      enableSorting: false,
-      enableHiding: true,
-      enableResizing: false,
-    },
-    {
-      id: "status",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="Status" column={column} visibility />
-      ),
-      cell: ({ row }) => (
-        <Badge variant={row.original.enabled ? "default" : "outline"}>
-          {row.original.status}
-        </Badge>
-      ),
-      enableSorting: false,
-      enableHiding: true,
-      enableResizing: false,
-    },
-    {
-      id: "actions",
-      header: "",
-      cell: ({ row }) => (
-        <Button
-          variant="destructive"
-          size="sm"
-          disabled={removeTemplate.isPending}
-          onClick={() => removeTemplate.mutate(row.original.id)}
-        >
-          Delete
-        </Button>
-      ),
-      enableSorting: false,
-      enableHiding: true,
-      enableResizing: false,
-    },
-  ]
+        ),
+        cell: ({ row }) => row.original.distribution,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "version",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Version" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.version,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "architecture",
+        header: ({ column }) => (
+          <DataGridColumnHeader
+            title="Architecture"
+            column={column}
+            visibility
+          />
+        ),
+        cell: ({ row }) => row.original.architecture,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "format",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Format" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.format,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "media-group",
+        header: ({ column }) => (
+          <DataGridColumnHeader
+            title="Media group"
+            column={column}
+            visibility
+          />
+        ),
+        cell: ({ row }) =>
+          groups.find((group) => group.id === row.original.media_group)?.name ??
+          "—",
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "status",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Status" column={column} visibility />
+        ),
+        cell: ({ row }) => (
+          <Badge variant={row.original.enabled ? "default" : "outline"}>
+            {row.original.status}
+          </Badge>
+        ),
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "actions",
+        header: () => null,
+        cell: ({ row }) => (
+          <RowActions
+            label={row.original.name}
+            actions={[
+              {
+                label: "Delete",
+                destructive: true,
+                onSelect: () => setDeletingTemplate(row.original),
+              },
+            ]}
+          />
+        ),
+        size: 56,
+        enableSorting: false,
+        enableHiding: false,
+        enableResizing: false,
+      },
+    ],
+    [groups],
+  )
+
+  const distributionColumns = useMemo<
+    ColumnDef<DataGridFeatures, DistributionView>[]
+  >(
+    () => [
+      {
+        accessorKey: "name",
+        id: "name",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Name" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.name,
+        enableSorting: true,
+        enableHiding: false,
+        enableResizing: true,
+      },
+      {
+        accessorKey: "family",
+        id: "family",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Family" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.family,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        accessorKey: "version",
+        id: "version",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Version" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.version,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        accessorKey: "architecture",
+        id: "architecture",
+        header: ({ column }) => (
+          <DataGridColumnHeader
+            title="Architecture"
+            column={column}
+            visibility
+          />
+        ),
+        cell: ({ row }) => row.original.architecture,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "actions",
+        header: () => null,
+        cell: ({ row }) => (
+          <RowActions
+            label={row.original.name}
+            actions={[
+              {
+                label: "Delete",
+                destructive: true,
+                onSelect: () => setDeletingDistribution(row.original),
+              },
+            ]}
+          />
+        ),
+        size: 56,
+        enableSorting: false,
+        enableHiding: false,
+        enableResizing: false,
+      },
+    ],
+    [],
+  )
 
   return (
     <>
-      <Section
+      <ResourceTable
         title="OS Templates"
         description="OS templates used to create and rebuild servers."
-        error={
-          templates.error ?? createTemplateAction.error ?? removeTemplate.error
+        columns={templateColumns}
+        getRowId={(template) => template.id}
+        queryKey={["media", "templates"]}
+        query={(request) =>
+          fetchPage<TemplateView>("/api/v1/templates", request)
         }
-      >
-        <FormRow
-          submit="Add template"
-          pending={createTemplateAction.isPending}
-          onSubmit={() => createTemplateAction.mutate(undefined)}
-        >
-          <Field
-            id="template-name"
-            label="Name"
-            value={templateName}
-            onChange={setTemplateName}
-            required
-          />
-          <Field
-            id="template-distribution"
-            label="Distribution"
-            value={templateDist}
-            onChange={setTemplateDist}
-            required
-          />
-          <Field
-            id="template-version"
-            label="Version"
-            value={templateVersion}
-            onChange={setTemplateVersion}
-            required
-          />
-          <Field
-            id="template-architecture"
-            label="Architecture"
-            value={templateArch}
-            onChange={setTemplateArch}
-            required
-          />
-          <Field
-            id="template-format"
-            label="Format"
-            value={templateFormat}
-            onChange={setTemplateFormat}
-            required
-          />
-          <Field
-            id="template-source"
-            label="Source"
-            value={templateSource}
-            onChange={setTemplateSource}
-            required
-          />
-          <div className="flex flex-col gap-1.5">
-            <SelectInput
-              id="template-media-group"
-              value={templateGroup}
-              onChange={setTemplateGroup}
-            >
-              <SelectOption value="">No media group</SelectOption>
-              {groups.map((group) => (
-                <SelectOption key={group.id} value={group.id}>
-                  {group.name}
-                </SelectOption>
-              ))}
-            </SelectInput>
-          </div>
-        </FormRow>
-        <DataGridCard
-          title="Template library"
-          description="OS templates with automatic artwork and media group overrides."
-          columns={columns}
-          data={templates.data ?? []}
-          getRowId={(row) => row.id}
-        />
-      </Section>
+        searchPlaceholder="Search templates…"
+        actions={
+          <Button
+            onClick={() => {
+              setTemplateDraft(emptyTemplateDraft)
+              setCreatingTemplate(true)
+            }}
+          >
+            Add template
+          </Button>
+        }
+      />
 
-      <Section
+      <ResourceTable
         title="Distributions"
         description="Distribution metadata attached to templates."
-        error={
-          distributions.error ?? createDist.error ?? removeDistribution.error
+        columns={distributionColumns}
+        getRowId={(distribution) => distribution.id}
+        queryKey={["media", "distributions"]}
+        query={(request) =>
+          fetchPage<DistributionView>("/api/v1/distributions", request)
         }
+        searchPlaceholder="Search distributions…"
+        actions={
+          <Button
+            onClick={() => {
+              setDistDraft(emptyDistributionDraft)
+              setCreatingDistribution(true)
+            }}
+          >
+            Add distribution
+          </Button>
+        }
+      />
+
+      <FormSheet
+        open={creatingTemplate}
+        onOpenChange={setCreatingTemplate}
+        title="Add template"
+        description="Register an OS template."
+        submitLabel="Add"
+        pending={createTemplateAction.isPending}
+        error={createTemplateAction.error}
+        onSubmit={() => createTemplateAction.mutate()}
       >
-        <FormRow
-          submit="Add distribution"
-          pending={createDist.isPending}
-          onSubmit={() => createDist.mutate(undefined)}
-        >
-          <Field
-            id="dist-name"
-            label="Name"
-            value={distName}
-            onChange={setDistName}
-            required
-          />
-          <Field
-            id="dist-family"
-            label="Family"
-            value={distFamily}
-            onChange={setDistFamily}
-            required
-          />
-          <Field
-            id="dist-version"
-            label="Version"
-            value={distVersion}
-            onChange={setDistVersion}
-            required
-          />
-          <Field
-            id="dist-architecture"
-            label="Architecture"
-            value={distArch}
-            onChange={setDistArch}
-            required
-          />
-        </FormRow>
-        <DataTable
-          rows={distributions.data ?? []}
-          rowKey={(row) => row.id}
-          columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Family", render: (row) => row.family },
-            { header: "Version", render: (row) => row.version },
-            { header: "Architecture", render: (row) => row.architecture },
-            {
-              header: "",
-              render: (row) => (
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  disabled={removeDistribution.isPending}
-                  onClick={() => removeDistribution.mutate(row.id)}
-                >
-                  Delete
-                </Button>
-              ),
-            },
-          ]}
+        <TemplateFields
+          idPrefix="template"
+          draft={templateDraft}
+          groups={groups}
+          onChange={setTemplateDraft}
         />
-      </Section>
+      </FormSheet>
+
+      <FormSheet
+        open={creatingDistribution}
+        onOpenChange={setCreatingDistribution}
+        title="Add distribution"
+        description="Attach distribution metadata to templates."
+        submitLabel="Add"
+        pending={createDist.isPending}
+        error={createDist.error}
+        onSubmit={() => createDist.mutate()}
+      >
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="dist-name">Name</Label>
+          <Input
+            id="dist-name"
+            required
+            value={distDraft.name}
+            onChange={(event) =>
+              setDistDraft({ ...distDraft, name: event.target.value })
+            }
+          />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="dist-family">Family</Label>
+          <Input
+            id="dist-family"
+            required
+            value={distDraft.family}
+            onChange={(event) =>
+              setDistDraft({ ...distDraft, family: event.target.value })
+            }
+          />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="dist-version">Version</Label>
+          <Input
+            id="dist-version"
+            required
+            value={distDraft.version}
+            onChange={(event) =>
+              setDistDraft({ ...distDraft, version: event.target.value })
+            }
+          />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="dist-architecture">Architecture</Label>
+          <Input
+            id="dist-architecture"
+            required
+            value={distDraft.architecture}
+            onChange={(event) =>
+              setDistDraft({ ...distDraft, architecture: event.target.value })
+            }
+          />
+        </div>
+      </FormSheet>
+
+      <AlertDialog
+        open={deletingTemplate !== null}
+        onOpenChange={(open) => !open && setDeletingTemplate(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete template</AlertDialogTitle>
+            <AlertDialogDescription>
+              Delete {deletingTemplate?.name}? Servers built from it are
+              unaffected.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={removeTemplate.isPending}
+              onClick={() => {
+                if (deletingTemplate) removeTemplate.mutate(deletingTemplate.id)
+              }}
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={deletingDistribution !== null}
+        onOpenChange={(open) => !open && setDeletingDistribution(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete distribution</AlertDialogTitle>
+            <AlertDialogDescription>
+              Delete {deletingDistribution?.name}? Templates that reference it
+              lose their artwork.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={removeDistribution.isPending}
+              onClick={() => {
+                if (deletingDistribution) {
+                  removeDistribution.mutate(deletingDistribution.id)
+                }
+              }}
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  )
+}
+
+function TemplateFields({
+  idPrefix,
+  draft,
+  groups,
+  onChange,
+}: {
+  idPrefix: string
+  draft: TemplateDraft
+  groups: MediaGroupView[]
+  onChange: (draft: TemplateDraft) => void
+}) {
+  return (
+    <>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor={`${idPrefix}-name`}>Name</Label>
+        <Input
+          id={`${idPrefix}-name`}
+          required
+          value={draft.name}
+          onChange={(event) => onChange({ ...draft, name: event.target.value })}
+        />
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor={`${idPrefix}-distribution`}>Distribution</Label>
+        <Input
+          id={`${idPrefix}-distribution`}
+          required
+          value={draft.distribution}
+          onChange={(event) =>
+            onChange({ ...draft, distribution: event.target.value })
+          }
+        />
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor={`${idPrefix}-version`}>Version</Label>
+        <Input
+          id={`${idPrefix}-version`}
+          required
+          value={draft.version}
+          onChange={(event) =>
+            onChange({ ...draft, version: event.target.value })
+          }
+        />
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor={`${idPrefix}-architecture`}>Architecture</Label>
+        <Input
+          id={`${idPrefix}-architecture`}
+          required
+          value={draft.architecture}
+          onChange={(event) =>
+            onChange({ ...draft, architecture: event.target.value })
+          }
+        />
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor={`${idPrefix}-format`}>Format</Label>
+        <Input
+          id={`${idPrefix}-format`}
+          required
+          value={draft.format}
+          onChange={(event) =>
+            onChange({ ...draft, format: event.target.value })
+          }
+        />
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor={`${idPrefix}-source`}>Source</Label>
+        <Input
+          id={`${idPrefix}-source`}
+          required
+          value={draft.source}
+          onChange={(event) =>
+            onChange({ ...draft, source: event.target.value })
+          }
+        />
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor={`${idPrefix}-media-group`}>Media group</Label>
+        <SelectInput
+          id={`${idPrefix}-media-group`}
+          value={draft.mediaGroup}
+          onChange={(value) => onChange({ ...draft, mediaGroup: value })}
+        >
+          <SelectOption value="">No media group</SelectOption>
+          {groups.map((group) => (
+            <SelectOption key={group.id} value={group.id}>
+              {group.name}
+            </SelectOption>
+          ))}
+        </SelectInput>
+      </div>
     </>
   )
 }

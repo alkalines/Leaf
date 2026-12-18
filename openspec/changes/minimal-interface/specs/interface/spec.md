@@ -75,6 +75,48 @@ Administration routes SHALL render a dedicated shell that replaces the normal si
 - **WHEN** a non-administrator navigates to an administration route
 - **THEN** the interface redirects them to the normal dashboard without rendering the administration shell
 
+### Requirement: Server-driven data grids
+Administration data lists SHALL read their rows from the resource's dedicated endpoint with server-side pagination, search, and filters. Each request SHALL carry the page, page size, and search term, and the grid SHALL show the total reported by the response metadata. A list SHALL NOT truncate to the first server page or paginate a fully loaded collection in the browser.
+
+#### Scenario: More rows than one page
+- **WHEN** an administrator opens a list with more rows than the page size
+- **THEN** the grid shows the first page and the total, and the next page is fetched from the server when requested
+
+#### Scenario: Search filters on the server
+- **WHEN** an administrator types a search term in a list toolbar
+- **THEN** the grid requests the list with the search term and shows only matching rows from the server
+
+#### Scenario: Search stays inside the caller's scope
+- **WHEN** a caller searches a list for a row they are not allowed to see
+- **THEN** the response omits that row and the list only returns rows the caller may read
+
+#### Scenario: No generic query endpoint
+- **WHEN** a screen queries a resource list
+- **THEN** it calls that resource's own endpoint, which enforces the permission and visibility rules for that resource
+
+### Requirement: Row actions and sheet forms
+Administration lists SHALL place row-specific actions in a per-row overflow menu and SHALL place create and edit forms in a side sheet opened from an add button in the list header. Deleting SHALL ask for confirmation in a dialog before the request is sent. A list SHALL NOT render a row of inline action buttons or an always-visible add form above the grid.
+
+#### Scenario: Row overflow menu
+- **WHEN** an administrator opens a row's overflow menu
+- **THEN** the permitted actions for that row appear, and Delete is the last item
+
+#### Scenario: Add opens a sheet
+- **WHEN** an administrator chooses the add button in a list header
+- **THEN** a side sheet opens with the create form, and saving closes the sheet and refreshes the list
+
+#### Scenario: Edit opens the same sheet
+- **WHEN** an administrator chooses Edit in a row's overflow menu
+- **THEN** the side sheet opens prefilled with that row's values and saving updates it
+
+#### Scenario: Delete confirms first
+- **WHEN** an administrator chooses Delete in a row's overflow menu
+- **THEN** a confirmation dialog appears and the row is removed only after confirming
+
+#### Scenario: Actions follow permissions
+- **WHEN** an administrator lacks the permission for an action
+- **THEN** that action is not offered in the row menu or the list header
+
 ## MODIFIED Requirements
 
 ### Requirement: Shared interface primitives

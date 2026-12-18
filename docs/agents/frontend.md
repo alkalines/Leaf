@@ -24,7 +24,7 @@ src/
 - `src/components/interface/app-shell.tsx` renders the normal sidebar with the brand home link, bottom organization switcher, and icon-only account menu; Dashboard is reached through the brand link, not a sidebar entry.
 - `src/components/interface/admin-shell.tsx` renders the dedicated administration shell with collapsible category buttons, the brand link as the admin home, and Back to dashboard in the sidebar.
 - `src/components/admin/permissions.ts` owns the permission-filtered admin sections, categories, and root links. Categories are Infrastructure, Monitoring, Servers, Directory, Settings, and Billing; Audit Logs is a root link, and declared placeholders are inert.
-- `src/components/data-grid.tsx` and `DataTable` in `src/features/admin/kit.tsx` are the shared ReUI data grids; account and organization member rows show avatars, and Operating Systems rows show OS artwork with a media group override.
+- `src/features/admin/resource-table.tsx` owns the shared `ResourceTable` (server pagination, debounced search, `…` row actions) and `features/admin/form-sheet.tsx` owns the create/edit side sheet; each screen queries its own resource endpoint through `fetchPage` in `features/admin/query.ts`. Account and organization member rows show avatars, and Operating Systems rows show OS artwork with a media group override.
 
 ## Routes
 

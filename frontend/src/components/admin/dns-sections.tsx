@@ -1,60 +1,55 @@
-import { useState } from "react"
+import { useQuery } from "@tanstack/react-query"
+import type { ColumnDef } from "@tanstack/react-table"
+import { useMemo, useState } from "react"
 import {
   addDnsRecord,
   createDnsPlan,
   createDnsServer,
   createDnsZone,
   createDomainForwarding,
+  type DnsPlanView,
+  type DnsServerView,
+  type DnsZoneView,
   deleteDnsServer,
   deleteDnsZone,
   deleteDomainForwarding,
   enableReverseDns,
-  listDnsPlans,
-  listDnsServers,
-  listDnsZones,
-  listDomainForwardings,
+  type ForwardingView,
   removeDnsRecord,
   setDnsPtr,
   testDnsServer,
 } from "@/client"
+import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
+import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Label } from "@/components/ui/label"
+import { FormSheet } from "@/features/admin/form-sheet"
 import {
-  DataTable,
   Field,
   FormRow,
   Section,
   SelectInput,
   SelectOption,
   useAction,
-  useList,
   useText,
 } from "@/features/admin/kit"
+import { fetchPage } from "@/features/admin/query"
+import { ResourceTable, RowActions } from "@/features/admin/resource-table"
 
 /// DNS servers, plans, zones, records, reverse DNS, and domain forwarding,
 /// stacked for the Network screen.
 export function AdminDnsSections() {
-  const servers = useList(["dns", "servers"], async () => {
-    const { data } = await listDnsServers({ throwOnError: true })
-
-    return data?.data ?? []
-  })
-  const zones = useList(["dns", "zones"], async () => {
-    const { data } = await listDnsZones({ throwOnError: true })
-
-    return data?.data ?? []
-  })
-  const plans = useList(["dns", "plans"], async () => {
-    const { data } = await listDnsPlans({ throwOnError: true })
-
-    return data?.data ?? []
-  })
-  const forwardings = useList(["dns", "forwardings"], async () => {
-    const { data } = await listDomainForwardings({ throwOnError: true })
-
-    return data?.data ?? []
-  })
-
   const invalidate = [
     ["dns", "servers"],
     ["dns", "zones"],
@@ -82,12 +77,30 @@ export function AdminDnsSections() {
       }),
     invalidate,
   )
+
+  const zoneLookup = useQuery({
+    queryKey: [...["dns", "zones"], "lookup"],
+    queryFn: () =>
+      fetchPage<DnsZoneView>("/api/v1/dns-zones", {
+        page: 1,
+        perPage: 100,
+      }).then((page) => page.data),
+  })
+  const planLookup = useQuery({
+    queryKey: [...["dns", "plans"], "lookup"],
+    queryFn: () =>
+      fetchPage<DnsPlanView>("/api/v1/dns-plans", {
+        page: 1,
+        perPage: 100,
+      }).then((page) => page.data),
+  })
   const removeForwarding = useAction(
     (id: string) =>
       deleteDomainForwarding({ path: { id }, throwOnError: true }),
     invalidate,
   )
 
+  const [creatingServer, setCreatingServer] = useState(false)
   const [serverName, setServerName] = useText()
   const [serverAddress, setServerAddress] = useText()
   const [serverPort, setServerPort] = useText("3306")
@@ -106,8 +119,10 @@ export function AdminDnsSections() {
       },
       throwOnError: true,
     })
+    setCreatingServer(false)
   }, invalidate)
 
+  const [creatingPlan, setCreatingPlan] = useState(false)
   const [planName, setPlanName] = useText()
   const [planTtl, setPlanTtl] = useText("300")
   const [planZones, setPlanZones] = useText("10")
@@ -122,8 +137,10 @@ export function AdminDnsSections() {
       },
       throwOnError: true,
     })
+    setCreatingPlan(false)
   }, invalidate)
 
+  const [creatingZone, setCreatingZone] = useState(false)
   const [zoneDomain, setZoneDomain] = useText()
   const [zonePlan, setZonePlan] = useState("")
   const createZoneAction = useAction(async () => {
@@ -134,7 +151,35 @@ export function AdminDnsSections() {
       },
       throwOnError: true,
     })
+    setCreatingZone(false)
   }, invalidate)
+
+  const [creatingForwarding, setCreatingForwarding] = useState(false)
+  const [forwardDomain, setForwardDomain] = useText()
+  const [forwardServer, setForwardServer] = useText()
+  const [forwardTarget, setForwardTarget] = useText()
+  const [forwardPort, setForwardPort] = useText("80")
+  const [forwardProtocol, setForwardProtocol] = useText("http")
+  const createForwardingAction = useAction(async () => {
+    await createDomainForwarding({
+      body: {
+        domain: forwardDomain,
+        server_id: forwardServer,
+        target: forwardTarget,
+        port: Number(forwardPort),
+        protocol: forwardProtocol,
+      },
+      throwOnError: true,
+    })
+    setCreatingForwarding(false)
+  }, invalidate)
+
+  const [deletingServer, setDeletingServer] = useState<DnsServerView | null>(
+    null,
+  )
+  const [deletingZone, setDeletingZone] = useState<DnsZoneView | null>(null)
+  const [deletingForwarding, setDeletingForwarding] =
+    useState<ForwardingView | null>(null)
 
   const [recordZone, setRecordZone] = useState("")
   const [recordName, setRecordName] = useText()
@@ -173,260 +218,354 @@ export function AdminDnsSections() {
     })
   }, invalidate)
 
-  const [forwardDomain, setForwardDomain] = useText()
-  const [forwardServer, setForwardServer] = useText()
-  const [forwardTarget, setForwardTarget] = useText()
-  const [forwardPort, setForwardPort] = useText("80")
-  const [forwardProtocol, setForwardProtocol] = useText("http")
-  const createForwardingAction = useAction(async () => {
-    await createDomainForwarding({
-      body: {
-        domain: forwardDomain,
-        server_id: forwardServer,
-        target: forwardTarget,
-        port: Number(forwardPort),
-        protocol: forwardProtocol,
+  const serverColumns = useMemo<ColumnDef<DataGridFeatures, DnsServerView>[]>(
+    () => [
+      {
+        accessorKey: "name",
+        id: "name",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Name" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.name,
+        enableSorting: true,
+        enableHiding: false,
+        enableResizing: true,
       },
-      throwOnError: true,
-    })
-  }, invalidate)
+      {
+        accessorKey: "address",
+        id: "address",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Address" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.address,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        accessorKey: "port",
+        id: "port",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Port" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.port,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        accessorKey: "role",
+        id: "role",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Role" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.role,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "credentials",
+        header: ({ column }) => (
+          <DataGridColumnHeader
+            title="Credentials"
+            column={column}
+            visibility
+          />
+        ),
+        cell: ({ row }) => (row.original.has_credentials ? "stored" : "none"),
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "actions",
+        header: () => null,
+        cell: ({ row }) => (
+          <RowActions
+            label={row.original.name}
+            actions={[
+              {
+                label: "Test",
+                disabled: testServer.isPending,
+                onSelect: () => testServer.mutate(row.original.id),
+              },
+              {
+                label: "Delete",
+                destructive: true,
+                onSelect: () => setDeletingServer(row.original),
+              },
+            ]}
+          />
+        ),
+        size: 56,
+        enableSorting: false,
+        enableHiding: false,
+        enableResizing: false,
+      },
+    ],
+    [testServer.isPending, testServer.mutate],
+  )
+
+  const planColumns = useMemo<ColumnDef<DataGridFeatures, DnsPlanView>[]>(
+    () => [
+      {
+        accessorKey: "name",
+        id: "name",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Name" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.name,
+        enableSorting: true,
+        enableHiding: false,
+        enableResizing: true,
+      },
+      {
+        accessorKey: "default_ttl",
+        id: "ttl",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="TTL" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.default_ttl,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        accessorKey: "max_zones",
+        id: "zones",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Max zones" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.max_zones,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        accessorKey: "max_records_per_domain",
+        id: "records",
+        header: ({ column }) => (
+          <DataGridColumnHeader
+            title="Max records"
+            column={column}
+            visibility
+          />
+        ),
+        cell: ({ row }) => row.original.max_records_per_domain,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+    ],
+    [],
+  )
+
+  const zoneColumns = useMemo<ColumnDef<DataGridFeatures, DnsZoneView>[]>(
+    () => [
+      {
+        accessorKey: "domain",
+        id: "domain",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Domain" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.domain,
+        enableSorting: true,
+        enableHiding: false,
+        enableResizing: true,
+      },
+      {
+        accessorKey: "ttl",
+        id: "ttl",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="TTL" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.ttl,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "kind",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Kind" column={column} visibility />
+        ),
+        cell: ({ row }) => (row.original.reverse ? "reverse" : "forward"),
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "records",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Records" column={column} visibility />
+        ),
+        cell: ({ row }) => (
+          <span className="flex flex-col gap-1">
+            {row.original.records.map((record) => (
+              <span key={record.id} className="flex items-center gap-2">
+                {record.type} {record.name} {record.value}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={removeRecord.isPending}
+                  onClick={() =>
+                    removeRecord.mutate({
+                      id: row.original.id,
+                      recordId: record.id,
+                    })
+                  }
+                >
+                  Remove
+                </Button>
+              </span>
+            ))}
+          </span>
+        ),
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "actions",
+        header: () => null,
+        cell: ({ row }) => (
+          <RowActions
+            label={row.original.domain}
+            actions={[
+              {
+                label: "Delete",
+                destructive: true,
+                onSelect: () => setDeletingZone(row.original),
+              },
+            ]}
+          />
+        ),
+        size: 56,
+        enableSorting: false,
+        enableHiding: false,
+        enableResizing: false,
+      },
+    ],
+    [removeRecord.isPending, removeRecord.mutate],
+  )
+
+  const forwardingColumns = useMemo<
+    ColumnDef<DataGridFeatures, ForwardingView>[]
+  >(
+    () => [
+      {
+        accessorKey: "domain",
+        id: "domain",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Domain" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.domain,
+        enableSorting: true,
+        enableHiding: false,
+        enableResizing: true,
+      },
+      {
+        accessorKey: "target_url",
+        id: "target",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Target" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.target_url,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "protocol",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Protocol" column={column} visibility />
+        ),
+        cell: ({ row }) => (
+          <Badge variant="outline">{row.original.protocol}</Badge>
+        ),
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "actions",
+        header: () => null,
+        cell: ({ row }) => (
+          <RowActions
+            label={row.original.domain}
+            actions={[
+              {
+                label: "Delete",
+                destructive: true,
+                onSelect: () => setDeletingForwarding(row.original),
+              },
+            ]}
+          />
+        ),
+        size: 56,
+        enableSorting: false,
+        enableHiding: false,
+        enableResizing: false,
+      },
+    ],
+    [],
+  )
 
   return (
     <>
-      <Section
+      <ResourceTable
         title="DNS servers"
-        error={
-          servers.error ??
-          createServerAction.error ??
-          removeServer.error ??
-          testServer.error
+        columns={serverColumns}
+        getRowId={(row) => row.id}
+        queryKey={["dns", "servers"]}
+        query={(request) =>
+          fetchPage<DnsServerView>("/api/v1/dns-servers", request)
         }
-      >
-        <FormRow
-          submit="Add server"
-          pending={createServerAction.isPending}
-          onSubmit={() => createServerAction.mutate(undefined)}
-        >
-          <Field
-            id="dns-server-name"
-            label="Name"
-            value={serverName}
-            onChange={setServerName}
-            required
-          />
-          <Field
-            id="dns-server-address"
-            label="Address"
-            value={serverAddress}
-            onChange={setServerAddress}
-            required
-          />
-          <Field
-            id="dns-server-port"
-            label="Port"
-            type="number"
-            value={serverPort}
-            onChange={setServerPort}
-            required
-          />
-          <Field
-            id="dns-server-database"
-            label="Database"
-            value={serverDatabase}
-            onChange={setServerDatabase}
-            required
-          />
-          <Field
-            id="dns-server-username"
-            label="Username"
-            value={serverUsername}
-            onChange={setServerUsername}
-            required
-          />
-          <Field
-            id="dns-server-password"
-            label="Password"
-            type="password"
-            value={serverPassword}
-            onChange={setServerPassword}
-            required
-          />
-        </FormRow>
-        <DataTable
-          rows={servers.data ?? []}
-          rowKey={(row) => row.id}
-          columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "Address", render: (row) => row.address },
-            { header: "Port", render: (row) => row.port },
-            { header: "Role", render: (row) => row.role },
-            {
-              header: "Credentials",
-              render: (row) => (row.has_credentials ? "stored" : "none"),
-            },
-            {
-              header: "",
-              render: (row) => (
-                <span className="flex gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={testServer.isPending}
-                    onClick={() => testServer.mutate(row.id)}
-                  >
-                    Test
-                  </Button>
-                  <Button
-                    variant="destructive"
-                    size="sm"
-                    disabled={removeServer.isPending}
-                    onClick={() => removeServer.mutate(row.id)}
-                  >
-                    Delete
-                  </Button>
-                </span>
-              ),
-            },
-          ]}
-        />
-      </Section>
+        searchPlaceholder="Search DNS servers…"
+        actions={
+          <Button
+            size="sm"
+            onClick={() => {
+              setCreatingServer(true)
+            }}
+          >
+            Add server
+          </Button>
+        }
+      />
 
-      <Section title="DNS plans" error={plans.error ?? createPlanAction.error}>
-        <FormRow
-          submit="Add plan"
-          pending={createPlanAction.isPending}
-          onSubmit={() => createPlanAction.mutate(undefined)}
-        >
-          <Field
-            id="dns-plan-name"
-            label="Name"
-            value={planName}
-            onChange={setPlanName}
-            required
-          />
-          <Field
-            id="dns-plan-ttl"
-            label="Default TTL"
-            type="number"
-            value={planTtl}
-            onChange={setPlanTtl}
-            required
-          />
-          <Field
-            id="dns-plan-zones"
-            label="Max zones"
-            type="number"
-            value={planZones}
-            onChange={setPlanZones}
-            required
-          />
-          <Field
-            id="dns-plan-records"
-            label="Max records per domain"
-            type="number"
-            value={planRecords}
-            onChange={setPlanRecords}
-            required
-          />
-        </FormRow>
-        <DataTable
-          rows={plans.data ?? []}
-          rowKey={(row) => row.id}
-          columns={[
-            { header: "Name", render: (row) => row.name },
-            { header: "TTL", render: (row) => row.default_ttl },
-            { header: "Max zones", render: (row) => row.max_zones },
-            {
-              header: "Max records",
-              render: (row) => row.max_records_per_domain,
-            },
-          ]}
-        />
-      </Section>
+      <ResourceTable
+        title="DNS plans"
+        columns={planColumns}
+        getRowId={(row) => row.id}
+        queryKey={["dns", "plans"]}
+        query={(request) =>
+          fetchPage<DnsPlanView>("/api/v1/dns-plans", request)
+        }
+        searchPlaceholder="Search DNS plans…"
+        actions={
+          <Button size="sm" onClick={() => setCreatingPlan(true)}>
+            Add plan
+          </Button>
+        }
+      />
 
-      <Section
+      <ResourceTable
         title="Zones"
-        error={
-          zones.error ??
-          createZoneAction.error ??
-          removeZone.error ??
-          removeRecord.error
+        columns={zoneColumns}
+        getRowId={(row) => row.id}
+        queryKey={["dns", "zones"]}
+        query={(request) =>
+          fetchPage<DnsZoneView>("/api/v1/dns-zones", request)
         }
-      >
-        <FormRow
-          submit="Add zone"
-          pending={createZoneAction.isPending}
-          onSubmit={() => createZoneAction.mutate(undefined)}
-        >
-          <Field
-            id="zone-domain"
-            label="Domain"
-            value={zoneDomain}
-            onChange={setZoneDomain}
-            required
-          />
-          <div className="flex flex-col gap-1.5">
-            <SelectInput id="zone-plan" value={zonePlan} onChange={setZonePlan}>
-              <SelectOption value="">No plan</SelectOption>
-              {(plans.data ?? []).map((plan) => (
-                <SelectOption key={plan.id} value={plan.id}>
-                  {plan.name}
-                </SelectOption>
-              ))}
-            </SelectInput>
-          </div>
-        </FormRow>
-        <DataTable
-          rows={zones.data ?? []}
-          rowKey={(row) => row.id}
-          columns={[
-            { header: "Domain", render: (row) => row.domain },
-            { header: "TTL", render: (row) => row.ttl },
-            {
-              header: "Kind",
-              render: (row) => (row.reverse ? "reverse" : "forward"),
-            },
-            {
-              header: "Records",
-              render: (row) => (
-                <span className="flex flex-col gap-1">
-                  {row.records.map((record) => (
-                    <span key={record.id} className="flex items-center gap-2">
-                      {record.type} {record.name} {record.value}
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={removeRecord.isPending}
-                        onClick={() =>
-                          removeRecord.mutate({
-                            id: row.id,
-                            recordId: record.id,
-                          })
-                        }
-                      >
-                        Remove
-                      </Button>
-                    </span>
-                  ))}
-                </span>
-              ),
-            },
-            {
-              header: "",
-              render: (row) => (
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  disabled={removeZone.isPending}
-                  onClick={() => removeZone.mutate(row.id)}
-                >
-                  Delete
-                </Button>
-              ),
-            },
-          ]}
-        />
-      </Section>
+        searchPlaceholder="Search zones…"
+        actions={
+          <Button size="sm" onClick={() => setCreatingZone(true)}>
+            Add zone
+          </Button>
+        }
+      />
 
       <Section title="Records" error={addRecordAction.error}>
         <FormRow
@@ -441,7 +580,7 @@ export function AdminDnsSections() {
               onChange={setRecordZone}
             >
               <SelectOption value="">Pick a zone</SelectOption>
-              {(zones.data ?? []).map((zone) => (
+              {(zoneLookup.data ?? []).map((zone) => (
                 <SelectOption key={zone.id} value={zone.id}>
                   {zone.domain}
                 </SelectOption>
@@ -531,82 +670,274 @@ export function AdminDnsSections() {
         </FormRow>
       </Section>
 
-      <Section
+      <ResourceTable
         title="Domain forwarding"
-        error={
-          forwardings.error ??
-          createForwardingAction.error ??
-          removeForwarding.error
+        columns={forwardingColumns}
+        getRowId={(row) => row.id}
+        queryKey={["dns", "forwardings"]}
+        query={(request) =>
+          fetchPage<ForwardingView>("/api/v1/domain-forwardings", request)
         }
+        searchPlaceholder="Search forwardings…"
+        actions={
+          <Button size="sm" onClick={() => setCreatingForwarding(true)}>
+            Add forwarding
+          </Button>
+        }
+      />
+
+      <FormSheet
+        open={creatingServer}
+        onOpenChange={setCreatingServer}
+        title="Add DNS server"
+        submitLabel="Add"
+        pending={createServerAction.isPending}
+        error={createServerAction.error}
+        onSubmit={() => createServerAction.mutate(undefined)}
       >
-        <FormRow
-          submit="Add forwarding"
-          pending={createForwardingAction.isPending}
-          onSubmit={() => createForwardingAction.mutate(undefined)}
-        >
-          <Field
-            id="forward-domain"
-            label="Domain"
-            value={forwardDomain}
-            onChange={setForwardDomain}
-            required
-          />
-          <Field
-            id="forward-server"
-            label="Server id"
-            value={forwardServer}
-            onChange={setForwardServer}
-            required
-          />
-          <Field
-            id="forward-target"
-            label="Target"
-            value={forwardTarget}
-            onChange={setForwardTarget}
-            required
-          />
-          <Field
-            id="forward-port"
-            label="Port"
-            type="number"
-            value={forwardPort}
-            onChange={setForwardPort}
-            required
-          />
-          <Field
-            id="forward-protocol"
-            label="Protocol"
-            value={forwardProtocol}
-            onChange={setForwardProtocol}
-            required
-          />
-        </FormRow>
-        <DataTable
-          rows={forwardings.data ?? []}
-          rowKey={(row) => row.id}
-          columns={[
-            { header: "Domain", render: (row) => row.domain },
-            { header: "Target", render: (row) => row.target_url },
-            {
-              header: "Protocol",
-              render: (row) => <Badge variant="outline">{row.protocol}</Badge>,
-            },
-            {
-              header: "",
-              render: (row) => (
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  disabled={removeForwarding.isPending}
-                  onClick={() => removeForwarding.mutate(row.id)}
-                >
-                  Delete
-                </Button>
-              ),
-            },
-          ]}
+        <Field
+          id="dns-server-name"
+          label="Name"
+          value={serverName}
+          onChange={setServerName}
+          required
         />
-      </Section>
+        <Field
+          id="dns-server-address"
+          label="Address"
+          value={serverAddress}
+          onChange={setServerAddress}
+          required
+        />
+        <Field
+          id="dns-server-port"
+          label="Port"
+          type="number"
+          value={serverPort}
+          onChange={setServerPort}
+          required
+        />
+        <Field
+          id="dns-server-database"
+          label="Database"
+          value={serverDatabase}
+          onChange={setServerDatabase}
+          required
+        />
+        <Field
+          id="dns-server-username"
+          label="Username"
+          value={serverUsername}
+          onChange={setServerUsername}
+          required
+        />
+        <Field
+          id="dns-server-password"
+          label="Password"
+          type="password"
+          value={serverPassword}
+          onChange={setServerPassword}
+          required
+        />
+      </FormSheet>
+
+      <FormSheet
+        open={creatingPlan}
+        onOpenChange={setCreatingPlan}
+        title="Add DNS plan"
+        submitLabel="Add"
+        pending={createPlanAction.isPending}
+        error={createPlanAction.error}
+        onSubmit={() => createPlanAction.mutate(undefined)}
+      >
+        <Field
+          id="dns-plan-name"
+          label="Name"
+          value={planName}
+          onChange={setPlanName}
+          required
+        />
+        <Field
+          id="dns-plan-ttl"
+          label="Default TTL"
+          type="number"
+          value={planTtl}
+          onChange={setPlanTtl}
+          required
+        />
+        <Field
+          id="dns-plan-zones"
+          label="Max zones"
+          type="number"
+          value={planZones}
+          onChange={setPlanZones}
+          required
+        />
+        <Field
+          id="dns-plan-records"
+          label="Max records per domain"
+          type="number"
+          value={planRecords}
+          onChange={setPlanRecords}
+          required
+        />
+      </FormSheet>
+
+      <FormSheet
+        open={creatingZone}
+        onOpenChange={setCreatingZone}
+        title="Add zone"
+        submitLabel="Add"
+        pending={createZoneAction.isPending}
+        error={createZoneAction.error}
+        onSubmit={() => createZoneAction.mutate(undefined)}
+      >
+        <Field
+          id="zone-domain"
+          label="Domain"
+          value={zoneDomain}
+          onChange={setZoneDomain}
+          required
+        />
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="zone-plan">Plan</Label>
+          <SelectInput id="zone-plan" value={zonePlan} onChange={setZonePlan}>
+            <SelectOption value="">No plan</SelectOption>
+            {(planLookup.data ?? []).map((plan) => (
+              <SelectOption key={plan.id} value={plan.id}>
+                {plan.name}
+              </SelectOption>
+            ))}
+          </SelectInput>
+        </div>
+      </FormSheet>
+
+      <FormSheet
+        open={creatingForwarding}
+        onOpenChange={setCreatingForwarding}
+        title="Add forwarding"
+        submitLabel="Add"
+        pending={createForwardingAction.isPending}
+        error={createForwardingAction.error}
+        onSubmit={() => createForwardingAction.mutate(undefined)}
+      >
+        <Field
+          id="forward-domain"
+          label="Domain"
+          value={forwardDomain}
+          onChange={setForwardDomain}
+          required
+        />
+        <Field
+          id="forward-server"
+          label="Server id"
+          value={forwardServer}
+          onChange={setForwardServer}
+          required
+        />
+        <Field
+          id="forward-target"
+          label="Target"
+          value={forwardTarget}
+          onChange={setForwardTarget}
+          required
+        />
+        <Field
+          id="forward-port"
+          label="Port"
+          type="number"
+          value={forwardPort}
+          onChange={setForwardPort}
+          required
+        />
+        <Field
+          id="forward-protocol"
+          label="Protocol"
+          value={forwardProtocol}
+          onChange={setForwardProtocol}
+          required
+        />
+      </FormSheet>
+
+      <AlertDialog
+        open={deletingServer !== null}
+        onOpenChange={(open) => !open && setDeletingServer(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete DNS server</AlertDialogTitle>
+            <AlertDialogDescription>
+              Delete {deletingServer?.name}? Zones served by it stop resolving.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={removeServer.isPending}
+              onClick={() => {
+                if (deletingServer) removeServer.mutate(deletingServer.id)
+              }}
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={deletingZone !== null}
+        onOpenChange={(open) => !open && setDeletingZone(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete zone</AlertDialogTitle>
+            <AlertDialogDescription>
+              Delete {deletingZone?.domain} and its records?
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={removeZone.isPending}
+              onClick={() => {
+                if (deletingZone) removeZone.mutate(deletingZone.id)
+              }}
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={deletingForwarding !== null}
+        onOpenChange={(open) => !open && setDeletingForwarding(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete forwarding</AlertDialogTitle>
+            <AlertDialogDescription>
+              Delete the forwarding for {deletingForwarding?.domain}?
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={removeForwarding.isPending}
+              onClick={() => {
+                if (deletingForwarding) {
+                  removeForwarding.mutate(deletingForwarding.id)
+                }
+              }}
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   )
 }

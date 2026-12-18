@@ -12,7 +12,7 @@ use domain_storage::{
     OrphanedDisk, OrphanedDiskId, PoolId, PoolKind, RaidArray, ServerDisk, SmartReport,
     StoragePool, StorageServer, StorageServerKind, Volume, VolumeId,
 };
-use http_core::{Actor, ApiError, AppState, CurrentUser, Page, PageQuery};
+use http_core::{Actor, ApiError, AppState, CurrentUser, Page, SearchPageQuery};
 use leaf_kernel::id::{NodeId, ServerId};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -206,18 +206,20 @@ pub struct NodeHealthView {
     get,
     path = "/api/v1/storage/pools",
     operation_id = "listStoragePools",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<PoolView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_pools(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<PoolView>>, ApiError> {
     actor.require(Permission::StorageList)?;
     let pools = state.storage.list_pools().await.map_err(ApiError::from)?;
-    Ok(Json(
-        query.0.paginate(pools.iter().map(pool_view).collect()),
-    ))
+    Ok(Json(query.0.filter_and_paginate(
+        pools.iter().map(pool_view).collect(),
+        |view| format!("{} {}", view.name, view.path),
+    )))
 }
 
 /// `POST /storage/pools`: register a pool.
@@ -315,12 +317,13 @@ pub async fn refresh_capacity(
     get,
     path = "/api/v1/storage/servers",
     operation_id = "listStorageServers",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<StorageServerView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_storage_servers(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<StorageServerView>>, ApiError> {
     actor.require(Permission::StorageList)?;
     let servers = state
@@ -328,8 +331,9 @@ pub async fn list_storage_servers(
         .list_storage_servers()
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(query.0.paginate(
+    Ok(Json(query.0.filter_and_paginate(
         servers.iter().map(storage_server_view).collect(),
+        |view| format!("{} {}", view.name, view.address),
     )))
 }
 
@@ -378,17 +382,19 @@ pub async fn create_storage_server(
     get,
     path = "/api/v1/volumes",
     operation_id = "listVolumes",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<VolumeView>), (status = 401, description = "no session"))
 )]
 pub async fn list_volumes(
     _user: CurrentUser,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<VolumeView>>, ApiError> {
     let volumes = state.storage.list_volumes().await.map_err(ApiError::from)?;
-    Ok(Json(
-        query.0.paginate(volumes.iter().map(volume_view).collect()),
-    ))
+    Ok(Json(query.0.filter_and_paginate(
+        volumes.iter().map(volume_view).collect(),
+        |view| format!("{} {}", view.name, view.format),
+    )))
 }
 
 /// `POST /volumes`: create a volume.
@@ -606,18 +612,20 @@ pub async fn server_disks(
     get,
     path = "/api/v1/storage/orphans",
     operation_id = "listOrphanedDisks",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<OrphanView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_orphans(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<OrphanView>>, ApiError> {
     actor.require(Permission::StorageList)?;
     let orphans = state.storage.list_orphans().await.map_err(ApiError::from)?;
-    Ok(Json(
-        query.0.paginate(orphans.iter().map(orphan_view).collect()),
-    ))
+    Ok(Json(query.0.filter_and_paginate(
+        orphans.iter().map(orphan_view).collect(),
+        |view| format!("{} {}", view.name, view.format),
+    )))
 }
 
 /// `DELETE /storage/orphans/{id}`: remove an orphaned disk with confirmation.

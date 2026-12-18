@@ -1,79 +1,229 @@
-import { useState } from "react"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
+import type { ColumnDef } from "@tanstack/react-table"
+import { useMemo, useState } from "react"
 import {
+  type CredentialView,
   createApiCredential,
-  listApiCredentials,
   revokeApiCredential,
   updateApiCredential,
 } from "@/client"
+import { ErrorAlert } from "@/components/admin/common"
+import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
+import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  DataTable,
-  Field,
-  FormRow,
-  Section,
-  SelectInput,
-  SelectOption,
-  useAction,
-  useList,
-  useText,
-} from "@/features/admin/kit"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { FormSheet } from "@/features/admin/form-sheet"
+import { Field, SelectInput, SelectOption } from "@/features/admin/kit"
+import { fetchArrayPage } from "@/features/admin/query"
+import { ResourceTable, RowActions } from "@/features/admin/resource-table"
+
+const credentialsKey = ["platform", "credentials"] as const
+
+type CredentialDraft = {
+  scope: string
+  memo: string
+}
+
+const emptyDraft: CredentialDraft = {
+  scope: "end_user",
+  memo: "",
+}
 
 /// Administrator API credentials: create, update the memo, and revoke.
 export function ApiCredentialsSettings() {
-  const credentials = useList(["platform", "credentials"], async () => {
-    const { data } = await listApiCredentials({ throwOnError: true })
+  const queryClient = useQueryClient()
+  const [creating, setCreating] = useState(false)
+  const [draft, setDraft] = useState<CredentialDraft>(emptyDraft)
+  const [editing, setEditing] = useState<CredentialView | null>(null)
+  const [editMemo, setEditMemo] = useState("")
+  const [revoking, setRevoking] = useState<CredentialView | null>(null)
 
-    return data ?? []
+  const create = useMutation({
+    mutationFn: async () => {
+      await createApiCredential({
+        body: {
+          scope: draft.scope,
+          memo: draft.memo,
+          logging: false,
+          allowed_ips: [],
+        },
+        throwOnError: true,
+      })
+    },
+    onSuccess: () => {
+      setCreating(false)
+      setDraft(emptyDraft)
+      void queryClient.invalidateQueries({ queryKey: credentialsKey })
+    },
   })
-  const invalidate = [["platform", "credentials"]]
-  const revokeCredential = useAction(
-    (id: string) => revokeApiCredential({ path: { id }, throwOnError: true }),
-    invalidate,
-  )
-  const [credentialTarget, setCredentialTarget] = useState("")
-  const [credentialTargetMemo, setCredentialTargetMemo] = useText()
-  const updateCredentialMeta = useAction(async () => {
-    await updateApiCredential({
-      path: { id: credentialTarget },
-      body: { memo: credentialTargetMemo },
-      throwOnError: true,
-    })
-  }, invalidate)
-  const [credentialScope, setCredentialScope] = useText("end_user")
-  const [credentialMemo, setCredentialMemo] = useText()
-  const createCredentialAction = useAction(async () => {
-    await createApiCredential({
-      body: {
-        scope: credentialScope,
-        memo: credentialMemo,
-        logging: false,
-        allowed_ips: [],
+
+  const updateMemo = useMutation({
+    mutationFn: async (input: { id: string; memo: string }) => {
+      await updateApiCredential({
+        path: { id: input.id },
+        body: { memo: input.memo },
+        throwOnError: true,
+      })
+    },
+    onSuccess: () => {
+      setEditing(null)
+      void queryClient.invalidateQueries({ queryKey: credentialsKey })
+    },
+  })
+
+  const revoke = useMutation({
+    mutationFn: async (id: string) => {
+      await revokeApiCredential({ path: { id }, throwOnError: true })
+    },
+    onSuccess: () => {
+      setRevoking(null)
+      void queryClient.invalidateQueries({ queryKey: credentialsKey })
+    },
+  })
+
+  const failure = create.error ?? updateMemo.error ?? revoke.error
+
+  const columns = useMemo<ColumnDef<DataGridFeatures, CredentialView>[]>(
+    () => [
+      {
+        accessorKey: "key_id",
+        id: "key_id",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Key id" column={column} visibility />
+        ),
+        cell: ({ row }) => (
+          <span className="font-medium">{row.original.key_id}</span>
+        ),
+        minSize: 220,
+        enableSorting: true,
+        enableHiding: false,
+        enableResizing: true,
       },
-      throwOnError: true,
-    })
-  }, invalidate)
+      {
+        id: "scope",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Scope" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.scope,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "memo",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Memo" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.memo,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "status",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Status" column={column} visibility />
+        ),
+        cell: ({ row }) => (
+          <Badge variant={row.original.revoked ? "outline" : "default"}>
+            {row.original.revoked ? "revoked" : "active"}
+          </Badge>
+        ),
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "actions",
+        header: () => null,
+        cell: ({ row }) => (
+          <RowActions
+            label={row.original.key_id}
+            actions={[
+              {
+                label: "Edit memo",
+                onSelect: () => {
+                  setEditing(row.original)
+                  setEditMemo(row.original.memo)
+                },
+              },
+              {
+                label: "Revoke",
+                destructive: true,
+                disabled: revoke.isPending,
+                onSelect: () => setRevoking(row.original),
+              },
+            ]}
+          />
+        ),
+        size: 56,
+        enableSorting: false,
+        enableHiding: false,
+        enableResizing: false,
+      },
+    ],
+    [revoke.isPending],
+  )
 
   return (
-    <Section
-      title="API credentials"
-      error={
-        credentials.error ??
-        createCredentialAction.error ??
-        revokeCredential.error ??
-        updateCredentialMeta.error
-      }
-    >
-      <FormRow
-        submit="Create credential"
-        pending={createCredentialAction.isPending}
-        onSubmit={() => createCredentialAction.mutate(undefined)}
+    <div className="flex flex-col gap-4">
+      <ErrorAlert error={failure} />
+
+      <ResourceTable
+        title="API credentials"
+        description="Credential pairs used to call the panel API."
+        columns={columns}
+        getRowId={(credential) => credential.id}
+        queryKey={credentialsKey}
+        query={(request) =>
+          fetchArrayPage<CredentialView>(
+            "/api/v1/api-credentials",
+            request,
+            (credential) =>
+              `${credential.memo} ${credential.key_id} ${credential.owner_id}`,
+          )
+        }
+        searchPlaceholder="Search credentials…"
+        actions={
+          <Button
+            onClick={() => {
+              setDraft(emptyDraft)
+              setCreating(true)
+            }}
+          >
+            Add credential
+          </Button>
+        }
+      />
+
+      <FormSheet
+        open={creating}
+        onOpenChange={setCreating}
+        title="Add credential"
+        description="Create an API credential pair."
+        submitLabel="Create credential"
+        pending={create.isPending}
+        error={create.error}
+        onSubmit={() => create.mutate()}
       >
         <div className="flex flex-col gap-1.5">
+          <Label htmlFor="credential-scope">Scope</Label>
           <SelectInput
             id="credential-scope"
-            value={credentialScope}
-            onChange={setCredentialScope}
+            value={draft.scope}
+            onChange={(value) => setDraft({ ...draft, scope: value })}
             ariaLabel="Scope"
           >
             <SelectOption value="end_user">End user</SelectOption>
@@ -83,67 +233,62 @@ export function ApiCredentialsSettings() {
         <Field
           id="credential-memo"
           label="Memo"
-          value={credentialMemo}
-          onChange={setCredentialMemo}
+          value={draft.memo}
+          onChange={(value) => setDraft({ ...draft, memo: value })}
         />
-      </FormRow>
-      <FormRow
-        submit="Update memo"
-        pending={updateCredentialMeta.isPending}
-        onSubmit={() => updateCredentialMeta.mutate(undefined)}
+      </FormSheet>
+
+      <FormSheet
+        open={editing !== null}
+        onOpenChange={(open) => {
+          if (!open) setEditing(null)
+        }}
+        title="Edit credential memo"
+        description={`Update the memo for ${editing?.key_id ?? "this credential"}.`}
+        submitLabel="Update memo"
+        pending={updateMemo.isPending}
+        error={updateMemo.error}
+        onSubmit={() => {
+          if (editing) {
+            updateMemo.mutate({ id: editing.id, memo: editMemo })
+          }
+        }}
       >
         <div className="flex flex-col gap-1.5">
-          <SelectInput
-            id="credential-target"
-            value={credentialTarget}
-            onChange={setCredentialTarget}
-            ariaLabel="Credential"
-          >
-            <SelectOption value="">Pick a credential</SelectOption>
-            {(credentials.data ?? []).map((credential) => (
-              <SelectOption key={credential.id} value={credential.id}>
-                {credential.key_id}
-              </SelectOption>
-            ))}
-          </SelectInput>
+          <Label htmlFor="credential-target-memo">Memo</Label>
+          <Input
+            id="credential-target-memo"
+            value={editMemo}
+            onChange={(event) => setEditMemo(event.target.value)}
+          />
         </div>
-        <Field
-          id="credential-target-memo"
-          label="Memo"
-          value={credentialTargetMemo}
-          onChange={setCredentialTargetMemo}
-        />
-      </FormRow>
-      <DataTable
-        rows={credentials.data ?? []}
-        rowKey={(row) => row.id}
-        columns={[
-          { header: "Key id", render: (row) => row.key_id },
-          { header: "Scope", render: (row) => row.scope },
-          { header: "Memo", render: (row) => row.memo },
-          {
-            header: "Status",
-            render: (row) => (
-              <Badge variant={row.revoked ? "outline" : "default"}>
-                {row.revoked ? "revoked" : "active"}
-              </Badge>
-            ),
-          },
-          {
-            header: "",
-            render: (row) => (
-              <Button
-                variant="destructive"
-                size="sm"
-                disabled={revokeCredential.isPending}
-                onClick={() => revokeCredential.mutate(row.id)}
-              >
-                Revoke
-              </Button>
-            ),
-          },
-        ]}
-      />
-    </Section>
+      </FormSheet>
+
+      <AlertDialog
+        open={revoking !== null}
+        onOpenChange={(open) => !open && setRevoking(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Revoke credential</AlertDialogTitle>
+            <AlertDialogDescription>
+              Revoke {revoking?.key_id}? Calls using it will stop working.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={revoke.isPending}
+              onClick={() => {
+                if (revoking) revoke.mutate(revoking.id)
+              }}
+            >
+              Revoke
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
   )
 }

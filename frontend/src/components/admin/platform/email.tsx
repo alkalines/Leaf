@@ -1,15 +1,23 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query"
+import type { ColumnDef } from "@tanstack/react-table"
+import { useMemo, useState } from "react"
 import {
   createEmailTemplate,
+  type EmailTemplateView,
   getEmailSettings,
-  listEmailTemplates,
   saveEmailSettings,
   sendMail,
   testMailTransport,
   updateEmailTemplate,
 } from "@/client"
+import { ErrorAlert } from "@/components/admin/common"
+import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
+import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { FormSheet } from "@/features/admin/form-sheet"
 import {
-  DataTable,
   Field,
   FormRow,
   Section,
@@ -17,14 +25,26 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { fetchArrayPage } from "@/features/admin/query"
+import { ResourceTable, RowActions } from "@/features/admin/resource-table"
+
+const templatesKey = ["platform", "email-templates"] as const
+
+type TemplateDraft = {
+  kind: string
+  subject: string
+  body: string
+}
+
+const emptyDraft: TemplateDraft = {
+  kind: "password_reset",
+  subject: "",
+  body: "",
+}
 
 /// Mail settings and email templates.
 export function EmailSettings() {
-  const templates = useList(["platform", "email-templates"], async () => {
-    const { data } = await listEmailTemplates({ throwOnError: true })
-
-    return data ?? []
-  })
+  const queryClient = useQueryClient()
   const emailSettings = useList(["platform", "email-settings"], async () => {
     const { data } = await getEmailSettings({ throwOnError: true })
 
@@ -34,34 +54,47 @@ export function EmailSettings() {
     ["platform", "email-templates"],
     ["platform", "email-settings"],
   ]
-  const resetTemplate = useAction(
-    (id: string) =>
-      updateEmailTemplate({
+  const refresh = () => {
+    for (const queryKey of invalidate) {
+      void queryClient.invalidateQueries({ queryKey })
+    }
+  }
+
+  const [creating, setCreating] = useState(false)
+  const [draft, setDraft] = useState<TemplateDraft>(emptyDraft)
+  const createTemplate = useMutation({
+    mutationFn: async () => {
+      await createEmailTemplate({
+        body: {
+          kind: draft.kind,
+          subject: draft.subject,
+          body: draft.body,
+        },
+        throwOnError: true,
+      })
+    },
+    onSuccess: () => {
+      setCreating(false)
+      setDraft(emptyDraft)
+      refresh()
+    },
+  })
+  const resetTemplate = useMutation({
+    mutationFn: async (id: string) => {
+      await updateEmailTemplate({
         path: { id },
         body: { subject: "Reset", body: "Reset" },
         throwOnError: true,
-      }),
-    invalidate,
-  )
+      })
+    },
+    onSuccess: refresh,
+  })
   const testTransport = useAction(async () => {
     await testMailTransport({ throwOnError: true })
   }, invalidate)
   const sendTestMail = useAction(async () => {
     await sendMail({
       body: { subject: "Test", body: "Test message", user_id: null },
-      throwOnError: true,
-    })
-  }, invalidate)
-  const [templateKind, setTemplateKind] = useText("password_reset")
-  const [templateSubject, setTemplateSubject] = useText()
-  const [templateBody, setTemplateBody] = useText()
-  const createTemplateAction = useAction(async () => {
-    await createEmailTemplate({
-      body: {
-        kind: templateKind,
-        subject: templateSubject,
-        body: templateBody,
-      },
       throwOnError: true,
     })
   }, invalidate)
@@ -87,63 +120,132 @@ export function EmailSettings() {
     })
   }, invalidate)
 
+  const templateFailure = createTemplate.error ?? resetTemplate.error
+
+  const columns = useMemo<ColumnDef<DataGridFeatures, EmailTemplateView>[]>(
+    () => [
+      {
+        accessorKey: "kind",
+        id: "kind",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Kind" column={column} visibility />
+        ),
+        cell: ({ row }) => (
+          <span className="font-medium">{row.original.kind}</span>
+        ),
+        minSize: 160,
+        enableSorting: true,
+        enableHiding: false,
+        enableResizing: true,
+      },
+      {
+        id: "subject",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Subject" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.subject,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "actions",
+        header: () => null,
+        cell: ({ row }) => (
+          <RowActions
+            label={row.original.kind}
+            actions={[
+              {
+                label: "Reset",
+                disabled: resetTemplate.isPending,
+                onSelect: () => resetTemplate.mutate(row.original.id),
+              },
+            ]}
+          />
+        ),
+        size: 56,
+        enableSorting: false,
+        enableHiding: false,
+        enableResizing: false,
+      },
+    ],
+    [resetTemplate.isPending, resetTemplate.mutate],
+  )
+
   return (
     <div className="flex flex-col gap-4">
-      <Section
+      <ErrorAlert error={templateFailure} />
+
+      <ResourceTable
         title="Email templates"
-        error={
-          templates.error ?? createTemplateAction.error ?? resetTemplate.error
+        description="Templates used for outgoing mail."
+        columns={columns}
+        getRowId={(template) => template.id}
+        queryKey={templatesKey}
+        query={(request) =>
+          fetchArrayPage<EmailTemplateView>(
+            "/api/v1/email/templates",
+            request,
+            (template) => `${template.kind} ${template.subject}`,
+          )
         }
+        searchPlaceholder="Search templates…"
+        actions={
+          <Button
+            onClick={() => {
+              setDraft(emptyDraft)
+              setCreating(true)
+            }}
+          >
+            Add template
+          </Button>
+        }
+      />
+
+      <FormSheet
+        open={creating}
+        onOpenChange={setCreating}
+        title="Add template"
+        description="Create an email template."
+        submitLabel="Create template"
+        pending={createTemplate.isPending}
+        error={createTemplate.error}
+        onSubmit={() => createTemplate.mutate()}
       >
-        <FormRow
-          submit="Create template"
-          pending={createTemplateAction.isPending}
-          onSubmit={() => createTemplateAction.mutate(undefined)}
-        >
-          <Field
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="template-kind">Kind</Label>
+          <Input
             id="template-kind"
-            label="Kind"
-            value={templateKind}
-            onChange={setTemplateKind}
             required
+            value={draft.kind}
+            onChange={(event) =>
+              setDraft({ ...draft, kind: event.target.value })
+            }
           />
-          <Field
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="template-subject">Subject</Label>
+          <Input
             id="template-subject"
-            label="Subject"
-            value={templateSubject}
-            onChange={setTemplateSubject}
             required
+            value={draft.subject}
+            onChange={(event) =>
+              setDraft({ ...draft, subject: event.target.value })
+            }
           />
-          <Field
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="template-body">Body</Label>
+          <Input
             id="template-body"
-            label="Body"
-            value={templateBody}
-            onChange={setTemplateBody}
             required
+            value={draft.body}
+            onChange={(event) =>
+              setDraft({ ...draft, body: event.target.value })
+            }
           />
-        </FormRow>
-        <DataTable
-          rows={templates.data ?? []}
-          rowKey={(row) => row.id}
-          columns={[
-            { header: "Kind", render: (row) => row.kind },
-            { header: "Subject", render: (row) => row.subject },
-            {
-              header: "",
-              render: (row) => (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={resetTemplate.isPending}
-                  onClick={() => resetTemplate.mutate(row.id)}
-                >
-                  Reset
-                </Button>
-              ),
-            },
-          ]}
-        />
-      </Section>
+        </div>
+      </FormSheet>
 
       <Section
         title="Mail settings"

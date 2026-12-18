@@ -1,30 +1,29 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import { toast } from "sonner"
 import {
   createRole,
   listPermissions,
-  listRoles,
-  listUsers,
   type RoleView,
   type UserView,
 } from "@/client"
 import { UserAvatar } from "@/components/auth/user/user-avatar"
-import { DataGridCard } from "@/components/data-grid"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
@@ -34,6 +33,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { FormSheet } from "@/features/admin/form-sheet"
+import { fetchPage } from "@/features/admin/query"
+import { ResourceTable, RowActions } from "@/features/admin/resource-table"
 import { useSession } from "@/features/sessions/hooks"
 import { keys, toApiError } from "@/lib/api"
 import { AdminPageHeader, ErrorAlert } from "./common"
@@ -66,6 +68,7 @@ export function AdminAccessScreen() {
 
   const [editor, setEditor] = useState<{ role: RoleView | null } | null>(null)
   const [draft, setDraft] = useState<RoleDraft>(roleDraft(null))
+  const [deleting, setDeleting] = useState<RoleView | null>(null)
   const [assignTarget, setAssignTarget] = useState<UserView | null>(null)
   const [assignRoleId, setAssignRoleId] = useState("")
 
@@ -82,31 +85,12 @@ export function AdminAccessScreen() {
     },
   })
 
-  const roles = useQuery({
-    queryKey: adminKeys.roles,
-    queryFn: async () => {
-      try {
-        const { data } = await listRoles({ throwOnError: true })
-
-        return data?.data ?? []
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
-  })
-
-  const users = useQuery({
-    queryKey: keys.users,
-    enabled: canAssign,
-    queryFn: async () => {
-      try {
-        const { data } = await listUsers({ throwOnError: true })
-
-        return data?.data ?? []
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
+  const roleLookup = useQuery({
+    queryKey: [...adminKeys.roles, "lookup"],
+    queryFn: () =>
+      fetchPage<RoleView>("/api/v1/roles", { page: 1, perPage: 100 }).then(
+        (page) => page.data,
+      ),
   })
 
   const save = useMutation({
@@ -141,6 +125,7 @@ export function AdminAccessScreen() {
       await deleteRoleById(id)
     },
     onSuccess: () => {
+      setDeleting(null)
       toast.success("Role deleted.")
       void queryClient.invalidateQueries({ queryKey: adminKeys.roles })
     },
@@ -170,148 +155,161 @@ export function AdminAccessScreen() {
   }
 
   const assignableRoles = assignTarget
-    ? (roles.data ?? []).filter(
+    ? (roleLookup.data ?? []).filter(
         (role: RoleView) =>
           !role.built_in && !assignTarget.roles.includes(role.name),
       )
     : []
 
-  const roleColumns: ColumnDef<DataGridFeatures, RoleView>[] = [
-    {
-      accessorKey: "name",
-      id: "name",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="Role" column={column} visibility />
-      ),
-      cell: ({ row }) => (
-        <div className="flex items-center gap-2">
-          <span className="font-medium">{row.original.name}</span>
-          {row.original.built_in ? (
-            <Badge variant="secondary">built-in</Badge>
-          ) : null}
-        </div>
-      ),
-      enableSorting: true,
-      enableHiding: false,
-      enableResizing: true,
-    },
-    {
-      id: "permissions",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="Permissions" column={column} visibility />
-      ),
-      cell: ({ row }) => (
-        <span className="text-xs text-muted-foreground">
-          {row.original.permissions.length} granted
-        </span>
-      ),
-      enableSorting: false,
-      enableHiding: true,
-      enableResizing: false,
-    },
-    {
-      id: "nodes",
-      header: ({ column }) => (
-        <DataGridColumnHeader
-          title="Node restriction"
-          column={column}
-          visibility
-        />
-      ),
-      cell: ({ row }) =>
-        row.original.node_ids && row.original.node_ids.length > 0
-          ? row.original.node_ids.join(", ")
-          : "unrestricted",
-      enableSorting: false,
-      enableHiding: true,
-      enableResizing: false,
-    },
-    {
-      id: "actions",
-      header: () => null,
-      cell: ({ row }) => (
-        <div className="flex flex-nowrap gap-2">
-          {canUpdate && !row.original.built_in ? (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setEditor({ role: row.original })
-                setDraft(roleDraft(row.original))
-              }}
-            >
-              Edit
-            </Button>
-          ) : null}
-          {canDelete && !row.original.built_in ? (
-            <Button
-              variant="destructive"
-              size="sm"
-              disabled={remove.isPending}
-              onClick={() => {
-                remove.mutate(row.original.id)
-              }}
-            >
-              Delete
-            </Button>
-          ) : null}
-        </div>
-      ),
-      size: 180,
-      enableSorting: false,
-      enableHiding: false,
-      enableResizing: false,
-    },
-  ]
+  const roleColumns = useMemo<ColumnDef<DataGridFeatures, RoleView>[]>(
+    () => [
+      {
+        accessorKey: "name",
+        id: "name",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Role" column={column} visibility />
+        ),
+        cell: ({ row }) => (
+          <div className="flex items-center gap-2">
+            <span className="font-medium">{row.original.name}</span>
+            {row.original.built_in ? (
+              <Badge variant="secondary">built-in</Badge>
+            ) : null}
+          </div>
+        ),
+        enableSorting: true,
+        enableHiding: false,
+        enableResizing: true,
+      },
+      {
+        id: "permissions",
+        header: ({ column }) => (
+          <DataGridColumnHeader
+            title="Permissions"
+            column={column}
+            visibility
+          />
+        ),
+        cell: ({ row }) => (
+          <span className="text-xs text-muted-foreground">
+            {row.original.permissions.length} granted
+          </span>
+        ),
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "nodes",
+        header: ({ column }) => (
+          <DataGridColumnHeader
+            title="Node restriction"
+            column={column}
+            visibility
+          />
+        ),
+        cell: ({ row }) =>
+          row.original.node_ids && row.original.node_ids.length > 0
+            ? row.original.node_ids.join(", ")
+            : "unrestricted",
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "actions",
+        header: () => null,
+        cell: ({ row }) => (
+          <RowActions
+            label={row.original.name}
+            actions={[
+              ...(canUpdate && !row.original.built_in
+                ? [
+                    {
+                      label: "Edit",
+                      onSelect: () => {
+                        setEditor({ role: row.original })
+                        setDraft(roleDraft(row.original))
+                      },
+                    },
+                  ]
+                : []),
+              ...(canDelete && !row.original.built_in
+                ? [
+                    {
+                      label: "Delete",
+                      destructive: true,
+                      onSelect: () => {
+                        setDeleting(row.original)
+                      },
+                    },
+                  ]
+                : []),
+            ]}
+          />
+        ),
+        size: 56,
+        enableSorting: false,
+        enableHiding: false,
+        enableResizing: false,
+      },
+    ],
+    [canUpdate, canDelete],
+  )
 
-  const assignmentColumns: ColumnDef<DataGridFeatures, UserView>[] = [
-    {
-      accessorKey: "email",
-      id: "account",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="Account" column={column} visibility />
-      ),
-      cell: ({ row }) => (
-        <div className="flex items-center gap-2.5">
-          <UserAvatar user={row.original} className="size-7" />
-          <span className="font-medium">{row.original.email}</span>
-        </div>
-      ),
-      enableSorting: true,
-      enableHiding: false,
-      enableResizing: true,
-    },
-    {
-      id: "roles",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="Roles" column={column} visibility />
-      ),
-      cell: ({ row }) => row.original.roles.join(", ") || "none",
-      enableSorting: false,
-      enableHiding: true,
-      enableResizing: false,
-    },
-    {
-      id: "actions",
-      header: () => null,
-      cell: ({ row }) => (
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            setAssignTarget(row.original)
-            setAssignRoleId("")
-          }}
-        >
-          Assign role
-        </Button>
-      ),
-      size: 140,
-      enableSorting: false,
-      enableHiding: false,
-      enableResizing: false,
-    },
-  ]
+  const assignmentColumns = useMemo<ColumnDef<DataGridFeatures, UserView>[]>(
+    () => [
+      {
+        accessorKey: "email",
+        id: "account",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Account" column={column} visibility />
+        ),
+        cell: ({ row }) => (
+          <div className="flex items-center gap-2.5">
+            <UserAvatar user={row.original} className="size-7" />
+            <span className="font-medium">{row.original.email}</span>
+          </div>
+        ),
+        enableSorting: true,
+        enableHiding: false,
+        enableResizing: true,
+      },
+      {
+        id: "roles",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Roles" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.roles.join(", ") || "none",
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "actions",
+        header: () => null,
+        cell: ({ row }) => (
+          <RowActions
+            label={row.original.email}
+            actions={[
+              {
+                label: "Assign role",
+                onSelect: () => {
+                  setAssignTarget(row.original)
+                  setAssignRoleId("")
+                },
+              },
+            ]}
+          />
+        ),
+        size: 56,
+        enableSorting: false,
+        enableHiding: false,
+        enableResizing: false,
+      },
+    ],
+    [],
+  )
 
   return (
     <div className="flex flex-col gap-4">
@@ -334,12 +332,14 @@ export function AdminAccessScreen() {
 
       <ErrorAlert error={failure} />
 
-      <DataGridCard
+      <ResourceTable
         title="Roles"
         description="Permission sets assignable to accounts."
         columns={roleColumns}
-        data={roles.data ?? []}
         getRowId={(role) => role.id}
+        queryKey={adminKeys.roles}
+        query={(request) => fetchPage<RoleView>("/api/v1/roles", request)}
+        searchPlaceholder="Search roles…"
       />
 
       <section className="flex flex-col gap-2">
@@ -361,161 +361,159 @@ export function AdminAccessScreen() {
       </section>
 
       {canAssign ? (
-        <DataGridCard
+        <ResourceTable
           title="Assignments"
           description="Accounts and the roles they currently hold."
           columns={assignmentColumns}
-          data={users.data ?? []}
           getRowId={(user) => user.id}
+          queryKey={keys.users}
+          query={(request) => fetchPage<UserView>("/api/v1/users", request)}
+          searchPlaceholder="Search accounts…"
         />
       ) : null}
 
-      {editor ? (
-        <Dialog open onOpenChange={(open) => !open && setEditor(null)}>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>
-                {editor.role ? "Edit role" : "New role"}
-              </DialogTitle>
-              <DialogDescription>
-                Choose the permissions this role grants and optionally limit it
-                to nodes.
-              </DialogDescription>
-            </DialogHeader>
-            <form
-              className="flex flex-col gap-3"
-              onSubmit={(event) => {
-                event.preventDefault()
-                save.mutate({
-                  id: editor.role?.id ?? null,
-                  draft,
-                })
-              }}
-            >
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="role-name">Name</Label>
-                <Input
-                  id="role-name"
-                  required
-                  value={draft.name}
-                  onChange={(event) =>
-                    setDraft({ ...draft, name: event.target.value })
-                  }
-                />
-              </div>
+      <FormSheet
+        open={editor !== null}
+        onOpenChange={(open) => {
+          if (!open) setEditor(null)
+        }}
+        title={editor?.role ? "Edit role" : "New role"}
+        description="Choose the permissions this role grants and optionally limit it to nodes."
+        submitLabel="Save"
+        pending={save.isPending}
+        error={save.error}
+        onSubmit={() => {
+          if (editor) {
+            save.mutate({ id: editor.role?.id ?? null, draft })
+          }
+        }}
+      >
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="role-name">Name</Label>
+          <Input
+            id="role-name"
+            required
+            value={draft.name}
+            onChange={(event) =>
+              setDraft({ ...draft, name: event.target.value })
+            }
+          />
+        </div>
 
-              <div className="flex flex-col gap-1.5">
-                <Label>Permissions</Label>
-                <div className="max-h-56 overflow-y-auto rounded-lg border p-2">
-                  {(permissions.data?.groups ?? []).map((group) => (
-                    <div key={group.resource} className="mb-2">
-                      <p className="text-xs font-medium text-muted-foreground">
-                        {group.resource}
-                      </p>
-                      <div className="flex flex-col gap-1">
-                        {group.permissions.map((permission) => {
-                          const id = `role-permission-${permission.replaceAll(" ", "-")}`
+        <div className="flex flex-col gap-1.5">
+          <Label>Permissions</Label>
+          <div className="max-h-56 overflow-y-auto rounded-lg border p-2">
+            {(permissions.data?.groups ?? []).map((group) => (
+              <div key={group.resource} className="mb-2">
+                <p className="text-xs font-medium text-muted-foreground">
+                  {group.resource}
+                </p>
+                <div className="flex flex-col gap-1">
+                  {group.permissions.map((permission) => {
+                    const id = `role-permission-${permission.replaceAll(" ", "-")}`
 
-                          return (
-                            <label
-                              key={permission}
-                              htmlFor={id}
-                              className="flex items-center gap-2 text-sm"
-                            >
-                              <Checkbox
-                                id={id}
-                                checked={draft.permissions.includes(permission)}
-                                onCheckedChange={() =>
-                                  togglePermission(permission)
-                                }
-                              />
-                              {permission}
-                            </label>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  ))}
+                    return (
+                      <label
+                        key={permission}
+                        htmlFor={id}
+                        className="flex items-center gap-2 text-sm"
+                      >
+                        <Checkbox
+                          id={id}
+                          checked={draft.permissions.includes(permission)}
+                          onCheckedChange={() => togglePermission(permission)}
+                        />
+                        {permission}
+                      </label>
+                    )
+                  })}
                 </div>
               </div>
+            ))}
+          </div>
+        </div>
 
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="role-nodes">
-                  Node restriction (comma-separated ids, blank for unrestricted)
-                </Label>
-                <Input
-                  id="role-nodes"
-                  value={draft.nodeIds.join(", ")}
-                  onChange={(event) =>
-                    setDraft({
-                      ...draft,
-                      nodeIds: event.target.value
-                        .split(",")
-                        .map((item) => item.trim())
-                        .filter((item) => item !== ""),
-                    })
-                  }
-                />
-              </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="role-nodes">
+            Node restriction (comma-separated ids, blank for unrestricted)
+          </Label>
+          <Input
+            id="role-nodes"
+            value={draft.nodeIds.join(", ")}
+            onChange={(event) =>
+              setDraft({
+                ...draft,
+                nodeIds: event.target.value
+                  .split(",")
+                  .map((item) => item.trim())
+                  .filter((item) => item !== ""),
+              })
+            }
+          />
+        </div>
+      </FormSheet>
 
-              <DialogFooter>
-                <Button type="submit" disabled={save.isPending}>
-                  {save.isPending ? "Saving" : "Save"}
-                </Button>
-              </DialogFooter>
-            </form>
-          </DialogContent>
-        </Dialog>
-      ) : null}
+      <FormSheet
+        open={assignTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setAssignTarget(null)
+        }}
+        title="Assign role"
+        description={`Choose a role for ${assignTarget?.email ?? "this account"}.`}
+        submitLabel="Assign"
+        pending={assign.isPending}
+        error={assign.error}
+        onSubmit={() => {
+          if (assignTarget && assignRoleId !== "") {
+            assign.mutate({
+              userId: assignTarget.id,
+              roleId: assignRoleId,
+            })
+          }
+        }}
+      >
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="access-assign-role">Role</Label>
+          <Select value={assignRoleId} onValueChange={setAssignRoleId}>
+            <SelectTrigger id="access-assign-role" className="w-full">
+              <SelectValue placeholder="Pick a role" />
+            </SelectTrigger>
+            <SelectContent>
+              {assignableRoles.map((role: RoleView) => (
+                <SelectItem key={role.id} value={role.id}>
+                  {role.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      </FormSheet>
 
-      {assignTarget ? (
-        <Dialog open onOpenChange={(open) => !open && setAssignTarget(null)}>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>Assign role</DialogTitle>
-              <DialogDescription>
-                Choose a role for {assignTarget.email}.
-              </DialogDescription>
-            </DialogHeader>
-            <form
-              className="flex flex-col gap-3"
-              onSubmit={(event) => {
-                event.preventDefault()
-                if (assignRoleId !== "") {
-                  assign.mutate({
-                    userId: assignTarget.id,
-                    roleId: assignRoleId,
-                  })
-                }
+      <AlertDialog
+        open={deleting !== null}
+        onOpenChange={(open) => !open && setDeleting(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete role</AlertDialogTitle>
+            <AlertDialogDescription>
+              Delete {deleting?.name}? Accounts holding it lose its permissions.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={remove.isPending}
+              onClick={() => {
+                if (deleting) remove.mutate(deleting.id)
               }}
             >
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="access-assign-role">Role</Label>
-                <Select value={assignRoleId} onValueChange={setAssignRoleId}>
-                  <SelectTrigger id="access-assign-role" className="w-full">
-                    <SelectValue placeholder="Pick a role" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {assignableRoles.map((role: RoleView) => (
-                      <SelectItem key={role.id} value={role.id}>
-                        {role.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <DialogFooter>
-                <Button
-                  type="submit"
-                  disabled={assign.isPending || assignRoleId === ""}
-                >
-                  {assign.isPending ? "Assigning" : "Assign"}
-                </Button>
-              </DialogFooter>
-            </form>
-          </DialogContent>
-        </Dialog>
-      ) : null}
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

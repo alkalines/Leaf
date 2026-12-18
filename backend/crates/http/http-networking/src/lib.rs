@@ -16,7 +16,7 @@ use domain_networking::{
     Peering, PeeringId, PoolIp, RuleDirection, SecurityGroup, SecurityGroupId, SecurityRule,
     ServerGroupId, Vpc, VpcId, VpcSubnet, VpcSubnetId,
 };
-use http_core::{Actor, ApiError, AppState, CurrentUser, Page, PageQuery};
+use http_core::{Actor, ApiError, AppState, CurrentUser, Page, SearchPageQuery};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId};
 use serde::{Deserialize, Serialize};
@@ -371,12 +371,13 @@ pub struct BandwidthSampleView {
     get,
     path = "/api/v1/ip-pools",
     operation_id = "listIpPools",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<IpPoolView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_pools(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<IpPoolView>>, ApiError> {
     actor.require(Permission::IpPoolList)?;
     let pools = state
@@ -384,9 +385,10 @@ pub async fn list_pools(
         .list_pools()
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(
-        query.0.paginate(pools.iter().map(pool_view).collect()),
-    ))
+    Ok(Json(query.0.filter_and_paginate(
+        pools.iter().map(pool_view).collect(),
+        |view| format!("{} {}", view.name, view.cidr),
+    )))
 }
 
 /// `POST /ip-pools`: create an IPv4 pool.
@@ -630,12 +632,13 @@ pub async fn set_ptr(
     get,
     path = "/api/v1/ip-logs",
     operation_id = "listIpLogs",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<IpLogView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_ip_logs(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<IpLogView>>, ApiError> {
     actor.require(Permission::IpPoolList)?;
     let entries = state
@@ -643,9 +646,10 @@ pub async fn list_ip_logs(
         .all_ip_logs()
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(
-        query.0.paginate(entries.iter().map(ip_log_view).collect()),
-    ))
+    Ok(Json(query.0.filter_and_paginate(
+        entries.iter().map(ip_log_view).collect(),
+        |view| format!("{} {}", view.address, view.action),
+    )))
 }
 
 /// `GET /servers/{id}/ip-log`: a server's IP log entries.
@@ -688,18 +692,20 @@ pub async fn server_ip_log(
     get,
     path = "/api/v1/ipv6-subnets",
     operation_id = "listIpv6Subnets",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<Ipv6SubnetView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_ipv6(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<Ipv6SubnetView>>, ApiError> {
     actor.require(Permission::IpPoolList)?;
     let subnets = state.networking.list_ipv6().await.map_err(ApiError::from)?;
-    Ok(Json(
-        query.0.paginate(subnets.iter().map(ipv6_view).collect()),
-    ))
+    Ok(Json(query.0.filter_and_paginate(
+        subnets.iter().map(ipv6_view).collect(),
+        |view| format!("{} {}", view.cidr, view.gateway),
+    )))
 }
 
 /// `POST /ipv6-subnets`: create an IPv6 subnet.
@@ -769,19 +775,23 @@ pub async fn allocate_ipv6(
     get,
     path = "/api/v1/vpcs",
     operation_id = "listVpcs",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<VpcView>), (status = 401, description = "no session"))
 )]
 pub async fn list_vpcs(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<VpcView>>, ApiError> {
     let vpcs = state
         .networking
         .list_vpcs(actor.user_id, actor.is_admin())
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(query.0.paginate(vpcs.iter().map(vpc_view).collect())))
+    Ok(Json(query.0.filter_and_paginate(
+        vpcs.iter().map(vpc_view).collect(),
+        |view| view.name.clone(),
+    )))
 }
 
 /// `POST /vpcs`: create a VPC.
@@ -1034,20 +1044,22 @@ pub async fn accept_peering(
     get,
     path = "/api/v1/security-groups",
     operation_id = "listSecurityGroups",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<SecurityGroupView>), (status = 401, description = "no session"))
 )]
 pub async fn list_security_groups(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<SecurityGroupView>>, ApiError> {
     let groups = state
         .networking
         .list_security_groups(actor.user_id, actor.is_admin())
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(query.0.paginate(
+    Ok(Json(query.0.filter_and_paginate(
         groups.iter().map(security_group_view).collect(),
+        |view| view.name.clone(),
     )))
 }
 

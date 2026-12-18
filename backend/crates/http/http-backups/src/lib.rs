@@ -14,7 +14,7 @@ use domain_backups::{
     BackupServer, BackupServerId, BackupServerKind, BackupStatus, BackupType, ConnectivityResult,
     PanelDatabaseBackup,
 };
-use http_core::{Actor, ApiError, AppState, CurrentUser, Page, PageQuery};
+use http_core::{Actor, ApiError, AppState, CurrentUser, Page, SearchPageQuery};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId};
 use serde::{Deserialize, Serialize};
@@ -215,12 +215,13 @@ pub struct RecordPanelBackup {
     get,
     path = "/api/v1/backups/servers",
     operation_id = "listBackupDestinations",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<DestinationView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_destinations(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<DestinationView>>, ApiError> {
     actor.require(Permission::BackupList)?;
     let destinations = state
@@ -228,8 +229,9 @@ pub async fn list_destinations(
         .list_destinations()
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(query.0.paginate(
+    Ok(Json(query.0.filter_and_paginate(
         destinations.iter().map(destination_view).collect(),
+        |view| format!("{} {} {}", view.name, view.bucket, view.directory),
     )))
 }
 
@@ -353,18 +355,20 @@ pub async fn test_destination(
     get,
     path = "/api/v1/backups/plans",
     operation_id = "listBackupPlans",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<BackupPlanView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn list_plans(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<BackupPlanView>>, ApiError> {
     actor.require(Permission::BackupList)?;
     let plans = state.backups.list_plans().await.map_err(ApiError::from)?;
-    Ok(Json(
-        query.0.paginate(plans.iter().map(plan_view).collect()),
-    ))
+    Ok(Json(query.0.filter_and_paginate(
+        plans.iter().map(plan_view).collect(),
+        |view| view.name.clone(),
+    )))
 }
 
 /// `POST /backups/plans`: create a backup plan.
@@ -596,12 +600,13 @@ pub async fn restore_backup(
     get,
     path = "/api/v1/backups/history",
     operation_id = "listBackupHistory",
+    params(SearchPageQuery),
     responses((status = 200, body = http_core::PageOf<HistoryView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
 )]
 pub async fn master_history(
     actor: Actor,
     State(state): State<AppState>,
-    query: Query<PageQuery>,
+    query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<HistoryView>>, ApiError> {
     actor.require(Permission::BackupList)?;
     let entries = state
@@ -609,9 +614,15 @@ pub async fn master_history(
         .master_history()
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(
-        query.0.paginate(entries.iter().map(history_view).collect()),
-    ))
+    Ok(Json(query.0.filter_and_paginate(
+        entries.iter().map(history_view).collect(),
+        |view| {
+            format!(
+                "{} {} {}",
+                view.server_name, view.backup.backup_type, view.backup.status
+            )
+        },
+    )))
 }
 
 /// `GET /servers/{id}/backups`: a server's backup history.

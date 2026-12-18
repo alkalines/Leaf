@@ -67,4 +67,14 @@
 ## 13. Verification
 
 - [x] 13.1 Run `just verify` and confirm it is green.
+
 - [ ] 13.2 Review the dashboard, servers, settings, admin navigation, placeholders, Operating Systems, Directory, Network IP groups, and Billing in a browser in light and dark at desktop and narrow widths; verify flat surfaces, single accent, opaque chrome, readable contrast, no page-level tabs, and inert placeholders.
+
+## 14. Server-driven data grids and sheet forms
+
+- [ ] 14.1 Push the search predicate and `LIMIT`/`OFFSET` into the persistence adapters for the heavy admin lists and run the focused backend tests (`SearchPageQuery`, its helpers, and unit tests are written in `http-core`; cargo could not run because the Docker socket was unreachable).
+- [ ] 14.2 Regenerate the OpenAPI client with `just gen-api` and run `just verify` (`params(SearchPageQuery)` and search filtering are declared on the paginated admin list routes; the frontend already sends the parameters through `fetchPage`).
+- [x] 14.3 Add the shadcn `Sheet` primitive to `frontend/src/components/ui/sheet.tsx` and build the shared admin `ResourceTable` with server pagination, debounced search, a `…` row-actions menu, and an add-button slot; write component tests first, then verify they pass.
+- [x] 14.4 Convert the Directory and Servers lists (Users, Organizations, Access Control, VMs, Operating Systems, Media Groups) to `ResourceTable` with sheet create/edit forms, row-action menus, delete confirmation, and memoized columns; update their tests.
+- [x] 14.5 Convert the Infrastructure, Monitoring, Settings, and Platform lists (Network, Firewalls, Storage, Nodes, Backups, Operations, Clustering, SSO providers, notices, email, hooks, plans, recipes, credentials) to `ResourceTable` with sheet forms and row-action menus; update their tests.
+- [ ] 14.6 Finish verification: run `just verify` with the backend container (frontend `bun run test`, `bun run lint`, and `bun run build` are green; docs `interface.md` and `frontend.md` are updated; `DataTable`/`DataGridCard` remain only for non-admin server screens and the cursor-based audit feed).

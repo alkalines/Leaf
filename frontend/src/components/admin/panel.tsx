@@ -1,4 +1,5 @@
-import { useState } from "react"
+import type { ColumnDef } from "@tanstack/react-table"
+import { useMemo, useState } from "react"
 import {
   applyPanelUpdate,
   backupPanelDatabase,
@@ -13,6 +14,7 @@ import {
   repairPanelDatabase,
   restartPanelServices,
   restorePanelDatabase,
+  type SearchHitView,
   saveCloudSetup,
   saveLicense,
   searchPanel,
@@ -20,10 +22,11 @@ import {
   setPanelHostname,
   setUpdateRunning,
 } from "@/client"
+import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
+import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
-  DataTable,
   Field,
   FormRow,
   Section,
@@ -33,6 +36,7 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { ResourceTable } from "@/features/admin/resource-table"
 export function AdminPanelSections() {
   const hostname = useList(["panel", "hostname"], async () => {
     const { data } = await getPanelHostname({ throwOnError: true })
@@ -146,17 +150,33 @@ export function AdminPanelSections() {
     await repairPanelDatabase({ throwOnError: true })
   }, invalidate)
 
-  const [searchQuery, setSearchQuery] = useText()
-  const [hits, setHits] = useState<
-    { kind: string; id: string; label: string }[]
-  >([])
-  const runSearch = useAction(async () => {
-    const { data } = await searchPanel({
-      query: { q: searchQuery },
-      throwOnError: true,
-    })
-    setHits(data ?? [])
-  }, invalidate)
+  const searchColumns = useMemo<ColumnDef<DataGridFeatures, SearchHitView>[]>(
+    () => [
+      {
+        accessorKey: "kind",
+        id: "kind",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Kind" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.kind,
+        enableSorting: false,
+        enableHiding: false,
+        enableResizing: true,
+      },
+      {
+        accessorKey: "label",
+        id: "label",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Label" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.label,
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+    ],
+    [],
+  )
 
   const [licenseValid, setLicenseValid] = useState("true")
   const [licenseExpiry, setLicenseExpiry] = useText()
@@ -374,28 +394,33 @@ export function AdminPanelSections() {
         </FormRow>
       </Section>
 
-      <Section title="Search" error={runSearch.error}>
-        <FormRow
-          submit="Search"
-          pending={runSearch.isPending}
-          onSubmit={() => runSearch.mutate(undefined)}
-        >
-          <Field
-            id="panel-search"
-            label="Query"
-            value={searchQuery}
-            onChange={setSearchQuery}
-          />
-        </FormRow>
-        <DataTable
-          rows={hits}
-          rowKey={(row) => `${row.kind}-${row.id}`}
-          columns={[
-            { header: "Kind", render: (row) => row.kind },
-            { header: "Label", render: (row) => row.label },
-          ]}
-        />
-      </Section>
+      <ResourceTable
+        title="Search"
+        description="Find panel resources by name."
+        columns={searchColumns}
+        getRowId={(hit) => `${hit.kind}-${hit.id}`}
+        queryKey={["panel", "search"]}
+        query={async (request) => {
+          const term = (request.search ?? "").trim()
+          if (term === "") {
+            return {
+              data: [],
+              meta: { page: 1, per_page: request.perPage, total: 0 },
+            }
+          }
+          const { data } = await searchPanel({
+            query: { q: term },
+            throwOnError: true,
+          })
+          const hits = data ?? []
+          return {
+            data: hits,
+            meta: { page: 1, per_page: request.perPage, total: hits.length },
+          }
+        }}
+        searchPlaceholder="Search panel resources…"
+        empty="Type a search term."
+      />
 
       <Section title="License" error={license.error ?? saveLicenseAction.error}>
         {licenseRecord ? (

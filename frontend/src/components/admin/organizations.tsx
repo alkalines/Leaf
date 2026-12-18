@@ -1,36 +1,34 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
-import { useState } from "react"
+import { useMemo, useState } from "react"
 import { toast } from "sonner"
 import {
   addOrganizationMember,
   adminDeleteOrganization,
-  adminListOrganizations,
   type InvitationView,
-  listOrganizationInvitations,
-  listOrganizationMembers,
-  listUsers,
   type MemberView,
   type OrganizationView,
   removeOrganizationMember,
+  type UserView,
   updateOrganization,
   updateOrganizationMember,
 } from "@/client"
 import { OrganizationLogo } from "@/components/auth/organization/organization-logo"
 import { UserAvatar } from "@/components/auth/user/user-avatar"
-import { DataGridCard } from "@/components/data-grid"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
@@ -40,8 +38,18 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet"
+import { FormSheet } from "@/features/admin/form-sheet"
+import { fetchPage } from "@/features/admin/query"
+import { ResourceTable, RowActions } from "@/features/admin/resource-table"
 import { useSession } from "@/features/sessions/hooks"
-import { keys, toApiError } from "@/lib/api"
+import { keys } from "@/lib/api"
 import { AdminPageHeader, ErrorAlert } from "./common"
 import { hasPermission } from "./permissions"
 import { adminKeys } from "./query-keys"
@@ -60,68 +68,27 @@ export function AdminOrganizationsScreen() {
     : false
   const [selected, setSelected] = useState<OrganizationView | null>(null)
   const [draft, setDraft] = useState({ name: "", slug: "" })
+  const [deleting, setDeleting] = useState<OrganizationView | null>(null)
+  const [addingMember, setAddingMember] = useState(false)
   const [memberUserId, setMemberUserId] = useState("")
   const [memberRole, setMemberRole] = useState("member")
 
-  const organizations = useQuery({
-    queryKey: adminKeys.organizations,
-    queryFn: async () => {
-      try {
-        const { data } = await adminListOrganizations({ throwOnError: true })
-
-        return data?.data ?? []
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
+  const users = useQuery({
+    queryKey: [...keys.users, "lookup"],
+    queryFn: () =>
+      fetchPage<UserView>("/api/v1/users", { page: 1, perPage: 100 }).then(
+        (page) => page.data,
+      ),
   })
 
   const members = useQuery({
-    queryKey: adminKeys.organizationMembers(selected?.id ?? ""),
+    queryKey: [...adminKeys.organizationMembers(selected?.id ?? ""), "lookup"],
     enabled: selected !== null,
-    queryFn: async () => {
-      try {
-        const { data } = await listOrganizationMembers({
-          path: { id: selected?.id ?? "" },
-          throwOnError: true,
-        })
-
-        return data?.data ?? []
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
-  })
-
-  const invitations = useQuery({
-    queryKey: adminKeys.organizationInvitations(selected?.id ?? ""),
-    enabled: selected !== null,
-    queryFn: async () => {
-      try {
-        const { data } = await listOrganizationInvitations({
-          path: { id: selected?.id ?? "" },
-          throwOnError: true,
-        })
-
-        return data?.data ?? []
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
-  })
-
-  const users = useQuery({
-    queryKey: keys.users,
-    enabled: selected !== null,
-    queryFn: async () => {
-      try {
-        const { data } = await listUsers({ throwOnError: true })
-
-        return data?.data ?? []
-      } catch (error) {
-        throw toApiError(error)
-      }
-    },
+    queryFn: () =>
+      fetchPage<MemberView>(
+        `/api/v1/organizations/${selected?.id ?? ""}/members`,
+        { page: 1, perPage: 100 },
+      ),
   })
 
   const save = useMutation({
@@ -145,12 +112,12 @@ export function AdminOrganizationsScreen() {
       })
     },
   })
-
   const remove = useMutation({
     mutationFn: async (id: string) => {
       await adminDeleteOrganization({ path: { id }, throwOnError: true })
     },
     onSuccess: () => {
+      setDeleting(null)
       setSelected(null)
       toast.success("Organization deleted.")
       void queryClient.invalidateQueries({
@@ -173,6 +140,7 @@ export function AdminOrganizationsScreen() {
     },
     onSuccess: () => {
       setMemberUserId("")
+      setAddingMember(false)
       toast.success("Member added.")
       if (selected) {
         void queryClient.invalidateQueries({
@@ -230,196 +198,210 @@ export function AdminOrganizationsScreen() {
 
   const availableUsers = (users.data ?? []).filter(
     (user) =>
-      !(members.data ?? []).some(
+      !(members.data?.data ?? []).some(
         (member: MemberView) => member.user_id === user.id,
       ),
   )
 
-  const organizationColumns: ColumnDef<DataGridFeatures, OrganizationView>[] = [
-    {
-      accessorKey: "name",
-      id: "name",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="Name" column={column} visibility />
-      ),
-      cell: ({ row }) => (
-        <div className="flex items-center gap-2.5">
-          <OrganizationLogo organization={row.original} />
-          <span className="font-medium">{row.original.name}</span>
-        </div>
-      ),
-      enableSorting: true,
-      enableHiding: false,
-      enableResizing: true,
-    },
-    {
-      accessorKey: "slug",
-      id: "slug",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="Slug" column={column} visibility />
-      ),
-      cell: ({ row }) => row.original.slug,
-      enableSorting: true,
-      enableHiding: true,
-      enableResizing: false,
-    },
-    {
-      id: "actions",
-      header: () => null,
-      cell: ({ row }) => (
-        <div className="flex flex-nowrap gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setSelected(row.original)
-              setDraft({
-                name: row.original.name,
-                slug: row.original.slug,
-              })
-            }}
-          >
-            Inspect
-          </Button>
-          {canDelete ? (
-            <Button
-              variant="destructive"
-              size="sm"
-              disabled={remove.isPending}
-              onClick={() => {
-                remove.mutate(row.original.id)
-              }}
-            >
-              Delete
-            </Button>
-          ) : null}
-        </div>
-      ),
-      size: 180,
-      enableSorting: false,
-      enableHiding: false,
-      enableResizing: false,
-    },
-  ]
-
-  const memberColumns: ColumnDef<DataGridFeatures, MemberView>[] = [
-    {
-      id: "user",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="User" column={column} visibility />
-      ),
-      cell: ({ row }) => {
-        const memberUser = (users.data ?? []).find(
-          (user) => user.id === row.original.user_id,
-        )
-
-        return (
+  const organizationColumns = useMemo<
+    ColumnDef<DataGridFeatures, OrganizationView>[]
+  >(
+    () => [
+      {
+        accessorKey: "name",
+        id: "name",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Name" column={column} visibility />
+        ),
+        cell: ({ row }) => (
           <div className="flex items-center gap-2.5">
-            <UserAvatar
-              user={memberUser ?? { email: row.original.user_id }}
-              className="size-7"
-            />
-            <div className="min-w-0">
-              <p className="truncate font-medium">
-                {memberUser?.email ?? row.original.user_id}
-              </p>
-              {memberUser?.username ? (
-                <p className="truncate text-xs text-muted-foreground">
-                  {memberUser.username}
-                </p>
-              ) : null}
-            </div>
+            <OrganizationLogo organization={row.original} />
+            <span className="font-medium">{row.original.name}</span>
           </div>
-        )
+        ),
+        enableSorting: true,
+        enableHiding: false,
+        enableResizing: true,
       },
-      enableSorting: false,
-      enableHiding: false,
-      enableResizing: true,
-    },
-    {
-      id: "role",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="Role" column={column} visibility />
-      ),
-      cell: ({ row }) => <Badge variant="secondary">{row.original.role}</Badge>,
-      enableSorting: false,
-      enableHiding: true,
-      enableResizing: false,
-    },
-    {
-      id: "actions",
-      header: () => null,
-      cell: ({ row }) => (
-        <div className="flex flex-nowrap gap-2">
-          <Select
-            value={row.original.role}
-            onValueChange={(role) => {
-              if (!selected) return
-              changeMemberRole.mutate({
-                organizationId: selected.id,
-                userId: row.original.user_id,
-                role,
-              })
-            }}
-          >
-            <SelectTrigger className="w-28" size="sm">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {MEMBER_ROLES.map((role) => (
-                <SelectItem key={role} value={role}>
-                  {role}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Button
-            variant="destructive"
-            size="sm"
-            disabled={removeMember.isPending}
-            onClick={() => {
-              if (!selected) return
-              removeMember.mutate({
-                organizationId: selected.id,
-                userId: row.original.user_id,
-              })
-            }}
-          >
-            Remove
-          </Button>
-        </div>
-      ),
-      size: 200,
-      enableSorting: false,
-      enableHiding: false,
-      enableResizing: false,
-    },
-  ]
+      {
+        accessorKey: "slug",
+        id: "slug",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Slug" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.slug,
+        enableSorting: true,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "actions",
+        header: () => null,
+        cell: ({ row }) => (
+          <RowActions
+            label={row.original.name}
+            actions={[
+              {
+                label: "Inspect",
+                onSelect: () => {
+                  setSelected(row.original)
+                  setDraft({
+                    name: row.original.name,
+                    slug: row.original.slug,
+                  })
+                },
+              },
+              ...(canDelete
+                ? [
+                    {
+                      label: "Delete",
+                      destructive: true,
+                      onSelect: () => {
+                        setDeleting(row.original)
+                      },
+                    },
+                  ]
+                : []),
+            ]}
+          />
+        ),
+        size: 56,
+        enableSorting: false,
+        enableHiding: false,
+        enableResizing: false,
+      },
+    ],
+    [canDelete],
+  )
 
-  const invitationColumns: ColumnDef<DataGridFeatures, InvitationView>[] = [
-    {
-      accessorKey: "email",
-      id: "email",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="Email" column={column} visibility />
-      ),
-      cell: ({ row }) => row.original.email,
-      enableSorting: true,
-      enableHiding: false,
-      enableResizing: true,
-    },
-    {
-      accessorKey: "role",
-      id: "role",
-      header: ({ column }) => (
-        <DataGridColumnHeader title="Role" column={column} visibility />
-      ),
-      cell: ({ row }) => row.original.role,
-      enableSorting: true,
-      enableHiding: true,
-      enableResizing: false,
-    },
-  ]
+  const memberColumns = useMemo<ColumnDef<DataGridFeatures, MemberView>[]>(
+    () => [
+      {
+        id: "user",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="User" column={column} visibility />
+        ),
+        cell: ({ row }) => {
+          const memberUser = (users.data ?? []).find(
+            (user) => user.id === row.original.user_id,
+          )
+
+          return (
+            <div className="flex items-center gap-2.5">
+              <UserAvatar
+                user={memberUser ?? { email: row.original.user_id }}
+                className="size-7"
+              />
+              <div className="min-w-0">
+                <p className="truncate font-medium">
+                  {memberUser?.email ?? row.original.user_id}
+                </p>
+                {memberUser?.username ? (
+                  <p className="truncate text-xs text-muted-foreground">
+                    {memberUser.username}
+                  </p>
+                ) : null}
+              </div>
+            </div>
+          )
+        },
+        enableSorting: false,
+        enableHiding: false,
+        enableResizing: true,
+      },
+      {
+        id: "role",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Role" column={column} visibility />
+        ),
+        cell: ({ row }) => (
+          <Badge variant="secondary">{row.original.role}</Badge>
+        ),
+        enableSorting: false,
+        enableHiding: true,
+        enableResizing: false,
+      },
+      {
+        id: "actions",
+        header: () => null,
+        cell: ({ row }) => (
+          <RowActions
+            label={row.original.user_id}
+            actions={[
+              ...MEMBER_ROLES.filter((role) => role !== row.original.role).map(
+                (role) => ({
+                  label: `Make ${role}`,
+                  disabled: changeMemberRole.isPending,
+                  onSelect: () => {
+                    if (!selected) return
+                    changeMemberRole.mutate({
+                      organizationId: selected.id,
+                      userId: row.original.user_id,
+                      role,
+                    })
+                  },
+                }),
+              ),
+              {
+                label: "Remove",
+                destructive: true,
+                disabled: removeMember.isPending,
+                onSelect: () => {
+                  if (!selected) return
+                  removeMember.mutate({
+                    organizationId: selected.id,
+                    userId: row.original.user_id,
+                  })
+                },
+              },
+            ]}
+          />
+        ),
+        size: 56,
+        enableSorting: false,
+        enableHiding: false,
+        enableResizing: false,
+      },
+    ],
+    [
+      users.data,
+      selected,
+      changeMemberRole.isPending,
+      changeMemberRole.mutate,
+      removeMember.isPending,
+      removeMember.mutate,
+    ],
+  )
+
+  const invitationColumns = useMemo<
+    ColumnDef<DataGridFeatures, InvitationView>[]
+  >(
+    () => [
+      {
+        accessorKey: "email",
+        id: "email",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Email" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.email,
+        enableSorting: true,
+        enableHiding: false,
+        enableResizing: true,
+      },
+      {
+        accessorKey: "role",
+        id: "role",
+        header: ({ column }) => (
+          <DataGridColumnHeader title="Role" column={column} visibility />
+        ),
+        cell: ({ row }) => row.original.role,
+        enableSorting: true,
+        enableHiding: true,
+        enableResizing: false,
+      },
+    ],
+    [],
+  )
 
   return (
     <div className="flex flex-col gap-4">
@@ -430,25 +412,34 @@ export function AdminOrganizationsScreen() {
 
       <ErrorAlert error={failure} />
 
-      <DataGridCard
+      <ResourceTable
         title="Organization directory"
         description="Every organization in the installation."
         columns={organizationColumns}
-        data={organizations.data ?? []}
         getRowId={(organization) => organization.id}
+        queryKey={adminKeys.organizations}
+        query={(request) =>
+          fetchPage<OrganizationView>("/api/v1/admin/organizations", request)
+        }
+        searchPlaceholder="Search organizations…"
       />
 
       {selected ? (
-        <Dialog open onOpenChange={(open) => !open && setSelected(null)}>
-          <DialogContent className="max-w-2xl">
-            <DialogHeader>
-              <DialogTitle>{selected.name}</DialogTitle>
-              <DialogDescription>
+        <Sheet
+          open
+          onOpenChange={(open) => {
+            if (!open) setSelected(null)
+          }}
+        >
+          <SheetContent side="right" className="sm:max-w-2xl">
+            <SheetHeader>
+              <SheetTitle>{selected.name}</SheetTitle>
+              <SheetDescription>
                 Update the organization and manage its memberships.
-              </DialogDescription>
-            </DialogHeader>
+              </SheetDescription>
+            </SheetHeader>
 
-            <div className="flex flex-col gap-4">
+            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
               {canUpdate ? (
                 <form
                   className="flex flex-col gap-3"
@@ -485,97 +476,128 @@ export function AdminOrganizationsScreen() {
                 </form>
               ) : null}
 
-              <section className="flex flex-col gap-2">
-                <h3 className="text-sm font-semibold">Members</h3>
-                <DataGridCard
-                  title="Members"
-                  description="Accounts with access to this organization."
-                  columns={memberColumns}
-                  data={members.data ?? []}
-                  getRowId={(member) => member.user_id}
-                />
-
-                <form
-                  className="flex flex-wrap items-end gap-2"
-                  onSubmit={(event) => {
-                    event.preventDefault()
-                    if (memberUserId !== "") {
-                      addMember.mutate({
-                        organizationId: selected.id,
-                        userId: memberUserId,
-                        role: memberRole,
-                      })
-                    }
-                  }}
-                >
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="org-member-user">Add member</Label>
-                    <Select
-                      value={memberUserId}
-                      onValueChange={setMemberUserId}
-                    >
-                      <SelectTrigger id="org-member-user" className="w-56">
-                        <SelectValue placeholder="Pick an account" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {availableUsers.map((user) => (
-                          <SelectItem key={user.id} value={user.id}>
-                            {user.email}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="org-member-role">Role</Label>
-                    <Select value={memberRole} onValueChange={setMemberRole}>
-                      <SelectTrigger id="org-member-role" className="w-28">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {MEMBER_ROLES.map((role) => (
-                          <SelectItem key={role} value={role}>
-                            {role}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
+              <ResourceTable
+                title="Members"
+                description="Accounts with access to this organization."
+                columns={memberColumns}
+                getRowId={(member) => member.user_id}
+                queryKey={adminKeys.organizationMembers(selected.id)}
+                query={(request) =>
+                  fetchPage<MemberView>(
+                    `/api/v1/organizations/${selected.id}/members`,
+                    request,
+                  )
+                }
+                searchPlaceholder="Search members…"
+                actions={
                   <Button
-                    type="submit"
-                    disabled={addMember.isPending || memberUserId === ""}
+                    size="sm"
+                    onClick={() => {
+                      setMemberUserId("")
+                      setAddingMember(true)
+                    }}
                   >
-                    {addMember.isPending ? "Adding" : "Add"}
+                    Add member
                   </Button>
-                </form>
-              </section>
+                }
+              />
 
-              <section className="flex flex-col gap-2">
-                <h3 className="text-sm font-semibold">Invitations</h3>
-                {(invitations.data ?? []).length === 0 ? (
-                  <p className="text-sm text-muted-foreground">
-                    No pending invitations.
-                  </p>
-                ) : (
-                  <DataGridCard
-                    title="Pending invitations"
-                    description="Invitations waiting to be accepted."
-                    columns={invitationColumns}
-                    data={invitations.data ?? []}
-                    getRowId={(invitation) => invitation.id}
-                  />
-                )}
-              </section>
+              <ResourceTable
+                title="Pending invitations"
+                description="Invitations waiting to be accepted."
+                columns={invitationColumns}
+                getRowId={(invitation) => invitation.id}
+                queryKey={adminKeys.organizationInvitations(selected.id)}
+                query={(request) =>
+                  fetchPage<InvitationView>(
+                    `/api/v1/organizations/${selected.id}/invitations`,
+                    request,
+                  )
+                }
+                searchPlaceholder="Search invitations…"
+                empty="No pending invitations."
+              />
             </div>
-
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setSelected(null)}>
-                Close
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+          </SheetContent>
+        </Sheet>
       ) : null}
+      {selected ? (
+        <FormSheet
+          open={addingMember}
+          onOpenChange={setAddingMember}
+          title="Add member"
+          description={`Add an account to ${selected.name}.`}
+          submitLabel="Add"
+          pending={addMember.isPending}
+          error={addMember.error}
+          onSubmit={() => {
+            if (memberUserId !== "") {
+              addMember.mutate({
+                organizationId: selected.id,
+                userId: memberUserId,
+                role: memberRole,
+              })
+            }
+          }}
+        >
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="org-member-user">Account</Label>
+            <Select value={memberUserId} onValueChange={setMemberUserId}>
+              <SelectTrigger id="org-member-user" className="w-full">
+                <SelectValue placeholder="Pick an account" />
+              </SelectTrigger>
+              <SelectContent>
+                {availableUsers.map((user) => (
+                  <SelectItem key={user.id} value={user.id}>
+                    {user.email}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="org-member-role">Role</Label>
+            <Select value={memberRole} onValueChange={setMemberRole}>
+              <SelectTrigger id="org-member-role" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {MEMBER_ROLES.map((role) => (
+                  <SelectItem key={role} value={role}>
+                    {role}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </FormSheet>
+      ) : null}
+
+      <AlertDialog
+        open={deleting !== null}
+        onOpenChange={(open) => !open && setDeleting(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete organization</AlertDialogTitle>
+            <AlertDialogDescription>
+              Delete {deleting?.name}? This cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={remove.isPending}
+              onClick={() => {
+                if (deleting) remove.mutate(deleting.id)
+              }}
+            >
+              Delete
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }
