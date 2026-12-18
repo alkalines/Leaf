@@ -294,6 +294,10 @@ pub struct MiscellaneousSettingsResponse {
     pub captcha_enabled: bool,
     /// The captcha provider name.
     pub captcha_provider: String,
+    /// Avatar providers an administrator may select.
+    pub avatar_providers: Vec<String>,
+    /// Captcha providers an administrator may select.
+    pub captcha_providers: Vec<String>,
 }
 
 /// One action's rate limit.
@@ -730,6 +734,8 @@ fn panel_settings_response(view: &app_settings::PanelSettingsView) -> PanelSetti
             avatar_uploads_enabled: view.miscellaneous.avatar_uploads_enabled,
             captcha_enabled: view.miscellaneous.captcha_enabled,
             captcha_provider: view.miscellaneous.captcha_provider.clone(),
+            avatar_providers: view.miscellaneous.avatar_providers.clone(),
+            captcha_providers: view.miscellaneous.captcha_providers.clone(),
         },
         operations: OperationsSettingsResponse {
             activity_retention_days: view.operations.activity_retention_days,

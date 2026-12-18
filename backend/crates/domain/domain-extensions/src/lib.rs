@@ -4,12 +4,17 @@
 pub mod hub;
 pub mod points;
 pub mod registry;
+pub mod settings;
+pub mod status;
 
 pub use hub::{ExtensionHubClient, HubCredentials, HubExtension, HubQuery};
 pub use points::{
-    AdminScreen, BackgroundTaskDefinition, ExtensionCategory, ExtensionPermission,
-    ExtensionPointKind, ExtensionPoints, LanguagePack, LanguagePackDecl, PermissionScope,
-    RenderHookContribution, RenderHookPosition, ResolvedExtensionPoints, TaskTypeDefinition,
-    WebhookTypeDefinition, merge_language_catalog,
+    AdminScreen, AvatarProviderDefinition, BackgroundTaskDefinition, BackupAdapterDefinition,
+    CaptchaProviderDefinition, EggFeatureDefinition, ExtensionCategory, ExtensionPermission,
+    ExtensionPointKind, ExtensionPoints, LanguagePack, LanguagePackDecl, OAuthProviderDefinition,
+    PermissionScope, RenderHookContribution, RenderHookPosition, ResolvedExtensionPoints,
+    TaskTypeDefinition, WebhookTypeDefinition, merge_language_catalog,
 };
 pub use registry::ExtensionPointRegistry;
+pub use settings::{ExtensionSettingField, ExtensionSettingsForm};
+pub use status::ExtensionStatus;

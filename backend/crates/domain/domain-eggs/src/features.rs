@@ -178,6 +178,59 @@ impl FeatureRegistry {
     }
 }
 
+/// A rule contributed by an extension that sets declared environment
+/// variables on servers whose egg declares the feature.
+#[derive(Debug, Clone)]
+pub struct EnvironmentFeatureRule {
+    name: String,
+    environment: BTreeMap<String, String>,
+}
+
+impl EnvironmentFeatureRule {
+    /// Build a rule for `name` that sets `environment` when applied.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the name is blank or an
+    /// environment variable name is invalid.
+    pub fn new(
+        name: impl Into<String>,
+        environment: BTreeMap<String, String>,
+    ) -> Result<Self, DomainError> {
+        let name = name.into();
+        if name.trim().is_empty() {
+            return Err(DomainError::validation("features", "blank feature name"));
+        }
+        for key in environment.keys() {
+            if crate::variable::validate_env_name(key).is_err() {
+                return Err(DomainError::validation(
+                    "features",
+                    format!("`{key}` is not an environment variable name"),
+                ));
+            }
+        }
+        Ok(Self { name, environment })
+    }
+}
+
+impl EggFeatureRule for EnvironmentFeatureRule {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn apply(
+        &self,
+        _egg: &Egg,
+        _input: &ServerFeatureInput,
+        effects: &mut FeatureEffects,
+    ) -> Result<(), DomainError> {
+        for (key, value) in &self.environment {
+            effects.environment.insert(key.clone(), value.clone());
+        }
+        Ok(())
+    }
+}
+
 fn builtin_rules() -> Vec<Arc<dyn EggFeatureRule>> {
     vec![
         Arc::new(PidLimitRule),

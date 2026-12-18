@@ -21,6 +21,7 @@ workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 [dev-dependencies]
 http-core = { workspace = true, features = ["testing"] }
+domain-extensions.workspace = true
 http-sessions.workspace = true
 http-users.workspace = true
 domain-operations = { workspace = true }

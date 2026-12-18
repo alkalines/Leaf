@@ -649,3 +649,39 @@ async fn operational_settings_round_trip_and_validate() {
     .await;
     assert_eq!(invalid.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }
+
+#[tokio::test]
+async fn extension_captcha_and_avatar_providers_appear_in_settings() {
+    let (harness, app) = admin_harness().await;
+    harness
+        .state
+        .extensions
+        .register(
+            "providers",
+            domain_extensions::ResolvedExtensionPoints {
+                captcha_providers: vec![domain_extensions::CaptchaProviderDefinition {
+                    name: "turnstile".into(),
+                    label: "Cloudflare Turnstile".into(),
+                }],
+                avatar_providers: vec![domain_extensions::AvatarProviderDefinition {
+                    name: "boring-avatars".into(),
+                    label: "Boring Avatars".into(),
+                }],
+                ..domain_extensions::ResolvedExtensionPoints::default()
+            },
+        )
+        .expect("register providers");
+    let cookie = login(&app, "admin@example.com", "pw").await;
+
+    let response = call(&app, "GET", "/api/v1/settings", &cookie, None).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json(response).await;
+    let captcha = body["miscellaneous"]["captcha_providers"]
+        .as_array()
+        .expect("captcha providers");
+    assert!(captcha.contains(&serde_json::json!("turnstile")));
+    let avatars = body["miscellaneous"]["avatar_providers"]
+        .as_array()
+        .expect("avatar providers");
+    assert!(avatars.contains(&serde_json::json!("boring-avatars")));
+}

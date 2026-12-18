@@ -999,3 +999,83 @@ fn reserved_identifier_is_rejected() {
     assert!(ExtensionId::parse("bad_slug").is_err());
     assert_eq!(extension_id("good-slug").as_str(), "good-slug");
 }
+
+#[test]
+fn settings_form_shows_defaults_and_saved_values() {
+    let temp = TempDir::new().expect("temp dir");
+    let root = temp.path().join("extensions");
+    let mut host = open_host(&root, HostConfig::new(&root), HostPorts::default());
+    let manifest = manifest_with("greeter", |manifest| {
+        manifest["settings"] = json!([
+            { "key": "greeting", "label": "Greeting", "default": "hello" },
+            { "key": "shout", "label": "Shout", "default": "no" },
+            { "key": "note", "label": "Note" }
+        ]);
+    });
+    let id = install(&mut host, &manifest, ENV_WAT);
+    host.enable(&id).expect("enable greeter");
+
+    let form = host.settings_form(&id).expect("form");
+    assert_eq!(form.extension, "greeter");
+    assert_eq!(form.fields.len(), 3);
+    assert_eq!(form.fields[0].key, "greeting");
+    assert_eq!(form.fields[0].label, "Greeting");
+    assert_eq!(form.fields[0].default.as_deref(), Some("hello"));
+    assert_eq!(form.fields[0].value, "hello");
+    assert_eq!(form.fields[2].default, None);
+    assert_eq!(form.fields[2].value, "");
+
+    host.save_settings(
+        &id,
+        BTreeMap::from([("greeting".to_owned(), "hi".to_owned())]),
+    )
+    .expect("save settings");
+    let saved = host.settings_form(&id).expect("form");
+    assert_eq!(saved.fields[0].value, "hi");
+    assert_eq!(saved.fields[1].value, "no");
+
+    host.save_settings(
+        &id,
+        BTreeMap::from([
+            ("greeting".to_owned(), "welcome".to_owned()),
+            ("shout".to_owned(), "yes".to_owned()),
+        ]),
+    )
+    .expect("save both settings");
+    let report = host.start();
+    assert_eq!(report.loaded.len(), 1);
+    assert!(
+        report.loaded[0]
+            .stdout
+            .contains("LEAF_SETTING_GREETING=welcome")
+    );
+    assert!(report.loaded[0].stdout.contains("LEAF_SETTING_SHOUT=yes"));
+}
+
+#[test]
+fn errored_extension_is_reported_and_others_still_load() {
+    let temp = TempDir::new().expect("temp dir");
+    let root = temp.path().join("extensions");
+    let mut host = open_host(&root, HostConfig::new(&root), HostPorts::default());
+    let broken = install(&mut host, &base_manifest("broken"), OK_WAT);
+    let steady = install(&mut host, &base_manifest("steady"), OK_WAT);
+    host.enable(&broken).expect("enable broken");
+    host.enable(&steady).expect("enable steady");
+    fs::remove_file(root.join("broken").join("extension.wasm")).expect("remove entrypoint");
+
+    let report = host.start();
+
+    assert_eq!(report.loaded.len(), 1);
+    assert_eq!(report.loaded[0].id, steady);
+    assert_eq!(report.errors.len(), 1);
+    assert_eq!(report.errors[0].id, broken);
+    assert!(!report.errors[0].crashed);
+    assert!(!report.errors[0].message.is_empty());
+    let record = host.get(&broken).expect("broken record");
+    assert!(matches!(record.status, ExtensionStatus::Errored { .. }));
+    assert!(!record.enabled);
+    assert_eq!(
+        host.get(&steady).expect("steady record").status,
+        ExtensionStatus::Enabled
+    );
+}

@@ -75,7 +75,12 @@ fn full_extension_manifest(id: &str) -> Value {
         "task_types": true,
         "language_packs": true,
         "render_hooks": true,
-        "background_tasks": true
+        "background_tasks": true,
+        "captcha_providers": true,
+        "oauth_providers": true,
+        "avatar_providers": true,
+        "backup_adapters": true,
+        "egg_features": true
     });
     manifest["extension_points"] = json!({
         "admin_screens": [{
@@ -102,7 +107,16 @@ fn full_extension_manifest(id: &str) -> Value {
                 "content": format!("<p>{}</p>", position.as_str())
             })
         }).collect::<Vec<_>>(),
-        "background_tasks": [{"name": "audit_prune", "interval_seconds": 60}]
+        "background_tasks": [{"name": "audit_prune", "interval_seconds": 60}],
+        "captcha_providers": [{"name": "turnstile", "label": "Cloudflare Turnstile"}],
+        "oauth_providers": [{"name": "github", "label": "GitHub"}],
+        "avatar_providers": [{"name": "boring-avatars", "label": "Boring Avatars"}],
+        "backup_adapters": [{"name": "backblaze-b2", "label": "Backblaze B2"}],
+        "egg_features": [{
+            "name": "custom_env",
+            "label": "Custom environment",
+            "environment": {"CUSTOM_FEATURE": "on"}
+        }]
     });
     manifest
 }
@@ -150,6 +164,22 @@ fn enabled_extension_registers_every_extension_point() {
             vec![format!("<p>{}</p>", position.as_str())]
         );
     }
+    assert_eq!(registry.captcha_providers()[0].name, "turnstile");
+    assert_eq!(
+        registry.captcha_providers()[0].label,
+        "Cloudflare Turnstile"
+    );
+    assert_eq!(registry.oauth_providers()[0].name, "github");
+    assert_eq!(registry.avatar_providers()[0].name, "boring-avatars");
+    assert_eq!(registry.backup_adapters()[0].name, "backblaze-b2");
+    assert_eq!(registry.egg_features()[0].name, "custom_env");
+    assert_eq!(
+        registry.egg_features()[0]
+            .environment
+            .get("CUSTOM_FEATURE")
+            .map(String::as_str),
+        Some("on")
+    );
 
     host.disable(&id).expect("extension disables");
     assert!(!registry.contains("audit"));
@@ -191,6 +221,15 @@ fn extension_points_require_declared_capabilities_and_valid_names() {
         .import_archive(&archive(&missing_pack, &[]), None)
         .expect_err("missing language pack rejected");
     assert!(matches!(error, ExtensionError::Archive(_)));
+
+    let mut undeclared_provider = base_manifest("undeclared-provider", "1.0.0");
+    undeclared_provider["extension_points"] = json!({
+        "captcha_providers": [{"name": "turnstile", "label": "Turnstile"}]
+    });
+    let error = host
+        .import_archive(&archive(&undeclared_provider, &[]), None)
+        .expect_err("provider capability required");
+    assert!(matches!(error, ExtensionError::Validation(_)));
     assert_eq!(host.list().len(), 0);
 }
 

@@ -44,6 +44,16 @@ pub enum ExtensionPointKind {
     RenderHooks,
     /// Background tasks.
     BackgroundTasks,
+    /// Captcha providers.
+    CaptchaProviders,
+    /// OAuth providers.
+    OAuthProviders,
+    /// Avatar providers.
+    AvatarProviders,
+    /// Backup storage adapters.
+    BackupAdapters,
+    /// Egg feature rules.
+    EggFeatures,
 }
 
 impl ExtensionPointKind {
@@ -58,6 +68,11 @@ impl ExtensionPointKind {
             Self::LanguagePacks => "language_packs",
             Self::RenderHooks => "render_hooks",
             Self::BackgroundTasks => "background_tasks",
+            Self::CaptchaProviders => "captcha_providers",
+            Self::OAuthProviders => "oauth_providers",
+            Self::AvatarProviders => "avatar_providers",
+            Self::BackupAdapters => "backup_adapters",
+            Self::EggFeatures => "egg_features",
         }
     }
 }
@@ -430,6 +445,170 @@ impl BackgroundTaskDefinition {
     }
 }
 
+/// A captcha provider an extension contributes to the captcha settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CaptchaProviderDefinition {
+    /// Provider name used in the panel settings.
+    pub name: String,
+    /// Human label shown in the settings form.
+    pub label: String,
+}
+
+impl CaptchaProviderDefinition {
+    /// Check the provider name and label.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for a malformed or built-in name,
+    /// or a blank label.
+    pub fn validate(&self) -> Result<(), DomainError> {
+        validate_provider(
+            "captcha_providers",
+            &self.name,
+            &self.label,
+            &["none"],
+            "built-in captcha provider",
+        )
+    }
+}
+
+/// An OAuth provider an extension contributes to the sign-in provider catalog.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OAuthProviderDefinition {
+    /// Provider slug.
+    pub name: String,
+    /// Human label shown in the SSO form.
+    pub label: String,
+}
+
+impl OAuthProviderDefinition {
+    /// Check the provider name and label.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for a malformed name or a blank
+    /// label.
+    pub fn validate(&self) -> Result<(), DomainError> {
+        validate_provider("oauth_providers", &self.name, &self.label, &[], "")
+    }
+}
+
+/// An avatar provider an extension contributes to the avatar settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AvatarProviderDefinition {
+    /// Provider name used in the branding settings.
+    pub name: String,
+    /// Human label shown in the settings form.
+    pub label: String,
+}
+
+impl AvatarProviderDefinition {
+    /// Check the provider name and label.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for a malformed or built-in name,
+    /// or a blank label.
+    pub fn validate(&self) -> Result<(), DomainError> {
+        validate_provider(
+            "avatar_providers",
+            &self.name,
+            &self.label,
+            &["initials", "gravatar", "uploads"],
+            "built-in avatar provider",
+        )
+    }
+}
+
+/// A backup storage adapter an extension contributes to backup hosts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackupAdapterDefinition {
+    /// Storage schema name used by backup hosts.
+    pub name: String,
+    /// Human label shown in the host form.
+    pub label: String,
+}
+
+impl BackupAdapterDefinition {
+    /// Check the adapter name and label.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for a malformed or built-in name,
+    /// or a blank label.
+    pub fn validate(&self) -> Result<(), DomainError> {
+        validate_provider(
+            "backup_adapters",
+            &self.name,
+            &self.label,
+            &["node_local", "s3"],
+            "built-in backup schema",
+        )
+    }
+}
+
+/// An egg feature rule an extension contributes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EggFeatureDefinition {
+    /// Feature name used by eggs.
+    pub name: String,
+    /// Human label shown in the egg editor.
+    pub label: String,
+    /// Environment variables the feature sets on servers that declare it.
+    #[serde(default)]
+    pub environment: BTreeMap<String, String>,
+}
+
+impl EggFeatureDefinition {
+    /// Check the feature name, label, and environment variables.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for a malformed or built-in name,
+    /// a blank label, or an invalid environment variable.
+    pub fn validate(&self) -> Result<(), DomainError> {
+        validate_provider(
+            "egg_features",
+            &self.name,
+            &self.label,
+            &[
+                "pid_limit",
+                "steam_disk_space",
+                "java_version",
+                "eula",
+                "gsl_token",
+            ],
+            "built-in egg feature",
+        )?;
+        if self.environment.len() > 64 {
+            return Err(DomainError::validation(
+                "egg_features",
+                "an egg feature may set at most 64 environment variables",
+            ));
+        }
+        for (key, value) in &self.environment {
+            if !is_env_name(key) {
+                return Err(DomainError::validation(
+                    "egg_features",
+                    format!("`{key}` is not an environment variable name"),
+                ));
+            }
+            if value.len() > 16 * 1024 {
+                return Err(DomainError::validation(
+                    "egg_features",
+                    format!("environment variable `{key}` is too large"),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Extension points declared in a manifest.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
@@ -455,6 +634,21 @@ pub struct ExtensionPoints {
     /// Background tasks.
     #[serde(default)]
     pub background_tasks: Vec<BackgroundTaskDefinition>,
+    /// Captcha providers.
+    #[serde(default)]
+    pub captcha_providers: Vec<CaptchaProviderDefinition>,
+    /// OAuth providers.
+    #[serde(default)]
+    pub oauth_providers: Vec<OAuthProviderDefinition>,
+    /// Avatar providers.
+    #[serde(default)]
+    pub avatar_providers: Vec<AvatarProviderDefinition>,
+    /// Backup storage adapters.
+    #[serde(default)]
+    pub backup_adapters: Vec<BackupAdapterDefinition>,
+    /// Egg feature rules.
+    #[serde(default)]
+    pub egg_features: Vec<EggFeatureDefinition>,
 }
 
 impl ExtensionPoints {
@@ -483,6 +677,21 @@ impl ExtensionPoints {
         if !self.background_tasks.is_empty() {
             kinds.push(ExtensionPointKind::BackgroundTasks);
         }
+        if !self.captcha_providers.is_empty() {
+            kinds.push(ExtensionPointKind::CaptchaProviders);
+        }
+        if !self.oauth_providers.is_empty() {
+            kinds.push(ExtensionPointKind::OAuthProviders);
+        }
+        if !self.avatar_providers.is_empty() {
+            kinds.push(ExtensionPointKind::AvatarProviders);
+        }
+        if !self.backup_adapters.is_empty() {
+            kinds.push(ExtensionPointKind::BackupAdapters);
+        }
+        if !self.egg_features.is_empty() {
+            kinds.push(ExtensionPointKind::EggFeatures);
+        }
         kinds
     }
 
@@ -508,6 +717,11 @@ impl ExtensionPoints {
         }
         validate_render_hooks(&self.render_hooks)?;
         validate_background_tasks(&self.background_tasks)?;
+        validate_captcha_providers(&self.captcha_providers)?;
+        validate_oauth_providers(&self.oauth_providers)?;
+        validate_avatar_providers(&self.avatar_providers)?;
+        validate_backup_adapters(&self.backup_adapters)?;
+        validate_egg_features(&self.egg_features)?;
         Ok(())
     }
 
@@ -522,6 +736,11 @@ impl ExtensionPoints {
             language_packs: packs,
             render_hooks: self.render_hooks,
             background_tasks: self.background_tasks,
+            captcha_providers: self.captcha_providers,
+            oauth_providers: self.oauth_providers,
+            avatar_providers: self.avatar_providers,
+            backup_adapters: self.backup_adapters,
+            egg_features: self.egg_features,
         }
     }
 }
@@ -543,6 +762,16 @@ pub struct ResolvedExtensionPoints {
     pub render_hooks: Vec<RenderHookContribution>,
     /// Background tasks.
     pub background_tasks: Vec<BackgroundTaskDefinition>,
+    /// Captcha providers.
+    pub captcha_providers: Vec<CaptchaProviderDefinition>,
+    /// OAuth providers.
+    pub oauth_providers: Vec<OAuthProviderDefinition>,
+    /// Avatar providers.
+    pub avatar_providers: Vec<AvatarProviderDefinition>,
+    /// Backup storage adapters.
+    pub backup_adapters: Vec<BackupAdapterDefinition>,
+    /// Egg feature rules.
+    pub egg_features: Vec<EggFeatureDefinition>,
 }
 
 impl ResolvedExtensionPoints {
@@ -556,6 +785,11 @@ impl ResolvedExtensionPoints {
             && self.language_packs.is_empty()
             && self.render_hooks.is_empty()
             && self.background_tasks.is_empty()
+            && self.captcha_providers.is_empty()
+            && self.oauth_providers.is_empty()
+            && self.avatar_providers.is_empty()
+            && self.backup_adapters.is_empty()
+            && self.egg_features.is_empty()
     }
 
     /// Validate every resolved contribution.
@@ -573,6 +807,11 @@ impl ResolvedExtensionPoints {
         }
         validate_render_hooks(&self.render_hooks)?;
         validate_background_tasks(&self.background_tasks)?;
+        validate_captcha_providers(&self.captcha_providers)?;
+        validate_oauth_providers(&self.oauth_providers)?;
+        validate_avatar_providers(&self.avatar_providers)?;
+        validate_backup_adapters(&self.backup_adapters)?;
+        validate_egg_features(&self.egg_features)?;
         Ok(())
     }
 }
@@ -667,6 +906,102 @@ fn validate_background_tasks(tasks: &[BackgroundTaskDefinition]) -> Result<(), D
             return Err(DomainError::validation(
                 "background_tasks",
                 format!("duplicate background task `{}`", task.name),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_provider(
+    field: &'static str,
+    name: &str,
+    label: &str,
+    reserved: &[&str],
+    reserved_kind: &str,
+) -> Result<(), DomainError> {
+    validate_slug(field, name)?;
+    if reserved.contains(&name) {
+        return Err(DomainError::validation(
+            field,
+            format!("`{name}` collides with a {reserved_kind}"),
+        ));
+    }
+    if label.trim().is_empty() || label.len() > 128 {
+        return Err(DomainError::validation(
+            field,
+            "label must be between 1 and 128 characters",
+        ));
+    }
+    Ok(())
+}
+
+fn is_env_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+}
+
+fn validate_captcha_providers(providers: &[CaptchaProviderDefinition]) -> Result<(), DomainError> {
+    validate_named(
+        "captcha_providers",
+        providers,
+        |provider| provider.name.as_str(),
+        CaptchaProviderDefinition::validate,
+    )
+}
+
+fn validate_oauth_providers(providers: &[OAuthProviderDefinition]) -> Result<(), DomainError> {
+    validate_named(
+        "oauth_providers",
+        providers,
+        |provider| provider.name.as_str(),
+        OAuthProviderDefinition::validate,
+    )
+}
+
+fn validate_avatar_providers(providers: &[AvatarProviderDefinition]) -> Result<(), DomainError> {
+    validate_named(
+        "avatar_providers",
+        providers,
+        |provider| provider.name.as_str(),
+        AvatarProviderDefinition::validate,
+    )
+}
+
+fn validate_backup_adapters(adapters: &[BackupAdapterDefinition]) -> Result<(), DomainError> {
+    validate_named(
+        "backup_adapters",
+        adapters,
+        |adapter| adapter.name.as_str(),
+        BackupAdapterDefinition::validate,
+    )
+}
+
+fn validate_egg_features(features: &[EggFeatureDefinition]) -> Result<(), DomainError> {
+    validate_named(
+        "egg_features",
+        features,
+        |feature| feature.name.as_str(),
+        EggFeatureDefinition::validate,
+    )
+}
+
+fn validate_named<T>(
+    field: &'static str,
+    items: &[T],
+    name: impl Fn(&T) -> &str,
+    validate: impl Fn(&T) -> Result<(), DomainError>,
+) -> Result<(), DomainError> {
+    let mut seen = BTreeSet::new();
+    for item in items {
+        validate(item)?;
+        let item_name = name(item);
+        if !seen.insert(item_name) {
+            return Err(DomainError::validation(
+                field,
+                format!("duplicate name `{item_name}`"),
             ));
         }
     }
@@ -819,6 +1154,27 @@ mod tests {
                 name: "audit_prune".into(),
                 interval_seconds: 60,
             }],
+            captcha_providers: vec![CaptchaProviderDefinition {
+                name: "turnstile".into(),
+                label: "Cloudflare Turnstile".into(),
+            }],
+            oauth_providers: vec![OAuthProviderDefinition {
+                name: "github".into(),
+                label: "GitHub".into(),
+            }],
+            avatar_providers: vec![AvatarProviderDefinition {
+                name: "boring-avatars".into(),
+                label: "Boring Avatars".into(),
+            }],
+            backup_adapters: vec![BackupAdapterDefinition {
+                name: "backblaze-b2".into(),
+                label: "Backblaze B2".into(),
+            }],
+            egg_features: vec![EggFeatureDefinition {
+                name: "custom_env".into(),
+                label: "Custom environment".into(),
+                environment: BTreeMap::from([("CUSTOM_FEATURE".into(), "on".into())]),
+            }],
         }
     }
 
@@ -827,9 +1183,14 @@ mod tests {
         let points = sample_points();
         points.validate().expect("valid points");
         let kinds = points.declared_kinds();
-        assert_eq!(kinds.len(), 7);
+        assert_eq!(kinds.len(), 12);
         assert!(kinds.contains(&ExtensionPointKind::AdminScreens));
         assert!(kinds.contains(&ExtensionPointKind::BackgroundTasks));
+        assert!(kinds.contains(&ExtensionPointKind::CaptchaProviders));
+        assert!(kinds.contains(&ExtensionPointKind::OAuthProviders));
+        assert!(kinds.contains(&ExtensionPointKind::AvatarProviders));
+        assert!(kinds.contains(&ExtensionPointKind::BackupAdapters));
+        assert!(kinds.contains(&ExtensionPointKind::EggFeatures));
     }
 
     #[test]
@@ -910,5 +1271,89 @@ mod tests {
             merged.get("welcome").map(String::as_str),
             Some("Bienvenido")
         );
+    }
+
+    #[test]
+    fn provider_and_adapter_points_reject_builtin_names() {
+        let mut captcha = sample_points();
+        captcha.captcha_providers[0].name = "none".into();
+        assert!(matches!(
+            captcha.validate(),
+            Err(DomainError::Validation {
+                field: "captcha_providers",
+                ..
+            })
+        ));
+
+        let mut avatar = sample_points();
+        avatar.avatar_providers[0].name = "gravatar".into();
+        assert!(matches!(
+            avatar.validate(),
+            Err(DomainError::Validation {
+                field: "avatar_providers",
+                ..
+            })
+        ));
+
+        let mut adapter = sample_points();
+        adapter.backup_adapters[0].name = "s3".into();
+        assert!(matches!(
+            adapter.validate(),
+            Err(DomainError::Validation {
+                field: "backup_adapters",
+                ..
+            })
+        ));
+
+        let mut feature = sample_points();
+        feature.egg_features[0].name = "eula".into();
+        assert!(matches!(
+            feature.validate(),
+            Err(DomainError::Validation {
+                field: "egg_features",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn provider_and_adapter_points_reject_blank_labels_and_duplicates() {
+        let mut label = sample_points();
+        label.oauth_providers[0].label = "  ".into();
+        assert!(matches!(
+            label.validate(),
+            Err(DomainError::Validation {
+                field: "oauth_providers",
+                ..
+            })
+        ));
+
+        let mut duplicate = sample_points();
+        duplicate.backup_adapters.push(BackupAdapterDefinition {
+            name: "backblaze-b2".into(),
+            label: "Duplicate".into(),
+        });
+        assert!(matches!(
+            duplicate.validate(),
+            Err(DomainError::Validation {
+                field: "backup_adapters",
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn egg_feature_environment_keys_must_be_valid_variable_names() {
+        let mut feature = sample_points();
+        feature.egg_features[0]
+            .environment
+            .insert("bad name".into(), "on".into());
+        assert!(matches!(
+            feature.validate(),
+            Err(DomainError::Validation {
+                field: "egg_features",
+                ..
+            })
+        ));
     }
 }

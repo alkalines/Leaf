@@ -98,10 +98,16 @@ pub struct MiscellaneousSettingsView {
     pub avatar_provider: String,
     /// Whether avatar uploads are enabled.
     pub avatar_uploads_enabled: bool,
-    /// Whether captcha is enabled.
+    /// Captcha is enabled.
     pub captcha_enabled: bool,
     /// The captcha provider name.
     pub captcha_provider: String,
+    /// Avatar providers an administrator may select: built-ins first, then
+    /// providers registered by enabled extensions.
+    pub avatar_providers: Vec<String>,
+    /// Captcha providers an administrator may select: `none` first, then
+    /// providers registered by enabled extensions.
+    pub captcha_providers: Vec<String>,
 }
 
 /// Activity, webhook, rate limit, and dashboard operations settings.
@@ -175,6 +181,8 @@ impl PanelSettingsView {
         settings: &PanelSettings,
         avatar_provider: AvatarProviderSetting,
         environment: &SettingsEnvironment,
+        captcha_providers: &[String],
+        avatar_providers: &[String],
     ) -> Self {
         let mail: &MailNotifications = settings.mail_notifications();
         let range: PortRange = settings.allocation_port_range();
@@ -224,6 +232,8 @@ impl PanelSettingsView {
                 avatar_uploads_enabled: avatar_provider.allows_uploads(),
                 captcha_enabled: settings.captcha_enabled(),
                 captcha_provider: settings.captcha_provider().to_owned(),
+                avatar_providers: avatar_providers.to_vec(),
+                captcha_providers: captcha_providers.to_vec(),
             },
             operations: OperationsSettingsView {
                 activity_retention_days: settings.activity_retention_days(),
@@ -278,6 +288,8 @@ impl SettingsService {
             &effective,
             branding.avatar_provider(),
             &self.environment(),
+            &self.captcha_provider_names(),
+            &self.avatar_provider_names(),
         ))
     }
 
@@ -316,6 +328,8 @@ impl SettingsService {
             &effective,
             branding.avatar_provider(),
             &environment,
+            &self.captcha_provider_names(),
+            &self.avatar_provider_names(),
         ))
     }
 

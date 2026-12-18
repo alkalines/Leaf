@@ -215,6 +215,44 @@ pub struct PasskeyView {
     pub created_at: String,
 }
 
+/// An OAuth provider an extension contributes to the provider catalog.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct OAuthProviderView {
+    /// The provider slug.
+    pub name: String,
+    /// The human label.
+    pub label: String,
+}
+
+/// `GET /sso/oauth-providers`: OAuth providers contributed by enabled
+/// extensions.
+///
+/// # Errors
+///
+/// Returns `403` without `sso list`.
+#[utoipa::path(
+    get,
+    path = "/api/v1/sso/oauth-providers",
+    operation_id = "listSsoOAuthProviders",
+    responses((status = 200, body = Vec<OAuthProviderView>), (status = 403, description = "refused"))
+)]
+pub async fn list_oauth_providers(
+    actor: Actor,
+    State(state): State<AppState>,
+) -> Result<Json<Vec<OAuthProviderView>>, ApiError> {
+    actor.require(Permission::SsoList)?;
+    let providers = state
+        .sso
+        .oauth_providers()
+        .into_iter()
+        .map(|provider| OAuthProviderView {
+            name: provider.name,
+            label: provider.label,
+        })
+        .collect();
+    Ok(Json(providers))
+}
+
 /// `GET /sso/providers`: every provider configuration, for administration.
 ///
 /// # Errors
@@ -959,6 +997,10 @@ pub fn router() -> Router<AppState> {
             route_post(toggle_provider),
         )
         .route(
+            "/api/v1/sso/oauth-providers",
+            route_get(list_oauth_providers),
+        )
+        .route(
             "/api/v1/sso/sign-in-providers",
             route_get(sign_in_providers),
         )
@@ -1030,6 +1072,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     #[openapi(
         paths(
             list_providers,
+            list_oauth_providers,
             create_provider,
             get_provider,
             update_provider,
@@ -1054,6 +1097,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
         components(schemas(
             ProviderRequest,
             ProviderView,
+            OAuthProviderView,
             ProviderToggle,
             AuthorizeRequest,
             RedirectView,

@@ -18,6 +18,7 @@ use domain_backups::{
     Backup, BackupHost, BackupId, BackupRepository as _, BackupSettings, BackupStatus,
     BackupThrottle, BackupType,
 };
+use domain_extensions::ExtensionPointRegistry;
 use domain_nodes::fakes::FakeNodeGateway;
 use domain_notifications::NotificationEvent;
 use domain_notifications::fakes::RecordingNotifier;
@@ -39,6 +40,7 @@ struct Fixture {
     activity: Arc<ActivityService>,
     clock: Arc<FixedClock>,
     notifier: Arc<RecordingNotifier>,
+    extensions: Arc<ExtensionPointRegistry>,
     node: NodeId,
     owner: UserId,
 }
@@ -64,6 +66,7 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
         Arc::clone(&clock_dyn),
     ));
     let notifier = Arc::new(RecordingNotifier::default());
+    let extensions = Arc::new(ExtensionPointRegistry::new());
     let service = BackupService::new(
         Arc::new(InMemoryBackupServerRepository::default()),
         Arc::new(InMemoryBackupPlanRepository::default()),
@@ -80,7 +83,8 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
         signer,
         clock_dyn,
     )
-    .with_notifier(notifier.clone());
+    .with_notifier(notifier.clone())
+    .with_extension_points(Arc::clone(&extensions));
     Fixture {
         service,
         backups,
@@ -89,6 +93,7 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
         activity,
         clock,
         notifier,
+        extensions,
         node,
         owner: UserId::new(),
     }
@@ -1138,4 +1143,60 @@ async fn manual_backups_are_not_marked_scheduled() {
         .await
         .expect("backup runs");
     assert!(!manual.is_scheduled());
+}
+#[tokio::test]
+async fn extension_backup_adapter_is_selectable_for_hosts() {
+    let fixture = fixture();
+    fixture
+        .extensions
+        .register(
+            "backup-plus",
+            domain_extensions::ResolvedExtensionPoints {
+                backup_adapters: vec![domain_extensions::BackupAdapterDefinition {
+                    name: "backblaze-b2".into(),
+                    label: "Backblaze B2".into(),
+                }],
+                ..domain_extensions::ResolvedExtensionPoints::default()
+            },
+        )
+        .expect("register adapter");
+
+    let schemas = fixture.service.host_schemas();
+    assert!(schemas.iter().any(|schema| schema.name == "node_local"));
+    assert!(schemas.iter().any(|schema| schema.name == "s3"));
+    assert!(
+        schemas
+            .iter()
+            .any(|schema| schema.name == "backblaze-b2" && !schema.builtin)
+    );
+
+    let host = fixture
+        .service
+        .create_host(
+            &admin(),
+            NewBackupHost {
+                name: "b2".to_owned(),
+                schema: "backblaze-b2".to_owned(),
+                configuration: configuration(),
+                nodes: Vec::new(),
+            },
+        )
+        .await
+        .expect("extension adapter host is created");
+    assert_eq!(host.schema().as_str(), "backblaze-b2");
+
+    let refused = fixture
+        .service
+        .create_host(
+            &admin(),
+            NewBackupHost {
+                name: "unknown".to_owned(),
+                schema: "unregistered".to_owned(),
+                configuration: configuration(),
+                nodes: Vec::new(),
+            },
+        )
+        .await
+        .expect_err("unregistered schema is refused");
+    assert!(matches!(refused, DomainError::Validation { .. }));
 }

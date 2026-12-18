@@ -51,12 +51,14 @@ struct Fixture {
     clippy::too_many_lines,
     reason = "the fixture assembles the server, egg, allocation, mounts, and services in one place"
 )]
-async fn fixture(
+async fn fixture_inner(
     config_files: Option<Vec<ConfigFile>>,
     startup_detection: Option<StartupDetection>,
     stop_command: Option<String>,
     log_configuration: Option<LogConfiguration>,
     variables: Vec<VariableSpec>,
+    egg_features: Vec<String>,
+    extensions: Option<Arc<domain_extensions::ExtensionPointRegistry>>,
 ) -> Fixture {
     let node_id = NodeId::new();
     let nodes = Arc::new(InMemoryNodeRepository::default());
@@ -80,18 +82,25 @@ async fn fixture(
             Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
             Arc::new(leaf_kernel::clock::SystemClock),
         )),
+        Arc::new(domain_backups::fakes::InMemoryBackupRepository::default()),
+        Arc::new(domain_backups::fakes::InMemoryRestoreRepository::default()),
     ));
     let egg_repo = Arc::new(InMemoryEggRepository::default());
     let variable_repo = Arc::new(InMemoryEggVariableRepository::default());
     let mount_service = Arc::new(MountService::new(Arc::new(
         InMemoryMountRepository::default(),
     )));
-    let configuration = ConfigurationService::new(
+    let mut configuration = ConfigurationService::new(
         server_service.clone(),
         egg_repo.clone(),
         variable_repo.clone(),
         mount_service.clone(),
     );
+    if let Some(registry) = extensions {
+        configuration = configuration
+            .with_extension_points(&registry)
+            .expect("extension features register");
+    }
 
     let node = Node::new(
         node_id,
@@ -120,6 +129,7 @@ async fn fixture(
             startup_detection,
             stop_command,
             log_configuration,
+            features: egg_features,
             ..EggSpec::default()
         },
     )
@@ -185,6 +195,29 @@ async fn fixture(
         server,
         egg: egg.id(),
     }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the wrapper forwards the fixture parameters to the inner builder"
+)]
+async fn fixture(
+    config_files: Option<Vec<ConfigFile>>,
+    startup_detection: Option<StartupDetection>,
+    stop_command: Option<String>,
+    log_configuration: Option<LogConfiguration>,
+    variables: Vec<VariableSpec>,
+) -> Fixture {
+    fixture_inner(
+        config_files,
+        startup_detection,
+        stop_command,
+        log_configuration,
+        variables,
+        Vec::new(),
+        None,
+    )
+    .await
 }
 
 fn variable(env_variable: &str, default_value: &str) -> VariableSpec {
@@ -505,4 +538,45 @@ async fn environment_startup_image_and_allocations_resolve() {
     assert_eq!(configuration.allocations.len(), 1);
     assert_eq!(configuration.allocations[0].port, 25565);
     assert!(configuration.allocations[0].primary);
+}
+
+#[tokio::test]
+async fn extension_egg_feature_applies_environment_to_server_configuration() {
+    let registry = Arc::new(domain_extensions::ExtensionPointRegistry::new());
+    registry
+        .register(
+            "feature-plus",
+            domain_extensions::ResolvedExtensionPoints {
+                egg_features: vec![domain_extensions::EggFeatureDefinition {
+                    name: "custom_env".into(),
+                    label: "Custom environment".into(),
+                    environment: BTreeMap::from([("CUSTOM_FEATURE".to_owned(), "on".to_owned())]),
+                }],
+                ..domain_extensions::ResolvedExtensionPoints::default()
+            },
+        )
+        .expect("register feature");
+    let fixture = fixture_inner(
+        None,
+        None,
+        None,
+        None,
+        Vec::new(),
+        vec!["custom_env".to_owned()],
+        Some(registry),
+    )
+    .await;
+
+    let configuration = fixture
+        .service
+        .server_configuration(&fixture.server)
+        .await
+        .expect("configuration resolves");
+    assert_eq!(
+        configuration
+            .environment
+            .get("CUSTOM_FEATURE")
+            .map(String::as_str),
+        Some("on")
+    );
 }

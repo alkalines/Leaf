@@ -14,6 +14,7 @@ use domain_backups::{
     RestoreId, RestoreRecord, RestoreRepository, eligible_hosts, plan_rotation,
     redact_configuration,
 };
+use domain_extensions::ExtensionPointRegistry;
 use domain_nodes::{BackupStore, CreateBackupSpec, NodeGateway, NodeGatewayParity};
 use domain_notifications::{NotificationEvent, Notifier};
 use domain_servers::job::{Job, JobQueue};
@@ -102,6 +103,17 @@ pub struct NewBackupHost {
     pub nodes: Vec<NodeId>,
 }
 
+/// One backup host storage schema an administrator may select.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupHostSchemaOption {
+    /// The wire schema name.
+    pub name: String,
+    /// The human label shown in the host form.
+    pub label: String,
+    /// Whether the schema is built into the panel.
+    pub builtin: bool,
+}
+
 /// What a caller changes on an existing backup host.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BackupHostChanges {
@@ -171,6 +183,7 @@ pub struct BackupService {
     activity: Arc<dyn ActivitySink>,
     signer: Arc<TransferSigner>,
     clock: Arc<dyn Clock>,
+    extension_points: Option<Arc<ExtensionPointRegistry>>,
     throttle_windows: Mutex<BTreeMap<ServerId, Vec<jiff::Timestamp>>>,
     create_gates: Mutex<BTreeMap<ServerId, Arc<tokio::sync::Mutex<()>>>>,
 }
@@ -213,8 +226,58 @@ impl BackupService {
             activity,
             signer,
             clock,
+            extension_points: None,
             throttle_windows: Mutex::new(BTreeMap::new()),
             create_gates: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    /// Include backup storage adapters registered by enabled extensions.
+    #[must_use]
+    pub fn with_extension_points(mut self, registry: Arc<ExtensionPointRegistry>) -> Self {
+        self.extension_points = Some(registry);
+        self
+    }
+
+    /// The storage schemas an administrator may select, built-ins first and
+    /// extension adapters after.
+    #[must_use]
+    pub fn host_schemas(&self) -> Vec<BackupHostSchemaOption> {
+        let mut schemas = vec![
+            BackupHostSchemaOption {
+                name: "node_local".into(),
+                label: "Node local".into(),
+                builtin: true,
+            },
+            BackupHostSchemaOption {
+                name: "s3".into(),
+                label: "S3-compatible".into(),
+                builtin: true,
+            },
+        ];
+        if let Some(registry) = &self.extension_points {
+            for adapter in registry.backup_adapters() {
+                if !schemas.iter().any(|schema| schema.name == adapter.name) {
+                    schemas.push(BackupHostSchemaOption {
+                        name: adapter.name,
+                        label: adapter.label,
+                        builtin: false,
+                    });
+                }
+            }
+        }
+        schemas
+    }
+
+    fn ensure_schema_available(&self, schema: &BackupHostSchema) -> Result<(), DomainError> {
+        let name = schema.as_str();
+        if self.host_schemas().iter().any(|option| option.name == name) {
+            Ok(())
+        } else {
+            Err(DomainError::validation(
+                "schema",
+                format!("unknown backup schema `{name}`"),
+            ))
         }
     }
 
@@ -839,6 +902,7 @@ impl BackupService {
             return Err(DomainError::Forbidden);
         }
         let schema = BackupHostSchema::parse(&new.schema)?;
+        self.ensure_schema_available(&schema)?;
         Self::ensure_nodes_accessible(actor, &new.nodes)?;
         let ciphertext = self.encrypt_configuration(&new.configuration)?;
         let host = BackupHost::new(BackupHostId::new(), new.name, schema, ciphertext, new.nodes)?;
@@ -910,7 +974,9 @@ impl BackupService {
             host.rename(name)?;
         }
         if let Some(schema) = changes.schema {
-            host.set_schema(BackupHostSchema::parse(&schema)?);
+            let schema = BackupHostSchema::parse(&schema)?;
+            self.ensure_schema_available(&schema)?;
+            host.set_schema(schema);
         }
         if let Some(configuration) = changes.configuration {
             let ciphertext = self.encrypt_configuration(&configuration)?;

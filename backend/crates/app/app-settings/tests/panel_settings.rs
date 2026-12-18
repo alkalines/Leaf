@@ -157,3 +157,57 @@ async fn client_features_follow_the_runtime_settings() {
     assert!(settings.client_allocations_enabled());
     assert!(!settings.client_databases_enabled());
 }
+
+#[tokio::test]
+async fn extension_providers_appear_in_the_settings_catalogs() {
+    let registry = Arc::new(domain_extensions::ExtensionPointRegistry::new());
+    registry
+        .register(
+            "providers",
+            domain_extensions::ResolvedExtensionPoints {
+                captcha_providers: vec![domain_extensions::CaptchaProviderDefinition {
+                    name: "turnstile".into(),
+                    label: "Cloudflare Turnstile".into(),
+                }],
+                avatar_providers: vec![domain_extensions::AvatarProviderDefinition {
+                    name: "boring-avatars".into(),
+                    label: "Boring Avatars".into(),
+                }],
+                ..domain_extensions::ResolvedExtensionPoints::default()
+            },
+        )
+        .expect("register providers");
+    let service = service().with_extension_points(registry);
+    let view = service.panel_settings().await.expect("loads");
+    assert!(
+        view.miscellaneous
+            .captcha_providers
+            .contains(&"none".to_owned())
+    );
+    assert!(
+        view.miscellaneous
+            .captcha_providers
+            .contains(&"turnstile".to_owned())
+    );
+    assert!(
+        view.miscellaneous
+            .avatar_providers
+            .contains(&"initials".to_owned())
+    );
+    assert!(
+        view.miscellaneous
+            .avatar_providers
+            .contains(&"boring-avatars".to_owned())
+    );
+
+    let branding = service
+        .set_branding(app_settings::BrandingChanges {
+            avatar_provider: Some(domain_settings::AvatarProviderSetting::Extension(
+                "boring-avatars".into(),
+            )),
+            ..app_settings::BrandingChanges::default()
+        })
+        .await
+        .expect("extension avatar provider saves");
+    assert_eq!(branding.avatar_provider.as_str(), "boring-avatars");
+}

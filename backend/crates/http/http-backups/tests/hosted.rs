@@ -872,3 +872,76 @@ async fn configuration_export_import_create_from_backup_and_restore_status() {
     assert_eq!(entries[0]["status"], "pending");
     assert_eq!(entries[0]["backup_id"], backup_id);
 }
+
+#[tokio::test]
+async fn extension_backup_adapter_appears_in_schemas_and_is_selectable() {
+    let fixture = fixture().await;
+    fixture
+        .harness
+        .state
+        .extensions
+        .register(
+            "backup-plus",
+            domain_extensions::ResolvedExtensionPoints {
+                backup_adapters: vec![domain_extensions::BackupAdapterDefinition {
+                    name: "backblaze-b2".into(),
+                    label: "Backblaze B2".into(),
+                }],
+                ..domain_extensions::ResolvedExtensionPoints::default()
+            },
+        )
+        .expect("register adapter");
+    let app = app(&fixture.harness);
+
+    let response = call(
+        &app,
+        "GET",
+        &fixture.admin,
+        "/api/v1/backup-hosts/schemas",
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let schemas = json(response).await;
+    let schemas = schemas.as_array().expect("a list");
+    assert!(
+        schemas
+            .iter()
+            .any(|schema| schema["name"] == "backblaze-b2" && schema["builtin"] == false)
+    );
+    assert!(
+        schemas
+            .iter()
+            .any(|schema| schema["name"] == "s3" && schema["builtin"] == true)
+    );
+
+    let created = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/backup-hosts",
+        Some(serde_json::json!({
+            "name": "b2",
+            "schema": "backblaze-b2",
+            "configuration": {"bucket": "leaf-backups"}
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created = json(created).await;
+    assert_eq!(created["schema"], "backblaze-b2");
+
+    let refused = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/backup-hosts",
+        Some(serde_json::json!({
+            "name": "unknown",
+            "schema": "unregistered",
+            "configuration": {}
+        })),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}

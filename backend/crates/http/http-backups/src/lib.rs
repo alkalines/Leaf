@@ -234,6 +234,17 @@ pub struct BackupHostView {
     pub global: bool,
 }
 
+/// One backup host storage schema an administrator may select.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct BackupHostSchemaView {
+    /// The wire schema name.
+    pub name: String,
+    /// The human label shown in the host form.
+    pub label: String,
+    /// Whether the schema is built into the panel.
+    pub builtin: bool,
+}
+
 /// What an administrator posts to register a backup host.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct CreateBackupHost {
@@ -1157,6 +1168,36 @@ fn settings_view(settings: BackupSettings) -> BackupSettingsView {
     }
 }
 
+/// `GET /backup-hosts/schemas`: the storage schemas an administrator may
+/// select, built-ins first and extension adapters after.
+///
+/// # Errors
+///
+/// Returns `403` without backup list permission.
+#[utoipa::path(
+    get,
+    path = "/api/v1/backup-hosts/schemas",
+    operation_id = "listBackupHostSchemas",
+    responses((status = 200, body = Vec<BackupHostSchemaView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
+)]
+pub async fn list_host_schemas(
+    actor: Actor,
+    State(state): State<AppState>,
+) -> Result<Json<Vec<BackupHostSchemaView>>, ApiError> {
+    actor.require(Permission::BackupList)?;
+    let schemas = state
+        .backups
+        .host_schemas()
+        .into_iter()
+        .map(|schema| BackupHostSchemaView {
+            name: schema.name,
+            label: schema.label,
+            builtin: schema.builtin,
+        })
+        .collect();
+    Ok(Json(schemas))
+}
+
 /// `GET /backup-hosts`: every backup host the administrator may see.
 ///
 /// # Errors
@@ -2074,6 +2115,7 @@ pub fn router() -> Router<AppState> {
             route_get(list_plans).post(create_plan),
         )
         .route("/api/v1/backups/plans/{id}", delete(delete_plan))
+        .route("/api/v1/backup-hosts/schemas", route_get(list_host_schemas))
         .route(
             "/api/v1/backup-hosts",
             route_get(list_hosts).post(create_host),
@@ -2149,6 +2191,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             panel_backups,
             record_panel_backup,
             list_hosts,
+            list_host_schemas,
             create_host,
             get_host,
             update_host,
@@ -2182,6 +2225,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             PanelBackupView,
             RecordPanelBackup,
             BackupHostView,
+            BackupHostSchemaView,
             CreateBackupHost,
             UpdateBackupHost,
             BackupThrottleView,

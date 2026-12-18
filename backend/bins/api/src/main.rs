@@ -845,6 +845,7 @@ async fn build_state(
         servers.clone(),
         gateway.clone(),
     ));
+    let extensions = Arc::new(domain_extensions::ExtensionPointRegistry::new());
     let transfer_signer = Arc::new(leaf_kernel::transfer::TransferSigner::new(
         config.signed_url_secret.clone().into_bytes(),
         Arc::clone(&clock),
@@ -867,9 +868,9 @@ async fn build_state(
             transfer_signer.clone(),
             Arc::clone(&clock),
         )
-        .with_notifier(notifications.clone()),
+        .with_notifier(notifications.clone())
+        .with_extension_points(Arc::clone(&extensions)),
     );
-    let extensions = Arc::new(domain_extensions::ExtensionPointRegistry::new());
     let mut task_types = app_servers::TaskTypeRegistry::builtin();
     task_types
         .apply_extension_points(&extensions)
@@ -945,10 +946,10 @@ async fn build_state(
         }),
         Arc::new(PgActiveOrganizationStore::new(connection.clone())),
     ));
-    let settings_service = Arc::new(SettingsService::with_environment(
-        settings,
-        settings_environment,
-    ));
+    let settings_service = Arc::new(
+        SettingsService::with_environment(settings, settings_environment)
+            .with_extension_points(Arc::clone(&extensions)),
+    );
     let effective_panel_settings = settings_service
         .refresh_panel_settings()
         .await
@@ -968,6 +969,7 @@ async fn build_state(
         organizations,
         sessions,
         Arc::clone(&clock),
+        Arc::clone(&extensions),
     )?;
 
     // The installation's two-factor requirement and the Root Admin seed.
@@ -983,12 +985,16 @@ async fn build_state(
     let mounts = Arc::new(MountService::new(Arc::new(PgMountRepository::new(
         connection.clone(),
     ))));
-    let configuration = Arc::new(app_servers::ConfigurationService::new(
-        server_service.clone(),
-        egg_repo.clone(),
-        egg_variables.clone(),
-        mounts.clone(),
-    ));
+    let configuration = Arc::new(
+        app_servers::ConfigurationService::new(
+            server_service.clone(),
+            egg_repo.clone(),
+            egg_variables.clone(),
+            mounts.clone(),
+        )
+        .with_extension_points(&extensions)
+        .context("applying extension egg features")?,
+    );
     let webhook_service = Arc::new(
         app_operations::WebhookService::new(
             Arc::new(persistence::PgWebhookRepository::new(connection.clone())),
@@ -1092,29 +1098,37 @@ fn build_sso(
     organizations: Arc<PgOrganizationRepository>,
     sessions: Arc<PgSessionRepository>,
     clock: Arc<dyn Clock>,
+    extensions: Arc<domain_extensions::ExtensionPointRegistry>,
 ) -> anyhow::Result<Arc<SsoService>> {
     let webauthn = app_sso::WebauthnRsEngine::new("localhost", "http://localhost:5173")
         .context("building the WebAuthn engine")?;
-    Ok(Arc::new(SsoService::new(SsoPorts {
-        users,
-        organizations,
-        providers: Arc::new(PgIdentityProviderRepository::new(connection.clone())),
-        identities: Arc::new(PgLinkedIdentityRepository::new(connection.clone())),
-        passkeys: Arc::new(PgPasskeyRepository::new(connection.clone())),
-        email_changes: Arc::new(PgEmailChangeRepository::new(connection.clone())),
-        oidc: Arc::new(app_sso::OpenidConnectClient::new().context("building the OIDC client")?),
-        oauth: Arc::new(app_sso::Oauth2SocialClient::new().context("building the OAuth client")?),
-        sessions: Arc::new(DeviceSessionIssuer::new(sessions, Arc::clone(&clock))),
-        handoff: Arc::new(app_sso::HmacHandoffSigner::new(
-            Arc::new(app_sso::StaticSecretKey::new(
-                config.handoff_secret.clone().into_bytes(),
+    Ok(Arc::new(
+        SsoService::new(SsoPorts {
+            users,
+            organizations,
+            providers: Arc::new(PgIdentityProviderRepository::new(connection.clone())),
+            identities: Arc::new(PgLinkedIdentityRepository::new(connection.clone())),
+            passkeys: Arc::new(PgPasskeyRepository::new(connection.clone())),
+            email_changes: Arc::new(PgEmailChangeRepository::new(connection.clone())),
+            oidc: Arc::new(
+                app_sso::OpenidConnectClient::new().context("building the OIDC client")?,
+            ),
+            oauth: Arc::new(
+                app_sso::Oauth2SocialClient::new().context("building the OAuth client")?,
+            ),
+            sessions: Arc::new(DeviceSessionIssuer::new(sessions, Arc::clone(&clock))),
+            handoff: Arc::new(app_sso::HmacHandoffSigner::new(
+                Arc::new(app_sso::StaticSecretKey::new(
+                    config.handoff_secret.clone().into_bytes(),
+                )),
+                Arc::clone(&clock),
             )),
-            Arc::clone(&clock),
-        )),
-        clock,
-        web: Arc::new(webauthn),
-        challenges: Arc::new(PgChallengeStore::new(connection.clone())),
-    })))
+            clock,
+            web: Arc::new(webauthn),
+            challenges: Arc::new(PgChallengeStore::new(connection.clone())),
+        })
+        .with_extension_points(extensions),
+    ))
 }
 
 /// Assemble the auth service over the Postgres-backed adapters.

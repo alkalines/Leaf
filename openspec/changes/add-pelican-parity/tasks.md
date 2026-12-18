@@ -106,7 +106,7 @@ Themes and per-user appearance were delivered by `overhaul-web-interface` and ar
 - [x] 11.3 Add named render hook positions in the layout and server screens (footer start and end, server tabs, header actions, header widgets, page components, console widgets, form steps), and verify an extension contributes content to each hook kind
 - [x] 11.4 Add the extension host crate with manifest discovery, categories, sandboxed WASI execution, capability declaration, crash containment, and lifecycle (import, install, enable, disable, update, uninstall, load order, compatibility, settings, safe mode, development mode), and verify discovery, crash, capability, import, traversal, compatibility, settings, safe-mode, and uninstall scenarios
 - [x] 11.5 Add extension points (admin screens, role and subuser permissions, webhook types, task types, language packs, render-hook content, background tasks) and the extension hub (browse, search, install and update with checksum and credentials), and verify extension-point and hub scenarios
-- [ ] 11.6 Add extension status model, extension settings form, safe and development modes, and extension points for captcha, OAuth, avatar, backup adapters, and egg features, and verify each scenario
+- [x] 11.6 Add extension status model, extension settings form, safe and development modes, and extension points for captcha, OAuth, avatar, backup adapters, and egg features, and verify each scenario
 - [x] 11.7 Add webhook replicate action and type-specific payload templates, and verify replicate and template scenarios
 
 ## 12. Frontend and verification

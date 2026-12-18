@@ -212,6 +212,7 @@ fn test_sso(
     users: Arc<InMemoryUserRepository>,
     organization_repo: Arc<domain_organizations::fakes::InMemoryOrganizationRepository>,
     clock: Arc<dyn Clock>,
+    extensions: Arc<ExtensionPointRegistry>,
 ) -> SsoService {
     SsoService::new(SsoPorts {
         users,
@@ -231,6 +232,7 @@ fn test_sso(
         web: Arc::new(FakeWebauthnEngine),
         challenges: Arc::new(InMemoryChallengeStore::default()),
     })
+    .with_extension_points(extensions)
 }
 
 /// An `OrganizationResources` that never reports owned servers.
@@ -533,7 +535,8 @@ impl Harness {
                 transfer_signer.clone(),
                 Arc::clone(&clock),
             )
-            .with_notifier(notifications.clone()),
+            .with_notifier(notifications.clone())
+            .with_extension_points(Arc::clone(&extensions)),
         );
         let mut task_types = app_servers::TaskTypeRegistry::builtin();
         task_types
@@ -648,13 +651,17 @@ impl Harness {
             Arc::new(HarnessResources),
             Arc::new(app_organizations::InMemoryActiveOrganizationStore::default()),
         ));
-        let settings = Arc::new(SettingsService::new(Arc::new(
-            domain_settings::fakes::InMemorySettingsRepository::default(),
-        )));
+        let settings = Arc::new(
+            SettingsService::new(Arc::new(
+                domain_settings::fakes::InMemorySettingsRepository::default(),
+            ))
+            .with_extension_points(Arc::clone(&extensions)),
+        );
         let sso = Arc::new(test_sso(
             users.clone(),
             organization_repo.clone(),
             Arc::clone(&clock),
+            Arc::clone(&extensions),
         ));
 
         let api_keys = Arc::new(app_api_keys::ApiKeyService::new(
@@ -701,12 +708,16 @@ impl Harness {
         );
         let mount_repo = Arc::new(domain_mounts::fakes::InMemoryMountRepository::default());
         let mounts = Arc::new(app_mounts::MountService::new(mount_repo.clone()));
-        let configuration = Arc::new(app_servers::ConfigurationService::new(
-            server_service.clone(),
-            egg_repo.clone(),
-            egg_variables.clone(),
-            mounts.clone(),
-        ));
+        let configuration = Arc::new(
+            app_servers::ConfigurationService::new(
+                server_service.clone(),
+                egg_repo.clone(),
+                egg_variables.clone(),
+                mounts.clone(),
+            )
+            .with_extension_points(&extensions)
+            .expect("extension egg features register"),
+        );
         let installer_marker = Arc::new(InMemoryInstallationMarker::default());
         let installer_requirements = Arc::new(FakeRequirementsProbe::default());
         let installer_database = Arc::new(FakeDatabaseProvisioner::default());

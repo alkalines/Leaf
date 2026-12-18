@@ -11,6 +11,7 @@ fakes = []
 [dependencies]
 domain-users.workspace = true
 domain-sso.workspace = true
+domain-extensions.workspace = true
 domain-organizations.workspace = true
 leaf-kernel.workspace = true
 serde.workspace = true

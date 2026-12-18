@@ -7,8 +7,10 @@ use app_mounts::MountService;
 use domain_access::ServerPermission;
 use domain_eggs::{
     ConfigFile, ConfigReplacement, Egg, EggRepository, EggVariable, EggVariableRepository,
-    LogConfiguration, StartupDetection,
+    EnvironmentFeatureRule, FeatureRegistry, LogConfiguration, ServerFeatureInput,
+    StartupDetection,
 };
+use domain_extensions::ExtensionPointRegistry;
 use domain_mounts::{AppliedMount, MountTarget};
 use domain_servers::{Allocation, Server};
 use leaf_kernel::error::DomainError;
@@ -124,6 +126,7 @@ pub struct ConfigurationService {
     eggs: Arc<dyn EggRepository>,
     variables: Arc<dyn EggVariableRepository>,
     mounts: Arc<MountService>,
+    features: FeatureRegistry,
 }
 
 impl ConfigurationService {
@@ -140,7 +143,26 @@ impl ConfigurationService {
             eggs,
             variables,
             mounts,
+            features: FeatureRegistry::with_builtins(),
         }
+    }
+
+    /// Register the egg feature rules contributed by enabled extensions.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when an extension rule collides with
+    /// a built-in or another extension rule, and [`DomainError::Validation`]
+    /// when a rule declares an invalid environment variable.
+    pub fn with_extension_points(
+        mut self,
+        registry: &ExtensionPointRegistry,
+    ) -> Result<Self, DomainError> {
+        for feature in registry.egg_features() {
+            let rule = EnvironmentFeatureRule::new(feature.name, feature.environment)?;
+            self.features.register(Arc::new(rule))?;
+        }
+        Ok(self)
     }
 
     /// Read a visible server's provider-facing configuration.
@@ -217,6 +239,16 @@ impl ConfigurationService {
                 .variable_value(variable.env_variable())
                 .unwrap_or_else(|| variable.default_value());
             environment.insert(variable.env_variable().to_owned(), value.to_owned());
+        }
+
+        if let Some(egg) = egg.as_ref() {
+            let input = ServerFeatureInput {
+                image: server.spec().image().to_owned(),
+                variables: environment.clone(),
+                disk_limit_mb: Some(server.spec().disk_gb().saturating_mul(1024)),
+            };
+            let effects = self.features.apply(egg, &input)?;
+            environment.extend(effects.environment);
         }
 
         let startup_template = server

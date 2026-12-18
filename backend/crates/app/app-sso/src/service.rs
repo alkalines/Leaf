@@ -7,6 +7,7 @@
 use std::str::FromStr;
 use std::sync::Arc;
 
+use domain_extensions::ExtensionPointRegistry;
 use domain_organizations::OrganizationRepository;
 use domain_sso::{
     EmailChangeRecord, EmailChangeRepository, IdentityProvider, IdentityProviderRepository,
@@ -107,13 +108,33 @@ pub struct PasskeyChallenge {
 /// External sign-in, passkeys, linking, discovery, and handoff.
 pub struct SsoService {
     ports: SsoPorts,
+    extension_points: Option<Arc<ExtensionPointRegistry>>,
 }
 
 impl SsoService {
     /// Build the service over its ports.
     #[must_use]
     pub fn new(ports: SsoPorts) -> Self {
-        Self { ports }
+        Self {
+            ports,
+            extension_points: None,
+        }
+    }
+
+    /// Include OAuth providers registered by enabled extensions in the
+    /// provider catalog.
+    #[must_use]
+    pub fn with_extension_points(mut self, registry: Arc<ExtensionPointRegistry>) -> Self {
+        self.extension_points = Some(registry);
+        self
+    }
+
+    /// OAuth providers contributed by enabled extensions.
+    #[must_use]
+    pub fn oauth_providers(&self) -> Vec<domain_extensions::OAuthProviderDefinition> {
+        self.extension_points
+            .as_ref()
+            .map_or_else(Vec::new, |registry| registry.oauth_providers())
     }
 
     // -- Provider configuration -------------------------------------------

@@ -4,6 +4,7 @@
 
 use std::sync::{Arc, PoisonError, RwLock};
 
+use domain_extensions::ExtensionPointRegistry;
 use domain_settings::{
     AvatarProviderSetting, Branding, PanelSettings, SettingsRepository, ThemeMode,
 };
@@ -115,6 +116,7 @@ pub struct SettingsService {
     pub(crate) validator: Arc<dyn AssetValidator>,
     pub(crate) environment: RwLock<SettingsEnvironment>,
     pub(crate) runtime: RwLock<PanelSettings>,
+    pub(crate) extension_points: Option<Arc<ExtensionPointRegistry>>,
 }
 
 impl SettingsService {
@@ -162,7 +164,45 @@ impl SettingsService {
             validator,
             environment: RwLock::new(environment),
             runtime: RwLock::new(PanelSettings::default()),
+            extension_points: None,
         }
+    }
+
+    /// Include providers registered by enabled extensions in the settings
+    /// catalogs.
+    #[must_use]
+    pub fn with_extension_points(mut self, registry: Arc<ExtensionPointRegistry>) -> Self {
+        self.extension_points = Some(registry);
+        self
+    }
+
+    /// Avatar provider names available for selection.
+    pub(super) fn avatar_provider_names(&self) -> Vec<String> {
+        let mut names = ["initials", "gravatar", "uploads"]
+            .into_iter()
+            .map(ToOwned::to_owned)
+            .collect::<Vec<_>>();
+        if let Some(registry) = &self.extension_points {
+            for provider in registry.avatar_providers() {
+                if !names.contains(&provider.name) {
+                    names.push(provider.name);
+                }
+            }
+        }
+        names
+    }
+
+    /// Captcha provider names available for selection.
+    pub(super) fn captcha_provider_names(&self) -> Vec<String> {
+        let mut names = vec!["none".to_owned()];
+        if let Some(registry) = &self.extension_points {
+            for provider in registry.captcha_providers() {
+                if !names.contains(&provider.name) {
+                    names.push(provider.name);
+                }
+            }
+        }
+        names
     }
 
     /// The current configuration environment.

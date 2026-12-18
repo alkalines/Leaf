@@ -5,7 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use domain_extensions::{ExtensionPoints, LanguagePack, ResolvedExtensionPoints};
+use domain_extensions::{
+    ExtensionPoints, ExtensionSettingField, ExtensionSettingsForm, LanguagePack,
+    ResolvedExtensionPoints,
+};
 use semver::Version;
 use uuid::Uuid;
 
@@ -360,7 +363,7 @@ impl ExtensionHost {
                 )));
             }
         }
-        let mut settings = manifest.settings_defaults();
+        let mut settings = extension.settings.clone();
         settings.extend(values);
         if let Some(extension) = self.extensions.get_mut(id) {
             extension.settings = settings;
@@ -378,6 +381,41 @@ impl ExtensionHost {
             .get(id)
             .map(|extension| extension.settings.clone())
             .ok_or_else(|| ExtensionError::NotFound(id.clone()))
+    }
+
+    /// The settings form an administrator views for an installed extension.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ExtensionError::NotFound`] for an unknown identifier and
+    /// [`ExtensionError::Validation`] when the manifest is unreadable.
+    pub fn settings_form(&self, id: &ExtensionId) -> Result<ExtensionSettingsForm, ExtensionError> {
+        let extension = self
+            .extensions
+            .get(id)
+            .ok_or_else(|| ExtensionError::NotFound(id.clone()))?;
+        let manifest = extension.manifest.as_ref().ok_or_else(|| {
+            ExtensionError::Validation(format!("extension `{id}` has no valid manifest"))
+        })?;
+        let fields = manifest
+            .settings
+            .iter()
+            .map(|field| ExtensionSettingField {
+                key: field.key.clone(),
+                label: field.label.clone(),
+                default: field.default.clone(),
+                value: extension
+                    .settings
+                    .get(&field.key)
+                    .cloned()
+                    .or_else(|| field.default.clone())
+                    .unwrap_or_default(),
+            })
+            .collect();
+        Ok(ExtensionSettingsForm {
+            extension: id.to_string(),
+            fields,
+        })
     }
 
     /// Ask the update source for a newer version. Updates the reported

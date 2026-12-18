@@ -126,6 +126,21 @@ pub struct Capabilities {
     /// Whether the extension may contribute background tasks.
     #[serde(default)]
     pub background_tasks: bool,
+    /// Whether the extension may contribute captcha providers.
+    #[serde(default)]
+    pub captcha_providers: bool,
+    /// Whether the extension may contribute OAuth providers.
+    #[serde(default)]
+    pub oauth_providers: bool,
+    /// Whether the extension may contribute avatar providers.
+    #[serde(default)]
+    pub avatar_providers: bool,
+    /// Whether the extension may contribute backup storage adapters.
+    #[serde(default)]
+    pub backup_adapters: bool,
+    /// Whether the extension may contribute egg feature rules.
+    #[serde(default)]
+    pub egg_features: bool,
 }
 
 impl Capabilities {
@@ -148,6 +163,11 @@ impl Capabilities {
             ExtensionPointKind::LanguagePacks => self.language_packs,
             ExtensionPointKind::RenderHooks => self.render_hooks,
             ExtensionPointKind::BackgroundTasks => self.background_tasks,
+            ExtensionPointKind::CaptchaProviders => self.captcha_providers,
+            ExtensionPointKind::OAuthProviders => self.oauth_providers,
+            ExtensionPointKind::AvatarProviders => self.avatar_providers,
+            ExtensionPointKind::BackupAdapters => self.backup_adapters,
+            ExtensionPointKind::EggFeatures => self.egg_features,
         }
     }
 }

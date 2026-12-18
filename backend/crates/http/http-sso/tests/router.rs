@@ -406,3 +406,42 @@ async fn a_passkey_registration_challenge_answers_and_removal_of_a_missing_passk
     .await;
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn extension_oauth_provider_appears_in_the_catalog() {
+    let (harness, app) = admin_harness().await;
+    harness
+        .state
+        .extensions
+        .register(
+            "sign-in-plus",
+            domain_extensions::ResolvedExtensionPoints {
+                oauth_providers: vec![domain_extensions::OAuthProviderDefinition {
+                    name: "github".into(),
+                    label: "GitHub".into(),
+                }],
+                ..domain_extensions::ResolvedExtensionPoints::default()
+            },
+        )
+        .expect("register provider");
+    let cookie = login(&app, "admin@example.com", "pw").await;
+
+    let response = send(
+        &app,
+        Request::builder()
+            .method("GET")
+            .uri("/api/v1/sso/oauth-providers")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json(response).await;
+    let providers = body.as_array().expect("a list");
+    assert!(
+        providers
+            .iter()
+            .any(|provider| provider["name"] == "github" && provider["label"] == "GitHub")
+    );
+}

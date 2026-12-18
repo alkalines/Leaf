@@ -15,10 +15,10 @@ pub use egg::{
     LogConfiguration, StartupDetection, deserialize_done_lines,
 };
 pub use features::{
-    DEFAULT_PID_LIMIT, EULA_ENV, EggFeatureRule, FEATURE_EULA, FEATURE_GSL_TOKEN,
-    FEATURE_JAVA_VERSION, FEATURE_PID_LIMIT, FEATURE_STEAM_DISK_SPACE, FeatureEffects,
-    FeatureRegistry, GSL_TOKEN_ENV, GslTokenRule, JAVA_VERSION_ENV, JavaVersionRule,
-    MinecraftEulaRule, PidLimitRule, STEAM_MIN_DISK_SPACE_MB, ServerFeatureInput,
+    DEFAULT_PID_LIMIT, EULA_ENV, EggFeatureRule, EnvironmentFeatureRule, FEATURE_EULA,
+    FEATURE_GSL_TOKEN, FEATURE_JAVA_VERSION, FEATURE_PID_LIMIT, FEATURE_STEAM_DISK_SPACE,
+    FeatureEffects, FeatureRegistry, GSL_TOKEN_ENV, GslTokenRule, JAVA_VERSION_ENV,
+    JavaVersionRule, MinecraftEulaRule, PidLimitRule, STEAM_MIN_DISK_SPACE_MB, ServerFeatureInput,
     SteamDiskSpaceRule, java_major_version,
 };
 pub use ports::{

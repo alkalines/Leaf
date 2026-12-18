@@ -6,9 +6,10 @@ use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use leaf_kernel::error::DomainError;
 
 use crate::points::{
-    AdminScreen, BackgroundTaskDefinition, ExtensionPermission, LanguagePack, PermissionScope,
-    RenderHookContribution, RenderHookPosition, ResolvedExtensionPoints, TaskTypeDefinition,
-    WebhookTypeDefinition,
+    AdminScreen, AvatarProviderDefinition, BackgroundTaskDefinition, BackupAdapterDefinition,
+    CaptchaProviderDefinition, EggFeatureDefinition, ExtensionPermission, LanguagePack,
+    OAuthProviderDefinition, PermissionScope, RenderHookContribution, RenderHookPosition,
+    ResolvedExtensionPoints, TaskTypeDefinition, WebhookTypeDefinition,
 };
 
 /// Contributions registered by enabled extensions, keyed by extension
@@ -137,6 +138,36 @@ impl ExtensionPointRegistry {
         self.flat_map(|points| points.background_tasks.clone())
     }
 
+    /// Registered captcha providers.
+    #[must_use]
+    pub fn captcha_providers(&self) -> Vec<CaptchaProviderDefinition> {
+        self.flat_map(|points| points.captcha_providers.clone())
+    }
+
+    /// Registered OAuth providers.
+    #[must_use]
+    pub fn oauth_providers(&self) -> Vec<OAuthProviderDefinition> {
+        self.flat_map(|points| points.oauth_providers.clone())
+    }
+
+    /// Registered avatar providers.
+    #[must_use]
+    pub fn avatar_providers(&self) -> Vec<AvatarProviderDefinition> {
+        self.flat_map(|points| points.avatar_providers.clone())
+    }
+
+    /// Registered backup storage adapters.
+    #[must_use]
+    pub fn backup_adapters(&self) -> Vec<BackupAdapterDefinition> {
+        self.flat_map(|points| points.backup_adapters.clone())
+    }
+
+    /// Registered egg feature rules.
+    #[must_use]
+    pub fn egg_features(&self) -> Vec<EggFeatureDefinition> {
+        self.flat_map(|points| points.egg_features.clone())
+    }
+
     fn flat_map<T>(&self, collect: impl Fn(&ResolvedExtensionPoints) -> Vec<T>) -> Vec<T> {
         let guard = self.read();
         let mut items = Vec::new();
@@ -159,79 +190,171 @@ impl ExtensionPointRegistry {
     }
 }
 
+#[derive(Default)]
+struct RegisteredNames {
+    permissions: BTreeSet<String>,
+    webhook_types: BTreeSet<String>,
+    task_types: BTreeSet<String>,
+    screens: BTreeSet<String>,
+    background_tasks: BTreeSet<String>,
+    captcha_providers: BTreeSet<String>,
+    oauth_providers: BTreeSet<String>,
+    avatar_providers: BTreeSet<String>,
+    backup_adapters: BTreeSet<String>,
+    egg_features: BTreeSet<String>,
+}
+
+fn registered_names(
+    existing: &BTreeMap<String, ResolvedExtensionPoints>,
+    extension: &str,
+) -> RegisteredNames {
+    let mut names = RegisteredNames::default();
+    for (owner, registered) in existing {
+        if owner == extension {
+            continue;
+        }
+        names
+            .permissions
+            .extend(registered.permissions.iter().map(|item| item.name.clone()));
+        names.webhook_types.extend(
+            registered
+                .webhook_types
+                .iter()
+                .map(|item| item.name.clone()),
+        );
+        names
+            .task_types
+            .extend(registered.task_types.iter().map(|item| item.action.clone()));
+        names
+            .screens
+            .extend(registered.admin_screens.iter().map(|item| item.id.clone()));
+        names.background_tasks.extend(
+            registered
+                .background_tasks
+                .iter()
+                .map(|item| item.name.clone()),
+        );
+        names.captcha_providers.extend(
+            registered
+                .captcha_providers
+                .iter()
+                .map(|item| item.name.clone()),
+        );
+        names.oauth_providers.extend(
+            registered
+                .oauth_providers
+                .iter()
+                .map(|item| item.name.clone()),
+        );
+        names.avatar_providers.extend(
+            registered
+                .avatar_providers
+                .iter()
+                .map(|item| item.name.clone()),
+        );
+        names.backup_adapters.extend(
+            registered
+                .backup_adapters
+                .iter()
+                .map(|item| item.name.clone()),
+        );
+        names
+            .egg_features
+            .extend(registered.egg_features.iter().map(|item| item.name.clone()));
+    }
+    names
+}
+
 fn ensure_no_collision(
     existing: &BTreeMap<String, ResolvedExtensionPoints>,
     extension: &str,
     points: &ResolvedExtensionPoints,
 ) -> Result<(), DomainError> {
-    let mut permissions = BTreeSet::new();
-    let mut webhook_types = BTreeSet::new();
-    let mut task_types = BTreeSet::new();
-    let mut screens = BTreeSet::new();
-    let mut tasks = BTreeSet::new();
-    for (owner, registered) in existing {
-        if owner == extension {
-            continue;
-        }
-        for permission in &registered.permissions {
-            permissions.insert(permission.name.as_str());
-        }
-        for kind in &registered.webhook_types {
-            webhook_types.insert(kind.name.as_str());
-        }
-        for kind in &registered.task_types {
-            task_types.insert(kind.action.as_str());
-        }
-        for screen in &registered.admin_screens {
-            screens.insert(screen.id.as_str());
-        }
-        for task in &registered.background_tasks {
-            tasks.insert(task.name.as_str());
-        }
-    }
-    for permission in &points.permissions {
-        if permissions.contains(permission.name.as_str()) {
+    let names = registered_names(existing, extension);
+    check_collision(
+        "permission",
+        &names.permissions,
+        points
+            .permissions
+            .iter()
+            .map(|permission| permission.name.as_str()),
+    )?;
+    check_collision(
+        "webhook_type",
+        &names.webhook_types,
+        points.webhook_types.iter().map(|kind| kind.name.as_str()),
+    )?;
+    check_collision(
+        "action",
+        &names.task_types,
+        points.task_types.iter().map(|kind| kind.action.as_str()),
+    )?;
+    check_collision(
+        "screen",
+        &names.screens,
+        points.admin_screens.iter().map(|screen| screen.id.as_str()),
+    )?;
+    check_collision(
+        "background_task",
+        &names.background_tasks,
+        points
+            .background_tasks
+            .iter()
+            .map(|task| task.name.as_str()),
+    )?;
+    check_collision(
+        "captcha_provider",
+        &names.captcha_providers,
+        points
+            .captcha_providers
+            .iter()
+            .map(|provider| provider.name.as_str()),
+    )?;
+    check_collision(
+        "oauth_provider",
+        &names.oauth_providers,
+        points
+            .oauth_providers
+            .iter()
+            .map(|provider| provider.name.as_str()),
+    )?;
+    check_collision(
+        "avatar_provider",
+        &names.avatar_providers,
+        points
+            .avatar_providers
+            .iter()
+            .map(|provider| provider.name.as_str()),
+    )?;
+    check_collision(
+        "backup_adapter",
+        &names.backup_adapters,
+        points
+            .backup_adapters
+            .iter()
+            .map(|adapter| adapter.name.as_str()),
+    )?;
+    check_collision(
+        "egg_feature",
+        &names.egg_features,
+        points
+            .egg_features
+            .iter()
+            .map(|feature| feature.name.as_str()),
+    )?;
+    Ok(())
+}
+
+fn check_collision<'a>(
+    field: &'static str,
+    existing: &BTreeSet<String>,
+    names: impl IntoIterator<Item = &'a str>,
+) -> Result<(), DomainError> {
+    for name in names {
+        if existing.contains(name) {
             return Err(DomainError::validation(
-                "permission",
-                format!(
-                    "`{}` is already registered by another extension",
-                    permission.name
-                ),
-            ));
-        }
-    }
-    for kind in &points.webhook_types {
-        if webhook_types.contains(kind.name.as_str()) {
-            return Err(DomainError::validation(
-                "webhook_type",
-                format!("`{}` is already registered by another extension", kind.name),
-            ));
-        }
-    }
-    for kind in &points.task_types {
-        if task_types.contains(kind.action.as_str()) {
-            return Err(DomainError::validation(
-                "action",
-                format!(
-                    "`{}` is already registered by another extension",
-                    kind.action
-                ),
-            ));
-        }
-    }
-    for screen in &points.admin_screens {
-        if screens.contains(screen.id.as_str()) {
-            return Err(DomainError::validation(
-                "screen",
-                format!("`{}` is already registered by another extension", screen.id),
-            ));
-        }
-    }
-    for task in &points.background_tasks {
-        if tasks.contains(task.name.as_str()) {
-            return Err(DomainError::validation(
-                "background_task",
-                format!("`{}` is already registered by another extension", task.name),
+                field,
+                format!("`{name}` is already registered by another extension"),
             ));
         }
     }
@@ -287,6 +410,7 @@ mod tests {
                 name: "audit_prune".into(),
                 interval_seconds: 60,
             }],
+            ..ExtensionPoints::default()
         }
         .resolve(vec![LanguagePack {
             locale: "es-ES".into(),
@@ -338,5 +462,54 @@ mod tests {
             }
         ));
         assert!(!registry.contains("second"));
+    }
+
+    #[test]
+    fn provider_and_adapter_points_are_exposed_and_collide_across_extensions() {
+        let registry = ExtensionPointRegistry::new();
+        let registered = ResolvedExtensionPoints {
+            captcha_providers: vec![crate::points::CaptchaProviderDefinition {
+                name: "turnstile".into(),
+                label: "Turnstile".into(),
+            }],
+            oauth_providers: vec![crate::points::OAuthProviderDefinition {
+                name: "github".into(),
+                label: "GitHub".into(),
+            }],
+            avatar_providers: vec![crate::points::AvatarProviderDefinition {
+                name: "boring-avatars".into(),
+                label: "Boring Avatars".into(),
+            }],
+            backup_adapters: vec![crate::points::BackupAdapterDefinition {
+                name: "backblaze-b2".into(),
+                label: "Backblaze B2".into(),
+            }],
+            egg_features: vec![crate::points::EggFeatureDefinition {
+                name: "custom_env".into(),
+                label: "Custom environment".into(),
+                environment: BTreeMap::from([("CUSTOM_FEATURE".into(), "on".into())]),
+            }],
+            ..ResolvedExtensionPoints::default()
+        };
+        registry
+            .register("first", registered.clone())
+            .expect("registers");
+
+        assert_eq!(registry.captcha_providers()[0].name, "turnstile");
+        assert_eq!(registry.oauth_providers()[0].name, "github");
+        assert_eq!(registry.avatar_providers()[0].name, "boring-avatars");
+        assert_eq!(registry.backup_adapters()[0].name, "backblaze-b2");
+        assert_eq!(registry.egg_features()[0].name, "custom_env");
+
+        let error = registry
+            .register("second", registered)
+            .expect_err("collision rejected");
+        assert!(matches!(
+            error,
+            DomainError::Validation {
+                field: "captcha_provider",
+                ..
+            }
+        ));
     }
 }

@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use domain_eggs::{
-    Egg, EggFeatureRule, EggSpec, FeatureEffects, FeatureRegistry, ServerFeatureInput,
-    java_major_version,
+    Egg, EggFeatureRule, EggSpec, EnvironmentFeatureRule, FeatureEffects, FeatureRegistry,
+    ServerFeatureInput, java_major_version,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::EggId;
@@ -290,5 +290,34 @@ fn the_builtin_registry_lists_every_builtin_feature() {
             "pid_limit",
             "steam_disk_space"
         ]
+    );
+}
+
+#[test]
+fn environment_feature_rule_sets_declared_variables() {
+    let mut registry = FeatureRegistry::with_builtins();
+    let rule = EnvironmentFeatureRule::new(
+        "custom_env",
+        BTreeMap::from([("CUSTOM_FEATURE".to_owned(), "on".to_owned())]),
+    )
+    .expect("valid rule");
+    registry.register(Arc::new(rule)).expect("registers");
+
+    let effects = registry
+        .apply(&egg(&["custom_env"]), &input())
+        .expect("applies");
+    assert_eq!(
+        effects
+            .environment
+            .get("CUSTOM_FEATURE")
+            .map(String::as_str),
+        Some("on")
+    );
+    assert!(
+        EnvironmentFeatureRule::new(
+            "custom_env",
+            BTreeMap::from([("bad name".to_owned(), "x".to_owned())])
+        )
+        .is_err()
     );
 }
