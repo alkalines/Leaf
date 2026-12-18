@@ -1,0 +1,34 @@
+[package]
+name = "http-eggs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+http-core.workspace = true
+app-eggs.workspace = true
+domain-eggs.workspace = true
+domain-access.workspace = true
+leaf-kernel.workspace = true
+axum.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+utoipa.workspace = true
+thiserror.workspace = true
+futures.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+workspace-hack = { version = "0.1", path = "../../workspace-hack" }
+
+[dev-dependencies]
+http-core = { workspace = true, features = ["testing"] }
+domain-eggs = { workspace = true, features = ["fakes"] }
+http-sessions.workspace = true
+tower.workspace = true
+tower-sessions.workspace = true
+tokio.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

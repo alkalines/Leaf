@@ -17,6 +17,7 @@ pub mod m20261220_000006_server_metadata;
 pub mod m20261220_000007_node_capacity;
 pub mod m20261220_000008_allocation_alias;
 pub mod m20261220_000009_transfers;
+pub mod m20261220_000010_eggs;
 
 /// Every migration, in the order they apply.
 pub struct Migrator;
@@ -41,6 +42,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261220_000007_node_capacity::Migration),
             Box::new(m20261220_000008_allocation_alias::Migration),
             Box::new(m20261220_000009_transfers::Migration),
+            Box::new(m20261220_000010_eggs::Migration),
         ]
     }
 }

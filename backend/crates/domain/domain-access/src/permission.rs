@@ -325,6 +325,16 @@ pub enum Permission {
     SubuserUpdate,
     /// Remove a subuser.
     SubuserDelete,
+    /// Read eggs.
+    EggList,
+    /// Read one egg.
+    EggView,
+    /// Create an egg.
+    EggCreate,
+    /// Change an egg or its variables.
+    EggUpdate,
+    /// Delete an egg.
+    EggDelete,
     /// The special grant held only by the Root Admin role.
     RootAdmin,
 }
@@ -487,6 +497,11 @@ impl Permission {
         Self::SubuserCreate,
         Self::SubuserUpdate,
         Self::SubuserDelete,
+        Self::EggList,
+        Self::EggView,
+        Self::EggCreate,
+        Self::EggUpdate,
+        Self::EggDelete,
         Self::RootAdmin,
     ];
 
@@ -653,6 +668,11 @@ impl Permission {
             Self::SubuserCreate => "subuser create",
             Self::SubuserUpdate => "subuser update",
             Self::SubuserDelete => "subuser delete",
+            Self::EggList => "egg list",
+            Self::EggView => "egg view",
+            Self::EggCreate => "egg create",
+            Self::EggUpdate => "egg update",
+            Self::EggDelete => "egg delete",
             Self::RootAdmin => "root admin",
         }
     }

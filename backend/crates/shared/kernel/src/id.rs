@@ -112,6 +112,10 @@ identifier! {
     TransferId,
     /// Identifier of a batch transfer.
     TransferBatchId,
+    /// Identifier of an egg template.
+    EggId,
+    /// Identifier of an egg variable.
+    EggVariableId,
 }
 
 #[cfg(test)]

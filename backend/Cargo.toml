@@ -77,6 +77,9 @@ members = [
     "crates/http/http-backups",
     "crates/http/http-operations",
     "crates/http/http-platform",
+    "crates/domain/domain-eggs",
+    "crates/app/app-eggs",
+    "crates/http/http-eggs",
 ]
 
 [workspace.package]
@@ -139,6 +142,9 @@ http-firewall = { path = "crates/http/http-firewall" }
 http-backups = { path = "crates/http/http-backups" }
 http-operations = { path = "crates/http/http-operations" }
 http-platform = { path = "crates/http/http-platform" }
+domain-eggs = { path = "crates/domain/domain-eggs" }
+app-eggs = { path = "crates/app/app-eggs" }
+http-eggs = { path = "crates/http/http-eggs" }
 domain-sessions = { path = "crates/domain/domain-sessions" }
 domain-organizations = { path = "crates/domain/domain-organizations" }
 domain-api-keys = { path = "crates/domain/domain-api-keys" }

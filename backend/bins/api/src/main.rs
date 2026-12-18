@@ -17,6 +17,7 @@ use app_auth::{AuthPorts, AuthService, RegisterInput};
 use app_backups::BackupService;
 use app_clustering::ClusteringService;
 use app_dns::DnsService;
+use app_eggs::EggService;
 use app_firewall::FirewallService;
 use app_media::MediaService;
 use app_networking::NetworkingService;
@@ -49,20 +50,20 @@ use persistence::{
     PgAuthSettingsRepository, PgBackupPlanRepository, PgBackupRepository, PgBackupServerRepository,
     PgBaremetalRepository, PgChallengeStore, PgConsoleSessionRepository, PgContainerRepository,
     PgDiskRepository, PgDistributionRepository, PgDnsPlanRepository, PgDnsServerRepository,
-    PgDnsZoneRepository, PgDomainForwardingRepository, PgEmailChangeLog, PgEmailChangeRepository,
-    PgEmailTemplateRepository, PgFileRepository, PgFirewallPlanRepository,
-    PgHighAvailabilityRepository, PgHookRepository, PgIdentityProviderRepository,
-    PgImportSourceRepository, PgInstalledApplicationRepository, PgIpPoolRepository,
-    PgIpv6SubnetRepository, PgIsoRepository, PgLinkedIdentityRepository, PgLoadBalancerRepository,
-    PgMediaGroupRepository, PgMonitoringRepository, PgNetworkOperationsRepository,
-    PgNodeGroupRepository, PgNodeRepository, PgNoticeRepository, PgOrganizationRepository,
-    PgPanelSettingsRepository, PgPasskeyRepository, PgPassthroughDeviceRepository,
-    PgPoolRepository, PgRecipeRepository, PgRoleRepository, PgSecurityGroupRepository,
-    PgServerFirewallRepository, PgServerGroupRepository, PgServerRepository, PgSessionRepository,
-    PgSettingsRepository, PgSftpCredentialRepository, PgStorageServerRepository,
-    PgSubuserRepository, PgTaskRepository, PgTemplateRepository, PgTokenRepository,
-    PgUserPlanRepository, PgUserRepository, PgVirtAiStore, PgVolumeRepository, PgVpcRepository,
-    PgVpsPlanRepository,
+    PgDnsZoneRepository, PgDomainForwardingRepository, PgEggRepository, PgEggUsage,
+    PgEggVariableRepository, PgEmailChangeLog, PgEmailChangeRepository, PgEmailTemplateRepository,
+    PgFileRepository, PgFirewallPlanRepository, PgHighAvailabilityRepository, PgHookRepository,
+    PgIdentityProviderRepository, PgImportSourceRepository, PgInstalledApplicationRepository,
+    PgIpPoolRepository, PgIpv6SubnetRepository, PgIsoRepository, PgLinkedIdentityRepository,
+    PgLoadBalancerRepository, PgMediaGroupRepository, PgMonitoringRepository,
+    PgNetworkOperationsRepository, PgNodeGroupRepository, PgNodeRepository, PgNoticeRepository,
+    PgOrganizationRepository, PgPanelSettingsRepository, PgPasskeyRepository,
+    PgPassthroughDeviceRepository, PgPoolRepository, PgRecipeRepository, PgRoleRepository,
+    PgSecurityGroupRepository, PgServerFirewallRepository, PgServerGroupRepository,
+    PgServerRepository, PgSessionRepository, PgSettingsRepository, PgSftpCredentialRepository,
+    PgStorageServerRepository, PgSubuserRepository, PgTaskRepository, PgTemplateRepository,
+    PgTokenRepository, PgUserPlanRepository, PgUserRepository, PgVirtAiStore, PgVolumeRepository,
+    PgVpcRepository, PgVpsPlanRepository,
 };
 use pki::CertificateAuthority;
 use sea_orm::{Database, DatabaseConnection};
@@ -128,6 +129,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     document.merge(http_firewall::document());
     document.merge(http_backups::document());
     document.merge(http_operations::document());
+    document.merge(http_eggs::document());
     document.merge(http_platform::document());
 
     document
@@ -653,6 +655,11 @@ async fn build_state(
         activity_service.clone(),
         Arc::clone(&clock),
     ));
+    let eggs = Arc::new(EggService::new(
+        Arc::new(PgEggRepository::new(connection.clone())),
+        Arc::new(PgEggVariableRepository::new(connection.clone())),
+        Arc::new(PgEggUsage::new(connection.clone())),
+    ));
     let server_service = Arc::new(ServerService::new(
         servers.clone(),
         nodes.clone(),
@@ -878,6 +885,7 @@ async fn build_state(
         webhooks: webhook_service,
         transfers: transfer_service,
         transfer_repo,
+        eggs,
         clustering,
         platform,
         dns,
@@ -1012,6 +1020,7 @@ fn app(
         .merge(http_backups::router())
         .merge(http_operations::router())
         .merge(http_platform::router())
+        .merge(http_eggs::router())
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             http_core::maintenance_guard,

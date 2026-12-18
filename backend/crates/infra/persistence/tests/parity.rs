@@ -27,6 +27,8 @@ async fn connect_locked() -> DatabaseConnection {
 /// Empty the parity tables, in foreign-key-free order.
 async fn clear(connection: &DatabaseConnection) {
     for table in [
+        "egg_variables",
+        "eggs",
         "domain_forwardings",
         "dns_zones",
         "dns_servers",
@@ -120,6 +122,37 @@ async fn pg_media_repositories_honour_the_contract() {
             as Arc<dyn domain_media::DistributionRepository>
     })
     .await;
+}
+
+#[tokio::test]
+async fn pg_egg_repositories_honour_the_contract() {
+    use domain_eggs::EggUsage;
+    use persistence::{PgEggRepository, PgEggUsage, PgEggVariableRepository};
+
+    let connection = connect_locked().await;
+
+    clear(&connection).await;
+    domain_eggs::ports::run_egg_contract(|| {
+        let connection = connection.clone();
+        Arc::new(PgEggRepository::new(connection)) as Arc<dyn domain_eggs::EggRepository>
+    })
+    .await;
+    clear(&connection).await;
+    domain_eggs::ports::run_egg_variable_contract(|| {
+        let connection = connection.clone();
+        Arc::new(PgEggVariableRepository::new(connection))
+            as Arc<dyn domain_eggs::EggVariableRepository>
+    })
+    .await;
+
+    let usage = PgEggUsage::new(connection);
+    assert_eq!(
+        usage
+            .servers_using(leaf_kernel::id::EggId::new())
+            .await
+            .expect("counts"),
+        0
+    );
 }
 
 #[tokio::test]

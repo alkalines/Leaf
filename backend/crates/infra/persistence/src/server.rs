@@ -98,6 +98,7 @@ impl ServerRepository for PgServerRepository {
             pending_node: Set(server.pending_node().map(|node| node.as_uuid())),
             vnc_keymap: Set(server.vnc_keymap().to_owned()),
             vnc_password_ciphertext: Set(server.vnc_password_ciphertext().map(str::to_owned)),
+            egg_id: Set(None),
         }
         .insert(&self.connection)
         .await

@@ -415,6 +415,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "app-eggs"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-eggs",
+ "futures",
+ "jiff 1.1.1",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
 name = "app-firewall"
 version = "0.1.0"
 dependencies = [
@@ -2246,6 +2263,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "domain-eggs"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-eggs",
+ "futures",
+ "jiff 1.1.1",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
 name = "domain-firewall"
 version = "0.1.0"
 dependencies = [
@@ -3329,6 +3363,7 @@ dependencies = [
  "app-backups",
  "app-clustering",
  "app-dns",
+ "app-eggs",
  "app-firewall",
  "app-media",
  "app-networking",
@@ -3345,6 +3380,7 @@ dependencies = [
  "domain-access",
  "domain-api-keys",
  "domain-backups",
+ "domain-eggs",
  "domain-firewall",
  "domain-media",
  "domain-networking",
@@ -3368,6 +3404,29 @@ dependencies = [
  "tracing",
  "utoipa",
  "uuid",
+ "workspace-hack",
+]
+
+[[package]]
+name = "http-eggs"
+version = "0.1.0"
+dependencies = [
+ "app-eggs",
+ "axum",
+ "domain-access",
+ "domain-eggs",
+ "futures",
+ "http-core",
+ "http-sessions",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "tower-sessions",
+ "tracing",
+ "utoipa",
  "workspace-hack",
 ]
 
@@ -4428,6 +4487,7 @@ dependencies = [
  "app-backups",
  "app-clustering",
  "app-dns",
+ "app-eggs",
  "app-firewall",
  "app-media",
  "app-networking",
@@ -4460,6 +4520,7 @@ dependencies = [
  "http-api-keys",
  "http-backups",
  "http-core",
+ "http-eggs",
  "http-firewall",
  "http-media",
  "http-networking",
@@ -5455,6 +5516,7 @@ dependencies = [
  "domain-access",
  "domain-api-keys",
  "domain-backups",
+ "domain-eggs",
  "domain-firewall",
  "domain-media",
  "domain-networking",

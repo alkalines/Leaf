@@ -62,6 +62,8 @@ pub struct AppState {
     pub panel: Arc<PanelService>,
     /// Node administration and liveness.
     pub nodes: Arc<NodeService>,
+    /// Egg template administration and variables.
+    pub eggs: Arc<app_eggs::EggService>,
     /// Server use cases.
     pub servers: Arc<ServerService>,
     /// Server subuser management and the server access helper.

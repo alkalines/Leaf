@@ -69,6 +69,7 @@ pub struct Model {
     pub pending_node: Option<Uuid>,
     pub vnc_keymap: String,
     pub vnc_password_ciphertext: Option<String>,
+    pub egg_id: Option<Uuid>,
 }
 
 /// A server points at its owner and node; the repository filters by the id

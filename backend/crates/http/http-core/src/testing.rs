@@ -14,6 +14,7 @@ use app_auth::{
 use app_backups::BackupService;
 use app_clustering::ClusteringService;
 use app_dns::{DnsService, LocalDnsBackend};
+use app_eggs::EggService;
 use app_firewall::FirewallService;
 use app_media::MediaService;
 use app_networking::NetworkingService;
@@ -36,6 +37,7 @@ use domain_access::{Permission, RoleRepository};
 use domain_backups::fakes::{
     InMemoryBackupPlanRepository, InMemoryBackupRepository, InMemoryBackupServerRepository,
 };
+use domain_eggs::fakes::{InMemoryEggRepository, InMemoryEggUsage, InMemoryEggVariableRepository};
 use domain_firewall::fakes::{InMemoryFirewallPlanRepository, InMemoryServerFirewallRepository};
 use domain_media::fakes::{
     InMemoryDistributionRepository, InMemoryIsoRepository, InMemoryMediaGroupRepository,
@@ -266,6 +268,12 @@ pub struct Harness {
     pub mailer: Arc<leaf_kernel::fakes::RecordingMailer>,
     /// The auth mailer's log.
     pub mail: Arc<RecordingMailer>,
+    /// The eggs.
+    pub eggs: Arc<InMemoryEggRepository>,
+    /// The egg variables.
+    pub egg_variables: Arc<InMemoryEggVariableRepository>,
+    /// The egg server-usage counts.
+    pub egg_usage: Arc<InMemoryEggUsage>,
 }
 
 impl Harness {
@@ -525,6 +533,15 @@ impl Harness {
             Arc::new(app_api_keys::Sha256SecretHasher),
         ));
 
+        let egg_repo = Arc::new(InMemoryEggRepository::default());
+        let egg_variables = Arc::new(InMemoryEggVariableRepository::default());
+        let egg_usage = Arc::new(InMemoryEggUsage::default());
+        let egg_service = Arc::new(EggService::new(
+            egg_repo.clone(),
+            egg_variables.clone(),
+            egg_usage.clone(),
+        ));
+
         let webhook_service = Arc::new(app_operations::WebhookService::new(
             Arc::new(domain_operations::fakes::InMemoryWebhookRepository::default()),
             Arc::clone(&clock),
@@ -555,6 +572,7 @@ impl Harness {
                 editable_descriptions: true,
                 transfers: transfer_service,
                 transfer_repo,
+                eggs: egg_service,
                 rate_limiter,
                 transfer_signer: Arc::new(leaf_kernel::transfer::TransferSigner::new(
                     b"test-transfer-secret".to_vec(),
@@ -585,6 +603,9 @@ impl Harness {
             updates,
             host,
             database,
+            eggs: egg_repo,
+            egg_variables,
+            egg_usage,
             mailer,
             mail,
             store: MemoryStore::default(),

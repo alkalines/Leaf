@@ -15,6 +15,7 @@ domain-users.workspace = true
 domain-access.workspace = true
 domain-nodes.workspace = true
 domain-servers.workspace = true
+domain-eggs.workspace = true
 domain-media.workspace = true
 domain-storage.workspace = true
 domain-networking.workspace = true
@@ -56,6 +57,7 @@ domain-access = { path = "../../domain/domain-access", features = ["fakes"] }
 domain-sessions = { path = "../../domain/domain-sessions", features = ["fakes"] }
 domain-organizations = { path = "../../domain/domain-organizations", features = ["fakes"] }
 domain-api-keys = { path = "../../domain/domain-api-keys", features = ["fakes"] }
+domain-eggs = { path = "../../domain/domain-eggs", features = ["fakes"] }
 domain-settings = { path = "../../domain/domain-settings", features = ["fakes"] }
 domain-sso = { path = "../../domain/domain-sso", features = ["fakes"] }
 leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }

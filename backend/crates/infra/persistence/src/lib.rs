@@ -11,6 +11,7 @@ mod aggregate;
 pub mod api_key;
 pub mod auth;
 pub mod challenge;
+pub mod eggs;
 pub mod email_log;
 pub mod error;
 pub mod identity;
@@ -27,6 +28,7 @@ pub mod timestamp;
 pub mod transfer;
 pub mod user;
 pub mod webhook;
+pub use eggs::{PgEggRepository, PgEggUsage, PgEggVariableRepository};
 
 pub use access::PgSubuserRepository;
 pub use active_organization::PgActiveOrganizationStore;
