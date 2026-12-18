@@ -1,4 +1,5 @@
 //! `/servers/{id}/subusers`: per-server subuser management.
+use std::collections::BTreeSet;
 
 use app_access::SubuserEntry;
 use axum::extract::{Path, Query, State};
@@ -223,11 +224,20 @@ async fn access_actor(state: &AppState, actor: Actor) -> Result<app_access::Acto
         .await
         .map_err(ApiError::from)?;
 
-    Ok(app_access::Actor::new(
-        actor.user_id,
-        actor.permissions,
-        allowed_nodes,
-    ))
+    let memberships = state
+        .organizations
+        .memberships_of_user(actor.user_id)
+        .await
+        .map_err(ApiError::from)?;
+    let organizations: BTreeSet<_> = memberships
+        .into_iter()
+        .map(|membership| membership.organization_id())
+        .collect();
+
+    Ok(
+        app_access::Actor::new(actor.user_id, actor.permissions, allowed_nodes)
+            .with_organizations(organizations),
+    )
 }
 
 fn view(entry: &SubuserEntry) -> SubuserView {

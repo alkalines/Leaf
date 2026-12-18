@@ -34,6 +34,8 @@ pub struct RoleView {
     pub node_ids: Option<Vec<String>>,
     /// Whether this is a built-in role.
     pub built_in: bool,
+    /// How many users hold the role.
+    pub assigned_users: u64,
 }
 
 /// What a caller posts to create a role.
@@ -117,17 +119,14 @@ pub async fn list_roles(
     query: Query<SearchPageQuery>,
 ) -> Result<Json<Page<RoleView>>, ApiError> {
     actor.require(Permission::RoleList)?;
-    let roles: Vec<RoleView> = state
-        .access
-        .list_roles()
-        .await
-        .map_err(ApiError::from)?
-        .iter()
-        .map(view)
-        .collect();
+    let roles = state.access.list_roles().await.map_err(ApiError::from)?;
+    let mut views = Vec::with_capacity(roles.len());
+    for role in &roles {
+        views.push(view(&state, role).await?);
+    }
 
     Ok(Json(
-        query.0.filter_and_paginate(roles, |view| view.name.clone()),
+        query.0.filter_and_paginate(views, |view| view.name.clone()),
     ))
 }
 
@@ -162,7 +161,7 @@ pub async fn create_role(
         )
         .await
         .map_err(ApiError::from)?;
-    Ok((StatusCode::CREATED, Json(view(&role))))
+    Ok((StatusCode::CREATED, Json(view(&state, &role).await?)))
 }
 
 /// `GET /roles/{id}`: one role.
@@ -187,7 +186,7 @@ pub async fn get_role(
         .get_role(parse_role_id(&id)?)
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(view(&role)))
+    Ok(Json(view(&state, &role).await?))
 }
 
 /// `PATCH /roles/{id}`: change a role.
@@ -233,7 +232,7 @@ pub async fn update_role(
         )
         .await
         .map_err(ApiError::from)?;
-    Ok(Json(view(&role)))
+    Ok(Json(view(&state, &role).await?))
 }
 
 /// `DELETE /roles/{id}`: remove a role.
@@ -381,8 +380,14 @@ pub fn document() -> utoipa::openapi::OpenApi {
 }
 
 /// Render one role for the API.
-fn view(role: &Role) -> RoleView {
-    RoleView {
+async fn view(state: &AppState, role: &Role) -> Result<RoleView, ApiError> {
+    let assigned_users = state
+        .access
+        .assignment_count(role.id())
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(RoleView {
         id: role.id().to_string(),
         name: role.name().to_owned(),
         permissions: role
@@ -394,7 +399,8 @@ fn view(role: &Role) -> RoleView {
             .node_ids()
             .map(|nodes| nodes.iter().map(ToString::to_string).collect()),
         built_in: role.is_built_in(),
-    }
+        assigned_users,
+    })
 }
 
 /// The catalog: every permission, grouped by its resource.

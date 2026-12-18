@@ -68,6 +68,25 @@ export async function fetchPage<T>(
   }
 }
 
+/// Read every page of a dedicated list endpoint.
+export async function fetchAllPages<T>(
+  path: string,
+  params: Omit<PageParams, "page">,
+): Promise<T[]> {
+  const first = await fetchPage<T>(path, { ...params, page: 1 })
+  const items = [...first.data]
+  const pageSize =
+    first.meta.per_page > 0 ? first.meta.per_page : params.perPage
+  const pages = Math.ceil(first.meta.total / pageSize)
+
+  for (let page = 2; page <= pages; page += 1) {
+    const next = await fetchPage<T>(path, { ...params, page })
+    items.push(...next.data)
+  }
+
+  return items
+}
+
 /// Adapt a dedicated endpoint that returns the full list into one client-paged
 /// slice, for small resources the API does not page yet.
 export async function fetchArrayPage<T>(

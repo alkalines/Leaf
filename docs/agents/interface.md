@@ -21,6 +21,7 @@ Import primitives from `@/components/interface/primitives` instead of recreating
 - `SettingsGroup` and `SettingsRow` — a titled group of rows with the label and description on the left and the control on the right.
 - `EmptyState` — a centered icon, title, description, and optional action for a missing list or unconfigured feature.
 - `StatCard` — a compact summary card whose semantic tone (`neutral`, `accent`, `info`, `success`, `warning`, `destructive`) is reserved for the key detail.
+- `PermissionList` — a nested permission checklist grouped by resource or server permission area, with a category toggle-all checkbox and selected-count badge, shared by the admin role sheet and the server subuser sheets.
 
 Keep most surfaces neutral and use color for status, primary values, and key actions. Use the semantic tokens from `frontend/src/index.css` (`success`, `warning`, `info`, `destructive`, `accent`) rather than hard-coded palette colors; installation branding owns `primary` and `accent`.
 

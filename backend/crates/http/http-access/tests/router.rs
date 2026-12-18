@@ -169,6 +169,7 @@ async fn creating_and_assigning_a_role_takes_effect() {
     assert_eq!(created.status(), StatusCode::CREATED);
     let role = json(created).await;
     assert_eq!(role["name"], "operators");
+    assert_eq!(role["assigned_users"], 0);
     let role_id = role["id"].as_str().expect("an id").to_owned();
 
     assert!(
@@ -201,6 +202,25 @@ async fn creating_and_assigning_a_role_takes_effect() {
             .await
             .expect("read")
     );
+
+    let listed = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/roles")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    let document = json(listed).await;
+    let listed_role = document["data"]
+        .as_array()
+        .expect("roles")
+        .iter()
+        .find(|entry| entry["id"].as_str() == Some(role_id.as_str()))
+        .expect("the created role");
+    assert_eq!(listed_role["assigned_users"], 1);
 }
 
 #[tokio::test]

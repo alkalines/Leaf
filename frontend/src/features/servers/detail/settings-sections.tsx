@@ -1,3 +1,4 @@
+import { Construction } from "lucide-react"
 import { useState } from "react"
 import type { ServerView } from "@/client"
 import {
@@ -16,10 +17,10 @@ import {
   setServerNotes,
   setServerRootPassword,
   suspendServer,
-  transferServer,
   unsuspendServer,
   upgradeServerPlan,
 } from "@/client"
+import { EmptyState } from "@/components/interface/primitives"
 import { Button } from "@/components/ui/button"
 import {
   Field,
@@ -77,8 +78,6 @@ export function ServerSettingsSections({
   const [shutdownMinute, setShutdownMinute] = useText("0")
   const [notes, setNotes] = useText(server.notes)
   const [tags, setTags] = useText(server.tags.join(", "))
-  const [ownerType, setOwnerType] = useState("user")
-  const [ownerId, setOwnerId] = useText()
 
   const rebuild = useAction(async () => {
     await rebuildServer({
@@ -182,13 +181,6 @@ export function ServerSettingsSections({
   const unsuspend = useAction(async () => {
     await unsuspendServer({ path: { id: server.id }, throwOnError: true })
   }, invalidate)
-  const transfer = useAction(async () => {
-    await transferServer({
-      path: { id: server.id },
-      body: { owner_type: ownerType, owner_id: ownerId },
-      throwOnError: true,
-    })
-  }, invalidate)
 
   const failure =
     rebuild.error ??
@@ -202,8 +194,7 @@ export function ServerSettingsSections({
     migrate.error ??
     shutdown.error ??
     suspend.error ??
-    unsuspend.error ??
-    transfer.error
+    unsuspend.error
 
   return (
     <div className="flex flex-col gap-4">
@@ -444,32 +435,13 @@ export function ServerSettingsSections({
 
           <Section
             title="Ownership"
-            description={`Current owner: ${server.owner_type} ${server.owner_id}`}
+            description="Move this server between a user and an organization."
           >
-            <FormRow
-              submit="Transfer"
-              pending={transfer.isPending}
-              onSubmit={() => transfer.mutate(undefined)}
-            >
-              <div className="flex flex-col gap-1.5">
-                <SelectInput
-                  id="transfer-owner-type"
-                  value={ownerType}
-                  onChange={setOwnerType}
-                  ariaLabel="Owner type"
-                >
-                  <SelectOption value="user">User</SelectOption>
-                  <SelectOption value="organization">Organization</SelectOption>
-                </SelectInput>
-              </div>
-              <Field
-                id="transfer-owner-id"
-                label="New owner id"
-                value={ownerId}
-                onChange={setOwnerId}
-                required
-              />
-            </FormRow>
+            <EmptyState
+              icon={Construction}
+              title="To be constructed"
+              description="Ownership transfer between users and organizations is planned."
+            />
           </Section>
         </>
       ) : null}

@@ -408,9 +408,9 @@ fn build_access(
     server: &Server,
     subuser_permissions: Option<ServerPermissionSet>,
 ) -> ServerAccess {
-    let owner_id = match server.owner() {
-        ServerOwner::User(id) => Some(id),
-        ServerOwner::Organization(_) => None,
+    let (owner_id, owner_organization) = match server.owner() {
+        ServerOwner::User(id) => (Some(id), None),
+        ServerOwner::Organization(id) => (None, Some(id)),
     };
 
     ServerAccess::new(
@@ -421,6 +421,7 @@ fn build_access(
         server.node_id(),
         subuser_permissions,
     )
+    .with_organization_owner(owner_organization, actor.organizations().clone())
 }
 
 fn clamp(

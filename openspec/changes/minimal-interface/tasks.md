@@ -100,3 +100,13 @@
 - [x] 17.1 Remove the global Servers and Settings links from the server sidebar, remove the container Containers page, and add four live usage tiles below the server name and status; write red component tests first.
 - [x] 17.2 Add the Monitoring page with stacked CPU, RAM, Disk usage, and Network in/out charts and the five-range selector, sharing the mock monitoring query with the sidebar tiles; write red component tests first.
 - [x] 17.3 Simplify the Console page to the console only, update the interface and servers delta specs, design, docs, and e2e screenshot flow, then run the frontend checks and `openspec validate --all --strict`.
+
+## 18. Access control remake
+
+- [ ] 18.1 Add the assigned user count to the role API response (`RoleView.assigned_users`) and assert it over HTTP in the role router tests; the code and test are written, but backend checks are blocked because the Docker socket is unreachable.
+- [x] 18.2 Rebuild the admin Access Controls screen as a single roles table with permission and user counts, the permanent Root Admin row, and a role sheet with the role name, tabbed permission categories with select-all, and a node restriction multi-select that accepts nodes or a whole region; write red component tests first, then verify they pass.
+- [x] 18.3 Rebuild the server Access Control page with a subuser table, add and edit permission sheets using the tabbed server permission catalog, and remove confirmation; write red component tests first, then verify they pass.
+- [x] 18.4 Update the access-control delta specs, design, and interface docs, then run the frontend checks and `openspec validate --all --strict`.
+- [x] 18.5 Fix the permission tabs layout by using a compact wrapping tab row, fixed-height triggers, non-stretching tab content, and a selected-count badge inside each tab; assert the tab counter updates in the admin access test.
+- [x] 18.6 Show server access from Users and Organizations with a root permission row for the user or organization owner, recognize organization owners in `ServerAccess` for the subuser endpoints, replace the Server Settings ownership transfer form with a to-be-constructed empty state, and cover the UI behavior with component tests.
+- [x] 18.7 Replace the tabbed permission selector with a nested checklist grouped by resource or area: each category has a toggle-all checkbox with an indeterminate state and a selected-count badge, with its permissions listed underneath; update the admin and server access tests and specs.

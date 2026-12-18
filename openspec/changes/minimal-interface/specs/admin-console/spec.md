@@ -154,16 +154,35 @@ Virtualization Settings SHALL expose plans, VirtAI, recipes, node groups, server
 - **WHEN** an administrator opens Virtualization Settings
 - **THEN** plans, VirtAI, recipes, clustering groups, imports, baremetal, load balancers, and passthrough are reachable without switching tabs
 
-### Requirement: Access Controls screen
-Access Controls under Settings SHALL manage admin roles, their permissions and node restrictions, and role assignment to users. Organization roles SHALL remain managed from organization settings and SHALL NOT appear in the admin Settings category.
+### Requirement: Access Controls roles table
+Access Controls under Settings SHALL manage admin roles in one roles table that includes the permanent Root Admin role and shows each role's permission count and user count. Role assignment SHALL stay on the Users screen, and organization roles SHALL stay in organization settings.
 
-#### Scenario: Create admin role
-- **WHEN** an administrator creates an admin role with permissions and node restrictions
-- **THEN** the role appears and can be assigned to users
+#### Scenario: Roles table shows counts and Root Admin
+- **WHEN** an administrator opens Access Controls
+- **THEN** one roles table lists every role including the permanent Root Admin role, and each row shows its permission count and the number of users holding it
+
+#### Scenario: Root Admin is permanent
+- **WHEN** an administrator views the Root Admin role
+- **THEN** the role cannot be edited or deleted from the table
+
+#### Scenario: Role assignment lives on the Users screen
+- **WHEN** an administrator assigns a role to an account
+- **THEN** the assignment is managed from the Users screen and the Access Controls table has no assignments section
 
 #### Scenario: Organization roles stay in organization settings
 - **WHEN** a member opens organization settings
 - **THEN** organization roles are managed there and not from the admin Settings category
+
+### Requirement: Admin role editor
+Creating or editing a role SHALL open a side sheet with the role name, a grouped permission list with a category toggle-all checkbox and selected count, and a node restriction selector that accepts nodes or a whole region.
+
+#### Scenario: Role editor uses grouped permissions and node restrictions
+- **WHEN** an administrator creates or edits a role
+- **THEN** a side sheet opens with the role name, a nested permission list grouped by resource where each category has a toggle-all checkbox and selected count, and a node restriction selector that accepts nodes or a whole region and lets each selected node be removed
+
+#### Scenario: Selecting a region restricts to its nodes
+- **WHEN** an administrator selects a region in the node restriction selector
+- **THEN** every node in that location is added to the restriction and can be removed individually
 
 ### Requirement: Container Settings placeholder
 Container Settings SHALL render a to-be-constructed empty state owned by the Pelican parity capability.

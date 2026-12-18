@@ -475,31 +475,211 @@ describe("the admin user screen", () => {
 })
 
 describe("the admin access control screen", () => {
-  it("lists roles and the permission catalog", async () => {
-    const role = {
-      id: "6a1c1f1e-0000-4000-8000-0000000000c1",
-      name: "Operators",
-      permissions: ["node list", "node view"],
-      node_ids: null,
-      built_in: false,
-    } satisfies RoleView
-    const catalog = {
-      groups: [{ resource: "node", permissions: ["node list", "node view"] }],
-    } satisfies PermissionCatalogView
+  const rootRole = {
+    id: "6a1c1f1e-0000-4000-8000-0000000000c0",
+    name: "Root Admin",
+    permissions: ["root admin"],
+    node_ids: null,
+    built_in: true,
+    assigned_users: 1,
+  } satisfies RoleView & { assigned_users: number }
+  const operators = {
+    id: "6a1c1f1e-0000-4000-8000-0000000000c1",
+    name: "Operators",
+    permissions: ["node list", "node view"],
+    node_ids: null,
+    built_in: false,
+    assigned_users: 2,
+  } satisfies RoleView & { assigned_users: number }
+  const catalog = {
+    groups: [
+      { resource: "node", permissions: ["node list", "node view"] },
+      {
+        resource: "server",
+        permissions: ["server list", "server view", "server create"],
+      },
+    ],
+  } satisfies PermissionCatalogView
 
+  function mockAccessReads(roles: (RoleView & { assigned_users: number })[]) {
     panel.on("GET /api/v1/users/me", () => json(admin))
     panel.on("GET /api/v1/permissions", () => json(catalog))
-    panel.on("GET /api/v1/roles", () => json(page([role])))
-    panel.on("GET /api/v1/users", () => json(page([admin, plain])))
+    panel.on("GET /api/v1/roles", () => json(page(roles)))
+  }
+
+  it("lists roles in one table with permission and user counts", async () => {
+    mockAccessReads([rootRole, operators])
 
     renderApp("/admin/settings/access-controls")
 
     expect(
       await screen.findByRole("heading", { name: "Access Control" }),
     ).toBeInTheDocument()
-    expect(await screen.findByText("Operators")).toBeInTheDocument()
-    expect(screen.getAllByText("node list").length).toBeGreaterThan(0)
-    expect(screen.getByText("2 granted")).toBeInTheDocument()
+    expect(await screen.findByText("Root Admin")).toBeInTheDocument()
+    expect(screen.getByText("Operators")).toBeInTheDocument()
+    expect(screen.getByText("Permanent")).toBeInTheDocument()
+    expect(screen.getByText("All permissions")).toBeInTheDocument()
+    expect(screen.getByText("2 permissions")).toBeInTheDocument()
+    expect(screen.getByText("1 user")).toBeInTheDocument()
+    expect(screen.getByText("2 users")).toBeInTheDocument()
+    expect(screen.queryByText("Permission catalog")).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("heading", { name: "Assignments" }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Actions for Root Admin" }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Actions for Operators" }),
+    ).toBeInTheDocument()
+  })
+
+  it("creates a role with grouped permissions and a region node restriction", async () => {
+    const europe = [
+      {
+        ...node,
+        id: "6a1c1f1e-0000-4000-8000-0000000000a1",
+        name: "eu-1",
+        location: "Europe",
+      },
+      {
+        ...node,
+        id: "6a1c1f1e-0000-4000-8000-0000000000a2",
+        name: "eu-2",
+        location: "Europe",
+      },
+    ]
+    const america = {
+      ...node,
+      id: "6a1c1f1e-0000-4000-8000-0000000000a3",
+      name: "us-1",
+      location: "United States",
+    }
+
+    mockAccessReads([rootRole])
+    panel.on("GET /api/v1/nodes", () => json(page([...europe, america])))
+    panel.on("POST /api/v1/roles", () => json(operators, 201))
+
+    renderApp("/admin/settings/access-controls")
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "New role" }),
+    )
+    const sheet = await screen.findByRole("dialog")
+    await userEvent.type(within(sheet).getByLabelText("Name"), "Operators")
+
+    const nodeGroup = within(sheet).getByRole("group", { name: "Node" })
+    expect(within(nodeGroup).getByText("0")).toBeInTheDocument()
+    await userEvent.click(
+      within(nodeGroup).getByRole("checkbox", { name: "Node" }),
+    )
+    expect(within(nodeGroup).getByText("2")).toBeInTheDocument()
+    const serverGroup = within(sheet).getByRole("group", { name: "Server" })
+    await userEvent.click(
+      within(serverGroup).getByRole("checkbox", { name: "Create" }),
+    )
+
+    await userEvent.click(
+      within(sheet).getByRole("button", { name: "Add node" }),
+    )
+    await userEvent.click(
+      await screen.findByRole("menuitemcheckbox", {
+        name: /Region · Europe/,
+      }),
+    )
+    await userEvent.keyboard("{Escape}")
+    expect(
+      within(sheet).getByRole("button", { name: "Remove eu-1" }),
+    ).toBeInTheDocument()
+    expect(
+      within(sheet).getByRole("button", { name: "Remove eu-2" }),
+    ).toBeInTheDocument()
+    await userEvent.click(
+      within(sheet).getByRole("button", { name: "Remove eu-2" }),
+    )
+
+    await userEvent.click(within(sheet).getByRole("button", { name: "Save" }))
+
+    await waitFor(() => {
+      expect(
+        panel.calls.some(
+          (call) =>
+            call.method === "POST" &&
+            new URL(call.url).pathname === "/api/v1/roles",
+        ),
+      ).toBe(true)
+    })
+    const call = panel.calls.find(
+      (call) =>
+        call.method === "POST" &&
+        new URL(call.url).pathname === "/api/v1/roles",
+    )
+    if (!call) {
+      throw new Error("expected a POST /api/v1/roles request")
+    }
+    const body = await call.json()
+    expect(body).toEqual({
+      name: "Operators",
+      permissions: expect.arrayContaining([
+        "node list",
+        "node view",
+        "server create",
+      ]),
+      node_ids: [europe[0].id],
+    })
+  })
+
+  it("edits a role's permissions and node restriction from the row actions menu", async () => {
+    const restricted = { ...operators, node_ids: [node.id] }
+    mockAccessReads([restricted])
+    panel.on("GET /api/v1/nodes", () => json(page([node])))
+    panel.on(`PATCH /api/v1/roles/${restricted.id}`, () =>
+      json({ ...restricted, permissions: ["node view"], node_ids: null }),
+    )
+
+    renderApp("/admin/settings/access-controls")
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Actions for Operators" }),
+    )
+    await userEvent.click(screen.getByRole("menuitem", { name: "Edit" }))
+    const sheet = await screen.findByRole("dialog")
+    expect(within(sheet).getByLabelText("Name")).toHaveValue("Operators")
+    const nodeGroup = within(sheet).getByRole("group", { name: "Node" })
+    expect(
+      within(nodeGroup).getByRole("checkbox", { name: "List" }),
+    ).toBeChecked()
+    await userEvent.click(
+      within(nodeGroup).getByRole("checkbox", { name: "List" }),
+    )
+    await userEvent.click(
+      within(sheet).getByRole("button", { name: "Remove agent" }),
+    )
+    await userEvent.click(within(sheet).getByRole("button", { name: "Save" }))
+
+    await waitFor(() => {
+      expect(
+        panel.calls.some(
+          (call) =>
+            call.method === "PATCH" &&
+            new URL(call.url).pathname === `/api/v1/roles/${restricted.id}`,
+        ),
+      ).toBe(true)
+    })
+    const call = panel.calls.find(
+      (call) =>
+        call.method === "PATCH" &&
+        new URL(call.url).pathname === `/api/v1/roles/${restricted.id}`,
+    )
+    if (!call) {
+      throw new Error("expected a PATCH /api/v1/roles request")
+    }
+    const body = await call.json()
+    expect(body).toEqual({
+      name: "Operators",
+      permissions: ["node view"],
+      node_ids: null,
+    })
   })
 })
 

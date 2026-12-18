@@ -1,152 +1,408 @@
-import { useState } from "react"
-import type { ServerView } from "@/client"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMemo, useState } from "react"
+import { toast } from "sonner"
 import {
   addSubuser,
-  listSubusers,
+  listServerPermissions,
   removeSubuser,
+  type ServerView,
+  type SubuserView,
   updateSubuser,
 } from "@/client"
+import {
+  formatPermissionLabel,
+  formatServerPermission,
+  type PermissionGroup,
+  PermissionList,
+} from "@/components/interface/permission-list"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import {
-  DataTable,
-  Field,
-  FormRow,
-  Section,
-  useAction,
-  useList,
-  useText,
-} from "@/features/admin/kit"
+import { Label } from "@/components/ui/label"
+import { FormSheet } from "@/features/admin/form-sheet"
+import { type Column, DataTable, Section } from "@/features/admin/kit"
+import { fetchAllPages } from "@/features/admin/query"
+import { RowActions } from "@/features/admin/resource-table"
+import { useSession } from "@/features/sessions/hooks"
+import { useOrganizations } from "@/features/settings/hooks"
+import { toApiError } from "@/lib/api"
 
-const DEFAULT_PERMISSIONS = "control.start, control.stop, control.restart"
+const DEFAULT_PERMISSIONS = [
+  "websocket.connect",
+  "control.start",
+  "control.stop",
+  "control.restart",
+]
 
-function parsePermissions(text: string): string[] {
-  return text
-    .split(",")
-    .map((value) => value.trim())
-    .filter((value) => value !== "")
+type UserAccessRow = {
+  id: string
+  label: string
+  root: boolean
+  subuser: SubuserView | null
 }
 
-/// Per-server subuser management.
+type OrganizationAccessRow = {
+  id: string
+  label: string
+  permission: string
+}
+
+/// Per-server access management for the owner, user subusers, and organizations.
 export function AccessControlPanel({ server }: { server: ServerView }) {
-  const subusers = useList(["server", server.id, "subusers"], async () => {
-    const { data } = await listSubusers({
-      path: { id: server.id },
-      throwOnError: true,
-    })
+  const queryClient = useQueryClient()
+  const session = useSession()
+  const organizations = useOrganizations()
+  const [adding, setAdding] = useState(false)
+  const [newEmail, setNewEmail] = useState("")
+  const [newPermissions, setNewPermissions] =
+    useState<string[]>(DEFAULT_PERMISSIONS)
+  const [editing, setEditing] = useState<SubuserView | null>(null)
+  const [editPermissions, setEditPermissions] = useState<string[]>([])
+  const [deleting, setDeleting] = useState<SubuserView | null>(null)
 
-    return data?.data ?? []
+  const ownerIsOrganization = server.owner_type === "organization"
+  const ownerId = server.organization_id ?? server.owner_id
+  const account = session.data
+  const userOwnerLabel =
+    account && account.id === server.owner_id ? account.email : server.owner_id
+  const organizationName =
+    organizations.data?.find((organization) => organization.id === ownerId)
+      ?.name ?? ownerId
+
+  const catalog = useQuery({
+    queryKey: ["server-permissions"],
+    queryFn: async () => {
+      try {
+        const { data } = await listServerPermissions({ throwOnError: true })
+
+        return data
+      } catch (error) {
+        throw toApiError(error)
+      }
+    },
   })
-  const invalidate = [["server", server.id, "subusers"]]
 
-  const [email, setEmail] = useText()
-  const [permissions, setPermissions] = useText(DEFAULT_PERMISSIONS)
-  const [editing, setEditing] = useState<Record<string, string>>({})
+  const subusers = useQuery({
+    queryKey: ["server", server.id, "subusers"],
+    queryFn: () =>
+      fetchAllPages<SubuserView>(`/api/v1/servers/${server.id}/subusers`, {
+        perPage: 100,
+      }),
+  })
 
-  const add = useAction(async () => {
-    await addSubuser({
-      path: { id: server.id },
-      body: { email, permissions: parsePermissions(permissions) },
-      throwOnError: true,
+  const invalidate = () => {
+    void queryClient.invalidateQueries({
+      queryKey: ["server", server.id, "subusers"],
     })
-  }, invalidate)
-  const update = useAction(
-    (input: { userId: string; permissions: string[] }) =>
-      updateSubuser({
+  }
+
+  const add = useMutation({
+    mutationFn: async (input: { email: string; permissions: string[] }) => {
+      await addSubuser({
+        path: { id: server.id },
+        body: input,
+        throwOnError: true,
+      })
+    },
+    onSuccess: () => {
+      setAdding(false)
+      toast.success("Subuser added.")
+      invalidate()
+    },
+  })
+
+  const update = useMutation({
+    mutationFn: async (input: { userId: string; permissions: string[] }) => {
+      await updateSubuser({
         path: { id: server.id, user_id: input.userId },
         body: { permissions: input.permissions },
         throwOnError: true,
-      }),
-    invalidate,
-  )
-  const remove = useAction(
-    (userId: string) =>
-      removeSubuser({
+      })
+    },
+    onSuccess: () => {
+      setEditing(null)
+      toast.success("Permissions saved.")
+      invalidate()
+    },
+  })
+
+  const remove = useMutation({
+    mutationFn: async (userId: string) => {
+      await removeSubuser({
         path: { id: server.id, user_id: userId },
         throwOnError: true,
-      }),
-    invalidate,
+      })
+    },
+    onSuccess: () => {
+      setDeleting(null)
+      toast.success("Subuser removed.")
+      invalidate()
+    },
+  })
+
+  const groups = useMemo<PermissionGroup[]>(
+    () =>
+      (catalog.data?.groups ?? []).map((group) => ({
+        id: group.area,
+        label: formatPermissionLabel(group.area),
+        permissions: group.permissions.map((permission) => ({
+          value: permission,
+          label: formatServerPermission(permission),
+        })),
+      })),
+    [catalog.data],
+  )
+
+  const userRows = useMemo<UserAccessRow[]>(() => {
+    const rows: UserAccessRow[] = []
+
+    if (!ownerIsOrganization) {
+      rows.push({
+        id: `root-${server.owner_id}`,
+        label: userOwnerLabel,
+        root: true,
+        subuser: null,
+      })
+    }
+
+    for (const subuser of subusers.data ?? []) {
+      rows.push({
+        id: subuser.user_id,
+        label: subuser.email,
+        root: false,
+        subuser,
+      })
+    }
+
+    return rows
+  }, [ownerIsOrganization, server.owner_id, userOwnerLabel, subusers.data])
+
+  const organizationRows = useMemo<OrganizationAccessRow[]>(() => {
+    if (!ownerIsOrganization) {
+      return []
+    }
+
+    return [
+      {
+        id: `root-${ownerId}`,
+        label: organizationName,
+        permission: "root",
+      },
+    ]
+  }, [ownerIsOrganization, ownerId, organizationName])
+
+  const userColumns = useMemo<Column<UserAccessRow>[]>(
+    () => [
+      {
+        header: "Account",
+        render: (row) => <span className="font-medium">{row.label}</span>,
+      },
+      {
+        header: "Permissions",
+        render: (row) => {
+          if (row.root) {
+            return <Badge variant="outline">root</Badge>
+          }
+
+          const count = row.subuser?.permissions.length ?? 0
+
+          return `${count} ${count === 1 ? "permission" : "permissions"}`
+        },
+      },
+      {
+        header: "",
+        render: (row) => {
+          const subuser = row.subuser
+          if (!subuser) {
+            return null
+          }
+
+          return (
+            <RowActions
+              label={row.label}
+              actions={[
+                {
+                  label: "Edit permissions",
+                  onSelect: () => {
+                    setEditing(subuser)
+                    setEditPermissions(subuser.permissions)
+                  },
+                },
+                {
+                  label: "Remove",
+                  destructive: true,
+                  onSelect: () => setDeleting(subuser),
+                },
+              ]}
+            />
+          )
+        },
+      },
+    ],
+    [],
+  )
+
+  const organizationColumns = useMemo<Column<OrganizationAccessRow>[]>(
+    () => [
+      {
+        header: "Organization",
+        render: (row) => <span className="font-medium">{row.label}</span>,
+      },
+      {
+        header: "Permissions",
+        render: (row) => <Badge variant="outline">{row.permission}</Badge>,
+      },
+    ],
+    [],
   )
 
   return (
     <Section
       title="Access Control"
-      description="Accounts granted access to this server."
-      error={subusers.error ?? add.error ?? update.error ?? remove.error}
+      description="Accounts and organizations with access to this server."
+      actions={
+        <Button
+          onClick={() => {
+            setNewEmail("")
+            setNewPermissions(DEFAULT_PERMISSIONS)
+            setAdding(true)
+          }}
+        >
+          Add subuser
+        </Button>
+      }
+      error={subusers.error ?? catalog.error}
     >
-      <FormRow
-        submit="Add subuser"
+      <div className="flex flex-col gap-2">
+        <h3 className="text-sm font-medium">Users</h3>
+        <DataTable
+          rows={userRows}
+          rowKey={(row) => row.id}
+          columns={userColumns}
+          empty="No user access."
+        />
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <h3 className="text-sm font-medium">Organizations</h3>
+        <DataTable
+          rows={organizationRows}
+          rowKey={(row) => row.id}
+          columns={organizationColumns}
+          empty="No organization access."
+        />
+      </div>
+
+      <FormSheet
+        open={adding}
+        onOpenChange={setAdding}
+        title="Add subuser"
+        description="Grant an account access to this server."
+        submitLabel="Add"
         pending={add.isPending}
-        onSubmit={() => add.mutate(undefined)}
+        error={add.error}
+        onSubmit={() =>
+          add.mutate({ email: newEmail, permissions: newPermissions })
+        }
       >
-        <Field
-          id="subuser-email"
-          label="Email"
-          type="email"
-          value={email}
-          onChange={setEmail}
-          required
-        />
-        <Field
-          id="subuser-permissions"
-          label="Permissions (comma separated)"
-          value={permissions}
-          onChange={setPermissions}
-          required
-        />
-      </FormRow>
-      <DataTable
-        rows={subusers.data ?? []}
-        rowKey={(row) => row.user_id}
-        columns={[
-          { header: "Email", render: (row) => row.email },
-          {
-            header: "Permissions",
-            render: (row) => (
-              <span className="flex flex-wrap items-center gap-2">
-                <Input
-                  aria-label={`Permissions for ${row.email}`}
-                  value={editing[row.user_id] ?? row.permissions.join(", ")}
-                  onChange={(event) =>
-                    setEditing((previous) => ({
-                      ...previous,
-                      [row.user_id]: event.target.value,
-                    }))
-                  }
-                />
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={update.isPending}
-                  onClick={() =>
-                    update.mutate({
-                      userId: row.user_id,
-                      permissions: parsePermissions(
-                        editing[row.user_id] ?? row.permissions.join(", "),
-                      ),
-                    })
-                  }
-                >
-                  Update
-                </Button>
-              </span>
-            ),
-          },
-          {
-            header: "",
-            render: (row) => (
-              <Button
-                variant="destructive"
-                size="sm"
-                disabled={remove.isPending}
-                onClick={() => remove.mutate(row.user_id)}
-              >
-                Remove
-              </Button>
-            ),
-          },
-        ]}
-      />
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="subuser-email">Email</Label>
+          <Input
+            id="subuser-email"
+            type="email"
+            required
+            value={newEmail}
+            onChange={(event) => setNewEmail(event.target.value)}
+          />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label>Permissions</Label>
+          {catalog.isPending ? (
+            <p className="text-sm text-muted-foreground">
+              Loading permissions…
+            </p>
+          ) : (
+            <PermissionList
+              idPrefix="new-subuser"
+              groups={groups}
+              selected={newPermissions}
+              onChange={setNewPermissions}
+            />
+          )}
+        </div>
+      </FormSheet>
+
+      <FormSheet
+        open={editing !== null}
+        onOpenChange={(open) => {
+          if (!open) setEditing(null)
+        }}
+        title="Edit permissions"
+        description={`Choose the permissions for ${editing?.email ?? "this account"}.`}
+        submitLabel="Save"
+        pending={update.isPending}
+        error={update.error}
+        onSubmit={() => {
+          if (editing) {
+            update.mutate({
+              userId: editing.user_id,
+              permissions: editPermissions,
+            })
+          }
+        }}
+      >
+        <div className="flex flex-col gap-1.5">
+          <Label>Permissions</Label>
+          {catalog.isPending ? (
+            <p className="text-sm text-muted-foreground">
+              Loading permissions…
+            </p>
+          ) : (
+            <PermissionList
+              idPrefix="edit-subuser"
+              groups={groups}
+              selected={editPermissions}
+              onChange={setEditPermissions}
+            />
+          )}
+        </div>
+      </FormSheet>
+
+      <AlertDialog
+        open={deleting !== null}
+        onOpenChange={(open) => !open && setDeleting(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove subuser</AlertDialogTitle>
+            <AlertDialogDescription>
+              Remove {deleting?.email}? They lose access to this server.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={remove.isPending}
+              onClick={() => {
+                if (deleting) remove.mutate(deleting.user_id)
+              }}
+            >
+              Remove
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Section>
   )
 }

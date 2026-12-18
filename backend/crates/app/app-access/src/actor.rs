@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use domain_access::{Permission, PermissionSet, Role};
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{NodeId, RoleId, UserId};
+use leaf_kernel::id::{NodeId, OrganizationId, RoleId, UserId};
 
 /// An authenticated account with its administrative permissions and node
 /// restriction resolved.
@@ -18,6 +18,7 @@ pub struct Actor {
     user_id: UserId,
     permissions: PermissionSet,
     allowed_nodes: Option<BTreeSet<NodeId>>,
+    organizations: BTreeSet<OrganizationId>,
 }
 
 impl Actor {
@@ -32,6 +33,7 @@ impl Actor {
             user_id,
             permissions,
             allowed_nodes,
+            organizations: BTreeSet::new(),
         }
     }
 
@@ -42,6 +44,7 @@ impl Actor {
             user_id,
             permissions: PermissionSet::empty(),
             allowed_nodes: None,
+            organizations: BTreeSet::new(),
         }
     }
 
@@ -53,6 +56,7 @@ impl Actor {
             user_id,
             permissions: PermissionSet::from_roles(&[Role::root_admin(RoleId::new())]),
             allowed_nodes: None,
+            organizations: BTreeSet::new(),
         }
     }
 
@@ -61,6 +65,19 @@ impl Actor {
     pub fn with_allowed_nodes(mut self, allowed_nodes: Option<BTreeSet<NodeId>>) -> Self {
         self.allowed_nodes = allowed_nodes;
         self
+    }
+
+    /// Record the organizations the account belongs to.
+    #[must_use]
+    pub fn with_organizations(mut self, organizations: BTreeSet<OrganizationId>) -> Self {
+        self.organizations = organizations;
+        self
+    }
+
+    /// The organizations the account belongs to.
+    #[must_use]
+    pub fn organizations(&self) -> &BTreeSet<OrganizationId> {
+        &self.organizations
     }
 
     /// The account id.

@@ -2,6 +2,7 @@
 /// the reads its screens own.
 export const adminKeys = {
   permissions: ["admin", "permissions"] as const,
+  roleNodes: ["admin", "role-nodes"] as const,
   roles: ["admin", "roles"] as const,
   organizations: ["admin", "organizations"] as const,
   organizationMembers: (id: string) =>

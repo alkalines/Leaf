@@ -40,6 +40,35 @@ The server detail SHALL present its pages as routes reached from a server-scoped
 - **WHEN** a container is opened at the Rescue route
 - **THEN** the server's Console opens
 
+### Requirement: Server access control
+Access Control for a server SHALL show access from both Users and Organizations. The owning user SHALL appear in the Users section with the root permission when the server is user-owned, and the owning organization SHALL appear in the Organizations section with the root permission when organization-owned. Subusers SHALL appear in the Users section with their permission counts.
+
+#### Scenario: User owner and subusers show access
+- **WHEN** a user opens the Access Control page of a user-owned server
+- **THEN** the Users section shows the owning user with the root permission and each subuser with their permission count, and the Organizations section shows no organization access
+
+#### Scenario: Organization owner shows root access
+- **WHEN** a user opens the Access Control page of an organization-owned server
+- **THEN** the Organizations section shows the owning organization with the root permission
+
+### Requirement: Server subuser management
+The owner or a permitted manager SHALL add subusers by email, edit their permissions, and remove them after confirmation. Adding or editing a subuser SHALL open a side sheet whose nested permission list groups the server permission catalog by area, shows each area's selected count, and offers a toggle-all checkbox per area.
+
+#### Scenario: Add a subuser with grouped permissions
+- **WHEN** a manager adds a subuser by email and selects permissions across area groups
+- **THEN** the subuser is created with the selected server permissions and appears in the list
+
+#### Scenario: Edit and remove a subuser
+- **WHEN** a manager edits a subuser's permissions or removes a subuser and confirms
+- **THEN** the change is saved through the subuser endpoint and the list reflects it
+
+### Requirement: Server ownership transfer placeholder
+Server Settings SHALL show ownership transfer between users and organizations as a to-be-constructed area with no API calls or controls until the transfer flow lands.
+
+#### Scenario: Ownership transfer is inert
+- **WHEN** an administrator opens Server settings
+- **THEN** the Ownership section renders a to-be-constructed empty state without a transfer form or request
+
 ### Requirement: Server monitoring
 The Monitoring page SHALL stack CPU, RAM, Disk usage, and Network in/out charts and SHALL offer a range selector with Monthly Average, Weekly Average, Hourly Average, Minute Average, and Second live view. The server sidebar SHALL show four live usage tiles below the server name and status whose values match the Monitoring page's live view.
 

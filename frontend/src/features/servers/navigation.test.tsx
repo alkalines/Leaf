@@ -252,15 +252,206 @@ describe("the server sidebar", () => {
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument()
   })
 
-  it("labels the subuser page Access Control", async () => {
+  const serverPermissionCatalog = {
+    groups: [
+      { area: "websocket", permissions: ["websocket.connect"] },
+      {
+        area: "control",
+        permissions: ["control.start", "control.stop", "control.restart"],
+      },
+      { area: "file", permissions: ["file.read", "file.update"] },
+    ],
+  }
+
+  it("lists subusers and adds one with grouped server permissions", async () => {
     const vm = server("vm")
     panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
-    panel.on(`GET /api/v1/servers/${vm.id}/subusers`, () => json(page([])))
+    panel.on("GET /api/v1/server-permissions", () =>
+      json(serverPermissionCatalog),
+    )
+    panel.on(`GET /api/v1/servers/${vm.id}/subusers`, () =>
+      json(
+        page([
+          {
+            user_id: "6a1c1f1e-0000-4000-8000-0000000000e1",
+            email: "bob@example.com",
+            permissions: ["websocket.connect", "control.start"],
+          },
+        ]),
+      ),
+    )
+    panel.on(`POST /api/v1/servers/${vm.id}/subusers`, () =>
+      json(
+        {
+          user_id: "6a1c1f1e-0000-4000-8000-0000000000e2",
+          email: "carol@example.com",
+          permissions: ["control.start", "file.read"],
+        },
+        201,
+      ),
+    )
 
     renderApp(`/servers/${vm.id}/access-control`)
 
     expect(
       await screen.findByRole("heading", { name: "Access Control" }),
+    ).toBeInTheDocument()
+    expect(await screen.findByText("bob@example.com")).toBeInTheDocument()
+    expect(screen.getByText("2 permissions")).toBeInTheDocument()
+    expect(screen.getByRole("heading", { name: "Users" })).toBeInTheDocument()
+    expect(
+      screen.getByRole("heading", { name: "Organizations" }),
+    ).toBeInTheDocument()
+    expect(screen.getByText("root")).toBeInTheDocument()
+    expect(screen.getByText("No organization access.")).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole("button", { name: "Add subuser" }))
+    const sheet = await screen.findByRole("dialog")
+    await userEvent.type(
+      within(sheet).getByLabelText("Email"),
+      "carol@example.com",
+    )
+    const fileGroup = within(sheet).getByRole("group", { name: "File" })
+    await userEvent.click(
+      within(fileGroup).getByRole("checkbox", { name: "Read" }),
+    )
+    await userEvent.click(within(sheet).getByRole("button", { name: "Add" }))
+
+    await waitFor(() => {
+      expect(
+        panel.calls.some(
+          (call) =>
+            call.method === "POST" &&
+            new URL(call.url).pathname === `/api/v1/servers/${vm.id}/subusers`,
+        ),
+      ).toBe(true)
+    })
+    const call = panel.calls.find(
+      (call) =>
+        call.method === "POST" &&
+        new URL(call.url).pathname === `/api/v1/servers/${vm.id}/subusers`,
+    )
+    if (!call) {
+      throw new Error("expected a POST /subusers request")
+    }
+    const body = await call.json()
+    expect(body.email).toBe("carol@example.com")
+    expect(body.permissions).toEqual(
+      expect.arrayContaining(["file.read", "control.start"]),
+    )
+  })
+
+  it("edits subuser permissions and removes a subuser after confirmation", async () => {
+    const vm = server("vm")
+    const subuser = {
+      user_id: "6a1c1f1e-0000-4000-8000-0000000000e1",
+      email: "bob@example.com",
+      permissions: ["websocket.connect", "control.start"],
+    }
+    panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
+    panel.on("GET /api/v1/server-permissions", () =>
+      json(serverPermissionCatalog),
+    )
+    panel.on(`GET /api/v1/servers/${vm.id}/subusers`, () =>
+      json(page([subuser])),
+    )
+    panel.on(`PATCH /api/v1/servers/${vm.id}/subusers/${subuser.user_id}`, () =>
+      json({
+        ...subuser,
+        permissions: ["websocket.connect", "file.read"],
+      }),
+    )
+    panel.on(
+      `DELETE /api/v1/servers/${vm.id}/subusers/${subuser.user_id}`,
+      () => new Response(null, { status: 204 }),
+    )
+
+    renderApp(`/servers/${vm.id}/access-control`)
+
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Actions for bob@example.com",
+      }),
+    )
+    await userEvent.click(
+      screen.getByRole("menuitem", { name: "Edit permissions" }),
+    )
+    const sheet = await screen.findByRole("dialog")
+    const fileGroup = within(sheet).getByRole("group", { name: "File" })
+    await userEvent.click(
+      within(fileGroup).getByRole("checkbox", { name: "Read" }),
+    )
+    await userEvent.click(within(sheet).getByRole("button", { name: "Save" }))
+
+    await waitFor(() => {
+      expect(
+        panel.calls.some(
+          (call) =>
+            call.method === "PATCH" &&
+            new URL(call.url).pathname ===
+              `/api/v1/servers/${vm.id}/subusers/${subuser.user_id}`,
+        ),
+      ).toBe(true)
+    })
+    const patch = panel.calls.find(
+      (call) =>
+        call.method === "PATCH" &&
+        new URL(call.url).pathname ===
+          `/api/v1/servers/${vm.id}/subusers/${subuser.user_id}`,
+    )
+    if (!patch) {
+      throw new Error("expected a PATCH /subusers request")
+    }
+    const patchBody = await patch.json()
+    expect(patchBody.permissions).toEqual(
+      expect.arrayContaining(["websocket.connect", "file.read"]),
+    )
+
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Actions for bob@example.com",
+      }),
+    )
+    await userEvent.click(screen.getByRole("menuitem", { name: "Remove" }))
+    const alert = await screen.findByRole("alertdialog")
+    await userEvent.click(within(alert).getByRole("button", { name: "Remove" }))
+    await waitFor(() => {
+      expect(
+        panel.calls.some(
+          (call) =>
+            call.method === "DELETE" &&
+            new URL(call.url).pathname ===
+              `/api/v1/servers/${vm.id}/subusers/${subuser.user_id}`,
+        ),
+      ).toBe(true)
+    })
+  })
+
+  it("shows an organization owner with root permission", async () => {
+    const organization = {
+      id: "6a1c1f1e-0000-4000-8000-0000000000f1",
+      name: "Acme",
+      slug: "acme",
+    }
+    const vm = {
+      ...server("vm"),
+      owner_id: organization.id,
+      owner_type: "organization",
+      organization_id: organization.id,
+    }
+    panel.on("GET /api/v1/organizations", () => json(page([organization])))
+    panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
+    panel.on("GET /api/v1/server-permissions", () =>
+      json(serverPermissionCatalog),
+    )
+    panel.on(`GET /api/v1/servers/${vm.id}/subusers`, () => json(page([])))
+
+    renderApp(`/servers/${vm.id}/access-control`)
+
+    expect(await screen.findByText("Acme")).toBeInTheDocument()
+    expect(screen.getByText("root")).toBeInTheDocument()
+    expect(
+      screen.getByRole("heading", { name: "Organizations" }),
     ).toBeInTheDocument()
   })
 
@@ -361,6 +552,25 @@ describe("the server settings page", () => {
     })
     expect(
       screen.queryByRole("heading", { name: "VNC keymap" }),
+    ).not.toBeInTheDocument()
+  })
+
+  it("marks ownership transfer as to be constructed", async () => {
+    const vm = server("vm")
+    panel.on("GET /api/v1/users/me", () =>
+      json({ ...admin, permissions: ["server update"] }),
+    )
+    panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
+    mockSettings(vm.id)
+
+    renderApp(`/servers/${vm.id}/settings`)
+
+    expect(
+      await screen.findByRole("heading", { name: "Ownership" }),
+    ).toBeInTheDocument()
+    expect(screen.getByText("To be constructed")).toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Transfer" }),
     ).not.toBeInTheDocument()
   })
 })
