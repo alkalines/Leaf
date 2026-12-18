@@ -18,6 +18,7 @@ pub mod error;
 pub mod identity;
 pub mod mount;
 pub mod node;
+pub mod notifications;
 pub mod organization;
 pub mod parity;
 pub mod role;
@@ -47,6 +48,7 @@ pub use identity::{
 };
 pub use mount::PgMountRepository;
 pub use node::PgNodeRepository;
+pub use notifications::PgNotificationPreferenceRepository;
 pub use organization::PgOrganizationRepository;
 pub use parity::*;
 pub use role::PgRoleRepository;

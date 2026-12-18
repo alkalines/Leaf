@@ -8,6 +8,8 @@ use app_auth::{
     EmailChangeLog, InMemoryEmailChangeLog, LoginInput, LoginOutcome, Mailer, PasswordHasher,
     RegisterInput, SecretGenerator, TotpProvider,
 };
+use domain_notifications::NotificationKind;
+use domain_notifications::fakes::InMemoryNotificationSettings;
 use domain_sessions::SessionRepository;
 use domain_sessions::fakes::InMemorySessionRepository;
 use domain_users::UserRepository;
@@ -1393,4 +1395,152 @@ fn assert_eq_external(
     expected: Option<leaf_kernel::id::UserId>,
 ) {
     assert_eq!(actual, expected);
+}
+
+fn fixture_with_notifications(
+    mail_enabled: bool,
+    fail_delivery: bool,
+) -> (
+    Fixture,
+    Arc<InMemoryNotificationSettings>,
+    Arc<leaf_kernel::fakes::RecordingMailer>,
+) {
+    use app_notifications::NotificationService;
+    use domain_notifications::fakes::InMemoryNotificationPreferenceRepository;
+
+    let users = Arc::new(InMemoryUserRepository::default());
+    let tokens = Arc::new(InMemoryTokenRepository::default());
+    let sessions = Arc::new(InMemorySessionRepository::default());
+    let clock = Arc::new(FixedClock::new(
+        "2026-12-15T10:00:00Z".parse().expect("valid instant"),
+    ));
+    let mail = Arc::new(RecordingMailer::default());
+    let email_changes: Arc<dyn EmailChangeLog> = Arc::new(InMemoryEmailChangeLog::default());
+    let directory = Arc::new(InMemoryDirectoryAuthenticator::default());
+    let settings = Arc::new(InMemoryAuthSettingsRepository::default());
+    let notification_settings = Arc::new(InMemoryNotificationSettings::default());
+    notification_settings.set_mail_enabled(mail_enabled);
+    let notification_mailer = Arc::new(leaf_kernel::fakes::RecordingMailer::default());
+    if fail_delivery {
+        notification_mailer.fail_with(Some("the mail server rejected the message".to_owned()));
+    }
+    let notifications = Arc::new(NotificationService::new(
+        users.clone(),
+        Arc::new(InMemoryNotificationPreferenceRepository::default()),
+        notification_settings.clone(),
+        notification_mailer.clone(),
+    ));
+    let service = AuthService::new(AuthPorts {
+        users: users.clone(),
+        tokens,
+        sessions: sessions.clone(),
+        email_changes,
+        hasher: Arc::new(PlainHasher),
+        totp: Arc::new(CountingTotp),
+        secrets: Arc::new(CountingSecrets),
+        mailer: mail.clone(),
+        captcha: Arc::new(app_auth::NoCaptcha),
+        directory: directory.clone(),
+        settings: settings.clone(),
+        cipher: Arc::new(ReverseCipher),
+        clock: clock.clone(),
+    })
+    .with_notifier(notifications);
+    (
+        Fixture {
+            service,
+            users,
+            sessions,
+            clock,
+            mail,
+            directory,
+            settings,
+        },
+        notification_settings,
+        notification_mailer,
+    )
+}
+
+#[tokio::test]
+async fn account_creation_and_password_change_emit_notifications() {
+    let (fixture, _, notification_mailer) = fixture_with_notifications(true, false);
+
+    let user = fixture
+        .service
+        .register("owner@example.com", "pw")
+        .await
+        .expect("registers");
+    let messages = notification_mailer.messages();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].to, "owner@example.com");
+    assert_eq!(messages[0].subject, "Your account was created");
+
+    let mut stored = fixture
+        .users
+        .find_by_id(user.id())
+        .await
+        .expect("lookup")
+        .expect("present");
+    stored.verify_email();
+    fixture.users.update(&stored).await.expect("updated");
+    fixture
+        .service
+        .change_password(user.id(), "pw", "new password")
+        .await
+        .expect("password changes");
+    let messages = notification_mailer.messages();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[1].subject, "Your password was changed");
+}
+
+#[tokio::test]
+async fn mail_disabled_skips_email_and_registration_still_succeeds() {
+    let (fixture, _, notification_mailer) = fixture_with_notifications(false, false);
+
+    let user = fixture
+        .service
+        .register("owner@example.com", "pw")
+        .await
+        .expect("registration succeeds without mail");
+    assert_eq!(user.email().as_str(), "owner@example.com");
+    assert_eq!(notification_mailer.messages(), Vec::new());
+}
+
+#[tokio::test]
+async fn disabled_account_created_toggle_skips_email() {
+    let (fixture, notification_settings, notification_mailer) =
+        fixture_with_notifications(true, false);
+    notification_settings.set_event_enabled(NotificationKind::AccountCreated, false);
+
+    fixture
+        .service
+        .register("owner@example.com", "pw")
+        .await
+        .expect("registers");
+    assert_eq!(notification_mailer.messages(), Vec::new());
+}
+
+#[tokio::test]
+async fn notification_delivery_failure_does_not_fail_the_action() {
+    let (fixture, _, notification_mailer) = fixture_with_notifications(true, true);
+
+    let user = fixture
+        .service
+        .register("owner@example.com", "pw")
+        .await
+        .expect("registration succeeds when the mail server rejects the message");
+    let mut stored = fixture
+        .users
+        .find_by_id(user.id())
+        .await
+        .expect("lookup")
+        .expect("present");
+    stored.verify_email();
+    fixture.users.update(&stored).await.expect("updated");
+    fixture
+        .service
+        .set_password_as_admin(user.id(), "reset by admin")
+        .await
+        .expect("password change succeeds when delivery fails");
+    assert_eq!(notification_mailer.messages(), Vec::new());
 }

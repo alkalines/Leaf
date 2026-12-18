@@ -58,6 +58,7 @@ async fn clear(connection: &DatabaseConnection) {
         "organization_members",
         "organizations",
         "device_sessions",
+        "server_notification_preferences",
         "sso_challenges",
         "power_actions",
         "allocations",
@@ -672,6 +673,23 @@ async fn activity_logs_reject_direct_updates_and_deletes() {
         .await;
     assert!(delete.is_err(), "deleting an activity record must fail");
     clear(&connection).await;
+}
+
+#[tokio::test]
+async fn pg_notification_preference_repository_honours_the_contract() {
+    use domain_notifications::NotificationPreferenceRepository;
+    use persistence::PgNotificationPreferenceRepository;
+
+    let connection = connect_locked().await;
+
+    domain_notifications::ports::run_notification_preference_contract(|| {
+        let connection = connection.clone();
+        async move {
+            Arc::new(PgNotificationPreferenceRepository::new(connection))
+                as Arc<dyn NotificationPreferenceRepository>
+        }
+    })
+    .await;
 }
 
 /// Insert the user and organization rows SSO contract seeds point at.

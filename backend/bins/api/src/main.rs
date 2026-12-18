@@ -24,6 +24,7 @@ use app_media::MediaService;
 use app_mounts::MountService;
 use app_networking::NetworkingService;
 use app_nodes::NodeService;
+use app_notifications::{NotificationService, PanelNotificationSettings};
 use app_operations::OperationsService;
 use app_organizations::OrganizationService;
 use app_platform::{PanelPorts, PanelService, PlatformService, ToolsService};
@@ -35,6 +36,7 @@ use axum::Router;
 use axum::http::{HeaderValue, Method, header};
 use crypto::{AeadCipher, Argon2Hasher, TotpCode};
 use domain_access::{AccessEvent, AccessEvents};
+use domain_notifications::Notifier;
 use domain_users::{ProfilePreferences, User};
 use jobs::ApalisJobQueue;
 use leaf_config::ApiConfig;
@@ -60,9 +62,9 @@ use persistence::{
     PgIpv6SubnetRepository, PgIsoRepository, PgLinkedIdentityRepository, PgLoadBalancerRepository,
     PgMediaGroupRepository, PgMonitoringRepository, PgMountRepository,
     PgNetworkOperationsRepository, PgNodeGroupRepository, PgNodeRepository, PgNoticeRepository,
-    PgOrganizationRepository, PgPanelSettingsRepository, PgPasskeyRepository,
-    PgPassthroughDeviceRepository, PgPoolRepository, PgRecipeRepository, PgRoleRepository,
-    PgScheduleRepository, PgSecurityGroupRepository, PgServerDatabaseRepository,
+    PgNotificationPreferenceRepository, PgOrganizationRepository, PgPanelSettingsRepository,
+    PgPasskeyRepository, PgPassthroughDeviceRepository, PgPoolRepository, PgRecipeRepository,
+    PgRoleRepository, PgScheduleRepository, PgSecurityGroupRepository, PgServerDatabaseRepository,
     PgServerFirewallRepository, PgServerGroupRepository, PgServerRepository, PgSessionRepository,
     PgSettingsRepository, PgSftpCredentialRepository, PgStorageServerRepository,
     PgSubuserRepository, PgTaskRepository, PgTemplateRepository, PgTokenRepository,
@@ -137,6 +139,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     document.merge(http_operations::document());
     document.merge(http_eggs::document());
     document.merge(http_platform::document());
+    document.merge(http_notifications::document());
 
     document
 }
@@ -332,7 +335,7 @@ async fn user_command() -> anyhow::Result<()> {
         .await
         .context("connecting to the database")?;
     let repositories = Repositories::new(&connection);
-    let auth = build_auth_service(&config, &connection, repositories.users.clone())?;
+    let auth = build_auth_service(&config, &connection, repositories.users.clone(), None)?;
     let access = AccessService::new(repositories.roles.clone(), repositories.users.clone());
 
     match command {
@@ -611,7 +614,23 @@ async fn build_state(
         settings,
     } = repositories;
 
-    let auth = build_auth_service(config, connection, users.clone())?;
+    let cipher: Arc<dyn SecretCipher> =
+        Arc::new(AeadCipher::new(&config.secret_key).context("building the secret cipher")?);
+    let panel_settings = Arc::new(PgPanelSettingsRepository::new(connection.clone()));
+    let panel_mailer: Arc<dyn leaf_kernel::mail::Mailer> =
+        Arc::new(SmtpMailer::new(panel_settings.clone(), cipher.clone()));
+    let notifications = Arc::new(NotificationService::new(
+        users.clone(),
+        Arc::new(PgNotificationPreferenceRepository::new(connection.clone())),
+        Arc::new(PanelNotificationSettings::new(panel_settings.clone())),
+        panel_mailer.clone(),
+    ));
+    let auth = build_auth_service(
+        config,
+        connection,
+        users.clone(),
+        Some(notifications.clone()),
+    )?;
     let session_policy = leaf_kernel::policy::SessionPolicy {
         inactivity_seconds: config.session_inactivity_seconds,
         remember_me_seconds: config.session_remember_me_seconds,
@@ -691,16 +710,19 @@ async fn build_state(
         app_access::RateLimitPolicies::default(),
         Arc::clone(&clock),
     ));
-    let subuser_service = Arc::new(SubuserService::new(
-        Arc::new(PgSubuserRepository::new(connection.clone())),
-        users.clone(),
-        servers.clone(),
-        Arc::new(Argon2Hasher),
-        sftp_sessions.clone(),
-        Arc::new(TracingAccessEvents),
-        rate_limiter.clone(),
-        activity_service.clone(),
-    ));
+    let subuser_service = Arc::new(
+        SubuserService::new(
+            Arc::new(PgSubuserRepository::new(connection.clone())),
+            users.clone(),
+            servers.clone(),
+            Arc::new(Argon2Hasher),
+            sftp_sessions.clone(),
+            Arc::new(TracingAccessEvents),
+            rate_limiter.clone(),
+            activity_service.clone(),
+        )
+        .with_notifier(notifications.clone()),
+    );
     let tools = Arc::new(ToolsService::new(
         Arc::new(PgContainerRepository::new(connection.clone())),
         Arc::new(PgFileRepository::new(connection.clone())),
@@ -745,7 +767,7 @@ async fn build_state(
         )),
         cipher: cipher.clone(),
         clock: Arc::clone(&clock),
-        mailer: panel_mailer,
+        mailer: panel_mailer.clone(),
         users: users.clone(),
         nodes: nodes.clone(),
         templates: Arc::new(PgTemplateRepository::new(connection.clone())),
@@ -781,14 +803,17 @@ async fn build_state(
         servers.clone(),
         gateway.clone(),
     ));
-    let backups = Arc::new(BackupService::new(
-        Arc::new(PgBackupServerRepository::new(connection.clone())),
-        Arc::new(PgBackupPlanRepository::new(connection.clone())),
-        Arc::new(PgBackupRepository::new(connection.clone())),
-        servers.clone(),
-        queue.clone(),
-        Arc::new(PgTaskRepository::new(connection.clone())),
-    ));
+    let backups = Arc::new(
+        BackupService::new(
+            Arc::new(PgBackupServerRepository::new(connection.clone())),
+            Arc::new(PgBackupPlanRepository::new(connection.clone())),
+            Arc::new(PgBackupRepository::new(connection.clone())),
+            servers.clone(),
+            queue.clone(),
+            Arc::new(PgTaskRepository::new(connection.clone())),
+        )
+        .with_notifier(notifications.clone()),
+    );
     let schedules = Arc::new(ScheduleService::new(
         Arc::new(PgScheduleRepository::new(connection.clone())),
         servers.clone(),
@@ -910,6 +935,7 @@ async fn build_state(
         session_service,
         tools,
         panel,
+        notifications: notifications.clone(),
         nodes: node_service,
         servers: server_service,
         subusers: subuser_service,
@@ -992,13 +1018,14 @@ fn build_auth_service(
     config: &ApiConfig,
     connection: &DatabaseConnection,
     users: Arc<PgUserRepository>,
+    notifier: Option<Arc<dyn Notifier>>,
 ) -> anyhow::Result<Arc<AuthService>> {
     let mailer =
         leaf_mailer::SmtpMailer::from_config(config.mail.clone()).context("building the mailer")?;
     let cipher: Arc<dyn SecretCipher> =
         Arc::new(AeadCipher::new(&config.secret_key).context("building the secret cipher")?);
 
-    Ok(Arc::new(AuthService::new(AuthPorts {
+    let mut service = AuthService::new(AuthPorts {
         users,
         tokens: Arc::new(PgTokenRepository::new(connection.clone())),
         sessions: Arc::new(PgSessionRepository::new(connection.clone())),
@@ -1012,7 +1039,11 @@ fn build_auth_service(
         settings: Arc::new(PgAuthSettingsRepository::new(connection.clone())),
         cipher,
         clock: Arc::new(SystemClock),
-    })))
+    });
+    if let Some(notifier) = notifier {
+        service = service.with_notifier(notifier);
+    }
+    Ok(Arc::new(service))
 }
 
 /// Open the sqlx pool the session store reads through.
@@ -1069,6 +1100,7 @@ fn app(
         .merge(http_platform::router())
         .merge(http_eggs::router())
         .merge(http_mounts::router())
+        .merge(http_notifications::router())
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             http_core::maintenance_guard,

@@ -43,6 +43,7 @@ struct Fixture {
     servers: Arc<InMemoryServerRepository>,
     jobs: Arc<FakeJobQueue>,
     tasks: Arc<domain_operations::fakes::InMemoryTaskRepository>,
+    notifier: Arc<domain_notifications::fakes::RecordingNotifier>,
 }
 
 fn fixture() -> Fixture {
@@ -50,6 +51,7 @@ fn fixture() -> Fixture {
     let servers = Arc::new(InMemoryServerRepository::default());
     let jobs = Arc::new(FakeJobQueue::default());
     let tasks = Arc::new(domain_operations::fakes::InMemoryTaskRepository::default());
+    let notifier = Arc::new(domain_notifications::fakes::RecordingNotifier::default());
     let service = BackupService::new(
         Arc::new(InMemoryBackupServerRepository::default()),
         Arc::new(InMemoryBackupPlanRepository::default()),
@@ -57,7 +59,8 @@ fn fixture() -> Fixture {
         servers.clone(),
         jobs.clone(),
         tasks.clone(),
-    );
+    )
+    .with_notifier(notifier.clone());
 
     Fixture {
         service,
@@ -65,6 +68,7 @@ fn fixture() -> Fixture {
         servers,
         jobs,
         tasks,
+        notifier,
     }
 }
 
@@ -159,4 +163,77 @@ async fn restoring_an_incomplete_backup_is_a_conflict() {
         .expect("lookup succeeds")
         .expect("the server is present");
     assert_eq!(unchanged.status(), ServerStatus::Running);
+}
+
+#[tokio::test]
+async fn completing_a_manual_backup_notifies_the_owner() {
+    let fixture = fixture();
+    let server = server();
+    let ServerOwner::User(owner) = server.owner() else {
+        panic!("the fixture server has a user owner");
+    };
+    fixture.servers.create(&server).await.expect("stored");
+    let backup = backup(server.id(), false);
+    fixture.backups.create(&backup).await.expect("stored");
+
+    fixture
+        .service
+        .complete_backup(backup.id(), "/backups/manual.tar".to_owned(), 2048)
+        .await
+        .expect("completed");
+
+    let events = fixture.notifier.delivered_to(owner);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            domain_notifications::NotificationEvent::ManualBackupCompleted {
+                server_id,
+                server_name,
+                backup,
+            } if *server_id == server.id()
+                && server_name == "mine"
+                && backup == "/backups/manual.tar"
+        )),
+        "the owner receives the manual backup notification: {events:?}"
+    );
+}
+
+#[tokio::test]
+async fn completing_a_scheduled_backup_notifies_the_owner_as_scheduled() {
+    let fixture = fixture();
+    let server = server();
+    let ServerOwner::User(owner) = server.owner() else {
+        panic!("the fixture server has a user owner");
+    };
+    fixture.servers.create(&server).await.expect("stored");
+    let mut scheduled = Backup::new(
+        BackupId::new(),
+        server.id(),
+        Some(domain_backups::BackupPlanId::new()),
+        BackupServerId::new(),
+        BackupType::Full,
+        None,
+        jiff::Timestamp::now(),
+    );
+    scheduled.mark_successful("/backups/nightly.tar".to_owned(), 1024);
+    fixture.backups.create(&scheduled).await.expect("stored");
+
+    fixture
+        .service
+        .complete_backup(scheduled.id(), "/backups/nightly.tar".to_owned(), 4096)
+        .await
+        .expect("completed");
+
+    let events = fixture.notifier.delivered_to(owner);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            domain_notifications::NotificationEvent::ScheduledBackupCompleted {
+                server_id,
+                backup,
+                ..
+            } if *server_id == server.id() && backup == "/backups/nightly.tar"
+        )),
+        "the owner receives the scheduled backup notification: {events:?}"
+    );
 }

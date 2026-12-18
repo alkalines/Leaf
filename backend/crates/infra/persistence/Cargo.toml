@@ -25,6 +25,7 @@ domain-backups.workspace = true
 domain-operations.workspace = true
 domain-mounts.workspace = true
 domain-platform.workspace = true
+domain-notifications.workspace = true
 domain-sessions.workspace = true
 domain-organizations.workspace = true
 domain-api-keys.workspace = true
@@ -56,6 +57,7 @@ domain-backups = { path = "../../domain/domain-backups", features = ["fakes"] }
 domain-databases = { path = "../../domain/domain-databases", features = ["fakes"] }
 domain-operations = { path = "../../domain/domain-operations", features = ["fakes"] }
 domain-platform = { path = "../../domain/domain-platform", features = ["fakes"] }
+domain-notifications = { workspace = true, features = ["fakes"] }
 domain-access = { path = "../../domain/domain-access", features = ["fakes"] }
 domain-sessions = { path = "../../domain/domain-sessions", features = ["fakes"] }
 domain-organizations = { path = "../../domain/domain-organizations", features = ["fakes"] }

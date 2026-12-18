@@ -8,6 +8,7 @@ use domain_access::{
     AccessEvent, AccessEvents, Permission, ServerAccess, ServerPermission, ServerPermissionArea,
     ServerPermissionSet, SftpRevoker, Subuser, SubuserId, SubuserRepository,
 };
+use domain_notifications::{NotificationEvent, Notifier};
 use domain_servers::{Server, ServerOwner, ServerRepository};
 use domain_users::{Email, User, UserRepository};
 use leaf_kernel::error::DomainError;
@@ -38,6 +39,7 @@ pub struct SubuserService {
     events: Arc<dyn AccessEvents>,
     rate_limiter: Arc<RateLimiter>,
     activity: Arc<dyn ActivitySink>,
+    notifier: Option<Arc<dyn Notifier>>,
 }
 
 impl SubuserService {
@@ -66,9 +68,25 @@ impl SubuserService {
             events,
             rate_limiter,
             activity,
+            notifier: None,
         }
     }
 
+    /// Attach the notifier used for subuser and account events.
+    ///
+    /// The notifier's contract is infallible, so a delivery failure never
+    /// fails the subuser action that triggered it.
+    #[must_use]
+    pub fn with_notifier(mut self, notifier: Arc<dyn Notifier>) -> Self {
+        self.notifier = Some(notifier);
+        self
+    }
+
+    async fn notify(&self, recipient: UserId, event: NotificationEvent) {
+        if let Some(notifier) = &self.notifier {
+            notifier.notify(recipient, event).await;
+        }
+    }
     /// The server permission catalog, grouped by area.
     #[must_use]
     pub fn catalog() -> Vec<(ServerPermissionArea, Vec<ServerPermission>)> {
@@ -277,7 +295,14 @@ impl SubuserService {
             user.id(),
         )
         .await?;
-
+        self.notify(
+            user.id(),
+            NotificationEvent::SubuserAdded {
+                server_id: server.id(),
+                server_name: server.name().to_owned(),
+            },
+        )
+        .await;
         Ok(SubuserEntry {
             subuser,
             email: user.email().as_str().to_owned(),
@@ -397,7 +422,14 @@ impl SubuserService {
             user_id,
         )
         .await?;
-
+        self.notify(
+            user_id,
+            NotificationEvent::SubuserRemoved {
+                server_id: server.id(),
+                server_name: server.name().to_owned(),
+            },
+        )
+        .await;
         Ok(())
     }
 
@@ -447,6 +479,8 @@ impl SubuserService {
         let user = User::new(UserId::new(), email, hash, false);
 
         self.users.create(&user).await?;
+        self.notify(user.id(), NotificationEvent::AccountCreated)
+            .await;
         Ok(user)
     }
 

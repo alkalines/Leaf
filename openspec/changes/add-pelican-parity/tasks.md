@@ -95,7 +95,7 @@ Personal and organization API keys and bearer authentication were delivered by `
 
 Account security, username, sessions, password reset, and personal and organization API keys were delivered by `overhaul-web-interface`. This section keeps notifications and demo read-only behavior.
 
-- [ ] 10.5 Add notifications (account created, password changed, added to and removed from server, install and reinstall completion, manual and scheduled backup completion, restore completion and failure) with per-server notification preferences, mail configuration respect, and failure isolation, and verify each notification scenario
+- [x] 10.5 Add notifications (account created, password changed, added to and removed from server, install and reinstall completion, manual and scheduled backup completion, restore completion and failure) with per-server notification preferences, mail configuration respect, and failure isolation, and verify each notification scenario
 - [ ] 10.7 Add backup restore notifications and demo read-only permission behavior, and verify both scenarios
 
 ## 11. Localization and extensions

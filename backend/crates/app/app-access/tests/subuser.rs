@@ -10,6 +10,8 @@ use domain_access::fakes::{InMemoryAccessEvents, InMemorySubuserRepository, Reco
 use domain_access::{
     Permission, PermissionSet, Role, ServerPermission, ServerPermissionSet, SubuserRepository,
 };
+use domain_notifications::NotificationEvent;
+use domain_notifications::fakes::RecordingNotifier;
 use domain_servers::fakes::InMemoryServerRepository;
 use domain_servers::{Server, ServerKind, ServerOwner, ServerRepository, ServerSpec};
 use domain_users::fakes::InMemoryUserRepository;
@@ -78,6 +80,7 @@ struct SubuserFixture {
     servers: Arc<InMemoryServerRepository>,
     revoker: Arc<RecordingSftpRevoker>,
     events: Arc<InMemoryAccessEvents>,
+    notifier: Arc<RecordingNotifier>,
 }
 
 fn subuser_fixture() -> SubuserFixture {
@@ -86,6 +89,7 @@ fn subuser_fixture() -> SubuserFixture {
     let servers = Arc::new(InMemoryServerRepository::default());
     let revoker = Arc::new(RecordingSftpRevoker::default());
     let events = Arc::new(InMemoryAccessEvents::default());
+    let notifier = Arc::new(RecordingNotifier::default());
 
     let clock: Arc<dyn leaf_kernel::clock::Clock> = Arc::new(leaf_kernel::clock::FixedClock::new(
         "2026-12-17T12:00:00Z".parse().expect("instant"),
@@ -105,7 +109,8 @@ fn subuser_fixture() -> SubuserFixture {
             Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
             Arc::new(leaf_kernel::clock::SystemClock),
         )),
-    );
+    )
+    .with_notifier(notifier.clone());
 
     SubuserFixture {
         service,
@@ -114,6 +119,7 @@ fn subuser_fixture() -> SubuserFixture {
         servers,
         revoker,
         events,
+        notifier,
     }
 }
 
@@ -621,5 +627,88 @@ async fn subuser_permissions_helper_reads_the_assignment() {
             .await
             .expect("lookup")
             .is_some()
+    );
+}
+
+#[tokio::test]
+async fn adding_and_removing_a_subuser_notifies_the_user() {
+    let fixture = subuser_fixture();
+    let owner = user("owner@example.com");
+    let member = user("member@example.com");
+    fixture.users.create(&owner).await.expect("stored");
+    fixture.users.create(&member).await.expect("stored");
+    let server = server(owner.id(), NodeId::new());
+    fixture.servers.create(&server).await.expect("stored");
+
+    fixture
+        .service
+        .add(
+            &Actor::regular(owner.id()),
+            server.id(),
+            member.email().as_str(),
+            &["file.read".to_owned()],
+        )
+        .await
+        .expect("added");
+    let events = fixture.notifier.delivered_to(member.id());
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            NotificationEvent::SubuserAdded {
+                server_id,
+                server_name,
+            } if *server_id == server.id() && server_name == "game"
+        )),
+        "the subuser receives a notification naming the server: {events:?}"
+    );
+
+    fixture
+        .service
+        .remove(&Actor::regular(owner.id()), server.id(), member.id())
+        .await
+        .expect("removed");
+    let events = fixture.notifier.delivered_to(member.id());
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            NotificationEvent::SubuserRemoved {
+                server_id,
+                server_name,
+            } if *server_id == server.id() && server_name == "game"
+        )),
+        "the removed subuser receives a notification naming the server: {events:?}"
+    );
+}
+
+#[tokio::test]
+async fn adding_an_unknown_email_creates_the_account_with_a_notification() {
+    let fixture = subuser_fixture();
+    let owner = user("owner@example.com");
+    fixture.users.create(&owner).await.expect("stored");
+    let server = server(owner.id(), NodeId::new());
+    fixture.servers.create(&server).await.expect("stored");
+
+    let entry = fixture
+        .service
+        .add(
+            &Actor::regular(owner.id()),
+            server.id(),
+            "new@example.com",
+            &["file.read".to_owned()],
+        )
+        .await
+        .expect("added");
+    let events = fixture.notifier.delivered_to(entry.subuser.user_id());
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, NotificationEvent::AccountCreated)),
+        "the created account receives its creation notification: {events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, NotificationEvent::SubuserAdded { .. })),
+        "the new account also receives the server assignment notification"
     );
 }

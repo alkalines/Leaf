@@ -293,6 +293,7 @@ dependencies = [
  "app-auth",
  "app-operations",
  "domain-access",
+ "domain-notifications",
  "domain-operations",
  "domain-servers",
  "domain-users",
@@ -326,7 +327,9 @@ dependencies = [
 name = "app-auth"
 version = "0.1.0"
 dependencies = [
+ "app-notifications",
  "async-trait",
+ "domain-notifications",
  "domain-sessions",
  "domain-users",
  "futures",
@@ -346,6 +349,7 @@ dependencies = [
  "async-trait",
  "domain-backups",
  "domain-nodes",
+ "domain-notifications",
  "domain-operations",
  "domain-servers",
  "futures",
@@ -355,6 +359,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
  "uuid",
  "workspace-hack",
 ]
@@ -545,6 +550,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "app-notifications"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-notifications",
+ "domain-platform",
+ "domain-users",
+ "leaf-kernel",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "workspace-hack",
+]
+
+[[package]]
 name = "app-operations"
 version = "0.1.0"
 dependencies = [
@@ -637,6 +657,7 @@ dependencies = [
  "domain-backups",
  "domain-networking",
  "domain-nodes",
+ "domain-notifications",
  "domain-operations",
  "domain-organizations",
  "domain-platform",
@@ -2412,6 +2433,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "domain-notifications"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-notifications",
+ "leaf-kernel",
+ "serde",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
 name = "domain-operations"
 version = "0.1.0"
 dependencies = [
@@ -3435,6 +3470,7 @@ dependencies = [
  "app-mounts",
  "app-networking",
  "app-nodes",
+ "app-notifications",
  "app-operations",
  "app-organizations",
  "app-platform",
@@ -3454,6 +3490,7 @@ dependencies = [
  "domain-mounts",
  "domain-networking",
  "domain-nodes",
+ "domain-notifications",
  "domain-operations",
  "domain-organizations",
  "domain-platform",
@@ -3650,6 +3687,25 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "tower-sessions",
+ "utoipa",
+ "workspace-hack",
+]
+
+[[package]]
+name = "http-notifications"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "domain-notifications",
+ "domain-servers",
+ "http-core",
+ "http-sessions",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
  "tokio",
  "tower",
  "tower-sessions",
@@ -4619,6 +4675,7 @@ dependencies = [
  "app-mounts",
  "app-networking",
  "app-nodes",
+ "app-notifications",
  "app-operations",
  "app-organizations",
  "app-platform",
@@ -4637,6 +4694,7 @@ dependencies = [
  "domain-databases",
  "domain-mounts",
  "domain-nodes",
+ "domain-notifications",
  "domain-operations",
  "domain-organizations",
  "domain-platform",
@@ -4656,6 +4714,7 @@ dependencies = [
  "http-mounts",
  "http-networking",
  "http-nodes",
+ "http-notifications",
  "http-operations",
  "http-organizations",
  "http-platform",
@@ -4764,15 +4823,19 @@ dependencies = [
  "apalis",
  "apalis-postgres",
  "app-nodes",
+ "app-notifications",
  "app-servers",
+ "crypto",
  "domain-backups",
  "domain-nodes",
+ "domain-notifications",
  "domain-operations",
  "domain-servers",
  "jobs",
  "leaf-config",
  "leaf-kernel",
  "leaf-telemetry",
+ "panel-adapters",
  "persistence",
  "sea-orm",
  "tokio",
@@ -5656,6 +5719,7 @@ dependencies = [
  "domain-mounts",
  "domain-networking",
  "domain-nodes",
+ "domain-notifications",
  "domain-operations",
  "domain-organizations",
  "domain-platform",

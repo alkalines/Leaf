@@ -30,10 +30,12 @@ testing = [
     "leaf-kernel/fakes",
     "domain-eggs/fakes",
     "domain-mounts/fakes",
+    "domain-notifications/fakes",
 ]
 
 [dependencies]
 app-auth.workspace = true
+app-notifications.workspace = true
 app-nodes.workspace = true
 app-servers.workspace = true
 app-eggs.workspace = true
@@ -59,6 +61,7 @@ domain-servers.workspace = true
 domain-eggs.workspace = true
 domain-platform.workspace = true
 domain-operations.workspace = true
+domain-notifications.workspace = true
 domain-users.workspace = true
 domain-nodes.workspace = true
 domain-media.workspace = true

@@ -86,6 +86,7 @@ struct Fixture {
     backups: Arc<domain_backups::fakes::InMemoryBackupRepository>,
     logs: Arc<domain_operations::fakes::InMemoryAuditLogRepository>,
     passthrough: Arc<domain_platform::ports::InMemoryPassthroughDeviceRepository>,
+    notifier: Arc<domain_notifications::fakes::RecordingNotifier>,
 }
 
 async fn fixture(node_status: NodeStatus) -> Fixture {
@@ -122,6 +123,7 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         )),
     );
     let backups = Arc::new(domain_backups::fakes::InMemoryBackupRepository::default());
+    let notifier = Arc::new(domain_notifications::fakes::RecordingNotifier::default());
     let provisioning = ProvisioningService::new(
         servers.clone(),
         nodes.clone(),
@@ -131,7 +133,8 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
         Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
         Arc::new(leaf_kernel::clock::SystemClock),
-    );
+    )
+    .with_notifier(notifier.clone());
 
     Fixture {
         service,
@@ -146,6 +149,7 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         backups,
         logs,
         passthrough,
+        notifier,
     }
 }
 
@@ -1764,4 +1768,188 @@ async fn a_node_restricted_user_sees_only_servers_on_their_nodes() {
     let visible = fixture.service.list(actor).await.expect("lists");
     assert_eq!(visible.len(), 1);
     assert_eq!(visible[0].id(), mine.id());
+}
+
+#[tokio::test]
+async fn first_install_completion_notifies_the_owner() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let server = Server::new(
+        ServerId::new(),
+        ServerOwner::User(actor.user_id),
+        node,
+        "mine".to_owned(),
+        ServerKind::Container,
+        spec(),
+    )
+    .expect("a valid server");
+    fixture.servers.create(&server).await.expect("stored");
+
+    fixture
+        .provisioning
+        .run(Job::Provision {
+            server: server.clone(),
+        })
+        .await
+        .expect("the provision job runs");
+
+    let events = fixture.notifier.delivered_to(actor.user_id);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            domain_notifications::NotificationEvent::InstallCompleted {
+                server_id,
+                server_name,
+            } if *server_id == server.id() && server_name == "mine"
+        )),
+        "the owner receives the install completion notification: {events:?}"
+    );
+}
+
+#[tokio::test]
+async fn reported_install_outcomes_distinguish_install_from_reinstall() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+
+    let mut first = Server::new(
+        ServerId::new(),
+        ServerOwner::User(actor.user_id),
+        node,
+        "first".to_owned(),
+        ServerKind::Container,
+        spec(),
+    )
+    .expect("a valid server");
+    first.start_install().expect("install starts");
+    fixture.servers.create(&first).await.expect("stored");
+    fixture
+        .provisioning
+        .report_install_outcome(first.id(), None)
+        .await
+        .expect("reported");
+
+    let mut reinstalled = provisioned(actor.user_id, node);
+    reinstalled.begin_reinstall(true).expect("reinstall starts");
+    fixture.servers.create(&reinstalled).await.expect("stored");
+    fixture
+        .provisioning
+        .report_install_outcome(reinstalled.id(), None)
+        .await
+        .expect("reported");
+
+    let events = fixture.notifier.delivered_to(actor.user_id);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            domain_notifications::NotificationEvent::InstallCompleted { server_id, .. }
+                if *server_id == first.id()
+        )),
+        "the first install reports install completion: {events:?}"
+    );
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            domain_notifications::NotificationEvent::ReinstallCompleted { server_id, .. }
+                if *server_id == reinstalled.id()
+        )),
+        "the reinstall reports reinstall completion: {events:?}"
+    );
+}
+
+#[tokio::test]
+async fn reinstall_job_completion_notifies_the_owner() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let mut server = provisioned(actor.user_id, node);
+    server.begin_reinstall(true).expect("reinstall starts");
+    fixture.servers.create(&server).await.expect("stored");
+
+    fixture
+        .provisioning
+        .run(Job::Rebuild {
+            server_id: server.id(),
+            template: "alpine".to_owned(),
+            root_password: "Long-enough1".to_owned(),
+            hostname: None,
+        })
+        .await
+        .expect("the rebuild job runs");
+
+    let events = fixture.notifier.delivered_to(actor.user_id);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            domain_notifications::NotificationEvent::ReinstallCompleted { server_id, .. }
+                if *server_id == server.id()
+        )),
+        "the owner receives the reinstall completion notification: {events:?}"
+    );
+}
+
+#[tokio::test]
+async fn restore_completion_notifies_the_owner() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let mut server = provisioned(actor.user_id, node);
+    server.begin_restore().expect("restore starts");
+    fixture.servers.create(&server).await.expect("stored");
+
+    fixture
+        .provisioning
+        .run(Job::Restore {
+            server_id: server.id(),
+            backup_id: None,
+            archive: "/backups/a.tar".to_owned(),
+        })
+        .await
+        .expect("the restore job runs");
+
+    let events = fixture.notifier.delivered_to(actor.user_id);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            domain_notifications::NotificationEvent::RestoreCompleted { server_id, .. }
+                if *server_id == server.id()
+        )),
+        "the owner receives the restore completion notification: {events:?}"
+    );
+}
+
+#[tokio::test]
+async fn restore_failure_notifies_the_owner_with_the_reason() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let unknown_node = NodeId::new();
+    let mut server = provisioned(actor.user_id, unknown_node);
+    server.begin_restore().expect("restore starts");
+    fixture.servers.create(&server).await.expect("stored");
+
+    fixture
+        .provisioning
+        .run(Job::Restore {
+            server_id: server.id(),
+            backup_id: None,
+            archive: "/backups/a.tar".to_owned(),
+        })
+        .await
+        .expect("the restore job records the failure");
+
+    let events = fixture.notifier.delivered_to(actor.user_id);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            domain_notifications::NotificationEvent::RestoreFailed {
+                server_id,
+                server_name,
+                reason,
+            } if *server_id == server.id()
+                && server_name == "mine"
+                && !reason.is_empty()
+        )),
+        "the owner receives the restore failure notification: {events:?}"
+    );
 }

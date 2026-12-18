@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use domain_notifications::{NotificationEvent, Notifier};
 use domain_sessions::SessionRepository;
 use domain_users::{
     AuthSettingsRepository, AuthToken, DirectoryAuthenticator, Email, LdapSettings, LoginThrottle,
@@ -152,6 +153,7 @@ pub struct LoginPolicy {
 pub struct AuthService {
     ports: AuthPorts,
     throttle_state: LoginThrottleState,
+    notifier: Option<Arc<dyn Notifier>>,
 }
 
 impl AuthService {
@@ -161,6 +163,23 @@ impl AuthService {
         Self {
             ports,
             throttle_state: LoginThrottleState::default(),
+            notifier: None,
+        }
+    }
+
+    /// Attach the notifier used for account events.
+    ///
+    /// The notifier's contract is infallible, so a delivery failure never
+    /// fails the account action that triggered it.
+    #[must_use]
+    pub fn with_notifier(mut self, notifier: Arc<dyn Notifier>) -> Self {
+        self.notifier = Some(notifier);
+        self
+    }
+
+    async fn notify(&self, recipient: UserId, event: NotificationEvent) {
+        if let Some(notifier) = &self.notifier {
+            notifier.notify(recipient, event).await;
         }
     }
 
@@ -228,6 +247,8 @@ impl AuthService {
         }
 
         self.ports.users.create(&user).await?;
+        self.notify(user.id(), NotificationEvent::AccountCreated)
+            .await;
 
         Ok(user)
     }
@@ -417,6 +438,8 @@ impl AuthService {
 
         // A reset signs out every existing session.
         self.ports.sessions.delete_by_user(user.id()).await?;
+        self.notify(user.id(), NotificationEvent::PasswordChanged)
+            .await;
 
         Ok(())
     }
@@ -802,6 +825,7 @@ impl AuthService {
         user.change_password(hash)?;
         self.ports.users.update(&user).await?;
         self.ports.sessions.delete_by_user(id).await?;
+        self.notify(id, NotificationEvent::PasswordChanged).await;
 
         Ok(())
     }
@@ -832,6 +856,7 @@ impl AuthService {
         user.change_password(hash)?;
         self.ports.users.update(&user).await?;
         self.ports.sessions.delete_others(id, keep).await?;
+        self.notify(id, NotificationEvent::PasswordChanged).await;
 
         Ok(())
     }
@@ -854,6 +879,7 @@ impl AuthService {
         user.change_password(hash)?;
         self.ports.users.update(&user).await?;
         self.ports.sessions.delete_by_user(id).await?;
+        self.notify(id, NotificationEvent::PasswordChanged).await;
 
         Ok(())
     }

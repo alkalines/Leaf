@@ -1,0 +1,26 @@
+[package]
+name = "app-notifications"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+domain-notifications.workspace = true
+domain-platform.workspace = true
+domain-users.workspace = true
+leaf-kernel.workspace = true
+async-trait.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+workspace-hack = { version = "0.1", path = "../../workspace-hack" }
+
+[dev-dependencies]
+domain-notifications = { path = "../../domain/domain-notifications", features = ["fakes"] }
+domain-platform = { path = "../../domain/domain-platform", features = ["fakes"] }
+domain-users = { path = "../../domain/domain-users", features = ["fakes"] }
+leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
+tokio.workspace = true
+
+[lints]
+workspace = true

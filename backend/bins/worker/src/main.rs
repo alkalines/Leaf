@@ -44,18 +44,42 @@ async fn main() -> anyhow::Result<()> {
         Arc::new(persistence::PgBackupRepository::new(connection.clone()));
     let logs: Arc<dyn domain_operations::AuditLogRepository> =
         Arc::new(persistence::PgAuditLogRepository::new(connection.clone()));
-    let provisioning = Arc::new(ProvisioningService::new(
-        Arc::clone(&servers),
-        node_repository,
-        Arc::clone(&gateway),
-        backups,
-        logs,
-        Arc::new(persistence::PgTaskRepository::new(connection.clone())),
-        Arc::new(persistence::PgInstalledApplicationRepository::new(
-            connection.clone(),
-        )),
-        Arc::new(SystemClock),
+    let cipher: Arc<dyn leaf_kernel::cipher::SecretCipher> = Arc::new(
+        crypto::AeadCipher::new(&config.secret_key).context("building the secret cipher")?,
+    );
+    let panel_settings = Arc::new(persistence::PgPanelSettingsRepository::new(
+        connection.clone(),
     ));
+    let mailer: Arc<dyn leaf_kernel::mail::Mailer> = Arc::new(panel_adapters::SmtpMailer::new(
+        panel_settings.clone(),
+        cipher,
+    ));
+    let notifications: Arc<dyn domain_notifications::Notifier> =
+        Arc::new(app_notifications::NotificationService::new(
+            Arc::new(persistence::PgUserRepository::new(connection.clone())),
+            Arc::new(persistence::PgNotificationPreferenceRepository::new(
+                connection.clone(),
+            )),
+            Arc::new(app_notifications::PanelNotificationSettings::new(
+                panel_settings,
+            )),
+            mailer,
+        ));
+    let provisioning = Arc::new(
+        ProvisioningService::new(
+            Arc::clone(&servers),
+            node_repository,
+            Arc::clone(&gateway),
+            backups,
+            logs,
+            Arc::new(persistence::PgTaskRepository::new(connection.clone())),
+            Arc::new(persistence::PgInstalledApplicationRepository::new(
+                connection.clone(),
+            )),
+            Arc::new(SystemClock),
+        )
+        .with_notifier(notifications),
+    );
     provisioning
         .recover_interrupted_installs()
         .await

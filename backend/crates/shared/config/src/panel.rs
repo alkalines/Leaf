@@ -158,6 +158,8 @@ pub struct WorkerConfig {
     /// This is the worker's job latency: a job waits at most this long after it
     /// is enqueued. The apalis default of 30s makes every action feel hung.
     pub job_poll_interval_ms: u64,
+    /// Secret used to decrypt stored credentials, shared with the panel.
+    pub secret_key: String,
 }
 
 impl Default for WorkerConfig {
@@ -167,6 +169,7 @@ impl Default for WorkerConfig {
             pki_dir: "./data/pki".to_owned(),
             heartbeat_seconds: 30,
             job_poll_interval_ms: 500,
+            secret_key: "leaf-development-secret".to_owned(),
         }
     }
 }

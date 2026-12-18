@@ -20,6 +20,7 @@ use app_firewall::FirewallService;
 use app_media::MediaService;
 use app_networking::NetworkingService;
 use app_nodes::NodeService;
+use app_notifications::NotificationService;
 use app_operations::OperationsService;
 use app_organizations::OrganizationService;
 use app_platform::{PanelPorts, PanelService, PlatformService, ToolsService};
@@ -53,6 +54,9 @@ use domain_networking::fakes::{
     InMemorySecurityGroupRepository, InMemoryVpcRepository,
 };
 use domain_nodes::fakes::{FakeNodeGateway, InMemoryNodeRepository};
+use domain_notifications::fakes::{
+    InMemoryNotificationPreferenceRepository, InMemoryNotificationSettings,
+};
 use domain_operations::fakes::{
     InMemoryAuditLogRepository, InMemoryMonitoringRepository, InMemoryTaskRepository,
 };
@@ -284,6 +288,12 @@ pub struct Harness {
     pub egg_variables: Arc<InMemoryEggVariableRepository>,
     /// The egg server-usage counts.
     pub egg_usage: Arc<InMemoryEggUsage>,
+    /// Notification delivery and per-server preferences.
+    pub notifications: Arc<NotificationService>,
+    /// The stored per-server notification preferences.
+    pub notification_preferences: Arc<InMemoryNotificationPreferenceRepository>,
+    /// The installation mail notification settings.
+    pub notification_settings: Arc<InMemoryNotificationSettings>,
 }
 
 impl Harness {
@@ -312,6 +322,16 @@ impl Harness {
         let fixed_clock = Arc::new(FixedClock::new(NOW.parse().expect("a valid instant")));
         let clock: Arc<dyn Clock> = fixed_clock.clone();
         let mail = Arc::new(RecordingMailer::default());
+        let mailer = Arc::new(leaf_kernel::fakes::RecordingMailer::default());
+        let notification_preferences =
+            Arc::new(InMemoryNotificationPreferenceRepository::default());
+        let notification_settings = Arc::new(InMemoryNotificationSettings::default());
+        let notifications = Arc::new(NotificationService::new(
+            users.clone(),
+            notification_preferences.clone(),
+            notification_settings.clone(),
+            mailer.clone(),
+        ));
         let email_changes: Arc<dyn EmailChangeLog> = Arc::new(InMemoryEmailChangeLog::default());
         let tokens = Arc::new(InMemoryTokenRepository::default());
         let captcha: Arc<dyn CaptchaVerifier> = Arc::new(app_auth::NoCaptcha);
@@ -321,21 +341,24 @@ impl Harness {
         let revoker = Arc::new(RecordingSftpRevoker::default());
         let access_events = Arc::new(InMemoryAccessEvents::default());
 
-        let auth = Arc::new(AuthService::new(AuthPorts {
-            users: users.clone(),
-            tokens,
-            sessions: sessions.clone(),
-            email_changes,
-            hasher: Arc::new(PlainHasher),
-            totp: Arc::new(CountingTotp),
-            secrets: Arc::new(CountingSecrets),
-            mailer: mail.clone(),
-            captcha,
-            directory: directory.clone(),
-            settings: auth_settings,
-            cipher: Arc::new(FakeCipher),
-            clock: Arc::clone(&clock),
-        }));
+        let auth = Arc::new(
+            AuthService::new(AuthPorts {
+                users: users.clone(),
+                tokens,
+                sessions: sessions.clone(),
+                email_changes,
+                hasher: Arc::new(PlainHasher),
+                totp: Arc::new(CountingTotp),
+                secrets: Arc::new(CountingSecrets),
+                mailer: mail.clone(),
+                captcha,
+                directory: directory.clone(),
+                settings: auth_settings,
+                cipher: Arc::new(FakeCipher),
+                clock: Arc::clone(&clock),
+            })
+            .with_notifier(notifications.clone()),
+        );
         let access = Arc::new(AccessService::new(roles.clone(), users.clone()));
         let session_service = Arc::new(app_auth::SessionService::new(
             sessions.clone(),
@@ -382,16 +405,19 @@ impl Harness {
             app_access::RateLimitPolicies::default(),
             Arc::clone(&clock),
         ));
-        let subuser_service = Arc::new(SubuserService::new(
-            subusers.clone(),
-            users.clone(),
-            servers.clone(),
-            Arc::new(PlainHasher),
-            revoker.clone(),
-            access_events.clone(),
-            rate_limiter.clone(),
-            activity_service.clone(),
-        ));
+        let subuser_service = Arc::new(
+            SubuserService::new(
+                subusers.clone(),
+                users.clone(),
+                servers.clone(),
+                Arc::new(PlainHasher),
+                revoker.clone(),
+                access_events.clone(),
+                rate_limiter.clone(),
+                activity_service.clone(),
+            )
+            .with_notifier(notifications.clone()),
+        );
         let templates = Arc::new(InMemoryTemplateRepository::default());
         let isos = Arc::new(InMemoryIsoRepository::default());
         let media = Arc::new(MediaService::new(
@@ -429,14 +455,17 @@ impl Harness {
             servers.clone(),
             gateway.clone(),
         ));
-        let backups = Arc::new(BackupService::new(
-            Arc::new(InMemoryBackupServerRepository::default()),
-            Arc::new(InMemoryBackupPlanRepository::default()),
-            Arc::new(InMemoryBackupRepository::default()),
-            servers.clone(),
-            jobs.clone(),
-            Arc::new(InMemoryTaskRepository::default()),
-        ));
+        let backups = Arc::new(
+            BackupService::new(
+                Arc::new(InMemoryBackupServerRepository::default()),
+                Arc::new(InMemoryBackupPlanRepository::default()),
+                Arc::new(InMemoryBackupRepository::default()),
+                servers.clone(),
+                jobs.clone(),
+                Arc::new(InMemoryTaskRepository::default()),
+            )
+            .with_notifier(notifications.clone()),
+        );
         let schedules = Arc::new(ScheduleService::new(
             Arc::new(InMemoryScheduleRepository::default()),
             servers.clone(),
@@ -513,7 +542,6 @@ impl Harness {
         let updates = Arc::new(domain_platform::host_ports::FakeUpdateSource::default());
         let database = Arc::new(domain_platform::host_ports::FakeDatabaseMaintenance::default());
         let host = Arc::new(domain_platform::host_ports::FakePanelHost::default());
-        let mailer = Arc::new(leaf_kernel::fakes::RecordingMailer::default());
         let panel = Arc::new(PanelService::new(PanelPorts {
             host: host.clone(),
             updates: updates.clone(),
@@ -584,6 +612,7 @@ impl Harness {
                 session_service,
                 tools,
                 panel,
+                notifications: notifications.clone(),
                 nodes: node_service,
                 servers: server_service,
                 subusers: subuser_service,
@@ -645,6 +674,9 @@ impl Harness {
             egg_usage,
             mailer,
             mail,
+            notifications,
+            notification_preferences,
+            notification_settings,
             store: MemoryStore::default(),
             clock,
             fixed_clock,

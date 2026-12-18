@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 domain-users.workspace = true
 domain-sessions.workspace = true
+domain-notifications.workspace = true
 leaf-kernel.workspace = true
 serde.workspace = true
 thiserror.workspace = true
@@ -21,7 +22,8 @@ rand.workspace = true
 domain-users = { path = "../../domain/domain-users", features = ["fakes"] }
 domain-sessions = { path = "../../domain/domain-sessions", features = ["fakes"] }
 leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
+app-notifications.workspace = true
+domain-notifications = { workspace = true, features = ["fakes"] }
 tokio.workspace = true
-
 [lints]
 workspace = true

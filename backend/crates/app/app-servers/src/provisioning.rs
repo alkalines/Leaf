@@ -9,8 +9,9 @@ use std::sync::Arc;
 
 use domain_nodes::NodeGateway;
 use domain_nodes::gateway::{InstanceRequest, PowerAction as NodePowerAction};
+use domain_notifications::{NotificationEvent, Notifier};
 use domain_servers::job::Job;
-use domain_servers::{PowerAction, Server, ServerRepository, ServerStatus};
+use domain_servers::{PowerAction, Server, ServerOwner, ServerRepository, ServerStatus};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::ServerId;
 
@@ -45,6 +46,7 @@ pub struct ProvisioningService {
     tasks: Arc<dyn domain_operations::TaskRepository>,
     applications: Arc<dyn domain_platform::tools_ports::ApplicationStore>,
     clock: Arc<dyn leaf_kernel::clock::Clock>,
+    notifier: Option<Arc<dyn Notifier>>,
 }
 
 impl ProvisioningService {
@@ -73,7 +75,41 @@ impl ProvisioningService {
             tasks,
             applications,
             clock,
+            notifier: None,
         }
+    }
+
+    /// Attach the notifier used for install, reinstall, and restore events.
+    ///
+    /// The notifier's contract is infallible, so a delivery failure never
+    /// fails the job that triggered it.
+    #[must_use]
+    pub fn with_notifier(mut self, notifier: Arc<dyn Notifier>) -> Self {
+        self.notifier = Some(notifier);
+        self
+    }
+
+    async fn notify_owner(&self, server: &Server, event: NotificationEvent) {
+        if let Some(notifier) = &self.notifier
+            && let ServerOwner::User(owner) = server.owner()
+        {
+            notifier.notify(owner, event).await;
+        }
+    }
+
+    async fn notify_restore(&self, server: &Server, outcome: Result<(), String>) {
+        let event = match outcome {
+            Ok(()) => NotificationEvent::RestoreCompleted {
+                server_id: server.id(),
+                server_name: server.name().to_owned(),
+            },
+            Err(reason) => NotificationEvent::RestoreFailed {
+                server_id: server.id(),
+                server_name: server.name().to_owned(),
+                reason,
+            },
+        };
+        self.notify_owner(server, event).await;
     }
 
     async fn audit(
@@ -160,10 +196,22 @@ impl ProvisioningService {
         };
 
         stored.set_provider_id(Some(external.clone()));
-        if let Err(error) = stored.mark_running() {
+        let outcome = stored.mark_running();
+        if let Err(error) = &outcome {
             stored.mark_failed(error.to_string());
         }
-        self.servers.update(&stored).await
+        self.servers.update(&stored).await?;
+        if outcome.is_ok() {
+            self.notify_owner(
+                &stored,
+                NotificationEvent::InstallCompleted {
+                    server_id: stored.id(),
+                    server_name: stored.name().to_owned(),
+                },
+            )
+            .await;
+        }
+        Ok(())
     }
 
     /// Remove a server from its node and then from the panel.
@@ -301,11 +349,23 @@ impl ProvisioningService {
             )
             .await
         {
-            Ok(()) => {
-                if let Err(error) = stored.finish_install() {
+            Ok(()) => match stored.finish_install() {
+                Ok(()) => {
+                    self.servers.update(&stored).await?;
+                    self.notify_owner(
+                        &stored,
+                        NotificationEvent::ReinstallCompleted {
+                            server_id: stored.id(),
+                            server_name: stored.name().to_owned(),
+                        },
+                    )
+                    .await;
+                    return Ok(());
+                }
+                Err(error) => {
                     let _ = stored.fail_install(error.to_string());
                 }
-            }
+            },
             Err(error) => {
                 let _ = stored.fail_install(error.to_string());
             }
@@ -329,15 +389,37 @@ impl ProvisioningService {
         if stored.status() != ServerStatus::Installing {
             return Ok(Some(stored));
         }
-        match failure {
-            Some(reason) => {
-                let _ = stored.fail_install(reason);
-            }
-            None => {
-                let _ = stored.finish_install();
-            }
-        }
+        let completed = if let Some(reason) = failure {
+            let _ = stored.fail_install(reason);
+            None
+        } else {
+            let installed = stored.finish_install().is_ok();
+            installed.then_some(stored.reinstall_count() > 0)
+        };
         self.servers.update(&stored).await?;
+        match completed {
+            Some(true) => {
+                self.notify_owner(
+                    &stored,
+                    NotificationEvent::ReinstallCompleted {
+                        server_id: stored.id(),
+                        server_name: stored.name().to_owned(),
+                    },
+                )
+                .await;
+            }
+            Some(false) => {
+                self.notify_owner(
+                    &stored,
+                    NotificationEvent::InstallCompleted {
+                        server_id: stored.id(),
+                        server_name: stored.name().to_owned(),
+                    },
+                )
+                .await;
+            }
+            None => {}
+        }
         Ok(Some(stored))
     }
 
@@ -488,14 +570,16 @@ impl ProvisioningService {
             return Ok(());
         }
         let Some(provider_id) = stored.provider_id().map(ToOwned::to_owned) else {
-            let _ = stored.fail_restore("the server has no instance on its node");
+            let reason = "the server has no instance on its node";
+            let _ = stored.fail_restore(reason);
             self.servers.update(&stored).await?;
             self.finish_task(
                 domain_operations::TaskType::Restore,
                 stored.id(),
-                Err("the server has no instance on its node".to_owned()),
+                Err(reason.to_owned()),
             )
             .await?;
+            self.notify_restore(&stored, Err(reason.to_owned())).await;
             return Ok(());
         };
         let gateway = self.gateway.clone();
@@ -505,7 +589,8 @@ impl ProvisioningService {
             .await
         {
             Ok(()) => {
-                if let Err(error) = stored.complete_restore() {
+                let restored = stored.complete_restore();
+                if let Err(error) = &restored {
                     let _ = stored.fail_restore(error.to_string());
                 }
                 self.servers.update(&stored).await?;
@@ -524,17 +609,21 @@ impl ProvisioningService {
                     Ok(serde_json::json!({ "backup_id": backup_id })),
                 )
                 .await?;
+                self.notify_restore(&stored, restored.map_err(|error| error.to_string()))
+                    .await;
                 Ok(())
             }
             Err(error) => {
-                let _ = stored.fail_restore(error.to_string());
+                let reason = error.to_string();
+                let _ = stored.fail_restore(reason.clone());
                 self.servers.update(&stored).await?;
                 self.finish_task(
                     domain_operations::TaskType::Restore,
                     stored.id(),
-                    Err(error.to_string()),
+                    Err(reason.clone()),
                 )
                 .await?;
+                self.notify_restore(&stored, Err(reason)).await;
                 Ok(())
             }
         }

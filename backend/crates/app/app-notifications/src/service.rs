@@ -1,0 +1,141 @@
+//! Notification delivery: resolves the recipient, checks installation mail
+//! settings and per-server preferences, and sends the message.
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use domain_notifications::{
+    NotificationEvent, NotificationKind, NotificationPreference, NotificationPreferenceRepository,
+    NotificationSettings, Notifier,
+};
+use domain_users::UserRepository;
+use leaf_kernel::error::DomainError;
+use leaf_kernel::id::{ServerId, UserId};
+use leaf_kernel::mail::{Mailer, OutgoingMail};
+
+/// Delivers notifications through the configured mail transport.
+///
+/// Every delivery failure, including a storage failure while reading settings
+/// or preferences, is logged and swallowed: triggering actions never fail
+/// because a notification could not be sent.
+pub struct NotificationService {
+    users: Arc<dyn UserRepository>,
+    preferences: Arc<dyn NotificationPreferenceRepository>,
+    settings: Arc<dyn NotificationSettings>,
+    mailer: Arc<dyn Mailer>,
+}
+
+impl NotificationService {
+    /// Build the service over its ports.
+    #[must_use]
+    pub fn new(
+        users: Arc<dyn UserRepository>,
+        preferences: Arc<dyn NotificationPreferenceRepository>,
+        settings: Arc<dyn NotificationSettings>,
+        mailer: Arc<dyn Mailer>,
+    ) -> Self {
+        Self {
+            users,
+            preferences,
+            settings,
+            mailer,
+        }
+    }
+
+    /// The preference for a user and server, defaulting to both disabled.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn preferences(
+        &self,
+        user_id: UserId,
+        server_id: ServerId,
+    ) -> Result<NotificationPreference, DomainError> {
+        Ok(self
+            .preferences
+            .find(user_id, server_id)
+            .await?
+            .unwrap_or_else(|| NotificationPreference::new(user_id, server_id)))
+    }
+
+    /// Store a user's notification choices for one server.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn update_preferences(
+        &self,
+        user_id: UserId,
+        server_id: ServerId,
+        manual_backup_notifications: bool,
+        scheduled_backup_notifications: bool,
+    ) -> Result<NotificationPreference, DomainError> {
+        let mut preference = self.preferences(user_id, server_id).await?;
+        preference.set_manual_backup_notifications(manual_backup_notifications);
+        preference.set_scheduled_backup_notifications(scheduled_backup_notifications);
+        self.preferences.save(&preference).await?;
+        Ok(preference)
+    }
+
+    /// Send one notification, applying every gate before the transport is
+    /// called.
+    async fn deliver(
+        &self,
+        recipient: UserId,
+        event: NotificationEvent,
+    ) -> Result<(), DomainError> {
+        let kind = event.kind();
+        if !self.settings.mail_enabled().await? {
+            return Ok(());
+        }
+        if !self.settings.event_enabled(kind).await? {
+            return Ok(());
+        }
+
+        let Some(user) = self.users.find_by_id(recipient).await? else {
+            return Ok(());
+        };
+        if event.requires_verified_email() && !user.email_verified() {
+            return Ok(());
+        }
+        if is_backup_kind(kind)
+            && let Some(server_id) = event.server_id()
+        {
+            let preference = self.preferences(recipient, server_id).await?;
+            if !preference.allows(kind) {
+                return Ok(());
+            }
+        }
+
+        let mail = OutgoingMail::new(
+            user.email().as_str().to_owned(),
+            event.subject(),
+            event.body(),
+        )?;
+        self.mailer.send(&mail).await?;
+        Ok(())
+    }
+}
+
+fn is_backup_kind(kind: NotificationKind) -> bool {
+    matches!(
+        kind,
+        NotificationKind::ManualBackupCompleted | NotificationKind::ScheduledBackupCompleted
+    )
+}
+
+#[async_trait]
+impl Notifier for NotificationService {
+    async fn notify(&self, recipient: UserId, event: NotificationEvent) {
+        let kind = event.kind().as_str();
+        if let Err(error) = self.deliver(recipient, event).await {
+            tracing::warn!(
+                %recipient,
+                kind,
+                error = %error,
+                "notification delivery failed"
+            );
+        }
+    }
+}

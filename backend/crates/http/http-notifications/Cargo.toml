@@ -1,0 +1,28 @@
+[package]
+name = "http-notifications"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+domain-notifications.workspace = true
+http-core.workspace = true
+leaf-kernel.workspace = true
+axum.workspace = true
+serde.workspace = true
+utoipa.workspace = true
+workspace-hack = { version = "0.1", path = "../../workspace-hack" }
+
+[dev-dependencies]
+http-core = { workspace = true, features = ["testing"] }
+http-sessions.workspace = true
+domain-servers = { workspace = true, features = ["fakes"] }
+leaf-kernel = { workspace = true, features = ["fakes"] }
+tower.workspace = true
+tower-sessions.workspace = true
+tokio.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

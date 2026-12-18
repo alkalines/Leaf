@@ -8,8 +8,9 @@ use domain_backups::{
     BackupPlanRepository, BackupRepository, BackupServer, BackupServerId, BackupServerKind,
     BackupServerRepository, BackupStatus, BackupType, PanelDatabaseBackup, plan_rotation,
 };
-use domain_servers::ServerRepository;
+use domain_notifications::{NotificationEvent, Notifier};
 use domain_servers::job::{Job, JobQueue};
+use domain_servers::{ServerOwner, ServerRepository};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
 
@@ -54,7 +55,6 @@ pub struct NewBackupPlan {
     /// The maximum number of restores, when limited.
     pub restore_limit: Option<u32>,
 }
-
 /// Backup destination, plan, record, and restore use cases.
 pub struct BackupService {
     destinations: Arc<dyn BackupServerRepository>,
@@ -63,8 +63,8 @@ pub struct BackupService {
     servers: Arc<dyn ServerRepository>,
     jobs: Arc<dyn JobQueue>,
     tasks: Arc<dyn domain_operations::TaskRepository>,
+    notifier: Option<Arc<dyn Notifier>>,
 }
-
 impl BackupService {
     /// Build the service over its ports.
     #[must_use]
@@ -83,9 +83,57 @@ impl BackupService {
             servers,
             jobs,
             tasks,
+            notifier: None,
         }
     }
 
+    /// Attach the notifier used for backup completion events.
+    ///
+    /// The notifier's contract is infallible, so a delivery failure never
+    /// fails the backup action that triggered it.
+    #[must_use]
+    pub fn with_notifier(mut self, notifier: Arc<dyn Notifier>) -> Self {
+        self.notifier = Some(notifier);
+        self
+    }
+
+    async fn notify_backup_completed(&self, backup: &Backup) {
+        let Some(notifier) = &self.notifier else {
+            return;
+        };
+        let server = match self.servers.find_by_id(backup.server_id()).await {
+            Ok(Some(server)) => server,
+            Ok(None) => return,
+            Err(error) => {
+                tracing::warn!(
+                    server = %backup.server_id(),
+                    error = %error,
+                    "backup notification lookup failed"
+                );
+                return;
+            }
+        };
+        let ServerOwner::User(owner) = server.owner() else {
+            return;
+        };
+        let backup_name = backup
+            .archive_path()
+            .map_or_else(|| backup.id().to_string(), ToOwned::to_owned);
+        let event = if backup.plan_id().is_some() {
+            NotificationEvent::ScheduledBackupCompleted {
+                server_id: server.id(),
+                server_name: server.name().to_owned(),
+                backup: backup_name,
+            }
+        } else {
+            NotificationEvent::ManualBackupCompleted {
+                server_id: server.id(),
+                server_name: server.name().to_owned(),
+                backup: backup_name,
+            }
+        };
+        notifier.notify(owner, event).await;
+    }
     /// Register a backup destination.
     ///
     /// # Errors
@@ -317,6 +365,7 @@ impl BackupService {
         backup.mark_successful(archive_path, size_bytes);
         self.backups.update(&backup).await?;
         self.rotate(backup.server_id()).await?;
+        self.notify_backup_completed(&backup).await;
         Ok(backup)
     }
 

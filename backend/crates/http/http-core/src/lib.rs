@@ -61,6 +61,8 @@ pub struct AppState {
     pub tools: Arc<ToolsService>,
     /// Panel operations, notifications, and panel security settings.
     pub panel: Arc<PanelService>,
+    /// Notification delivery and per-server preferences.
+    pub notifications: Arc<app_notifications::NotificationService>,
     /// Node administration and liveness.
     pub nodes: Arc<NodeService>,
     /// Egg template administration and variables.
