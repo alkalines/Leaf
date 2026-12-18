@@ -36,6 +36,7 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { useServerAccess } from "@/features/servers/access"
 import { keys } from "@/lib/api"
 import { ServerFileTools } from "./files"
 
@@ -274,27 +275,40 @@ export function ContainersTab({ server }: { server: ServerView }) {
 
 /// The file manager, web terminal, SFTP credentials, and installers.
 export function ToolsTab({ server }: { server: ServerView }) {
-  const files = useList(["server", server.id, "files"], async () => {
-    const { data } = await listServerFiles({
-      path: { id: server.id },
-      throwOnError: true,
-    })
+  const access = useServerAccess()
+  const files = useList(
+    ["server", server.id, "files"],
+    async () => {
+      const { data } = await listServerFiles({
+        path: { id: server.id },
+        throwOnError: true,
+      })
 
-    return data ?? []
-  })
-  const installers = useList(["resource", "installers"], async () => {
-    const { data } = await listInstallers({ throwOnError: true })
+      return data ?? []
+    },
+    access.can("file.read"),
+  )
+  const installers = useList(
+    ["resource", "installers"],
+    async () => {
+      const { data } = await listInstallers({ throwOnError: true })
 
-    return data ?? []
-  })
-  const installed = useList(["server", server.id, "applications"], async () => {
-    const { data } = await listInstalledApplications({
-      path: { id: server.id },
-      throwOnError: true,
-    })
+      return data ?? []
+    },
+    access.can("control.start"),
+  )
+  const installed = useList(
+    ["server", server.id, "applications"],
+    async () => {
+      const { data } = await listInstalledApplications({
+        path: { id: server.id },
+        throwOnError: true,
+      })
 
-    return data ?? []
-  })
+      return data ?? []
+    },
+    access.can("control.start"),
+  )
 
   const invalidate = [
     ["server", server.id, "files"],
@@ -375,194 +389,212 @@ export function ToolsTab({ server }: { server: ServerView }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <Section
-        title="Files"
-        error={
-          files.error ??
-          upload.error ??
-          remove.error ??
-          rename.error ??
-          chmod.error
-        }
-      >
-        <FormRow
-          submit="Upload file"
-          pending={upload.isPending}
-          onSubmit={() => upload.mutate(undefined)}
+      {access.can("file.read") ? (
+        <Section
+          title="Files"
+          error={
+            files.error ??
+            upload.error ??
+            remove.error ??
+            rename.error ??
+            chmod.error
+          }
         >
-          <Field
-            id="file-path"
-            label="Path"
-            value={path}
-            onChange={setPath}
-            required
-          />
-          <Field
-            id="file-content"
-            label="Content"
-            value={content}
-            onChange={setContent}
-            required
-          />
-          <Field
-            id="file-permissions"
-            label="Permissions"
-            value={permissions}
-            onChange={setPermissions}
-          />
-        </FormRow>
-        <FormRow
-          submit="Rename"
-          pending={rename.isPending}
-          onSubmit={() => rename.mutate(undefined)}
-        >
-          <Field
-            id="rename-from"
-            label="From"
-            value={renameFrom}
-            onChange={setRenameFrom}
-            required
-          />
-          <Field
-            id="rename-to"
-            label="To"
-            value={renameTo}
-            onChange={setRenameTo}
-            required
-          />
-        </FormRow>
-        <FormRow
-          submit="Change permissions"
-          pending={chmod.isPending}
-          onSubmit={() => chmod.mutate(undefined)}
-        >
-          <Field
-            id="chmod-path"
-            label="Path"
-            value={chmodPath}
-            onChange={setChmodPath}
-            required
-          />
-          <Field
-            id="chmod-mode"
-            label="Permissions"
-            value={chmodMode}
-            onChange={setChmodMode}
-            required
-          />
-        </FormRow>
-        <DataTable
-          rows={files.data ?? []}
-          rowKey={(row) => row.path}
-          columns={[
-            { header: "Path", render: (row) => row.path },
-            {
-              header: "Kind",
-              render: (row) => (row.is_dir ? "directory" : "file"),
-            },
-            { header: "Size", render: (row) => row.size_bytes },
-            { header: "Permissions", render: (row) => row.permissions },
-            {
-              header: "",
-              render: (row) => (
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  disabled={remove.isPending}
-                  onClick={() => remove.mutate(row.path)}
-                >
-                  Delete
-                </Button>
-              ),
-            },
-          ]}
-        />
-      </Section>
-
-      <ServerFileTools server={server} />
-
-      <Section title="Web terminal" error={openTerm.error}>
-        <FormRow
-          submit="Open terminal"
-          pending={openTerm.isPending}
-          onSubmit={() => openTerm.mutate(undefined)}
-        >
-          <Field
-            id="terminal-runtime"
-            label="Runtime"
-            value={terminalRuntime}
-            onChange={setTerminalRuntime}
-            required
-          />
-        </FormRow>
-        {terminalSession !== "" ? (
-          <p role="status" className="text-sm text-muted-foreground">
-            Terminal session opened: {terminalSession}
-          </p>
-        ) : null}
-      </Section>
-
-      <Section title="SFTP" error={generateSftp.error}>
-        <Button
-          variant="outline"
-          disabled={generateSftp.isPending}
-          onClick={() => generateSftp.mutate(undefined)}
-        >
-          Generate SFTP credentials
-        </Button>
-        {sftp !== "" ? (
-          <p role="status" className="text-xs break-all text-muted-foreground">
-            {sftp}
-          </p>
-        ) : null}
-      </Section>
-
-      <Section
-        title="Installers"
-        error={installers.error ?? install.error ?? installed.error}
-      >
-        <FormRow
-          submit="Install"
-          pending={install.isPending}
-          onSubmit={() => install.mutate(undefined)}
-        >
-          <div className="flex flex-col gap-1.5">
-            <SelectInput
-              id="installer-pick"
-              value={installer}
-              onChange={setInstaller}
+          {access.can("file.create") ? (
+            <FormRow
+              submit="Upload file"
+              pending={upload.isPending}
+              onSubmit={() => upload.mutate(undefined)}
             >
-              <SelectOption value="">Pick an installer</SelectOption>
-              {(installers.data ?? []).map((item) => (
-                <SelectOption key={item.id} value={item.name}>
-                  {item.name} ({item.kind})
-                </SelectOption>
-              ))}
-            </SelectInput>
-          </div>
-          <Field
-            id="installer-os"
-            label="OS"
-            value={os}
-            onChange={setOs}
-            required
+              <Field
+                id="file-path"
+                label="Path"
+                value={path}
+                onChange={setPath}
+                required
+              />
+              <Field
+                id="file-content"
+                label="Content"
+                value={content}
+                onChange={setContent}
+                required
+              />
+              <Field
+                id="file-permissions"
+                label="Permissions"
+                value={permissions}
+                onChange={setPermissions}
+              />
+            </FormRow>
+          ) : null}
+          {access.can("file.update") ? (
+            <>
+              <FormRow
+                submit="Rename"
+                pending={rename.isPending}
+                onSubmit={() => rename.mutate(undefined)}
+              >
+                <Field
+                  id="rename-from"
+                  label="From"
+                  value={renameFrom}
+                  onChange={setRenameFrom}
+                  required
+                />
+                <Field
+                  id="rename-to"
+                  label="To"
+                  value={renameTo}
+                  onChange={setRenameTo}
+                  required
+                />
+              </FormRow>
+              <FormRow
+                submit="Change permissions"
+                pending={chmod.isPending}
+                onSubmit={() => chmod.mutate(undefined)}
+              >
+                <Field
+                  id="chmod-path"
+                  label="Path"
+                  value={chmodPath}
+                  onChange={setChmodPath}
+                  required
+                />
+                <Field
+                  id="chmod-mode"
+                  label="Permissions"
+                  value={chmodMode}
+                  onChange={setChmodMode}
+                  required
+                />
+              </FormRow>
+            </>
+          ) : null}
+          <DataTable
+            rows={files.data ?? []}
+            rowKey={(row) => row.path}
+            columns={[
+              { header: "Path", render: (row) => row.path },
+              {
+                header: "Kind",
+                render: (row) => (row.is_dir ? "directory" : "file"),
+              },
+              { header: "Size", render: (row) => row.size_bytes },
+              { header: "Permissions", render: (row) => row.permissions },
+              {
+                header: "",
+                render: (row) =>
+                  access.can("file.delete") ? (
+                    <Button
+                      variant="destructive"
+                      size="sm"
+                      disabled={remove.isPending}
+                      onClick={() => remove.mutate(row.path)}
+                    >
+                      Delete
+                    </Button>
+                  ) : null,
+              },
+            ]}
           />
-        </FormRow>
-        <DataTable
-          rows={installed.data ?? []}
-          rowKey={(row) => row.installer}
-          columns={[
-            { header: "Installer", render: (row) => row.installer },
-            {
-              header: "Details",
-              render: (row) =>
-                Object.entries(row.details)
-                  .map(([key, value]) => `${key}=${value}`)
-                  .join(", "),
-            },
-          ]}
-        />
-      </Section>
+        </Section>
+      ) : null}
+
+      {access.can("file.read") ? <ServerFileTools server={server} /> : null}
+
+      {access.can("control.console") ? (
+        <Section title="Web terminal" error={openTerm.error}>
+          <FormRow
+            submit="Open terminal"
+            pending={openTerm.isPending}
+            onSubmit={() => openTerm.mutate(undefined)}
+          >
+            <Field
+              id="terminal-runtime"
+              label="Runtime"
+              value={terminalRuntime}
+              onChange={setTerminalRuntime}
+              required
+            />
+          </FormRow>
+          {terminalSession !== "" ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              Terminal session opened: {terminalSession}
+            </p>
+          ) : null}
+        </Section>
+      ) : null}
+
+      {access.can("file.sftp") ? (
+        <Section title="SFTP" error={generateSftp.error}>
+          <Button
+            variant="outline"
+            disabled={generateSftp.isPending}
+            onClick={() => generateSftp.mutate(undefined)}
+          >
+            Generate SFTP credentials
+          </Button>
+          {sftp !== "" ? (
+            <p
+              role="status"
+              className="text-xs break-all text-muted-foreground"
+            >
+              {sftp}
+            </p>
+          ) : null}
+        </Section>
+      ) : null}
+
+      {access.can("control.start") ? (
+        <Section
+          title="Installers"
+          error={installers.error ?? install.error ?? installed.error}
+        >
+          <FormRow
+            submit="Install"
+            pending={install.isPending}
+            onSubmit={() => install.mutate(undefined)}
+          >
+            <div className="flex flex-col gap-1.5">
+              <SelectInput
+                id="installer-pick"
+                value={installer}
+                onChange={setInstaller}
+              >
+                <SelectOption value="">Pick an installer</SelectOption>
+                {(installers.data ?? []).map((item) => (
+                  <SelectOption key={item.id} value={item.name}>
+                    {item.name} ({item.kind})
+                  </SelectOption>
+                ))}
+              </SelectInput>
+            </div>
+            <Field
+              id="installer-os"
+              label="OS"
+              value={os}
+              onChange={setOs}
+              required
+            />
+          </FormRow>
+          <DataTable
+            rows={installed.data ?? []}
+            rowKey={(row) => row.installer}
+            columns={[
+              { header: "Installer", render: (row) => row.installer },
+              {
+                header: "Details",
+                render: (row) =>
+                  Object.entries(row.details)
+                    .map(([key, value]) => `${key}=${value}`)
+                    .join(", "),
+              },
+            ]}
+          />
+        </Section>
+      ) : null}
     </div>
   )
 }

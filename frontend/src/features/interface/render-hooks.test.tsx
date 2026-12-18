@@ -221,6 +221,9 @@ describe("render hooks", () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
     panel.on(`GET /api/v1/servers/${stopped.id}`, () => json(stopped))
     panel.on(`GET /api/v1/servers/${stopped.id}/power-actions`, () => json([]))
+    panel.on(`GET /api/v1/servers/${stopped.id}/access`, () =>
+      json({ full_access: true, permissions: [] }),
+    )
     panel.on(`GET /api/v1/servers/${stopped.id}/addresses`, () => json([]))
     registerRenderHook({
       extension: "demo",

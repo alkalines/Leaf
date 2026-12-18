@@ -112,5 +112,5 @@ Themes and per-user appearance were delivered by `overhaul-web-interface` and ar
 ## 12. Frontend and verification
 
 - [x] 12.1 Regenerate the API client and add screens for subusers, activity, webhooks, files, backups, schedules, databases, mounts, eggs, startup, transfers, settings, health, logs, installer, extensions, and notifications, and verify each screen against the API
-- [ ] 12.2 Extend the server detail and node detail screens with the new tabs and operations and hide controls the caller lacks permission for, and verify owner, subuser, and admin views
+- [x] 12.2 Extend the server detail and node detail screens with the new tabs and operations and hide controls the caller lacks permission for, and verify owner, subuser, and admin views
 - [ ] 12.3 Run `just verify` and verify the full pipeline is green

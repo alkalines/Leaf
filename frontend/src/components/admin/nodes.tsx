@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { Link } from "@tanstack/react-router"
 import type { ColumnDef } from "@tanstack/react-table"
 import { useState } from "react"
 import { toast } from "sonner"
@@ -162,7 +163,13 @@ export function AdminNodesScreen() {
         <DataGridColumnHeader title="Name" column={column} visibility />
       ),
       cell: ({ row }) => (
-        <span className="font-medium">{row.original.name}</span>
+        <Link
+          to="/admin/nodes/$nodeId"
+          params={{ nodeId: row.original.id }}
+          className="font-medium hover:underline"
+        >
+          {row.original.name}
+        </Link>
       ),
       minSize: 140,
       enableSorting: true,

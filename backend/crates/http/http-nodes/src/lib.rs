@@ -1752,6 +1752,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             probe,
             overview,
             diagnostics,
+            bulk_power,
             list_allocations,
             create_allocation,
             create_bulk_allocations,

@@ -163,6 +163,9 @@ beforeEach(() => {
   panel.on("GET /api/v1/users/me", () => json(admin))
   panel.on(`GET /api/v1/servers/${server.id}`, () => json(server))
   panel.on(`GET /api/v1/servers/${server.id}/power-actions`, () => json([]))
+  panel.on(`GET /api/v1/servers/${server.id}/access`, () =>
+    json({ full_access: true, permissions: [] }),
+  )
   panel.on(`GET /api/v1/servers/${server.id}/addresses`, () => json([]))
 })
 

@@ -14,9 +14,11 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { useServerAccess } from "@/features/servers/access"
 
 /// Mounts attached to one server.
 export function MountsTab({ server }: { server: ServerView }) {
+  const access = useServerAccess()
   const [mountId, setMountId] = useText()
   const mounts = useList(["server", server.id, "mounts"], async () => {
     const { data } = await listServerMounts({
@@ -48,19 +50,21 @@ export function MountsTab({ server }: { server: ServerView }) {
       title="Mounts"
       error={mounts.error ?? attach.error ?? detach.error}
     >
-      <FormRow
-        submit="Attach mount"
-        pending={attach.isPending}
-        onSubmit={() => attach.mutate(undefined)}
-      >
-        <Field
-          id="server-mount-id"
-          label="Mount id"
-          value={mountId}
-          onChange={setMountId}
-          required
-        />
-      </FormRow>
+      {access.can("mount.update") ? (
+        <FormRow
+          submit="Attach mount"
+          pending={attach.isPending}
+          onSubmit={() => attach.mutate(undefined)}
+        >
+          <Field
+            id="server-mount-id"
+            label="Mount id"
+            value={mountId}
+            onChange={setMountId}
+            required
+          />
+        </FormRow>
+      ) : null}
       <DataTable
         rows={mounts.data ?? []}
         rowKey={(row) => row.id}
@@ -77,16 +81,17 @@ export function MountsTab({ server }: { server: ServerView }) {
           },
           {
             header: "",
-            render: (row) => (
-              <Button
-                variant="destructive"
-                size="sm"
-                disabled={detach.isPending}
-                onClick={() => detach.mutate(row.id)}
-              >
-                Detach
-              </Button>
-            ),
+            render: (row) =>
+              access.can("mount.update") ? (
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  disabled={detach.isPending}
+                  onClick={() => detach.mutate(row.id)}
+                >
+                  Detach
+                </Button>
+              ) : null,
           },
         ]}
       />

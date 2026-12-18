@@ -17,6 +17,7 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { useServerAccess } from "@/features/servers/access"
 
 const DEFAULT_PERMISSIONS = "control.start, control.stop, control.restart"
 
@@ -29,6 +30,7 @@ function parsePermissions(text: string): string[] {
 
 /// Per-server subuser management.
 export function SubusersTab({ server }: { server: ServerView }) {
+  const access = useServerAccess()
   const subusers = useList(["server", server.id, "subusers"], async () => {
     const { data } = await listSubusers({
       path: { id: server.id },
@@ -74,27 +76,29 @@ export function SubusersTab({ server }: { server: ServerView }) {
       description="Accounts granted access to this server."
       error={subusers.error ?? add.error ?? update.error ?? remove.error}
     >
-      <FormRow
-        submit="Add subuser"
-        pending={add.isPending}
-        onSubmit={() => add.mutate(undefined)}
-      >
-        <Field
-          id="subuser-email"
-          label="Email"
-          type="email"
-          value={email}
-          onChange={setEmail}
-          required
-        />
-        <Field
-          id="subuser-permissions"
-          label="Permissions (comma separated)"
-          value={permissions}
-          onChange={setPermissions}
-          required
-        />
-      </FormRow>
+      {access.can("user.create") ? (
+        <FormRow
+          submit="Add subuser"
+          pending={add.isPending}
+          onSubmit={() => add.mutate(undefined)}
+        >
+          <Field
+            id="subuser-email"
+            label="Email"
+            type="email"
+            value={email}
+            onChange={setEmail}
+            required
+          />
+          <Field
+            id="subuser-permissions"
+            label="Permissions (comma separated)"
+            value={permissions}
+            onChange={setPermissions}
+            required
+          />
+        </FormRow>
+      ) : null}
       <DataTable
         rows={subusers.data ?? []}
         rowKey={(row) => row.user_id}
@@ -102,48 +106,52 @@ export function SubusersTab({ server }: { server: ServerView }) {
           { header: "Email", render: (row) => row.email },
           {
             header: "Permissions",
-            render: (row) => (
-              <span className="flex flex-wrap items-center gap-2">
-                <Input
-                  aria-label={`Permissions for ${row.email}`}
-                  value={editing[row.user_id] ?? row.permissions.join(", ")}
-                  onChange={(event) =>
-                    setEditing((previous) => ({
-                      ...previous,
-                      [row.user_id]: event.target.value,
-                    }))
-                  }
-                />
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={update.isPending}
-                  onClick={() =>
-                    update.mutate({
-                      userId: row.user_id,
-                      permissions: parsePermissions(
-                        editing[row.user_id] ?? row.permissions.join(", "),
-                      ),
-                    })
-                  }
-                >
-                  Update
-                </Button>
-              </span>
-            ),
+            render: (row) =>
+              access.can("user.update") ? (
+                <span className="flex flex-wrap items-center gap-2">
+                  <Input
+                    aria-label={`Permissions for ${row.email}`}
+                    value={editing[row.user_id] ?? row.permissions.join(", ")}
+                    onChange={(event) =>
+                      setEditing((previous) => ({
+                        ...previous,
+                        [row.user_id]: event.target.value,
+                      }))
+                    }
+                  />
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={update.isPending}
+                    onClick={() =>
+                      update.mutate({
+                        userId: row.user_id,
+                        permissions: parsePermissions(
+                          editing[row.user_id] ?? row.permissions.join(", "),
+                        ),
+                      })
+                    }
+                  >
+                    Update
+                  </Button>
+                </span>
+              ) : (
+                row.permissions.join(", ")
+              ),
           },
           {
             header: "",
-            render: (row) => (
-              <Button
-                variant="destructive"
-                size="sm"
-                disabled={remove.isPending}
-                onClick={() => remove.mutate(row.user_id)}
-              >
-                Remove
-              </Button>
-            ),
+            render: (row) =>
+              access.can("user.delete") ? (
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  disabled={remove.isPending}
+                  onClick={() => remove.mutate(row.user_id)}
+                >
+                  Remove
+                </Button>
+              ) : null,
           },
         ]}
       />

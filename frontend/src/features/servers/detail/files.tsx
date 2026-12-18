@@ -20,6 +20,7 @@ import {
   useAction,
   useText,
 } from "@/features/admin/kit"
+import { useServerAccess } from "@/features/servers/access"
 import { errorMessage } from "@/features/sessions/hooks"
 
 function splitSources(value: string): string[] {
@@ -38,6 +39,7 @@ export function ServerFileTools({
   server: { id: string }
   onChanged?: () => void
 }) {
+  const access = useServerAccess()
   const [searchPath, setSearchPath] = useText()
   const [searchPattern, setSearchPattern] = useText()
   const [results, setResults] = useState<FileEntryView[]>([])
@@ -176,123 +178,133 @@ export function ServerFileTools({
         />
       ) : null}
 
-      <FormRow
-        submit="Create directory"
-        pending={makeDirectory.isPending}
-        onSubmit={() => makeDirectory.mutate(undefined)}
-      >
-        <Field
-          id="file-directory-path"
-          label="Directory path"
-          value={directoryPath}
-          onChange={setDirectoryPath}
-          required
-        />
-      </FormRow>
+      {access.can("file.create") ? (
+        <FormRow
+          submit="Create directory"
+          pending={makeDirectory.isPending}
+          onSubmit={() => makeDirectory.mutate(undefined)}
+        >
+          <Field
+            id="file-directory-path"
+            label="Directory path"
+            value={directoryPath}
+            onChange={setDirectoryPath}
+            required
+          />
+        </FormRow>
+      ) : null}
 
-      <FormRow
-        submit="Copy"
-        pending={copy.isPending}
-        onSubmit={() => copy.mutate(undefined)}
-      >
-        <Field
-          id="file-copy-from"
-          label="From"
-          value={copyFrom}
-          onChange={setCopyFrom}
-          required
-        />
-        <Field
-          id="file-copy-to"
-          label="To"
-          value={copyTo}
-          onChange={setCopyTo}
-          required
-        />
-      </FormRow>
+      {access.can("file.create") ? (
+        <FormRow
+          submit="Copy"
+          pending={copy.isPending}
+          onSubmit={() => copy.mutate(undefined)}
+        >
+          <Field
+            id="file-copy-from"
+            label="From"
+            value={copyFrom}
+            onChange={setCopyFrom}
+            required
+          />
+          <Field
+            id="file-copy-to"
+            label="To"
+            value={copyTo}
+            onChange={setCopyTo}
+            required
+          />
+        </FormRow>
+      ) : null}
 
-      <FormRow
-        submit="Compress"
-        pending={compress.isPending}
-        onSubmit={() => compress.mutate(undefined)}
-      >
-        <Field
-          id="file-compress-sources"
-          label="Sources (comma-separated)"
-          value={compressSources}
-          onChange={setCompressSources}
-          required
-        />
-        <Field
-          id="file-compress-destination"
-          label="Archive path"
-          value={compressDestination}
-          onChange={setCompressDestination}
-          required
-        />
-        <Field
-          id="file-compress-format"
-          label="Format"
-          value={compressFormat}
-          onChange={setCompressFormat}
-          required
-        />
-      </FormRow>
+      {access.can("file.archive") ? (
+        <>
+          <FormRow
+            submit="Compress"
+            pending={compress.isPending}
+            onSubmit={() => compress.mutate(undefined)}
+          >
+            <Field
+              id="file-compress-sources"
+              label="Sources (comma-separated)"
+              value={compressSources}
+              onChange={setCompressSources}
+              required
+            />
+            <Field
+              id="file-compress-destination"
+              label="Archive path"
+              value={compressDestination}
+              onChange={setCompressDestination}
+              required
+            />
+            <Field
+              id="file-compress-format"
+              label="Format"
+              value={compressFormat}
+              onChange={setCompressFormat}
+              required
+            />
+          </FormRow>
 
-      <FormRow
-        submit="Decompress"
-        pending={decompress.isPending}
-        onSubmit={() => decompress.mutate(undefined)}
-      >
-        <Field
-          id="file-decompress-source"
-          label="Archive path"
-          value={decompressSource}
-          onChange={setDecompressSource}
-          required
-        />
-        <Field
-          id="file-decompress-destination"
-          label="Destination directory"
-          value={decompressDestination}
-          onChange={setDecompressDestination}
-          required
-        />
-      </FormRow>
+          <FormRow
+            submit="Decompress"
+            pending={decompress.isPending}
+            onSubmit={() => decompress.mutate(undefined)}
+          >
+            <Field
+              id="file-decompress-source"
+              label="Archive path"
+              value={decompressSource}
+              onChange={setDecompressSource}
+              required
+            />
+            <Field
+              id="file-decompress-destination"
+              label="Destination directory"
+              value={decompressDestination}
+              onChange={setDecompressDestination}
+              required
+            />
+          </FormRow>
+        </>
+      ) : null}
 
-      <FormRow
-        submit="Pull URL"
-        pending={pull.isPending}
-        onSubmit={() => pull.mutate(undefined)}
-      >
-        <Field
-          id="file-pull-url"
-          label="URL"
-          value={pullUrl}
-          onChange={setPullUrl}
-          required
-        />
-        <Field
-          id="file-pull-directory"
-          label="Directory"
-          value={pullDirectory}
-          onChange={setPullDirectory}
-          required
-        />
-        <Field
-          id="file-pull-filename"
-          label="Filename"
-          value={pullFilename}
-          onChange={setPullFilename}
-          required
-        />
-        <Field
-          id="file-pull-header"
-          label="Header (optional)"
-          value={pullHeader}
-          onChange={setPullHeader}
-        />
-      </FormRow>
+      {access.can("file.create") ? (
+        <FormRow
+          submit="Pull URL"
+          pending={pull.isPending}
+          onSubmit={() => pull.mutate(undefined)}
+        >
+          <Field
+            id="file-pull-url"
+            label="URL"
+            value={pullUrl}
+            onChange={setPullUrl}
+            required
+          />
+          <Field
+            id="file-pull-directory"
+            label="Directory"
+            value={pullDirectory}
+            onChange={setPullDirectory}
+            required
+          />
+          <Field
+            id="file-pull-filename"
+            label="Filename"
+            value={pullFilename}
+            onChange={setPullFilename}
+            required
+          />
+          <Field
+            id="file-pull-header"
+            label="Header (optional)"
+            value={pullHeader}
+            onChange={setPullHeader}
+          />
+        </FormRow>
+      ) : null}
 
       <FormRow
         submit="Create signed URL"

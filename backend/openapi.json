@@ -6504,6 +6504,55 @@
         }
       }
     },
+    "/api/v1/nodes/{id}/bulk-power": {
+      "post": {
+        "tags": [],
+        "summary": "`POST /nodes/{id}/bulk-power`: apply a power action to eligible servers.",
+        "description": "# Errors\n\nReturns `403` without node update and `422` for an unknown action.",
+        "operationId": "bulkNodePower",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The node id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkPowerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BulkPowerOutcome"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "refused"
+          },
+          "422": {
+            "description": "validation"
+          }
+        }
+      }
+    },
     "/api/v1/nodes/{id}/configuration": {
       "get": {
         "tags": [],
@@ -10335,6 +10384,42 @@
           },
           "404": {
             "description": "refused"
+          }
+        }
+      }
+    },
+    "/api/v1/servers/{id}/access": {
+      "get": {
+        "tags": [],
+        "summary": "`GET /servers/{id}/access`: the caller's effective permissions on the\nserver, which the interface uses to hide controls the caller cannot use.",
+        "description": "# Errors\n\nReturns `404` for an unknown server or one invisible to the caller.",
+        "operationId": "getServerAccess",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The server id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerAccessView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "404": {
+            "description": "not found"
           }
         }
       }
@@ -35357,6 +35442,27 @@
               "null"
             ],
             "description": "Target account id, or omitted for all users."
+          }
+        }
+      },
+      "ServerAccessView": {
+        "type": "object",
+        "description": "What the caller may do on one server.",
+        "required": [
+          "full_access",
+          "permissions"
+        ],
+        "properties": {
+          "full_access": {
+            "type": "boolean",
+            "description": "Whether the caller holds every server permission as the owner or an\nadministrator, rather than through a subuser grant."
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The server permission names the caller holds, such as `file.read`."
           }
         }
       },

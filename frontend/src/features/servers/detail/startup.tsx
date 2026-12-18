@@ -17,11 +17,13 @@ import {
   SelectOption,
   useText,
 } from "@/features/admin/kit"
+import { useServerAccess } from "@/features/servers/access"
 import { errorMessage } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
 
 /// A server's startup command, Docker image, and variables.
 export function StartupTab({ server }: { server: ServerView }) {
+  const access = useServerAccess()
   const queryClient = useQueryClient()
   const [image, setImage] = useState("")
   const [startup, setStartup] = useState("")
@@ -126,13 +128,15 @@ export function StartupTab({ server }: { server: ServerView }) {
                     </SelectOption>
                   ))}
                 </SelectInput>
-                <Button
-                  type="button"
-                  disabled={saveImage.isPending}
-                  onClick={() => saveImage.mutate(undefined)}
-                >
-                  Save image
-                </Button>
+                {access.can("startup.docker-image") ? (
+                  <Button
+                    type="button"
+                    disabled={saveImage.isPending}
+                    onClick={() => saveImage.mutate(undefined)}
+                  >
+                    Save image
+                  </Button>
+                ) : null}
               </div>
             </div>
             <div className="flex flex-col gap-1.5">
@@ -152,19 +156,23 @@ export function StartupTab({ server }: { server: ServerView }) {
                     </SelectOption>
                   ))}
                 </SelectInput>
-                <Field
-                  id="startup-egg-id"
-                  label="Egg id (admin, optional)"
-                  value={eggId}
-                  onChange={setEggId}
-                />
-                <Button
-                  type="button"
-                  disabled={saveStartup.isPending}
-                  onClick={() => saveStartup.mutate(undefined)}
-                >
-                  Save startup
-                </Button>
+                {access.can("startup.update") ? (
+                  <>
+                    <Field
+                      id="startup-egg-id"
+                      label="Egg id (admin, optional)"
+                      value={eggId}
+                      onChange={setEggId}
+                    />
+                    <Button
+                      type="button"
+                      disabled={saveStartup.isPending}
+                      onClick={() => saveStartup.mutate(undefined)}
+                    >
+                      Save startup
+                    </Button>
+                  </>
+                ) : null}
               </div>
             </div>
             <DataTable
@@ -188,25 +196,27 @@ export function StartupTab({ server }: { server: ServerView }) {
         ) : (
           <p className="text-sm text-muted-foreground">Loading startup</p>
         )}
-        <FormRow
-          submit="Update variable"
-          pending={saveVariable.isPending}
-          onSubmit={() => saveVariable.mutate(undefined)}
-        >
-          <Field
-            id="startup-variable-key"
-            label="Variable environment name"
-            value={variableKey}
-            onChange={setVariableKey}
-            required
-          />
-          <Field
-            id="startup-variable-value"
-            label="Value"
-            value={variableValue}
-            onChange={setVariableValue}
-          />
-        </FormRow>
+        {access.can("startup.update") ? (
+          <FormRow
+            submit="Update variable"
+            pending={saveVariable.isPending}
+            onSubmit={() => saveVariable.mutate(undefined)}
+          >
+            <Field
+              id="startup-variable-key"
+              label="Variable environment name"
+              value={variableKey}
+              onChange={setVariableKey}
+              required
+            />
+            <Field
+              id="startup-variable-value"
+              label="Value"
+              value={variableValue}
+              onChange={setVariableValue}
+            />
+          </FormRow>
+        ) : null}
         {failure ? (
           <p role="alert" className="text-sm text-destructive">
             {errorMessage(failure)}

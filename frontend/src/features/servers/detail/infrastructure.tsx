@@ -36,6 +36,7 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { useServerAccess } from "@/features/servers/access"
 import { keys } from "@/lib/api"
 
 /// Volumes and disks attached to a server.
@@ -112,6 +113,7 @@ export function VolumesTab({ server }: { server: ServerView }) {
 
 /// Backups, restores, URL and S3 restores, and backup actions for a server.
 export function BackupsTab({ server }: { server: ServerView }) {
+  const access = useServerAccess()
   const backups = useList(["server", server.id, "backups"], async () => {
     const { data } = await listServerBackups({
       path: { id: server.id },
@@ -217,33 +219,35 @@ export function BackupsTab({ server }: { server: ServerView }) {
   return (
     <div className="flex flex-col gap-4">
       <Section title="Backups" error={failure}>
-        <FormRow
-          submit="Create backup"
-          pending={create.isPending}
-          onSubmit={() => create.mutate(undefined)}
-        >
-          <div className="flex flex-col gap-1.5">
-            <SelectInput
-              id="backup-destination"
-              value={destinationId}
-              onChange={setDestinationId}
-            >
-              <SelectOption value="">Pick a destination</SelectOption>
-              {(destinations.data ?? []).map((destination) => (
-                <SelectOption key={destination.id} value={destination.id}>
-                  {destination.name}
-                </SelectOption>
-              ))}
-            </SelectInput>
-          </div>
-          <Field
-            id="backup-type"
-            label="Type"
-            value={backupType}
-            onChange={setBackupType}
-            required
-          />
-        </FormRow>
+        {access.can("backup.create") ? (
+          <FormRow
+            submit="Create backup"
+            pending={create.isPending}
+            onSubmit={() => create.mutate(undefined)}
+          >
+            <div className="flex flex-col gap-1.5">
+              <SelectInput
+                id="backup-destination"
+                value={destinationId}
+                onChange={setDestinationId}
+              >
+                <SelectOption value="">Pick a destination</SelectOption>
+                {(destinations.data ?? []).map((destination) => (
+                  <SelectOption key={destination.id} value={destination.id}>
+                    {destination.name}
+                  </SelectOption>
+                ))}
+              </SelectInput>
+            </div>
+            <Field
+              id="backup-type"
+              label="Type"
+              value={backupType}
+              onChange={setBackupType}
+              required
+            />
+          </FormRow>
+        ) : null}
         <DataTable
           rows={backups.data ?? []}
           rowKey={(row) => row.id}
@@ -257,40 +261,48 @@ export function BackupsTab({ server }: { server: ServerView }) {
               header: "",
               render: (row) => (
                 <span className="flex flex-wrap gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={restore.isPending}
-                    onClick={() => restore.mutate(row.id)}
-                  >
-                    Restore
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={toggleLock.isPending}
-                    onClick={() =>
-                      toggleLock.mutate({ id: row.id, locked: row.locked })
-                    }
-                  >
-                    {row.locked ? "Unlock" : "Lock"}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={download.isPending}
-                    onClick={() => download.mutate(row.id)}
-                  >
-                    Download
-                  </Button>
-                  <Button
-                    variant="destructive"
-                    size="sm"
-                    disabled={remove.isPending}
-                    onClick={() => remove.mutate(row.id)}
-                  >
-                    Delete
-                  </Button>
+                  {access.can("backup.restore") ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={restore.isPending}
+                      onClick={() => restore.mutate(row.id)}
+                    >
+                      Restore
+                    </Button>
+                  ) : null}
+                  {access.can("backup.delete") ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={toggleLock.isPending}
+                      onClick={() =>
+                        toggleLock.mutate({ id: row.id, locked: row.locked })
+                      }
+                    >
+                      {row.locked ? "Unlock" : "Lock"}
+                    </Button>
+                  ) : null}
+                  {access.can("backup.download") ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={download.isPending}
+                      onClick={() => download.mutate(row.id)}
+                    >
+                      Download
+                    </Button>
+                  ) : null}
+                  {access.can("backup.delete") ? (
+                    <Button
+                      variant="destructive"
+                      size="sm"
+                      disabled={remove.isPending}
+                      onClick={() => remove.mutate(row.id)}
+                    >
+                      Delete
+                    </Button>
+                  ) : null}
                 </span>
               ),
             },
@@ -303,60 +315,64 @@ export function BackupsTab({ server }: { server: ServerView }) {
         ) : null}
       </Section>
 
-      <Section title="Restore from URL" error={restoreFromUrl.error}>
-        <FormRow
-          submit="Restore URL"
-          pending={restoreFromUrl.isPending}
-          onSubmit={() => restoreFromUrl.mutate(undefined)}
-        >
-          <Field
-            id="restore-url"
-            label="Public archive URL"
-            value={restoreUrl}
-            onChange={setRestoreUrl}
-            required
-          />
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={restoreTruncate}
-              onChange={(event) => setRestoreTruncate(event.target.checked)}
-            />
-            Truncate existing files
-          </label>
-        </FormRow>
-      </Section>
+      {access.can("backup.restore") ? (
+        <>
+          <Section title="Restore from URL" error={restoreFromUrl.error}>
+            <FormRow
+              submit="Restore URL"
+              pending={restoreFromUrl.isPending}
+              onSubmit={() => restoreFromUrl.mutate(undefined)}
+            >
+              <Field
+                id="restore-url"
+                label="Public archive URL"
+                value={restoreUrl}
+                onChange={setRestoreUrl}
+                required
+              />
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={restoreTruncate}
+                  onChange={(event) => setRestoreTruncate(event.target.checked)}
+                />
+                Truncate existing files
+              </label>
+            </FormRow>
+          </Section>
 
-      <Section title="Restore from S3 key" error={restoreFromS3.error}>
-        <FormRow
-          submit="Restore S3 key"
-          pending={restoreFromS3.isPending}
-          onSubmit={() => restoreFromS3.mutate(undefined)}
-        >
-          <Field
-            id="restore-s3-host"
-            label="Backup host id"
-            value={s3HostId}
-            onChange={setS3HostId}
-            required
-          />
-          <Field
-            id="restore-s3-key"
-            label="Object key"
-            value={s3Key}
-            onChange={setS3Key}
-            required
-          />
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={s3Truncate}
-              onChange={(event) => setS3Truncate(event.target.checked)}
-            />
-            Truncate existing files
-          </label>
-        </FormRow>
-      </Section>
+          <Section title="Restore from S3 key" error={restoreFromS3.error}>
+            <FormRow
+              submit="Restore S3 key"
+              pending={restoreFromS3.isPending}
+              onSubmit={() => restoreFromS3.mutate(undefined)}
+            >
+              <Field
+                id="restore-s3-host"
+                label="Backup host id"
+                value={s3HostId}
+                onChange={setS3HostId}
+                required
+              />
+              <Field
+                id="restore-s3-key"
+                label="Object key"
+                value={s3Key}
+                onChange={setS3Key}
+                required
+              />
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={s3Truncate}
+                  onChange={(event) => setS3Truncate(event.target.checked)}
+                />
+                Truncate existing files
+              </label>
+            </FormRow>
+          </Section>
+        </>
+      ) : null}
 
       <Section title="Restores" error={restores.error}>
         <DataTable

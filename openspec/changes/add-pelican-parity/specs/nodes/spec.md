@@ -191,3 +191,7 @@ Administrators SHALL have a screen listing nodes with their status and last-seen
 #### Scenario: Node detail metrics
 - **WHEN** an administrator opens a node's detail screen
 - **THEN** capacity, allocations, and live utilization appear
+
+#### Scenario: Node detail follows the caller's permissions
+- **WHEN** an administrator with node view but without node update opens a node's detail screen
+- **THEN** the configuration credentials are redacted and the controls that change the node, its allocations, or its servers are absent

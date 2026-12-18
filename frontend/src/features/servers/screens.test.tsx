@@ -158,6 +158,9 @@ describe("the server detail", () => {
     panel.on(`GET /api/v1/servers/${server("running").id}/power-actions`, () =>
       json([]),
     )
+    panel.on(`GET /api/v1/servers/${server("running").id}/access`, () =>
+      json({ full_access: true, permissions: [] }),
+    )
 
     renderApp(`/servers/${server("running").id}`)
 
@@ -176,6 +179,9 @@ describe("the server detail", () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
     panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
     panel.on(`GET /api/v1/servers/${vm.id}/power-actions`, () => json([]))
+    panel.on(`GET /api/v1/servers/${vm.id}/access`, () =>
+      json({ full_access: true, permissions: [] }),
+    )
     panel.on(`POST /api/v1/servers/${vm.id}/vnc/sessions`, () =>
       json({
         host: "127.0.0.1",
@@ -199,6 +205,9 @@ describe("the server detail", () => {
     )
     panel.on(`GET /api/v1/servers/${server("stopped").id}/power-actions`, () =>
       json([]),
+    )
+    panel.on(`GET /api/v1/servers/${server("stopped").id}/access`, () =>
+      json({ full_access: true, permissions: [] }),
     )
 
     renderApp(`/servers/${server("stopped").id}`)

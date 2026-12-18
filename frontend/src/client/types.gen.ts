@@ -10699,6 +10699,21 @@ export type SendMail = {
 };
 
 /**
+ * What the caller may do on one server.
+ */
+export type ServerAccessView = {
+  /**
+   * Whether the caller holds every server permission as the owner or an
+   * administrator, rather than through a subuser grant.
+   */
+  full_access: boolean;
+  /**
+   * The server permission names the caller holds, such as `file.read`.
+   */
+  permissions: Array<string>;
+};
+
+/**
  * One network address a server holds.
  */
 export type ServerAddressView = {
@@ -18757,6 +18772,36 @@ export type CreateBulkAllocationsResponses = {
 export type CreateBulkAllocationsResponse =
   CreateBulkAllocationsResponses[keyof CreateBulkAllocationsResponses];
 
+export type BulkNodePowerData = {
+  body: BulkPowerRequest;
+  path: {
+    /**
+     * The node id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/nodes/{id}/bulk-power";
+};
+
+export type BulkNodePowerErrors = {
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type BulkNodePowerResponses = {
+  200: Array<BulkPowerOutcome>;
+};
+
+export type BulkNodePowerResponse =
+  BulkNodePowerResponses[keyof BulkNodePowerResponses];
+
 export type GetNodeConfigurationData = {
   body?: never;
   path: {
@@ -21948,6 +21993,36 @@ export type UpdateServerResponses = {
 
 export type UpdateServerResponse =
   UpdateServerResponses[keyof UpdateServerResponses];
+
+export type GetServerAccessData = {
+  body?: never;
+  path: {
+    /**
+     * The server id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/servers/{id}/access";
+};
+
+export type GetServerAccessErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+};
+
+export type GetServerAccessResponses = {
+  200: ServerAccessView;
+};
+
+export type GetServerAccessResponse =
+  GetServerAccessResponses[keyof GetServerAccessResponses];
 
 export type ListServerActivityData = {
   body?: never;

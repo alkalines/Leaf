@@ -117,6 +117,9 @@ import type {
   BulkApplyFirewallPlanData,
   BulkApplyFirewallPlanErrors,
   BulkApplyFirewallPlanResponses,
+  BulkNodePowerData,
+  BulkNodePowerErrors,
+  BulkNodePowerResponses,
   BulkServerActionData,
   BulkServerActionErrors,
   BulkServerActionResponses,
@@ -638,6 +641,9 @@ import type {
   GetRoleData,
   GetRoleErrors,
   GetRoleResponses,
+  GetServerAccessData,
+  GetServerAccessErrors,
+  GetServerAccessResponses,
   GetServerData,
   GetServerErrors,
   GetServerFirewallData,
@@ -5459,6 +5465,29 @@ export const createBulkAllocations = <ThrowOnError extends boolean = false>(
   });
 
 /**
+ * `POST /nodes/{id}/bulk-power`: apply a power action to eligible servers.
+ *
+ * # Errors
+ *
+ * Returns `403` without node update and `422` for an unknown action.
+ */
+export const bulkNodePower = <ThrowOnError extends boolean = false>(
+  options: Options<BulkNodePowerData, ThrowOnError>,
+): RequestResult<BulkNodePowerResponses, BulkNodePowerErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    BulkNodePowerResponses,
+    BulkNodePowerErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/nodes/{id}/bulk-power",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
+
+/**
  * `GET /nodes/{id}/configuration`: the node's configuration document.
  *
  * Credentials are redacted unless the caller holds node update permission.
@@ -7878,6 +7907,27 @@ export const updateServer = <ThrowOnError extends boolean = false>(
       ...options.headers,
     },
   });
+
+/**
+ * `GET /servers/{id}/access`: the caller's effective permissions on the
+ * server, which the interface uses to hide controls the caller cannot use.
+ *
+ * # Errors
+ *
+ * Returns `404` for an unknown server or one invisible to the caller.
+ */
+export const getServerAccess = <ThrowOnError extends boolean = false>(
+  options: Options<GetServerAccessData, ThrowOnError>,
+): RequestResult<
+  GetServerAccessResponses,
+  GetServerAccessErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    GetServerAccessResponses,
+    GetServerAccessErrors,
+    ThrowOnError
+  >({ url: "/api/v1/servers/{id}/access", ...options });
 
 /**
  * `GET /servers/{id}/activity`: one server's feed.

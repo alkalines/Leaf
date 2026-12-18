@@ -48,7 +48,6 @@ import { Route as AppAdminMonitoringRouteImport } from './routes/_app/admin/moni
 import { Route as AppAdminMountsRouteImport } from './routes/_app/admin/mounts'
 import { Route as AppAdminNetworkRouteImport } from './routes/_app/admin/network'
 import { Route as AppAdminNetworkingRouteImport } from './routes/_app/admin/networking'
-import { Route as AppAdminNodesRouteImport } from './routes/_app/admin/nodes'
 import { Route as AppAdminOperationsRouteImport } from './routes/_app/admin/operations'
 import { Route as AppAdminOrganizationsRouteImport } from './routes/_app/admin/organizations'
 import { Route as AppAdminPanelRouteImport } from './routes/_app/admin/panel'
@@ -75,6 +74,8 @@ import { Route as AppAdminMediaIndexRouteImport } from './routes/_app/admin/medi
 import { Route as AppAdminMediaGroupsRouteImport } from './routes/_app/admin/media/groups'
 import { Route as AppAdminMediaIsosRouteImport } from './routes/_app/admin/media/isos'
 import { Route as AppAdminMediaTemplatesRouteImport } from './routes/_app/admin/media/templates'
+import { Route as AppAdminNodesIndexRouteImport } from './routes/_app/admin/nodes/index'
+import { Route as AppAdminNodesNodeIdRouteImport } from './routes/_app/admin/nodes/$nodeId'
 import { Route as AppOrganizationSlugViewRouteImport } from './routes/_app/organization/$slug.$view'
 
 const AppRoute = AppRouteImport.update({
@@ -271,11 +272,6 @@ const AppAdminNetworkingRoute = AppAdminNetworkingRouteImport.update({
   path: '/networking',
   getParentRoute: () => AppAdminRoute,
 } as any)
-const AppAdminNodesRoute = AppAdminNodesRouteImport.update({
-  id: '/nodes',
-  path: '/nodes',
-  getParentRoute: () => AppAdminRoute,
-} as any)
 const AppAdminOperationsRoute = AppAdminOperationsRouteImport.update({
   id: '/operations',
   path: '/operations',
@@ -407,6 +403,16 @@ const AppAdminMediaTemplatesRoute = AppAdminMediaTemplatesRouteImport.update({
   path: '/media/templates',
   getParentRoute: () => AppAdminRoute,
 } as any)
+const AppAdminNodesIndexRoute = AppAdminNodesIndexRouteImport.update({
+  id: '/nodes/',
+  path: '/nodes/',
+  getParentRoute: () => AppAdminRoute,
+} as any)
+const AppAdminNodesNodeIdRoute = AppAdminNodesNodeIdRouteImport.update({
+  id: '/nodes/$nodeId',
+  path: '/nodes/$nodeId',
+  getParentRoute: () => AppAdminRoute,
+} as any)
 const AppOrganizationSlugViewRoute = AppOrganizationSlugViewRouteImport.update({
   id: '/$slug/$view',
   path: '/$slug/$view',
@@ -451,7 +457,6 @@ export interface FileRoutesByFullPath {
   '/admin/mounts': typeof AppAdminMountsRoute
   '/admin/network': typeof AppAdminNetworkRoute
   '/admin/networking': typeof AppAdminNetworkingRoute
-  '/admin/nodes': typeof AppAdminNodesRoute
   '/admin/operations': typeof AppAdminOperationsRoute
   '/admin/organizations': typeof AppAdminOrganizationsRoute
   '/admin/panel': typeof AppAdminPanelRoute
@@ -478,8 +483,10 @@ export interface FileRoutesByFullPath {
   '/admin/media/groups': typeof AppAdminMediaGroupsRoute
   '/admin/media/isos': typeof AppAdminMediaIsosRoute
   '/admin/media/templates': typeof AppAdminMediaTemplatesRoute
+  '/admin/nodes/$nodeId': typeof AppAdminNodesNodeIdRoute
   '/organization/$slug/$view': typeof AppOrganizationSlugViewRoute
   '/admin/media/': typeof AppAdminMediaIndexRoute
+  '/admin/nodes/': typeof AppAdminNodesIndexRoute
 }
 export interface FileRoutesByTo {
   '/installer': typeof InstallerRoute
@@ -515,7 +522,6 @@ export interface FileRoutesByTo {
   '/admin/mounts': typeof AppAdminMountsRoute
   '/admin/network': typeof AppAdminNetworkRoute
   '/admin/networking': typeof AppAdminNetworkingRoute
-  '/admin/nodes': typeof AppAdminNodesRoute
   '/admin/operations': typeof AppAdminOperationsRoute
   '/admin/organizations': typeof AppAdminOrganizationsRoute
   '/admin/panel': typeof AppAdminPanelRoute
@@ -542,8 +548,10 @@ export interface FileRoutesByTo {
   '/admin/media/groups': typeof AppAdminMediaGroupsRoute
   '/admin/media/isos': typeof AppAdminMediaIsosRoute
   '/admin/media/templates': typeof AppAdminMediaTemplatesRoute
+  '/admin/nodes/$nodeId': typeof AppAdminNodesNodeIdRoute
   '/organization/$slug/$view': typeof AppOrganizationSlugViewRoute
   '/admin/media': typeof AppAdminMediaIndexRoute
+  '/admin/nodes': typeof AppAdminNodesIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -585,7 +593,6 @@ export interface FileRoutesById {
   '/_app/admin/mounts': typeof AppAdminMountsRoute
   '/_app/admin/network': typeof AppAdminNetworkRoute
   '/_app/admin/networking': typeof AppAdminNetworkingRoute
-  '/_app/admin/nodes': typeof AppAdminNodesRoute
   '/_app/admin/operations': typeof AppAdminOperationsRoute
   '/_app/admin/organizations': typeof AppAdminOrganizationsRoute
   '/_app/admin/panel': typeof AppAdminPanelRoute
@@ -612,8 +619,10 @@ export interface FileRoutesById {
   '/_app/admin/media/groups': typeof AppAdminMediaGroupsRoute
   '/_app/admin/media/isos': typeof AppAdminMediaIsosRoute
   '/_app/admin/media/templates': typeof AppAdminMediaTemplatesRoute
+  '/_app/admin/nodes/$nodeId': typeof AppAdminNodesNodeIdRoute
   '/_app/organization/$slug/$view': typeof AppOrganizationSlugViewRoute
   '/_app/admin/media/': typeof AppAdminMediaIndexRoute
+  '/_app/admin/nodes/': typeof AppAdminNodesIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -655,7 +664,6 @@ export interface FileRouteTypes {
     | '/admin/mounts'
     | '/admin/network'
     | '/admin/networking'
-    | '/admin/nodes'
     | '/admin/operations'
     | '/admin/organizations'
     | '/admin/panel'
@@ -682,8 +690,10 @@ export interface FileRouteTypes {
     | '/admin/media/groups'
     | '/admin/media/isos'
     | '/admin/media/templates'
+    | '/admin/nodes/$nodeId'
     | '/organization/$slug/$view'
     | '/admin/media/'
+    | '/admin/nodes/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/installer'
@@ -719,7 +729,6 @@ export interface FileRouteTypes {
     | '/admin/mounts'
     | '/admin/network'
     | '/admin/networking'
-    | '/admin/nodes'
     | '/admin/operations'
     | '/admin/organizations'
     | '/admin/panel'
@@ -746,8 +755,10 @@ export interface FileRouteTypes {
     | '/admin/media/groups'
     | '/admin/media/isos'
     | '/admin/media/templates'
+    | '/admin/nodes/$nodeId'
     | '/organization/$slug/$view'
     | '/admin/media'
+    | '/admin/nodes'
   id:
     | '__root__'
     | '/_app'
@@ -788,7 +799,6 @@ export interface FileRouteTypes {
     | '/_app/admin/mounts'
     | '/_app/admin/network'
     | '/_app/admin/networking'
-    | '/_app/admin/nodes'
     | '/_app/admin/operations'
     | '/_app/admin/organizations'
     | '/_app/admin/panel'
@@ -815,8 +825,10 @@ export interface FileRouteTypes {
     | '/_app/admin/media/groups'
     | '/_app/admin/media/isos'
     | '/_app/admin/media/templates'
+    | '/_app/admin/nodes/$nodeId'
     | '/_app/organization/$slug/$view'
     | '/_app/admin/media/'
+    | '/_app/admin/nodes/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -1102,13 +1114,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAdminNetworkingRouteImport
       parentRoute: typeof AppAdminRoute
     }
-    '/_app/admin/nodes': {
-      id: '/_app/admin/nodes'
-      path: '/nodes'
-      fullPath: '/admin/nodes'
-      preLoaderRoute: typeof AppAdminNodesRouteImport
-      parentRoute: typeof AppAdminRoute
-    }
     '/_app/admin/operations': {
       id: '/_app/admin/operations'
       path: '/operations'
@@ -1291,6 +1296,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAdminMediaTemplatesRouteImport
       parentRoute: typeof AppAdminRoute
     }
+    '/_app/admin/nodes/': {
+      id: '/_app/admin/nodes/'
+      path: '/nodes'
+      fullPath: '/admin/nodes/'
+      preLoaderRoute: typeof AppAdminNodesIndexRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
+    '/_app/admin/nodes/$nodeId': {
+      id: '/_app/admin/nodes/$nodeId'
+      path: '/nodes/$nodeId'
+      fullPath: '/admin/nodes/$nodeId'
+      preLoaderRoute: typeof AppAdminNodesNodeIdRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
     '/_app/organization/$slug/$view': {
       id: '/_app/organization/$slug/$view'
       path: '/$slug/$view'
@@ -1317,7 +1336,6 @@ interface AppAdminRouteChildren {
   AppAdminMountsRoute: typeof AppAdminMountsRoute
   AppAdminNetworkRoute: typeof AppAdminNetworkRoute
   AppAdminNetworkingRoute: typeof AppAdminNetworkingRoute
-  AppAdminNodesRoute: typeof AppAdminNodesRoute
   AppAdminOperationsRoute: typeof AppAdminOperationsRoute
   AppAdminOrganizationsRoute: typeof AppAdminOrganizationsRoute
   AppAdminPanelRoute: typeof AppAdminPanelRoute
@@ -1332,7 +1350,9 @@ interface AppAdminRouteChildren {
   AppAdminMediaGroupsRoute: typeof AppAdminMediaGroupsRoute
   AppAdminMediaIsosRoute: typeof AppAdminMediaIsosRoute
   AppAdminMediaTemplatesRoute: typeof AppAdminMediaTemplatesRoute
+  AppAdminNodesNodeIdRoute: typeof AppAdminNodesNodeIdRoute
   AppAdminMediaIndexRoute: typeof AppAdminMediaIndexRoute
+  AppAdminNodesIndexRoute: typeof AppAdminNodesIndexRoute
 }
 
 const AppAdminRouteChildren: AppAdminRouteChildren = {
@@ -1351,7 +1371,6 @@ const AppAdminRouteChildren: AppAdminRouteChildren = {
   AppAdminMountsRoute: AppAdminMountsRoute,
   AppAdminNetworkRoute: AppAdminNetworkRoute,
   AppAdminNetworkingRoute: AppAdminNetworkingRoute,
-  AppAdminNodesRoute: AppAdminNodesRoute,
   AppAdminOperationsRoute: AppAdminOperationsRoute,
   AppAdminOrganizationsRoute: AppAdminOrganizationsRoute,
   AppAdminPanelRoute: AppAdminPanelRoute,
@@ -1366,7 +1385,9 @@ const AppAdminRouteChildren: AppAdminRouteChildren = {
   AppAdminMediaGroupsRoute: AppAdminMediaGroupsRoute,
   AppAdminMediaIsosRoute: AppAdminMediaIsosRoute,
   AppAdminMediaTemplatesRoute: AppAdminMediaTemplatesRoute,
+  AppAdminNodesNodeIdRoute: AppAdminNodesNodeIdRoute,
   AppAdminMediaIndexRoute: AppAdminMediaIndexRoute,
+  AppAdminNodesIndexRoute: AppAdminNodesIndexRoute,
 }
 
 const AppAdminRouteWithChildren = AppAdminRoute._addFileChildren(

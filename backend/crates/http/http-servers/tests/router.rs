@@ -1439,6 +1439,66 @@ async fn subuser_cookie(fixture: &Fixture, email: &str, permissions: &[&str]) ->
     login(&app, email, "pw").await
 }
 
+async fn read_access(app: &Router, cookie: &str, server: ServerId) -> serde_json::Value {
+    let response = send(
+        app,
+        Request::builder()
+            .uri(format!("/api/v1/servers/{server}/access"))
+            .header("cookie", cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+
+    serde_json::from_slice(&body).expect("an access document")
+}
+
+#[tokio::test]
+async fn the_access_endpoint_reports_what_each_caller_may_do_on_the_server() {
+    let fixture = fixture().await;
+    let subuser = subuser_cookie(&fixture, "sub@example.com", &["file.read"]).await;
+    let app = app(&fixture.harness);
+
+    let owner = read_access(&app, &fixture.owner, fixture.server).await;
+    assert_eq!(owner["full_access"], true, "{owner}");
+    let owner_permissions = owner["permissions"].as_array().expect("a list");
+    assert!(owner_permissions.contains(&"backup.read".into()), "{owner}");
+
+    let admin = read_access(&app, &fixture.admin, fixture.server).await;
+    assert_eq!(admin["full_access"], true, "{admin}");
+
+    let limited = read_access(&app, &subuser, fixture.server).await;
+    assert_eq!(limited["full_access"], false, "{limited}");
+    let limited_permissions = limited["permissions"].as_array().expect("a list");
+    assert!(
+        limited_permissions.contains(&"file.read".into()),
+        "{limited}"
+    );
+    assert!(
+        limited_permissions.contains(&"websocket.connect".into()),
+        "{limited}"
+    );
+    assert!(
+        !limited_permissions.contains(&"backup.read".into()),
+        "{limited}"
+    );
+
+    let hidden = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/servers/{}/access", fixture.server))
+            .header("cookie", &fixture.stranger)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(hidden.status(), StatusCode::NOT_FOUND);
+}
+
 #[tokio::test]
 async fn a_subuser_without_control_start_is_refused_a_power_action() {
     let fixture = fixture().await;

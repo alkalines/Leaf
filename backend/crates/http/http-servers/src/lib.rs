@@ -1613,6 +1613,37 @@ pub async fn resources(
     }))
 }
 
+/// What the caller may do on one server.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ServerAccessView {
+    /// Whether the caller holds every server permission as the owner or an
+    /// administrator, rather than through a subuser grant.
+    pub full_access: bool,
+    /// The server permission names the caller holds, such as `file.read`.
+    pub permissions: Vec<String>,
+}
+
+/// `GET /servers/{id}/access`: the caller's effective permissions on the
+/// server, which the interface uses to hide controls the caller cannot use.
+///
+/// # Errors
+///
+/// Returns `404` for an unknown server or one invisible to the caller.
+#[utoipa::path(get, path = "/api/v1/servers/{id}/access", operation_id = "getServerAccess", params(("id" = String, description = "The server id")), responses((status = 200, body = ServerAccessView), (status = 401, description = "no session"), (status = 404, description = "not found")))]
+pub async fn access(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<ServerAccessView>, ApiError> {
+    let id = parse_server(&id)?;
+    let (_, access) = state.server_access(user.id, &user.permissions, id).await?;
+
+    Ok(Json(ServerAccessView {
+        full_access: access.holds_all_permissions(),
+        permissions: access.effective_permissions().names(),
+    }))
+}
+
 /// `PATCH /servers/{id}/limits`: update resource and feature limits.
 ///
 /// # Errors
@@ -2934,6 +2965,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/servers/{id}/stats/stream", route_get(stats_stream))
         .route("/api/v1/servers/{id}/addresses", route_get(addresses))
         .route("/api/v1/servers/{id}/resources", route_get(resources))
+        .route("/api/v1/servers/{id}/access", route_get(access))
         .route(
             "/api/v1/servers/{id}/allocations",
             route_get(list_allocations).post(add_allocation),
@@ -2999,6 +3031,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             update,
             update_limits,
             resources,
+            access,
             list_allocations,
             add_allocation,
             update_allocation,
@@ -3090,6 +3123,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             PowerRequest,
             PowerActionView,
             StatsMessage,
+            ServerAccessView,
             lifecycle::RebuildRequest,
             lifecycle::CloneRequest,
             lifecycle::RescueRequest,

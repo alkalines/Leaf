@@ -23,9 +23,11 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { useServerAccess } from "@/features/servers/access"
 
 /// Per-server cron schedules and their tasks.
 export function SchedulesTab({ server }: { server: ServerView }) {
+  const access = useServerAccess()
   const schedules = useList(["server", server.id, "schedules"], async () => {
     const { data } = await listServerSchedules({
       path: { id: server.id },
@@ -145,61 +147,63 @@ export function SchedulesTab({ server }: { server: ServerView }) {
   return (
     <div className="flex flex-col gap-4">
       <Section title="Schedules" error={failure}>
-        <FormRow
-          submit="Create schedule"
-          pending={create.isPending}
-          onSubmit={() => create.mutate(undefined)}
-        >
-          <Field
-            id="schedule-name"
-            label="Name"
-            value={name}
-            onChange={setName}
-            required
-          />
-          <Field
-            id="schedule-minute"
-            label="Minute"
-            value={minute}
-            onChange={setMinute}
-            required
-          />
-          <Field
-            id="schedule-hour"
-            label="Hour"
-            value={hour}
-            onChange={setHour}
-            required
-          />
-          <Field
-            id="schedule-day"
-            label="Day of month"
-            value={dayOfMonth}
-            onChange={setDayOfMonth}
-            required
-          />
-          <Field
-            id="schedule-month"
-            label="Month"
-            value={month}
-            onChange={setMonth}
-            required
-          />
-          <Field
-            id="schedule-weekday"
-            label="Day of week"
-            value={dayOfWeek}
-            onChange={setDayOfWeek}
-            required
-          />
-          <Field
-            id="schedule-timezone"
-            label="Timezone"
-            value={timezone}
-            onChange={setTimezone}
-            required
-          />
-        </FormRow>
+        {access.can("schedule.create") ? (
+          <FormRow
+            submit="Create schedule"
+            pending={create.isPending}
+            onSubmit={() => create.mutate(undefined)}
+          >
+            <Field
+              id="schedule-name"
+              label="Name"
+              value={name}
+              onChange={setName}
+              required
+            />
+            <Field
+              id="schedule-minute"
+              label="Minute"
+              value={minute}
+              onChange={setMinute}
+              required
+            />
+            <Field
+              id="schedule-hour"
+              label="Hour"
+              value={hour}
+              onChange={setHour}
+              required
+            />
+            <Field
+              id="schedule-day"
+              label="Day of month"
+              value={dayOfMonth}
+              onChange={setDayOfMonth}
+              required
+            />
+            <Field
+              id="schedule-month"
+              label="Month"
+              value={month}
+              onChange={setMonth}
+              required
+            />
+            <Field
+              id="schedule-weekday"
+              label="Day of week"
+              value={dayOfWeek}
+              onChange={setDayOfWeek}
+              required
+            />
+            <Field
+              id="schedule-timezone"
+              label="Timezone"
+              value={timezone}
+              onChange={setTimezone}
+              required
+            />
+          </FormRow>
+        ) : null}
         <DataTable
           rows={schedules.data ?? []}
           rowKey={(row) => row.id}
@@ -227,27 +231,31 @@ export function SchedulesTab({ server }: { server: ServerView }) {
                   >
                     Tasks
                   </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={execute.isPending}
-                    onClick={() => execute.mutate(row.id)}
-                  >
-                    Run now
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={toggleActive.isPending}
-                    onClick={() =>
-                      toggleActive.mutate({
-                        schedule: row.id,
-                        active: row.active,
-                      })
-                    }
-                  >
-                    {row.active ? "Disable" : "Enable"}
-                  </Button>
+                  {access.can("schedule.update") ? (
+                    <>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={execute.isPending}
+                        onClick={() => execute.mutate(row.id)}
+                      >
+                        Run now
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={toggleActive.isPending}
+                        onClick={() =>
+                          toggleActive.mutate({
+                            schedule: row.id,
+                            active: row.active,
+                          })
+                        }
+                      >
+                        {row.active ? "Disable" : "Enable"}
+                      </Button>
+                    </>
+                  ) : null}
                   <Button
                     variant="outline"
                     size="sm"
@@ -256,32 +264,36 @@ export function SchedulesTab({ server }: { server: ServerView }) {
                   >
                     Export
                   </Button>
-                  <Button
-                    variant="destructive"
-                    size="sm"
-                    disabled={remove.isPending}
-                    onClick={() => remove.mutate(row.id)}
-                  >
-                    Delete
-                  </Button>
+                  {access.can("schedule.delete") ? (
+                    <Button
+                      variant="destructive"
+                      size="sm"
+                      disabled={remove.isPending}
+                      onClick={() => remove.mutate(row.id)}
+                    >
+                      Delete
+                    </Button>
+                  ) : null}
                 </span>
               ),
             },
           ]}
         />
-        <FormRow
-          submit="Import from URL"
-          pending={importSchedule.isPending}
-          onSubmit={() => importSchedule.mutate(undefined)}
-        >
-          <Field
-            id="schedule-import-url"
-            label="Schedule document URL"
-            value={importUrl}
-            onChange={setImportUrl}
-            required
-          />
-        </FormRow>
+        {access.can("schedule.create") ? (
+          <FormRow
+            submit="Import from URL"
+            pending={importSchedule.isPending}
+            onSubmit={() => importSchedule.mutate(undefined)}
+          >
+            <Field
+              id="schedule-import-url"
+              label="Schedule document URL"
+              value={importUrl}
+              onChange={setImportUrl}
+              required
+            />
+          </FormRow>
+        ) : null}
         {exported ? (
           <pre className="max-h-64 overflow-auto rounded-md bg-muted p-3 text-xs">
             {exported}
@@ -294,44 +306,46 @@ export function SchedulesTab({ server }: { server: ServerView }) {
           title={`Tasks for ${selected.name}`}
           error={createTask.error ?? removeTask.error}
         >
-          <FormRow
-            submit="Add task"
-            pending={createTask.isPending}
-            onSubmit={() => createTask.mutate(undefined)}
-          >
-            <div className="flex flex-col gap-1.5">
-              <label
-                htmlFor="schedule-task-action"
-                className="text-sm font-medium"
-              >
-                Action
-              </label>
-              <SelectInput
-                id="schedule-task-action"
-                value={taskAction}
-                onChange={setTaskAction}
-                className="w-44"
-              >
-                <SelectOption value="power">power</SelectOption>
-                <SelectOption value="command">command</SelectOption>
-                <SelectOption value="delete_files">delete_files</SelectOption>
-                <SelectOption value="backup">backup</SelectOption>
-              </SelectInput>
-            </div>
-            <Field
-              id="schedule-task-payload"
-              label="Payload"
-              value={taskPayload}
-              onChange={setTaskPayload}
-            />
-            <Field
-              id="schedule-task-offset"
-              label="Offset (seconds)"
-              type="number"
-              value={taskOffset}
-              onChange={setTaskOffset}
-            />
-          </FormRow>
+          {access.can("schedule.update") ? (
+            <FormRow
+              submit="Add task"
+              pending={createTask.isPending}
+              onSubmit={() => createTask.mutate(undefined)}
+            >
+              <div className="flex flex-col gap-1.5">
+                <label
+                  htmlFor="schedule-task-action"
+                  className="text-sm font-medium"
+                >
+                  Action
+                </label>
+                <SelectInput
+                  id="schedule-task-action"
+                  value={taskAction}
+                  onChange={setTaskAction}
+                  className="w-44"
+                >
+                  <SelectOption value="power">power</SelectOption>
+                  <SelectOption value="command">command</SelectOption>
+                  <SelectOption value="delete_files">delete_files</SelectOption>
+                  <SelectOption value="backup">backup</SelectOption>
+                </SelectInput>
+              </div>
+              <Field
+                id="schedule-task-payload"
+                label="Payload"
+                value={taskPayload}
+                onChange={setTaskPayload}
+              />
+              <Field
+                id="schedule-task-offset"
+                label="Offset (seconds)"
+                type="number"
+                value={taskOffset}
+                onChange={setTaskOffset}
+              />
+            </FormRow>
+          ) : null}
           <DataTable
             rows={selected.tasks}
             rowKey={(row) => row.id}
@@ -343,16 +357,17 @@ export function SchedulesTab({ server }: { server: ServerView }) {
               { header: "Offset", render: (row) => row.offset },
               {
                 header: "",
-                render: (row) => (
-                  <Button
-                    variant="destructive"
-                    size="sm"
-                    disabled={removeTask.isPending}
-                    onClick={() => removeTask.mutate(row.id)}
-                  >
-                    Delete
-                  </Button>
-                ),
+                render: (row) =>
+                  access.can("schedule.update") ? (
+                    <Button
+                      variant="destructive"
+                      size="sm"
+                      disabled={removeTask.isPending}
+                      onClick={() => removeTask.mutate(row.id)}
+                    >
+                      Delete
+                    </Button>
+                  ) : null,
               },
             ]}
           />

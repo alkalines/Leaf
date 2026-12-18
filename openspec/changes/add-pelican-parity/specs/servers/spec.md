@@ -168,6 +168,21 @@ The server detail interface SHALL offer tabs for console, files, backups, schedu
 - **WHEN** a subuser without backup permission opens the server
 - **THEN** the backups tab is absent
 
+### Requirement: Caller access on a server
+The panel SHALL report the caller's effective permissions on a server, and whether the caller holds every permission as the owner or an administrator, so interfaces can hide controls the caller lacks permission for. A caller who cannot see the server SHALL receive 404.
+
+#### Scenario: Subuser sees only the granted permissions
+- **WHEN** a subuser granted file read asks for their access on the server
+- **THEN** the response lists file read and websocket connect, omits backup read, and does not report full access
+
+#### Scenario: Owner and administrator hold everything
+- **WHEN** the owner or an administrator with server update asks for their access
+- **THEN** the response reports full access and every server permission
+
+#### Scenario: Stranger gets not found
+- **WHEN** an account with no access to the server asks for its access
+- **THEN** the response is 404
+
 ## MODIFIED Requirements
 
 ### Requirement: Server record

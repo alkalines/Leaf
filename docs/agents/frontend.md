@@ -33,10 +33,10 @@ src/
 - `_app.tsx`: authenticated guard via `GET /users/me`; chooses `AppShell` or `AdminShell` from the pathname
 - `_app/index.tsx`: dashboard with operational metric cards (servers up, errors, stopped, notifications) and recent servers
 - `_app/servers/index.tsx`: table + "New server" dialog
-- `_app/servers/$serverId.tsx`: tabs Overview (power + charts via WS), Console (xterm via WS; VM shows the noVNC placeholder), Settings, and lifecycle/infrastructure tools
+- `_app/servers/$serverId.tsx`: tabs Overview (power + charts via WS), Console (xterm via WS; VM shows the noVNC placeholder), Settings, Allocations, Webhooks, Transfers, and the lifecycle, infrastructure, and parity tools. `features/servers/access.tsx` loads the caller's permissions on the server from `GET /servers/{id}/access` and provides them to every tab; `features/servers/detail/tabs.ts` decides which tabs a caller sees, and each tab hides the controls the caller lacks permission for. The backend still enforces every permission.
 - `_app/settings/*`: account, security, appearance, and organizations views with link navigation (no tabs)
 - `_app/organization/$slug/$view.tsx`: organization settings, people, and roles with link navigation (no tabs)
-- `_app/admin.tsx` and `_app/admin/*`: dedicated admin shell guarded by permissions; the admin overview shows operational metrics, General Settings and Platform use stacked sections instead of tabs, and Media splits into `/admin/media/templates`, `/admin/media/isos`, and `/admin/media/groups`
+- `_app/admin.tsx` and `_app/admin/*`: dedicated admin shell guarded by permissions; the admin overview shows operational metrics, General Settings and Platform use stacked sections instead of tabs, and Media splits into `/admin/media/templates`, `/admin/media/isos`, and `/admin/media/groups`; Nodes lists at `/admin/nodes` and opens one node at `/admin/nodes/$nodeId` (overview, configuration, diagnostics, allocations, bulk server actions, transfer batches), with every section and control gated by the caller's node and allocation permissions
 - `_app/account.tsx`, `_app/organization/index.tsx`, `_app/admin/volumes.tsx`, `_app/admin/media/index.tsx`: redirects kept for old links
 
 ## Testing

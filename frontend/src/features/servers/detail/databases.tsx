@@ -16,9 +16,11 @@ import {
   useList,
   useText,
 } from "@/features/admin/kit"
+import { useServerAccess } from "@/features/servers/access"
 
 /// Databases provisioned for one server on its database hosts.
 export function DatabasesTab({ server }: { server: ServerView }) {
+  const access = useServerAccess()
   const [name, setName] = useText()
   const [remote, setRemote] = useText("%")
   const [maxConnections, setMaxConnections] = useText()
@@ -68,38 +70,40 @@ export function DatabasesTab({ server }: { server: ServerView }) {
 
   return (
     <Section title="Databases" error={failure}>
-      <FormRow
-        submit="Create database"
-        pending={create.isPending}
-        onSubmit={() => create.mutate(undefined)}
-      >
-        <Field
-          id="database-name"
-          label="Name (optional)"
-          value={name}
-          onChange={setName}
-        />
-        <Field
-          id="database-remote"
-          label="Remote access"
-          value={remote}
-          onChange={setRemote}
-          required
-        />
-        <Field
-          id="database-max-connections"
-          label="Max connections (optional)"
-          type="number"
-          value={maxConnections}
-          onChange={setMaxConnections}
-        />
-        <Field
-          id="database-host"
-          label="Host id (optional)"
-          value={host}
-          onChange={setHost}
-        />
-      </FormRow>
+      {access.can("database.create") ? (
+        <FormRow
+          submit="Create database"
+          pending={create.isPending}
+          onSubmit={() => create.mutate(undefined)}
+        >
+          <Field
+            id="database-name"
+            label="Name (optional)"
+            value={name}
+            onChange={setName}
+          />
+          <Field
+            id="database-remote"
+            label="Remote access"
+            value={remote}
+            onChange={setRemote}
+            required
+          />
+          <Field
+            id="database-max-connections"
+            label="Max connections (optional)"
+            type="number"
+            value={maxConnections}
+            onChange={setMaxConnections}
+          />
+          <Field
+            id="database-host"
+            label="Host id (optional)"
+            value={host}
+            onChange={setHost}
+          />
+        </FormRow>
+      ) : null}
       <DataTable
         rows={databases.data ?? []}
         rowKey={(row) => row.id}
@@ -117,22 +121,26 @@ export function DatabasesTab({ server }: { server: ServerView }) {
             header: "",
             render: (row) => (
               <span className="flex flex-wrap gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={rotate.isPending}
-                  onClick={() => rotate.mutate(row.id)}
-                >
-                  Rotate password
-                </Button>
-                <Button
-                  variant="destructive"
-                  size="sm"
-                  disabled={remove.isPending}
-                  onClick={() => remove.mutate(row.id)}
-                >
-                  Delete
-                </Button>
+                {access.can("database.update") ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={rotate.isPending}
+                    onClick={() => rotate.mutate(row.id)}
+                  >
+                    Rotate password
+                  </Button>
+                ) : null}
+                {access.can("database.delete") ? (
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    disabled={remove.isPending}
+                    onClick={() => remove.mutate(row.id)}
+                  >
+                    Delete
+                  </Button>
+                ) : null}
               </span>
             ),
           },
