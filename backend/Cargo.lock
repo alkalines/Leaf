@@ -310,6 +310,7 @@ dependencies = [
  "leaf-kernel",
  "rand 0.10.5",
  "serde",
+ "serde_json",
  "tokio",
  "workspace-hack",
 ]
@@ -318,14 +319,17 @@ dependencies = [
 name = "app-api-keys"
 version = "0.1.0"
 dependencies = [
+ "app-operations",
  "base64 0.23.1",
  "domain-access",
  "domain-api-keys",
+ "domain-operations",
  "domain-organizations",
  "domain-users",
  "jiff 1.1.1",
  "leaf-kernel",
  "rand 0.10.5",
+ "serde_json",
  "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
@@ -337,8 +341,10 @@ name = "app-auth"
 version = "0.1.0"
 dependencies = [
  "app-notifications",
+ "app-operations",
  "async-trait",
  "domain-notifications",
+ "domain-operations",
  "domain-sessions",
  "domain-users",
  "futures",
@@ -346,6 +352,7 @@ dependencies = [
  "leaf-kernel",
  "rand 0.10.5",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "uuid",

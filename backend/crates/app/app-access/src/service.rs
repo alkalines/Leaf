@@ -9,6 +9,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use app_operations::{ActivityDraft, ActivitySink, ActivitySubject};
 use domain_access::{Permission, PermissionSet, ROOT_ADMIN_ROLE_NAME, Role, RoleRepository};
 use domain_users::UserRepository;
 use leaf_kernel::error::DomainError;
@@ -43,13 +44,38 @@ pub struct RoleChanges {
 pub struct AccessService {
     roles: Arc<dyn RoleRepository>,
     users: Arc<dyn UserRepository>,
+    activity: Arc<dyn ActivitySink>,
 }
 
 impl AccessService {
     /// Assemble the service over its ports.
     #[must_use]
-    pub fn new(roles: Arc<dyn RoleRepository>, users: Arc<dyn UserRepository>) -> Self {
-        Self { roles, users }
+    pub fn new(
+        roles: Arc<dyn RoleRepository>,
+        users: Arc<dyn UserRepository>,
+        activity: Arc<dyn ActivitySink>,
+    ) -> Self {
+        Self {
+            roles,
+            users,
+            activity,
+        }
+    }
+
+    async fn record_activity(
+        &self,
+        actor: UserId,
+        event: &str,
+        subjects: Vec<ActivitySubject>,
+        properties: serde_json::Value,
+    ) -> Result<(), DomainError> {
+        self.activity
+            .record(
+                ActivityDraft::new(event, subjects)
+                    .with_actor(actor)
+                    .with_properties(properties),
+            )
+            .await
     }
 
     /// Create a role. The Root Admin grant is refused: only the built-in
@@ -59,7 +85,7 @@ impl AccessService {
     ///
     /// Returns `422` for a blank name, `403` when the role would grant Root
     /// Admin, and `409` when the name is already taken.
-    pub async fn create_role(&self, new_role: NewRole) -> Result<Role, DomainError> {
+    pub async fn create_role(&self, actor: UserId, new_role: NewRole) -> Result<Role, DomainError> {
         refuse_root_grant(&new_role.permissions)?;
         let role = Role::new(
             RoleId::new(),
@@ -68,6 +94,16 @@ impl AccessService {
             new_role.node_ids,
         )?;
         self.roles.create(&role).await?;
+        self.record_activity(
+            actor,
+            "role:create",
+            vec![ActivitySubject::user(actor)],
+            serde_json::json!({
+                "role": role.id().to_string(),
+                "name": role.name(),
+            }),
+        )
+        .await?;
         Ok(role)
     }
 
@@ -99,7 +135,12 @@ impl AccessService {
     /// Returns `404` when no such role exists, `403` when renaming the
     /// built-in Root Admin role, changing its grants or restriction, or
     /// granting Root Admin, and `422`/`409` for a blank or taken name.
-    pub async fn update_role(&self, id: RoleId, changes: RoleChanges) -> Result<Role, DomainError> {
+    pub async fn update_role(
+        &self,
+        actor: UserId,
+        id: RoleId,
+        changes: RoleChanges,
+    ) -> Result<Role, DomainError> {
         let mut role = self.get_role(id).await?;
 
         if role.is_root_admin() && (changes.permissions.is_some() || changes.node_ids.is_some()) {
@@ -118,6 +159,16 @@ impl AccessService {
             role.set_node_ids(node_ids);
         }
         self.roles.update(&role).await?;
+        self.record_activity(
+            actor,
+            "role:update",
+            vec![ActivitySubject::user(actor)],
+            serde_json::json!({
+                "role": role.id().to_string(),
+                "name": role.name(),
+            }),
+        )
+        .await?;
         Ok(role)
     }
 
@@ -127,7 +178,7 @@ impl AccessService {
     ///
     /// Returns `404` when no such role exists, `403` for the built-in Root
     /// Admin role, and `409` while the role is still assigned to a user.
-    pub async fn delete_role(&self, id: RoleId) -> Result<(), DomainError> {
+    pub async fn delete_role(&self, actor: UserId, id: RoleId) -> Result<(), DomainError> {
         let role = self.get_role(id).await?;
 
         if role.is_root_admin() {
@@ -136,7 +187,14 @@ impl AccessService {
         if self.roles.assignment_count(id).await? > 0 {
             return Err(DomainError::conflict("role is still assigned to a user"));
         }
-        self.roles.delete(id).await
+        self.roles.delete(id).await?;
+        self.record_activity(
+            actor,
+            "role:delete",
+            vec![ActivitySubject::user(actor)],
+            serde_json::json!({ "role": id.to_string() }),
+        )
+        .await
     }
 
     /// Every role assigned to a user.
@@ -163,14 +221,26 @@ impl AccessService {
     ///
     /// Returns `404` when the user or role does not exist and `403` when the
     /// role is the Root Admin role, which the API must never assign.
-    pub async fn assign_role(&self, user_id: UserId, role_id: RoleId) -> Result<(), DomainError> {
+    pub async fn assign_role(
+        &self,
+        actor: UserId,
+        user_id: UserId,
+        role_id: RoleId,
+    ) -> Result<(), DomainError> {
         self.require_user(user_id).await?;
         let role = self.get_role(role_id).await?;
 
         if is_root_role(&role) {
             return Err(DomainError::Forbidden);
         }
-        self.roles.assign(user_id, role_id).await
+        self.roles.assign(user_id, role_id).await?;
+        self.record_activity(
+            actor,
+            "role:assign",
+            vec![ActivitySubject::user(user_id)],
+            serde_json::json!({ "role": role_id.to_string() }),
+        )
+        .await
     }
 
     /// Remove a role from a user.
@@ -179,7 +249,12 @@ impl AccessService {
     ///
     /// Returns `404` when the user or role does not exist and `403` when the
     /// removal would leave the installation without a Root Admin.
-    pub async fn unassign_role(&self, user_id: UserId, role_id: RoleId) -> Result<(), DomainError> {
+    pub async fn unassign_role(
+        &self,
+        actor: UserId,
+        user_id: UserId,
+        role_id: RoleId,
+    ) -> Result<(), DomainError> {
         self.require_user(user_id).await?;
         let role = self.get_role(role_id).await?;
 
@@ -195,7 +270,13 @@ impl AccessService {
             return Err(DomainError::Forbidden);
         }
         self.roles.unassign(user_id, role_id).await?;
-        Ok(())
+        self.record_activity(
+            actor,
+            "role:unassign",
+            vec![ActivitySubject::user(user_id)],
+            serde_json::json!({ "role": role_id.to_string() }),
+        )
+        .await
     }
 
     /// Seed the built-in Root Admin role if absent, returning it either way.

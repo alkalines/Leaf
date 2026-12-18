@@ -122,6 +122,7 @@ struct Fixture {
     mail: Arc<RecordingMailer>,
     directory: Arc<InMemoryDirectoryAuthenticator>,
     settings: Arc<InMemoryAuthSettingsRepository>,
+    activity: Arc<domain_operations::fakes::InMemoryActivityRepository>,
 }
 
 fn fixture() -> Fixture {
@@ -135,6 +136,7 @@ fn fixture() -> Fixture {
     let email_changes: Arc<dyn EmailChangeLog> = Arc::new(InMemoryEmailChangeLog::default());
     let directory = Arc::new(InMemoryDirectoryAuthenticator::default());
     let settings = Arc::new(InMemoryAuthSettingsRepository::default());
+    let activity = Arc::new(domain_operations::fakes::InMemoryActivityRepository::default());
 
     let service = AuthService::new(AuthPorts {
         users: users.clone(),
@@ -150,6 +152,10 @@ fn fixture() -> Fixture {
         settings: settings.clone(),
         cipher: Arc::new(ReverseCipher),
         clock: clock.clone(),
+        activity: Arc::new(app_operations::ActivityService::new(
+            activity.clone(),
+            clock.clone(),
+        )),
     });
 
     Fixture {
@@ -160,6 +166,7 @@ fn fixture() -> Fixture {
         mail,
         directory,
         settings,
+        activity,
     }
 }
 
@@ -214,6 +221,7 @@ fn fixture_with_captcha() -> Fixture {
     let email_changes: Arc<dyn EmailChangeLog> = Arc::new(InMemoryEmailChangeLog::default());
     let directory = fixture.directory.clone();
     let settings = fixture.settings.clone();
+    let activity = fixture.activity.clone();
     fixture.service = AuthService::new(AuthPorts {
         users,
         tokens,
@@ -227,6 +235,10 @@ fn fixture_with_captcha() -> Fixture {
         directory,
         settings,
         cipher: Arc::new(ReverseCipher),
+        activity: Arc::new(app_operations::ActivityService::new(
+            activity,
+            clock.clone(),
+        )),
         clock,
     });
     fixture
@@ -879,7 +891,12 @@ async fn externally_managed_accounts_refuse_credential_changes() {
         .expect("registers");
     fixture
         .service
-        .set_external_identity(user.id(), Some("ext-1".to_owned()), true)
+        .set_external_identity(
+            leaf_kernel::id::UserId::new(),
+            user.id(),
+            Some("ext-1".to_owned()),
+            true,
+        )
         .await
         .expect("sets");
 
@@ -916,7 +933,12 @@ async fn an_external_identifier_is_unique_and_lookup_works() {
         .expect("registers");
     fixture
         .service
-        .set_external_identity(first.id(), Some("ext-1".to_owned()), false)
+        .set_external_identity(
+            leaf_kernel::id::UserId::new(),
+            first.id(),
+            Some("ext-1".to_owned()),
+            false,
+        )
         .await
         .expect("sets");
 
@@ -940,7 +962,12 @@ async fn an_external_identifier_is_unique_and_lookup_works() {
     assert!(matches!(
         fixture
             .service
-            .set_external_identity(second.id(), Some("ext-1".to_owned()), false)
+            .set_external_identity(
+                leaf_kernel::id::UserId::new(),
+                second.id(),
+                Some("ext-1".to_owned()),
+                false,
+            )
             .await
             .expect_err("duplicate"),
         DomainError::Conflict(_)
@@ -1172,7 +1199,7 @@ async fn an_admin_password_reset_changes_the_password_and_revokes_sessions() {
 
     fixture
         .service
-        .set_password_as_admin(user.id(), "new password")
+        .set_password_as_admin(leaf_kernel::id::UserId::new(), user.id(), "new password")
         .await
         .expect("resets");
 
@@ -1208,7 +1235,11 @@ async fn an_admin_password_reset_for_an_unknown_account_is_not_found() {
 
     let error = fixture
         .service
-        .set_password_as_admin(leaf_kernel::id::UserId::new(), "new password")
+        .set_password_as_admin(
+            leaf_kernel::id::UserId::new(),
+            leaf_kernel::id::UserId::new(),
+            "new password",
+        )
         .await
         .expect_err("unknown account");
 
@@ -1430,6 +1461,7 @@ fn fixture_with_notifications(
         notification_settings.clone(),
         notification_mailer.clone(),
     ));
+    let activity = Arc::new(domain_operations::fakes::InMemoryActivityRepository::default());
     let service = AuthService::new(AuthPorts {
         users: users.clone(),
         tokens,
@@ -1444,6 +1476,10 @@ fn fixture_with_notifications(
         settings: settings.clone(),
         cipher: Arc::new(ReverseCipher),
         clock: clock.clone(),
+        activity: Arc::new(app_operations::ActivityService::new(
+            activity.clone(),
+            clock.clone(),
+        )),
     })
     .with_notifier(notifications);
     (
@@ -1455,6 +1491,7 @@ fn fixture_with_notifications(
             mail,
             directory,
             settings,
+            activity,
         },
         notification_settings,
         notification_mailer,
@@ -1539,8 +1576,49 @@ async fn notification_delivery_failure_does_not_fail_the_action() {
     fixture.users.update(&stored).await.expect("updated");
     fixture
         .service
-        .set_password_as_admin(user.id(), "reset by admin")
+        .set_password_as_admin(leaf_kernel::id::UserId::new(), user.id(), "reset by admin")
         .await
         .expect("password change succeeds when delivery fails");
     assert_eq!(notification_mailer.messages(), Vec::new());
+}
+
+#[tokio::test]
+async fn account_changes_record_activity_with_actor_and_subject() {
+    use domain_operations::{ActivityFilter, ActivityRepository as _};
+
+    let fixture = fixture();
+    let user = fixture
+        .service
+        .register("activity@example.com", "pw")
+        .await
+        .expect("registers");
+    fixture
+        .service
+        .change_username(user.id(), "pw", "renamed")
+        .await
+        .expect("renames");
+    fixture
+        .service
+        .change_email(user.id(), "pw", "new@example.com")
+        .await
+        .expect("changes email");
+
+    let records = fixture
+        .activity
+        .list(&ActivityFilter::default())
+        .await
+        .expect("listed");
+    assert_eq!(records.len(), 3);
+    assert_eq!(records[0].event(), "user:create");
+    assert_eq!(records[0].actor(), Some(user.id()));
+    assert_eq!(
+        records[0].subjects(),
+        &[domain_operations::ActivitySubject::user(user.id())]
+    );
+    assert_eq!(records[1].event(), "user:username.update");
+    assert_eq!(records[1].actor(), Some(user.id()));
+    assert_eq!(records[1].properties()["new"], "renamed");
+    assert_eq!(records[2].event(), "user:email.update");
+    assert_eq!(records[2].properties()["old"], "activity@example.com");
+    assert_eq!(records[2].properties()["new"], "new@example.com");
 }

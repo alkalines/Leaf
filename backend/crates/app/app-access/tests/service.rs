@@ -13,10 +13,18 @@ use domain_users::{Email, PasswordHash, User, UserRepository};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, RoleId, UserId};
 
+fn admin() -> UserId {
+    UserId::new()
+}
+
 fn service() -> (AccessService, Arc<InMemoryUserRepository>) {
     let users = Arc::new(InMemoryUserRepository::default());
     let roles = Arc::new(InMemoryRoleRepository::default());
-    (AccessService::new(roles, users.clone()), users)
+    let activity = Arc::new(app_operations::ActivityService::new(
+        Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
+        Arc::new(leaf_kernel::clock::SystemClock),
+    ));
+    (AccessService::new(roles, users.clone(), activity), users)
 }
 
 async fn user(repo: &InMemoryUserRepository, email: &str) -> UserId {
@@ -43,15 +51,15 @@ async fn assigning_a_role_grants_its_permissions_immediately() {
     let (service, users) = service();
     let account = user(&users, "holder@example.com").await;
     let role = service
-        .create_role(new_role(
-            "operators",
-            &[Permission::NodeList, Permission::NodeView],
-        ))
+        .create_role(
+            admin(),
+            new_role("operators", &[Permission::NodeList, Permission::NodeView]),
+        )
         .await
         .expect("create succeeds");
 
     service
-        .assign_role(account, role.id())
+        .assign_role(admin(), account, role.id())
         .await
         .expect("assign succeeds");
 
@@ -80,19 +88,19 @@ async fn the_effective_permissions_are_the_union_of_roles() {
     let (service, users) = service();
     let account = user(&users, "union@example.com").await;
     let first = service
-        .create_role(new_role("first", &[Permission::NodeList]))
+        .create_role(admin(), new_role("first", &[Permission::NodeList]))
         .await
         .expect("create succeeds");
     let second = service
-        .create_role(new_role("second", &[Permission::ServerCreate]))
+        .create_role(admin(), new_role("second", &[Permission::ServerCreate]))
         .await
         .expect("create succeeds");
     service
-        .assign_role(account, first.id())
+        .assign_role(admin(), account, first.id())
         .await
         .expect("assigns");
     service
-        .assign_role(account, second.id())
+        .assign_role(admin(), account, second.id())
         .await
         .expect("assigns");
 
@@ -110,26 +118,26 @@ async fn deleting_an_assigned_role_is_a_conflict() {
     let (service, users) = service();
     let account = user(&users, "assigned@example.com").await;
     let role = service
-        .create_role(new_role("held", &[Permission::NodeList]))
+        .create_role(admin(), new_role("held", &[Permission::NodeList]))
         .await
         .expect("create succeeds");
     service
-        .assign_role(account, role.id())
+        .assign_role(admin(), account, role.id())
         .await
         .expect("assigns");
 
     let error = service
-        .delete_role(role.id())
+        .delete_role(admin(), role.id())
         .await
         .expect_err("an assigned role cannot be deleted");
     assert!(matches!(error, DomainError::Conflict(_)));
 
     service
-        .unassign_role(account, role.id())
+        .unassign_role(admin(), account, role.id())
         .await
         .expect("unassigns");
     service
-        .delete_role(role.id())
+        .delete_role(admin(), role.id())
         .await
         .expect("delete succeeds once free");
 }
@@ -143,13 +151,14 @@ async fn the_root_admin_role_cannot_be_deleted_renamed_or_regranted() {
         .expect("seed succeeds");
 
     let error = service
-        .delete_role(root.id())
+        .delete_role(admin(), root.id())
         .await
         .expect_err("the Root Admin role cannot be deleted");
     assert!(matches!(error, DomainError::Forbidden));
 
     let error = service
         .update_role(
+            admin(),
             root.id(),
             RoleChanges {
                 name: Some("Superuser".to_owned()),
@@ -163,6 +172,7 @@ async fn the_root_admin_role_cannot_be_deleted_renamed_or_regranted() {
 
     let error = service
         .update_role(
+            admin(),
             root.id(),
             RoleChanges {
                 name: None,
@@ -207,7 +217,7 @@ async fn assigning_root_admin_through_the_api_is_refused() {
         .expect("seed succeeds");
 
     let error = service
-        .assign_role(account, root.id())
+        .assign_role(admin(), account, root.id())
         .await
         .expect_err("the API must never assign Root Admin");
     assert!(matches!(error, DomainError::Forbidden));
@@ -217,7 +227,7 @@ async fn assigning_root_admin_through_the_api_is_refused() {
 async fn creating_a_role_granting_root_admin_is_refused() {
     let (service, _users) = service();
     let error = service
-        .create_role(new_role("impostor", &[Permission::RootAdmin]))
+        .create_role(admin(), new_role("impostor", &[Permission::RootAdmin]))
         .await
         .expect_err("only the built-in role may grant Root Admin");
     assert!(matches!(error, DomainError::Forbidden));
@@ -238,7 +248,7 @@ async fn the_last_root_admin_cannot_be_demoted() {
         .expect("assigns");
 
     let error = service
-        .unassign_role(sole, root.id())
+        .unassign_role(admin(), sole, root.id())
         .await
         .expect_err("the last Root Admin cannot be demoted");
     assert!(matches!(error, DomainError::Forbidden));
@@ -249,7 +259,7 @@ async fn the_last_root_admin_cannot_be_demoted() {
         .await
         .expect("assigns");
     service
-        .unassign_role(sole, root.id())
+        .unassign_role(admin(), sole, root.id())
         .await
         .expect("demotion succeeds once another holder exists");
     assert_eq!(service.root_admin_count().await.expect("count"), 1);
@@ -277,15 +287,18 @@ async fn a_node_restricted_user_sees_only_their_nodes() {
     let account = user(&users, "restricted@example.com").await;
     let (mine, theirs, spare) = (NodeId::new(), NodeId::new(), NodeId::new());
     let role = service
-        .create_role(NewRole {
-            name: "scoped".to_owned(),
-            permissions: BTreeSet::from([Permission::NodeView, Permission::NodeUpdate]),
-            node_ids: Some(BTreeSet::from([mine])),
-        })
+        .create_role(
+            admin(),
+            NewRole {
+                name: "scoped".to_owned(),
+                permissions: BTreeSet::from([Permission::NodeView, Permission::NodeUpdate]),
+                node_ids: Some(BTreeSet::from([mine])),
+            },
+        )
         .await
         .expect("create succeeds");
     service
-        .assign_role(account, role.id())
+        .assign_role(admin(), account, role.id())
         .await
         .expect("assigns");
 
@@ -309,23 +322,26 @@ async fn an_unrestricted_role_lifts_the_restriction() {
     let account = user(&users, "wide@example.com").await;
     let (mine, theirs) = (NodeId::new(), NodeId::new());
     let scoped = service
-        .create_role(NewRole {
-            name: "scoped".to_owned(),
-            permissions: BTreeSet::from([Permission::NodeView]),
-            node_ids: Some(BTreeSet::from([mine])),
-        })
+        .create_role(
+            admin(),
+            NewRole {
+                name: "scoped".to_owned(),
+                permissions: BTreeSet::from([Permission::NodeView]),
+                node_ids: Some(BTreeSet::from([mine])),
+            },
+        )
         .await
         .expect("create succeeds");
     let wide = service
-        .create_role(new_role("wide", &[Permission::NodeList]))
+        .create_role(admin(), new_role("wide", &[Permission::NodeList]))
         .await
         .expect("create succeeds");
     service
-        .assign_role(account, scoped.id())
+        .assign_role(admin(), account, scoped.id())
         .await
         .expect("assigns");
     service
-        .assign_role(account, wide.id())
+        .assign_role(admin(), account, wide.id())
         .await
         .expect("assigns");
 
@@ -344,15 +360,18 @@ async fn removing_a_node_leaves_the_restriction_intact() {
     let account = user(&users, "orphaned@example.com").await;
     let (gone, present) = (NodeId::new(), NodeId::new());
     let role = service
-        .create_role(NewRole {
-            name: "scoped".to_owned(),
-            permissions: BTreeSet::from([Permission::NodeView]),
-            node_ids: Some(BTreeSet::from([gone, present])),
-        })
+        .create_role(
+            admin(),
+            NewRole {
+                name: "scoped".to_owned(),
+                permissions: BTreeSet::from([Permission::NodeView]),
+                node_ids: Some(BTreeSet::from([gone, present])),
+            },
+        )
         .await
         .expect("create succeeds");
     service
-        .assign_role(account, role.id())
+        .assign_role(admin(), account, role.id())
         .await
         .expect("assigns");
 
@@ -377,12 +396,13 @@ async fn updating_a_role_changes_its_grants_and_restriction() {
     let (service, _users) = service();
     let node = NodeId::new();
     let role = service
-        .create_role(new_role("before", &[Permission::NodeList]))
+        .create_role(admin(), new_role("before", &[Permission::NodeList]))
         .await
         .expect("create succeeds");
 
     let updated = service
         .update_role(
+            admin(),
             role.id(),
             RoleChanges {
                 name: Some("after".to_owned()),
@@ -403,19 +423,69 @@ async fn assigning_to_a_missing_user_or_role_is_not_found() {
     let (service, users) = service();
     let account = user(&users, "known@example.com").await;
     let role = service
-        .create_role(new_role("known", &[Permission::NodeList]))
+        .create_role(admin(), new_role("known", &[Permission::NodeList]))
         .await
         .expect("create succeeds");
 
     let error = service
-        .assign_role(UserId::new(), role.id())
+        .assign_role(admin(), UserId::new(), role.id())
         .await
         .expect_err("a missing user cannot receive a role");
     assert!(matches!(error, DomainError::NotFound { .. }));
 
     let error = service
-        .assign_role(account, RoleId::new())
+        .assign_role(admin(), account, RoleId::new())
         .await
         .expect_err("a missing role cannot be assigned");
     assert!(matches!(error, DomainError::NotFound { .. }));
+}
+
+#[tokio::test]
+async fn role_changes_record_activity_with_actor_and_subjects() {
+    use domain_operations::{ActivityFilter, ActivityRepository as _};
+
+    let users = Arc::new(InMemoryUserRepository::default());
+    let roles = Arc::new(InMemoryRoleRepository::default());
+    let activity = Arc::new(domain_operations::fakes::InMemoryActivityRepository::default());
+    let service = AccessService::new(
+        roles,
+        users.clone(),
+        Arc::new(app_operations::ActivityService::new(
+            activity.clone(),
+            Arc::new(leaf_kernel::clock::SystemClock),
+        )),
+    );
+    let actor = admin();
+    let account = user(&users, "target@example.com").await;
+    let role = service
+        .create_role(actor, new_role("audited", &[Permission::NodeList]))
+        .await
+        .expect("created");
+    service
+        .assign_role(actor, account, role.id())
+        .await
+        .expect("assigned");
+    service
+        .unassign_role(actor, account, role.id())
+        .await
+        .expect("unassigned");
+
+    let records = activity
+        .list(&ActivityFilter::default())
+        .await
+        .expect("listed");
+    assert_eq!(records.len(), 3);
+    assert_eq!(records[0].event(), "role:create");
+    assert_eq!(records[0].actor(), Some(actor));
+    assert_eq!(
+        records[0].subjects(),
+        &[domain_operations::ActivitySubject::user(actor)]
+    );
+    assert_eq!(records[1].event(), "role:assign");
+    assert_eq!(records[1].actor(), Some(actor));
+    assert_eq!(
+        records[1].subjects(),
+        &[domain_operations::ActivitySubject::user(account)]
+    );
+    assert_eq!(records[2].event(), "role:unassign");
 }

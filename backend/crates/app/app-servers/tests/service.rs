@@ -98,6 +98,8 @@ struct Fixture {
     logs: Arc<domain_operations::fakes::InMemoryAuditLogRepository>,
     passthrough: Arc<domain_platform::ports::InMemoryPassthroughDeviceRepository>,
     notifier: Arc<domain_notifications::fakes::RecordingNotifier>,
+    activity: Arc<domain_operations::fakes::InMemoryActivityRepository>,
+    activity_service: Arc<app_operations::ActivityService>,
 }
 
 async fn fixture(node_status: NodeStatus) -> Fixture {
@@ -119,6 +121,11 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
     let hosts = Arc::new(domain_backups::fakes::InMemoryBackupHostRepository::default());
 
     let notifier = Arc::new(domain_notifications::fakes::RecordingNotifier::default());
+    let activity = Arc::new(domain_operations::fakes::InMemoryActivityRepository::default());
+    let activity_service = Arc::new(app_operations::ActivityService::new(
+        activity.clone(),
+        Arc::new(leaf_kernel::clock::SystemClock),
+    ));
     let service = ServerService::new(
         servers.clone(),
         nodes.clone(),
@@ -132,10 +139,7 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         vpcs.clone(),
         logs.clone(),
         passthrough.clone(),
-        Arc::new(app_operations::ActivityService::new(
-            Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
-            Arc::new(leaf_kernel::clock::SystemClock),
-        )),
+        activity_service.clone(),
         backups.clone(),
         restores.clone(),
     );
@@ -151,9 +155,9 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         restores.clone(),
         hosts.clone(),
         Arc::new(leaf_kernel::fakes::ReverseCipher),
+        activity_service.clone(),
     )
     .with_notifier(notifier.clone());
-
     Fixture {
         service,
         provisioning,
@@ -170,6 +174,8 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         logs,
         passthrough,
         notifier,
+        activity,
+        activity_service,
     }
 }
 
@@ -416,6 +422,7 @@ async fn a_failed_provisioning_records_the_reason() {
         fixture.restores.clone(),
         fixture.hosts.clone(),
         Arc::new(leaf_kernel::fakes::ReverseCipher),
+        fixture.activity_service.clone(),
     );
 
     provisioning
@@ -539,6 +546,7 @@ async fn a_failed_deletion_leaves_the_server_in_error() {
         fixture.restores.clone(),
         fixture.hosts.clone(),
         Arc::new(leaf_kernel::fakes::ReverseCipher),
+        fixture.activity_service.clone(),
     );
     provisioning
         .run(Job::Delete {
@@ -719,6 +727,7 @@ async fn a_failed_power_action_leaves_the_server_in_error() {
         fixture.restores.clone(),
         fixture.hosts.clone(),
         Arc::new(leaf_kernel::fakes::ReverseCipher),
+        fixture.activity_service.clone(),
     );
     provisioning
         .run(Job::Power {
@@ -1527,6 +1536,7 @@ async fn the_worker_closes_the_restore_task_with_the_outcome() {
         fixture.restores.clone(),
         fixture.hosts.clone(),
         Arc::new(leaf_kernel::fakes::ReverseCipher),
+        fixture.activity_service.clone(),
     );
 
     provisioning
@@ -1580,6 +1590,7 @@ async fn the_worker_records_the_application_only_when_the_installer_succeeds() {
         fixture.restores.clone(),
         fixture.hosts.clone(),
         Arc::new(leaf_kernel::fakes::ReverseCipher),
+        fixture.activity_service.clone(),
     );
 
     provisioning
@@ -1608,7 +1619,7 @@ async fn the_worker_records_the_application_only_when_the_installer_succeeds() {
 
 #[tokio::test]
 async fn a_completed_migration_records_an_activity_entry() {
-    use domain_operations::AuditLogRepository as _;
+    use domain_operations::{ActivityFilter, ActivityRepository as _, AuditLogRepository as _};
     let fixture = fixture(NodeStatus::Online).await;
     let actor = owner();
     let source = fixture.nodes.list().await.expect("lists")[0].id();
@@ -1646,6 +1657,19 @@ async fn a_completed_migration_records_an_activity_entry() {
         logs.iter()
             .any(|entry| entry.action() == "migrate server completed"),
         "{logs:?}"
+    );
+    let activity = fixture
+        .activity
+        .list(&ActivityFilter::default())
+        .await
+        .expect("activity");
+    let record = activity
+        .iter()
+        .find(|record| record.event() == "server:migrate.complete")
+        .expect("migration completion recorded");
+    assert_eq!(
+        record.subjects(),
+        &[domain_operations::ActivitySubject::server(server.id())]
     );
 }
 
@@ -2266,4 +2290,96 @@ async fn recover_interrupted_restores_marks_records_and_servers_failed() {
         "{:?}",
         server.error_reason()
     );
+}
+
+#[tokio::test]
+async fn server_lifecycle_changes_record_activity_with_actor_and_subject() {
+    use domain_operations::{ActivityFilter, ActivityRepository as _};
+
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let server = provisioned(actor.user_id, node);
+    fixture.servers.create(&server).await.expect("stored");
+
+    fixture
+        .service
+        .set_notes_and_tags(actor.clone(), server.id(), Some("note".to_owned()), None)
+        .await
+        .expect("notes updated");
+
+    let records = fixture
+        .activity
+        .list(&ActivityFilter::default())
+        .await
+        .expect("listed");
+    let record = records
+        .iter()
+        .find(|record| record.event() == "server:notes.update")
+        .expect("notes activity recorded");
+    assert_eq!(record.actor(), Some(actor.user_id));
+    assert_eq!(
+        record.subjects(),
+        &[domain_operations::ActivitySubject::server(server.id())]
+    );
+    assert_eq!(record.properties()["notes"], "note");
+}
+
+#[tokio::test]
+async fn batch_transfers_record_activity_with_actor_and_subjects() {
+    use domain_operations::{ActivityFilter, ActivityRepository as _};
+
+    let fixture = fixture(NodeStatus::Online).await;
+    let source = fixture.nodes.list().await.expect("lists")[0].id();
+    let target = Node::new(
+        NodeId::new(),
+        "node-b".to_owned(),
+        "10.0.0.6".to_owned(),
+        7171,
+        "rack-b".to_owned(),
+        NodeStatus::Online,
+    )
+    .expect("a valid node");
+    fixture.nodes.create(&target).await.expect("stored");
+    let actor = owner();
+    let server = provisioned(actor.user_id, source);
+    fixture.servers.create(&server).await.expect("stored");
+    let transfer_repo = Arc::new(domain_servers::fakes::InMemoryTransferRepository::default());
+    let transfers = app_servers::transfer::TransferService::new(
+        fixture.servers.clone(),
+        fixture.nodes.clone(),
+        transfer_repo,
+        fixture.gateway.clone(),
+        fixture.activity_service.clone(),
+        Arc::new(leaf_kernel::clock::SystemClock),
+    );
+    let admin_actor = admin();
+    let batch = transfers
+        .start_batch(&admin_actor, source, target.id(), vec![server.id()])
+        .await
+        .expect("started");
+    transfers
+        .cancel_batch(&admin_actor, batch.id())
+        .await
+        .expect("cancelled");
+
+    let records = fixture
+        .activity
+        .list(&ActivityFilter::default())
+        .await
+        .expect("listed");
+    let start = records
+        .iter()
+        .find(|record| record.event() == "server:transfer.batch")
+        .expect("batch start recorded");
+    assert_eq!(start.actor(), Some(admin_actor.user_id));
+    assert_eq!(
+        start.subjects(),
+        &[domain_operations::ActivitySubject::server(server.id())]
+    );
+    let cancel = records
+        .iter()
+        .find(|record| record.event() == "server:transfer.batch.cancel")
+        .expect("batch cancel recorded");
+    assert_eq!(cancel.actor(), Some(admin_actor.user_id));
 }

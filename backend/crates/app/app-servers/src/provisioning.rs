@@ -8,6 +8,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use app_operations::{ActivityDraft, ActivitySink};
+
 use domain_backups::{
     BackupHostRepository, BackupId, BackupRepository, RestoreRecord, RestoreRepository,
     RestoreStatus,
@@ -56,6 +58,7 @@ pub struct ProvisioningService {
     applications: Arc<dyn domain_platform::tools_ports::ApplicationStore>,
     clock: Arc<dyn leaf_kernel::clock::Clock>,
     notifier: Option<Arc<dyn Notifier>>,
+    activity: Arc<dyn ActivitySink>,
 }
 
 impl ProvisioningService {
@@ -77,6 +80,7 @@ impl ProvisioningService {
         restores: Arc<dyn RestoreRepository>,
         hosts: Arc<dyn BackupHostRepository>,
         cipher: Arc<dyn SecretCipher>,
+        activity: Arc<dyn ActivitySink>,
     ) -> Self {
         Self {
             servers,
@@ -91,6 +95,7 @@ impl ProvisioningService {
             applications,
             clock,
             notifier: None,
+            activity,
         }
     }
 
@@ -145,6 +150,23 @@ impl ProvisioningService {
             self.clock.now(),
         )?;
         self.logs.append(&entry).await
+    }
+
+    async fn record_activity(
+        &self,
+        event: &str,
+        server: ServerId,
+        properties: serde_json::Value,
+    ) -> Result<(), DomainError> {
+        self.activity
+            .record(
+                ActivityDraft::new(
+                    event,
+                    vec![domain_operations::ActivitySubject::server(server)],
+                )
+                .with_properties(properties),
+            )
+            .await
     }
 
     /// Execute one job.
@@ -595,16 +617,29 @@ impl ProvisioningService {
                     serde_json::json!({ "live": live }),
                     true,
                 )
+                .await?;
+                self.record_activity(
+                    "server:migrate.complete",
+                    id,
+                    serde_json::json!({ "live": live }),
+                )
                 .await
             }
             Err(error) => {
                 stored.fail_migrate(error.to_string());
                 self.servers.update(&stored).await?;
+                let reason = error.to_string();
                 self.audit(
                     "migrate server failed",
                     &id.to_string(),
-                    serde_json::json!({ "live": live, "reason": error.to_string() }),
+                    serde_json::json!({ "live": live, "reason": reason }),
                     false,
+                )
+                .await?;
+                self.record_activity(
+                    "server:migrate.fail",
+                    id,
+                    serde_json::json!({ "live": live, "reason": reason }),
                 )
                 .await
             }

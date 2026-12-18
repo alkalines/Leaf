@@ -366,6 +366,7 @@ impl BackupService {
     /// destination without a bucket.
     pub async fn create_destination(
         &self,
+        actor: UserId,
         new: NewBackupServer,
     ) -> Result<BackupServer, DomainError> {
         let mut destination = BackupServer::new(
@@ -381,6 +382,15 @@ impl BackupService {
             destination.add_node(node);
         }
         self.destinations.create(&destination).await?;
+        self.record_admin_activity(
+            actor,
+            "admin:backup_destination.create",
+            serde_json::json!({
+                "destination": destination.id().to_string(),
+                "name": destination.name(),
+            }),
+        )
+        .await?;
         Ok(destination)
     }
 
@@ -398,8 +408,18 @@ impl BackupService {
     /// # Errors
     ///
     /// Returns [`DomainError::NotFound`] for an unknown destination.
-    pub async fn delete_destination(&self, id: BackupServerId) -> Result<(), DomainError> {
-        self.destinations.delete(id).await
+    pub async fn delete_destination(
+        &self,
+        actor: UserId,
+        id: BackupServerId,
+    ) -> Result<(), DomainError> {
+        self.destinations.delete(id).await?;
+        self.record_admin_activity(
+            actor,
+            "admin:backup_destination.delete",
+            serde_json::json!({ "destination": id.to_string() }),
+        )
+        .await
     }
 
     /// Test a destination's connectivity with a real probe.
@@ -476,7 +496,11 @@ impl BackupService {
     /// Returns [`DomainError::NotFound`] for an unknown destination,
     /// [`DomainError::Validation`] for a blank name or cron, a zero rotation or
     /// limit, or a directory containing spaces.
-    pub async fn create_plan(&self, new: NewBackupPlan) -> Result<BackupPlan, DomainError> {
+    pub async fn create_plan(
+        &self,
+        actor: UserId,
+        new: NewBackupPlan,
+    ) -> Result<BackupPlan, DomainError> {
         let destination = self
             .destinations
             .find_by_id(new.target)
@@ -506,6 +530,15 @@ impl BackupService {
         )?;
         plan.set_limits(new.backup_limit, new.restore_limit)?;
         self.plans.create(&plan).await?;
+        self.record_admin_activity(
+            actor,
+            "admin:backup_plan.create",
+            serde_json::json!({
+                "plan": plan.id().to_string(),
+                "name": plan.name(),
+            }),
+        )
+        .await?;
         Ok(plan)
     }
 
@@ -523,8 +556,14 @@ impl BackupService {
     /// # Errors
     ///
     /// Returns [`DomainError::NotFound`] for an unknown plan.
-    pub async fn delete_plan(&self, id: BackupPlanId) -> Result<(), DomainError> {
-        self.plans.delete(id).await
+    pub async fn delete_plan(&self, actor: UserId, id: BackupPlanId) -> Result<(), DomainError> {
+        self.plans.delete(id).await?;
+        self.record_admin_activity(
+            actor,
+            "admin:backup_plan.delete",
+            serde_json::json!({ "plan": id.to_string() }),
+        )
+        .await
     }
 
     /// Record a pending manual backup of a server.
@@ -567,6 +606,17 @@ impl BackupService {
             now,
         );
         self.backups.create(&backup).await?;
+        self.record_activity(
+            created_by,
+            "backup:create",
+            server,
+            serde_json::json!({
+                "backup": backup.id().to_string(),
+                "destination": destination.to_string(),
+                "plan": plan.as_ref().map(ToString::to_string),
+            }),
+        )
+        .await?;
         Ok(backup)
     }
 
@@ -589,6 +639,16 @@ impl BackupService {
         backup.mark_successful(archive_path, size_bytes);
         self.backups.update(&backup).await?;
         self.rotate(backup.server_id()).await?;
+        self.record_activity(
+            backup.created_by(),
+            "backup:complete",
+            backup.server_id(),
+            serde_json::json!({
+                "backup": backup.id().to_string(),
+                "size_bytes": backup.size_bytes(),
+            }),
+        )
+        .await?;
         self.notify_backup_completed(&backup).await;
         Ok(backup)
     }
@@ -604,8 +664,19 @@ impl BackupService {
             .find_by_id(id)
             .await?
             .ok_or_else(|| DomainError::not_found("backup"))?;
+        let reason_text = reason.clone();
         backup.mark_failed(reason);
         self.backups.update(&backup).await?;
+        self.record_activity(
+            backup.created_by(),
+            "backup:fail",
+            backup.server_id(),
+            serde_json::json!({
+                "backup": backup.id().to_string(),
+                "reason": reason_text,
+            }),
+        )
+        .await?;
         Ok(backup)
     }
 
@@ -703,6 +774,13 @@ impl BackupService {
             self.notify_restore(&server, Err(reason)).await;
             return Err(error);
         }
+        self.record_activity(
+            backup.created_by(),
+            "backup:restore",
+            backup.server_id(),
+            serde_json::json!({ "backup": id.to_string() }),
+        )
+        .await?;
         Ok(backup)
     }
 
@@ -745,12 +823,22 @@ impl BackupService {
     /// Returns [`DomainError::Validation`] for a blank location.
     pub async fn record_panel_backup(
         &self,
+        actor: UserId,
         location: String,
         size_bytes: u64,
         now: jiff::Timestamp,
     ) -> Result<PanelDatabaseBackup, DomainError> {
         let record = PanelDatabaseBackup::new(location, size_bytes, now)?;
         self.backups.record_panel_backup(&record).await?;
+        self.record_admin_activity(
+            actor,
+            "admin:panel_backup.create",
+            serde_json::json!({
+                "location": &record.location,
+                "size_bytes": record.size_bytes,
+            }),
+        )
+        .await?;
         Ok(record)
     }
 
@@ -802,6 +890,7 @@ impl BackupService {
             .await?
             .map(|stored| stored.name().to_owned());
         let mut removed = 0;
+        let mut changed = false;
         for mut backup in self.backups.list_by_server(server).await? {
             if keep_successful && backup.is_successful() {
                 if backup.server_name().is_none()
@@ -811,10 +900,24 @@ impl BackupService {
                 }
                 backup.mark_orphaned();
                 self.backups.update(&backup).await?;
+                changed = true;
                 continue;
             }
             self.backups.delete(backup.id()).await?;
             removed += 1;
+            changed = true;
+        }
+        if changed {
+            self.record_activity(
+                None,
+                "backup:delete",
+                server,
+                serde_json::json!({
+                    "keep_successful": keep_successful,
+                    "removed": removed,
+                }),
+            )
+            .await?;
         }
         Ok(removed)
     }
@@ -850,6 +953,21 @@ impl BackupService {
             draft = draft.with_actor(actor);
         }
         self.activity.record(draft).await
+    }
+
+    async fn record_admin_activity(
+        &self,
+        actor: UserId,
+        event: &str,
+        properties: serde_json::Value,
+    ) -> Result<(), DomainError> {
+        self.activity
+            .record(
+                ActivityDraft::new(event, vec![app_operations::ActivitySubject::user(actor)])
+                    .with_actor(actor)
+                    .with_properties(properties),
+            )
+            .await
     }
 
     fn encrypt_configuration(
@@ -917,6 +1035,15 @@ impl BackupService {
         let ciphertext = self.encrypt_configuration(&new.configuration)?;
         let host = BackupHost::new(BackupHostId::new(), new.name, schema, ciphertext, new.nodes)?;
         self.hosts.create(&host).await?;
+        self.record_admin_activity(
+            actor.user_id,
+            "admin:backup_host.create",
+            serde_json::json!({
+                "host": host.id().to_string(),
+                "name": host.name(),
+            }),
+        )
+        .await?;
         Ok(host)
     }
 
@@ -996,6 +1123,15 @@ impl BackupService {
             host.set_nodes(nodes);
         }
         self.hosts.update(&host).await?;
+        self.record_admin_activity(
+            actor.user_id,
+            "admin:backup_host.update",
+            serde_json::json!({
+                "host": host.id().to_string(),
+                "name": host.name(),
+            }),
+        )
+        .await?;
         Ok(host)
     }
 
@@ -1011,7 +1147,13 @@ impl BackupService {
         id: BackupHostId,
     ) -> Result<(), DomainError> {
         let _ = self.host(actor, id).await?;
-        self.hosts.delete(id).await
+        self.hosts.delete(id).await?;
+        self.record_admin_activity(
+            actor.user_id,
+            "admin:backup_host.delete",
+            serde_json::json!({ "host": id.to_string() }),
+        )
+        .await
     }
 
     /// The backup selection and throttle settings.
@@ -1037,6 +1179,15 @@ impl BackupService {
             return Err(DomainError::Forbidden);
         }
         self.settings.save(&settings).await?;
+        self.record_admin_activity(
+            actor.user_id,
+            "admin:backup_settings.update",
+            serde_json::json!({
+                "random_host_selection": settings.random_host_selection(),
+                "throttled": settings.throttle().is_some(),
+            }),
+        )
+        .await?;
         Ok(settings)
     }
 

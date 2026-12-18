@@ -52,6 +52,10 @@ async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
     let backups = Arc::new(domain_backups::fakes::InMemoryBackupRepository::default());
     let restores = Arc::new(domain_backups::fakes::InMemoryRestoreRepository::default());
     let hosts = Arc::new(domain_backups::fakes::InMemoryBackupHostRepository::default());
+    let activity_service = Arc::new(app_operations::ActivityService::new(
+        Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
+        Arc::new(leaf_kernel::clock::SystemClock),
+    ));
     let service = ServerService::new(
         servers.clone(),
         nodes.clone(),
@@ -65,10 +69,7 @@ async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
         Arc::new(domain_networking::fakes::InMemoryVpcRepository::default()),
         logs.clone(),
         Arc::new(domain_platform::ports::InMemoryPassthroughDeviceRepository::default()),
-        Arc::new(app_operations::ActivityService::new(
-            Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
-            Arc::new(leaf_kernel::clock::SystemClock),
-        )),
+        activity_service.clone(),
         backups.clone(),
         restores.clone(),
     );
@@ -84,6 +85,7 @@ async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
         restores,
         hosts,
         Arc::new(leaf_kernel::fakes::ReverseCipher),
+        activity_service,
     );
 
     let owner = Actor {
@@ -171,6 +173,10 @@ async fn a_deletion_requested_through_the_service_removes_the_instance_and_the_r
     let backups = Arc::new(domain_backups::fakes::InMemoryBackupRepository::default());
     let restores = Arc::new(domain_backups::fakes::InMemoryRestoreRepository::default());
     let hosts = Arc::new(domain_backups::fakes::InMemoryBackupHostRepository::default());
+    let activity_service = Arc::new(app_operations::ActivityService::new(
+        Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
+        Arc::new(leaf_kernel::clock::SystemClock),
+    ));
     let service = ServerService::new(
         servers.clone(),
         nodes.clone(),
@@ -184,10 +190,7 @@ async fn a_deletion_requested_through_the_service_removes_the_instance_and_the_r
         Arc::new(domain_networking::fakes::InMemoryVpcRepository::default()),
         logs.clone(),
         Arc::new(domain_platform::ports::InMemoryPassthroughDeviceRepository::default()),
-        Arc::new(app_operations::ActivityService::new(
-            Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
-            Arc::new(leaf_kernel::clock::SystemClock),
-        )),
+        activity_service.clone(),
         backups.clone(),
         restores.clone(),
     );
@@ -203,6 +206,7 @@ async fn a_deletion_requested_through_the_service_removes_the_instance_and_the_r
         restores,
         hosts,
         Arc::new(leaf_kernel::fakes::ReverseCipher),
+        activity_service,
     );
 
     let owner = Actor {

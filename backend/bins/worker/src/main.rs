@@ -278,6 +278,7 @@ fn build_provisioning_service(ports: &WorkerPorts) -> ProvisioningService {
         Arc::clone(&ports.restores),
         Arc::clone(&ports.hosts),
         Arc::clone(&ports.cipher),
+        Arc::clone(&ports.activity),
     )
     .with_notifier(Arc::clone(&ports.notifications))
 }

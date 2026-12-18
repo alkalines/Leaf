@@ -468,6 +468,7 @@ pub async fn update_branding(
         None => None,
     };
 
+    let before = state.settings.branding().await.map_err(ApiError::from)?;
     let branding = state
         .settings
         .set_branding(app_settings::BrandingChanges {
@@ -485,7 +486,19 @@ pub async fn update_branding(
         })
         .await
         .map_err(ApiError::from)?;
-
+    let before_json = serde_json::to_value(&before).unwrap_or_default();
+    let after_json = serde_json::to_value(&branding).unwrap_or_default();
+    let _ = state
+        .activity
+        .record_admin_change(
+            actor.user_id,
+            "admin:settings.update",
+            app_operations::ActivitySubject::user(actor.user_id),
+            &before_json,
+            &after_json,
+        )
+        .await
+        .map_err(ApiError::from)?;
     Ok(Json(branding_view(&branding)))
 }
 

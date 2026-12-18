@@ -2896,6 +2896,7 @@ pub async fn cancel_batch(
     let batch = state
         .transfers
         .cancel_batch(&app_actor, batch_id)
+        .await
         .map_err(ApiError::from)?;
     Ok(Json(batch.into()))
 }

@@ -39,6 +39,7 @@ struct Harness {
     roles: Arc<InMemoryRoleRepository>,
     orgs: Arc<InMemoryOrganizationRepository>,
     clock: Arc<FixedClock>,
+    activity: Arc<domain_operations::fakes::InMemoryActivityRepository>,
 }
 
 impl Harness {
@@ -48,6 +49,7 @@ impl Harness {
         let roles = Arc::new(InMemoryRoleRepository::default());
         let orgs = Arc::new(InMemoryOrganizationRepository::default());
         let clock = Arc::new(FixedClock::new(at("2026-12-16T10:00:00Z")));
+        let activity = Arc::new(domain_operations::fakes::InMemoryActivityRepository::default());
         let service = ApiKeyService::new(
             keys.clone(),
             users.clone(),
@@ -55,6 +57,10 @@ impl Harness {
             orgs.clone(),
             clock.clone() as Arc<dyn Clock>,
             Arc::new(Sha256SecretHasher),
+            Arc::new(app_operations::ActivityService::new(
+                activity.clone(),
+                clock.clone() as Arc<dyn Clock>,
+            )),
         );
         Self {
             service,
@@ -63,6 +69,7 @@ impl Harness {
             roles,
             orgs,
             clock,
+            activity,
         }
     }
 
@@ -724,4 +731,45 @@ async fn secrets_are_distinct_per_key() {
     let (_b, second) = h.personal_key(user, &[Permission::ServerList]).await;
     assert_ne!(first, second);
     assert!(Sha256SecretHasher.verify(&first, &Sha256SecretHasher.hash(&first)));
+}
+
+#[tokio::test]
+async fn creating_and_revoking_a_key_records_activity_with_actor_and_subject() {
+    use domain_operations::{ActivityFilter, ActivityRepository as _};
+
+    let h = Harness::new();
+    let user = h.user("activity@example.com").await;
+    let (key, _) = h
+        .service
+        .create(
+            user,
+            KeyOwner::User(user),
+            "ci",
+            BTreeSet::new(),
+            None,
+            Vec::new(),
+        )
+        .await
+        .expect("created");
+    h.service.revoke(user, key.id()).await.expect("revoked");
+
+    let records = h
+        .activity
+        .list(&ActivityFilter::default())
+        .await
+        .expect("listed");
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].event(), "token:create");
+    assert_eq!(records[0].actor(), Some(user));
+    assert_eq!(
+        records[0].subjects(),
+        &[domain_operations::ActivitySubject::user(user)]
+    );
+    assert_eq!(records[0].properties()["prefix"], key.prefix());
+    assert_eq!(records[1].event(), "token:revoke");
+    assert_eq!(records[1].actor(), Some(user));
+    assert_eq!(
+        records[1].subjects(),
+        &[domain_operations::ActivitySubject::user(user)]
+    );
 }

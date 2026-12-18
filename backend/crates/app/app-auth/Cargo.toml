@@ -9,8 +9,10 @@ publish.workspace = true
 domain-users.workspace = true
 domain-sessions.workspace = true
 domain-notifications.workspace = true
+app-operations.workspace = true
 leaf-kernel.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 async-trait.workspace = true
 futures.workspace = true
@@ -24,6 +26,7 @@ domain-sessions = { path = "../../domain/domain-sessions", features = ["fakes"] 
 leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
 app-notifications.workspace = true
 domain-notifications = { workspace = true, features = ["fakes"] }
+domain-operations = { path = "../../domain/domain-operations", features = ["fakes"] }
 tokio.workspace = true
 [lints]
 workspace = true

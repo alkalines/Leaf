@@ -10,7 +10,7 @@ use domain_servers::{
 };
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{AllocationId, NodeId, ServerId, TransferBatchId, TransferId};
+use leaf_kernel::id::{AllocationId, NodeId, ServerId, TransferBatchId, TransferId, UserId};
 
 use crate::service::Actor;
 
@@ -58,6 +58,20 @@ impl TransferService {
         }
     }
 
+    async fn record_activity(
+        &self,
+        actor: Option<UserId>,
+        event: &str,
+        subjects: Vec<app_operations::ActivitySubject>,
+        properties: serde_json::Value,
+    ) -> Result<(), DomainError> {
+        let mut draft =
+            app_operations::ActivityDraft::new(event, subjects).with_properties(properties);
+        if let Some(actor) = actor {
+            draft = draft.with_actor(actor);
+        }
+        self.activity.record(draft).await
+    }
     /// Start a transfer of one server to another node.
     ///
     /// # Errors
@@ -219,6 +233,7 @@ impl TransferService {
             ));
         }
         if let Some(reason) = failure {
+            let reason_text = reason.clone();
             transfer.fail(reason, self.clock.now());
             self.transfers.update(&transfer).await?;
             for claimed in transfer.allocations() {
@@ -228,6 +243,13 @@ impl TransferService {
                 server.fail_migrate("transfer failed");
                 self.servers.update(&server).await?;
             }
+            self.record_activity(
+                None,
+                "server:transfer.fail",
+                vec![app_operations::ActivitySubject::server(id)],
+                serde_json::json!({ "reason": reason_text }),
+            )
+            .await?;
             return Ok(transfer);
         }
         let Some(mut server) = self.servers.find_by_id(id).await? else {
@@ -256,6 +278,13 @@ impl TransferService {
         }
         transfer.succeed(self.clock.now());
         self.transfers.update(&transfer).await?;
+        self.record_activity(
+            None,
+            "server:transfer.complete",
+            vec![app_operations::ActivitySubject::server(id)],
+            serde_json::json!({}),
+        )
+        .await?;
         Ok(transfer)
     }
 
@@ -287,6 +316,13 @@ impl TransferService {
         }
         transfer.cancel(self.clock.now());
         self.transfers.update(&transfer).await?;
+        self.record_activity(
+            Some(actor.user_id),
+            "server:transfer.cancel",
+            vec![app_operations::ActivitySubject::server(id)],
+            serde_json::json!({}),
+        )
+        .await?;
         Ok(transfer)
     }
 
@@ -376,6 +412,17 @@ impl TransferService {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(batch.clone());
+        self.record_activity(
+            Some(actor.user_id),
+            "server:transfer.batch",
+            batch_subjects(&batch),
+            serde_json::json!({
+                "batch": batch.id().to_string(),
+                "source_node": source_node.to_string(),
+                "target_node": target_node.to_string(),
+            }),
+        )
+        .await?;
         Ok(batch)
     }
 
@@ -384,7 +431,7 @@ impl TransferService {
     /// # Errors
     ///
     /// Returns `406` when the batch is not active and `404` when unknown.
-    pub fn cancel_batch(
+    pub async fn cancel_batch(
         &self,
         actor: &Actor,
         id: TransferBatchId,
@@ -392,19 +439,29 @@ impl TransferService {
         if !actor.is_admin {
             return Err(DomainError::Forbidden);
         }
-        let mut batches = self
-            .batches
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let batch = batches
-            .iter_mut()
-            .find(|batch| batch.id() == id)
-            .ok_or_else(|| DomainError::not_found("transfer batch"))?;
-        if !batch.is_active() {
-            return Err(DomainError::not_acceptable("the batch is not active"));
-        }
-        batch.cancel(self.clock.now());
-        Ok(batch.clone())
+        let batch = {
+            let mut batches = self
+                .batches
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let batch = batches
+                .iter_mut()
+                .find(|batch| batch.id() == id)
+                .ok_or_else(|| DomainError::not_found("transfer batch"))?;
+            if !batch.is_active() {
+                return Err(DomainError::not_acceptable("the batch is not active"));
+            }
+            batch.cancel(self.clock.now());
+            batch.clone()
+        };
+        self.record_activity(
+            Some(actor.user_id),
+            "server:transfer.batch.cancel",
+            batch_subjects(&batch),
+            serde_json::json!({ "batch": id.to_string() }),
+        )
+        .await?;
+        Ok(batch)
     }
 
     /// List transfer batches, optionally only those touching a node.
@@ -495,4 +552,16 @@ impl TransferService {
         }
         expired
     }
+}
+
+fn batch_subjects(batch: &TransferBatch) -> Vec<app_operations::ActivitySubject> {
+    let mut subjects: Vec<app_operations::ActivitySubject> = batch
+        .items()
+        .iter()
+        .map(|item| app_operations::ActivitySubject::server(item.server_id))
+        .collect();
+    if subjects.is_empty() {
+        subjects.push(app_operations::ActivitySubject::node(batch.source_node()));
+    }
+    subjects
 }

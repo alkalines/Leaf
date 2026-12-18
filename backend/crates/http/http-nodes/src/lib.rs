@@ -903,7 +903,22 @@ pub async fn create_allocation(
         .create_allocation(&allocation)
         .await
         .map_err(ApiError::from)?;
-
+    state
+        .activity
+        .record(
+            app_operations::ActivityDraft::new(
+                "admin:allocation.create",
+                vec![app_operations::ActivitySubject::node(node)],
+            )
+            .with_actor(actor.user_id)
+            .with_properties(serde_json::json!({
+                "allocation": allocation.id().to_string(),
+                "ip": allocation.ip().to_string(),
+                "port": allocation.port(),
+            })),
+        )
+        .await
+        .map_err(ApiError::from)?;
     Ok((StatusCode::CREATED, Json(allocation_view(&allocation))))
 }
 
@@ -970,6 +985,18 @@ pub async fn create_bulk_allocations(
             .map_err(ApiError::from)?;
         created.push(allocation_view(&allocation));
     }
+    state
+        .activity
+        .record(
+            app_operations::ActivityDraft::new(
+                "admin:allocation.bulk_create",
+                vec![app_operations::ActivitySubject::node(node)],
+            )
+            .with_actor(actor.user_id)
+            .with_properties(serde_json::json!({ "created": created.len() })),
+        )
+        .await
+        .map_err(ApiError::from)?;
     Ok((StatusCode::CREATED, Json(created)))
 }
 
@@ -1125,7 +1152,20 @@ pub async fn remove_allocation(
         .release_allocation(allocation.id())
         .await
         .map_err(ApiError::from)?;
-
+    state
+        .activity
+        .record(
+            app_operations::ActivityDraft::new(
+                "admin:allocation.delete",
+                vec![app_operations::ActivitySubject::node(allocation.node_id())],
+            )
+            .with_actor(actor.user_id)
+            .with_properties(serde_json::json!({
+                "allocation": allocation.id().to_string(),
+            })),
+        )
+        .await
+        .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)
 }
 

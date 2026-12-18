@@ -59,6 +59,13 @@ impl ServerService {
                 hostname: hostname.clone(),
             })
             .await?;
+        self.record_activity(
+            actor.user_id,
+            "server:rebuild",
+            id,
+            serde_json::json!({ "template": &template, "hostname": &hostname }),
+        )
+        .await?;
         self.audit(
             "reinstall server",
             &id.to_string(),
@@ -170,6 +177,23 @@ impl ServerService {
                 })
                 .await?;
         }
+        self.activity
+            .record(
+                app_operations::ActivityDraft::new(
+                    "server:clone",
+                    vec![
+                        domain_operations::ActivitySubject::server(id),
+                        domain_operations::ActivitySubject::server(clone.id()),
+                    ],
+                )
+                .with_actor(actor.user_id)
+                .with_properties(serde_json::json!({
+                    "clone": clone.id().to_string(),
+                    "name": clone.name(),
+                    "include_disks": include_disks,
+                })),
+            )
+            .await?;
         Ok(clone)
     }
 
@@ -186,7 +210,7 @@ impl ServerService {
         id: ServerId,
         password: String,
     ) -> Result<Server, DomainError> {
-        let mut server = self.get(actor, id).await?;
+        let mut server = self.get(actor.clone(), id).await?;
         self.plan_feature(&server, |features| features.rescue)
             .await?;
         server.enable_rescue(password.clone())?;
@@ -205,6 +229,13 @@ impl ServerService {
             self.servers.update(&server).await?;
             return Err(error);
         }
+        self.record_activity(
+            actor.user_id,
+            "server:rescue.enable",
+            id,
+            serde_json::json!({}),
+        )
+        .await?;
         Ok(server)
     }
 
@@ -225,6 +256,13 @@ impl ServerService {
             .to_owned();
         self.servers.update(&server).await?;
         self.gateway().disable_rescue(node_id, &provider_id).await?;
+        self.record_activity(
+            actor.user_id,
+            "server:rescue.disable",
+            id,
+            serde_json::json!({}),
+        )
+        .await?;
         Ok(server)
     }
 
@@ -243,13 +281,25 @@ impl ServerService {
         if !actor.is_admin {
             return Err(DomainError::Forbidden);
         }
-        let mut server = self.get(actor, id).await?;
+        let mut server = self.get(actor.clone(), id).await?;
         if locked {
             server.lock();
         } else {
             server.unlock();
         }
         self.servers.update(&server).await?;
+        let event = if locked {
+            "server:lock"
+        } else {
+            "server:unlock"
+        };
+        self.record_activity(
+            actor.user_id,
+            event,
+            id,
+            serde_json::json!({ "locked": locked }),
+        )
+        .await?;
         Ok(server)
     }
 
@@ -280,6 +330,13 @@ impl ServerService {
                 .set_hostname(node_id, &provider_id, &hostname)
                 .await?;
         }
+        self.record_activity(
+            actor.user_id,
+            "server:hostname.update",
+            id,
+            serde_json::json!({ "hostname": server.hostname() }),
+        )
+        .await?;
         Ok(server)
     }
 
@@ -307,6 +364,13 @@ impl ServerService {
                 .set_root_password(node_id, &provider_id, &password)
                 .await?;
         }
+        self.record_activity(
+            actor.user_id,
+            "server:root_password.update",
+            id,
+            serde_json::json!({}),
+        )
+        .await?;
         Ok(server)
     }
 
@@ -332,6 +396,16 @@ impl ServerService {
             server.set_tags(tags)?;
         }
         self.servers.update(&server).await?;
+        self.record_activity(
+            actor.user_id,
+            "server:notes.update",
+            id,
+            serde_json::json!({
+                "notes": server.notes(),
+                "tags": server.tags(),
+            }),
+        )
+        .await?;
         Ok(server)
     }
 
@@ -354,6 +428,16 @@ impl ServerService {
         actor.require_full_access()?;
         server.set_advanced(advanced);
         self.servers.update(&server).await?;
+        self.record_activity(
+            actor.user_id,
+            "server:advanced.update",
+            id,
+            serde_json::json!({
+                "advanced": serde_json::to_value(server.advanced())
+                    .unwrap_or(serde_json::Value::Null),
+            }),
+        )
+        .await?;
         Ok(server)
     }
 
@@ -377,6 +461,13 @@ impl ServerService {
         }
         server.set_self_shutdown(at)?;
         self.servers.update(&server).await?;
+        self.record_activity(
+            actor.user_id,
+            "server:self_shutdown.update",
+            id,
+            serde_json::json!({ "at": server.self_shutdown() }),
+        )
+        .await?;
         Ok(server)
     }
 
@@ -405,6 +496,17 @@ impl ServerService {
 
         server.begin_resize()?;
         self.servers.update(&server).await?;
+        self.record_activity(
+            actor.user_id,
+            "server:resize",
+            id,
+            serde_json::json!({
+                "cores": spec.cores(),
+                "memory_mb": spec.memory_mb(),
+                "disk_gb": spec.disk_gb(),
+            }),
+        )
+        .await?;
         self.jobs
             .enqueue(Job::Resize {
                 server_id: id,
@@ -429,8 +531,16 @@ impl ServerService {
     ) -> Result<Server, DomainError> {
         let mut server = self.get(actor.clone(), id).await?;
         actor.require_full_access()?;
+        let properties = serde_json::json!({
+            "plan": plan_id.to_string(),
+            "cores": spec.cores(),
+            "memory_mb": spec.memory_mb(),
+            "disk_gb": spec.disk_gb(),
+        });
         server.upgrade_plan(plan_id, spec)?;
         self.servers.update(&server).await?;
+        self.record_activity(actor.user_id, "server:plan.update", id, properties)
+            .await?;
         Ok(server)
     }
 
@@ -456,7 +566,7 @@ impl ServerService {
         if !actor.is_admin {
             return Err(DomainError::Forbidden);
         }
-        let mut server = self.get(actor, id).await?;
+        let mut server = self.get(actor.clone(), id).await?;
         server.begin_migrate(target_node)?;
         let destination = self
             .nodes
@@ -517,6 +627,13 @@ impl ServerService {
             &id.to_string(),
             serde_json::json!({ "target": target_node.to_string(), "live": live }),
             true,
+        )
+        .await?;
+        self.record_activity(
+            actor.user_id,
+            "server:migrate",
+            id,
+            serde_json::json!({ "target_node": target_node.to_string(), "live": live }),
         )
         .await?;
         Ok(server)
@@ -597,7 +714,7 @@ impl ServerService {
                 "destination equals the source pool",
             ));
         }
-        let server = self.get(actor, id).await?;
+        let server = self.get(actor.clone(), id).await?;
         if server.is_locked() {
             return Err(DomainError::conflict("the server is locked"));
         }
@@ -614,6 +731,17 @@ impl ServerService {
         self.gateway()
             .migrate_disk(node_id, &provider_id, &spec)
             .await?;
+        self.record_activity(
+            actor.user_id,
+            "server:disk.migrate",
+            id,
+            serde_json::json!({
+                "from_pool": &spec.from_pool,
+                "to_pool": &spec.to_pool,
+                "format": &spec.format,
+            }),
+        )
+        .await?;
         Ok(server)
     }
 
@@ -755,6 +883,17 @@ impl ServerService {
         }
         server.set_advanced(advanced);
         self.servers.update(&server).await?;
+        self.record_activity(
+            actor.user_id,
+            "server:iso.attach",
+            id,
+            serde_json::json!({
+                "iso": iso_id.to_string(),
+                "slot": slot.as_str(),
+                "boot": boot,
+            }),
+        )
+        .await?;
         Ok(server)
     }
 
@@ -782,6 +921,13 @@ impl ServerService {
         }
         server.advanced_mut().detach_cdrom(slot);
         self.servers.update(&server).await?;
+        self.record_activity(
+            actor.user_id,
+            "server:iso.detach",
+            id,
+            serde_json::json!({ "slot": slot.as_str() }),
+        )
+        .await?;
         Ok(server)
     }
 

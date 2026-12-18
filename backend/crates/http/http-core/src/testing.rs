@@ -394,6 +394,10 @@ impl Harness {
         let revoker = Arc::new(RecordingSftpRevoker::default());
         let access_events = Arc::new(InMemoryAccessEvents::default());
 
+        let activity_service = Arc::new(app_operations::ActivityService::new(
+            Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
+            Arc::clone(&clock),
+        ));
         let auth = Arc::new(
             AuthService::new(AuthPorts {
                 users: users.clone(),
@@ -409,10 +413,15 @@ impl Harness {
                 settings: auth_settings,
                 cipher: Arc::new(FakeCipher),
                 clock: Arc::clone(&clock),
+                activity: activity_service.clone(),
             })
             .with_notifier(notifications.clone()),
         );
-        let access = Arc::new(AccessService::new(roles.clone(), users.clone()));
+        let access = Arc::new(AccessService::new(
+            roles.clone(),
+            users.clone(),
+            activity_service.clone(),
+        ));
         let session_service = Arc::new(app_auth::SessionService::new(
             sessions.clone(),
             Arc::clone(&clock),
@@ -430,10 +439,6 @@ impl Harness {
             },
         ));
         let audit_logs = Arc::new(InMemoryAuditLogRepository::default());
-        let activity_service = Arc::new(app_operations::ActivityService::new(
-            Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
-            Arc::clone(&clock),
-        ));
         let transfer_repo: Arc<dyn domain_servers::TransferRepository> =
             Arc::new(domain_servers::fakes::InMemoryTransferRepository::default());
         let transfer_service = Arc::new(app_servers::transfer::TransferService::new(
@@ -673,6 +678,7 @@ impl Harness {
             organization_repo,
             Arc::clone(&clock),
             Arc::new(app_api_keys::Sha256SecretHasher),
+            activity_service.clone(),
         ));
 
         let egg_repo = Arc::new(InMemoryEggRepository::default());

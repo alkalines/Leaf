@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::net::IpAddr;
 use std::sync::Arc;
 
+use app_operations::{ActivityDraft, ActivitySink, ActivitySubject};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use domain_access::{Permission, PermissionSet, Role, RoleRepository};
@@ -90,6 +91,7 @@ pub struct ApiKeyService {
     organizations: Arc<dyn OrganizationRepository>,
     clock: Arc<dyn Clock>,
     hasher: Arc<dyn SecretHasher>,
+    activity: Arc<dyn ActivitySink>,
 }
 
 impl ApiKeyService {
@@ -102,6 +104,7 @@ impl ApiKeyService {
         organizations: Arc<dyn OrganizationRepository>,
         clock: Arc<dyn Clock>,
         hasher: Arc<dyn SecretHasher>,
+        activity: Arc<dyn ActivitySink>,
     ) -> Self {
         Self {
             keys,
@@ -110,6 +113,7 @@ impl ApiKeyService {
             organizations,
             clock,
             hasher,
+            activity,
         }
     }
 
@@ -161,6 +165,8 @@ impl ApiKeyService {
             }
         }
 
+        let subject = owner_subject(owner, actor);
+        let owner_text = owner_text(owner);
         let secret = generate_secret();
         let prefix: String = secret.chars().take(PREFIX_LEN).collect();
         let key = ApiKey::new(
@@ -176,6 +182,18 @@ impl ApiKeyService {
             now,
         )?;
         self.keys.create(&key).await?;
+        self.activity
+            .record(
+                ActivityDraft::new("token:create", vec![subject])
+                    .with_actor(actor)
+                    .with_properties(serde_json::json!({
+                        "key": key.id().to_string(),
+                        "name": key.name(),
+                        "prefix": key.prefix(),
+                        "owner": owner_text,
+                    })),
+            )
+            .await?;
         Ok((key, secret))
     }
 
@@ -229,6 +247,17 @@ impl ApiKeyService {
         }
         key.revoke(self.clock.now());
         self.keys.update(&key).await?;
+        self.activity
+            .record(
+                ActivityDraft::new("token:revoke", vec![owner_subject(key.owner(), actor)])
+                    .with_actor(actor)
+                    .with_properties(serde_json::json!({
+                        "key": key.id().to_string(),
+                        "name": key.name(),
+                        "prefix": key.prefix(),
+                    })),
+            )
+            .await?;
         Ok(key)
     }
 
@@ -327,6 +356,20 @@ impl ApiKeyService {
             membership.map(|member| member.role()),
             Some(MemberRole::Owner | MemberRole::Admin)
         ))
+    }
+}
+
+fn owner_subject(owner: KeyOwner, actor: UserId) -> ActivitySubject {
+    match owner {
+        KeyOwner::User(id) => ActivitySubject::user(id),
+        KeyOwner::Organization(_) => ActivitySubject::user(actor),
+    }
+}
+
+fn owner_text(owner: KeyOwner) -> String {
+    match owner {
+        KeyOwner::User(id) => format!("user:{id}"),
+        KeyOwner::Organization(id) => format!("organization:{id}"),
     }
 }
 

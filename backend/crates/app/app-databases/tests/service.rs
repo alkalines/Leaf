@@ -115,7 +115,7 @@ async fn creating_a_host_encrypts_the_password_and_reports_not_full() {
 
     let summary = fixture
         .service
-        .create_host(new_host(node, 10), None)
+        .create_host(UserId::new(), new_host(node, 10), None)
         .await
         .expect("created");
 
@@ -147,7 +147,7 @@ async fn a_host_reports_full_at_its_limit_and_refuses_new_databases() {
     fixture.servers.create(&record).await.expect("stored");
     let host = fixture
         .service
-        .create_host(new_host(node, 1), None)
+        .create_host(UserId::new(), new_host(node, 1), None)
         .await
         .expect("created");
 
@@ -197,7 +197,7 @@ async fn a_restricted_admin_sees_and_chooses_only_accessible_nodes() {
     let second = NodeId::new();
     let global = fixture
         .service
-        .create_host(new_host(first, 10), None)
+        .create_host(UserId::new(), new_host(first, 10), None)
         .await
         .expect("created")
         .host;
@@ -206,7 +206,7 @@ async fn a_restricted_admin_sees_and_chooses_only_accessible_nodes() {
     global_new.nodes = Vec::new();
     let global_host = fixture
         .service
-        .create_host(global_new, None)
+        .create_host(UserId::new(), global_new, None)
         .await
         .expect("created")
         .host;
@@ -214,7 +214,7 @@ async fn a_restricted_admin_sees_and_chooses_only_accessible_nodes() {
     foreign_new.name = "foreign".to_owned();
     let foreign = fixture
         .service
-        .create_host(foreign_new, None)
+        .create_host(UserId::new(), foreign_new, None)
         .await
         .expect("created")
         .host;
@@ -239,7 +239,7 @@ async fn a_restricted_admin_sees_and_chooses_only_accessible_nodes() {
 
     let error = fixture
         .service
-        .create_host(new_host(second, 10), Some(&allowed))
+        .create_host(UserId::new(), new_host(second, 10), Some(&allowed))
         .await
         .expect_err("node outside scope");
     assert_eq!(error, DomainError::Forbidden);
@@ -247,6 +247,7 @@ async fn a_restricted_admin_sees_and_chooses_only_accessible_nodes() {
     let error = fixture
         .service
         .update_host(
+            UserId::new(),
             global.id(),
             UpdateDatabaseHost {
                 nodes: Some(vec![second]),
@@ -265,7 +266,7 @@ async fn updating_a_host_reencrypts_a_new_password_and_keeps_the_old_one() {
     let node = NodeId::new();
     let host = fixture
         .service
-        .create_host(new_host(node, 10), None)
+        .create_host(UserId::new(), new_host(node, 10), None)
         .await
         .expect("created")
         .host;
@@ -274,6 +275,7 @@ async fn updating_a_host_reencrypts_a_new_password_and_keeps_the_old_one() {
     let updated = fixture
         .service
         .update_host(
+            UserId::new(),
             host.id(),
             UpdateDatabaseHost {
                 password: Some("rotated".to_owned()),
@@ -291,6 +293,7 @@ async fn updating_a_host_reencrypts_a_new_password_and_keeps_the_old_one() {
     let unchanged = fixture
         .service
         .update_host(
+            UserId::new(),
             host.id(),
             UpdateDatabaseHost {
                 name: Some("renamed".to_owned()),
@@ -316,7 +319,7 @@ async fn a_host_holding_databases_cannot_be_deleted() {
     fixture.servers.create(&record).await.expect("stored");
     let host = fixture
         .service
-        .create_host(new_host(node, 10), None)
+        .create_host(UserId::new(), new_host(node, 10), None)
         .await
         .expect("created")
         .host;
@@ -338,20 +341,20 @@ async fn a_host_holding_databases_cannot_be_deleted() {
 
     let error = fixture
         .service
-        .delete_host(host.id(), None)
+        .delete_host(UserId::new(), host.id(), None)
         .await
         .expect_err("still holds databases");
     assert!(matches!(error, DomainError::Conflict(_)), "{error}");
 
     let empty = fixture
         .service
-        .create_host(new_host(node, 10), None)
+        .create_host(UserId::new(), new_host(node, 10), None)
         .await
         .expect("created")
         .host;
     fixture
         .service
-        .delete_host(empty.id(), None)
+        .delete_host(UserId::new(), empty.id(), None)
         .await
         .expect("deleted");
     assert!(
@@ -373,7 +376,7 @@ async fn creating_a_database_provisions_the_prefixed_objects_and_returns_the_pas
     fixture.servers.create(&record).await.expect("stored");
     let host = fixture
         .service
-        .create_host(new_host(node, 10), None)
+        .create_host(UserId::new(), new_host(node, 10), None)
         .await
         .expect("created")
         .host;
@@ -409,7 +412,10 @@ async fn creating_a_database_provisions_the_prefixed_objects_and_returns_the_pas
         Some(Some(50))
     );
     assert_ne!(created.database.password_ciphertext(), password);
-    assert_eq!(fixture.activity.events(), vec!["server:database.create"]);
+    assert_eq!(
+        fixture.activity.events(),
+        vec!["admin:database_host.create", "server:database.create"]
+    );
 }
 
 #[tokio::test]
@@ -421,7 +427,7 @@ async fn the_connection_limit_is_applied_to_the_created_user() {
     fixture.servers.create(&record).await.expect("stored");
     let host = fixture
         .service
-        .create_host(new_host(node, 10), None)
+        .create_host(UserId::new(), new_host(node, 10), None)
         .await
         .expect("created")
         .host;
@@ -467,7 +473,7 @@ async fn a_database_without_a_connection_limit_leaves_the_user_unlimited() {
     fixture.servers.create(&record).await.expect("stored");
     let host = fixture
         .service
-        .create_host(new_host(node, 10), None)
+        .create_host(UserId::new(), new_host(node, 10), None)
         .await
         .expect("created")
         .host;
@@ -513,7 +519,7 @@ async fn an_invalid_database_name_is_rejected_before_reaching_the_host() {
     fixture.servers.create(&record).await.expect("stored");
     let host = fixture
         .service
-        .create_host(new_host(node, 10), None)
+        .create_host(UserId::new(), new_host(node, 10), None)
         .await
         .expect("created")
         .host;
@@ -554,7 +560,7 @@ async fn a_name_needing_quoting_is_accepted_and_reaches_the_host_with_its_prefix
     fixture.servers.create(&record).await.expect("stored");
     let host = fixture
         .service
-        .create_host(new_host(node, 10), None)
+        .create_host(UserId::new(), new_host(node, 10), None)
         .await
         .expect("created")
         .host;
@@ -594,7 +600,7 @@ async fn the_server_limit_is_refused_with_conflict() {
     fixture.servers.create(&record).await.expect("stored");
     let host = fixture
         .service
-        .create_host(new_host(node, 10), None)
+        .create_host(UserId::new(), new_host(node, 10), None)
         .await
         .expect("created")
         .host;
@@ -642,7 +648,7 @@ async fn a_server_node_without_a_linked_host_is_refused_with_conflict() {
     fixture.servers.create(&record).await.expect("stored");
     fixture
         .service
-        .create_host(new_host(other, 10), None)
+        .create_host(UserId::new(), new_host(other, 10), None)
         .await
         .expect("created");
 
@@ -675,7 +681,7 @@ async fn a_global_host_is_refused_when_random_selection_is_disabled() {
     global_new.nodes = Vec::new();
     let global = fixture
         .service
-        .create_host(global_new, None)
+        .create_host(UserId::new(), global_new, None)
         .await
         .expect("created")
         .host;
@@ -711,7 +717,7 @@ async fn a_global_host_is_not_chosen_when_random_selection_is_disabled() {
     global_new.nodes = Vec::new();
     let global = fixture
         .service
-        .create_host(global_new, None)
+        .create_host(UserId::new(), global_new, None)
         .await
         .expect("created")
         .host;
@@ -748,13 +754,13 @@ async fn a_linked_host_is_chosen_over_a_global_host_when_random_selection_is_dis
     global_new.nodes = Vec::new();
     let global = fixture
         .service
-        .create_host(global_new, None)
+        .create_host(UserId::new(), global_new, None)
         .await
         .expect("created")
         .host;
     let linked = fixture
         .service
-        .create_host(new_host(node, 10), None)
+        .create_host(UserId::new(), new_host(node, 10), None)
         .await
         .expect("created")
         .host;
@@ -797,7 +803,7 @@ async fn listing_hides_passwords_unless_revealed() {
     fixture.servers.create(&record).await.expect("stored");
     let host = fixture
         .service
-        .create_host(new_host(node, 10), None)
+        .create_host(UserId::new(), new_host(node, 10), None)
         .await
         .expect("created")
         .host;
@@ -843,7 +849,7 @@ async fn rotating_a_password_changes_the_remote_and_stored_credentials() {
     fixture.servers.create(&record).await.expect("stored");
     let host = fixture
         .service
-        .create_host(new_host(node, 10), None)
+        .create_host(UserId::new(), new_host(node, 10), None)
         .await
         .expect("created")
         .host;
@@ -887,7 +893,11 @@ async fn rotating_a_password_changes_the_remote_and_stored_credentials() {
     assert_eq!(revealed[0].password, Some(new_password));
     assert_eq!(
         fixture.activity.events(),
-        vec!["server:database.create", "server:database.rotate"]
+        vec![
+            "admin:database_host.create",
+            "server:database.create",
+            "server:database.rotate",
+        ]
     );
 }
 
@@ -900,7 +910,7 @@ async fn a_failed_rotation_leaves_the_existing_account_usable() {
     fixture.servers.create(&record).await.expect("stored");
     let host = fixture
         .service
-        .create_host(new_host(node, 10), None)
+        .create_host(UserId::new(), new_host(node, 10), None)
         .await
         .expect("created")
         .host;
@@ -949,7 +959,10 @@ async fn a_failed_rotation_leaves_the_existing_account_usable() {
         .await
         .expect("lists");
     assert_eq!(revealed[0].password, Some(old_password));
-    assert_eq!(fixture.activity.events(), vec!["server:database.create"]);
+    assert_eq!(
+        fixture.activity.events(),
+        vec!["admin:database_host.create", "server:database.create"]
+    );
 }
 
 #[tokio::test]
@@ -961,7 +974,7 @@ async fn deleting_a_database_removes_the_remote_objects_and_record() {
     fixture.servers.create(&record).await.expect("stored");
     let host = fixture
         .service
-        .create_host(new_host(node, 10), None)
+        .create_host(UserId::new(), new_host(node, 10), None)
         .await
         .expect("created")
         .host;
@@ -1007,7 +1020,11 @@ async fn deleting_a_database_removes_the_remote_objects_and_record() {
     );
     assert_eq!(
         fixture.activity.events(),
-        vec!["server:database.create", "server:database.delete"]
+        vec![
+            "admin:database_host.create",
+            "server:database.create",
+            "server:database.delete",
+        ]
     );
 }
 
@@ -1020,7 +1037,7 @@ async fn a_database_of_another_server_cannot_be_rotated_or_deleted() {
     fixture.servers.create(&record).await.expect("stored");
     let host = fixture
         .service
-        .create_host(new_host(node, 10), None)
+        .create_host(UserId::new(), new_host(node, 10), None)
         .await
         .expect("created")
         .host;
@@ -1067,7 +1084,7 @@ async fn random_selection_uses_a_global_host_and_generates_unique_names() {
     global_new.nodes = Vec::new();
     let global = fixture
         .service
-        .create_host(global_new, None)
+        .create_host(UserId::new(), global_new, None)
         .await
         .expect("created")
         .host;
@@ -1132,7 +1149,11 @@ async fn random_selection_uses_a_global_host_and_generates_unique_names() {
     assert_ne!(second.database.name(), first.database.name());
     assert_eq!(
         fixture.activity.events(),
-        vec!["server:database.create", "server:database.create"]
+        vec![
+            "admin:database_host.create",
+            "server:database.create",
+            "server:database.create",
+        ]
     );
 }
 
@@ -1145,7 +1166,7 @@ async fn random_selection_skips_a_full_linked_host_for_an_available_global_host(
     fixture.servers.create(&record).await.expect("stored");
     let full = fixture
         .service
-        .create_host(new_host(node, 1), None)
+        .create_host(UserId::new(), new_host(node, 1), None)
         .await
         .expect("created")
         .host;
@@ -1169,7 +1190,7 @@ async fn random_selection_skips_a_full_linked_host_for_an_available_global_host(
     global_new.nodes = Vec::new();
     let global = fixture
         .service
-        .create_host(global_new, None)
+        .create_host(UserId::new(), global_new, None)
         .await
         .expect("created")
         .host;
@@ -1211,7 +1232,7 @@ async fn omitting_the_name_without_random_selection_is_rejected() {
     fixture.servers.create(&record).await.expect("stored");
     let host = fixture
         .service
-        .create_host(new_host(node, 10), None)
+        .create_host(UserId::new(), new_host(node, 10), None)
         .await
         .expect("created")
         .host;
@@ -1256,7 +1277,7 @@ async fn an_explicit_global_host_is_accepted_when_random_selection_is_enabled() 
     global_new.nodes = Vec::new();
     let global = fixture
         .service
-        .create_host(global_new, None)
+        .create_host(UserId::new(), global_new, None)
         .await
         .expect("created")
         .host;
@@ -1293,7 +1314,7 @@ async fn random_selection_uses_a_linked_host_when_it_is_the_only_candidate() {
     fixture.servers.create(&record).await.expect("stored");
     let host = fixture
         .service
-        .create_host(new_host(node, 10), None)
+        .create_host(UserId::new(), new_host(node, 10), None)
         .await
         .expect("created")
         .host;
@@ -1320,5 +1341,50 @@ async fn random_selection_uses_a_linked_host_when_it_is_the_only_candidate() {
             .database
             .name()
             .starts_with(&format!("{}_", record.short_id()))
+    );
+}
+
+#[tokio::test]
+async fn database_activity_carries_actor_and_subjects() {
+    let fixture = fixture();
+    let node = NodeId::new();
+    let owner = UserId::new();
+    let admin = UserId::new();
+    let record = server(owner, node, 5);
+    fixture.servers.create(&record).await.expect("stored");
+    let host = fixture
+        .service
+        .create_host(admin, new_host(node, 10), None)
+        .await
+        .expect("created")
+        .host;
+    fixture
+        .service
+        .create_database(
+            owner,
+            record.id(),
+            NewServerDatabase {
+                host_id: Some(host.id()),
+                name: Some("app".to_owned()),
+                remote: "%".to_owned(),
+                max_connections: None,
+            },
+            false,
+        )
+        .await
+        .expect("created");
+
+    let drafts = fixture.activity.drafts.lock().expect("lock");
+    assert_eq!(drafts[0].event, "admin:database_host.create");
+    assert_eq!(drafts[0].actor, Some(admin));
+    assert_eq!(
+        drafts[0].subjects,
+        vec![app_operations::ActivitySubject::user(admin)]
+    );
+    assert_eq!(drafts[1].event, "server:database.create");
+    assert_eq!(drafts[1].actor, Some(owner));
+    assert_eq!(
+        drafts[1].subjects,
+        vec![app_operations::ActivitySubject::server(record.id())]
     );
 }

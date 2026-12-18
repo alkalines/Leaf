@@ -344,8 +344,22 @@ async fn user_command() -> anyhow::Result<()> {
         .await
         .context("connecting to the database")?;
     let repositories = Repositories::new(&connection);
-    let auth = build_auth_service(&config, &connection, repositories.users.clone(), None)?;
-    let access = AccessService::new(repositories.roles.clone(), repositories.users.clone());
+    let activity = Arc::new(app_operations::ActivityService::new(
+        Arc::new(persistence::PgActivityRepository::new(connection.clone())),
+        Arc::new(SystemClock),
+    ));
+    let auth = build_auth_service(
+        &config,
+        &connection,
+        repositories.users.clone(),
+        None,
+        activity.clone(),
+    )?;
+    let access = AccessService::new(
+        repositories.roles.clone(),
+        repositories.users.clone(),
+        activity,
+    );
 
     match command {
         UserCommand::Create {
@@ -380,12 +394,12 @@ async fn user_command() -> anyhow::Result<()> {
         } => {
             let target = resolve_user(&auth, &identifier).await?;
             if let Some(email) = email {
-                auth.change_email_as_admin(target.id(), &email)
+                auth.change_email_as_admin(target.id(), target.id(), &email)
                     .await
                     .context("changing the email")?;
             }
             if let Some(username) = username {
-                auth.change_username_as_admin(target.id(), &username)
+                auth.change_username_as_admin(target.id(), target.id(), &username)
                     .await
                     .context("changing the username")?;
             }
@@ -409,7 +423,7 @@ async fn user_command() -> anyhow::Result<()> {
                     .context("updating the display name")?;
             }
             if let Some(password) = password {
-                auth.set_password_as_admin(target.id(), &password)
+                auth.set_password_as_admin(target.id(), target.id(), &password)
                     .await
                     .context("setting the password")?;
             }
@@ -453,7 +467,7 @@ async fn user_command() -> anyhow::Result<()> {
             {
                 bail!("the last Root Admin cannot be deleted");
             }
-            auth.delete_user(target.id())
+            auth.delete_user(target.id(), target.id())
                 .await
                 .context("deleting the user")?;
             println!("deleted {} ({})", target.email().as_str(), target.id());
@@ -508,7 +522,7 @@ async fn set_root_admin(
         .await
         .context("seeding the Root Admin role")?;
     access
-        .unassign_role(user_id, root.id())
+        .unassign_role(user_id, user_id, root.id())
         .await
         .context("revoking Root Admin")
 }
@@ -636,11 +650,16 @@ async fn build_state(
         Arc::new(PanelNotificationSettings::new(panel_settings.clone())),
         panel_mailer.clone(),
     ));
+    let activity_service = Arc::new(app_operations::ActivityService::new(
+        Arc::new(persistence::PgActivityRepository::new(connection.clone())),
+        Arc::clone(&clock),
+    ));
     let auth = build_auth_service(
         config,
         connection,
         users.clone(),
         Some(notifications.clone()),
+        activity_service.clone(),
     )?;
     let session_policy = leaf_kernel::policy::SessionPolicy {
         inactivity_seconds: config.session_inactivity_seconds,
@@ -651,7 +670,11 @@ async fn build_state(
         Arc::clone(&clock),
         session_policy,
     ));
-    let access = Arc::new(AccessService::new(roles.clone(), users.clone()));
+    let access = Arc::new(AccessService::new(
+        roles.clone(),
+        users.clone(),
+        activity_service.clone(),
+    ));
     let installer_service = Arc::new(installer::build_installer(
         config,
         auth.clone(),
@@ -692,10 +715,6 @@ async fn build_state(
         gateway.clone(),
         audit_logs.clone(),
         Arc::new(PgVpsPlanRepository::new(connection.clone())),
-    ));
-    let activity_service = Arc::new(app_operations::ActivityService::new(
-        Arc::new(persistence::PgActivityRepository::new(connection.clone())),
-        Arc::clone(&clock),
     ));
     let transfer_repo: Arc<dyn domain_servers::TransferRepository> =
         Arc::new(persistence::PgTransferRepository::new(connection.clone()));
@@ -962,6 +981,7 @@ async fn build_state(
         organizations.clone(),
         Arc::clone(&clock),
         Arc::new(app_api_keys::Sha256SecretHasher),
+        activity_service.clone(),
     ));
     let sso = build_sso(
         config,
@@ -1138,6 +1158,7 @@ fn build_auth_service(
     connection: &DatabaseConnection,
     users: Arc<PgUserRepository>,
     notifier: Option<Arc<dyn Notifier>>,
+    activity: Arc<dyn app_operations::ActivitySink>,
 ) -> anyhow::Result<Arc<AuthService>> {
     let mailer =
         leaf_mailer::SmtpMailer::from_config(config.mail.clone()).context("building the mailer")?;
@@ -1158,6 +1179,7 @@ fn build_auth_service(
         settings: Arc::new(PgAuthSettingsRepository::new(connection.clone())),
         cipher,
         clock: Arc::new(SystemClock),
+        activity,
     });
     if let Some(notifier) = notifier {
         service = service.with_notifier(notifier);

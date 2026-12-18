@@ -131,6 +131,7 @@ impl DatabaseService {
     /// a field is malformed.
     pub async fn create_host(
         &self,
+        actor: UserId,
         new: NewDatabaseHost,
         allowed_nodes: Option<&BTreeSet<NodeId>>,
     ) -> Result<HostSummary, DomainError> {
@@ -150,6 +151,15 @@ impl DatabaseService {
             new.nodes,
         )?;
         self.hosts.create(&host).await?;
+        self.record_admin_activity(
+            actor,
+            "admin:database_host.create",
+            serde_json::json!({
+                "host": host.id().to_string(),
+                "name": host.name(),
+            }),
+        )
+        .await?;
         Ok(HostSummary {
             host,
             database_count: 0,
@@ -202,6 +212,7 @@ impl DatabaseService {
     /// inaccessible node, and [`DomainError::Validation`] for malformed fields.
     pub async fn update_host(
         &self,
+        actor: UserId,
         id: DatabaseHostId,
         update: UpdateDatabaseHost,
         allowed_nodes: Option<&BTreeSet<NodeId>>,
@@ -234,6 +245,15 @@ impl DatabaseService {
             host.set_nodes(nodes);
         }
         self.hosts.update(&host).await?;
+        self.record_admin_activity(
+            actor,
+            "admin:database_host.update",
+            serde_json::json!({
+                "host": host.id().to_string(),
+                "name": host.name(),
+            }),
+        )
+        .await?;
         self.summary(host).await
     }
 
@@ -245,6 +265,7 @@ impl DatabaseService {
     /// [`DomainError::Conflict`] when databases still live on it.
     pub async fn delete_host(
         &self,
+        actor: UserId,
         id: DatabaseHostId,
         allowed_nodes: Option<&BTreeSet<NodeId>>,
     ) -> Result<(), DomainError> {
@@ -252,7 +273,28 @@ impl DatabaseService {
         if !self.databases.list_by_host(host.id()).await?.is_empty() {
             return Err(DomainError::conflict("database host still holds databases"));
         }
-        self.hosts.delete(host.id()).await
+        self.hosts.delete(host.id()).await?;
+        self.record_admin_activity(
+            actor,
+            "admin:database_host.delete",
+            serde_json::json!({ "host": host.id().to_string() }),
+        )
+        .await
+    }
+
+    async fn record_admin_activity(
+        &self,
+        actor: UserId,
+        event: &str,
+        properties: serde_json::Value,
+    ) -> Result<(), DomainError> {
+        self.activity
+            .record(
+                ActivityDraft::new(event, vec![ActivitySubject::user(actor)])
+                    .with_actor(actor)
+                    .with_properties(properties),
+            )
+            .await
     }
 
     // --- Server databases ----------------------------------------------------

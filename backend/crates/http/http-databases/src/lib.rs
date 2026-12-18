@@ -219,6 +219,7 @@ pub async fn create_database_host(
     let summary = state
         .databases
         .create_host(
+            actor.user_id,
             NewDatabaseHost {
                 name: request.name,
                 hostname: request.hostname,
@@ -266,6 +267,7 @@ pub async fn update_database_host(
     let summary = state
         .databases
         .update_host(
+            actor.user_id,
             id,
             UpdateDatabaseHost {
                 name: request.name,
@@ -310,7 +312,7 @@ pub async fn delete_database_host(
         .map_err(ApiError::from)?;
     state
         .databases
-        .delete_host(id, allowed.as_ref())
+        .delete_host(actor.user_id, id, allowed.as_ref())
         .await
         .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)

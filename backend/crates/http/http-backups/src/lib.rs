@@ -576,15 +576,18 @@ pub async fn create_destination(
         .collect::<Result<Vec<_>, _>>()?;
     let destination = state
         .backups
-        .create_destination(NewBackupServer {
-            name: request.name,
-            kind,
-            bucket: request.bucket,
-            directory: request.directory,
-            endpoint: request.endpoint,
-            credentials,
-            nodes,
-        })
+        .create_destination(
+            actor.user_id,
+            NewBackupServer {
+                name: request.name,
+                kind,
+                bucket: request.bucket,
+                directory: request.directory,
+                endpoint: request.endpoint,
+                credentials,
+                nodes,
+            },
+        )
         .await
         .map_err(ApiError::from)?;
     Ok((StatusCode::CREATED, Json(destination_view(&destination))))
@@ -611,7 +614,7 @@ pub async fn delete_destination(
     let id: BackupServerId = id.parse().map_err(ApiError::from)?;
     state
         .backups
-        .delete_destination(id)
+        .delete_destination(actor.user_id, id)
         .await
         .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)
@@ -699,17 +702,20 @@ pub async fn create_plan(
     let target: BackupServerId = request.target.parse().map_err(ApiError::from)?;
     let plan = state
         .backups
-        .create_plan(NewBackupPlan {
-            name: request.name,
-            backup_type,
-            frequency_cron: request.frequency_cron,
-            run_time: request.run_time,
-            rotation: request.rotation,
-            compression: request.compression,
-            target,
-            backup_limit: request.backup_limit,
-            restore_limit: request.restore_limit,
-        })
+        .create_plan(
+            actor.user_id,
+            NewBackupPlan {
+                name: request.name,
+                backup_type,
+                frequency_cron: request.frequency_cron,
+                run_time: request.run_time,
+                rotation: request.rotation,
+                compression: request.compression,
+                target,
+                backup_limit: request.backup_limit,
+                restore_limit: request.restore_limit,
+            },
+        )
         .await
         .map_err(ApiError::from)?;
     Ok((StatusCode::CREATED, Json(plan_view(&plan))))
@@ -736,7 +742,7 @@ pub async fn delete_plan(
     let id: BackupPlanId = id.parse().map_err(ApiError::from)?;
     state
         .backups
-        .delete_plan(id)
+        .delete_plan(actor.user_id, id)
         .await
         .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)
@@ -1175,7 +1181,12 @@ pub async fn record_panel_backup(
     actor.require(Permission::BackupCreate)?;
     let record = state
         .backups
-        .record_panel_backup(request.location, request.size_bytes, jiff::Timestamp::now())
+        .record_panel_backup(
+            actor.user_id,
+            request.location,
+            request.size_bytes,
+            jiff::Timestamp::now(),
+        )
         .await
         .map_err(ApiError::from)?;
     Ok((StatusCode::CREATED, Json(panel_view(&record))))

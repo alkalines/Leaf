@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use app_operations::{ActivityDraft, ActivitySink, ActivitySubject};
 use domain_notifications::{NotificationEvent, Notifier};
 use domain_sessions::SessionRepository;
 use domain_users::{
@@ -33,7 +34,6 @@ pub const CHALLENGE_TTL_MINUTES: i64 = 5;
 /// How many recovery codes are issued.
 pub const RECOVERY_CODE_COUNT: usize = 10;
 
-/// The ports the auth service needs.
 pub struct AuthPorts {
     /// Account storage.
     pub users: Arc<dyn UserRepository>,
@@ -61,6 +61,8 @@ pub struct AuthPorts {
     pub cipher: Arc<dyn SecretCipher>,
     /// The clock.
     pub clock: Arc<dyn Clock>,
+    /// Append-only activity recording.
+    pub activity: Arc<dyn ActivitySink>,
 }
 
 /// What a caller supplies to register.
@@ -183,6 +185,23 @@ impl AuthService {
         }
     }
 
+    async fn record_activity(
+        &self,
+        actor: UserId,
+        event: &str,
+        subject: UserId,
+        properties: serde_json::Value,
+    ) -> Result<(), DomainError> {
+        self.ports
+            .activity
+            .record(
+                ActivityDraft::new(event, vec![ActivitySubject::user(subject)])
+                    .with_actor(actor)
+                    .with_properties(properties),
+            )
+            .await
+    }
+
     /// Register a new account with an email and password only.
     ///
     /// The username is derived from the email local part, so an existing
@@ -249,7 +268,16 @@ impl AuthService {
         self.ports.users.create(&user).await?;
         self.notify(user.id(), NotificationEvent::AccountCreated)
             .await;
-
+        self.record_activity(
+            user.id(),
+            "user:create",
+            user.id(),
+            serde_json::json!({
+                "username": user.username().map(ToString::to_string),
+                "admin": user.is_admin(),
+            }),
+        )
+        .await?;
         Ok(user)
     }
 
@@ -440,7 +468,13 @@ impl AuthService {
         self.ports.sessions.delete_by_user(user.id()).await?;
         self.notify(user.id(), NotificationEvent::PasswordChanged)
             .await;
-
+        self.record_activity(
+            user.id(),
+            "user:password.reset",
+            user.id(),
+            serde_json::json!({}),
+        )
+        .await?;
         Ok(())
     }
 
@@ -484,7 +518,13 @@ impl AuthService {
         user.verify_email();
         self.ports.users.update(&user).await?;
         self.ports.tokens.update(&record).await?;
-
+        self.record_activity(
+            user.id(),
+            "user:email.verify",
+            user.id(),
+            serde_json::json!({}),
+        )
+        .await?;
         Ok(())
     }
 
@@ -547,7 +587,16 @@ impl AuthService {
             .email_changes
             .record(id, &old, parsed.as_str(), now)
             .await?;
-
+        self.record_activity(
+            id,
+            "user:email.update",
+            id,
+            serde_json::json!({
+                "old": old,
+                "new": parsed.as_str(),
+            }),
+        )
+        .await?;
         Ok(())
     }
 
@@ -589,8 +638,19 @@ impl AuthService {
             return Err(DomainError::conflict("username already taken"));
         }
 
+        let previous = user.username().map(ToString::to_string);
         user.set_username(parsed)?;
-        self.ports.users.update(&user).await
+        self.ports.users.update(&user).await?;
+        self.record_activity(
+            id,
+            "user:username.update",
+            id,
+            serde_json::json!({
+                "old": previous,
+                "new": user.username().map(ToString::to_string),
+            }),
+        )
+        .await
     }
 
     /// Change an account's username as an administrator, without the
@@ -603,6 +663,7 @@ impl AuthService {
     /// for an invalid username.
     pub async fn change_username_as_admin(
         &self,
+        actor: UserId,
         id: UserId,
         username: &str,
     ) -> Result<(), DomainError> {
@@ -620,7 +681,14 @@ impl AuthService {
         }
 
         user.set_username(parsed)?;
-        self.ports.users.update(&user).await
+        self.ports.users.update(&user).await?;
+        self.record_activity(
+            actor,
+            "user:username.update",
+            id,
+            serde_json::json!({ "new": user.username().map(ToString::to_string) }),
+        )
+        .await
     }
 
     /// Look up an account by username.
@@ -646,6 +714,8 @@ impl AuthService {
         let mut user = self.load(id).await?;
         user.set_profile(preferences);
         self.ports.users.update(&user).await?;
+        self.record_activity(id, "user:profile.update", id, serde_json::json!({}))
+            .await?;
         Ok(user)
     }
 
@@ -701,7 +771,8 @@ impl AuthService {
         let (plain, hashed) = self.issue_recovery_codes();
         user.set_recovery_codes(hashed);
         self.ports.users.update(&user).await?;
-
+        self.record_activity(id, "user:two_factor.enable", id, serde_json::json!({}))
+            .await?;
         Ok(plain)
     }
 
@@ -733,7 +804,13 @@ impl AuthService {
         let (plain, hashed) = self.issue_recovery_codes();
         user.set_recovery_codes(hashed);
         self.ports.users.update(&user).await?;
-
+        self.record_activity(
+            id,
+            "user:recovery_codes.regenerate",
+            id,
+            serde_json::json!({}),
+        )
+        .await?;
         Ok(plain)
     }
 
@@ -760,7 +837,9 @@ impl AuthService {
         }
 
         user.deactivate_totp();
-        self.ports.users.update(&user).await
+        self.ports.users.update(&user).await?;
+        self.record_activity(id, "user:two_factor.disable", id, serde_json::json!({}))
+            .await
     }
 
     /// Enable the emailed-code second factor.
@@ -771,7 +850,14 @@ impl AuthService {
     pub async fn enable_email_mfa(&self, id: UserId) -> Result<(), DomainError> {
         let mut user = self.load(id).await?;
         user.set_email_mfa(true);
-        self.ports.users.update(&user).await
+        self.ports.users.update(&user).await?;
+        self.record_activity(
+            id,
+            "user:email_two_factor.enable",
+            id,
+            serde_json::json!({}),
+        )
+        .await
     }
 
     /// Disable the emailed-code second factor with a valid TOTP code, when one
@@ -794,7 +880,14 @@ impl AuthService {
         }
 
         user.set_email_mfa(false);
-        self.ports.users.update(&user).await
+        self.ports.users.update(&user).await?;
+        self.record_activity(
+            id,
+            "user:email_two_factor.disable",
+            id,
+            serde_json::json!({}),
+        )
+        .await
     }
 
     /// Change a password, requiring the current one, and revoke every other
@@ -826,7 +919,8 @@ impl AuthService {
         self.ports.users.update(&user).await?;
         self.ports.sessions.delete_by_user(id).await?;
         self.notify(id, NotificationEvent::PasswordChanged).await;
-
+        self.record_activity(id, "user:password.update", id, serde_json::json!({}))
+            .await?;
         Ok(())
     }
 
@@ -857,7 +951,8 @@ impl AuthService {
         self.ports.users.update(&user).await?;
         self.ports.sessions.delete_others(id, keep).await?;
         self.notify(id, NotificationEvent::PasswordChanged).await;
-
+        self.record_activity(id, "user:password.update", id, serde_json::json!({}))
+            .await?;
         Ok(())
     }
 
@@ -871,6 +966,7 @@ impl AuthService {
     /// [`DomainError::Forbidden`] for an externally managed account.
     pub async fn set_password_as_admin(
         &self,
+        actor: UserId,
         id: UserId,
         password: &str,
     ) -> Result<(), DomainError> {
@@ -880,7 +976,8 @@ impl AuthService {
         self.ports.users.update(&user).await?;
         self.ports.sessions.delete_by_user(id).await?;
         self.notify(id, NotificationEvent::PasswordChanged).await;
-
+        self.record_activity(actor, "user:password.reset", id, serde_json::json!({}))
+            .await?;
         Ok(())
     }
 
@@ -898,9 +995,11 @@ impl AuthService {
     /// # Errors
     ///
     /// Returns [`DomainError::NotFound`] for an unknown account.
-    pub async fn delete_user(&self, id: UserId) -> Result<(), DomainError> {
+    pub async fn delete_user(&self, actor: UserId, id: UserId) -> Result<(), DomainError> {
         self.load(id).await?;
-        self.ports.users.delete(id).await
+        self.ports.users.delete(id).await?;
+        self.record_activity(actor, "user:delete", id, serde_json::json!({}))
+            .await
     }
 
     /// Change the address an account logs in with, as an administrator.
@@ -911,7 +1010,12 @@ impl AuthService {
     /// [`DomainError::Validation`] for a malformed address,
     /// [`DomainError::Conflict`] when another account holds it, and
     /// [`DomainError::Forbidden`] for an externally managed account.
-    pub async fn change_email_as_admin(&self, id: UserId, email: &str) -> Result<(), DomainError> {
+    pub async fn change_email_as_admin(
+        &self,
+        actor: UserId,
+        id: UserId,
+        email: &str,
+    ) -> Result<(), DomainError> {
         let parsed: Email = email.parse()?;
         let mut user = self.load(id).await?;
 
@@ -926,7 +1030,14 @@ impl AuthService {
         }
 
         user.change_email(parsed)?;
-        self.ports.users.update(&user).await
+        self.ports.users.update(&user).await?;
+        self.record_activity(
+            actor,
+            "user:email.update",
+            id,
+            serde_json::json!({ "new": user.email().as_str() }),
+        )
+        .await
     }
 
     /// Grant or revoke the administrative role flag.
@@ -934,10 +1045,22 @@ impl AuthService {
     /// # Errors
     ///
     /// Returns [`DomainError::NotFound`] for an unknown account.
-    pub async fn set_admin(&self, id: UserId, is_admin: bool) -> Result<(), DomainError> {
+    pub async fn set_admin(
+        &self,
+        actor: UserId,
+        id: UserId,
+        is_admin: bool,
+    ) -> Result<(), DomainError> {
         let mut user = self.load(id).await?;
         user.set_admin(is_admin);
-        self.ports.users.update(&user).await
+        self.ports.users.update(&user).await?;
+        self.record_activity(
+            actor,
+            "user:admin.update",
+            id,
+            serde_json::json!({ "is_admin": is_admin }),
+        )
+        .await
     }
 
     /// Read an account by id, which the HTTP layer needs on every request.
@@ -969,13 +1092,14 @@ impl AuthService {
     /// [`DomainError::Conflict`] when another account holds the identifier.
     pub async fn set_external_identity(
         &self,
+        actor: UserId,
         id: UserId,
         external_id: Option<String>,
         externally_managed: bool,
     ) -> Result<(), DomainError> {
         let mut user = self.load(id).await?;
 
-        if let Some(ref external) = external_id
+        if let Some(external) = &external_id
             && self
                 .ports
                 .users
@@ -986,8 +1110,19 @@ impl AuthService {
             return Err(DomainError::conflict("external identifier already in use"));
         }
 
+        let recorded_external = external_id.clone();
         user.set_external_identity(external_id, externally_managed);
-        self.ports.users.update(&user).await
+        self.ports.users.update(&user).await?;
+        self.record_activity(
+            actor,
+            "user:external_identity.update",
+            id,
+            serde_json::json!({
+                "external_id": recorded_external,
+                "externally_managed": externally_managed,
+            }),
+        )
+        .await
     }
 
     /// Whether an account satisfies the installation's two-factor requirement.

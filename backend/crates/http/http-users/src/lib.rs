@@ -263,7 +263,7 @@ pub async fn register(
     if wants_admin && !user.is_admin() {
         state
             .auth
-            .set_admin(user.id(), true)
+            .set_admin(user.id(), user.id(), true)
             .await
             .map_err(ApiError::from)?;
     }
@@ -402,7 +402,7 @@ pub async fn update(
         if is_admin {
             state
                 .auth
-                .change_email_as_admin(target, &email)
+                .change_email_as_admin(actor.user_id, target, &email)
                 .await
                 .map_err(ApiError::from)?;
         } else {
@@ -412,7 +412,7 @@ pub async fn update(
     if let Some(username) = changes.username {
         state
             .auth
-            .change_username_as_admin(target, &username)
+            .change_username_as_admin(actor.user_id, target, &username)
             .await
             .map_err(ApiError::from)?;
     }
@@ -429,7 +429,7 @@ pub async fn update(
             }
             state
                 .auth
-                .set_admin(target, is_admin_flag)
+                .set_admin(actor.user_id, target, is_admin_flag)
                 .await
                 .map_err(ApiError::from)?;
         }
@@ -438,6 +438,7 @@ pub async fn update(
             state
                 .auth
                 .set_external_identity(
+                    actor.user_id,
                     target,
                     changes
                         .external_id
@@ -458,7 +459,7 @@ pub async fn update(
                 .map_err(|_| ApiError::bad_request("malformed role id"))?;
             state
                 .access
-                .assign_role(target, role_id)
+                .assign_role(actor.user_id, target, role_id)
                 .await
                 .map_err(ApiError::from)?;
         }
@@ -530,7 +531,7 @@ pub async fn remove(
 
     state
         .auth
-        .delete_user(target)
+        .delete_user(actor.user_id, target)
         .await
         .map_err(ApiError::from)?;
 

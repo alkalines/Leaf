@@ -56,6 +56,7 @@ struct Fixture {
     jobs: Arc<FakeJobQueue>,
     tasks: Arc<domain_operations::fakes::InMemoryTaskRepository>,
     notifier: Arc<domain_notifications::fakes::RecordingNotifier>,
+    activity: Arc<domain_operations::fakes::InMemoryActivityRepository>,
 }
 
 fn fixture() -> Fixture {
@@ -73,8 +74,9 @@ fn fixture() -> Fixture {
         Arc::clone(&clock),
         900,
     ));
+    let activity_repo = Arc::new(domain_operations::fakes::InMemoryActivityRepository::default());
     let activity = Arc::new(app_operations::ActivityService::new(
-        Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
+        activity_repo.clone(),
         Arc::clone(&clock),
     ));
     let service = BackupService::new(
@@ -104,6 +106,7 @@ fn fixture() -> Fixture {
         jobs,
         tasks,
         notifier,
+        activity: activity_repo,
     }
 }
 
@@ -392,5 +395,52 @@ async fn reporting_completion_notifies_the_owner() {
             } if *server_id == server.id() && backup == "/backups/nightly.tar"
         )),
         "the owner receives the completion notification: {events:?}"
+    );
+}
+
+#[tokio::test]
+async fn legacy_backup_completion_records_activity_with_actor_and_subject() {
+    use domain_operations::{ActivityFilter, ActivityRepository as _};
+
+    let fixture = fixture();
+    let owner = UserId::new();
+    let server_record = server();
+    fixture
+        .servers
+        .create(&server_record)
+        .await
+        .expect("stored");
+    let backup = Backup::new(
+        BackupId::new(),
+        server_record.id(),
+        None,
+        BackupServerId::new(),
+        BackupType::Full,
+        Some(owner),
+        jiff::Timestamp::now(),
+    );
+    fixture.backups.create(&backup).await.expect("stored");
+
+    fixture
+        .service
+        .complete_backup(backup.id(), "/backups/a.tar".to_owned(), 42)
+        .await
+        .expect("completed");
+
+    let records = fixture
+        .activity
+        .list(&ActivityFilter::default())
+        .await
+        .expect("listed");
+    let record = records
+        .iter()
+        .find(|record| record.event() == "backup:complete")
+        .expect("completion recorded");
+    assert_eq!(record.actor(), Some(owner));
+    assert_eq!(
+        record.subjects(),
+        &[domain_operations::ActivitySubject::server(
+            server_record.id()
+        )]
     );
 }
