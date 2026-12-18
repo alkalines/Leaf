@@ -975,3 +975,230 @@ async fn bulk_allocations_create_ranges_skip_duplicates_and_refuse_bound_deletes
     .await;
     assert_eq!(refused.status(), StatusCode::CONFLICT);
 }
+
+async fn admin_cookie(harness: &Harness) -> (Router, String) {
+    let admin = harness
+        .state
+        .auth
+        .register("admin@example.com", "pw")
+        .await
+        .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
+    let app = app(harness);
+    let cookie = login(&app, "admin@example.com", "pw").await;
+    (app, cookie)
+}
+
+async fn node_json(response: Response) -> serde_json::Value {
+    let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    serde_json::from_slice(&bytes).expect("a node document")
+}
+
+#[tokio::test]
+async fn node_connection_and_service_fields_round_trip_through_the_api() {
+    let harness = Harness::new(NodeId::new());
+    let (app, cookie) = admin_cookie(&harness).await;
+    let created = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/nodes")
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "name": "node-a",
+                    "hostname": "node.example.com",
+                    "port": 7171,
+                    "location": "rack-a",
+                    "scheme": "http",
+                    "behind_proxy": true,
+                    "daemon_connect_port": 9443,
+                    "daemon_sftp_port": 2222,
+                    "sftp_alias": "play.example.com",
+                    "base_directory": "/srv/leaf",
+                    "upload_size_bytes": 1_048_576,
+                    "public": true,
+                    "description": "EU node",
+                    "tags": ["web", "eu", "web"],
+                })
+                .to_string(),
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let node = node_json(created).await;
+    let node_id = node["id"].as_str().expect("an id").to_owned();
+    assert_eq!(node["hostname"], "node.example.com");
+    assert_eq!(node["scheme"], "http");
+    assert_eq!(node["behind_proxy"], true);
+    assert_eq!(node["daemon_listen_port"], 9443);
+    assert_eq!(node["daemon_connect_port"], 9443);
+    assert_eq!(node["daemon_sftp_port"], 2222);
+    assert_eq!(node["sftp_alias"], "play.example.com");
+    assert_eq!(node["base_directory"], "/srv/leaf");
+    assert_eq!(node["upload_size_bytes"], 1_048_576);
+    assert_eq!(node["public"], true);
+    assert_eq!(node["description"], "EU node");
+    assert_eq!(node["tags"], serde_json::json!(["eu", "web"]));
+
+    let updated = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!("/api/v1/nodes/{node_id}"))
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                serde_json::json!({
+                    "scheme": "https",
+                    "daemon_connect_port": 9555,
+                    "upload_size_bytes": 2048,
+                    "public": false,
+                    "description": "",
+                    "tags": ["eu"],
+                })
+                .to_string(),
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(updated.status(), StatusCode::OK);
+    let node = node_json(updated).await;
+    assert_eq!(node["scheme"], "https");
+    assert_eq!(node["daemon_listen_port"], 9555);
+    assert_eq!(node["daemon_connect_port"], 9555);
+    assert_eq!(node["upload_size_bytes"], 2048);
+    assert_eq!(node["public"], false);
+    assert_eq!(node["description"], serde_json::Value::Null);
+    assert_eq!(node["tags"], serde_json::json!(["eu"]));
+
+    for invalid in [
+        serde_json::json!({"scheme": "ftp"}),
+        serde_json::json!({"base_directory": "relative/path"}),
+        serde_json::json!({"tags": [" "]}),
+        serde_json::json!({"daemon_listen_port": 7000}),
+        serde_json::json!({"daemon_sftp_port": 0}),
+    ] {
+        let response = send(
+            &app,
+            Request::builder()
+                .method("PATCH")
+                .uri(format!("/api/v1/nodes/{node_id}"))
+                .header("cookie", &cookie)
+                .header("content-type", "application/json")
+                .body(Body::from(invalid.to_string()))
+                .expect("a valid request"),
+        )
+        .await;
+        assert_eq!(
+            response.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{invalid}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn registering_a_loopback_node_is_rejected_with_422() {
+    let harness = Harness::new(NodeId::new());
+    let (app, cookie) = admin_cookie(&harness).await;
+
+    for address in ["localhost", "127.0.0.1", "::1"] {
+        let response = send(
+            &app,
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/nodes")
+                .header("cookie", &cookie)
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "name": "node-a",
+                        "hostname": address,
+                        "port": 7171,
+                        "location": "rack-a",
+                    })
+                    .to_string(),
+                ))
+                .expect("a valid request"),
+        )
+        .await;
+        assert_eq!(
+            response.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{address}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn deployable_nodes_filter_by_public_flag_and_tags() {
+    let harness = Harness::new(NodeId::new());
+    let (app, cookie) = admin_cookie(&harness).await;
+
+    for (name, public, tags) in [
+        ("node-a", true, vec!["eu", "web"]),
+        ("node-b", true, vec!["eu"]),
+        ("node-c", false, vec!["eu", "web"]),
+    ] {
+        let created = send(
+            &app,
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/nodes")
+                .header("cookie", &cookie)
+                .header("content-type", "application/json")
+                .body(Body::from(
+                    serde_json::json!({
+                        "name": name,
+                        "hostname": format!("{name}.example.com"),
+                        "port": 7171,
+                        "location": "rack-a",
+                        "public": public,
+                        "tags": tags,
+                    })
+                    .to_string(),
+                ))
+                .expect("a valid request"),
+        )
+        .await;
+        assert_eq!(created.status(), StatusCode::CREATED);
+    }
+
+    let tagged = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/nodes/deployable?tags=eu,web")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(tagged.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(tagged.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let nodes: Vec<serde_json::Value> = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes[0]["name"], "node-a");
+
+    let all = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/nodes/deployable")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(all.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(all.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let nodes: Vec<serde_json::Value> = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(nodes.len(), 2, "private nodes are not deployable");
+}

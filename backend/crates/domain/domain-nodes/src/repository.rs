@@ -49,6 +49,7 @@ where
     lists_every_node(build().await.as_ref()).await;
     reports_a_missing_node_as_absent(build().await.as_ref()).await;
     round_trips_kinds_and_capacity(build().await.as_ref()).await;
+    round_trips_connection_and_service_fields(build().await.as_ref()).await;
 }
 
 fn node(name: &str) -> Node {
@@ -146,6 +147,44 @@ async fn round_trips_kinds_and_capacity(repository: &dyn NodeRepository) {
         .expect("the node is present");
     assert_eq!(updated.memory_total_mb(), 8192);
     assert_eq!(updated.disk_total_gb(), 400);
+}
+
+async fn round_trips_connection_and_service_fields(repository: &dyn NodeRepository) {
+    let mut stored = node("connection");
+    stored.set_scheme(crate::scheme::NodeScheme::Http);
+    stored.set_behind_proxy(true);
+    stored.set_daemon_connect_port(9443).expect("valid port");
+    stored.set_daemon_sftp_port(2222).expect("valid port");
+    stored.set_sftp_alias(Some("play.example.com".to_owned()));
+    stored
+        .set_base_directory("/srv/leaf")
+        .expect("absolute path");
+    stored.set_upload_size_bytes(1_048_576);
+    stored.set_public(false);
+    stored.set_description(Some("EU node".to_owned()));
+    stored
+        .set_tags(["eu".to_owned(), "web".to_owned()])
+        .expect("valid tags");
+    repository.create(&stored).await.expect("create succeeds");
+
+    let found = repository
+        .find_by_id(stored.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the node is present");
+    assert_eq!(found, stored);
+
+    stored.set_daemon_connect_port(9555).expect("valid port");
+    stored.set_public(true);
+    stored.set_tags(["eu".to_owned()]).expect("valid tags");
+    repository.update(&stored).await.expect("update succeeds");
+    let updated = repository
+        .find_by_id(stored.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the node is present");
+    assert_eq!(updated, stored);
+    assert_eq!(updated.daemon_listen_port(), 9555);
 }
 
 async fn deletes_a_node(repository: &dyn NodeRepository) {

@@ -211,16 +211,18 @@ async fn the_whole_api_flow_works_against_a_fresh_stack() {
     let me = panel.get_json("/api/v1/users/me").await;
     assert_eq!(me["email"], email);
 
-    // A node, which the worker's heartbeat is what turns online.
+    // A node, which the worker's heartbeat is what turns online. Loopback
+    // addresses are refused, so the node is registered under the container's
+    // own hostname, which resolves to its interface inside the shared stack.
+    let hostname = std::env::var("HOSTNAME").unwrap_or_else(|_| "agent".to_owned());
     let node = panel
         .post_json(
             "/api/v1/nodes",
             json!({
                 // The name is the certificate the agent serves; the hostname is
-                // where the panel dials it. Both stack pieces share a container,
-                // so the address is loopback.
+                // where the panel dials it.
                 "name": "agent",
-                "hostname": "127.0.0.1",
+                "hostname": hostname,
                 "port": 7171,
                 "location": "e2e",
             }),

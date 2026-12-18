@@ -26,6 +26,18 @@ pub struct Model {
     pub cpu_overallocate_percent: i32,
     pub memory_overallocate_percent: i32,
     pub disk_overallocate_percent: i32,
+    pub scheme: String,
+    pub behind_proxy: bool,
+    pub daemon_listen_port: i32,
+    pub daemon_connect_port: i32,
+    pub daemon_sftp_port: i32,
+    pub sftp_alias: Option<String>,
+    pub base_directory: String,
+    pub upload_size_bytes: i64,
+    pub public: bool,
+    pub description: Option<String>,
+    /// Deployment tags, as jsonb.
+    pub tags: Json,
 }
 
 /// A node hosts servers; the panel reads them through `servers.node_id`, so no

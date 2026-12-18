@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use domain_nodes::gateway::NodeGateway;
-use domain_nodes::{Node, NodeRepository, NodeStatus};
+use domain_nodes::{Node, NodeRepository, NodeScheme, NodeStatus};
 use domain_servers::ServerRepository;
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
@@ -20,6 +20,28 @@ pub struct NewNode {
     pub port: u16,
     /// Operator-facing location label.
     pub location: String,
+    /// Scheme the daemon API uses; `None` keeps the default.
+    pub scheme: Option<NodeScheme>,
+    /// Whether the daemon sits behind a TLS-terminating proxy.
+    pub behind_proxy: bool,
+    /// Daemon listen port; `None` keeps the default.
+    pub daemon_listen_port: Option<u16>,
+    /// Daemon connect port; `None` keeps the default.
+    pub daemon_connect_port: Option<u16>,
+    /// SFTP port; `None` keeps the default.
+    pub daemon_sftp_port: Option<u16>,
+    /// Optional hostname advertised for SFTP.
+    pub sftp_alias: Option<String>,
+    /// Directory holding server volumes; `None` keeps the default.
+    pub base_directory: Option<String>,
+    /// Upload size limit in bytes; `None` keeps the default.
+    pub upload_size_bytes: Option<u64>,
+    /// Whether the node is offered for automatic deployment.
+    pub public: Option<bool>,
+    /// Optional operator description.
+    pub description: Option<String>,
+    /// Tags used to match deployment requests.
+    pub tags: Vec<String>,
 }
 
 /// What an administrator can change about a node.
@@ -49,6 +71,28 @@ pub struct NodeChanges {
     pub memory_overallocate_percent: Option<i32>,
     /// Disk overallocation percentage; `-1` means unlimited.
     pub disk_overallocate_percent: Option<i32>,
+    /// Scheme the daemon API uses.
+    pub scheme: Option<NodeScheme>,
+    /// Whether the daemon sits behind a TLS-terminating proxy.
+    pub behind_proxy: Option<bool>,
+    /// Daemon listen port.
+    pub daemon_listen_port: Option<u16>,
+    /// Daemon connect port.
+    pub daemon_connect_port: Option<u16>,
+    /// SFTP port.
+    pub daemon_sftp_port: Option<u16>,
+    /// Optional hostname advertised for SFTP; blank clears it.
+    pub sftp_alias: Option<String>,
+    /// Directory holding server volumes.
+    pub base_directory: Option<String>,
+    /// Upload size limit in bytes.
+    pub upload_size_bytes: Option<u64>,
+    /// Whether the node is offered for automatic deployment.
+    pub public: Option<bool>,
+    /// Optional operator description; blank clears it.
+    pub description: Option<String>,
+    /// Tags used to match deployment requests.
+    pub tags: Option<Vec<String>>,
 }
 
 /// How long a node may stay silent before it reads offline.
@@ -97,7 +141,7 @@ impl NodeService {
     /// Returns [`DomainError::Validation`] for a blank name or hostname, a zero
     /// port, and [`DomainError::Conflict`] for a name another node holds.
     pub async fn register(&self, new: NewNode) -> Result<Node, DomainError> {
-        let node = Node::new(
+        let mut node = Node::new(
             NodeId::new(),
             new.name,
             new.hostname,
@@ -105,6 +149,35 @@ impl NodeService {
             new.location,
             NodeStatus::Offline,
         )?;
+        node.set_behind_proxy(new.behind_proxy);
+        if let Some(scheme) = new.scheme {
+            node.set_scheme(scheme);
+        }
+        if let Some(port) = new.daemon_connect_port {
+            node.set_daemon_connect_port(port)?;
+        }
+        if let Some(port) = new.daemon_listen_port {
+            node.set_daemon_listen_port(port)?;
+        }
+        if let Some(port) = new.daemon_sftp_port {
+            node.set_daemon_sftp_port(port)?;
+        }
+        if let Some(alias) = new.sftp_alias {
+            node.set_sftp_alias(Some(alias));
+        }
+        if let Some(directory) = new.base_directory {
+            node.set_base_directory(&directory)?;
+        }
+        if let Some(bytes) = new.upload_size_bytes {
+            node.set_upload_size_bytes(bytes);
+        }
+        if let Some(public) = new.public {
+            node.set_public(public);
+        }
+        if let Some(description) = new.description {
+            node.set_description(Some(description));
+        }
+        node.set_tags(new.tags)?;
 
         self.nodes.create(&node).await?;
 
@@ -190,6 +263,39 @@ impl NodeService {
                     .unwrap_or(node.disk_overallocate_percent()),
             )?;
         }
+        if let Some(scheme) = changes.scheme {
+            node.set_scheme(scheme);
+        }
+        if let Some(behind_proxy) = changes.behind_proxy {
+            node.set_behind_proxy(behind_proxy);
+        }
+        if let Some(port) = changes.daemon_connect_port {
+            node.set_daemon_connect_port(port)?;
+        }
+        if let Some(port) = changes.daemon_listen_port {
+            node.set_daemon_listen_port(port)?;
+        }
+        if let Some(port) = changes.daemon_sftp_port {
+            node.set_daemon_sftp_port(port)?;
+        }
+        if let Some(alias) = changes.sftp_alias {
+            node.set_sftp_alias(Some(alias));
+        }
+        if let Some(directory) = changes.base_directory {
+            node.set_base_directory(&directory)?;
+        }
+        if let Some(bytes) = changes.upload_size_bytes {
+            node.set_upload_size_bytes(bytes);
+        }
+        if let Some(public) = changes.public {
+            node.set_public(public);
+        }
+        if let Some(description) = changes.description {
+            node.set_description(Some(description));
+        }
+        if let Some(tags) = changes.tags {
+            node.set_tags(tags)?;
+        }
 
         self.nodes.update(&node).await?;
 
@@ -206,10 +312,14 @@ impl NodeService {
         cpu_cores: u32,
         memory_mb: u64,
         disk_gb: u64,
+        tags: &[String],
     ) -> Result<Vec<Node>, DomainError> {
         let mut viable = Vec::new();
         for node in self.list().await? {
-            if node.status() == NodeStatus::Maintenance {
+            if node.status() == NodeStatus::Maintenance || !node.is_public() {
+                continue;
+            }
+            if !tags.iter().all(|tag| node.has_tag(tag)) {
                 continue;
             }
             let servers = self.servers.list_by_node(node.id()).await?;

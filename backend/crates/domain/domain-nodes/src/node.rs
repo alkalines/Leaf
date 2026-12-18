@@ -1,11 +1,15 @@
 //! A compute node that hosts server instances.
 
+use std::collections::BTreeSet;
+use std::net::IpAddr;
+
 use jiff::Timestamp;
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
 use serde::{Deserialize, Serialize};
 
+use crate::scheme::NodeScheme;
 use crate::status::NodeStatus;
 
 /// A node the panel can place servers on.
@@ -44,6 +48,39 @@ pub struct Node {
     /// Disk overallocation percentage; `-1` means unlimited.
     #[serde(default)]
     disk_overallocate_percent: i32,
+    /// Scheme the daemon API uses.
+    #[serde(default)]
+    scheme: NodeScheme,
+    /// Whether the daemon sits behind a TLS-terminating proxy.
+    #[serde(default)]
+    behind_proxy: bool,
+    /// Port the daemon listens on; equals the connect port behind a proxy.
+    #[serde(default = "default_daemon_listen_port")]
+    daemon_listen_port: u16,
+    /// Port clients reach the daemon on.
+    #[serde(default = "default_daemon_connect_port")]
+    daemon_connect_port: u16,
+    /// Port the SFTP service listens on.
+    #[serde(default = "default_daemon_sftp_port")]
+    daemon_sftp_port: u16,
+    /// Optional hostname advertised for SFTP.
+    #[serde(default)]
+    sftp_alias: Option<String>,
+    /// Directory holding server volumes on the node.
+    #[serde(default = "default_base_directory")]
+    base_directory: String,
+    /// Upload size limit in bytes; zero uses the node default.
+    #[serde(default)]
+    upload_size_bytes: u64,
+    /// Whether the node is offered for automatic deployment.
+    #[serde(default = "default_public")]
+    public: bool,
+    /// Optional operator description.
+    #[serde(default)]
+    description: Option<String>,
+    /// Tags used to match deployment requests.
+    #[serde(default)]
+    tags: BTreeSet<String>,
 }
 
 impl Node {
@@ -51,8 +88,8 @@ impl Node {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::Validation`] when the name or hostname is blank
-    /// or the port is zero.
+    /// Returns [`DomainError::Validation`] when the name or hostname is blank,
+    /// the hostname is a loopback address, or the port is zero.
     pub fn new(
         id: NodeId,
         name: String,
@@ -65,9 +102,7 @@ impl Node {
             return Err(DomainError::validation("name", "blank"));
         }
 
-        if hostname.trim().is_empty() {
-            return Err(DomainError::validation("hostname", "blank"));
-        }
+        validate_hostname(&hostname)?;
 
         if port == 0 {
             return Err(DomainError::validation(
@@ -92,6 +127,17 @@ impl Node {
             cpu_overallocate_percent: 0,
             memory_overallocate_percent: 0,
             disk_overallocate_percent: 0,
+            scheme: NodeScheme::default(),
+            behind_proxy: false,
+            daemon_listen_port: default_daemon_listen_port(),
+            daemon_connect_port: default_daemon_connect_port(),
+            daemon_sftp_port: default_daemon_sftp_port(),
+            sftp_alias: None,
+            base_directory: default_base_directory(),
+            upload_size_bytes: 0,
+            public: default_public(),
+            description: None,
+            tags: BTreeSet::new(),
         })
     }
 
@@ -294,11 +340,10 @@ impl Node {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::Validation`] when the hostname is blank.
+    /// Returns [`DomainError::Validation`] when the hostname is blank or a
+    /// loopback address.
     pub fn set_hostname(&mut self, hostname: String) -> Result<(), DomainError> {
-        if hostname.trim().is_empty() {
-            return Err(DomainError::validation("hostname", "blank"));
-        }
+        validate_hostname(&hostname)?;
 
         self.hostname = hostname;
         Ok(())
@@ -333,6 +378,197 @@ impl Node {
     pub fn set_last_seen(&mut self, last_seen: Option<Timestamp>) {
         self.last_seen = last_seen;
     }
+
+    /// The scheme the daemon API uses.
+    #[must_use]
+    pub fn scheme(&self) -> NodeScheme {
+        self.scheme
+    }
+
+    /// Set the scheme the daemon API uses.
+    pub fn set_scheme(&mut self, scheme: NodeScheme) {
+        self.scheme = scheme;
+    }
+
+    /// Whether the daemon sits behind a TLS-terminating proxy.
+    #[must_use]
+    pub fn is_behind_proxy(&self) -> bool {
+        self.behind_proxy
+    }
+
+    /// Mark the node as behind a proxy. A behind-proxy node listens on the
+    /// port clients connect to, so the listen port follows the connect port.
+    pub fn set_behind_proxy(&mut self, behind_proxy: bool) {
+        self.behind_proxy = behind_proxy;
+        if behind_proxy {
+            self.daemon_listen_port = self.daemon_connect_port;
+        }
+    }
+
+    /// Port the daemon listens on.
+    #[must_use]
+    pub fn daemon_listen_port(&self) -> u16 {
+        self.daemon_listen_port
+    }
+
+    /// Set the daemon listen port.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the port is zero or the node is
+    /// behind a proxy and the port differs from the connect port.
+    pub fn set_daemon_listen_port(&mut self, port: u16) -> Result<(), DomainError> {
+        validate_port("daemon_listen_port", port)?;
+        if self.behind_proxy && port != self.daemon_connect_port {
+            return Err(DomainError::validation(
+                "daemon_listen_port",
+                "behind-proxy node uses its connect port as its listen port",
+            ));
+        }
+
+        self.daemon_listen_port = port;
+        Ok(())
+    }
+
+    /// Port clients reach the daemon on.
+    #[must_use]
+    pub fn daemon_connect_port(&self) -> u16 {
+        self.daemon_connect_port
+    }
+
+    /// Set the daemon connect port. Behind a proxy, the listen port follows.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the port is zero.
+    pub fn set_daemon_connect_port(&mut self, port: u16) -> Result<(), DomainError> {
+        validate_port("daemon_connect_port", port)?;
+        self.daemon_connect_port = port;
+        if self.behind_proxy {
+            self.daemon_listen_port = port;
+        }
+        Ok(())
+    }
+
+    /// Port the SFTP service listens on.
+    #[must_use]
+    pub fn daemon_sftp_port(&self) -> u16 {
+        self.daemon_sftp_port
+    }
+
+    /// Set the SFTP port.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the port is zero.
+    pub fn set_daemon_sftp_port(&mut self, port: u16) -> Result<(), DomainError> {
+        validate_port("daemon_sftp_port", port)?;
+        self.daemon_sftp_port = port;
+        Ok(())
+    }
+
+    /// Optional hostname advertised for SFTP.
+    #[must_use]
+    pub fn sftp_alias(&self) -> Option<&str> {
+        self.sftp_alias.as_deref()
+    }
+
+    /// Set or clear the SFTP alias; a blank alias clears it.
+    pub fn set_sftp_alias(&mut self, alias: Option<String>) {
+        self.sftp_alias = normalize_optional_text(alias);
+    }
+
+    /// Directory holding server volumes on the node.
+    #[must_use]
+    pub fn base_directory(&self) -> &str {
+        &self.base_directory
+    }
+
+    /// Set the base directory, which must be an absolute path.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the directory is blank or
+    /// relative.
+    pub fn set_base_directory(&mut self, directory: &str) -> Result<(), DomainError> {
+        let trimmed = directory.trim();
+        if trimmed.is_empty() {
+            return Err(DomainError::validation("base_directory", "blank"));
+        }
+        if !trimmed.starts_with('/') {
+            return Err(DomainError::validation(
+                "base_directory",
+                "must be an absolute path",
+            ));
+        }
+
+        trimmed.clone_into(&mut self.base_directory);
+        Ok(())
+    }
+
+    /// Upload size limit in bytes; zero uses the node default.
+    #[must_use]
+    pub fn upload_size_bytes(&self) -> u64 {
+        self.upload_size_bytes
+    }
+
+    /// Set the upload size limit in bytes; zero uses the node default.
+    pub fn set_upload_size_bytes(&mut self, bytes: u64) {
+        self.upload_size_bytes = bytes;
+    }
+
+    /// Whether the node is offered for automatic deployment.
+    #[must_use]
+    pub fn is_public(&self) -> bool {
+        self.public
+    }
+
+    /// Set whether the node is offered for automatic deployment.
+    pub fn set_public(&mut self, public: bool) {
+        self.public = public;
+    }
+
+    /// Optional operator description.
+    #[must_use]
+    pub fn description(&self) -> Option<&str> {
+        self.description.as_deref()
+    }
+
+    /// Set or clear the description; blank text clears it.
+    pub fn set_description(&mut self, description: Option<String>) {
+        self.description = normalize_optional_text(description);
+    }
+
+    /// The tags used to match deployment requests.
+    #[must_use]
+    pub fn tags(&self) -> &BTreeSet<String> {
+        &self.tags
+    }
+
+    /// Whether the node carries a tag.
+    #[must_use]
+    pub fn has_tag(&self, tag: &str) -> bool {
+        self.tags.contains(tag.trim())
+    }
+
+    /// Replace the tag set, trimming entries and rejecting blank ones.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when a tag is blank.
+    pub fn set_tags(&mut self, tags: impl IntoIterator<Item = String>) -> Result<(), DomainError> {
+        let mut normalized = BTreeSet::new();
+        for tag in tags {
+            let trimmed = tag.trim();
+            if trimmed.is_empty() {
+                return Err(DomainError::validation("tags", "blank tag"));
+            }
+            normalized.insert(trimmed.to_owned());
+        }
+
+        self.tags = normalized;
+        Ok(())
+    }
 }
 
 fn fits(capacity: u64, overallocate_percent: i32, requested: u64) -> bool {
@@ -347,6 +583,82 @@ fn fits(capacity: u64, overallocate_percent: i32, requested: u64) -> bool {
 /// The instance kinds a node serves when none is configured.
 fn default_kinds() -> Vec<String> {
     vec!["container".to_owned(), "vm".to_owned(), "game".to_owned()]
+}
+
+/// Default daemon listen port when none is configured.
+fn default_daemon_listen_port() -> u16 {
+    8080
+}
+
+/// Default daemon connect port when none is configured.
+fn default_daemon_connect_port() -> u16 {
+    8080
+}
+
+/// Default SFTP port when none is configured.
+fn default_daemon_sftp_port() -> u16 {
+    2022
+}
+
+/// Default directory holding server volumes.
+fn default_base_directory() -> String {
+    "/var/lib/leaf/volumes".to_owned()
+}
+
+/// Nodes are offered for deployment unless marked private.
+fn default_public() -> bool {
+    true
+}
+
+/// Validate a hostname or IP address the panel dials.
+///
+/// # Errors
+///
+/// Returns [`DomainError::Validation`] when the address is blank or a loopback
+/// address, which a node can never be reached at from another host.
+fn validate_hostname(hostname: &str) -> Result<(), DomainError> {
+    let trimmed = hostname.trim();
+    if trimmed.is_empty() {
+        return Err(DomainError::validation("hostname", "blank"));
+    }
+    if is_loopback_address(trimmed) {
+        return Err(DomainError::validation(
+            "hostname",
+            "loopback addresses are not allowed",
+        ));
+    }
+    Ok(())
+}
+
+fn is_loopback_address(address: &str) -> bool {
+    let unbracketed = address
+        .strip_prefix('[')
+        .and_then(|rest| rest.strip_suffix(']'))
+        .unwrap_or(address);
+    let lowered = unbracketed.trim_end_matches('.').to_ascii_lowercase();
+    if lowered == "localhost" || lowered.ends_with(".localhost") {
+        return true;
+    }
+    lowered
+        .parse::<IpAddr>()
+        .is_ok_and(|parsed| parsed.is_loopback())
+}
+
+fn validate_port(field: &'static str, port: u16) -> Result<(), DomainError> {
+    if port == 0 {
+        return Err(DomainError::validation(
+            field,
+            "must be between 1 and 65535",
+        ));
+    }
+    Ok(())
+}
+
+fn normalize_optional_text(value: Option<String>) -> Option<String> {
+    value.and_then(|text| {
+        let trimmed = text.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_owned())
+    })
 }
 
 #[cfg(test)]
@@ -502,6 +814,186 @@ mod tests {
     #[test]
     fn node_round_trips_through_serde() {
         let node = node();
+        let json = serde_json::to_string(&node).expect("serializes");
+
+        assert_eq!(
+            serde_json::from_str::<Node>(&json).expect("deserializes"),
+            node
+        );
+    }
+
+    #[test]
+    fn connection_and_service_fields_default_to_safe_values() {
+        let node = node();
+
+        assert_eq!(node.scheme(), NodeScheme::Https);
+        assert!(!node.is_behind_proxy());
+        assert_eq!(node.daemon_listen_port(), 8080);
+        assert_eq!(node.daemon_connect_port(), 8080);
+        assert_eq!(node.daemon_sftp_port(), 2022);
+        assert_eq!(node.sftp_alias(), None);
+        assert_eq!(node.base_directory(), "/var/lib/leaf/volumes");
+        assert_eq!(node.upload_size_bytes(), 0);
+        assert!(node.is_public());
+        assert_eq!(node.description(), None);
+        assert!(node.tags().is_empty());
+    }
+
+    #[test]
+    fn connection_and_service_fields_round_trip() {
+        let mut node = node();
+        node.set_scheme(NodeScheme::Http);
+        node.set_daemon_connect_port(9443).expect("valid port");
+        node.set_daemon_listen_port(9444).expect("valid port");
+        node.set_daemon_sftp_port(2222).expect("valid port");
+        node.set_sftp_alias(Some("  play.example.com  ".to_owned()));
+        node.set_base_directory("/srv/leaf").expect("absolute path");
+        node.set_upload_size_bytes(1_048_576);
+        node.set_public(false);
+        node.set_description(Some("  EU node  ".to_owned()));
+        node.set_tags([" web ".to_owned(), "eu".to_owned(), "web".to_owned()])
+            .expect("valid tags");
+
+        assert_eq!(node.scheme(), NodeScheme::Http);
+        assert_eq!(node.daemon_connect_port(), 9443);
+        assert_eq!(node.daemon_listen_port(), 9444);
+        assert_eq!(node.daemon_sftp_port(), 2222);
+        assert_eq!(node.sftp_alias(), Some("play.example.com"));
+        assert_eq!(node.base_directory(), "/srv/leaf");
+        assert_eq!(node.upload_size_bytes(), 1_048_576);
+        assert!(!node.is_public());
+        assert_eq!(node.description(), Some("EU node"));
+        assert_eq!(
+            node.tags().iter().map(String::as_str).collect::<Vec<_>>(),
+            ["eu", "web"]
+        );
+    }
+
+    #[test]
+    fn loopback_addresses_are_rejected() {
+        for address in [
+            "localhost",
+            "LOCALHOST",
+            "localhost.",
+            "127.0.0.1",
+            "127.5.6.7",
+            "::1",
+            "[::1]",
+        ] {
+            let error = Node::new(
+                NodeId::new(),
+                "node-1".to_owned(),
+                address.to_owned(),
+                9090,
+                "rack-a".to_owned(),
+                NodeStatus::Offline,
+            )
+            .expect_err("a loopback address is not a node address");
+
+            assert!(
+                matches!(error, DomainError::Validation { field, .. } if field == "hostname"),
+                "{address}: {error}"
+            );
+
+            let mut existing = node();
+            assert!(
+                existing.set_hostname(address.to_owned()).is_err(),
+                "{address}"
+            );
+            assert_eq!(
+                existing.hostname(),
+                "10.0.0.5",
+                "the rejected address must not apply"
+            );
+        }
+
+        for address in ["node.example.com", "10.0.0.5", "2001:db8::1"] {
+            let mut existing = node();
+            existing
+                .set_hostname(address.to_owned())
+                .expect("a routable address is accepted");
+            assert_eq!(existing.hostname(), address);
+        }
+    }
+
+    #[test]
+    fn behind_proxy_node_uses_connect_port_as_listen_port() {
+        let mut node = node();
+        node.set_daemon_connect_port(9443).expect("valid port");
+        node.set_daemon_listen_port(9444).expect("valid port");
+
+        node.set_behind_proxy(true);
+
+        assert!(node.is_behind_proxy());
+        assert_eq!(node.daemon_listen_port(), 9443);
+
+        node.set_daemon_connect_port(9555).expect("valid port");
+        assert_eq!(node.daemon_listen_port(), 9555);
+
+        let error = node
+            .set_daemon_listen_port(7000)
+            .expect_err("a behind-proxy node cannot listen on another port");
+        assert!(
+            matches!(error, DomainError::Validation { field, .. } if field == "daemon_listen_port"),
+            "{error}"
+        );
+        assert_eq!(node.daemon_listen_port(), 9555);
+
+        node.set_behind_proxy(false);
+        node.set_daemon_listen_port(7000).expect("a direct node");
+        assert_eq!(node.daemon_listen_port(), 7000);
+    }
+
+    #[test]
+    fn invalid_connection_fields_are_rejected() {
+        let mut node = node();
+
+        for (result, expected) in [
+            (node.set_daemon_listen_port(0), "daemon_listen_port"),
+            (node.set_daemon_connect_port(0), "daemon_connect_port"),
+            (node.set_daemon_sftp_port(0), "daemon_sftp_port"),
+        ] {
+            let error = result.expect_err("port zero is not a listening port");
+            assert!(
+                matches!(error, DomainError::Validation { field, .. } if field == expected),
+                "{expected}"
+            );
+        }
+
+        let error = "ftp".parse::<NodeScheme>().expect_err("not a scheme");
+        assert!(
+            matches!(error, DomainError::Validation { field, .. } if field == "scheme"),
+            "{error}"
+        );
+
+        assert!(node.set_base_directory("relative/path").is_err());
+        assert!(node.set_base_directory("  ").is_err());
+        assert_eq!(node.base_directory(), "/var/lib/leaf/volumes");
+
+        assert!(node.set_tags(["ok".to_owned(), "  ".to_owned()]).is_err());
+        assert!(node.tags().is_empty(), "rejected tags do not apply");
+
+        node.set_sftp_alias(Some("  ".to_owned()));
+        assert_eq!(node.sftp_alias(), None);
+        node.set_description(Some("  ".to_owned()));
+        assert_eq!(node.description(), None);
+    }
+
+    #[test]
+    fn connection_fields_round_trip_through_serde() {
+        let mut node = node();
+        node.set_scheme(NodeScheme::Http);
+        node.set_behind_proxy(true);
+        node.set_daemon_connect_port(9443).expect("valid port");
+        node.set_daemon_sftp_port(2222).expect("valid port");
+        node.set_sftp_alias(Some("play.example.com".to_owned()));
+        node.set_base_directory("/srv/leaf").expect("absolute path");
+        node.set_upload_size_bytes(1_048_576);
+        node.set_public(false);
+        node.set_description(Some("EU node".to_owned()));
+        node.set_tags(["eu".to_owned(), "web".to_owned()])
+            .expect("valid tags");
+
         let json = serde_json::to_string(&node).expect("serializes");
 
         assert_eq!(

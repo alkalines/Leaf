@@ -22,6 +22,7 @@ pub mod m20261220_000011_mounts;
 pub mod m20261220_000012_database_hosts;
 pub mod m20261220_000013_schedules;
 pub mod m20261220_000014_notifications;
+pub mod m20261220_000018_node_connection;
 
 /// Every migration, in the order they apply.
 pub struct Migrator;
@@ -51,6 +52,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261220_000012_database_hosts::Migration),
             Box::new(m20261220_000013_schedules::Migration),
             Box::new(m20261220_000014_notifications::Migration),
+            Box::new(m20261220_000018_node_connection::Migration),
         ]
     }
 }

@@ -81,7 +81,7 @@ Personal and organization API keys and bearer authentication were delivered by `
 
 ## 9. Nodes, agents, and panel operations
 
-- [ ] 9.1 Add node connection and service fields (address, scheme, behind-proxy, ports, SFTP alias, base directory, upload size, public, description, tags) with validation, and verify field, loopback, behind-proxy, and tag scenarios
+- [x] 9.1 Add node connection and service fields (address, scheme, behind-proxy, ports, SFTP alias, base directory, upload size, public, description, tags) with validation, and verify field, loopback, behind-proxy, and tag scenarios
 - [ ] 9.2 Implement the node configuration document with credential redaction, deployment command and one-time enrollment token with CSR signing, and credential rotation, and verify configuration, redaction, deployment, rotation, and push-failure scenarios
 - [ ] 9.3 Add node system information, utilization, IP addresses, and redacted diagnostics through the agent, and verify reachable and unreachable scenarios
 - [x] 9.4 Extend node deletion guards to running transfer batches, and verify the batch guard scenario

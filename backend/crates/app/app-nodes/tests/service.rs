@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use app_nodes::{LIVENESS_WINDOW_SECONDS, NewNode, NodeChanges, NodeService};
 use domain_nodes::fakes::{FakeNodeGateway, InMemoryNodeRepository};
-use domain_nodes::{NodeRepository, NodeStatus};
+use domain_nodes::{Node, NodeRepository, NodeScheme, NodeStatus};
 use domain_servers::fakes::InMemoryServerRepository;
 use domain_servers::{Server, ServerKind, ServerRepository, ServerSpec};
 use leaf_kernel::clock::Clock;
@@ -58,6 +58,17 @@ fn new_node(name: &str) -> NewNode {
         hostname: "10.0.0.5".to_owned(),
         port: 7171,
         location: "rack-a".to_owned(),
+        scheme: None,
+        behind_proxy: false,
+        daemon_listen_port: None,
+        daemon_connect_port: None,
+        daemon_sftp_port: None,
+        sftp_alias: None,
+        base_directory: None,
+        upload_size_bytes: None,
+        public: None,
+        description: None,
+        tags: Vec::new(),
     }
 }
 
@@ -353,6 +364,133 @@ async fn the_node_repository_keeps_what_the_service_wrote() {
         .expect("the node exists");
 
     assert_eq!(stored, registered);
+}
+
+#[tokio::test]
+async fn registering_a_node_stores_connection_and_service_fields() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let (service, _, _) = node_service(clock);
+    let mut new = new_node("node-a");
+    new.scheme = Some(NodeScheme::Http);
+    new.behind_proxy = true;
+    new.daemon_connect_port = Some(9443);
+    new.daemon_sftp_port = Some(2222);
+    new.sftp_alias = Some("play.example.com".to_owned());
+    new.base_directory = Some("/srv/leaf".to_owned());
+    new.upload_size_bytes = Some(1_048_576);
+    new.public = Some(false);
+    new.description = Some("EU node".to_owned());
+    new.tags = vec!["eu".to_owned(), "web".to_owned()];
+
+    let registered = service.register(new).await.expect("registers");
+
+    assert_eq!(registered.scheme(), NodeScheme::Http);
+    assert!(registered.is_behind_proxy());
+    assert_eq!(registered.daemon_connect_port(), 9443);
+    assert_eq!(registered.daemon_listen_port(), 9443);
+    assert_eq!(registered.daemon_sftp_port(), 2222);
+    assert_eq!(registered.sftp_alias(), Some("play.example.com"));
+    assert_eq!(registered.base_directory(), "/srv/leaf");
+    assert_eq!(registered.upload_size_bytes(), 1_048_576);
+    assert!(!registered.is_public());
+    assert_eq!(registered.description(), Some("EU node"));
+    assert!(registered.has_tag("eu"));
+    assert!(registered.has_tag("web"));
+}
+
+#[tokio::test]
+async fn registering_a_loopback_node_is_rejected() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let (service, _, _) = node_service(clock);
+    let mut bad = new_node("node-a");
+    bad.hostname = "localhost".to_owned();
+
+    let error = service
+        .register(bad)
+        .await
+        .expect_err("a loopback address is not a node address");
+
+    assert!(
+        matches!(error, DomainError::Validation { field, .. } if field == "hostname"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn updating_a_node_behind_proxy_aligns_listen_and_connect_ports() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let (service, _, _) = node_service(clock);
+    let node = service
+        .register(new_node("node-a"))
+        .await
+        .expect("registers");
+
+    let updated = service
+        .update(
+            node.id(),
+            NodeChanges {
+                behind_proxy: Some(true),
+                daemon_connect_port: Some(9443),
+                ..NodeChanges::default()
+            },
+        )
+        .await
+        .expect("updates");
+
+    assert_eq!(updated.daemon_connect_port(), 9443);
+    assert_eq!(updated.daemon_listen_port(), 9443);
+
+    let error = service
+        .update(
+            node.id(),
+            NodeChanges {
+                daemon_listen_port: Some(7000),
+                ..NodeChanges::default()
+            },
+        )
+        .await
+        .expect_err("a behind-proxy node listens on its connect port");
+    assert!(
+        matches!(error, DomainError::Validation { field, .. } if field == "daemon_listen_port"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn viable_nodes_return_public_nodes_matching_every_requested_tag() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let (service, _, _) = node_service(clock);
+    let mut public_tagged = new_node("node-a");
+    public_tagged.tags = vec!["eu".to_owned(), "web".to_owned()];
+    service.register(public_tagged).await.expect("registers");
+    let mut public_other = new_node("node-b");
+    public_other.tags = vec!["eu".to_owned()];
+    service.register(public_other).await.expect("registers");
+    let mut private_tagged = new_node("node-c");
+    private_tagged.public = Some(false);
+    private_tagged.tags = vec!["eu".to_owned(), "web".to_owned()];
+    service.register(private_tagged).await.expect("registers");
+
+    let matching = service
+        .viable_nodes(0, 0, 0, &["eu".to_owned(), "web".to_owned()])
+        .await
+        .expect("lists");
+    assert_eq!(
+        matching.iter().map(Node::name).collect::<Vec<_>>(),
+        ["node-a"]
+    );
+
+    let eu = service
+        .viable_nodes(0, 0, 0, &["eu".to_owned()])
+        .await
+        .expect("lists");
+    assert_eq!(
+        eu.iter().map(Node::name).collect::<Vec<_>>(),
+        ["node-a", "node-b"]
+    );
+
+    let all = service.viable_nodes(0, 0, 0, &[]).await.expect("lists");
+    assert_eq!(all.len(), 2, "private nodes are never deployable");
 }
 
 #[allow(dead_code)]

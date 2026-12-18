@@ -9,7 +9,7 @@ use axum::response::Response;
 use axum::routing::get as route_get;
 use axum::{Json, Router};
 use domain_access::Permission;
-use domain_nodes::NodeStatus;
+use domain_nodes::{NodeScheme, NodeStatus};
 use domain_servers::Allocation;
 use futures::SinkExt;
 use http_core::{Actor, ApiError, AppState, Page, PageQuery};
@@ -28,6 +28,39 @@ pub struct RegisterNode {
     pub port: u16,
     /// Operator-facing location label.
     pub location: String,
+    /// Scheme the daemon API uses: `http` or `https`; defaults to `https`.
+    #[serde(default)]
+    pub scheme: Option<String>,
+    /// Whether the daemon sits behind a TLS-terminating proxy.
+    #[serde(default)]
+    pub behind_proxy: bool,
+    /// Daemon listen port; defaults to 8080.
+    #[serde(default)]
+    pub daemon_listen_port: Option<u16>,
+    /// Daemon connect port; defaults to 8080.
+    #[serde(default)]
+    pub daemon_connect_port: Option<u16>,
+    /// SFTP port; defaults to 2022.
+    #[serde(default)]
+    pub daemon_sftp_port: Option<u16>,
+    /// Optional hostname advertised for SFTP.
+    #[serde(default)]
+    pub sftp_alias: Option<String>,
+    /// Directory holding server volumes; defaults to `/var/lib/leaf/volumes`.
+    #[serde(default)]
+    pub base_directory: Option<String>,
+    /// Upload size limit in bytes; zero uses the node default.
+    #[serde(default)]
+    pub upload_size_bytes: Option<u64>,
+    /// Whether the node is offered for automatic deployment; defaults to true.
+    #[serde(default)]
+    pub public: Option<bool>,
+    /// Optional operator description.
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Tags used to match deployment requests.
+    #[serde(default)]
+    pub tags: Vec<String>,
 }
 
 /// One node as the API renders it.
@@ -61,6 +94,28 @@ pub struct NodeView {
     pub memory_overallocate_percent: i32,
     /// Disk overallocation percentage; `-1` means unlimited.
     pub disk_overallocate_percent: i32,
+    /// Scheme the daemon API uses.
+    pub scheme: String,
+    /// Whether the daemon sits behind a TLS-terminating proxy.
+    pub behind_proxy: bool,
+    /// Port the daemon listens on.
+    pub daemon_listen_port: u16,
+    /// Port clients reach the daemon on.
+    pub daemon_connect_port: u16,
+    /// Port the SFTP service listens on.
+    pub daemon_sftp_port: u16,
+    /// Optional hostname advertised for SFTP.
+    pub sftp_alias: Option<String>,
+    /// Directory holding server volumes.
+    pub base_directory: String,
+    /// Upload size limit in bytes; zero uses the node default.
+    pub upload_size_bytes: u64,
+    /// Whether the node is offered for automatic deployment.
+    pub public: bool,
+    /// Optional operator description.
+    pub description: Option<String>,
+    /// Tags used to match deployment requests.
+    pub tags: Vec<String>,
 }
 
 /// What an administrator changes about a node.
@@ -90,6 +145,28 @@ pub struct UpdateNode {
     pub memory_overallocate_percent: Option<i32>,
     /// Disk overallocation percentage.
     pub disk_overallocate_percent: Option<i32>,
+    /// A new scheme: `http` or `https`.
+    pub scheme: Option<String>,
+    /// Whether the daemon sits behind a TLS-terminating proxy.
+    pub behind_proxy: Option<bool>,
+    /// A new daemon listen port.
+    pub daemon_listen_port: Option<u16>,
+    /// A new daemon connect port.
+    pub daemon_connect_port: Option<u16>,
+    /// A new SFTP port.
+    pub daemon_sftp_port: Option<u16>,
+    /// A new SFTP alias; blank clears it.
+    pub sftp_alias: Option<String>,
+    /// A new base directory.
+    pub base_directory: Option<String>,
+    /// A new upload size limit in bytes.
+    pub upload_size_bytes: Option<u64>,
+    /// A new public flag.
+    pub public: Option<bool>,
+    /// A new description; blank clears it.
+    pub description: Option<String>,
+    /// A new tag set.
+    pub tags: Option<Vec<String>>,
 }
 
 /// A port allocation on a node.
@@ -171,6 +248,10 @@ pub async fn register(
     Json(request): Json<RegisterNode>,
 ) -> Result<(StatusCode, Json<NodeView>), ApiError> {
     actor.require(Permission::NodeCreate)?;
+    let scheme = match request.scheme.as_deref() {
+        Some(text) => Some(text.parse::<NodeScheme>().map_err(ApiError::from)?),
+        None => None,
+    };
     let node = state
         .nodes
         .register(app_nodes::NewNode {
@@ -178,6 +259,17 @@ pub async fn register(
             hostname: request.hostname,
             port: request.port,
             location: request.location,
+            scheme,
+            behind_proxy: request.behind_proxy,
+            daemon_listen_port: request.daemon_listen_port,
+            daemon_connect_port: request.daemon_connect_port,
+            daemon_sftp_port: request.daemon_sftp_port,
+            sftp_alias: request.sftp_alias,
+            base_directory: request.base_directory,
+            upload_size_bytes: request.upload_size_bytes,
+            public: request.public,
+            description: request.description,
+            tags: request.tags,
         })
         .await
         .map_err(ApiError::from)?;
@@ -240,6 +332,10 @@ pub async fn update(
         Some(status) => Some(status.parse::<NodeStatus>().map_err(ApiError::from)?),
         None => None,
     };
+    let scheme = match changes.scheme.as_deref() {
+        Some(text) => Some(text.parse::<NodeScheme>().map_err(ApiError::from)?),
+        None => None,
+    };
 
     let before = state.nodes.get(target).await.map_err(ApiError::from)?;
     let before_json = node_audit_json(&before);
@@ -260,6 +356,17 @@ pub async fn update(
                 cpu_overallocate_percent: changes.cpu_overallocate_percent,
                 memory_overallocate_percent: changes.memory_overallocate_percent,
                 disk_overallocate_percent: changes.disk_overallocate_percent,
+                scheme,
+                behind_proxy: changes.behind_proxy,
+                daemon_listen_port: changes.daemon_listen_port,
+                daemon_connect_port: changes.daemon_connect_port,
+                daemon_sftp_port: changes.daemon_sftp_port,
+                sftp_alias: changes.sftp_alias,
+                base_directory: changes.base_directory,
+                upload_size_bytes: changes.upload_size_bytes,
+                public: changes.public,
+                description: changes.description,
+                tags: changes.tags,
             },
         )
         .await
@@ -323,6 +430,17 @@ fn node_audit_json(node: &domain_nodes::Node) -> serde_json::Value {
         "kinds": node.kinds().iter().map(String::as_str).collect::<Vec<_>>(),
         "memory_total_mb": node.memory_total_mb(),
         "disk_total_gb": node.disk_total_gb(),
+        "scheme": node.scheme().as_str(),
+        "behind_proxy": node.is_behind_proxy(),
+        "daemon_listen_port": node.daemon_listen_port(),
+        "daemon_connect_port": node.daemon_connect_port(),
+        "daemon_sftp_port": node.daemon_sftp_port(),
+        "sftp_alias": node.sftp_alias(),
+        "base_directory": node.base_directory(),
+        "upload_size_bytes": node.upload_size_bytes(),
+        "public": node.is_public(),
+        "description": node.description(),
+        "tags": node.tags().iter().map(String::as_str).collect::<Vec<_>>(),
     })
 }
 
@@ -757,6 +875,17 @@ fn view(node: &domain_nodes::Node) -> NodeView {
         cpu_overallocate_percent: node.cpu_overallocate_percent(),
         memory_overallocate_percent: node.memory_overallocate_percent(),
         disk_overallocate_percent: node.disk_overallocate_percent(),
+        scheme: node.scheme().as_str().to_owned(),
+        behind_proxy: node.is_behind_proxy(),
+        daemon_listen_port: node.daemon_listen_port(),
+        daemon_connect_port: node.daemon_connect_port(),
+        daemon_sftp_port: node.daemon_sftp_port(),
+        sftp_alias: node.sftp_alias().map(str::to_owned),
+        base_directory: node.base_directory().to_owned(),
+        upload_size_bytes: node.upload_size_bytes(),
+        public: node.is_public(),
+        description: node.description().map(str::to_owned),
+        tags: node.tags().iter().cloned().collect(),
     }
 }
 
@@ -786,6 +915,8 @@ pub struct DeployableQuery {
     pub memory_mb: Option<u64>,
     /// Requested disk in gigabytes.
     pub disk_gb: Option<u64>,
+    /// Requested tags, comma-separated; the node must carry every one.
+    pub tags: Option<String>,
 }
 
 /// `GET /nodes/deployable`: nodes that can host the requested resources.
@@ -800,12 +931,20 @@ pub async fn deployable(
     Query(query): Query<DeployableQuery>,
 ) -> Result<Json<Vec<NodeView>>, ApiError> {
     actor.require(Permission::NodeList)?;
+    let tags: Vec<String> = query.tags.as_deref().map_or_default(|raw| {
+        raw.split(',')
+            .map(str::trim)
+            .filter(|tag| !tag.is_empty())
+            .map(str::to_owned)
+            .collect()
+    });
     let nodes = state
         .nodes
         .viable_nodes(
             query.cpu_cores.unwrap_or(0),
             query.memory_mb.unwrap_or(0),
             query.disk_gb.unwrap_or(0),
+            &tags,
         )
         .await
         .map_err(ApiError::from)?;

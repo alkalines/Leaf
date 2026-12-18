@@ -3,6 +3,7 @@
 pub mod gateway;
 pub mod node;
 pub mod repository;
+pub mod scheme;
 pub mod status;
 
 #[cfg(feature = "fakes")]
@@ -16,4 +17,5 @@ pub use gateway::{
 };
 pub use node::Node;
 pub use repository::NodeRepository;
+pub use scheme::NodeScheme;
 pub use status::NodeStatus;
