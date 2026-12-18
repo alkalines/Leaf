@@ -2,6 +2,7 @@
 //!
 //! Console VNC subresources live in [`console`].
 
+pub mod configuration;
 pub mod console;
 
 pub mod lifecycle;
@@ -2974,6 +2975,7 @@ pub fn router() -> Router<AppState> {
         )
         .merge(lifecycle::router())
         .merge(startup::router())
+        .merge(configuration::router())
         .merge(console::router())
         .merge(schedules::router())
 }
@@ -3054,6 +3056,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             startup::update_startup,
             startup::update_variable,
             startup::update_image,
+            configuration::get_node_configuration,
         ),
         components(schemas(
             ServerView,
@@ -3114,6 +3117,15 @@ pub fn document() -> utoipa::openapi::OpenApi {
             startup::UpdateStartupVariableRequest,
             startup::UpdateDockerImageRequest,
             startup::UpdateStartupCommandRequest,
+            configuration::NodeConfigurationView,
+            configuration::ConfigurationAllocationView,
+            configuration::AppliedMountView,
+            configuration::ProcessConfigurationView,
+            configuration::ProcessStartupView,
+            configuration::StopConfigurationView,
+            configuration::ResolvedConfigFileView,
+            configuration::ResolvedReplacementView,
+            configuration::LogConfigurationView,
         ))
     )]
     struct Document;

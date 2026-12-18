@@ -680,12 +680,14 @@ dependencies = [
 name = "app-servers"
 version = "0.1.0"
 dependencies = [
+ "app-mounts",
  "app-operations",
  "async-trait",
  "domain-access",
  "domain-backups",
  "domain-eggs",
  "domain-extensions",
+ "domain-mounts",
  "domain-networking",
  "domain-nodes",
  "domain-notifications",
@@ -4138,6 +4140,7 @@ name = "http-servers"
 version = "0.1.0"
 dependencies = [
  "app-eggs",
+ "app-mounts",
  "app-operations",
  "app-servers",
  "app-settings",
@@ -4145,6 +4148,7 @@ dependencies = [
  "domain-access",
  "domain-eggs",
  "domain-media",
+ "domain-mounts",
  "domain-nodes",
  "domain-operations",
  "domain-organizations",

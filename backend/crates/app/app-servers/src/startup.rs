@@ -5,16 +5,14 @@ use std::sync::Arc;
 
 use app_operations::{ActivityDraft, ActivitySink, ActivitySubject};
 use domain_access::ServerPermission;
-use domain_eggs::{Egg, EggRepository, EggVariable, EggVariableRepository};
-use domain_servers::{Allocation, Server};
+use domain_eggs::{Egg, EggRepository, EggVariableRepository};
+use domain_servers::Server;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{EggId, ServerId, UserId};
 use thiserror::Error;
 
+use crate::placeholders::resolve_placeholders;
 use crate::service::{Actor, ServerService};
-
-/// The marker substituted for a variable the caller may not view.
-pub const HIDDEN_VALUE: &str = "<hidden>";
 
 /// A startup rule refused the request.
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -385,7 +383,7 @@ impl StartupService {
             .list_allocations(server.node_id())
             .await?;
         let resolved_startup = startup.as_deref().map_or_else(String::new, |template| {
-            resolve_startup(template, server, &allocations, &egg_variables)
+            resolve_placeholders(template, server, &allocations, &egg_variables, true)
         });
         let variables = egg_variables
             .iter()
@@ -416,40 +414,4 @@ impl StartupService {
             variables,
         })
     }
-}
-
-/// Substitute server values and egg variables into a startup command.
-fn resolve_startup(
-    template: &str,
-    server: &Server,
-    allocations: &[Allocation],
-    variables: &[EggVariable],
-) -> String {
-    let primary = allocations
-        .iter()
-        .filter(|allocation| allocation.server_id() == Some(server.id()))
-        .min_by_key(|allocation| (u8::from(!allocation.is_primary()), allocation.port()));
-    let mut resolved = template.to_owned();
-    resolved = resolved.replace("{{SERVER_MEMORY}}", &server.spec().memory_mb().to_string());
-    resolved = resolved.replace(
-        "{{SERVER_PORT}}",
-        &primary.map_or_else(String::new, |allocation| allocation.port().to_string()),
-    );
-    resolved = resolved.replace(
-        "{{SERVER_IP}}",
-        &primary.map_or_else(String::new, |allocation| allocation.ip().to_string()),
-    );
-    resolved = resolved.replace("{{SERVER_UUID}}", &server.id().to_string());
-    for variable in variables {
-        let value = server
-            .variable_value(variable.env_variable())
-            .unwrap_or_else(|| variable.default_value());
-        let shown = if variable.user_viewable() {
-            value
-        } else {
-            HIDDEN_VALUE
-        };
-        resolved = resolved.replace(&format!("{{{{{}}}}}", variable.env_variable()), shown);
-    }
-    resolved
 }

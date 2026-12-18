@@ -16,7 +16,9 @@ domain-operations.workspace = true
 app-operations.workspace = true
 domain-backups.workspace = true
 domain-eggs.workspace = true
+app-mounts.workspace = true
 leaf-kernel.workspace = true
+domain-mounts.workspace = true
 domain-notifications.workspace = true
 domain-access.workspace = true
 domain-extensions.workspace = true
@@ -41,6 +43,7 @@ domain-operations = { path = "../../domain/domain-operations", features = ["fake
 domain-backups = { path = "../../domain/domain-backups", features = ["fakes"] }
 domain-notifications = { workspace = true, features = ["fakes"] }
 domain-eggs = { path = "../../domain/domain-eggs", features = ["fakes"] }
+domain-mounts = { path = "../../domain/domain-mounts", features = ["fakes"] }
 leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
 tokio.workspace = true
 

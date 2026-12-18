@@ -735,8 +735,8 @@ async fn build_state(
     ));
     let startup_service = Arc::new(StartupService::new(
         server_service.clone(),
-        egg_repo,
-        egg_variables,
+        egg_repo.clone(),
+        egg_variables.clone(),
         activity_service.clone(),
     ));
     let sftp_credentials = Arc::new(PgSftpCredentialRepository::new(connection.clone()));
@@ -974,6 +974,12 @@ async fn build_state(
     let mounts = Arc::new(MountService::new(Arc::new(PgMountRepository::new(
         connection.clone(),
     ))));
+    let configuration = Arc::new(app_servers::ConfigurationService::new(
+        server_service.clone(),
+        egg_repo.clone(),
+        egg_variables.clone(),
+        mounts.clone(),
+    ));
     let webhook_service = Arc::new(
         app_operations::WebhookService::new(
             Arc::new(persistence::PgWebhookRepository::new(connection.clone())),
@@ -1020,6 +1026,7 @@ async fn build_state(
         nodes: node_service,
         servers: server_service,
         startup: startup_service,
+        configuration,
         subusers: subuser_service,
         media,
         storage,

@@ -329,6 +329,8 @@ pub struct Harness {
     pub backup_hosts: Arc<InMemoryBackupHostRepository>,
     /// The backup settings the service reads.
     pub backup_settings: Arc<InMemoryBackupSettingsRepository>,
+    /// The mounts the service stores.
+    pub mounts: Arc<domain_mounts::fakes::InMemoryMountRepository>,
 }
 
 impl Harness {
@@ -684,9 +686,14 @@ impl Harness {
             )
             .with_extension_points(Arc::clone(&extensions)),
         );
-        let mounts = Arc::new(app_mounts::MountService::new(Arc::new(
-            domain_mounts::fakes::InMemoryMountRepository::default(),
-        )));
+        let mount_repo = Arc::new(domain_mounts::fakes::InMemoryMountRepository::default());
+        let mounts = Arc::new(app_mounts::MountService::new(mount_repo.clone()));
+        let configuration = Arc::new(app_servers::ConfigurationService::new(
+            server_service.clone(),
+            egg_repo.clone(),
+            egg_variables.clone(),
+            mounts.clone(),
+        ));
         let installer_marker = Arc::new(InMemoryInstallationMarker::default());
         let installer_requirements = Arc::new(FakeRequirementsProbe::default());
         let installer_database = Arc::new(FakeDatabaseProvisioner::default());
@@ -735,6 +742,7 @@ impl Harness {
                 nodes: node_service,
                 servers: server_service,
                 startup: startup_service,
+                configuration,
                 subusers: subuser_service,
                 media,
                 storage,
@@ -810,6 +818,7 @@ impl Harness {
             fixed_clock,
             backup_hosts,
             backup_settings,
+            mounts: mount_repo,
         }
     }
 
