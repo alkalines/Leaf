@@ -3,6 +3,9 @@
 
 use std::sync::Arc;
 
+use async_trait::async_trait;
+use domain_platform::ports::InMemoryEmailTemplateRepository;
+
 use app_auth::{
     AuthPorts, AuthService, CaptchaVerifier, ChallengeMethod, ChallengeVerification,
     EmailChangeLog, InMemoryEmailChangeLog, LoginInput, LoginOutcome, Mailer, PasswordHasher,
@@ -88,8 +91,9 @@ impl RecordingMailer {
     }
 }
 
+#[async_trait]
 impl Mailer for RecordingMailer {
-    fn send_password_reset(&self, to: &str, token: &str) -> Result<(), DomainError> {
+    async fn send_password_reset(&self, to: &str, token: &str) -> Result<(), DomainError> {
         self.sent
             .lock()
             .expect("mail log")
@@ -97,7 +101,7 @@ impl Mailer for RecordingMailer {
         Ok(())
     }
 
-    fn send_email_verification(&self, to: &str, token: &str) -> Result<(), DomainError> {
+    async fn send_email_verification(&self, to: &str, token: &str) -> Result<(), DomainError> {
         self.sent
             .lock()
             .expect("mail log")
@@ -105,7 +109,7 @@ impl Mailer for RecordingMailer {
         Ok(())
     }
 
-    fn send_two_factor_code(&self, to: &str, code: &str) -> Result<(), DomainError> {
+    async fn send_two_factor_code(&self, to: &str, code: &str) -> Result<(), DomainError> {
         self.sent
             .lock()
             .expect("mail log")
@@ -1460,6 +1464,7 @@ fn fixture_with_notifications(
         Arc::new(InMemoryNotificationPreferenceRepository::default()),
         notification_settings.clone(),
         notification_mailer.clone(),
+        Arc::new(InMemoryEmailTemplateRepository::default()),
     ));
     let activity = Arc::new(domain_operations::fakes::InMemoryActivityRepository::default());
     let service = AuthService::new(AuthPorts {

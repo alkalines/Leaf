@@ -1276,3 +1276,49 @@ async fn a_hosted_backup_with_an_api_key_records_the_access_token() {
     let recorded = fixture.harness.activity_access_token("backup:create").await;
     assert_eq!(recorded, Some(key_id));
 }
+
+#[tokio::test]
+async fn panel_backup_throttle_returns_429_on_hosted_backup() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let record = server(fixture.owner_id, fixture.node, "web", 5);
+    let server_id = record.id().to_string();
+    fixture
+        .harness
+        .servers
+        .create(&record)
+        .await
+        .expect("stored");
+    let _host = create_host(&app, &fixture.admin, &[fixture.node]).await;
+    fixture
+        .harness
+        .state
+        .settings
+        .set_panel_settings(domain_settings::PanelSettingsUpdate {
+            backup_throttle_limit: Some(1),
+            backup_throttle_period_minutes: Some(60),
+            ..domain_settings::PanelSettingsUpdate::default()
+        })
+        .await
+        .expect("settings saved");
+
+    let path = format!("/api/v1/servers/{server_id}/backups");
+    let create = || {
+        call(
+            &app,
+            "POST",
+            &fixture.owner,
+            &path,
+            Some(serde_json::json!({
+                "name": "nightly",
+                "ignored_files": [],
+                "lock": false,
+                "include_configuration": false
+            })),
+        )
+    };
+    let first = create().await;
+    assert_eq!(first.status(), StatusCode::CREATED);
+    let second = create().await;
+    assert_eq!(second.status(), StatusCode::TOO_MANY_REQUESTS);
+}

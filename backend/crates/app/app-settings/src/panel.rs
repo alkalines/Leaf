@@ -82,6 +82,12 @@ pub struct MailNotificationsView {
     pub install_completed: bool,
     /// Reinstall-completed toggle.
     pub reinstall_completed: bool,
+    /// Backup-completed toggle.
+    pub backup_completed: bool,
+    /// Restore-completed toggle.
+    pub restore_completed: bool,
+    /// Restore-failed toggle.
+    pub restore_failed: bool,
 }
 
 /// Backup throttling settings.
@@ -225,6 +231,9 @@ impl PanelSettingsView {
                 subuser_removed: mail.subuser_removed(),
                 install_completed: mail.install_completed(),
                 reinstall_completed: mail.reinstall_completed(),
+                backup_completed: mail.backup_completed(),
+                restore_completed: mail.restore_completed(),
+                restore_failed: mail.restore_failed(),
             },
             backup: BackupSettingsView {
                 backup_throttle_limit: settings.backup_throttle_limit(),

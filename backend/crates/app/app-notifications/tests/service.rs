@@ -1,15 +1,23 @@
 //! Notification dispatch scenarios: every event kind, mail configuration,
-//! per-server preferences, verified recipients, and failure isolation.
+//! per-server preferences, verified recipients, template rendering, and
+//! failure isolation.
 
 use std::sync::Arc;
 
-use app_notifications::NotificationService;
+use app_notifications::{NotificationService, PanelNotificationSettings};
 use domain_notifications::fakes::{
     InMemoryNotificationPreferenceRepository, InMemoryNotificationSettings, RecordingNotifier,
 };
 use domain_notifications::{
     NotificationEvent, NotificationKind, NotificationPreferenceRepository, Notifier,
 };
+use domain_platform::ports::InMemoryEmailTemplateRepository;
+use domain_platform::{
+    EmailSettings, EmailTemplate, EmailTemplateId, EmailTemplateKind, EmailTemplateRepository as _,
+    MailTransport, PanelSettingsRepository as _,
+};
+use domain_settings::fakes::InMemorySettingsRepository;
+use domain_settings::{MailNotificationsUpdate, PanelSettingsUpdate, SettingsRepository as _};
 use domain_users::{PasswordHash, User, UserRepository};
 use leaf_kernel::fakes::RecordingMailer;
 use leaf_kernel::id::{ServerId, UserId};
@@ -20,6 +28,7 @@ struct Fixture {
     preferences: Arc<InMemoryNotificationPreferenceRepository>,
     settings: Arc<InMemoryNotificationSettings>,
     mailer: Arc<RecordingMailer>,
+    templates: Arc<InMemoryEmailTemplateRepository>,
 }
 
 fn fixture() -> Fixture {
@@ -27,11 +36,13 @@ fn fixture() -> Fixture {
     let preferences = Arc::new(InMemoryNotificationPreferenceRepository::default());
     let settings = Arc::new(InMemoryNotificationSettings::default());
     let mailer = Arc::new(RecordingMailer::default());
+    let templates = Arc::new(InMemoryEmailTemplateRepository::default());
     let service = Arc::new(NotificationService::new(
         users.clone(),
         preferences.clone(),
         settings.clone(),
         mailer.clone(),
+        templates.clone(),
     ));
     Fixture {
         service,
@@ -39,6 +50,7 @@ fn fixture() -> Fixture {
         preferences,
         settings,
         mailer,
+        templates,
     }
 }
 
@@ -414,4 +426,194 @@ async fn notifier_fake_records_delivery() {
         )
         .await;
     assert_eq!(notifier.delivered_to(recipient).len(), 1);
+}
+
+#[tokio::test]
+async fn edited_template_changes_rendered_message_and_reset_restores_default() {
+    let fixture = fixture();
+    fixture.settings.set_mail_enabled(true);
+    let recipient = user(&fixture, "owner@example.test", true).await;
+    let (server_id, server_name) = server();
+
+    let mut template = EmailTemplate::new(
+        EmailTemplateId::new(),
+        EmailTemplateKind::InstallCompleted,
+        "Custom {{server_name}}".to_owned(),
+        "Custom body for {{server_name}}".to_owned(),
+    )
+    .expect("valid template");
+    fixture
+        .templates
+        .create(&template)
+        .await
+        .expect("template stored");
+
+    let event = NotificationEvent::InstallCompleted {
+        server_id,
+        server_name: server_name.clone(),
+    };
+    fixture.service.notify(recipient.id(), event.clone()).await;
+    let messages = fixture.mailer.messages();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].subject, "Custom alpha");
+    assert_eq!(messages[0].body, "Custom body for alpha");
+
+    template.reset_to_default();
+    fixture
+        .templates
+        .update(&template)
+        .await
+        .expect("template reset");
+    fixture.service.notify(recipient.id(), event).await;
+    let messages = fixture.mailer.messages();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[1].subject, "Server alpha finished installing");
+    assert_eq!(messages[1].body, "Server alpha finished installing.");
+}
+
+#[tokio::test]
+async fn backup_notification_renders_the_backup_result_template_with_variables() {
+    let fixture = fixture();
+    fixture.settings.set_mail_enabled(true);
+    let recipient = user(&fixture, "owner@example.test", true).await;
+    let (server_id, server_name) = server();
+    fixture
+        .service
+        .update_preferences(recipient.id(), server_id, true, true)
+        .await
+        .expect("preferences save");
+    let template = EmailTemplate::new(
+        EmailTemplateId::new(),
+        EmailTemplateKind::BackupResult,
+        "Backup {{name}} for {{server_name}}".to_owned(),
+        "Backup {{name}} on {{server_name}} is {{status}}".to_owned(),
+    )
+    .expect("valid template");
+    fixture
+        .templates
+        .create(&template)
+        .await
+        .expect("template stored");
+
+    fixture
+        .service
+        .notify(
+            recipient.id(),
+            NotificationEvent::ManualBackupCompleted {
+                server_id,
+                server_name,
+                backup: "alpha-2026.tar".to_owned(),
+            },
+        )
+        .await;
+    let messages = fixture.mailer.messages();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].subject, "Backup alpha-2026.tar for alpha");
+    assert_eq!(
+        messages[0].body,
+        "Backup alpha-2026.tar on alpha is completed"
+    );
+}
+
+#[tokio::test]
+async fn panel_settings_backup_and_restore_toggles_gate_notifications() {
+    let users = Arc::new(domain_users::fakes::InMemoryUserRepository::default());
+    let preferences = Arc::new(InMemoryNotificationPreferenceRepository::default());
+    let panel = Arc::new(InMemorySettingsRepository::default());
+    let email = Arc::new(domain_platform::ports::InMemoryPanelSettingsRepository::default());
+    email
+        .save_email_settings(
+            &EmailSettings::new(
+                MailTransport::Smtp,
+                "smtp.example.test".to_owned(),
+                587,
+                "mailer".to_owned(),
+                "panel@example.test".to_owned(),
+            )
+            .expect("valid email settings"),
+        )
+        .await
+        .expect("email settings saved");
+    let mailer = Arc::new(RecordingMailer::default());
+    let templates = Arc::new(InMemoryEmailTemplateRepository::default());
+    let service = Arc::new(NotificationService::new(
+        users.clone(),
+        preferences,
+        Arc::new(PanelNotificationSettings::new(panel.clone(), email)),
+        mailer.clone(),
+        templates,
+    ));
+    let mut recipient = User::new(
+        UserId::new(),
+        "owner@example.test".parse().expect("a valid email"),
+        PasswordHash::from_encoded("$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$ZGlnZXN0")
+            .expect("a valid hash"),
+        false,
+    );
+    recipient.verify_email();
+    users.create(&recipient).await.expect("user stored");
+    let (server_id, server_name) = server();
+    service
+        .update_preferences(recipient.id(), server_id, true, true)
+        .await
+        .expect("preferences save");
+
+    let current = panel.load_panel_settings().await.expect("reads");
+    let next = current
+        .apply(&PanelSettingsUpdate {
+            mail_notifications: Some(MailNotificationsUpdate {
+                backup_completed: Some(false),
+                restore_completed: Some(false),
+                restore_failed: Some(false),
+                ..MailNotificationsUpdate::default()
+            }),
+            ..PanelSettingsUpdate::default()
+        })
+        .expect("valid update");
+    panel
+        .save_panel_settings(&next)
+        .await
+        .expect("panel settings saved");
+
+    service
+        .notify(
+            recipient.id(),
+            NotificationEvent::ManualBackupCompleted {
+                server_id,
+                server_name: server_name.clone(),
+                backup: "alpha.tar".to_owned(),
+            },
+        )
+        .await;
+    service
+        .notify(
+            recipient.id(),
+            NotificationEvent::RestoreCompleted {
+                server_id,
+                server_name: server_name.clone(),
+            },
+        )
+        .await;
+    service
+        .notify(
+            recipient.id(),
+            NotificationEvent::RestoreFailed {
+                server_id,
+                server_name: server_name.clone(),
+                reason: "disk full".to_owned(),
+            },
+        )
+        .await;
+    assert_eq!(mailer.messages(), Vec::new());
+
+    service
+        .notify(
+            recipient.id(),
+            NotificationEvent::SubuserAdded {
+                server_id,
+                server_name,
+            },
+        )
+        .await;
+    assert_eq!(mailer.messages().len(), 1);
 }

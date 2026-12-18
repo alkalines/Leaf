@@ -12,11 +12,11 @@ use domain_operations::{AuditLogEntry, AuditLogId, AuditLogKind, AuditLogReposit
 use domain_platform::PanelCertificate;
 use domain_platform::{
     CertificateIssuer, CloudSetup, DatabaseMaintenance, EmailTemplate, EmailTemplateId,
-    EmailTemplateKind, EmailTemplateRepository, HostInfo, LicenseInfo, MINIMUM_UPDATE_FREE_DISK_GB,
-    NodeGroupId, NodeVirtualization, PanelHost, PanelSetting, PanelSettingsRepository, SearchHit,
-    SearchQuery, SearchableServer, ServiceState, StepState, SupportGrant, UpdateManifest,
-    UpdateRequest, UpdateSource, UpdateState, UpdateStatus, UpdateStep, VirtualizationKind,
-    is_newer, validate_update_archive, visible_servers,
+    EmailTemplateRepository, HostInfo, LicenseInfo, MINIMUM_UPDATE_FREE_DISK_GB, NodeGroupId,
+    NodeVirtualization, PanelHost, PanelSetting, PanelSettingsRepository, SearchHit, SearchQuery,
+    SearchableServer, ServiceState, StepState, SupportGrant, UpdateManifest, UpdateRequest,
+    UpdateSource, UpdateState, UpdateStatus, UpdateStep, VirtualizationKind, is_newer,
+    validate_update_archive, visible_servers,
 };
 use domain_servers::ServerRepository;
 use domain_users::UserRepository;
@@ -1146,16 +1146,7 @@ impl PanelService {
     ///
     /// Propagates storage failures.
     pub async fn ensure_email_templates(&self) -> Result<Vec<EmailTemplate>, DomainError> {
-        let stored = self.email_templates.list().await?;
-        let mut templates = stored.clone();
-        for kind in EmailTemplateKind::all() {
-            if !stored.iter().any(|template| template.kind() == kind) {
-                let default = kind.default_template()?;
-                self.email_templates.create(&default).await?;
-                templates.push(default);
-            }
-        }
-        Ok(templates)
+        crate::ensure_default_email_templates(self.email_templates.as_ref()).await
     }
 
     /// Edit an email template.

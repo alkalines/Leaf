@@ -27,6 +27,8 @@ use domain_servers::fakes::{FakeJobQueue, InMemoryServerRepository};
 use domain_servers::{
     FeatureLimits, Server, ServerKind, ServerOwner, ServerRepository as _, ServerSpec, ServerStatus,
 };
+use domain_settings::fakes::InMemorySettingsRepository;
+use domain_settings::{PanelSettingsUpdate, SettingsRepository as _};
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::fakes::{FixedClock, ReverseCipher};
@@ -40,6 +42,7 @@ struct Fixture {
     servers: Arc<InMemoryServerRepository>,
     hosts: Arc<InMemoryBackupHostRepository>,
     settings: Arc<InMemoryBackupSettingsRepository>,
+    panel_settings: Arc<InMemorySettingsRepository>,
     pending_uploads: Arc<InMemoryPendingUploadRepository>,
     archive_transport: Arc<domain_backups::fakes::RecordingBackupArchiveTransport>,
     gateway: Arc<FakeNodeGateway>,
@@ -60,6 +63,7 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
     let servers = Arc::new(InMemoryServerRepository::default());
     let hosts = Arc::new(InMemoryBackupHostRepository::default());
     let settings = Arc::new(InMemoryBackupSettingsRepository::default());
+    let panel_settings = Arc::new(InMemorySettingsRepository::default());
     let pending_uploads = Arc::new(InMemoryPendingUploadRepository::default());
     let archive_transport =
         Arc::new(domain_backups::fakes::RecordingBackupArchiveTransport::default());
@@ -100,7 +104,8 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
     .with_archive_transport(archive_transport.clone())
     .with_notifier(notifier.clone())
     .with_extension_points(Arc::clone(&extensions))
-    .with_host_resolver(resolver.clone());
+    .with_host_resolver(resolver.clone())
+    .with_panel_settings(panel_settings.clone());
     Fixture {
         service,
         jobs,
@@ -109,6 +114,7 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
         servers,
         hosts,
         settings,
+        panel_settings,
         pending_uploads,
         archive_transport,
         gateway,
@@ -152,6 +158,7 @@ fn restarted_service(fixture: &Fixture) -> BackupService {
         fixture.pending_uploads.clone(),
     )
     .with_archive_transport(fixture.archive_transport.clone())
+    .with_panel_settings(fixture.panel_settings.clone())
 }
 
 async fn run_jobs(fixture: &Fixture) {
@@ -1853,4 +1860,59 @@ async fn multipart_upload_state_survives_a_panel_restart() {
         "{:?}",
         fixture.archive_transport.aborted()
     );
+}
+
+#[tokio::test]
+async fn panel_settings_throttle_limits_hosted_and_scheduled_creates() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    let _host = create_host(&fixture, vec![fixture.node]).await;
+    let current = fixture
+        .panel_settings
+        .load_panel_settings()
+        .await
+        .expect("panel settings read");
+    let next = current
+        .apply(&PanelSettingsUpdate {
+            backup_throttle_limit: Some(1),
+            backup_throttle_period_minutes: Some(60),
+            ..PanelSettingsUpdate::default()
+        })
+        .expect("valid panel update");
+    fixture
+        .panel_settings
+        .save_panel_settings(&next)
+        .await
+        .expect("panel settings saved");
+
+    fixture
+        .service
+        .create_scheduled_backup(server.id())
+        .await
+        .expect("first scheduled backup fits");
+    let scheduled = fixture
+        .service
+        .create_scheduled_backup(server.id())
+        .await
+        .expect_err("second scheduled backup is throttled");
+    assert!(
+        matches!(scheduled, DomainError::RateLimited { .. }),
+        "{scheduled}"
+    );
+    let hosted = fixture
+        .service
+        .create_hosted_backup(&owner_actor(&fixture), server.id(), request(), false)
+        .await
+        .expect_err("hosted backup shares the panel throttle");
+    assert!(
+        matches!(hosted, DomainError::RateLimited { .. }),
+        "{hosted}"
+    );
+
+    fixture.clock.advance(61 * 60);
+    fixture
+        .service
+        .create_scheduled_backup(server.id())
+        .await
+        .expect("the window recovers");
 }

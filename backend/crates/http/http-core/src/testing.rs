@@ -6,6 +6,8 @@
 
 use std::sync::Arc;
 
+use async_trait::async_trait;
+
 use app_access::{AccessService, ClientFeatures, SubuserService};
 use app_auth::{
     AuthPorts, AuthService, CaptchaVerifier, EmailChangeLog, InMemoryEmailChangeLog, Mailer,
@@ -252,8 +254,9 @@ impl RecordingMailer {
     }
 }
 
+#[async_trait]
 impl Mailer for RecordingMailer {
-    fn send_password_reset(&self, to: &str, token: &str) -> Result<(), DomainError> {
+    async fn send_password_reset(&self, to: &str, token: &str) -> Result<(), DomainError> {
         self.messages
             .lock()
             .expect("the mail log is not poisoned")
@@ -261,7 +264,7 @@ impl Mailer for RecordingMailer {
         Ok(())
     }
 
-    fn send_email_verification(&self, to: &str, token: &str) -> Result<(), DomainError> {
+    async fn send_email_verification(&self, to: &str, token: &str) -> Result<(), DomainError> {
         self.messages
             .lock()
             .expect("the mail log is not poisoned")
@@ -269,7 +272,7 @@ impl Mailer for RecordingMailer {
         Ok(())
     }
 
-    fn send_two_factor_code(&self, to: &str, code: &str) -> Result<(), DomainError> {
+    async fn send_two_factor_code(&self, to: &str, code: &str) -> Result<(), DomainError> {
         self.messages
             .lock()
             .expect("the mail log is not poisoned")
@@ -458,6 +461,7 @@ impl Harness {
         let extensions = Arc::new(ExtensionPointRegistry::new());
         let mail = Arc::new(RecordingMailer::default());
         let mailer = Arc::new(leaf_kernel::fakes::RecordingMailer::default());
+        let email_templates = Arc::new(InMemoryEmailTemplateRepository::default());
         let notification_preferences =
             Arc::new(InMemoryNotificationPreferenceRepository::default());
         let notification_settings = Arc::new(InMemoryNotificationSettings::default());
@@ -466,6 +470,7 @@ impl Harness {
             notification_preferences.clone(),
             notification_settings.clone(),
             mailer.clone(),
+            email_templates.clone(),
         ));
         let email_changes: Arc<dyn EmailChangeLog> = Arc::new(InMemoryEmailChangeLog::default());
         let tokens = Arc::new(InMemoryTokenRepository::default());
@@ -630,6 +635,8 @@ impl Harness {
         ));
         let backup_hosts = Arc::new(InMemoryBackupHostRepository::default());
         let backup_settings = Arc::new(InMemoryBackupSettingsRepository::default());
+        let settings_repository =
+            Arc::new(domain_settings::fakes::InMemorySettingsRepository::default());
         let archive_transport = Arc::new(RecordingBackupArchiveTransport::default());
         let backups = Arc::new(
             BackupService::new(
@@ -652,7 +659,8 @@ impl Harness {
             .with_archive_transport(archive_transport.clone())
             .with_notifier(notifications.clone())
             .with_extension_points(Arc::clone(&extensions))
-            .with_host_resolver(Arc::new(FakeHostResolver::default())),
+            .with_host_resolver(Arc::new(FakeHostResolver::default()))
+            .with_panel_settings(settings_repository.clone()),
         );
         let task_types =
             app_servers::TaskTypeRegistry::builtin().with_extension_points(Arc::clone(&extensions));
@@ -680,7 +688,6 @@ impl Harness {
             gateway.clone(),
         ));
         let panel_settings = Arc::new(InMemoryPanelSettingsRepository::default());
-        let email_templates = Arc::new(InMemoryEmailTemplateRepository::default());
         let platform = Arc::new(PlatformService::new(
             Arc::new(InMemoryVpsPlanRepository::default()),
             Arc::new(InMemoryUserPlanRepository::default()),
@@ -755,10 +762,8 @@ impl Harness {
             Arc::new(app_organizations::InMemoryActiveOrganizationStore::default()),
         ));
         let settings = Arc::new(
-            SettingsService::new(Arc::new(
-                domain_settings::fakes::InMemorySettingsRepository::default(),
-            ))
-            .with_extension_points(Arc::clone(&extensions)),
+            SettingsService::new(settings_repository.clone())
+                .with_extension_points(Arc::clone(&extensions)),
         );
         let sso = Arc::new(test_sso(
             users.clone(),

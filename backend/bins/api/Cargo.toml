@@ -49,6 +49,7 @@ domain-sso.workspace = true
 domain-users.workspace = true
 domain-notifications.workspace = true
 domain-platform.workspace = true
+domain-settings.workspace = true
 domain-ops.workspace = true
 domain-mounts.workspace = true
 domain-databases.workspace = true

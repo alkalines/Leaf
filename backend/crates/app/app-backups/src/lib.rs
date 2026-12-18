@@ -2,7 +2,7 @@
 //! panel database backups.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use app_operations::{ActivityDraft, ActivitySink};
 use domain_access::{ServerAccess, ServerPermission};
@@ -20,6 +20,7 @@ use domain_nodes::{BackupStore, CreateBackupSpec, NodeGateway, NodeGatewayParity
 use domain_notifications::{NotificationEvent, Notifier};
 use domain_servers::job::{Job, JobQueue};
 use domain_servers::{Server, ServerConfiguration, ServerOwner, ServerRepository, ServerStatus};
+use domain_settings::SettingsRepository;
 use leaf_kernel::cipher::SecretCipher;
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
@@ -233,6 +234,7 @@ pub struct BackupService {
     notifier: Option<Arc<dyn Notifier>>,
     hosts: Arc<dyn BackupHostRepository>,
     settings: Arc<dyn BackupSettingsRepository>,
+    panel_settings: Option<Arc<dyn SettingsRepository>>,
     gateway: Arc<dyn NodeGateway>,
     cipher: Arc<dyn SecretCipher>,
     resolver: Option<Arc<dyn HostResolver>>,
@@ -240,7 +242,6 @@ pub struct BackupService {
     signer: Arc<TransferSigner>,
     clock: Arc<dyn Clock>,
     extension_points: Option<Arc<ExtensionPointRegistry>>,
-    throttle_windows: Mutex<BTreeMap<ServerId, Vec<jiff::Timestamp>>>,
     create_gates: Mutex<BTreeMap<ServerId, Arc<tokio::sync::Mutex<()>>>>,
     archive_transport: Option<Arc<dyn BackupArchiveTransport>>,
     pending_uploads: Arc<dyn PendingUploadRepository>,
@@ -280,6 +281,7 @@ impl BackupService {
             notifier: None,
             hosts,
             settings,
+            panel_settings: None,
             gateway,
             cipher,
             resolver: None,
@@ -287,7 +289,6 @@ impl BackupService {
             signer,
             clock,
             extension_points: None,
-            throttle_windows: Mutex::new(BTreeMap::new()),
             create_gates: Mutex::new(BTreeMap::new()),
             archive_transport: None,
             pending_uploads,
@@ -298,6 +299,13 @@ impl BackupService {
     #[must_use]
     pub fn with_extension_points(mut self, registry: Arc<ExtensionPointRegistry>) -> Self {
         self.extension_points = Some(registry);
+        self
+    }
+
+    /// Read the panel backup throttle from the runtime panel settings.
+    #[must_use]
+    pub fn with_panel_settings(mut self, settings: Arc<dyn SettingsRepository>) -> Self {
+        self.panel_settings = Some(settings);
         self
     }
 
@@ -1019,12 +1027,6 @@ impl BackupService {
         Ok(removed)
     }
 
-    fn lock_throttle(&self) -> MutexGuard<'_, BTreeMap<ServerId, Vec<jiff::Timestamp>>> {
-        self.throttle_windows
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-
     fn create_gate(&self, server: ServerId) -> Arc<tokio::sync::Mutex<()>> {
         let mut gates = self
             .create_gates
@@ -1425,7 +1427,25 @@ impl BackupService {
             .await
     }
 
-    fn check_throttle(
+    async fn effective_throttle(
+        &self,
+        settings: &BackupSettings,
+    ) -> Result<Option<BackupThrottle>, DomainError> {
+        if let Some(panel) = &self.panel_settings {
+            let panel_settings = panel.load_panel_settings().await?;
+            let limit = panel_settings.backup_throttle_limit();
+            if limit > 0 {
+                let minutes = u64::from(panel_settings.backup_throttle_period_minutes().max(1));
+                return Ok(Some(BackupThrottle::new(
+                    limit,
+                    minutes.saturating_mul(60),
+                )?));
+            }
+        }
+        Ok(settings.throttle())
+    }
+
+    async fn check_throttle(
         &self,
         server: ServerId,
         throttle: Option<BackupThrottle>,
@@ -1438,18 +1458,22 @@ impl BackupService {
             i64::try_from(throttle.period_seconds()).unwrap_or(i64::MAX),
         );
         let cutoff = now - window;
-        let mut windows = self.lock_throttle();
-        let entries = windows.entry(server).or_default();
-        entries.retain(|at| *at > cutoff);
+        let recent: Vec<jiff::Timestamp> = self
+            .backups
+            .list_by_server(server)
+            .await?
+            .into_iter()
+            .map(|backup| backup.created_at())
+            .filter(|created| *created > cutoff)
+            .collect();
         let limit = usize::try_from(throttle.limit()).unwrap_or(usize::MAX);
-        if entries.len() >= limit {
-            let oldest = entries.first().copied().unwrap_or(now);
+        if recent.len() >= limit {
+            let oldest = recent.iter().min().copied().unwrap_or(now);
             let retry = (oldest + window).as_second() - now.as_second();
             return Err(DomainError::rate_limited(
                 u64::try_from(retry.max(1)).unwrap_or(1),
             ));
         }
-        entries.push(now);
         Ok(())
     }
 
@@ -1537,7 +1561,8 @@ impl BackupService {
         let _guard = gate.lock().await;
 
         let settings = self.settings.load().await?;
-        self.check_throttle(server_id, settings.throttle())?;
+        let throttle = self.effective_throttle(&settings).await?;
+        self.check_throttle(server_id, throttle).await?;
 
         let limit = server.feature_limits().backups();
         if limit == 0 {

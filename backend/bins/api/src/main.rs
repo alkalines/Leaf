@@ -646,6 +646,9 @@ async fn build_state(
         api_keys,
         settings,
     } = repositories;
+    let settings_document: Arc<dyn domain_settings::SettingsRepository> = settings.clone();
+    let email_templates: Arc<dyn domain_platform::EmailTemplateRepository> =
+        Arc::new(PgEmailTemplateRepository::new(connection.clone()));
 
     let cipher: Arc<dyn SecretCipher> =
         Arc::new(AeadCipher::new(&config.secret_key).context("building the secret cipher")?);
@@ -660,8 +663,12 @@ async fn build_state(
     let notifications = Arc::new(NotificationService::new(
         users.clone(),
         Arc::new(PgNotificationPreferenceRepository::new(connection.clone())),
-        Arc::new(PanelNotificationSettings::new(panel_settings.clone())),
+        Arc::new(
+            PanelNotificationSettings::new(settings.clone(), panel_settings.clone())
+                .with_overrides(settings_environment.overrides().clone()),
+        ),
         panel_mailer.clone(),
+        email_templates.clone(),
     ));
     let activity_service = Arc::new(app_operations::ActivityService::new(
         Arc::new(persistence::PgActivityRepository::new(connection.clone())),
@@ -882,7 +889,7 @@ async fn build_state(
         ip_pools: Arc::new(PgIpPoolRepository::new(connection.clone())),
         logs: audit_logs.clone(),
         settings: panel_settings.clone(),
-        email_templates: Arc::new(PgEmailTemplateRepository::new(connection.clone())),
+        email_templates: email_templates.clone(),
         servers: servers.clone(),
         update_key: config.update_key.clone(),
         mail_overrides: mail_overrides.clone(),
@@ -936,7 +943,8 @@ async fn build_state(
         .with_archive_transport(Arc::new(panel_adapters::S3BackupTransport))
         .with_notifier(notifications.clone())
         .with_extension_points(Arc::clone(&extensions))
-        .with_host_resolver(Arc::new(panel_adapters::SystemHostResolver)),
+        .with_host_resolver(Arc::new(panel_adapters::SystemHostResolver))
+        .with_panel_settings(settings_document.clone()),
     );
     let task_types =
         app_servers::TaskTypeRegistry::builtin().with_extension_points(Arc::clone(&extensions));
@@ -976,7 +984,7 @@ async fn build_state(
         Arc::new(PgLoadBalancerRepository::new(connection.clone())),
         Arc::new(PgPassthroughDeviceRepository::new(connection.clone())),
         Arc::new(PgNoticeRepository::new(connection.clone())),
-        Arc::new(PgEmailTemplateRepository::new(connection.clone())),
+        email_templates.clone(),
         Arc::new(PgRecipeRepository::new(connection.clone())),
         panel_settings.clone(),
         Arc::new(PgHookRepository::new(connection.clone())),
@@ -984,6 +992,10 @@ async fn build_state(
         servers.clone(),
         gateway.clone(),
     ));
+    platform
+        .ensure_email_templates()
+        .await
+        .context("seeding email templates")?;
     let dns = Arc::new(DnsService::new(
         Arc::new(PgDnsServerRepository::new(connection.clone())),
         Arc::new(PgDnsZoneRepository::new(connection.clone())),
@@ -1241,8 +1253,9 @@ fn build_auth_service(
     notifier: Option<Arc<dyn Notifier>>,
     activity: Arc<dyn app_operations::ActivitySink>,
 ) -> anyhow::Result<Arc<AuthService>> {
-    let mailer =
-        leaf_mailer::SmtpMailer::from_config(config.mail.clone()).context("building the mailer")?;
+    let mailer = leaf_mailer::SmtpMailer::from_config(config.mail.clone())
+        .context("building the mailer")?
+        .with_templates(Arc::new(PgEmailTemplateRepository::new(connection.clone())));
     let cipher: Arc<dyn SecretCipher> =
         Arc::new(AeadCipher::new(&config.secret_key).context("building the secret cipher")?);
 

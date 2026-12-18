@@ -349,7 +349,8 @@ impl AuthService {
             let code = self.issue_email_code(user.id()).await?;
             self.ports
                 .mailer
-                .send_two_factor_code(user.email().as_str(), &code)?;
+                .send_two_factor_code(user.email().as_str(), &code)
+                .await?;
         }
         if !user.recovery_codes().is_empty() {
             methods.push(ChallengeMethod::Recovery);
@@ -433,6 +434,7 @@ impl AuthService {
         self.ports
             .mailer
             .send_password_reset(user.email().as_str(), &token)
+            .await
     }
 
     /// Complete a password reset with a single-use token.
@@ -491,6 +493,7 @@ impl AuthService {
         self.ports
             .mailer
             .send_email_verification(user.email().as_str(), &token)
+            .await
     }
 
     /// Complete email verification with a single-use token.

@@ -1,7 +1,12 @@
 //! Email delivery for password resets, verification links, and two-factor
-//! codes.
+//! codes, rendered through the editable email templates.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use app_auth::Mailer;
+use async_trait::async_trait;
+use domain_platform::{EmailTemplateKind, EmailTemplateRepository, RenderedEmail};
 use leaf_config::MailConfig;
 use leaf_kernel::error::DomainError;
 use lettre::message::{Mailbox, Message};
@@ -12,10 +17,11 @@ use lettre::{AsyncSmtpTransport, AsyncTransport, Tokio1Executor};
 ///
 /// When no relay is configured the messages are logged at info level instead
 /// of failing, so a development panel works without a mail server.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct SmtpMailer {
     config: MailConfig,
     transport: Option<AsyncSmtpTransport<Tokio1Executor>>,
+    templates: Option<Arc<dyn EmailTemplateRepository>>,
 }
 
 impl SmtpMailer {
@@ -41,7 +47,38 @@ impl SmtpMailer {
             Some(builder.build())
         };
 
-        Ok(Self { config, transport })
+        Ok(Self {
+            config,
+            transport,
+            templates: None,
+        })
+    }
+
+    /// Render account emails through the stored templates.
+    #[must_use]
+    pub fn with_templates(mut self, templates: Arc<dyn EmailTemplateRepository>) -> Self {
+        self.templates = Some(templates);
+        self
+    }
+
+    async fn render(
+        &self,
+        kind: EmailTemplateKind,
+        variables: BTreeMap<String, String>,
+    ) -> Result<RenderedEmail, DomainError> {
+        let template = match &self.templates {
+            Some(templates) => templates
+                .list()
+                .await?
+                .into_iter()
+                .find(|template| template.kind() == kind),
+            None => None,
+        };
+        let template = match template {
+            Some(template) => template,
+            None => kind.default_template()?,
+        };
+        Ok(template.render(&variables))
     }
 
     fn send(&self, to: &str, subject: &str, body: &str) -> Result<(), DomainError> {
@@ -78,38 +115,94 @@ impl SmtpMailer {
 
         Ok(())
     }
+
+    fn public_url(&self, path: &str, token: &str) -> String {
+        format!(
+            "{}/{path}?token={token}",
+            self.config.public_url.trim_end_matches('/')
+        )
+    }
 }
 
+#[async_trait]
 impl Mailer for SmtpMailer {
-    fn send_password_reset(&self, to: &str, token: &str) -> Result<(), DomainError> {
-        let link = format!(
-            "{}/reset-password?token={token}",
-            self.config.public_url.trim_end_matches('/')
-        );
-        self.send(
-            to,
-            "Reset your password",
-            &format!("Use this link to reset your password: {link}"),
-        )
+    async fn send_password_reset(&self, to: &str, token: &str) -> Result<(), DomainError> {
+        let mut variables = BTreeMap::new();
+        variables.insert("code".to_owned(), token.to_owned());
+        variables.insert("link".to_owned(), self.public_url("reset-password", token));
+        let rendered = self
+            .render(EmailTemplateKind::PasswordReset, variables)
+            .await?;
+        self.send(to, &rendered.subject, &rendered.body)
     }
 
-    fn send_email_verification(&self, to: &str, token: &str) -> Result<(), DomainError> {
-        let link = format!(
-            "{}/verify-email?token={token}",
-            self.config.public_url.trim_end_matches('/')
-        );
-        self.send(
-            to,
-            "Verify your email",
-            &format!("Use this link to verify your email: {link}"),
-        )
+    async fn send_email_verification(&self, to: &str, token: &str) -> Result<(), DomainError> {
+        let mut variables = BTreeMap::new();
+        variables.insert("code".to_owned(), token.to_owned());
+        variables.insert("link".to_owned(), self.public_url("verify-email", token));
+        let rendered = self
+            .render(EmailTemplateKind::EmailVerification, variables)
+            .await?;
+        self.send(to, &rendered.subject, &rendered.body)
     }
 
-    fn send_two_factor_code(&self, to: &str, code: &str) -> Result<(), DomainError> {
-        self.send(
-            to,
-            "Your sign-in code",
-            &format!("Your two-factor sign-in code is {code}."),
+    async fn send_two_factor_code(&self, to: &str, code: &str) -> Result<(), DomainError> {
+        let mut variables = BTreeMap::new();
+        variables.insert("code".to_owned(), code.to_owned());
+        let rendered = self
+            .render(EmailTemplateKind::TwoFactorCode, variables)
+            .await?;
+        self.send(to, &rendered.subject, &rendered.body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use domain_platform::ports::InMemoryEmailTemplateRepository;
+    use domain_platform::{EmailTemplate, EmailTemplateId};
+
+    #[tokio::test]
+    async fn password_reset_renders_edited_template_and_reset_restores_default() {
+        let templates = Arc::new(InMemoryEmailTemplateRepository::default());
+        let mut template = EmailTemplate::new(
+            EmailTemplateId::new(),
+            EmailTemplateKind::PasswordReset,
+            "Reset {{code}}".to_owned(),
+            "Open {{link}}".to_owned(),
         )
+        .expect("valid template");
+        templates.create(&template).await.expect("stored");
+        let mailer = SmtpMailer::from_config(MailConfig::default())
+            .expect("config")
+            .with_templates(templates.clone());
+
+        let mut variables = BTreeMap::new();
+        variables.insert("code".to_owned(), "tok-123".to_owned());
+        variables.insert(
+            "link".to_owned(),
+            "https://panel.test/reset-password?token=tok-123".to_owned(),
+        );
+        let rendered = mailer
+            .render(EmailTemplateKind::PasswordReset, variables.clone())
+            .await
+            .expect("renders");
+        assert_eq!(rendered.subject, "Reset tok-123");
+        assert_eq!(
+            rendered.body,
+            "Open https://panel.test/reset-password?token=tok-123"
+        );
+
+        template.reset_to_default();
+        templates.update(&template).await.expect("reset");
+        let rendered = mailer
+            .render(EmailTemplateKind::PasswordReset, variables)
+            .await
+            .expect("renders");
+        assert_eq!(
+            rendered.subject,
+            EmailTemplateKind::PasswordReset.default_subject()
+        );
+        assert_eq!(rendered.body, "Use code tok-123 to reset your password.");
     }
 }

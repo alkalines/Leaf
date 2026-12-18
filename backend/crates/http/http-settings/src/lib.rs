@@ -147,6 +147,12 @@ pub struct MailNotificationsUpdateDto {
     pub install_completed: Option<bool>,
     /// Reinstall-completed toggle.
     pub reinstall_completed: Option<bool>,
+    /// Backup-completed toggle.
+    pub backup_completed: Option<bool>,
+    /// Restore-completed toggle.
+    pub restore_completed: Option<bool>,
+    /// Restore-failed toggle.
+    pub restore_failed: Option<bool>,
 }
 
 /// One action's rate limit update.
@@ -278,6 +284,12 @@ pub struct MailNotificationsResponse {
     pub install_completed: bool,
     /// Reinstall-completed toggle.
     pub reinstall_completed: bool,
+    /// Backup-completed toggle.
+    pub backup_completed: bool,
+    /// Restore-completed toggle.
+    pub restore_completed: bool,
+    /// Restore-failed toggle.
+    pub restore_failed: bool,
 }
 
 /// Backup throttling settings.
@@ -669,6 +681,9 @@ fn parse_panel_update(
             subuser_removed: mail.subuser_removed,
             install_completed: mail.install_completed,
             reinstall_completed: mail.reinstall_completed,
+            backup_completed: mail.backup_completed,
+            restore_completed: mail.restore_completed,
+            restore_failed: mail.restore_failed,
         });
     let rate_limits = match request.rate_limits {
         Some(limits) => {
@@ -749,6 +764,9 @@ fn panel_settings_response(view: &app_settings::PanelSettingsView) -> PanelSetti
             subuser_removed: view.mail.subuser_removed,
             install_completed: view.mail.install_completed,
             reinstall_completed: view.mail.reinstall_completed,
+            backup_completed: view.mail.backup_completed,
+            restore_completed: view.mail.restore_completed,
+            restore_failed: view.mail.restore_failed,
         },
         backup: BackupSettingsResponse {
             backup_throttle_limit: view.backup.backup_throttle_limit,

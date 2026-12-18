@@ -308,12 +308,30 @@ pub enum EmailTemplateKind {
     PasswordReset,
     /// A login two-factor code.
     TwoFactorCode,
+    /// An account was created.
+    AccountCreated,
+    /// An account password was changed.
+    PasswordChanged,
+    /// A user was added as a subuser of a server.
+    SubuserAdded,
+    /// A subuser was removed from a server.
+    SubuserRemoved,
+    /// A server installation completed.
+    InstallCompleted,
+    /// A server reinstall completed.
+    ReinstallCompleted,
+    /// A backup restore completed.
+    RestoreCompleted,
+    /// A backup restore failed.
+    RestoreFailed,
+    /// An email address verification link.
+    EmailVerification,
 }
 
 impl EmailTemplateKind {
     /// Every template kind, in declaration order.
     #[must_use]
-    pub fn all() -> [Self; 10] {
+    pub fn all() -> [Self; 19] {
         [
             Self::ServerCreated,
             Self::ServerSuspended,
@@ -325,6 +343,15 @@ impl EmailTemplateKind {
             Self::TaskFailure,
             Self::PasswordReset,
             Self::TwoFactorCode,
+            Self::AccountCreated,
+            Self::PasswordChanged,
+            Self::SubuserAdded,
+            Self::SubuserRemoved,
+            Self::InstallCompleted,
+            Self::ReinstallCompleted,
+            Self::RestoreCompleted,
+            Self::RestoreFailed,
+            Self::EmailVerification,
         ]
     }
 
@@ -342,6 +369,15 @@ impl EmailTemplateKind {
             Self::TaskFailure => "task_failure",
             Self::PasswordReset => "password_reset",
             Self::TwoFactorCode => "two_factor_code",
+            Self::AccountCreated => "account_created",
+            Self::PasswordChanged => "password_changed",
+            Self::SubuserAdded => "subuser_added",
+            Self::SubuserRemoved => "subuser_removed",
+            Self::InstallCompleted => "install_completed",
+            Self::ReinstallCompleted => "reinstall_completed",
+            Self::RestoreCompleted => "restore_completed",
+            Self::RestoreFailed => "restore_failed",
+            Self::EmailVerification => "email_verification",
         }
     }
 
@@ -355,7 +391,15 @@ impl EmailTemplateKind {
             }
             Self::AutoSuspendWarning | Self::AutoSuspended => &["hostname", "usage"],
             Self::BackupResult | Self::TaskFailure => &["name", "status", "error"],
-            Self::PasswordReset | Self::TwoFactorCode => &["code"],
+            Self::PasswordReset | Self::EmailVerification => &["code", "link"],
+            Self::TwoFactorCode => &["code"],
+            Self::AccountCreated | Self::PasswordChanged => &[],
+            Self::SubuserAdded
+            | Self::SubuserRemoved
+            | Self::InstallCompleted
+            | Self::ReinstallCompleted
+            | Self::RestoreCompleted => &["server_name"],
+            Self::RestoreFailed => &["server_name", "reason"],
         }
     }
 
@@ -373,6 +417,15 @@ impl EmailTemplateKind {
             Self::TaskFailure => "Task failed",
             Self::PasswordReset => "Reset your password",
             Self::TwoFactorCode => "Your login code",
+            Self::AccountCreated => "Your account was created",
+            Self::PasswordChanged => "Your password was changed",
+            Self::SubuserAdded => "You were added to server {{server_name}}",
+            Self::SubuserRemoved => "You were removed from server {{server_name}}",
+            Self::InstallCompleted => "Server {{server_name}} finished installing",
+            Self::ReinstallCompleted => "Server {{server_name}} was reinstalled",
+            Self::RestoreCompleted => "Server {{server_name}} restore completed",
+            Self::RestoreFailed => "Server {{server_name}} restore failed",
+            Self::EmailVerification => "Verify your email",
         }
     }
 
@@ -394,6 +447,17 @@ impl EmailTemplateKind {
             Self::TaskFailure => "Task {{name}} failed with {{error}}.",
             Self::PasswordReset => "Use code {{code}} to reset your password.",
             Self::TwoFactorCode => "Use code {{code}} to complete your login.",
+            Self::AccountCreated => "An account was created for this address.",
+            Self::PasswordChanged => "The password for this account was changed.",
+            Self::SubuserAdded => "You were added as a subuser of server {{server_name}}.",
+            Self::SubuserRemoved => "You were removed as a subuser of server {{server_name}}.",
+            Self::InstallCompleted => "Server {{server_name}} finished installing.",
+            Self::ReinstallCompleted => "Server {{server_name}} was reinstalled.",
+            Self::RestoreCompleted => "The backup restore for server {{server_name}} completed.",
+            Self::RestoreFailed => {
+                "The backup restore for server {{server_name}} failed: {{reason}}."
+            }
+            Self::EmailVerification => "Use this link to verify your email: {{link}}",
         }
     }
 

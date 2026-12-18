@@ -1,6 +1,7 @@
 //! Notification delivery: resolves the recipient, checks installation mail
 //! settings and per-server preferences, and sends the message.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -8,11 +9,11 @@ use domain_notifications::{
     NotificationEvent, NotificationKind, NotificationPreference, NotificationPreferenceRepository,
     NotificationSettings, Notifier,
 };
+use domain_platform::{EmailTemplate, EmailTemplateKind, EmailTemplateRepository};
 use domain_users::UserRepository;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{ServerId, UserId};
 use leaf_kernel::mail::{Mailer, OutgoingMail};
-
 /// Delivers notifications through the configured mail transport.
 ///
 /// Every delivery failure, including a storage failure while reading settings
@@ -23,6 +24,7 @@ pub struct NotificationService {
     preferences: Arc<dyn NotificationPreferenceRepository>,
     settings: Arc<dyn NotificationSettings>,
     mailer: Arc<dyn Mailer>,
+    templates: Arc<dyn EmailTemplateRepository>,
 }
 
 impl NotificationService {
@@ -33,12 +35,14 @@ impl NotificationService {
         preferences: Arc<dyn NotificationPreferenceRepository>,
         settings: Arc<dyn NotificationSettings>,
         mailer: Arc<dyn Mailer>,
+        templates: Arc<dyn EmailTemplateRepository>,
     ) -> Self {
         Self {
             users,
             preferences,
             settings,
             mailer,
+            templates,
         }
     }
 
@@ -108,14 +112,85 @@ impl NotificationService {
             }
         }
 
+        let template = self.template_for(template_kind(&event)).await?;
+        let rendered = template.render(&template_variables(&event));
         let mail = OutgoingMail::new(
             user.email().as_str().to_owned(),
-            event.subject(),
-            event.body(),
+            rendered.subject,
+            rendered.body,
         )?;
         self.mailer.send(&mail).await?;
         Ok(())
     }
+
+    async fn template_for(&self, kind: EmailTemplateKind) -> Result<EmailTemplate, DomainError> {
+        if let Some(template) = self
+            .templates
+            .list()
+            .await?
+            .into_iter()
+            .find(|template| template.kind() == kind)
+        {
+            return Ok(template);
+        }
+        kind.default_template()
+    }
+}
+
+fn template_kind(event: &NotificationEvent) -> EmailTemplateKind {
+    match event {
+        NotificationEvent::AccountCreated => EmailTemplateKind::AccountCreated,
+        NotificationEvent::PasswordChanged => EmailTemplateKind::PasswordChanged,
+        NotificationEvent::SubuserAdded { .. } => EmailTemplateKind::SubuserAdded,
+        NotificationEvent::SubuserRemoved { .. } => EmailTemplateKind::SubuserRemoved,
+        NotificationEvent::InstallCompleted { .. } => EmailTemplateKind::InstallCompleted,
+        NotificationEvent::ReinstallCompleted { .. } => EmailTemplateKind::ReinstallCompleted,
+        NotificationEvent::ManualBackupCompleted { .. }
+        | NotificationEvent::ScheduledBackupCompleted { .. } => EmailTemplateKind::BackupResult,
+        NotificationEvent::RestoreCompleted { .. } => EmailTemplateKind::RestoreCompleted,
+        NotificationEvent::RestoreFailed { .. } => EmailTemplateKind::RestoreFailed,
+    }
+}
+
+fn template_variables(event: &NotificationEvent) -> BTreeMap<String, String> {
+    let mut variables = BTreeMap::new();
+    match event {
+        NotificationEvent::AccountCreated | NotificationEvent::PasswordChanged => {}
+        NotificationEvent::SubuserAdded { server_name, .. }
+        | NotificationEvent::SubuserRemoved { server_name, .. }
+        | NotificationEvent::InstallCompleted { server_name, .. }
+        | NotificationEvent::ReinstallCompleted { server_name, .. }
+        | NotificationEvent::RestoreCompleted { server_name, .. } => {
+            variables.insert("server_name".to_owned(), server_name.clone());
+            variables.insert("name".to_owned(), server_name.clone());
+        }
+        NotificationEvent::ManualBackupCompleted {
+            server_name,
+            backup,
+            ..
+        }
+        | NotificationEvent::ScheduledBackupCompleted {
+            server_name,
+            backup,
+            ..
+        } => {
+            variables.insert("server_name".to_owned(), server_name.clone());
+            variables.insert("name".to_owned(), backup.clone());
+            variables.insert("status".to_owned(), "completed".to_owned());
+            variables.insert("error".to_owned(), String::new());
+        }
+        NotificationEvent::RestoreFailed {
+            server_name,
+            reason,
+            ..
+        } => {
+            variables.insert("server_name".to_owned(), server_name.clone());
+            variables.insert("name".to_owned(), server_name.clone());
+            variables.insert("reason".to_owned(), reason.clone());
+            variables.insert("error".to_owned(), reason.clone());
+        }
+    }
+    variables
 }
 
 fn is_backup_kind(kind: NotificationKind) -> bool {

@@ -399,6 +399,12 @@ pub enum MailNotification {
     InstallCompleted,
     /// A server reinstall completed.
     ReinstallCompleted,
+    /// A backup completed.
+    BackupCompleted,
+    /// A backup restore completed.
+    RestoreCompleted,
+    /// A backup restore failed.
+    RestoreFailed,
 }
 
 /// Installation mail notification toggles.
@@ -414,6 +420,12 @@ pub struct MailNotifications {
     subuser_removed: bool,
     install_completed: bool,
     reinstall_completed: bool,
+    #[serde(default = "default_mail_toggle")]
+    backup_completed: bool,
+    #[serde(default = "default_mail_toggle")]
+    restore_completed: bool,
+    #[serde(default = "default_mail_toggle")]
+    restore_failed: bool,
 }
 
 impl Default for MailNotifications {
@@ -425,6 +437,9 @@ impl Default for MailNotifications {
             subuser_removed: true,
             install_completed: true,
             reinstall_completed: true,
+            backup_completed: true,
+            restore_completed: true,
+            restore_failed: true,
         }
     }
 }
@@ -466,6 +481,23 @@ impl MailNotifications {
         self.reinstall_completed
     }
 
+    /// Whether backup-completed mail is sent.
+    #[must_use]
+    pub fn backup_completed(&self) -> bool {
+        self.backup_completed
+    }
+
+    /// Whether restore-completed mail is sent.
+    #[must_use]
+    pub fn restore_completed(&self) -> bool {
+        self.restore_completed
+    }
+
+    /// Whether restore-failed mail is sent.
+    #[must_use]
+    pub fn restore_failed(&self) -> bool {
+        self.restore_failed
+    }
     /// Whether `event` should produce a notification mail.
     #[must_use]
     pub fn allows(&self, event: MailNotification) -> bool {
@@ -478,6 +510,9 @@ impl MailNotifications {
             MailNotification::SubuserRemoved => self.subuser_removed,
             MailNotification::InstallCompleted => self.install_completed,
             MailNotification::ReinstallCompleted => self.reinstall_completed,
+            MailNotification::BackupCompleted => self.backup_completed,
+            MailNotification::RestoreCompleted => self.restore_completed,
+            MailNotification::RestoreFailed => self.restore_failed,
         }
     }
 }
@@ -586,6 +621,9 @@ pub const PANEL_SETTING_KEYS: &[&str] = &[
     "mail_notifications.subuser_removed",
     "mail_notifications.install_completed",
     "mail_notifications.reinstall_completed",
+    "mail_notifications.backup_completed",
+    "mail_notifications.restore_completed",
+    "mail_notifications.restore_failed",
     "activity_retention_days",
     "activity_hide_admin",
     "webhook_retention_days",
@@ -956,6 +994,15 @@ impl PanelSettings {
             if let Some(value) = mail.reinstall_completed {
                 next.mail_notifications.reinstall_completed = value;
             }
+            if let Some(value) = mail.backup_completed {
+                next.mail_notifications.backup_completed = value;
+            }
+            if let Some(value) = mail.restore_completed {
+                next.mail_notifications.restore_completed = value;
+            }
+            if let Some(value) = mail.restore_failed {
+                next.mail_notifications.restore_failed = value;
+            }
         }
         if let Some(value) = update.activity_retention_days {
             next.activity_retention_days = value;
@@ -1073,6 +1120,18 @@ impl PanelSettings {
             "mail_notifications.reinstall_completed" => {
                 self.mail_notifications.reinstall_completed =
                     parse_bool("mail_notifications.reinstall_completed", trimmed)?;
+            }
+            "mail_notifications.backup_completed" => {
+                self.mail_notifications.backup_completed =
+                    parse_bool("mail_notifications.backup_completed", trimmed)?;
+            }
+            "mail_notifications.restore_completed" => {
+                self.mail_notifications.restore_completed =
+                    parse_bool("mail_notifications.restore_completed", trimmed)?;
+            }
+            "mail_notifications.restore_failed" => {
+                self.mail_notifications.restore_failed =
+                    parse_bool("mail_notifications.restore_failed", trimmed)?;
             }
             "activity_retention_days" => {
                 self.activity_retention_days = parse_u32("activity_retention_days", trimmed)?;
@@ -1221,6 +1280,12 @@ pub struct MailNotificationsUpdate {
     pub install_completed: Option<bool>,
     /// Reinstall-completed toggle.
     pub reinstall_completed: Option<bool>,
+    /// Backup-completed toggle.
+    pub backup_completed: Option<bool>,
+    /// Restore-completed toggle.
+    pub restore_completed: Option<bool>,
+    /// Restore-failed toggle.
+    pub restore_failed: Option<bool>,
 }
 
 impl PanelSettingsUpdate {
@@ -1296,6 +1361,15 @@ impl PanelSettingsUpdate {
             if mail.reinstall_completed.is_some() {
                 keys.push("mail_notifications.reinstall_completed");
             }
+            if mail.backup_completed.is_some() {
+                keys.push("mail_notifications.backup_completed");
+            }
+            if mail.restore_completed.is_some() {
+                keys.push("mail_notifications.restore_completed");
+            }
+            if mail.restore_failed.is_some() {
+                keys.push("mail_notifications.restore_failed");
+            }
         }
         if self.activity_retention_days.is_some() {
             keys.push("activity_retention_days");
@@ -1347,6 +1421,9 @@ impl PanelSettingsUpdate {
 
 fn default_language() -> String {
     leaf_kernel::language::DEFAULT_LANGUAGE.to_owned()
+}
+fn default_mail_toggle() -> bool {
+    true
 }
 fn parse_bool(key: &'static str, text: &str) -> Result<bool, DomainError> {
     match text.to_ascii_lowercase().as_str() {
@@ -1482,15 +1559,52 @@ mod tests {
             subuser_removed: false,
             install_completed: true,
             reinstall_completed: false,
+            backup_completed: false,
+            restore_completed: true,
+            restore_failed: false,
         };
         assert!(!notifications.allows(MailNotification::AccountCreated));
         assert!(notifications.allows(MailNotification::SubuserAdded));
         assert!(!notifications.allows(MailNotification::SubuserRemoved));
+        assert!(!notifications.allows(MailNotification::BackupCompleted));
+        assert!(notifications.allows(MailNotification::RestoreCompleted));
+        assert!(!notifications.allows(MailNotification::RestoreFailed));
         let disabled = MailNotifications {
             enabled: false,
             ..notifications
         };
         assert!(!disabled.allows(MailNotification::SubuserAdded));
+    }
+
+    #[test]
+    fn backup_and_restore_toggles_parse_and_round_trip() {
+        let mut settings = PanelSettings::default();
+        settings
+            .set_from_key("mail_notifications.backup_completed", "false")
+            .expect("backup toggle");
+        settings
+            .set_from_key("mail_notifications.restore_completed", "false")
+            .expect("restore toggle");
+        settings
+            .set_from_key("mail_notifications.restore_failed", "false")
+            .expect("restore failed toggle");
+        assert!(!settings.mail_notifications().backup_completed());
+        assert!(!settings.mail_notifications().restore_completed());
+        assert!(!settings.mail_notifications().restore_failed());
+
+        let updated = PanelSettings::default()
+            .apply(&PanelSettingsUpdate {
+                mail_notifications: Some(MailNotificationsUpdate {
+                    backup_completed: Some(false),
+                    restore_failed: Some(false),
+                    ..MailNotificationsUpdate::default()
+                }),
+                ..PanelSettingsUpdate::default()
+            })
+            .expect("valid update");
+        assert!(!updated.mail_notifications().backup_completed());
+        assert!(updated.mail_notifications().restore_completed());
+        assert!(!updated.mail_notifications().restore_failed());
     }
 
     #[test]

@@ -30,9 +30,10 @@ use leaf_kernel::id::NodeId;
 use leaf_kernel::transfer::TransferSigner;
 use persistence::{
     PgActivityRepository, PgBackupHostRepository, PgBackupPlanRepository, PgBackupServerRepository,
-    PgBackupSettingsRepository, PgNodeRepository, PgPanelSettingsRepository,
-    PgPendingUploadRepository, PgScheduleRepository, PgServerRepository, PgSettingsRepository,
-    PgTaskRepository, PgTransferBatchRepository, PgTransferRepository, PgWebhookRepository,
+    PgBackupSettingsRepository, PgEmailTemplateRepository, PgNodeRepository,
+    PgPanelSettingsRepository, PgPendingUploadRepository, PgScheduleRepository, PgServerRepository,
+    PgSettingsRepository, PgTaskRepository, PgTransferBatchRepository, PgTransferRepository,
+    PgWebhookRepository,
 };
 use plugin_host::{ExtensionHostAdapter, HostConfig};
 use sea_orm::Database;
@@ -91,11 +92,16 @@ async fn main() -> anyhow::Result<()> {
         .load_panel_settings()
         .await
         .context("loading panel settings")?;
+    let email_templates: Arc<dyn domain_platform::EmailTemplateRepository> =
+        Arc::new(PgEmailTemplateRepository::new(connection.clone()));
+    app_platform::ensure_default_email_templates(email_templates.as_ref())
+        .await
+        .context("seeding email templates")?;
     let extensions = Arc::new(ExtensionPointRegistry::new());
     let extension_host = build_extension_host(&config, &current_settings, Arc::clone(&extensions))?;
     let extension_executor: Arc<dyn ExtensionExecutor> = extension_host;
-    let mail_overrides =
-        app_settings::SettingsEnvironment::from_process(false, false).mail_overrides();
+    let settings_environment = app_settings::SettingsEnvironment::from_process(false, false);
+    let mail_overrides = settings_environment.mail_overrides();
     let mailer: Arc<dyn leaf_kernel::mail::Mailer> = Arc::new(
         panel_adapters::SmtpMailer::new(panel_settings.clone(), Arc::clone(&cipher))
             .with_overrides(mail_overrides),
@@ -106,10 +112,15 @@ async fn main() -> anyhow::Result<()> {
             Arc::new(persistence::PgNotificationPreferenceRepository::new(
                 connection.clone(),
             )),
-            Arc::new(app_notifications::PanelNotificationSettings::new(
-                panel_settings.clone(),
-            )),
+            Arc::new(
+                app_notifications::PanelNotificationSettings::new(
+                    settings_repository.clone(),
+                    panel_settings.clone(),
+                )
+                .with_overrides(settings_environment.overrides().clone()),
+            ),
             mailer,
+            email_templates.clone(),
         ));
     let activity_service = Arc::new(ActivityService::new(
         Arc::new(PgActivityRepository::new(connection.clone())),
@@ -160,6 +171,7 @@ async fn main() -> anyhow::Result<()> {
         activity,
         databases,
         notifications,
+        panel_settings: settings_repository.clone(),
         secret_key: config.secret_key.clone(),
         signed_url_secret: config.signed_url_secret.clone(),
         signed_url_ttl_seconds: config.signed_url_ttl_seconds,
@@ -345,6 +357,7 @@ struct WorkerPorts {
     activity: Arc<dyn app_operations::ActivitySink>,
     databases: Arc<app_databases::DatabaseService>,
     notifications: Arc<dyn domain_notifications::Notifier>,
+    panel_settings: Arc<dyn SettingsRepository>,
     secret_key: String,
     signed_url_secret: String,
     signed_url_ttl_seconds: i64,
@@ -374,7 +387,8 @@ fn build_backup_service(ports: &WorkerPorts) -> Arc<BackupService> {
             Arc::new(PgPendingUploadRepository::new(ports.connection.clone())),
         )
         .with_notifier(Arc::clone(&ports.notifications))
-        .with_host_resolver(Arc::new(panel_adapters::SystemHostResolver)),
+        .with_host_resolver(Arc::new(panel_adapters::SystemHostResolver))
+        .with_panel_settings(Arc::clone(&ports.panel_settings)),
     )
 }
 

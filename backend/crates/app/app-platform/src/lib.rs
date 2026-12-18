@@ -527,13 +527,22 @@ impl PlatformService {
         Ok(template)
     }
 
-    /// Every email template.
+    /// Every email template, seeding the defaults for any missing kind first.
     ///
     /// # Errors
     ///
     /// Propagates storage failures.
     pub async fn list_email_templates(&self) -> Result<Vec<EmailTemplate>, DomainError> {
-        self.email_templates.list().await
+        self.ensure_email_templates().await
+    }
+
+    /// Seed the default template for every kind that has none.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn ensure_email_templates(&self) -> Result<Vec<EmailTemplate>, DomainError> {
+        ensure_default_email_templates(self.email_templates.as_ref()).await
     }
 
     /// Store the mail settings.
@@ -959,6 +968,26 @@ impl PlatformService {
     pub async fn ha_for(&self, server: ServerId) -> Result<Option<HighAvailability>, DomainError> {
         self.availability.find_by_server(server).await
     }
+}
+
+/// Seed the default template for every kind that has none.
+///
+/// # Errors
+///
+/// Propagates storage failures.
+pub async fn ensure_default_email_templates(
+    templates: &dyn EmailTemplateRepository,
+) -> Result<Vec<EmailTemplate>, DomainError> {
+    let stored = templates.list().await?;
+    let mut all = stored.clone();
+    for kind in EmailTemplateKind::all() {
+        if !stored.iter().any(|template| template.kind() == kind) {
+            let default = kind.default_template()?;
+            templates.create(&default).await?;
+            all.push(default);
+        }
+    }
+    Ok(all)
 }
 
 /// The wire form of a passthrough device kind.

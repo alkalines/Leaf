@@ -1222,6 +1222,37 @@ async fn mail_is_sent_test_failure_is_reported_and_templates_edit_and_reset() {
 }
 
 #[tokio::test]
+async fn listing_email_templates_seeds_the_defaults_once() {
+    let (_harness, app, root, _user) = fixture().await;
+    let listed = call(&app, "GET", "/api/v1/email/templates", &root, None).await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    let templates = json(listed).await;
+    let templates = templates.as_array().expect("a list");
+    let kinds: std::collections::BTreeSet<&str> = templates
+        .iter()
+        .map(|template| template["kind"].as_str().expect("a kind"))
+        .collect();
+    for kind in domain_platform::EmailTemplateKind::all() {
+        assert!(
+            kinds.contains(kind.as_str()),
+            "missing default template {}",
+            kind.as_str()
+        );
+    }
+    assert_eq!(
+        templates.len(),
+        domain_platform::EmailTemplateKind::all().len()
+    );
+
+    let second = call(&app, "GET", "/api/v1/email/templates", &root, None).await;
+    assert_eq!(second.status(), StatusCode::OK);
+    assert_eq!(
+        json(second).await.as_array().expect("a list").len(),
+        templates.len()
+    );
+}
+
+#[tokio::test]
 async fn maintenance_blocks_a_user_from_creating_a_server_with_503() {
     let (harness, app, root, user) = fixture().await;
 

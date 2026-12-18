@@ -26,6 +26,7 @@ domain-sessions = { path = "../../domain/domain-sessions", features = ["fakes"] 
 leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
 app-notifications.workspace = true
 domain-notifications = { workspace = true, features = ["fakes"] }
+domain-platform = { path = "../../domain/domain-platform", features = ["fakes"] }
 domain-operations = { path = "../../domain/domain-operations", features = ["fakes"] }
 tokio.workspace = true
 [lints]
