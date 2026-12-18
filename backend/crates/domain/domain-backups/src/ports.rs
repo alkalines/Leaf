@@ -2,15 +2,16 @@
 
 use std::sync::Arc;
 
-use async_trait::async_trait;
-use leaf_kernel::error::DomainError;
-use leaf_kernel::id::ServerId;
-
 use crate::backup::{Backup, PanelDatabaseBackup};
 use crate::destination::{
     BackupHostId, BackupId, BackupPlan, BackupPlanId, BackupServer, BackupServerId, BackupType,
+    RestoreId,
 };
 use crate::host::{BackupHost, BackupSettings};
+use crate::restore::{RestoreRecord, RestoreStatus};
+use async_trait::async_trait;
+use leaf_kernel::error::DomainError;
+use leaf_kernel::id::ServerId;
 
 /// Creates a backup for a server when a schedule fires.
 #[async_trait]
@@ -112,6 +113,25 @@ pub trait BackupSettingsRepository: Send + Sync {
 
     /// Replace the saved settings.
     async fn save(&self, settings: &BackupSettings) -> Result<(), DomainError>;
+}
+
+/// Storage for [`RestoreRecord`] lifecycle records.
+#[async_trait]
+pub trait RestoreRepository: Send + Sync {
+    /// Store a new restore record.
+    async fn create(&self, restore: &RestoreRecord) -> Result<(), DomainError>;
+
+    /// Find a restore record by identifier.
+    async fn find_by_id(&self, id: RestoreId) -> Result<Option<RestoreRecord>, DomainError>;
+
+    /// Replace the stored record of an existing restore.
+    async fn update(&self, restore: &RestoreRecord) -> Result<(), DomainError>;
+
+    /// Every restore of a server, oldest first.
+    async fn list_by_server(&self, server_id: ServerId) -> Result<Vec<RestoreRecord>, DomainError>;
+
+    /// Every restore record, oldest first.
+    async fn list_all(&self) -> Result<Vec<RestoreRecord>, DomainError>;
 }
 
 /// Run the [`BackupServerRepository`] contract against one implementation.
@@ -295,4 +315,43 @@ pub async fn run_backup_settings_contract(build: impl Fn() -> Arc<dyn BackupSett
     let settings = BackupSettings::new(true, Some(BackupThrottle::new(2, 60).expect("valid")));
     repository.save(&settings).await.expect("save succeeds");
     assert_eq!(repository.load().await.expect("loads"), settings);
+}
+
+/// Run the [`RestoreRepository`] contract against one implementation.
+///
+/// # Panics
+///
+/// Panics when the implementation under test breaks the contract.
+pub async fn run_restore_contract(build: impl Fn() -> Arc<dyn RestoreRepository>) {
+    let repository = build();
+    let server_id = ServerId::new();
+    let at: jiff::Timestamp = "2026-12-15T10:00:00Z".parse().expect("valid");
+    let mut restore = RestoreRecord::pending(
+        RestoreId::new(),
+        server_id,
+        Some(BackupId::new()),
+        Some(BackupHostId::new()),
+        Some("/backups/a.tar".to_owned()),
+        true,
+        at,
+    );
+    repository.create(&restore).await.expect("create succeeds");
+    assert_eq!(
+        repository.find_by_id(restore.id()).await.expect("lookup"),
+        Some(restore.clone())
+    );
+
+    restore
+        .start("2026-12-15T10:00:01Z".parse().expect("valid"))
+        .expect("starts");
+    restore
+        .complete("2026-12-15T10:00:02Z".parse().expect("valid"))
+        .expect("completes");
+    assert_eq!(restore.status(), RestoreStatus::Completed);
+    repository.update(&restore).await.expect("update succeeds");
+    assert_eq!(
+        repository.list_by_server(server_id).await.expect("list"),
+        vec![restore.clone()]
+    );
+    assert_eq!(repository.list_all().await.expect("list"), vec![restore]);
 }

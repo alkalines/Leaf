@@ -80,6 +80,8 @@ identifier! {
     BackupPlanId,
     /// Identifier of a backup record.
     BackupId,
+    /// Identifier of a restore attempt.
+    RestoreId,
     /// Identifier of a backup host.
     BackupHostId,
 }

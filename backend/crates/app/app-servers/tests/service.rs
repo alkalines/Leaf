@@ -1,19 +1,28 @@
 //! Server use cases: authorization, the live-node rule, and the worker handlers.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use app_servers::{Actor, NewServer, ProvisioningService, ServerService};
+use app_servers::{
+    Actor, NewServer, NewServerFromBackup, NewServerFromConfiguration, ProvisioningService,
+    ServerService,
+};
+use domain_backups::{
+    Backup, BackupHost, BackupHostRepository as _, BackupHostSchema, BackupId,
+    BackupRepository as _, RestoreId, RestoreRecord, RestoreRepository as _, RestoreStatus,
+};
 use domain_nodes::fakes::{FakeNodeGateway, InMemoryNodeRepository};
 use domain_nodes::{Node, NodeRepository, NodeStatus};
 use domain_organizations::MemberRole;
 use domain_servers::fakes::{FakeJobQueue, InMemoryServerRepository};
 use domain_servers::job::Job;
 use domain_servers::{
-    PowerAction, PowerActionStatus, Server, ServerKind, ServerOwner, ServerRepository, ServerSpec,
-    ServerStatus,
+    FeatureLimits, PowerAction, PowerActionStatus, Server, ServerConfiguration, ServerKind,
+    ServerOwner, ServerRepository, ServerSpec, ServerStatus,
 };
+use leaf_kernel::cipher::SecretCipher as _;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{NodeId, OrganizationId, ServerId, UserId};
+use leaf_kernel::id::{EggId, NodeId, OrganizationId, ServerId, UserId};
 
 fn spec() -> ServerSpec {
     ServerSpec::builder()
@@ -84,6 +93,8 @@ struct Fixture {
     volumes: Arc<domain_storage::fakes::InMemoryVolumeRepository>,
     vpcs: Arc<domain_networking::fakes::InMemoryVpcRepository>,
     backups: Arc<domain_backups::fakes::InMemoryBackupRepository>,
+    restores: Arc<domain_backups::fakes::InMemoryRestoreRepository>,
+    hosts: Arc<domain_backups::fakes::InMemoryBackupHostRepository>,
     logs: Arc<domain_operations::fakes::InMemoryAuditLogRepository>,
     passthrough: Arc<domain_platform::ports::InMemoryPassthroughDeviceRepository>,
     notifier: Arc<domain_notifications::fakes::RecordingNotifier>,
@@ -103,7 +114,11 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
     nodes.create(&node).await.expect("the node is stored");
 
     let gateway = Arc::new(FakeNodeGateway::answering_for(node.id()));
+    let backups = Arc::new(domain_backups::fakes::InMemoryBackupRepository::default());
+    let restores = Arc::new(domain_backups::fakes::InMemoryRestoreRepository::default());
+    let hosts = Arc::new(domain_backups::fakes::InMemoryBackupHostRepository::default());
 
+    let notifier = Arc::new(domain_notifications::fakes::RecordingNotifier::default());
     let service = ServerService::new(
         servers.clone(),
         nodes.clone(),
@@ -121,9 +136,9 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
             Arc::new(domain_operations::fakes::InMemoryActivityRepository::default()),
             Arc::new(leaf_kernel::clock::SystemClock),
         )),
+        backups.clone(),
+        restores.clone(),
     );
-    let backups = Arc::new(domain_backups::fakes::InMemoryBackupRepository::default());
-    let notifier = Arc::new(domain_notifications::fakes::RecordingNotifier::default());
     let provisioning = ProvisioningService::new(
         servers.clone(),
         nodes.clone(),
@@ -133,6 +148,9 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
         Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
         Arc::new(leaf_kernel::clock::SystemClock),
+        restores.clone(),
+        hosts.clone(),
+        Arc::new(leaf_kernel::fakes::ReverseCipher),
     )
     .with_notifier(notifier.clone());
 
@@ -147,6 +165,8 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         volumes,
         vpcs,
         backups,
+        restores,
+        hosts,
         logs,
         passthrough,
         notifier,
@@ -393,6 +413,9 @@ async fn a_failed_provisioning_records_the_reason() {
         Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
         Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
         Arc::new(leaf_kernel::clock::SystemClock),
+        fixture.restores.clone(),
+        fixture.hosts.clone(),
+        Arc::new(leaf_kernel::fakes::ReverseCipher),
     );
 
     provisioning
@@ -513,6 +536,9 @@ async fn a_failed_deletion_leaves_the_server_in_error() {
         Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
         Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
         Arc::new(leaf_kernel::clock::SystemClock),
+        fixture.restores.clone(),
+        fixture.hosts.clone(),
+        Arc::new(leaf_kernel::fakes::ReverseCipher),
     );
     provisioning
         .run(Job::Delete {
@@ -690,6 +716,9 @@ async fn a_failed_power_action_leaves_the_server_in_error() {
         Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
         Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
         Arc::new(leaf_kernel::clock::SystemClock),
+        fixture.restores.clone(),
+        fixture.hosts.clone(),
+        Arc::new(leaf_kernel::fakes::ReverseCipher),
     );
     provisioning
         .run(Job::Power {
@@ -1410,6 +1439,20 @@ async fn the_worker_marks_the_backup_restored_after_the_restore_succeeds() {
     );
     backup.mark_successful("/backups/a.tar".to_owned(), 100);
     fixture.backups.create(&backup).await.expect("stored");
+    let restore = RestoreRecord::pending(
+        RestoreId::new(),
+        server.id(),
+        Some(backup.id()),
+        None,
+        Some("/backups/a.tar".to_owned()),
+        false,
+        jiff::Timestamp::now(),
+    );
+    fixture
+        .restores
+        .create(&restore)
+        .await
+        .expect("restore record stored");
 
     fixture
         .provisioning
@@ -1428,6 +1471,13 @@ async fn the_worker_marks_the_backup_restored_after_the_restore_succeeds() {
         .expect("lookup succeeds")
         .expect("present");
     assert_eq!(stored.status(), &BackupStatus::Restored);
+    let restore = fixture
+        .restores
+        .list_by_server(server.id())
+        .await
+        .expect("restore records list");
+    assert_eq!(restore.len(), 1);
+    assert_eq!(restore[0].status(), RestoreStatus::Completed);
 }
 
 #[tokio::test]
@@ -1474,6 +1524,9 @@ async fn the_worker_closes_the_restore_task_with_the_outcome() {
         tasks.clone(),
         Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
         Arc::new(leaf_kernel::clock::SystemClock),
+        fixture.restores.clone(),
+        fixture.hosts.clone(),
+        Arc::new(leaf_kernel::fakes::ReverseCipher),
     );
 
     provisioning
@@ -1524,6 +1577,9 @@ async fn the_worker_records_the_application_only_when_the_installer_succeeds() {
         tasks.clone(),
         applications.clone(),
         Arc::new(leaf_kernel::clock::SystemClock),
+        fixture.restores.clone(),
+        fixture.hosts.clone(),
+        Arc::new(leaf_kernel::fakes::ReverseCipher),
     );
 
     provisioning
@@ -1954,5 +2010,260 @@ async fn restore_failure_notifies_the_owner_with_the_reason() {
                 && !reason.is_empty()
         )),
         "the owner receives the restore failure notification: {events:?}"
+    );
+}
+
+#[tokio::test]
+async fn creating_from_configuration_matches_kind_resources_and_startup() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let egg = EggId::new();
+    let configuration = ServerConfiguration::new(
+        "game-template".to_owned(),
+        ServerKind::Game,
+        spec(),
+        Some("java -jar server.jar".to_owned()),
+        Some(egg),
+        BTreeMap::from([("MEMORY".to_owned(), "1G".to_owned())]),
+        FeatureLimits::new(1, 2, 3),
+    )
+    .expect("a valid configuration");
+    let admin = Actor {
+        user_id: UserId::new(),
+        is_admin: true,
+        organizations: Vec::new(),
+        allowed_nodes: None,
+        server_access: None,
+    };
+
+    let created = fixture
+        .service
+        .create_from_configuration(
+            admin.clone(),
+            NewServerFromConfiguration {
+                node_id: node,
+                name: Some("restored-game".to_owned()),
+                configuration: configuration.clone(),
+            },
+        )
+        .await
+        .expect("the administrator creates the server");
+    assert_eq!(created.name(), "restored-game");
+    assert_eq!(created.kind(), ServerKind::Game);
+    assert_eq!(created.spec().cores(), 2);
+    assert_eq!(created.spec().memory_mb(), 1024);
+    assert_eq!(created.spec().disk_gb(), 10);
+    assert_eq!(created.startup(), Some("java -jar server.jar"));
+    assert_eq!(created.egg_id(), Some(egg));
+    assert_eq!(created.variable_value("MEMORY"), Some("1G"));
+    assert_eq!(created.feature_limits().backups(), 3);
+    assert_eq!(created.status(), ServerStatus::Provisioning);
+
+    let refused = fixture
+        .service
+        .create_from_configuration(
+            owner(),
+            NewServerFromConfiguration {
+                node_id: node,
+                name: None,
+                configuration,
+            },
+        )
+        .await
+        .expect_err("a non-administrator cannot import a configuration");
+    assert!(matches!(refused, DomainError::Forbidden), "{refused}");
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the test seeds an orphaned backup, creates the server, provisions it, and checks the restore record"
+)]
+#[tokio::test]
+async fn creating_from_an_orphaned_backup_restores_after_provisioning() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let admin = Actor {
+        user_id: UserId::new(),
+        is_admin: true,
+        organizations: Vec::new(),
+        allowed_nodes: None,
+        server_access: None,
+    };
+    let ciphertext = leaf_kernel::fakes::ReverseCipher
+        .encrypt(
+            &serde_json::to_string(&BTreeMap::from([(
+                "root".to_owned(),
+                "/backups".to_owned(),
+            )]))
+            .expect("json"),
+        )
+        .expect("encrypted");
+    let host = BackupHost::new(
+        domain_backups::BackupHostId::new(),
+        "local".to_owned(),
+        BackupHostSchema::NodeLocal,
+        ciphertext,
+        [node],
+    )
+    .expect("a valid host");
+    fixture.hosts.create(&host).await.expect("host stored");
+
+    let egg = EggId::new();
+    let configuration = ServerConfiguration::new(
+        "game-template".to_owned(),
+        ServerKind::Game,
+        spec(),
+        Some("java -jar server.jar".to_owned()),
+        Some(egg),
+        BTreeMap::new(),
+        FeatureLimits::new(0, 0, 5),
+    )
+    .expect("a valid configuration");
+    let mut backup = Backup::new_hosted(
+        BackupId::new(),
+        ServerId::new(),
+        host.id(),
+        "nightly".to_owned(),
+        Some(admin.user_id),
+        jiff::Timestamp::now(),
+    )
+    .expect("a valid backup");
+    backup.set_configuration(Some(configuration.to_json().expect("json")));
+    backup.complete_success(
+        "/backups/nightly.tar".to_owned(),
+        2048,
+        "checksum".to_owned(),
+        jiff::Timestamp::now(),
+    );
+    backup.mark_orphaned();
+    fixture
+        .backups
+        .create(&backup)
+        .await
+        .expect("backup stored");
+
+    let created = fixture
+        .service
+        .create_from_backup(
+            admin,
+            NewServerFromBackup {
+                node_id: node,
+                name: Some("restored".to_owned()),
+                backup_id: backup.id(),
+            },
+        )
+        .await
+        .expect("the administrator creates the server from the backup");
+    assert_eq!(created.name(), "restored");
+    assert_eq!(created.kind(), ServerKind::Game);
+    assert_eq!(created.startup(), Some("java -jar server.jar"));
+
+    let pending = fixture
+        .restores
+        .list_by_server(created.id())
+        .await
+        .expect("restores list");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].status(), RestoreStatus::Pending);
+    assert_eq!(pending[0].backup_id(), Some(backup.id()));
+    assert!(pending[0].truncate());
+
+    let job = fixture.jobs.enqueued().remove(0);
+    fixture
+        .provisioning
+        .run(job)
+        .await
+        .expect("the provisioning job runs");
+
+    let restored = fixture
+        .servers
+        .find_by_id(created.id())
+        .await
+        .expect("lookup")
+        .expect("present");
+    assert_eq!(restored.status(), ServerStatus::Running);
+    assert!(
+        fixture.gateway.calls().iter().any(
+            |call| call.contains("restore_backup_from_store") && call.contains("truncate=true")
+        ),
+        "{:?}",
+        fixture.gateway.calls()
+    );
+    let completed = fixture
+        .restores
+        .list_by_server(created.id())
+        .await
+        .expect("restores list");
+    assert_eq!(completed[0].status(), RestoreStatus::Completed);
+    let stored_backup = fixture
+        .backups
+        .find_by_id(backup.id())
+        .await
+        .expect("lookup")
+        .expect("present");
+    assert_eq!(
+        stored_backup.status(),
+        &domain_backups::BackupStatus::Restored
+    );
+}
+
+#[tokio::test]
+async fn recover_interrupted_restores_marks_records_and_servers_failed() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let mut server = provisioned(actor.user_id, node);
+    server.begin_restore().expect("restore starts");
+    fixture.servers.create(&server).await.expect("stored");
+    let mut restore = RestoreRecord::pending(
+        RestoreId::new(),
+        server.id(),
+        None,
+        None,
+        Some("/backups/a.tar".to_owned()),
+        false,
+        jiff::Timestamp::now(),
+    );
+    restore.start(jiff::Timestamp::now()).expect("running");
+    fixture
+        .restores
+        .create(&restore)
+        .await
+        .expect("restore record stored");
+
+    let recovered = fixture
+        .provisioning
+        .recover_interrupted_restores()
+        .await
+        .expect("recovered");
+    assert_eq!(recovered, 1);
+
+    let stored = fixture
+        .restores
+        .find_by_id(restore.id())
+        .await
+        .expect("lookup")
+        .expect("present");
+    assert_eq!(stored.status(), RestoreStatus::Failed);
+    assert!(
+        stored
+            .error()
+            .is_some_and(|reason| reason.contains("node restarted")),
+        "{:?}",
+        stored.error()
+    );
+    let server = fixture
+        .servers
+        .find_by_id(server.id())
+        .await
+        .expect("lookup")
+        .expect("present");
+    assert_eq!(server.status(), ServerStatus::Running);
+    assert!(
+        server
+            .error_reason()
+            .is_some_and(|reason| reason.contains("node restarted")),
+        "{:?}",
+        server.error_reason()
     );
 }

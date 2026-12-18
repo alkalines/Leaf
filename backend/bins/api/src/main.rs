@@ -67,12 +67,12 @@ use persistence::{
     PgNetworkOperationsRepository, PgNodeGroupRepository, PgNodeRepository, PgNoticeRepository,
     PgNotificationPreferenceRepository, PgOrganizationRepository, PgPanelSettingsRepository,
     PgPasskeyRepository, PgPassthroughDeviceRepository, PgPoolRepository, PgRecipeRepository,
-    PgRoleRepository, PgScheduleRepository, PgSecurityGroupRepository, PgServerDatabaseRepository,
-    PgServerFirewallRepository, PgServerGroupRepository, PgServerRepository, PgSessionRepository,
-    PgSettingsRepository, PgSftpCredentialRepository, PgStorageServerRepository,
-    PgSubuserRepository, PgTaskRepository, PgTemplateRepository, PgTokenRepository,
-    PgUserPlanRepository, PgUserRepository, PgVirtAiStore, PgVolumeRepository, PgVpcRepository,
-    PgVpsPlanRepository,
+    PgRestoreRepository, PgRoleRepository, PgScheduleRepository, PgSecurityGroupRepository,
+    PgServerDatabaseRepository, PgServerFirewallRepository, PgServerGroupRepository,
+    PgServerRepository, PgSessionRepository, PgSettingsRepository, PgSftpCredentialRepository,
+    PgStorageServerRepository, PgSubuserRepository, PgTaskRepository, PgTemplateRepository,
+    PgTokenRepository, PgUserPlanRepository, PgUserRepository, PgVirtAiStore, PgVolumeRepository,
+    PgVpcRepository, PgVpsPlanRepository,
 };
 use pki::CertificateAuthority;
 use sea_orm::{Database, DatabaseConnection};
@@ -732,6 +732,8 @@ async fn build_state(
         audit_logs.clone(),
         Arc::new(PgPassthroughDeviceRepository::new(connection.clone())),
         activity_service.clone(),
+        Arc::new(PgBackupRepository::new(connection.clone())),
+        Arc::new(PgRestoreRepository::new(connection.clone())),
     ));
     let startup_service = Arc::new(StartupService::new(
         server_service.clone(),
@@ -848,6 +850,7 @@ async fn build_state(
             Arc::new(PgBackupServerRepository::new(connection.clone())),
             Arc::new(PgBackupPlanRepository::new(connection.clone())),
             Arc::new(PgBackupRepository::new(connection.clone())),
+            Arc::new(PgRestoreRepository::new(connection.clone())),
             servers.clone(),
             queue.clone(),
             Arc::new(PgTaskRepository::new(connection.clone())),

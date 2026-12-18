@@ -13,6 +13,7 @@ pub mod node;
 pub mod organization;
 pub mod parity;
 pub mod power_action;
+pub mod restores;
 pub mod role;
 pub mod schedules;
 pub mod server;

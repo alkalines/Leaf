@@ -3668,6 +3668,7 @@ dependencies = [
  "axum",
  "domain-access",
  "domain-backups",
+ "domain-nodes",
  "domain-platform",
  "domain-servers",
  "domain-settings",

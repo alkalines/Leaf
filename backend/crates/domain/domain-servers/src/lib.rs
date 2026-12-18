@@ -5,6 +5,7 @@ pub mod addresses;
 pub mod advanced;
 pub mod allocation;
 pub mod bandwidth;
+pub mod configuration;
 pub mod console;
 pub mod cron;
 pub mod job;
@@ -31,6 +32,7 @@ pub use advanced::{
 };
 pub use allocation::Allocation;
 pub use bandwidth::{BandwidthLimitGb, BandwidthUsage, SpeedCapMbps, SpeedCaps};
+pub use configuration::ServerConfiguration;
 pub use console::{ConsoleSession, ConsoleSessionRepository};
 pub use job::JobQueue;
 pub use kind::ServerKind;

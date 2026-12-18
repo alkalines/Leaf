@@ -24,6 +24,8 @@ pub use schedule_document::{
 };
 pub use schedule_runner::{ScheduleRunner, Sleeper, TokioSleeper};
 pub use schedules::{NewTask, ScheduleEntry, ScheduleService};
-pub use service::{Actor, NewServer, ServerService};
+pub use service::{
+    Actor, NewServer, NewServerFromBackup, NewServerFromConfiguration, ServerService,
+};
 pub use startup::{StartupError, StartupService, StartupSettings, StartupVariable};
 pub use task_types::TaskTypeRegistry;

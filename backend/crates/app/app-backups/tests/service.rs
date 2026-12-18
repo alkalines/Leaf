@@ -7,11 +7,13 @@ use app_backups::{BackupCompletionReport, BackupService};
 use async_trait::async_trait;
 use domain_backups::fakes::{
     InMemoryBackupHostRepository, InMemoryBackupPlanRepository, InMemoryBackupRepository,
-    InMemoryBackupServerRepository, InMemoryBackupSettingsRepository,
+    InMemoryBackupServerRepository, InMemoryBackupSettingsRepository, InMemoryRestoreRepository,
 };
 use domain_backups::{
     Backup, BackupId, BackupRepository, BackupServerId, BackupStatus, BackupType,
+    RestoreRepository as _,
 };
+
 use domain_nodes::fakes::FakeNodeGateway;
 use domain_servers::fakes::{FakeJobQueue, InMemoryServerRepository};
 use domain_servers::job::{Job, JobQueue};
@@ -48,6 +50,7 @@ fn server() -> Server {
 struct Fixture {
     service: BackupService,
     backups: Arc<InMemoryBackupRepository>,
+    restores: Arc<InMemoryRestoreRepository>,
     servers: Arc<InMemoryServerRepository>,
     jobs: Arc<FakeJobQueue>,
     tasks: Arc<domain_operations::fakes::InMemoryTaskRepository>,
@@ -56,6 +59,7 @@ struct Fixture {
 
 fn fixture() -> Fixture {
     let backups = Arc::new(InMemoryBackupRepository::default());
+    let restores = Arc::new(InMemoryRestoreRepository::default());
     let servers = Arc::new(InMemoryServerRepository::default());
     let jobs = Arc::new(FakeJobQueue::default());
     let tasks = Arc::new(domain_operations::fakes::InMemoryTaskRepository::default());
@@ -76,6 +80,7 @@ fn fixture() -> Fixture {
         Arc::new(InMemoryBackupServerRepository::default()),
         Arc::new(InMemoryBackupPlanRepository::default()),
         backups.clone(),
+        restores.clone(),
         servers.clone(),
         jobs.clone(),
         tasks.clone(),
@@ -92,6 +97,7 @@ fn fixture() -> Fixture {
     Fixture {
         service,
         backups,
+        restores,
         servers,
         jobs,
         tasks,
@@ -166,6 +172,15 @@ async fn restoring_a_completed_backup_marks_the_server_and_queues_the_job() {
     assert_eq!(tasks[0].task_type(), TaskType::Restore);
     assert_eq!(tasks[0].subject(), TaskSubject::Server(server.id()));
     assert_eq!(tasks[0].status(), TaskStatus::Queued);
+
+    let restores = fixture
+        .restores
+        .list_by_server(server.id())
+        .await
+        .expect("restores list");
+    assert_eq!(restores.len(), 1, "the restore lifecycle record exists");
+    assert_eq!(restores[0].status(), domain_backups::RestoreStatus::Pending);
+    assert_eq!(restores[0].backup_id(), Some(backup.id()));
 }
 
 #[tokio::test]
@@ -295,6 +310,7 @@ async fn restore_enqueue_failure_notifies_the_owner_with_the_reason() {
         Arc::new(InMemoryBackupServerRepository::default()),
         Arc::new(InMemoryBackupPlanRepository::default()),
         backups.clone(),
+        Arc::new(InMemoryRestoreRepository::default()),
         servers.clone(),
         Arc::new(RefusingJobQueue),
         Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),

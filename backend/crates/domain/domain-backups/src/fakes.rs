@@ -8,13 +8,14 @@ use leaf_kernel::id::ServerId;
 
 use crate::backup::{Backup, PanelDatabaseBackup};
 use crate::destination::{
-    BackupHostId, BackupId, BackupPlan, BackupPlanId, BackupServer, BackupServerId,
+    BackupHostId, BackupId, BackupPlan, BackupPlanId, BackupServer, BackupServerId, RestoreId,
 };
 use crate::host::{BackupHost, BackupSettings};
 use crate::ports::{
     BackupHostRepository, BackupPlanRepository, BackupRepository, BackupServerRepository,
-    BackupSettingsRepository, ScheduledBackup,
+    BackupSettingsRepository, RestoreRepository, ScheduledBackup,
 };
+use crate::restore::RestoreRecord;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -285,5 +286,56 @@ impl ScheduledBackup for RecordingScheduledBackup {
         }
         lock(&self.servers).push(server_id);
         Ok(())
+    }
+}
+
+/// A [`RestoreRepository`] that keeps records in memory.
+#[derive(Debug, Default)]
+pub struct InMemoryRestoreRepository {
+    restores: Mutex<Vec<RestoreRecord>>,
+}
+
+#[async_trait]
+impl RestoreRepository for InMemoryRestoreRepository {
+    async fn create(&self, restore: &RestoreRecord) -> Result<(), DomainError> {
+        let mut restores = lock(&self.restores);
+        if restores.iter().any(|stored| stored.id() == restore.id()) {
+            return Err(DomainError::conflict("restore already exists"));
+        }
+        restores.push(restore.clone());
+        Ok(())
+    }
+
+    async fn find_by_id(&self, id: RestoreId) -> Result<Option<RestoreRecord>, DomainError> {
+        Ok(lock(&self.restores)
+            .iter()
+            .find(|restore| restore.id() == id)
+            .cloned())
+    }
+
+    async fn update(&self, restore: &RestoreRecord) -> Result<(), DomainError> {
+        let mut restores = lock(&self.restores);
+        let stored = restores
+            .iter_mut()
+            .find(|stored| stored.id() == restore.id())
+            .ok_or_else(|| DomainError::not_found("restore"))?;
+        *stored = restore.clone();
+        Ok(())
+    }
+
+    async fn list_by_server(&self, server_id: ServerId) -> Result<Vec<RestoreRecord>, DomainError> {
+        let mut restores: Vec<RestoreRecord> = lock(&self.restores)
+            .iter()
+            .filter(|restore| restore.server_id() == server_id)
+            .cloned()
+            .collect();
+        restores.sort_by_key(RestoreRecord::created_at);
+        Ok(restores)
+    }
+
+    async fn list_all(&self) -> Result<Vec<RestoreRecord>, DomainError> {
+        let mut restores = lock(&self.restores).clone();
+        restores.sort_by_key(RestoreRecord::created_at);
+        Ok(restores)
     }
 }

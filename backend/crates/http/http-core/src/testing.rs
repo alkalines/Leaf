@@ -40,7 +40,7 @@ use domain_access::fakes::{
 use domain_access::{Permission, RoleRepository};
 use domain_backups::fakes::{
     InMemoryBackupHostRepository, InMemoryBackupPlanRepository, InMemoryBackupRepository,
-    InMemoryBackupServerRepository, InMemoryBackupSettingsRepository,
+    InMemoryBackupServerRepository, InMemoryBackupSettingsRepository, InMemoryRestoreRepository,
 };
 use domain_databases::fakes::{
     FakeDatabaseHost, InMemoryDatabaseHostRepository, InMemoryServerDatabaseRepository,
@@ -331,6 +331,8 @@ pub struct Harness {
     pub backup_settings: Arc<InMemoryBackupSettingsRepository>,
     /// The mounts the service stores.
     pub mounts: Arc<domain_mounts::fakes::InMemoryMountRepository>,
+    /// The restore lifecycle records the service stores.
+    pub restores: Arc<InMemoryRestoreRepository>,
 }
 
 impl Harness {
@@ -434,6 +436,8 @@ impl Harness {
             activity_service.clone(),
             Arc::clone(&clock),
         ));
+        let backup_records = Arc::new(InMemoryBackupRepository::default());
+        let restores = Arc::new(InMemoryRestoreRepository::default());
         let server_service = Arc::new(ServerService::new(
             servers.clone(),
             nodes.clone(),
@@ -448,6 +452,8 @@ impl Harness {
             audit_logs.clone(),
             Arc::new(InMemoryPassthroughDeviceRepository::default()),
             activity_service.clone(),
+            backup_records.clone(),
+            restores.clone(),
         ));
         let rate_limiter = Arc::new(app_access::RateLimiter::new(
             app_access::RateLimitPolicies::default(),
@@ -509,7 +515,8 @@ impl Harness {
             BackupService::new(
                 Arc::new(InMemoryBackupServerRepository::default()),
                 Arc::new(InMemoryBackupPlanRepository::default()),
-                Arc::new(InMemoryBackupRepository::default()),
+                backup_records.clone(),
+                restores.clone(),
                 servers.clone(),
                 jobs.clone(),
                 Arc::new(InMemoryTaskRepository::default()),
@@ -820,6 +827,7 @@ impl Harness {
             backup_hosts,
             backup_settings,
             mounts: mount_repo,
+            restores,
         }
     }
 

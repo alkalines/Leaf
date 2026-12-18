@@ -697,3 +697,178 @@ async fn restore_refusals_and_orphaned_listing() {
     assert_eq!(entries[0]["server_name"], "web");
     assert_eq!(entries[0]["orphaned"], true);
 }
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "the test covers export, import, restore status, and create-from-backup in one flow"
+)]
+#[tokio::test]
+async fn configuration_export_import_create_from_backup_and_restore_status() {
+    use domain_nodes::{Node, NodeRepository as _, NodeStatus};
+
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let mut node = Node::new(
+        fixture.node,
+        "node-a".to_owned(),
+        "10.0.0.5".to_owned(),
+        7171,
+        "rack-a".to_owned(),
+        NodeStatus::Online,
+    )
+    .expect("a valid node");
+    node.set_capacity_details(8, 8192, 100, 0, 0, 0)
+        .expect("valid capacity");
+    fixture
+        .harness
+        .nodes
+        .create(&node)
+        .await
+        .expect("node stored");
+
+    let egg = leaf_kernel::id::EggId::new();
+    let mut record = server(fixture.owner_id, fixture.node, "web", 5);
+    record.set_egg_id(Some(egg));
+    record.set_startup(Some("java -jar server.jar".to_owned()));
+    record.set_egg_variables(std::collections::BTreeMap::from([(
+        "MEMORY".to_owned(),
+        "1G".to_owned(),
+    )]));
+    let server_id = record.id().to_string();
+    fixture
+        .harness
+        .servers
+        .create(&record)
+        .await
+        .expect("stored");
+
+    let refused = call(
+        &app,
+        "GET",
+        &fixture.owner,
+        &format!("/api/v1/servers/{server_id}/configuration"),
+        None,
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+
+    let exported = call(
+        &app,
+        "GET",
+        &fixture.admin,
+        &format!("/api/v1/servers/{server_id}/configuration"),
+        None,
+    )
+    .await;
+    assert_eq!(exported.status(), StatusCode::OK);
+    let configuration = json(exported).await;
+    assert_eq!(configuration["kind"], "container");
+    assert_eq!(configuration["cores"], 1);
+    assert_eq!(configuration["startup"], "java -jar server.jar");
+    assert_eq!(configuration["egg_id"], egg.to_string());
+    assert_eq!(configuration["egg_variables"]["MEMORY"], "1G");
+
+    let created = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/servers/from-configuration",
+        Some(serde_json::json!({
+            "node_id": fixture.node.to_string(),
+            "name": "imported",
+            "configuration": configuration,
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::ACCEPTED);
+    let created = json(created).await;
+    assert_eq!(created["name"], "imported");
+    assert_eq!(created["kind"], "container");
+    assert_eq!(created["cores"], 1);
+    assert_eq!(created["startup"], "java -jar server.jar");
+    assert_eq!(created["status"], "provisioning");
+
+    let _host = create_host(&app, &fixture.admin, &[fixture.node]).await;
+    let backup = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &format!("/api/v1/servers/{server_id}/backups"),
+        Some(serde_json::json!({
+            "name": "nightly",
+            "include_configuration": true,
+        })),
+    )
+    .await;
+    assert_eq!(backup.status(), StatusCode::CREATED);
+    let backup_id = json(backup).await["id"]
+        .as_str()
+        .expect("a backup id")
+        .to_owned();
+
+    let restored = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &format!("/api/v1/backups/{backup_id}/restore"),
+        Some(serde_json::json!({ "truncate": true })),
+    )
+    .await;
+    assert_eq!(restored.status(), StatusCode::OK);
+    let restore_list = call(
+        &app,
+        "GET",
+        &fixture.owner,
+        &format!("/api/v1/servers/{server_id}/restores"),
+        None,
+    )
+    .await;
+    assert_eq!(restore_list.status(), StatusCode::OK);
+    let listed = json(restore_list).await;
+    let entries = listed.as_array().expect("a list");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["status"], "completed");
+    assert!(entries[0]["error"].is_null());
+    let restore_id = entries[0]["id"].as_str().expect("a restore id");
+    let one = call(
+        &app,
+        "GET",
+        &fixture.owner,
+        &format!("/api/v1/restores/{restore_id}"),
+        None,
+    )
+    .await;
+    assert_eq!(one.status(), StatusCode::OK);
+    assert_eq!(json(one).await["status"], "completed");
+
+    let from_backup = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        &format!("/api/v1/backups/{backup_id}/create-server"),
+        Some(serde_json::json!({
+            "node_id": fixture.node.to_string(),
+            "name": "from-backup",
+        })),
+    )
+    .await;
+    assert_eq!(from_backup.status(), StatusCode::ACCEPTED);
+    let from_backup = json(from_backup).await;
+    assert_eq!(from_backup["name"], "from-backup");
+    assert_eq!(from_backup["startup"], "java -jar server.jar");
+    let new_server_id = from_backup["id"].as_str().expect("a server id");
+    let pending = call(
+        &app,
+        "GET",
+        &fixture.admin,
+        &format!("/api/v1/servers/{new_server_id}/restores"),
+        None,
+    )
+    .await;
+    assert_eq!(pending.status(), StatusCode::OK);
+    let pending = json(pending).await;
+    let entries = pending.as_array().expect("a list");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["status"], "pending");
+    assert_eq!(entries[0]["backup_id"], backup_id);
+}

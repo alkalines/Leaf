@@ -27,6 +27,7 @@ pub mod m20261220_000018_node_connection;
 pub mod m20261220_000019_node_credentials;
 pub mod m20261220_000021_egg_catalog;
 pub mod m20261220_000022_server_startup;
+pub mod m20261220_000023_restore_lifecycle;
 pub mod m20261221_000001_schedule_processing;
 
 /// Every migration, in the order they apply.
@@ -62,6 +63,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261220_000019_node_credentials::Migration),
             Box::new(m20261220_000021_egg_catalog::Migration),
             Box::new(m20261220_000022_server_startup::Migration),
+            Box::new(m20261220_000023_restore_lifecycle::Migration),
             Box::new(m20261221_000001_schedule_processing::Migration),
         ]
     }

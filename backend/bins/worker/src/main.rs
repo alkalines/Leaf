@@ -30,6 +30,10 @@ use persistence::{
 };
 use sea_orm::Database;
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the worker main composes repositories, restore recovery, notifications, and the heartbeat in one place"
+)]
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     leaf_telemetry::init();
@@ -61,6 +65,10 @@ async fn main() -> anyhow::Result<()> {
     let node_repository: Arc<dyn domain_nodes::NodeRepository> = nodes.clone();
     let backups: Arc<dyn domain_backups::BackupRepository> =
         Arc::new(persistence::PgBackupRepository::new(connection.clone()));
+    let restores: Arc<dyn domain_backups::RestoreRepository> =
+        Arc::new(persistence::PgRestoreRepository::new(connection.clone()));
+    let hosts: Arc<dyn domain_backups::BackupHostRepository> =
+        Arc::new(persistence::PgBackupHostRepository::new(connection.clone()));
     let logs: Arc<dyn domain_operations::AuditLogRepository> =
         Arc::new(persistence::PgAuditLogRepository::new(connection.clone()));
     let cipher: Arc<dyn leaf_kernel::cipher::SecretCipher> = Arc::new(
@@ -94,6 +102,8 @@ async fn main() -> anyhow::Result<()> {
         nodes: node_repository,
         gateway: Arc::clone(&gateway),
         backups,
+        restores,
+        hosts,
         logs,
         queue,
         cipher,
@@ -108,6 +118,10 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("recovering interrupted installs")?;
     let schedule_runner = Arc::new(build_schedule_runner(&ports, backup));
+    provisioning
+        .recover_interrupted_restores()
+        .await
+        .context("recovering interrupted restores")?;
 
     spawn_background(nodes, gateway, Arc::clone(&schedule_runner), &config);
 
@@ -196,6 +210,8 @@ struct WorkerPorts {
     nodes: Arc<dyn NodeRepository>,
     gateway: Arc<dyn NodeGateway>,
     backups: Arc<dyn domain_backups::BackupRepository>,
+    restores: Arc<dyn domain_backups::RestoreRepository>,
+    hosts: Arc<dyn domain_backups::BackupHostRepository>,
     logs: Arc<dyn domain_operations::AuditLogRepository>,
     queue: Arc<dyn JobQueue>,
     cipher: Arc<dyn leaf_kernel::cipher::SecretCipher>,
@@ -210,6 +226,7 @@ fn build_backup_service(ports: &WorkerPorts) -> Arc<BackupService> {
             Arc::new(PgBackupServerRepository::new(ports.connection.clone())),
             Arc::new(PgBackupPlanRepository::new(ports.connection.clone())),
             Arc::clone(&ports.backups),
+            Arc::clone(&ports.restores),
             Arc::clone(&ports.servers),
             Arc::clone(&ports.queue),
             Arc::new(PgTaskRepository::new(ports.connection.clone())),
@@ -241,6 +258,9 @@ fn build_provisioning_service(ports: &WorkerPorts) -> ProvisioningService {
             ports.connection.clone(),
         )),
         Arc::new(SystemClock),
+        Arc::clone(&ports.restores),
+        Arc::clone(&ports.hosts),
+        Arc::clone(&ports.cipher),
     )
     .with_notifier(Arc::clone(&ports.notifications))
 }

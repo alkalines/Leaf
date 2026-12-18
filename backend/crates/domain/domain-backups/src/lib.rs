@@ -4,6 +4,7 @@ pub mod backup;
 pub mod destination;
 pub mod host;
 pub mod ports;
+pub mod restore;
 
 #[cfg(feature = "fakes")]
 pub mod fakes;
@@ -13,7 +14,7 @@ pub use backup::{
 };
 pub use destination::{
     BackupCredentials, BackupHostId, BackupId, BackupPlan, BackupPlanId, BackupServer,
-    BackupServerId, BackupServerKind, BackupType, ConnectivityResult,
+    BackupServerId, BackupServerKind, BackupType, ConnectivityResult, RestoreId,
 };
 pub use host::{
     BackupHost, BackupHostSchema, BackupSettings, BackupThrottle, eligible_hosts,
@@ -21,8 +22,9 @@ pub use host::{
 };
 pub use ports::{
     BackupHostRepository, BackupPlanRepository, BackupRepository, BackupServerRepository,
-    BackupSettingsRepository, ScheduledBackup,
+    BackupSettingsRepository, RestoreRepository, ScheduledBackup,
 };
+pub use restore::{RestoreRecord, RestoreStatus};
 
 #[cfg(feature = "fakes")]
 #[cfg(test)]
@@ -32,11 +34,13 @@ mod contract_tests {
     use super::fakes::{
         InMemoryBackupHostRepository, InMemoryBackupPlanRepository, InMemoryBackupRepository,
         InMemoryBackupServerRepository, InMemoryBackupSettingsRepository,
+        InMemoryRestoreRepository,
     };
     use super::ports::{
         BackupHostRepository, BackupPlanRepository, BackupRepository, BackupServerRepository,
-        BackupSettingsRepository, run_backup_contract, run_backup_host_contract,
+        BackupSettingsRepository, RestoreRepository, run_backup_contract, run_backup_host_contract,
         run_backup_plan_contract, run_backup_server_contract, run_backup_settings_contract,
+        run_restore_contract,
     };
 
     #[tokio::test]
@@ -76,6 +80,14 @@ mod contract_tests {
         run_backup_settings_contract(|| {
             Arc::new(InMemoryBackupSettingsRepository::default())
                 as Arc<dyn BackupSettingsRepository>
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn in_memory_restore_repository_honours_the_contract() {
+        run_restore_contract(|| {
+            Arc::new(InMemoryRestoreRepository::default()) as Arc<dyn RestoreRepository>
         })
         .await;
     }

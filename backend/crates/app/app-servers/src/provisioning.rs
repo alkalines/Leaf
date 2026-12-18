@@ -5,13 +5,19 @@
 //! arrives twice finds the work done and does nothing, which is what makes a
 //! retried job safe.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use domain_nodes::NodeGateway;
+use domain_backups::{
+    BackupHostRepository, BackupId, BackupRepository, RestoreRecord, RestoreRepository,
+    RestoreStatus,
+};
 use domain_nodes::gateway::{InstanceRequest, PowerAction as NodePowerAction};
+use domain_nodes::{BackupStore, NodeGateway};
 use domain_notifications::{NotificationEvent, Notifier};
 use domain_servers::job::Job;
 use domain_servers::{PowerAction, Server, ServerOwner, ServerRepository, ServerStatus};
+use leaf_kernel::cipher::SecretCipher;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::ServerId;
 
@@ -41,7 +47,10 @@ pub struct ProvisioningService {
     servers: Arc<dyn ServerRepository>,
     nodes: Arc<dyn domain_nodes::NodeRepository>,
     gateway: Arc<dyn NodeGateway>,
-    backups: Arc<dyn domain_backups::BackupRepository>,
+    backups: Arc<dyn BackupRepository>,
+    restores: Arc<dyn RestoreRepository>,
+    hosts: Arc<dyn BackupHostRepository>,
+    cipher: Arc<dyn SecretCipher>,
     logs: Arc<dyn domain_operations::AuditLogRepository>,
     tasks: Arc<dyn domain_operations::TaskRepository>,
     applications: Arc<dyn domain_platform::tools_ports::ApplicationStore>,
@@ -60,17 +69,23 @@ impl ProvisioningService {
         servers: Arc<dyn ServerRepository>,
         nodes: Arc<dyn domain_nodes::NodeRepository>,
         gateway: Arc<dyn NodeGateway>,
-        backups: Arc<dyn domain_backups::BackupRepository>,
+        backups: Arc<dyn BackupRepository>,
         logs: Arc<dyn domain_operations::AuditLogRepository>,
         tasks: Arc<dyn domain_operations::TaskRepository>,
         applications: Arc<dyn domain_platform::tools_ports::ApplicationStore>,
         clock: Arc<dyn leaf_kernel::clock::Clock>,
+        restores: Arc<dyn RestoreRepository>,
+        hosts: Arc<dyn BackupHostRepository>,
+        cipher: Arc<dyn SecretCipher>,
     ) -> Self {
         Self {
             servers,
             nodes,
             gateway,
             backups,
+            restores,
+            hosts,
+            cipher,
             logs,
             tasks,
             applications,
@@ -213,6 +228,7 @@ impl ProvisioningService {
                 },
             )
             .await;
+            self.continue_pending_restore(&mut stored).await?;
         }
         Ok(())
     }
@@ -423,6 +439,9 @@ impl ProvisioningService {
             }
             None => {}
         }
+        if completed.is_some() {
+            self.continue_pending_restore(&mut stored).await?;
+        }
         Ok(Some(stored))
     }
 
@@ -445,6 +464,45 @@ impl ProvisioningService {
             {
                 self.servers.update(&server).await?;
                 recovered += 1;
+            }
+        }
+        Ok(recovered)
+    }
+
+    /// Fail restores interrupted by a node or worker restart.
+    ///
+    /// Every pending or running restore record becomes failed, and every server
+    /// left in the restoring state returns to its prior state.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures.
+    pub async fn recover_interrupted_restores(&self) -> Result<usize, DomainError> {
+        let now = self.clock.now();
+        let mut recovered = 0;
+        for mut restore in self.restores.list_all().await? {
+            if !restore.is_in_progress() {
+                continue;
+            }
+            restore.fail("the node restarted during the restore", now)?;
+            self.restores.update(&restore).await?;
+            recovered += 1;
+        }
+        for mut server in self.servers.list().await? {
+            if server.status() != ServerStatus::RestoringBackup {
+                continue;
+            }
+            if server
+                .fail_restore("the node restarted during the restore")
+                .is_ok()
+            {
+                self.servers.update(&server).await?;
+                self.finish_task(
+                    domain_operations::TaskType::Restore,
+                    server.id(),
+                    Err("the node restarted during the restore".to_owned()),
+                )
+                .await?;
             }
         }
         Ok(recovered)
@@ -572,17 +630,34 @@ impl ProvisioningService {
         if stored.status() != ServerStatus::RestoringBackup {
             return Ok(());
         }
+        let mut record = self
+            .restores
+            .list_by_server(stored.id())
+            .await?
+            .into_iter()
+            .rev()
+            .find(RestoreRecord::is_in_progress);
+        if let Some(restore) = &mut record
+            && restore.status() == RestoreStatus::Pending
+        {
+            restore.start(self.clock.now())?;
+            self.restores.update(restore).await?;
+        }
         let Some(provider_id) = stored.provider_id().map(ToOwned::to_owned) else {
-            let reason = "the server has no instance on its node";
-            let _ = stored.fail_restore(reason);
+            let reason = "the server has no instance on its node".to_owned();
+            let _ = stored.fail_restore(reason.clone());
             self.servers.update(&stored).await?;
+            if let Some(restore) = &mut record {
+                let _ = restore.fail(reason.clone(), self.clock.now());
+                let _ = self.restores.update(restore).await;
+            }
             self.finish_task(
                 domain_operations::TaskType::Restore,
                 stored.id(),
-                Err(reason.to_owned()),
+                Err(reason.clone()),
             )
             .await?;
-            self.notify_restore(&stored, Err(reason.to_owned())).await;
+            self.notify_restore(&stored, Err(reason)).await;
             return Ok(());
         };
         let gateway = self.gateway.clone();
@@ -600,11 +675,15 @@ impl ProvisioningService {
                 if let Some(backup_id) = backup_id
                     && let Some(mut backup) = self
                         .backups
-                        .find_by_id(domain_backups::BackupId::from_uuid(backup_id))
+                        .find_by_id(BackupId::from_uuid(backup_id))
                         .await?
                 {
                     backup.mark_restored();
                     self.backups.update(&backup).await?;
+                }
+                if let Some(restore) = &mut record {
+                    let _ = restore.complete(self.clock.now());
+                    let _ = self.restores.update(restore).await;
                 }
                 self.finish_task(
                     domain_operations::TaskType::Restore,
@@ -620,6 +699,10 @@ impl ProvisioningService {
                 let reason = error.to_string();
                 let _ = stored.fail_restore(reason.clone());
                 self.servers.update(&stored).await?;
+                if let Some(restore) = &mut record {
+                    let _ = restore.fail(reason.clone(), self.clock.now());
+                    let _ = self.restores.update(restore).await;
+                }
                 self.finish_task(
                     domain_operations::TaskType::Restore,
                     stored.id(),
@@ -630,6 +713,152 @@ impl ProvisioningService {
                 Ok(())
             }
         }
+    }
+
+    /// Start the server's pending restore, if it has one, after provisioning.
+    async fn continue_pending_restore(&self, server: &mut Server) -> Result<(), DomainError> {
+        let Some(mut restore) = self
+            .restores
+            .list_by_server(server.id())
+            .await?
+            .into_iter()
+            .rev()
+            .find(|record| record.status() == RestoreStatus::Pending)
+        else {
+            return Ok(());
+        };
+        if let Err(error) = server.begin_restore() {
+            let _ = restore.fail(error.to_string(), self.clock.now());
+            let _ = self.restores.update(&restore).await;
+            return Err(error);
+        }
+        restore.start(self.clock.now())?;
+        self.restores.update(&restore).await?;
+        self.servers.update(server).await?;
+        self.execute_restore(server, &mut restore).await
+    }
+
+    /// Run one started restore against the node and record the outcome.
+    async fn execute_restore(
+        &self,
+        server: &mut Server,
+        restore: &mut RestoreRecord,
+    ) -> Result<(), DomainError> {
+        let Some(provider_id) = server.provider_id().map(ToOwned::to_owned) else {
+            return self
+                .fail_restore_record(
+                    server,
+                    restore,
+                    "the server has no instance on its node".to_owned(),
+                )
+                .await;
+        };
+        let outcome = if let Some(host_id) = restore.host_id() {
+            self.restore_from_host(server, restore, host_id, &provider_id)
+                .await
+        } else {
+            let Some(archive) = restore.archive() else {
+                return self
+                    .fail_restore_record(server, restore, "the restore has no archive".to_owned())
+                    .await;
+            };
+            let gateway = self.gateway.clone();
+            let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
+            parity
+                .restore_backup(server.node_id(), &provider_id, archive)
+                .await
+        };
+        match outcome {
+            Ok(()) => {
+                let completed = server.complete_restore();
+                if let Err(error) = &completed {
+                    let _ = server.fail_restore(error.to_string());
+                }
+                self.servers.update(server).await?;
+                if let Some(backup_id) = restore.backup_id()
+                    && let Some(mut backup) = self.backups.find_by_id(backup_id).await?
+                {
+                    backup.mark_restored();
+                    self.backups.update(&backup).await?;
+                }
+                restore.complete(self.clock.now())?;
+                self.restores.update(restore).await?;
+                self.finish_task(
+                    domain_operations::TaskType::Restore,
+                    server.id(),
+                    Ok(serde_json::json!({
+                        "backup_id": restore.backup_id().map(|id| id.as_uuid()),
+                    })),
+                )
+                .await?;
+                self.notify_restore(server, completed.map_err(|error| error.to_string()))
+                    .await;
+                Ok(())
+            }
+            Err(error) => {
+                self.fail_restore_record(server, restore, error.to_string())
+                    .await
+            }
+        }
+    }
+
+    /// Restore a hosted backup archive from its backup host.
+    async fn restore_from_host(
+        &self,
+        server: &Server,
+        restore: &RestoreRecord,
+        host_id: domain_backups::BackupHostId,
+        provider_id: &str,
+    ) -> Result<(), DomainError> {
+        let Some(host) = self.hosts.find_by_id(host_id).await? else {
+            return Err(DomainError::not_found("backup host"));
+        };
+        let Some(backup_id) = restore.backup_id() else {
+            return Err(DomainError::conflict("the restore has no backup"));
+        };
+        let Some(location) = restore.archive() else {
+            return Err(DomainError::conflict("the restore has no archive"));
+        };
+        let document = self.cipher.decrypt(host.configuration_ciphertext())?;
+        let configuration: BTreeMap<String, String> = serde_json::from_str(&document)
+            .map_err(|error| DomainError::validation("configuration", error.to_string()))?;
+        let store = BackupStore {
+            schema: host.schema().as_str().to_owned(),
+            configuration,
+            location: location.to_owned(),
+        };
+        let gateway = self.gateway.clone();
+        let parity: &dyn domain_nodes::NodeGatewayParity = gateway.as_ref();
+        parity
+            .restore_backup_from_store(
+                server.node_id(),
+                provider_id,
+                &backup_id.to_string(),
+                &store,
+                restore.truncate(),
+            )
+            .await
+    }
+
+    /// Record a failed restore on the server, its record, and its task.
+    async fn fail_restore_record(
+        &self,
+        server: &mut Server,
+        restore: &mut RestoreRecord,
+        reason: String,
+    ) -> Result<(), DomainError> {
+        let _ = server.fail_restore(reason.clone());
+        self.servers.update(server).await?;
+        let _ = restore.fail(reason.clone(), self.clock.now());
+        self.restores.update(restore).await?;
+        self.finish_task(
+            domain_operations::TaskType::Restore,
+            server.id(),
+            Err(reason.clone()),
+        )
+        .await?;
+        self.notify_restore(server, Err(reason)).await;
+        Ok(())
     }
 
     /// Run a control panel or application installer inside the server and

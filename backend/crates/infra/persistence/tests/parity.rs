@@ -54,6 +54,7 @@ async fn clear(connection: &DatabaseConnection) {
         "monitoring_samples",
         "audit_logs",
         "tasks",
+        "restore_records",
         "backup_settings",
         "backup_hosts",
         "panel_database_backups",
@@ -243,7 +244,7 @@ async fn pg_firewall_backup_operation_repositories_honour_the_contract() {
     use persistence::{
         PgAuditLogRepository, PgBackupHostRepository, PgBackupPlanRepository, PgBackupRepository,
         PgBackupServerRepository, PgBackupSettingsRepository, PgFirewallPlanRepository,
-        PgMonitoringRepository, PgServerFirewallRepository, PgTaskRepository,
+        PgMonitoringRepository, PgRestoreRepository, PgServerFirewallRepository, PgTaskRepository,
     };
 
     let connection = connect_locked().await;
@@ -297,6 +298,11 @@ async fn pg_firewall_backup_operation_repositories_honour_the_contract() {
     })
     .await;
     clear(&connection).await;
+    domain_backups::ports::run_restore_contract(|| {
+        let connection = connection.clone();
+        Arc::new(PgRestoreRepository::new(connection)) as Arc<dyn domain_backups::RestoreRepository>
+    })
+    .await;
     domain_operations::ports::run_task_contract(|| {
         let connection = connection.clone();
         Arc::new(PgTaskRepository::new(connection)) as Arc<dyn domain_operations::TaskRepository>

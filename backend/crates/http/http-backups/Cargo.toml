@@ -31,6 +31,7 @@ domain-settings.workspace = true
 domain-backups = { workspace = true, features = ["fakes"] }
 http-sessions.workspace = true
 domain-servers = { workspace = true, features = ["fakes"] }
+domain-nodes = { workspace = true, features = ["fakes"] }
 tower.workspace = true
 tower-sessions.workspace = true
 tokio.workspace = true

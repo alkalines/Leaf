@@ -12,7 +12,7 @@ use app_backups::{
 use app_operations::ActivityService;
 use domain_backups::fakes::{
     InMemoryBackupHostRepository, InMemoryBackupPlanRepository, InMemoryBackupRepository,
-    InMemoryBackupServerRepository, InMemoryBackupSettingsRepository,
+    InMemoryBackupServerRepository, InMemoryBackupSettingsRepository, InMemoryRestoreRepository,
 };
 use domain_backups::{
     Backup, BackupHost, BackupId, BackupRepository as _, BackupSettings, BackupStatus,
@@ -28,7 +28,7 @@ use domain_servers::{
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::fakes::{FixedClock, ReverseCipher};
-use leaf_kernel::id::{NodeId, ServerId, UserId};
+use leaf_kernel::id::{EggId, NodeId, ServerId, UserId};
 use leaf_kernel::transfer::{TransferAction, TransferGrant, TransferSigner};
 
 struct Fixture {
@@ -45,6 +45,7 @@ struct Fixture {
 
 fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
     let backups = Arc::new(InMemoryBackupRepository::default());
+    let restores = Arc::new(InMemoryRestoreRepository::default());
     let servers = Arc::new(InMemoryServerRepository::default());
     let hosts = Arc::new(InMemoryBackupHostRepository::default());
     let settings = Arc::new(InMemoryBackupSettingsRepository::default());
@@ -67,6 +68,7 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
         Arc::new(InMemoryBackupServerRepository::default()),
         Arc::new(InMemoryBackupPlanRepository::default()),
         backups.clone(),
+        restores.clone(),
         servers.clone(),
         Arc::new(FakeJobQueue::default()),
         Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
@@ -1014,4 +1016,126 @@ async fn scheduled_backup_runs_without_a_user_actor() {
     assert_eq!(history[0].host_id(), Some(host.id()));
     assert_eq!(history[0].created_by(), None);
     assert_eq!(history[0].status(), &BackupStatus::Successful);
+}
+async fn configuration_included_keeps_startup_resources_and_egg_values() {
+    let fixture = fixture();
+    let mut server = store_server(&fixture, 5).await;
+    let egg = EggId::new();
+    server.set_egg_id(Some(egg));
+    server.set_startup(Some("java -jar server.jar".to_owned()));
+    server.set_egg_variables(BTreeMap::from([("MEMORY".to_owned(), "1G".to_owned())]));
+    server.set_feature_limits(domain_servers::FeatureLimits::new(1, 2, 5));
+    fixture.servers.update(&server).await.expect("updated");
+    let _host = create_host(&fixture, vec![fixture.node]).await;
+
+    let mut with_config = request();
+    with_config.include_configuration = true;
+    let backup = fixture
+        .service
+        .create_hosted_backup(&owner_actor(&fixture), server.id(), with_config, false)
+        .await
+        .expect("backup runs");
+    let document = backup.configuration().expect("the configuration is stored");
+    assert_eq!(document["kind"], "container");
+    assert_eq!(document["cores"], 2);
+    assert_eq!(document["memory_mb"], 1024);
+    assert_eq!(document["disk_gb"], 10);
+    assert_eq!(document["startup"], "java -jar server.jar");
+    assert_eq!(document["egg_id"], egg.to_string());
+    assert_eq!(document["egg_variables"]["MEMORY"], "1G");
+    assert_eq!(document["feature_limits"]["backups"], 5);
+}
+
+#[tokio::test]
+async fn export_configuration_requires_an_administrator() {
+    let fixture = fixture();
+    let mut server = store_server(&fixture, 5).await;
+    let egg = EggId::new();
+    server.set_egg_id(Some(egg));
+    server.set_startup(Some("start".to_owned()));
+    fixture.servers.update(&server).await.expect("updated");
+
+    let exported = fixture
+        .service
+        .export_configuration(&admin(), server.id())
+        .await
+        .expect("the administrator exports the configuration");
+    assert_eq!(exported.name(), "web");
+    assert_eq!(exported.kind(), ServerKind::Container);
+    assert_eq!(exported.spec().cores(), 2);
+    assert_eq!(exported.spec().memory_mb(), 1024);
+    assert_eq!(exported.startup(), Some("start"));
+    assert_eq!(exported.egg_id(), Some(egg));
+
+    let refused = fixture
+        .service
+        .export_configuration(&owner_actor(&fixture), server.id())
+        .await
+        .expect_err("an owner may not export the configuration");
+    assert!(matches!(refused, DomainError::Forbidden), "{refused}");
+}
+
+#[tokio::test]
+async fn restore_records_report_completed_and_failed_status() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    let host = create_host(&fixture, vec![fixture.node]).await;
+    let backup = seed_successful_backup(&fixture, &server, &host).await;
+
+    fixture
+        .service
+        .restore_hosted_backup(&owner_actor(&fixture), backup.id(), true)
+        .await
+        .expect("restore completes");
+    let record = fixture
+        .service
+        .restore_status(&owner_actor(&fixture), server.id())
+        .await
+        .expect("status reads")
+        .expect("a restore record exists");
+    assert_eq!(record.status(), domain_backups::RestoreStatus::Completed);
+    assert_eq!(record.backup_id(), Some(backup.id()));
+    assert!(record.truncate());
+    assert!(record.started_at().is_some());
+    assert!(record.completed_at().is_some());
+    assert!(record.error().is_none());
+
+    let node = NodeId::new();
+    let failing = fixture_with(FakeNodeGateway::refusing(node, "archive corrupt"), node);
+    let server = store_server(&failing, 5).await;
+    let host = create_host(&failing, vec![node]).await;
+    let backup = seed_successful_backup(&failing, &server, &host).await;
+    failing
+        .service
+        .restore_hosted_backup(&owner_actor(&failing), backup.id(), false)
+        .await
+        .expect_err("the node refuses the restore");
+    let record = failing
+        .service
+        .restore_status(&owner_actor(&failing), server.id())
+        .await
+        .expect("status reads")
+        .expect("a restore record exists");
+    assert_eq!(record.status(), domain_backups::RestoreStatus::Failed);
+    assert!(
+        record
+            .error()
+            .is_some_and(|reason| reason.contains("archive corrupt")),
+        "{:?}",
+        record.error()
+    );
+    assert!(record.completed_at().is_some());
+}
+
+#[tokio::test]
+async fn manual_backups_are_not_marked_scheduled() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    let _host = create_host(&fixture, vec![fixture.node]).await;
+    let manual = fixture
+        .service
+        .create_hosted_backup(&owner_actor(&fixture), server.id(), request(), false)
+        .await
+        .expect("backup runs");
+    assert!(!manual.is_scheduled());
 }

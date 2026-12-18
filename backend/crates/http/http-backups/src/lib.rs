@@ -17,8 +17,10 @@ use domain_access::Permission;
 use domain_backups::{
     Backup, BackupCredentials, BackupHistoryEntry, BackupHost, BackupHostId, BackupId, BackupPlan,
     BackupPlanId, BackupServer, BackupServerId, BackupServerKind, BackupSettings, BackupStatus,
-    BackupThrottle, BackupType, ConnectivityResult, PanelDatabaseBackup,
+    BackupThrottle, BackupType, ConnectivityResult, PanelDatabaseBackup, RestoreId, RestoreRecord,
+    RestoreStatus,
 };
+use domain_servers::{FeatureLimits, Server, ServerConfiguration, ServerKind, ServerSpec};
 use http_core::{Actor, ApiError, AppState, CurrentUser, Page, PageQuery};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId};
@@ -323,6 +325,118 @@ pub struct RestoreHostedBackup {
     /// Whether to remove existing files before extracting.
     #[serde(default)]
     pub truncate: bool,
+}
+
+/// The feature quotas in an exported server configuration.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct FeatureLimitsView {
+    /// Maximum databases.
+    pub databases: u32,
+    /// Maximum allocations.
+    pub allocations: u32,
+    /// Maximum backups.
+    pub backups: u32,
+}
+
+/// One exported server configuration document.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ServerConfigurationView {
+    /// The server name.
+    pub name: String,
+    /// `vm`, `container` or `game`.
+    pub kind: String,
+    /// Virtual CPU cores.
+    pub cores: u32,
+    /// Memory, in megabytes.
+    pub memory_mb: u64,
+    /// Disk, in gigabytes.
+    pub disk_gb: u64,
+    /// The image the server runs.
+    pub image: String,
+    /// The selected startup command, when any.
+    #[serde(default)]
+    pub startup: Option<String>,
+    /// The egg the server uses, when any.
+    #[serde(default)]
+    pub egg_id: Option<String>,
+    /// The egg variable values.
+    #[serde(default)]
+    pub egg_variables: BTreeMap<String, String>,
+    /// The feature quotas.
+    #[serde(default)]
+    pub feature_limits: FeatureLimitsView,
+}
+
+/// What an administrator posts to create a server from a configuration.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct CreateServerFromConfiguration {
+    /// The node to place the server on.
+    pub node_id: String,
+    /// A name overriding the configuration's name, when given.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The exported configuration document.
+    pub configuration: ServerConfigurationView,
+}
+
+/// What an administrator posts to create a server from a backup.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct CreateServerFromBackup {
+    /// The node to place the server on.
+    pub node_id: String,
+    /// A name overriding the backup configuration's name, when given.
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// A server created from a configuration or backup.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct CreatedServerView {
+    /// The new server id.
+    pub id: String,
+    /// The operator-facing name.
+    pub name: String,
+    /// `vm`, `container` or `game`.
+    pub kind: String,
+    /// Virtual CPU cores.
+    pub cores: u32,
+    /// Memory, in megabytes.
+    pub memory_mb: u64,
+    /// Disk, in gigabytes.
+    pub disk_gb: u64,
+    /// The image the server runs.
+    pub image: String,
+    /// The selected startup command, when any.
+    pub startup: Option<String>,
+    /// The provisioning status.
+    pub status: String,
+}
+
+/// One restore lifecycle record as the API renders it.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct RestoreView {
+    /// The restore id.
+    pub id: String,
+    /// The server being restored.
+    pub server_id: String,
+    /// The backup being restored, when any.
+    pub backup_id: Option<String>,
+    /// The backup host, when hosted.
+    pub host_id: Option<String>,
+    /// The archive location, when known.
+    pub archive: Option<String>,
+    /// Whether existing files are removed first.
+    pub truncate: bool,
+    /// `pending`, `running`, `completed` or `failed`.
+    pub status: String,
+    /// The failure reason, when failed.
+    pub error: Option<String>,
+    /// When the restore was accepted.
+    pub created_at: String,
+    /// When the node started restoring.
+    pub started_at: Option<String>,
+    /// When the restore finished.
+    pub completed_at: Option<String>,
 }
 
 /// A short-lived signed download URL and its expiry.
@@ -1559,6 +1673,187 @@ pub async fn orphaned_backups(
     Ok(Json(backups.iter().map(backup_view).collect()))
 }
 
+/// `GET /servers/{id}/configuration`: export a server's configuration.
+///
+/// # Errors
+///
+/// Returns `403` for a non-administrator and `404` for an unknown server.
+#[utoipa::path(
+    get,
+    path = "/api/v1/servers/{id}/configuration",
+    operation_id = "exportServerConfiguration",
+    params(("id" = String, description = "The server id")),
+    responses((status = 200, body = ServerConfigurationView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
+)]
+pub async fn export_server_configuration(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<ServerConfigurationView>, ApiError> {
+    let server: ServerId = id
+        .parse()
+        .map_err(|_| ApiError::bad_request("malformed server id"))?;
+    let backup_actor =
+        backup_actor_for(&state, user.id, user.is_admin, &user.permissions, server).await?;
+    let configuration = state
+        .backups
+        .export_configuration(&backup_actor, server)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(configuration_view(&configuration)))
+}
+
+/// `POST /servers/from-configuration`: create a server from an exported
+/// configuration.
+///
+/// # Errors
+///
+/// Returns `403` for a non-administrator and `422` for an invalid document.
+#[utoipa::path(
+    post,
+    path = "/api/v1/servers/from-configuration",
+    operation_id = "createServerFromConfiguration",
+    request_body = CreateServerFromConfiguration,
+    responses((status = 202, body = CreatedServerView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
+)]
+pub async fn create_server_from_configuration(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Json(request): Json<CreateServerFromConfiguration>,
+) -> Result<(StatusCode, Json<CreatedServerView>), ApiError> {
+    let node_id: NodeId = request
+        .node_id
+        .parse()
+        .map_err(|_| ApiError::bad_request("malformed node id"))?;
+    let actor = server_actor(&state, user.id, user.is_admin).await?;
+    let configuration = configuration_from_view(request.configuration)?;
+    let server = state
+        .servers
+        .create_from_configuration(
+            actor,
+            app_servers::NewServerFromConfiguration {
+                node_id,
+                name: request.name,
+                configuration,
+            },
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok((StatusCode::ACCEPTED, Json(created_server_view(&server))))
+}
+
+/// `POST /backups/{id}/create-server`: create a server from a backup and
+/// schedule its restore after install.
+///
+/// # Errors
+///
+/// Returns `403` for a non-administrator, `404` for an unknown backup, and
+/// `409` when the backup cannot be restored or lacks its configuration.
+#[utoipa::path(
+    post,
+    path = "/api/v1/backups/{id}/create-server",
+    operation_id = "createServerFromBackup",
+    request_body = CreateServerFromBackup,
+    params(("id" = String, description = "The backup id")),
+    responses((status = 202, body = CreatedServerView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 409, description = "conflict"))
+)]
+pub async fn create_server_from_backup(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<CreateServerFromBackup>,
+) -> Result<(StatusCode, Json<CreatedServerView>), ApiError> {
+    let backup_id: BackupId = id
+        .parse()
+        .map_err(|_| ApiError::bad_request("malformed backup id"))?;
+    let node_id: NodeId = request
+        .node_id
+        .parse()
+        .map_err(|_| ApiError::bad_request("malformed node id"))?;
+    let actor = server_actor(&state, user.id, user.is_admin).await?;
+    let server = state
+        .servers
+        .create_from_backup(
+            actor,
+            app_servers::NewServerFromBackup {
+                node_id,
+                name: request.name,
+                backup_id,
+            },
+        )
+        .await
+        .map_err(ApiError::from)?;
+    Ok((StatusCode::ACCEPTED, Json(created_server_view(&server))))
+}
+
+/// `GET /servers/{id}/restores`: a server's restore lifecycle records.
+///
+/// # Errors
+///
+/// Returns `404` for an invisible server and propagates storage failures.
+#[utoipa::path(
+    get,
+    path = "/api/v1/servers/{id}/restores",
+    operation_id = "listServerRestores",
+    params(("id" = String, description = "The server id")),
+    responses((status = 200, body = Vec<RestoreView>), (status = 401, description = "no session"), (status = 404, description = "not found"))
+)]
+pub async fn server_restores(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<RestoreView>>, ApiError> {
+    let server: ServerId = id
+        .parse()
+        .map_err(|_| ApiError::bad_request("malformed server id"))?;
+    let backup_actor =
+        backup_actor_for(&state, user.id, user.is_admin, &user.permissions, server).await?;
+    let records = state
+        .backups
+        .restores(&backup_actor, server)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(records.iter().map(restore_view).collect()))
+}
+
+/// `GET /restores/{id}`: one restore lifecycle record.
+///
+/// # Errors
+///
+/// Returns `404` for an unknown or invisible restore.
+#[utoipa::path(
+    get,
+    path = "/api/v1/restores/{id}",
+    operation_id = "getRestore",
+    params(("id" = String, description = "The restore id")),
+    responses((status = 200, body = RestoreView), (status = 401, description = "no session"), (status = 404, description = "not found"))
+)]
+pub async fn get_restore(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<RestoreView>, ApiError> {
+    let restore_id: RestoreId = id
+        .parse()
+        .map_err(|_| ApiError::bad_request("malformed restore id"))?;
+    let backup_actor = BackupActor {
+        user_id: user.id,
+        is_admin: user.is_admin,
+        allowed_nodes: state
+            .access
+            .allowed_node_ids(user.id)
+            .await
+            .map_err(ApiError::from)?,
+        server_access: None,
+    };
+    let record = state
+        .backups
+        .restore_record(&backup_actor, restore_id)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(restore_view(&record)))
+}
+
 async fn server_actor(
     state: &AppState,
     user_id: leaf_kernel::id::UserId,
@@ -1676,6 +1971,92 @@ fn panel_view(backup: &PanelDatabaseBackup) -> PanelBackupView {
     }
 }
 
+fn configuration_view(configuration: &ServerConfiguration) -> ServerConfigurationView {
+    ServerConfigurationView {
+        name: configuration.name().to_owned(),
+        kind: configuration.kind().as_str().to_owned(),
+        cores: configuration.spec().cores(),
+        memory_mb: configuration.spec().memory_mb(),
+        disk_gb: configuration.spec().disk_gb(),
+        image: configuration.spec().image().to_owned(),
+        startup: configuration.startup().map(ToOwned::to_owned),
+        egg_id: configuration.egg_id().map(|id| id.to_string()),
+        egg_variables: configuration.egg_variables().clone(),
+        feature_limits: FeatureLimitsView {
+            databases: configuration.feature_limits().databases(),
+            allocations: configuration.feature_limits().allocations(),
+            backups: configuration.feature_limits().backups(),
+        },
+    }
+}
+
+fn configuration_from_view(view: ServerConfigurationView) -> Result<ServerConfiguration, ApiError> {
+    let kind = ServerKind::from_str(&view.kind).map_err(ApiError::from)?;
+    let spec = ServerSpec::builder()
+        .cores(view.cores)
+        .memory_mb(view.memory_mb)
+        .disk_gb(view.disk_gb)
+        .image(view.image)
+        .build()
+        .map_err(ApiError::from)?;
+    let egg_id: Option<leaf_kernel::id::EggId> = view
+        .egg_id
+        .map(|text| text.parse())
+        .transpose()
+        .map_err(ApiError::from)?;
+    let feature_limits = FeatureLimits::new(
+        view.feature_limits.databases,
+        view.feature_limits.allocations,
+        view.feature_limits.backups,
+    );
+    ServerConfiguration::new(
+        view.name,
+        kind,
+        spec,
+        view.startup,
+        egg_id,
+        view.egg_variables,
+        feature_limits,
+    )
+    .map_err(ApiError::from)
+}
+
+fn created_server_view(server: &Server) -> CreatedServerView {
+    CreatedServerView {
+        id: server.id().to_string(),
+        name: server.name().to_owned(),
+        kind: server.kind().as_str().to_owned(),
+        cores: server.spec().cores(),
+        memory_mb: server.spec().memory_mb(),
+        disk_gb: server.spec().disk_gb(),
+        image: server.spec().image().to_owned(),
+        startup: server.startup().map(ToOwned::to_owned),
+        status: server.status().to_string(),
+    }
+}
+
+fn restore_view(record: &RestoreRecord) -> RestoreView {
+    RestoreView {
+        id: record.id().to_string(),
+        server_id: record.server_id().to_string(),
+        backup_id: record.backup_id().map(|id| id.to_string()),
+        host_id: record.host_id().map(|id| id.to_string()),
+        archive: record.archive().map(ToOwned::to_owned),
+        truncate: record.truncate(),
+        status: match record.status() {
+            RestoreStatus::Pending => "pending",
+            RestoreStatus::Running => "running",
+            RestoreStatus::Completed => "completed",
+            RestoreStatus::Failed => "failed",
+        }
+        .to_owned(),
+        error: record.error().map(ToOwned::to_owned),
+        created_at: record.created_at().to_string(),
+        started_at: record.started_at().map(|at| at.to_string()),
+        completed_at: record.completed_at().map(|at| at.to_string()),
+    }
+}
+
 /// Build the backups router.
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -1730,6 +2111,20 @@ pub fn router() -> Router<AppState> {
             "/api/v1/servers/{id}/backups",
             route_get(server_history).post(create_hosted_backup),
         )
+        .route(
+            "/api/v1/servers/{id}/configuration",
+            route_get(export_server_configuration),
+        )
+        .route(
+            "/api/v1/servers/from-configuration",
+            route_post(create_server_from_configuration),
+        )
+        .route(
+            "/api/v1/backups/{id}/create-server",
+            route_post(create_server_from_backup),
+        )
+        .route("/api/v1/servers/{id}/restores", route_get(server_restores))
+        .route("/api/v1/restores/{id}", route_get(get_restore))
 }
 
 /// The `OpenAPI` paths this crate owns.
@@ -1766,7 +2161,12 @@ pub fn document() -> utoipa::openapi::OpenApi {
             delete_backup,
             download_backup,
             download_signed_backup,
-            orphaned_backups
+            orphaned_backups,
+            export_server_configuration,
+            create_server_from_configuration,
+            create_server_from_backup,
+            server_restores,
+            get_restore
         ),
         components(schemas(
             DestinationView,
@@ -1790,7 +2190,13 @@ pub fn document() -> utoipa::openapi::OpenApi {
             CreateHostedBackup,
             UpdateBackup,
             RestoreHostedBackup,
-            BackupDownloadView
+            BackupDownloadView,
+            FeatureLimitsView,
+            ServerConfigurationView,
+            CreateServerFromConfiguration,
+            CreateServerFromBackup,
+            CreatedServerView,
+            RestoreView
         ))
     )]
     struct Document;

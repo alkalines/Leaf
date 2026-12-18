@@ -11,12 +11,13 @@ use domain_backups::{
     BackupHostSchema, BackupId, BackupPlan, BackupPlanId, BackupPlanRepository, BackupRepository,
     BackupServer, BackupServerId, BackupServerKind, BackupServerRepository, BackupSettings,
     BackupSettingsRepository, BackupStatus, BackupThrottle, BackupType, PanelDatabaseBackup,
-    eligible_hosts, plan_rotation, redact_configuration,
+    RestoreId, RestoreRecord, RestoreRepository, eligible_hosts, plan_rotation,
+    redact_configuration,
 };
 use domain_nodes::{BackupStore, CreateBackupSpec, NodeGateway, NodeGatewayParity};
 use domain_notifications::{NotificationEvent, Notifier};
 use domain_servers::job::{Job, JobQueue};
-use domain_servers::{Server, ServerOwner, ServerRepository};
+use domain_servers::{Server, ServerConfiguration, ServerOwner, ServerRepository};
 use leaf_kernel::cipher::SecretCipher;
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
@@ -158,6 +159,7 @@ pub struct BackupService {
     destinations: Arc<dyn BackupServerRepository>,
     plans: Arc<dyn BackupPlanRepository>,
     backups: Arc<dyn BackupRepository>,
+    restores: Arc<dyn RestoreRepository>,
     servers: Arc<dyn ServerRepository>,
     jobs: Arc<dyn JobQueue>,
     tasks: Arc<dyn domain_operations::TaskRepository>,
@@ -183,6 +185,7 @@ impl BackupService {
         destinations: Arc<dyn BackupServerRepository>,
         plans: Arc<dyn BackupPlanRepository>,
         backups: Arc<dyn BackupRepository>,
+        restores: Arc<dyn RestoreRepository>,
         servers: Arc<dyn ServerRepository>,
         jobs: Arc<dyn JobQueue>,
         tasks: Arc<dyn domain_operations::TaskRepository>,
@@ -198,6 +201,7 @@ impl BackupService {
             destinations,
             plans,
             backups,
+            restores,
             servers,
             jobs,
             tasks,
@@ -585,12 +589,23 @@ impl BackupService {
             .await?
             .ok_or_else(|| DomainError::not_found("server"))?;
         server.begin_restore()?;
+        let now = self.clock.now();
+        let mut restore = RestoreRecord::pending(
+            RestoreId::new(),
+            server.id(),
+            Some(id),
+            None,
+            Some(archive.clone()),
+            false,
+            now,
+        );
+        self.restores.create(&restore).await?;
         let mut task = domain_operations::Task::queued(
             domain_operations::TaskId::new(),
             domain_operations::TaskType::Restore,
             domain_operations::TaskSubject::Server(server.id()),
             None,
-            jiff::Timestamp::now(),
+            now,
         );
         self.tasks.create(&task).await?;
         self.servers.update(&server).await?;
@@ -606,9 +621,11 @@ impl BackupService {
             let reason = error.to_string();
             let _ = server.fail_restore(reason.clone());
             let _ = self.servers.update(&server).await;
-            let now = jiff::Timestamp::now();
-            let _ = task.start(now);
-            let _ = task.fail(reason.clone(), now);
+            let failed_at = self.clock.now();
+            let _ = restore.fail(error.to_string(), failed_at);
+            let _ = self.restores.update(&restore).await;
+            let _ = task.start(failed_at);
+            let _ = task.fail(error.to_string(), failed_at);
             let _ = self.tasks.update(&task).await;
             self.notify_restore(&server, Err(reason)).await;
             return Err(error);
@@ -1177,15 +1194,7 @@ impl BackupService {
             .to_owned();
 
         let document = if request.include_configuration {
-            Some(serde_json::json!({
-                "id": server.id().to_string(),
-                "name": server.name(),
-                "kind": server.kind().as_str(),
-                "cores": server.spec().cores(),
-                "memory_mb": server.spec().memory_mb(),
-                "disk_gb": server.spec().disk_gb(),
-                "image": server.spec().image(),
-            }))
+            Some(ServerConfiguration::from_server(&server).to_json()?)
         } else {
             None
         };
@@ -1622,7 +1631,20 @@ impl BackupService {
         let store = self.backup_store(&host, &archive_path)?;
 
         server.begin_restore()?;
+        let now = self.clock.now();
+        let mut restore = RestoreRecord::pending(
+            RestoreId::new(),
+            server.id(),
+            Some(backup.id()),
+            Some(host_id),
+            Some(archive_path.clone()),
+            truncate,
+            now,
+        );
+        self.restores.create(&restore).await?;
         self.servers.update(&server).await?;
+        restore.start(now)?;
+        self.restores.update(&restore).await?;
         self.record_activity(
             Some(actor.user_id),
             "backup:restore",
@@ -1654,6 +1676,8 @@ impl BackupService {
                 self.servers.update(&server).await?;
                 backup.mark_restored();
                 self.backups.update(&backup).await?;
+                restore.complete(self.clock.now())?;
+                self.restores.update(&restore).await?;
                 self.record_activity(
                     Some(actor.user_id),
                     "backup:restore.complete",
@@ -1669,6 +1693,8 @@ impl BackupService {
                 let reason = error.to_string();
                 let _ = server.fail_restore(reason.clone());
                 self.servers.update(&server).await?;
+                let _ = restore.fail(error.to_string(), self.clock.now());
+                self.restores.update(&restore).await?;
                 self.record_activity(
                     Some(actor.user_id),
                     "backup:restore.fail",
@@ -1683,6 +1709,77 @@ impl BackupService {
                 Err(error)
             }
         }
+    }
+
+    /// Export a server's configuration document for an administrator.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Forbidden`] for a non-administrator and
+    /// [`DomainError::NotFound`] for an unknown or out-of-scope server.
+    pub async fn export_configuration(
+        &self,
+        actor: &BackupActor,
+        server_id: ServerId,
+    ) -> Result<ServerConfiguration, DomainError> {
+        if !actor.is_admin {
+            return Err(DomainError::Forbidden);
+        }
+        let server = self
+            .authorize_server(actor, server_id, ServerPermission::BackupRead)
+            .await?;
+        Ok(ServerConfiguration::from_server(&server))
+    }
+
+    /// Every restore record of a server, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an invisible server and
+    /// propagates storage failures.
+    pub async fn restores(
+        &self,
+        actor: &BackupActor,
+        server_id: ServerId,
+    ) -> Result<Vec<RestoreRecord>, DomainError> {
+        self.authorize_server(actor, server_id, ServerPermission::BackupRead)
+            .await?;
+        self.restores.list_by_server(server_id).await
+    }
+
+    /// The latest restore record of a server, when one exists.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an invisible server and
+    /// propagates storage failures.
+    pub async fn restore_status(
+        &self,
+        actor: &BackupActor,
+        server_id: ServerId,
+    ) -> Result<Option<RestoreRecord>, DomainError> {
+        Ok(self.restores(actor, server_id).await?.pop())
+    }
+
+    /// One restore record, authorized for reading.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown or invisible restore
+    /// and propagates storage failures.
+    pub async fn restore_record(
+        &self,
+        actor: &BackupActor,
+        id: RestoreId,
+    ) -> Result<RestoreRecord, DomainError> {
+        let record = self
+            .restores
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("restore"))?;
+        self.authorize_server(actor, record.server_id(), ServerPermission::BackupRead)
+            .await?;
+        Ok(record)
     }
 
     /// List orphaned backups: successful backups kept after their server was

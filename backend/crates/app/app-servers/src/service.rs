@@ -1,11 +1,12 @@
 //! `ServerService`: who may act on a server, and creating one.
 
 use domain_access::{ServerAccess, ServerPermission};
+use domain_backups::{BackupId, BackupRepository, RestoreId, RestoreRecord, RestoreRepository};
 use domain_nodes::{NodeGateway, NodeRepository, NodeStatus};
 use domain_servers::job::{Job, JobQueue};
 use domain_servers::{
-    PowerAction, PowerActionRecord, Server, ServerAddressAllocator, ServerKind, ServerOwner,
-    ServerRepository, ServerSpec, ServerStatus,
+    PowerAction, PowerActionRecord, Server, ServerAddressAllocator, ServerConfiguration,
+    ServerKind, ServerOwner, ServerRepository, ServerSpec, ServerStatus,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, OrganizationId, ServerId, UserId};
@@ -155,11 +156,36 @@ pub struct NewServer {
     pub feature_limits: domain_servers::FeatureLimits,
 }
 
+/// What an administrator supplies to create a server from an exported
+/// configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewServerFromConfiguration {
+    /// The node to place the new server on.
+    pub node_id: NodeId,
+    /// A name overriding the configuration's own name, when given.
+    pub name: Option<String>,
+    /// The exported configuration document.
+    pub configuration: ServerConfiguration,
+}
+
+/// What an administrator supplies to create a server from a backup.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewServerFromBackup {
+    /// The node to place the new server on.
+    pub node_id: NodeId,
+    /// A name overriding the backup configuration's name, when given.
+    pub name: Option<String>,
+    /// The successful backup to restore into the new server.
+    pub backup_id: BackupId,
+}
+
 /// Server use cases: reading, creating, powering, deleting.
 pub struct ServerService {
     pub(crate) servers: Arc<dyn ServerRepository>,
     pub(crate) nodes: Arc<dyn NodeRepository>,
     pub(crate) jobs: Arc<dyn JobQueue>,
+    pub(crate) backups: Arc<dyn BackupRepository>,
+    pub(crate) restores: Arc<dyn RestoreRepository>,
     pub(crate) gateway: Arc<dyn NodeGateway>,
     pub(crate) console_sessions: Arc<dyn domain_servers::ConsoleSessionRepository>,
     pub(crate) cipher: Arc<dyn leaf_kernel::cipher::SecretCipher>,
@@ -198,11 +224,15 @@ impl ServerService {
         logs: Arc<dyn domain_operations::AuditLogRepository>,
         passthrough: Arc<dyn domain_platform::PassthroughDeviceRepository>,
         activity: Arc<dyn app_operations::ActivitySink>,
+        backups: Arc<dyn BackupRepository>,
+        restores: Arc<dyn RestoreRepository>,
     ) -> Self {
         Self {
             servers,
             nodes,
             jobs,
+            backups,
+            restores,
             gateway,
             console_sessions,
             cipher,
@@ -490,6 +520,103 @@ impl ServerService {
         )
         .await?;
 
+        Ok(server)
+    }
+
+    /// Create a server from an exported configuration document.
+    ///
+    /// The new server matches the configuration's kind, resources, startup,
+    /// egg, variables, and feature quotas, and starts provisioning.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Forbidden`] for a non-administrator and
+    /// propagates the validation, capacity, and node errors of [`Self::create`].
+    pub async fn create_from_configuration(
+        &self,
+        actor: Actor,
+        new: NewServerFromConfiguration,
+    ) -> Result<Server, DomainError> {
+        if !actor.is_admin {
+            return Err(DomainError::Forbidden);
+        }
+        let configuration = new.configuration;
+        let name = new.name.unwrap_or_else(|| configuration.name().to_owned());
+        let request = NewServer {
+            node_id: new.node_id,
+            name,
+            kind: configuration.kind(),
+            spec: configuration.spec().clone(),
+            template_id: None,
+            iso_id: None,
+            plan_id: None,
+            reinstall_limit: 0,
+            bandwidth_gb: 0,
+            ipv6: false,
+            resource_limits: domain_servers::ResourceLimits::default(),
+            egg_id: configuration.egg_id(),
+            startup: configuration.startup().map(ToOwned::to_owned),
+            egg_variables: configuration.egg_variables().clone(),
+            feature_limits: configuration.feature_limits(),
+        };
+        self.create(actor, request).await
+    }
+
+    /// Create a server from a successful backup and queue its restore for after
+    /// the install completes.
+    ///
+    /// The backup must include the server configuration document. The new
+    /// server is created from that document and a pending restore record is
+    /// stored; the worker starts the restore once provisioning succeeds.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Forbidden`] for a non-administrator,
+    /// [`DomainError::NotFound`] for an unknown backup, and
+    /// [`DomainError::Conflict`] when the backup did not succeed or carries no
+    /// configuration.
+    pub async fn create_from_backup(
+        &self,
+        actor: Actor,
+        new: NewServerFromBackup,
+    ) -> Result<Server, DomainError> {
+        if !actor.is_admin {
+            return Err(DomainError::Forbidden);
+        }
+        let backup = self
+            .backups
+            .find_by_id(new.backup_id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("backup"))?;
+        if !backup.is_successful() {
+            return Err(DomainError::conflict(
+                "only a successful backup can be restored",
+            ));
+        }
+        let document = backup.configuration().ok_or_else(|| {
+            DomainError::conflict("the backup does not include the server configuration")
+        })?;
+        let configuration = ServerConfiguration::parse(document)?;
+        let server = self
+            .create_from_configuration(
+                actor,
+                NewServerFromConfiguration {
+                    node_id: new.node_id,
+                    name: new.name,
+                    configuration,
+                },
+            )
+            .await?;
+        let restore = RestoreRecord::pending(
+            RestoreId::new(),
+            server.id(),
+            Some(backup.id()),
+            backup.host_id(),
+            backup.archive_path().map(ToOwned::to_owned),
+            true,
+            jiff::Timestamp::now(),
+        );
+        self.restores.create(&restore).await?;
         Ok(server)
     }
 
