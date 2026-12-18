@@ -870,6 +870,7 @@ async fn build_state(
         ScheduleService::new(
             Arc::new(PgScheduleRepository::new(connection.clone())),
             servers.clone(),
+            queue.clone(),
             activity_service.clone(),
             Arc::clone(&clock),
         )

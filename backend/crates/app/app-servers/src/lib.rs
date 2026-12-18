@@ -6,6 +6,7 @@ pub mod lifecycle;
 mod placeholders;
 pub mod provisioning;
 pub mod schedule_document;
+pub mod schedule_runner;
 pub mod schedules;
 pub mod service;
 pub mod startup;
@@ -21,6 +22,7 @@ pub use provisioning::ProvisioningService;
 pub use schedule_document::{
     MAX_SCHEDULE_DOCUMENT_BYTES, SCHEDULE_DOCUMENT_VERSION, ScheduleDocument, ScheduleTaskDocument,
 };
+pub use schedule_runner::{ScheduleRunner, Sleeper, TokioSleeper};
 pub use schedules::{NewTask, ScheduleEntry, ScheduleService};
 pub use service::{Actor, NewServer, ServerService};
 pub use startup::{StartupError, StartupService, StartupSettings, StartupVariable};

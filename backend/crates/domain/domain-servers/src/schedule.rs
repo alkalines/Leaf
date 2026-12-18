@@ -85,6 +85,8 @@ pub struct StoredSchedule {
     pub active: bool,
     /// Whether the schedule skips when the server is not online.
     pub online_only: bool,
+    /// Whether a run is in progress.
+    pub processing: bool,
     /// The next computed run.
     pub next_run_at: jiff::Timestamp,
     /// When the schedule was created.
@@ -107,6 +109,7 @@ pub struct Schedule {
     timezone: String,
     active: bool,
     online_only: bool,
+    processing: bool,
     next_run_at: jiff::Timestamp,
     created_at: jiff::Timestamp,
     updated_at: jiff::Timestamp,
@@ -159,6 +162,7 @@ impl Schedule {
             timezone,
             active,
             online_only,
+            processing: false,
             next_run_at,
             created_at: now,
             updated_at: now,
@@ -184,6 +188,7 @@ impl Schedule {
             timezone,
             active,
             online_only,
+            processing,
             next_run_at,
             created_at,
             updated_at,
@@ -209,6 +214,7 @@ impl Schedule {
             timezone,
             active,
             online_only,
+            processing,
             next_run_at,
             created_at,
             updated_at,
@@ -345,6 +351,30 @@ impl Schedule {
     pub fn is_online_only(&self) -> bool {
         self.online_only
     }
+
+    /// Whether a run is in progress.
+    #[must_use]
+    pub fn is_processing(&self) -> bool {
+        self.processing
+    }
+
+    /// Claim the schedule for one run.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Conflict`] when a run is already in progress.
+    pub fn begin_processing(&mut self) -> Result<(), DomainError> {
+        if self.processing {
+            return Err(DomainError::conflict("the schedule is already processing"));
+        }
+        self.processing = true;
+        Ok(())
+    }
+
+    /// Release the schedule after a run, whether it succeeded or not.
+    pub fn finish_processing(&mut self) {
+        self.processing = false;
+    }
     /// The next computed run.
     #[must_use]
     pub fn next_run_at(&self) -> jiff::Timestamp {
@@ -359,6 +389,25 @@ impl Schedule {
     #[must_use]
     pub fn updated_at(&self) -> jiff::Timestamp {
         self.updated_at
+    }
+
+    /// Recompute the next run strictly after `now` in the schedule's time zone.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when the stored cron fields or time
+    /// zone no longer parse, or no run falls within the next eight years.
+    pub fn advance_next_run(&mut self, now: jiff::Timestamp) -> Result<(), DomainError> {
+        let (_, zone) = parse_timezone(&self.timezone)?;
+        let expression = CronExpression::parse(
+            &self.minute,
+            &self.hour,
+            &self.day_of_month,
+            &self.month,
+            &self.day_of_week,
+        )?;
+        self.next_run_at = expression.next_run(now, &zone)?;
+        Ok(())
     }
 }
 
@@ -551,6 +600,13 @@ pub trait ScheduleRepository: Send + Sync {
     async fn find_by_id(&self, id: ScheduleId) -> Result<Option<Schedule>, DomainError>;
     /// List a server's schedules.
     async fn list_by_server(&self, server_id: ServerId) -> Result<Vec<Schedule>, DomainError>;
+    /// List schedules whose next run time is at or before `now`, oldest first.
+    async fn list_due(&self, now: jiff::Timestamp) -> Result<Vec<Schedule>, DomainError>;
+    /// Atomically mark the schedule processing when it is not already.
+    ///
+    /// Returns `false` when the schedule is already processing or absent, so
+    /// two workers can never start the same run.
+    async fn claim_processing(&self, id: ScheduleId) -> Result<bool, DomainError>;
     /// Delete a schedule and its tasks.
     async fn delete(&self, id: ScheduleId) -> Result<(), DomainError>;
     /// Store a task on a schedule.
@@ -608,6 +664,8 @@ where
     creates_and_finds_by_id(build().await).await;
     updates_an_existing_schedule(build().await).await;
     lists_by_server(build().await).await;
+    claims_processing_once(build().await).await;
+    lists_due_schedules(build().await).await;
     stores_and_lists_tasks_in_sequence(build().await).await;
     updates_and_deletes_tasks(build().await).await;
     deletes_a_schedule_and_its_tasks(build().await).await;
@@ -728,6 +786,54 @@ async fn lists_by_server((repository, seed): (Arc<dyn ScheduleRepository>, Seed)
     assert_eq!(listed.len(), 2);
     assert!(listed.iter().any(|item| item.id() == first.id()));
     assert!(listed.iter().any(|item| item.id() == second.id()));
+}
+
+async fn lists_due_schedules((repository, seed): (Arc<dyn ScheduleRepository>, Seed)) {
+    let stored = schedule(seed, "daily");
+    repository.create(&stored).await.expect("create succeeds");
+
+    let due_before = repository.list_due(now()).await.expect("listing succeeds");
+    assert!(due_before.is_empty(), "the schedule is not due yet");
+
+    let due_at: jiff::Timestamp = "2026-12-16T04:00:00Z".parse().expect("a valid instant");
+    let due = repository.list_due(due_at).await.expect("listing succeeds");
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].id(), stored.id());
+}
+
+async fn claims_processing_once((repository, seed): (Arc<dyn ScheduleRepository>, Seed)) {
+    let stored = schedule(seed, "daily");
+    repository.create(&stored).await.expect("create succeeds");
+
+    assert!(
+        repository
+            .claim_processing(stored.id())
+            .await
+            .expect("claim succeeds"),
+        "the first claim wins"
+    );
+    assert!(
+        !repository
+            .claim_processing(stored.id())
+            .await
+            .expect("claim succeeds"),
+        "a second claim is refused"
+    );
+    let mut finished = repository
+        .find_by_id(stored.id())
+        .await
+        .expect("lookup succeeds")
+        .expect("the schedule exists");
+    assert!(finished.is_processing());
+    finished.finish_processing();
+    repository.update(&finished).await.expect("update succeeds");
+    assert!(
+        repository
+            .claim_processing(stored.id())
+            .await
+            .expect("claim succeeds"),
+        "a finished schedule can be claimed again"
+    );
 }
 
 async fn stores_and_lists_tasks_in_sequence(
@@ -1138,6 +1244,53 @@ mod tests {
         assert_eq!(task.offset_seconds(), 900);
         assert!(task.is_queued());
         assert!(task.continue_on_failure());
+    }
+
+    #[test]
+    fn processing_guard_allows_only_one_run_at_a_time() {
+        let mut schedule = Schedule::new(
+            ScheduleId::new(),
+            ServerId::new(),
+            new_schedule("daily", "4", "UTC"),
+            instant("2026-12-15T10:00:00Z"),
+        )
+        .expect("a valid schedule");
+        assert!(!schedule.is_processing());
+
+        schedule
+            .begin_processing()
+            .expect("the first claim succeeds");
+        assert!(schedule.is_processing());
+        assert!(
+            matches!(
+                schedule.begin_processing(),
+                Err(DomainError::Conflict { .. })
+            ),
+            "a second claim is refused"
+        );
+
+        schedule.finish_processing();
+        assert!(!schedule.is_processing());
+        schedule
+            .begin_processing()
+            .expect("a finished schedule can run again");
+    }
+
+    #[test]
+    fn advancing_the_next_run_moves_to_the_following_slot() {
+        let mut schedule = Schedule::new(
+            ScheduleId::new(),
+            ServerId::new(),
+            new_schedule("daily", "4", "UTC"),
+            instant("2026-12-15T10:00:00Z"),
+        )
+        .expect("a valid schedule");
+
+        schedule
+            .advance_next_run(instant("2026-12-16T04:00:00Z"))
+            .expect("the next run advances");
+
+        assert_eq!(schedule.next_run_at().to_string(), "2026-12-17T04:00:00Z");
     }
 }
 

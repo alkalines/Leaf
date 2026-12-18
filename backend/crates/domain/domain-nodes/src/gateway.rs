@@ -117,6 +117,22 @@ pub enum PowerAction {
     Kill,
 }
 
+/// The state of an instance as its node reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstanceState {
+    /// The instance is being created.
+    Provisioning,
+    /// The instance is powered on.
+    Running,
+    /// The instance is powered off or stopping.
+    Stopped,
+    /// The node reported an error.
+    Error,
+    /// The instance is being removed.
+    Deleting,
+}
+
 /// Resource usage the agent reports for one instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstanceStats {
@@ -383,6 +399,20 @@ pub struct MigrateDiskSpec {
 /// inherits [`DomainError::Unsupported`].
 #[async_trait]
 pub trait NodeGatewayParity: Send + Sync {
+    /// Read an instance's state from its node.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Unsupported`] when the node does not report
+    /// instance state.
+    async fn instance_state(
+        &self,
+        _node: NodeId,
+        _provider_id: &str,
+    ) -> Result<InstanceState, DomainError> {
+        Err(DomainError::unsupported("instance state"))
+    }
+
     /// List templates or ISOs.
     ///
     /// # Errors

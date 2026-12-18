@@ -438,6 +438,32 @@ impl ScheduleRepository for InMemoryScheduleRepository {
             .collect())
     }
 
+    async fn list_due(&self, now: jiff::Timestamp) -> Result<Vec<Schedule>, DomainError> {
+        let mut due: Vec<Schedule> = self
+            .store
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .schedules
+            .iter()
+            .filter(|item| item.next_run_at() <= now)
+            .cloned()
+            .collect();
+        due.sort_by_key(Schedule::next_run_at);
+        Ok(due)
+    }
+
+    async fn claim_processing(&self, id: ScheduleId) -> Result<bool, DomainError> {
+        let mut store = self.store.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(schedule) = store.schedules.iter_mut().find(|item| item.id() == id) else {
+            return Ok(false);
+        };
+        if schedule.is_processing() {
+            return Ok(false);
+        }
+        schedule.begin_processing()?;
+        Ok(true)
+    }
+
     async fn delete(&self, id: ScheduleId) -> Result<(), DomainError> {
         let mut store = self.store.lock().unwrap_or_else(PoisonError::into_inner);
         store.schedules.retain(|item| item.id() != id);

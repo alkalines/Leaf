@@ -4,9 +4,9 @@
 use async_trait::async_trait;
 use domain_nodes::gateway::{
     BackupArchive, BackupStore, BandwidthCounters, CloneSpec, CreateBackupSpec, DiskResizeOutcome,
-    FileContent, FileEntry, FirewallRuleSpec, MediaEntry, MigrateDiskSpec, MigrateSpec,
-    NodeGatewayParity, OrphanedDiskInfo, PassthroughDeviceInfo, PoolInfo, RaidArrayInfo,
-    SmartDiskInfo, VncSessionInfo, VolumeInfo,
+    FileContent, FileEntry, FirewallRuleSpec, InstanceState, MediaEntry, MigrateDiskSpec,
+    MigrateSpec, NodeGatewayParity, OrphanedDiskInfo, PassthroughDeviceInfo, PoolInfo,
+    RaidArrayInfo, SmartDiskInfo, VncSessionInfo, VolumeInfo,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
@@ -93,6 +93,39 @@ macro_rules! parity_stream_mapped {
 
 #[async_trait]
 impl NodeGatewayParity for AgentPool {
+    async fn instance_state(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+    ) -> Result<InstanceState, DomainError> {
+        let response = parity_call!(
+            self,
+            node,
+            v1::GetInstanceStateRequest {
+                provider_id: provider_id.to_owned(),
+            },
+            get_instance_state
+        )?;
+        let state = v1::InstanceState::try_from(response.state).map_err(|_| {
+            DomainError::unavailable(format!(
+                "node {node}: unknown instance state {}",
+                response.state
+            ))
+        })?;
+        Ok(match state {
+            v1::InstanceState::Provisioning => InstanceState::Provisioning,
+            v1::InstanceState::Running => InstanceState::Running,
+            v1::InstanceState::Stopped => InstanceState::Stopped,
+            v1::InstanceState::Error => InstanceState::Error,
+            v1::InstanceState::Deleting => InstanceState::Deleting,
+            v1::InstanceState::Unspecified => {
+                return Err(DomainError::unavailable(format!(
+                    "node {node}: the instance state is unspecified"
+                )));
+            }
+        })
+    }
+
     async fn list_media(&self, node: NodeId, kind: &str) -> Result<Vec<MediaEntry>, DomainError> {
         let media_kind = media_kind_from_name(kind)?;
         let response = parity_call!(

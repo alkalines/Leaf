@@ -3052,6 +3052,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             schedules::remove,
             schedules::export,
             schedules::import,
+            schedules::execute,
             startup::get_startup,
             startup::update_startup,
             startup::update_variable,

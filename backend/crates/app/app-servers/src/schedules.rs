@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use app_operations::{ActivityDraft, ActivitySink};
 use domain_access::ServerPermission;
+use domain_servers::job::{Job, JobQueue};
 use domain_servers::{
     NewSchedule, NewScheduleTask, Schedule, ScheduleChanges, ScheduleRepository, ScheduleTask,
     ScheduleTaskChanges, Server, ServerRepository,
@@ -54,6 +55,7 @@ pub struct NewTask {
 pub struct ScheduleService {
     schedules: Arc<dyn ScheduleRepository>,
     servers: Arc<dyn ServerRepository>,
+    jobs: Arc<dyn JobQueue>,
     activity: Arc<dyn ActivitySink>,
     clock: Arc<dyn Clock>,
     task_limit: u32,
@@ -66,12 +68,14 @@ impl ScheduleService {
     pub fn new(
         schedules: Arc<dyn ScheduleRepository>,
         servers: Arc<dyn ServerRepository>,
+        jobs: Arc<dyn JobQueue>,
         activity: Arc<dyn ActivitySink>,
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
             schedules,
             servers,
+            jobs,
             activity,
             clock,
             task_limit: DEFAULT_TASK_LIMIT,
@@ -214,6 +218,34 @@ impl ScheduleService {
         self.record(actor, "server:schedule.delete", server_id, &entry.schedule)
             .await?;
         Ok(())
+    }
+
+    /// Run a schedule immediately, regardless of its active flag.
+    ///
+    /// Records the execute activity event and enqueues the worker job, so the
+    /// HTTP layer can answer `202`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an invisible server or a schedule
+    /// that does not belong to it, [`DomainError::Forbidden`] without schedule
+    /// update permission, and propagates activity or queue storage failures.
+    pub async fn run_now(
+        &self,
+        actor: &Actor,
+        server_id: ServerId,
+        schedule_id: ScheduleId,
+    ) -> Result<(), DomainError> {
+        self.authorize(actor, server_id, ServerPermission::ScheduleUpdate)
+            .await?;
+        let entry = self.entry(server_id, schedule_id).await?;
+        self.record(actor, "server:schedule.execute", server_id, &entry.schedule)
+            .await?;
+        self.jobs
+            .enqueue(Job::RunSchedule {
+                schedule_id: entry.schedule.id(),
+            })
+            .await
     }
 
     /// Add a task to a schedule, shifting later tasks up when the requested

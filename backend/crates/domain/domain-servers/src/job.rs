@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::ServerId;
+use leaf_kernel::id::{ScheduleId, ServerId};
 use serde::{Deserialize, Serialize};
 
 use crate::power::PowerAction;
@@ -81,6 +81,11 @@ pub enum Job {
         installer: String,
         /// The shell command the node runs.
         command: String,
+    },
+    /// Run a schedule's tasks immediately, regardless of its active flag.
+    RunSchedule {
+        /// The schedule to run.
+        schedule_id: ScheduleId,
     },
 }
 
@@ -164,6 +169,9 @@ async fn enqueues_every_job_shape(queue: &dyn JobQueue) {
             server_id: ServerId::new(),
             installer: "cpanel".to_owned(),
             command: "sh install.sh".to_owned(),
+        },
+        Job::RunSchedule {
+            schedule_id: ScheduleId::new(),
         },
     ];
 

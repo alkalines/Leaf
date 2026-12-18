@@ -40,6 +40,7 @@ impl ScheduleRepository for PgScheduleRepository {
             timezone: Set(schedule.timezone().to_owned()),
             active: Set(schedule.is_active()),
             online_only: Set(schedule.is_online_only()),
+            processing: Set(schedule.is_processing()),
             next_run_at: Set(to_db(schedule.next_run_at())),
             created_at: Set(to_db(schedule.created_at())),
             updated_at: Set(to_db(schedule.updated_at())),
@@ -68,6 +69,7 @@ impl ScheduleRepository for PgScheduleRepository {
         active.timezone = Set(schedule.timezone().to_owned());
         active.active = Set(schedule.is_active());
         active.online_only = Set(schedule.is_online_only());
+        active.processing = Set(schedule.is_processing());
         active.next_run_at = Set(to_db(schedule.next_run_at()));
         active.updated_at = Set(to_db(schedule.updated_at()));
         active
@@ -97,6 +99,33 @@ impl ScheduleRepository for PgScheduleRepository {
             .map_err(crate::error::from_db_err)?;
 
         rows.into_iter().map(row_to_schedule).collect()
+    }
+
+    async fn list_due(&self, now: jiff::Timestamp) -> Result<Vec<Schedule>, DomainError> {
+        let rows = schedule::Entity::find()
+            .filter(schedule::Column::NextRunAt.lte(to_db(now)))
+            .order_by_asc(schedule::Column::NextRunAt)
+            .order_by_asc(schedule::Column::Id)
+            .all(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+
+        rows.into_iter().map(row_to_schedule).collect()
+    }
+
+    async fn claim_processing(&self, id: ScheduleId) -> Result<bool, DomainError> {
+        let affected = schedule::Entity::update_many()
+            .col_expr(
+                schedule::Column::Processing,
+                sea_orm::sea_query::Expr::value(true),
+            )
+            .filter(schedule::Column::Id.eq(id.as_uuid()))
+            .filter(schedule::Column::Processing.eq(false))
+            .exec(&self.connection)
+            .await
+            .map_err(crate::error::from_db_err)?;
+
+        Ok(affected.rows_affected > 0)
     }
 
     async fn delete(&self, id: ScheduleId) -> Result<(), DomainError> {
@@ -184,6 +213,7 @@ fn row_to_schedule(row: schedule::Model) -> Result<Schedule, DomainError> {
         timezone: row.timezone,
         active: row.active,
         online_only: row.online_only,
+        processing: row.processing,
         next_run_at: from_db(row.next_run_at),
         created_at: from_db(row.created_at),
         updated_at: from_db(row.updated_at),

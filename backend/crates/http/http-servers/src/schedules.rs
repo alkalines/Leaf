@@ -680,6 +680,48 @@ pub async fn import(
     Ok((StatusCode::CREATED, Json(view(&entry))))
 }
 
+/// `POST /servers/{id}/schedules/{schedule}/execute`: run a schedule now,
+/// regardless of its active flag.
+///
+/// # Errors
+///
+/// Returns `404` for an invisible server or unknown schedule and `403`
+/// without schedule update permission.
+#[utoipa::path(
+    post,
+    path = "/api/v1/servers/{id}/schedules/{schedule}/execute",
+    operation_id = "executeServerSchedule",
+    params(
+        ("id" = String, description = "The server id"),
+        ("schedule" = String, description = "The schedule id")
+    ),
+    responses((status = 202, description = "accepted"), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"))
+)]
+pub async fn execute(
+    user: CurrentUser,
+    State(state): State<AppState>,
+    Path((id, schedule)): Path<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    let server_id = parse_server(&id)?;
+    let (server, actor) = crate::actor_for_server(
+        &state,
+        user.id,
+        user.permissions,
+        user.is_admin,
+        server_id,
+        &[ServerPermission::ScheduleUpdate],
+    )
+    .await?;
+
+    state
+        .schedules
+        .run_now(&actor, server.id(), parse_schedule(&schedule)?)
+        .await
+        .map_err(ApiError::from)?;
+
+    Ok(StatusCode::ACCEPTED)
+}
+
 /// Build the schedule router.
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -706,6 +748,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v1/servers/{id}/schedules/{schedule}/export",
             axum::routing::get(export),
+        )
+        .route(
+            "/api/v1/servers/{id}/schedules/{schedule}/execute",
+            axum::routing::post(execute),
         )
 }
 

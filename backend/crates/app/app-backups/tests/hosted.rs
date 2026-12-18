@@ -989,3 +989,29 @@ async fn legacy_backup_defaults_stay_intact() {
     assert!(backup.destination_id().is_some());
     assert!(backup.host_id().is_none());
 }
+
+#[tokio::test]
+async fn scheduled_backup_runs_without_a_user_actor() {
+    use domain_backups::ScheduledBackup as _;
+
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    let host = create_host(&fixture, vec![fixture.node]).await;
+
+    fixture
+        .service
+        .run_scheduled_backup(server.id())
+        .await
+        .expect("the scheduled backup runs");
+
+    let history = fixture
+        .service
+        .server_history(server.id())
+        .await
+        .expect("history lists");
+    assert_eq!(history.len(), 1);
+    assert!(history[0].is_scheduled());
+    assert_eq!(history[0].host_id(), Some(host.id()));
+    assert_eq!(history[0].created_by(), None);
+    assert_eq!(history[0].status(), &BackupStatus::Successful);
+}

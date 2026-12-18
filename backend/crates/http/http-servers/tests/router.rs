@@ -2682,6 +2682,79 @@ async fn schedules_crud_validate_cron_and_compute_next_run() {
 }
 
 #[tokio::test]
+async fn manual_schedule_run_is_accepted_and_logged() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let base = format!("/api/v1/servers/{}/schedules", fixture.server);
+    let created = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &base,
+        Some(serde_json::json!({
+            "name": "nightly",
+            "minute": "0",
+            "hour": "4",
+            "day_of_month": "*",
+            "month": "*",
+            "day_of_week": "*",
+            "active": false
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created = schedule_json(created).await;
+    let schedule_id: leaf_kernel::id::ScheduleId = created["id"]
+        .as_str()
+        .expect("the schedule id")
+        .parse()
+        .expect("a valid schedule id");
+
+    let response = schedule_call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &format!("{base}/{schedule_id}/execute"),
+        None,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    assert!(
+        fixture.harness.jobs.enqueued().iter().any(|job| matches!(
+            job,
+            domain_servers::job::Job::RunSchedule { schedule_id: id } if *id == schedule_id
+        )),
+        "the manual run enqueues the worker job"
+    );
+    let records = fixture
+        .harness
+        .state
+        .activity
+        .list(&domain_operations::ActivityFilter {
+            subject: Some(domain_operations::ActivitySubject::server(fixture.server)),
+            ..domain_operations::ActivityFilter::default()
+        })
+        .await
+        .expect("activity lists");
+    assert!(
+        records
+            .iter()
+            .any(|record| record.event() == "server:schedule.execute"),
+        "a schedule execute activity record exists"
+    );
+
+    let stranger = schedule_call(
+        &app,
+        "POST",
+        &fixture.stranger,
+        &format!("{base}/{schedule_id}/execute"),
+        None,
+    )
+    .await;
+    assert_eq!(stranger.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn deleting_a_schedule_cascades_its_tasks() {
     let fixture = fixture().await;
     let app = app(&fixture.harness);

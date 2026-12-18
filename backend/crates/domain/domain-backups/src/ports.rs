@@ -12,6 +12,13 @@ use crate::destination::{
 };
 use crate::host::{BackupHost, BackupSettings};
 
+/// Creates a backup for a server when a schedule fires.
+#[async_trait]
+pub trait ScheduledBackup: Send + Sync {
+    /// Run one scheduled backup for `server_id`.
+    async fn run_scheduled_backup(&self, server_id: ServerId) -> Result<(), DomainError>;
+}
+
 /// Storage for [`BackupServer`] destinations.
 #[async_trait]
 pub trait BackupServerRepository: Send + Sync {

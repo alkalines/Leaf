@@ -20,6 +20,7 @@ pub mod schedule {
         pub timezone: String,
         pub active: bool,
         pub online_only: bool,
+        pub processing: bool,
         pub next_run_at: DateTimeWithTimeZone,
         pub created_at: DateTimeWithTimeZone,
         pub updated_at: DateTimeWithTimeZone,

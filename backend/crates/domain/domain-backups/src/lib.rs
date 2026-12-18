@@ -21,7 +21,7 @@ pub use host::{
 };
 pub use ports::{
     BackupHostRepository, BackupPlanRepository, BackupRepository, BackupServerRepository,
-    BackupSettingsRepository,
+    BackupSettingsRepository, ScheduledBackup,
 };
 
 #[cfg(feature = "fakes")]

@@ -1093,10 +1093,6 @@ impl BackupService {
     /// [`DomainError::Conflict`] when the limit is reached, the limit is zero,
     /// no host is available, or the server has no instance, and
     /// [`DomainError::RateLimited`] when the throttle refuses the request.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the create flow serializes, checks the throttle and limit, selects a host, records the backup, and reports the node outcome"
-    )]
     pub async fn create_hosted_backup(
         &self,
         actor: &BackupActor,
@@ -1107,6 +1103,47 @@ impl BackupService {
         let server = self
             .authorize_server(actor, server_id, ServerPermission::BackupCreate)
             .await?;
+        self.create_hosted_backup_for(server, Some(actor.user_id), request, scheduled)
+            .await
+    }
+
+    /// Run one scheduled backup for `server_id` without a user actor.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown server, and the same
+    /// limit, host, and node failures as [`BackupService::create_hosted_backup`].
+    pub async fn create_scheduled_backup(
+        &self,
+        server_id: ServerId,
+    ) -> Result<Backup, DomainError> {
+        let server = self
+            .servers
+            .find_by_id(server_id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("server"))?;
+        let request = NewHostedBackup {
+            name: format!("{} scheduled backup", server.name()),
+            ignored_files: Vec::new(),
+            lock: false,
+            include_configuration: false,
+        };
+        self.create_hosted_backup_for(server, None, request, true)
+            .await
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the create flow serializes, checks the throttle and limit, selects a host, records the backup, and reports the node outcome"
+    )]
+    async fn create_hosted_backup_for(
+        &self,
+        server: Server,
+        created_by: Option<UserId>,
+        request: NewHostedBackup,
+        scheduled: bool,
+    ) -> Result<Backup, DomainError> {
+        let server_id = server.id();
         let gate = self.create_gate(server_id);
         let _guard = gate.lock().await;
 
@@ -1164,7 +1201,7 @@ impl BackupService {
             server.id(),
             host.id(),
             request.name,
-            Some(actor.user_id),
+            created_by,
             now,
         )?;
         backup.set_server_name(server.name().to_owned());
@@ -1179,7 +1216,7 @@ impl BackupService {
         backup.set_scheduled(scheduled);
         self.backups.create(&backup).await?;
         self.record_activity(
-            Some(actor.user_id),
+            created_by,
             "backup:create",
             server.id(),
             serde_json::json!({
@@ -1221,7 +1258,7 @@ impl BackupService {
                     );
                     self.backups.update(&backup).await?;
                     self.record_activity(
-                        Some(actor.user_id),
+                        created_by,
                         "backup:complete",
                         server.id(),
                         serde_json::json!({
@@ -1235,7 +1272,7 @@ impl BackupService {
                     backup.mark_failed("the node reported a failed backup");
                     self.backups.update(&backup).await?;
                     self.record_activity(
-                        Some(actor.user_id),
+                        created_by,
                         "backup:fail",
                         server.id(),
                         serde_json::json!({ "backup": backup.id().to_string() }),
@@ -1248,7 +1285,7 @@ impl BackupService {
                 backup.mark_failed(error.to_string());
                 self.backups.update(&backup).await?;
                 self.record_activity(
-                    Some(actor.user_id),
+                    created_by,
                     "backup:fail",
                     server.id(),
                     serde_json::json!({
@@ -1676,5 +1713,12 @@ impl BackupService {
                     || backup.created_by() == Some(actor.user_id)
             })
             .collect())
+    }
+}
+
+#[async_trait::async_trait]
+impl domain_backups::ScheduledBackup for BackupService {
+    async fn run_scheduled_backup(&self, server_id: ServerId) -> Result<(), DomainError> {
+        self.create_scheduled_backup(server_id).await.map(|_| ())
     }
 }

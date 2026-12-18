@@ -168,6 +168,9 @@ impl ProvisioningService {
                 self.install_application(server_id, &installer, &command)
                     .await
             }
+            Job::RunSchedule { .. } => Err(DomainError::unsupported(
+                "the worker dispatches schedule runs to the schedule runner",
+            )),
         }
     }
     /// Drive a server to `running`, or to `error` with the reason.

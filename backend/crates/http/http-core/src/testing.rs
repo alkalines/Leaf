@@ -531,6 +531,7 @@ impl Harness {
             ScheduleService::new(
                 Arc::new(InMemoryScheduleRepository::default()),
                 servers.clone(),
+                jobs.clone(),
                 activity_service.clone(),
                 Arc::clone(&clock),
             )

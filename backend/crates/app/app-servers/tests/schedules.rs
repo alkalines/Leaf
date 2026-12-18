@@ -5,16 +5,16 @@ use std::sync::Arc;
 
 use app_operations::ActivityService;
 use app_servers::{
-    Actor, NewTask, SCHEDULE_DOCUMENT_VERSION, ScheduleDocument, ScheduleService,
-    ScheduleTaskDocument, TaskTypeRegistry,
+    Actor, SCHEDULE_DOCUMENT_VERSION, ScheduleDocument, ScheduleService, ScheduleTaskDocument,
 };
 use domain_access::{PermissionSet, ServerAccess, ServerPermission, ServerPermissionSet};
 use domain_operations::ActivityFilter;
 use domain_operations::fakes::InMemoryActivityRepository;
-use domain_servers::fakes::{InMemoryScheduleRepository, InMemoryServerRepository};
+use domain_servers::fakes::{FakeJobQueue, InMemoryScheduleRepository, InMemoryServerRepository};
+use domain_servers::job::Job;
 use domain_servers::{
-    FeatureLimits, NewSchedule, NewScheduleTask, Schedule, ScheduleChanges, ScheduleTask,
-    ScheduleTaskChanges, Server, ServerKind, ServerOwner, ServerRepository, ServerSpec,
+    NewSchedule, NewScheduleTask, Schedule, ScheduleChanges, ScheduleTask, Server, ServerKind,
+    ServerOwner, ServerRepository, ServerSpec,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::fakes::FixedClock;
@@ -35,6 +35,7 @@ fn spec() -> ServerSpec {
 struct Fixture {
     service: ScheduleService,
     servers: Arc<InMemoryServerRepository>,
+    jobs: Arc<FakeJobQueue>,
     activity: Arc<ActivityService>,
     owner: UserId,
     server: ServerId,
@@ -59,7 +60,7 @@ async fn fixture_with_limit(limit: u32) -> Fixture {
     )
     .expect("a valid server");
     servers.create(&server).await.expect("the server is stored");
-
+    let jobs = Arc::new(FakeJobQueue::default());
     let clock = Arc::new(FixedClock::new(NOW.parse().expect("a valid instant")));
     let activity = Arc::new(ActivityService::new(
         Arc::new(InMemoryActivityRepository::default()),
@@ -68,6 +69,7 @@ async fn fixture_with_limit(limit: u32) -> Fixture {
     let service = ScheduleService::new(
         Arc::new(InMemoryScheduleRepository::default()),
         servers.clone(),
+        jobs.clone(),
         activity.clone(),
         clock,
     )
@@ -76,6 +78,7 @@ async fn fixture_with_limit(limit: u32) -> Fixture {
     Fixture {
         service,
         servers,
+        jobs,
         activity,
         owner,
         server: server.id(),
@@ -886,5 +889,79 @@ async fn import_from_url_reads_the_document() {
     assert!(
         matches!(error, DomainError::Validation { field: "url", .. }),
         "unexpected error: {error:?}"
+    );
+}
+
+#[tokio::test]
+async fn manual_run_enqueues_the_job_for_an_inactive_schedule() {
+    let fixture = fixture().await;
+    let owner = owner_actor(&fixture);
+    let created = fixture
+        .service
+        .create(&owner, fixture.server, daily("nightly", "4", "UTC"))
+        .await
+        .expect("the owner creates a schedule");
+    let schedule_id = created.schedule.id();
+    fixture
+        .service
+        .update(
+            &owner,
+            fixture.server,
+            schedule_id,
+            ScheduleChanges {
+                active: Some(false),
+                ..ScheduleChanges::default()
+            },
+        )
+        .await
+        .expect("the schedule is disabled");
+
+    fixture
+        .service
+        .run_now(&owner, fixture.server, schedule_id)
+        .await
+        .expect("the owner runs the schedule manually");
+
+    assert_eq!(
+        fixture.jobs.enqueued(),
+        vec![Job::RunSchedule { schedule_id }],
+        "the manual run enqueues the worker job"
+    );
+    let records = fixture
+        .activity
+        .list(&ActivityFilter {
+            subject: Some(domain_operations::ActivitySubject::server(fixture.server)),
+            ..ActivityFilter::default()
+        })
+        .await
+        .expect("activity lists");
+    assert!(
+        records
+            .iter()
+            .any(|record| record.event() == "server:schedule.execute"),
+        "a schedule execute activity record exists"
+    );
+
+    let reader = subuser_actor(&fixture, UserId::new(), &[ServerPermission::ScheduleRead]);
+    assert!(
+        matches!(
+            fixture
+                .service
+                .run_now(&reader, fixture.server, schedule_id)
+                .await,
+            Err(DomainError::Forbidden)
+        ),
+        "a schedule reader cannot run the schedule"
+    );
+    let stranger = stranger_actor(&fixture);
+    assert!(
+        matches!(
+            fixture
+                .service
+                .run_now(&stranger, fixture.server, schedule_id)
+                .await,
+            Err(DomainError::NotFound { .. })
+        ),
+        "a stranger cannot run the schedule"
     );
 }

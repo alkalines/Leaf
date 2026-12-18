@@ -13,7 +13,7 @@ use crate::destination::{
 use crate::host::{BackupHost, BackupSettings};
 use crate::ports::{
     BackupHostRepository, BackupPlanRepository, BackupRepository, BackupServerRepository,
-    BackupSettingsRepository,
+    BackupSettingsRepository, ScheduledBackup,
 };
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -245,6 +245,45 @@ impl BackupSettingsRepository for InMemoryBackupSettingsRepository {
 
     async fn save(&self, settings: &BackupSettings) -> Result<(), DomainError> {
         *lock(&self.settings) = *settings;
+        Ok(())
+    }
+}
+
+/// A [`ScheduledBackup`] that records the servers it backed up.
+#[derive(Debug, Default)]
+pub struct RecordingScheduledBackup {
+    servers: Mutex<Vec<ServerId>>,
+    failure: Mutex<Option<String>>,
+}
+
+impl RecordingScheduledBackup {
+    /// The servers backed up so far, in order.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if the lock is poisoned.
+    #[must_use]
+    pub fn servers(&self) -> Vec<ServerId> {
+        lock(&self.servers).clone()
+    }
+
+    /// Make every scheduled backup fail with `reason`.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if the lock is poisoned.
+    pub fn fail(&self, reason: &str) {
+        *lock(&self.failure) = Some(reason.to_owned());
+    }
+}
+
+#[async_trait]
+impl ScheduledBackup for RecordingScheduledBackup {
+    async fn run_scheduled_backup(&self, server_id: ServerId) -> Result<(), DomainError> {
+        if let Some(reason) = lock(&self.failure).clone() {
+            return Err(DomainError::unavailable(reason));
+        }
+        lock(&self.servers).push(server_id);
         Ok(())
     }
 }

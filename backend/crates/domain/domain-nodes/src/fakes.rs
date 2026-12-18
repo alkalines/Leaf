@@ -10,8 +10,8 @@ use leaf_kernel::id::NodeId;
 use crate::config::{NodeCertificateAuthority, NodeConfig};
 use crate::gateway::{
     BackupArchive, BackupStore, CloneSpec, ConsoleFrame, CreateBackupSpec, FileContent, FileEntry,
-    InstanceRequest, InstanceStats, MediaEntry, MigrateSpec, NodeDiagnostics, NodeGateway,
-    NodeGatewayParity, NodeInfo, NodeStats, NodeSystemInfo, PowerAction,
+    InstanceRequest, InstanceState, InstanceStats, MediaEntry, MigrateSpec, NodeDiagnostics,
+    NodeGateway, NodeGatewayParity, NodeInfo, NodeStats, NodeSystemInfo, PowerAction,
 };
 use crate::node::Node;
 use crate::repository::NodeRepository;
@@ -94,6 +94,8 @@ pub struct FakeNodeGateway {
     backup_archive: Arc<Mutex<Vec<u8>>>,
     files: Arc<Mutex<BTreeMap<(String, String), FakeFile>>>,
     pushed_configs: Arc<Mutex<Vec<NodeConfig>>>,
+    instance_state: Arc<Mutex<InstanceState>>,
+    exec_exit_code: Arc<Mutex<i32>>,
 }
 
 impl FakeNodeGateway {
@@ -144,6 +146,8 @@ impl FakeNodeGateway {
             backup_archive: Arc::new(Mutex::new(Vec::new())),
             files: Arc::new(Mutex::new(BTreeMap::new())),
             pushed_configs: Arc::new(Mutex::new(Vec::new())),
+            instance_state: Arc::new(Mutex::new(InstanceState::Running)),
+            exec_exit_code: Arc::new(Mutex::new(0)),
         }
     }
 
@@ -273,6 +277,30 @@ impl FakeNodeGateway {
             .backup_archive
             .lock()
             .expect("no test panics while holding it") = bytes;
+    }
+
+    /// Set the state the gateway reports for instances.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if the state lock is poisoned.
+    pub fn set_instance_state(&self, state: InstanceState) {
+        *self
+            .instance_state
+            .lock()
+            .expect("the state lock is not poisoned") = state;
+    }
+
+    /// Set the exit code `exec` reports.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if the exec lock is poisoned.
+    pub fn set_exec_exit_code(&self, exit_code: i32) {
+        *self
+            .exec_exit_code
+            .lock()
+            .expect("the exec lock is not poisoned") = exit_code;
     }
     fn ensure_known(&self, node: NodeId) -> Result<(), DomainError> {
         if node == self.known {
@@ -541,6 +569,24 @@ impl NodeGateway for FakeNodeGateway {
 
 #[async_trait]
 impl NodeGatewayParity for FakeNodeGateway {
+    async fn instance_state(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+    ) -> Result<InstanceState, DomainError> {
+        self.ensure_known(node)?;
+
+        if let Some(reason) = self.refusal() {
+            return Err(DomainError::unavailable(reason));
+        }
+
+        self.record(format!("state:{provider_id}"));
+
+        Ok(*self
+            .instance_state
+            .lock()
+            .expect("the state lock is not poisoned"))
+    }
     async fn list_media(&self, node: NodeId, kind: &str) -> Result<Vec<MediaEntry>, DomainError> {
         self.ensure_known(node)?;
         Ok(self
@@ -757,7 +803,10 @@ impl NodeGatewayParity for FakeNodeGateway {
         self.ensure_known(node)?;
         self.record(format!("exec {provider_id} {}", command.join(" ")));
         Ok(crate::gateway::ExecOutput {
-            exit_code: 0,
+            exit_code: *self
+                .exec_exit_code
+                .lock()
+                .expect("the exec lock is not poisoned"),
             stdout: self
                 .exec_stdout
                 .lock()
