@@ -1,5 +1,12 @@
 import { useState } from "react"
-import { createNotice, deleteNotice, listNotices, listUsers } from "@/client"
+import {
+  createNotice,
+  deleteNotice,
+  listNotices,
+  listUsers,
+  type NoticeView,
+  updateNotice,
+} from "@/client"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -31,6 +38,7 @@ export function NoticesSettings() {
     (id: string) => deleteNotice({ path: { id }, throwOnError: true }),
     invalidate,
   )
+  const [editingId, setEditingId] = useState<string | null>(null)
   const [noticeTitle, setNoticeTitle] = useText()
   const [noticeBody, setNoticeBody] = useText()
   const [audience, setAudience] = useText("all")
@@ -51,32 +59,54 @@ export function NoticesSettings() {
         : [...current, id],
     )
   }
-  const createNoticeAction = useAction(async () => {
-    await createNotice({
-      body: {
-        title: noticeTitle,
-        body: noticeBody,
-        audience,
-        users: audience === "users" ? selectedUsers : [],
-      },
-      throwOnError: true,
-    })
+  const resetForm = () => {
+    setEditingId(null)
+    setNoticeTitle("")
+    setNoticeBody("")
+    setAudience("all")
+    setSelectedUsers([])
+  }
+  const startEdit = (notice: NoticeView) => {
+    setEditingId(notice.id)
+    setNoticeTitle(notice.title)
+    setNoticeBody(notice.body)
+    setAudience(notice.audience)
+    setSelectedUsers(notice.users)
+  }
+  const saveNotice = useAction(async () => {
+    const body = {
+      title: noticeTitle,
+      body: noticeBody,
+      audience,
+      users: audience === "users" ? selectedUsers : [],
+    }
+    if (editingId === null) {
+      await createNotice({ body, throwOnError: true })
+    } else {
+      await updateNotice({
+        path: { id: editingId },
+        body,
+        throwOnError: true,
+      })
+    }
+    resetForm()
   }, invalidate)
 
   return (
     <Section
       title={t("admin.platform.notices")}
       error={
-        notices.error ??
-        users.error ??
-        createNoticeAction.error ??
-        removeNotice.error
+        notices.error ?? users.error ?? saveNotice.error ?? removeNotice.error
       }
     >
       <FormRow
-        submit={t("admin.platform.createNotice")}
-        pending={createNoticeAction.isPending}
-        onSubmit={() => createNoticeAction.mutate(undefined)}
+        submit={
+          editingId === null
+            ? t("admin.platform.createNotice")
+            : t("admin.platform.saveNotice")
+        }
+        pending={saveNotice.isPending}
+        onSubmit={() => saveNotice.mutate(undefined)}
       >
         <Field
           id="notice-title"
@@ -134,6 +164,11 @@ export function NoticesSettings() {
             </div>
           </div>
         ) : null}
+        {editingId === null ? null : (
+          <Button type="button" variant="outline" onClick={resetForm}>
+            {t("common.cancel")}
+          </Button>
+        )}
       </FormRow>
       <DataTable
         rows={notices.data ?? []}
@@ -155,14 +190,23 @@ export function NoticesSettings() {
           {
             header: "",
             render: (row) => (
-              <Button
-                variant="destructive"
-                size="sm"
-                disabled={removeNotice.isPending}
-                onClick={() => removeNotice.mutate(row.id)}
-              >
-                {t("common.delete")}
-              </Button>
+              <div className="flex gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => startEdit(row)}
+                >
+                  {t("common.edit")}
+                </Button>
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  disabled={removeNotice.isPending}
+                  onClick={() => removeNotice.mutate(row.id)}
+                >
+                  {t("common.delete")}
+                </Button>
+              </div>
             ),
           },
         ]}

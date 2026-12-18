@@ -98,12 +98,20 @@ impl Notice {
         self.active = active;
     }
 
-    /// Edit the title and body.
+    /// Edit the title, body, and audience.
+    ///
+    /// Dismissals stay recorded so a user who already dismissed the notice
+    /// does not see it again after an edit.
     ///
     /// # Errors
     ///
     /// Returns [`DomainError::Validation`] when a field is blank.
-    pub fn edit(&mut self, title: String, body: String) -> Result<(), DomainError> {
+    pub fn edit(
+        &mut self,
+        title: String,
+        body: String,
+        audience: NoticeAudience,
+    ) -> Result<(), DomainError> {
         if title.trim().is_empty() {
             return Err(DomainError::validation("title", "blank"));
         }
@@ -112,6 +120,7 @@ impl Notice {
         }
         self.title = title;
         self.body = body;
+        self.audience = audience;
         Ok(())
     }
 
@@ -1467,6 +1476,37 @@ mod tests {
                 NoticeAudience::All,
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn notice_edit_replaces_fields_and_keeps_dismissals() {
+        let user = UserId::new();
+        let mut notice = Notice::new(
+            NoticeId::new(),
+            "Old".to_owned(),
+            "Old body".to_owned(),
+            NoticeAudience::All,
+        )
+        .expect("valid notice");
+        notice.dismiss(user);
+
+        notice
+            .edit(
+                "New".to_owned(),
+                "New body".to_owned(),
+                NoticeAudience::Users(vec![user]),
+            )
+            .expect("valid edit");
+
+        assert_eq!(notice.title(), "New");
+        assert_eq!(notice.body(), "New body");
+        assert_eq!(notice.audience(), &NoticeAudience::Users(vec![user]));
+        assert!(!notice.shows_to(user, false));
+        assert!(
+            notice
+                .edit(" ".to_owned(), "Body".to_owned(), NoticeAudience::All)
+                .is_err()
         );
     }
 

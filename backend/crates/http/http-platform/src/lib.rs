@@ -351,11 +351,30 @@ pub struct NoticeView {
     pub body: String,
     /// Whether the notice is active.
     pub active: bool,
+    /// `all`, `admins`, or `users`.
+    pub audience: String,
+    /// Target account ids for `users`.
+    pub users: Vec<String>,
 }
 
 /// What an administrator posts to create a notice.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct CreateNotice {
+    /// The title.
+    pub title: String,
+    /// The body.
+    pub body: String,
+    /// `all`, `admins`, or `users`.
+    #[serde(default = "default_all")]
+    pub audience: String,
+    /// Target account ids for `users`.
+    #[serde(default)]
+    pub users: Vec<String>,
+}
+
+/// What an administrator sends to edit a notice.
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct UpdateNotice {
     /// The title.
     pub title: String,
     /// The body.
@@ -1182,31 +1201,44 @@ pub async fn create_notice(
     Json(request): Json<CreateNotice>,
 ) -> Result<(StatusCode, Json<NoticeView>), ApiError> {
     actor.require(Permission::NoticeCreate)?;
-    let audience = match request.audience.as_str() {
-        "all" => NoticeAudience::All,
-        "admins" => NoticeAudience::Admins,
-        "users" => NoticeAudience::Users(
-            request
-                .users
-                .iter()
-                .map(|text| {
-                    text.parse::<UserId>()
-                        .map_err(|_| ApiError::bad_request("malformed user id"))
-                })
-                .collect::<Result<Vec<_>, _>>()?,
-        ),
-        other => {
-            return Err(
-                DomainError::validation("audience", format!("unknown audience `{other}`")).into(),
-            );
-        }
-    };
+    let audience = parse_notice_audience(&request.audience, &request.users)?;
     let notice = state
         .platform
         .create_notice(request.title, request.body, audience)
         .await
         .map_err(ApiError::from)?;
     Ok((StatusCode::CREATED, Json(notice_view(&notice))))
+}
+
+/// `PATCH /notices/{id}`: edit a notice's title, body, and audience.
+///
+/// # Errors
+///
+/// Returns `403` for a non-administrator, `404` for an unknown notice, and
+/// `422` for invalid fields.
+#[utoipa::path(
+    patch,
+    path = "/api/v1/notices/{id}",
+    operation_id = "updateNotice",
+    request_body = UpdateNotice,
+    params(("id" = String, description = "The notice id")),
+    responses((status = 200, body = NoticeView), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 404, description = "not found"), (status = 422, description = "validation"))
+)]
+pub async fn update_notice(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<UpdateNotice>,
+) -> Result<Json<NoticeView>, ApiError> {
+    actor.require(Permission::NoticeUpdate)?;
+    let id: NoticeId = id.parse().map_err(ApiError::from)?;
+    let audience = parse_notice_audience(&request.audience, &request.users)?;
+    let notice = state
+        .platform
+        .update_notice(id, request.title, request.body, audience)
+        .await
+        .map_err(ApiError::from)?;
+    Ok(Json(notice_view(&notice)))
 }
 
 /// `POST /notices/{id}/dismiss`: dismiss a notice for the caller.
@@ -2729,12 +2761,38 @@ fn credential_view(credential: &ApiCredential) -> CredentialView {
     }
 }
 
+fn parse_notice_audience(audience: &str, users: &[String]) -> Result<NoticeAudience, ApiError> {
+    match audience {
+        "all" => Ok(NoticeAudience::All),
+        "admins" => Ok(NoticeAudience::Admins),
+        "users" => Ok(NoticeAudience::Users(
+            users
+                .iter()
+                .map(|text| {
+                    text.parse::<UserId>()
+                        .map_err(|_| ApiError::bad_request("malformed user id"))
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+        )),
+        other => {
+            Err(DomainError::validation("audience", format!("unknown audience `{other}`")).into())
+        }
+    }
+}
+
 fn notice_view(notice: &Notice) -> NoticeView {
+    let (audience, users) = match notice.audience() {
+        NoticeAudience::All => ("all", Vec::new()),
+        NoticeAudience::Admins => ("admins", Vec::new()),
+        NoticeAudience::Users(users) => ("users", users.iter().map(ToString::to_string).collect()),
+    };
     NoticeView {
         id: notice.id().to_string(),
         title: notice.title().to_owned(),
         body: notice.body().to_owned(),
         active: notice.is_active(),
+        audience: audience.to_owned(),
+        users,
     }
 }
 
@@ -2989,7 +3047,10 @@ pub fn router() -> Router<AppState> {
             "/api/v1/notices",
             route_get(list_notices).post(create_notice),
         )
-        .route("/api/v1/notices/{id}", delete(delete_notice))
+        .route(
+            "/api/v1/notices/{id}",
+            axum::routing::patch(update_notice).delete(delete_notice),
+        )
         .route("/api/v1/notices/{id}/dismiss", route_post(dismiss_notice))
         .route(
             "/api/v1/email/templates",
@@ -3091,6 +3152,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
             revoke_credential,
             list_notices,
             create_notice,
+            update_notice,
             dismiss_notice,
             delete_notice,
             list_email_templates,

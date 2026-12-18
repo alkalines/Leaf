@@ -10289,6 +10289,56 @@
             "description": "not found"
           }
         }
+      },
+      "patch": {
+        "tags": [],
+        "summary": "`PATCH /notices/{id}`: edit a notice's title, body, and audience.",
+        "description": "# Errors\n\nReturns `403` for a non-administrator, `404` for an unknown notice, and\n`422` for invalid fields.",
+        "operationId": "updateNotice",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The notice id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateNotice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoticeView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "no session"
+          },
+          "403": {
+            "description": "refused"
+          },
+          "404": {
+            "description": "not found"
+          },
+          "422": {
+            "description": "validation"
+          }
+        }
       }
     },
     "/api/v1/notices/{id}/dismiss": {
@@ -34634,12 +34684,18 @@
           "id",
           "title",
           "body",
-          "active"
+          "active",
+          "audience",
+          "users"
         ],
         "properties": {
           "active": {
             "type": "boolean",
             "description": "Whether the notice is active."
+          },
+          "audience": {
+            "type": "string",
+            "description": "`all`, `admins`, or `users`."
           },
           "body": {
             "type": "string",
@@ -34652,6 +34708,13 @@
           "title": {
             "type": "string",
             "description": "The title."
+          },
+          "users": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Target account ids for `users`."
           }
         }
       },
@@ -38526,12 +38589,18 @@
                 "id",
                 "title",
                 "body",
-                "active"
+                "active",
+                "audience",
+                "users"
               ],
               "properties": {
                 "active": {
                   "type": "boolean",
                   "description": "Whether the notice is active."
+                },
+                "audience": {
+                  "type": "string",
+                  "description": "`all`, `admins`, or `users`."
                 },
                 "body": {
                   "type": "string",
@@ -38544,6 +38613,13 @@
                 "title": {
                   "type": "string",
                   "description": "The title."
+                },
+                "users": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Target account ids for `users`."
                 }
               }
             },
@@ -46697,6 +46773,35 @@
             "format": "int64",
             "description": "A new upload size limit in bytes.",
             "minimum": 0
+          }
+        }
+      },
+      "UpdateNotice": {
+        "type": "object",
+        "description": "What an administrator sends to edit a notice.",
+        "required": [
+          "title",
+          "body"
+        ],
+        "properties": {
+          "audience": {
+            "type": "string",
+            "description": "`all`, `admins`, or `users`."
+          },
+          "body": {
+            "type": "string",
+            "description": "The body."
+          },
+          "title": {
+            "type": "string",
+            "description": "The title."
+          },
+          "users": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Target account ids for `users`."
           }
         }
       },

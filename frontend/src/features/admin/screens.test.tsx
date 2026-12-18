@@ -842,6 +842,88 @@ describe("the admin platform screen", () => {
       users: [plain.id],
     })
   })
+
+  it("edits an existing notice", async () => {
+    let updatedBody: Record<string, unknown> | undefined
+
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/users", () => json(page([admin, plain])))
+    panel.on("GET /api/v1/plans/vps", () => json(page([])))
+    panel.on("GET /api/v1/plans/user", () => json(page([])))
+    panel.on("GET /api/v1/api-credentials", () => json([]))
+    panel.on("GET /api/v1/notices", () =>
+      json(
+        page([
+          {
+            id: "notice-1",
+            title: "Heads up",
+            body: "Read me",
+            active: true,
+            audience: "all",
+            users: [],
+          },
+        ]),
+      ),
+    )
+    panel.on("GET /api/v1/email/templates", () => json([]))
+    panel.on("GET /api/v1/email/settings", () => json(null))
+    panel.on("GET /api/v1/virtai/settings", () => json(null))
+    panel.on("GET /api/v1/recipes", () => json(page([])))
+    panel.on("GET /api/v1/hooks", () => json([]))
+    panel.on("PATCH /api/v1/notices/notice-1", async (request) => {
+      updatedBody = (await request.json()) as Record<string, unknown>
+
+      return json({
+        id: "notice-1",
+        title: "Updated",
+        body: "New body",
+        active: true,
+        audience: "users",
+        users: [plain.id],
+      })
+    })
+
+    renderApp("/admin/platform")
+
+    await screen.findByRole(
+      "heading",
+      { name: "Platform" },
+      { timeout: 30_000 },
+    )
+    const noticesSection = screen
+      .getByRole("heading", { name: "Notices" })
+      .closest("section")
+    expect(noticesSection).not.toBeNull()
+    const noticeForm = within(noticesSection as HTMLElement)
+    await userEvent.click(
+      await noticeForm.findByRole("button", { name: "Edit" }),
+    )
+    const title = noticeForm.getByLabelText("Title")
+    expect(title).toHaveValue("Heads up")
+    await userEvent.clear(title)
+    await userEvent.type(title, "Updated")
+    const body = noticeForm.getByLabelText("Body")
+    await userEvent.clear(body)
+    await userEvent.type(body, "New body")
+    await userEvent.click(noticeForm.getByLabelText("Audience"))
+    await userEvent.click(
+      await screen.findByRole("option", { name: "Selected users" }),
+    )
+    await userEvent.click(await noticeForm.findByLabelText("user@example.com"))
+    await userEvent.click(
+      noticeForm.getByRole("button", { name: "Save notice" }),
+    )
+
+    await waitFor(() => {
+      expect(updatedBody).toBeDefined()
+    })
+    expect(updatedBody).toEqual({
+      title: "Updated",
+      body: "New body",
+      audience: "users",
+      users: [plain.id],
+    })
+  })
 })
 
 describe("the security settings screen", () => {

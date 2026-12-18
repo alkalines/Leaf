@@ -458,6 +458,29 @@ impl PlatformService {
         Ok(notice)
     }
 
+    /// Edit a notice's title, body, and audience.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown notice and
+    /// [`DomainError::Validation`] for a blank title or body.
+    pub async fn update_notice(
+        &self,
+        id: NoticeId,
+        title: String,
+        body: String,
+        audience: NoticeAudience,
+    ) -> Result<Notice, DomainError> {
+        let mut notice = self
+            .notices
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("notice"))?;
+        notice.edit(title, body, audience)?;
+        self.notices.update(&notice).await?;
+        Ok(notice)
+    }
+
     /// Every notice.
     ///
     /// # Errors

@@ -6537,6 +6537,10 @@ export type NoticeView = {
    */
   active: boolean;
   /**
+   * `all`, `admins`, or `users`.
+   */
+  audience: string;
+  /**
    * The body.
    */
   body: string;
@@ -6548,6 +6552,10 @@ export type NoticeView = {
    * The title.
    */
   title: string;
+  /**
+   * Target account ids for `users`.
+   */
+  users: Array<string>;
 };
 
 /**
@@ -9245,6 +9253,10 @@ export type PageOfNoticeView = {
      */
     active: boolean;
     /**
+     * `all`, `admins`, or `users`.
+     */
+    audience: string;
+    /**
      * The body.
      */
     body: string;
@@ -9256,6 +9268,10 @@ export type PageOfNoticeView = {
      * The title.
      */
     title: string;
+    /**
+     * Target account ids for `users`.
+     */
+    users: Array<string>;
   }>;
   /**
    * Where this page sits in the whole.
@@ -14842,6 +14858,28 @@ export type UpdateNode = {
    * A new upload size limit in bytes.
    */
   upload_size_bytes?: number | null;
+};
+
+/**
+ * What an administrator sends to edit a notice.
+ */
+export type UpdateNotice = {
+  /**
+   * `all`, `admins`, or `users`.
+   */
+  audience?: string;
+  /**
+   * The body.
+   */
+  body: string;
+  /**
+   * The title.
+   */
+  title: string;
+  /**
+   * Target account ids for `users`.
+   */
+  users?: Array<string>;
 };
 
 /**
@@ -23915,6 +23953,44 @@ export type DeleteNoticeResponses = {
 
 export type DeleteNoticeResponse =
   DeleteNoticeResponses[keyof DeleteNoticeResponses];
+
+export type UpdateNoticeData = {
+  body: UpdateNotice;
+  path: {
+    /**
+     * The notice id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/notices/{id}";
+};
+
+export type UpdateNoticeErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type UpdateNoticeResponses = {
+  200: NoticeView;
+};
+
+export type UpdateNoticeResponse =
+  UpdateNoticeResponses[keyof UpdateNoticeResponses];
 
 export type DismissNoticeData = {
   body?: never;

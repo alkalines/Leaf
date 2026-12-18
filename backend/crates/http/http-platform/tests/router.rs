@@ -690,3 +690,178 @@ async fn notices_reach_addressed_users_and_dismissal_is_per_user() {
         Vec::<String>::new()
     );
 }
+
+#[tokio::test]
+async fn editing_a_notice_updates_what_addressed_users_see() {
+    let harness = Harness::new(NodeId::new());
+    let app = app(&harness);
+    let root_account = harness
+        .state
+        .auth
+        .register("root@example.com", "pw")
+        .await
+        .expect("registers");
+    harness.grant_root_admin(root_account.id()).await;
+    let first = harness
+        .state
+        .auth
+        .register("first@example.com", "pw")
+        .await
+        .expect("registers");
+    let second = harness
+        .state
+        .auth
+        .register("second@example.com", "pw")
+        .await
+        .expect("registers");
+    let root = login(&app, "root@example.com", "pw").await;
+    let first_cookie = login(&app, "first@example.com", "pw").await;
+    let second_cookie = login(&app, "second@example.com", "pw").await;
+
+    let created = call(
+        &app,
+        "POST",
+        "/api/v1/notices",
+        ("cookie", &root),
+        Some(serde_json::json!({
+            "title": "Old title",
+            "body": "Old body",
+            "audience": "users",
+            "users": [first.id().to_string()]
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let created = json(created).await;
+    let id = created["id"].as_str().expect("an id").to_owned();
+    assert_eq!(created["audience"], "users");
+    assert_eq!(
+        created["users"],
+        serde_json::json!([first.id().to_string()])
+    );
+    assert_eq!(notice_titles(&app, &first_cookie).await, ["Old title"]);
+    assert_eq!(
+        notice_titles(&app, &second_cookie).await,
+        Vec::<String>::new()
+    );
+
+    let updated = call(
+        &app,
+        "PATCH",
+        &format!("/api/v1/notices/{id}"),
+        ("cookie", &root),
+        Some(serde_json::json!({
+            "title": "New title",
+            "body": "New body",
+            "audience": "users",
+            "users": [second.id().to_string()]
+        })),
+    )
+    .await;
+    assert_eq!(updated.status(), StatusCode::OK);
+    let updated = json(updated).await;
+    assert_eq!(updated["title"], "New title");
+    assert_eq!(updated["body"], "New body");
+    assert_eq!(updated["audience"], "users");
+    assert_eq!(
+        updated["users"],
+        serde_json::json!([second.id().to_string()])
+    );
+    assert_eq!(
+        notice_titles(&app, &first_cookie).await,
+        Vec::<String>::new()
+    );
+    assert_eq!(notice_titles(&app, &second_cookie).await, ["New title"]);
+
+    let for_everyone = call(
+        &app,
+        "PATCH",
+        &format!("/api/v1/notices/{id}"),
+        ("cookie", &root),
+        Some(serde_json::json!({
+            "title": "Everyone",
+            "body": "For all",
+            "audience": "all"
+        })),
+    )
+    .await;
+    assert_eq!(for_everyone.status(), StatusCode::OK);
+    assert_eq!(notice_titles(&app, &first_cookie).await, ["Everyone"]);
+}
+
+#[tokio::test]
+async fn editing_a_notice_requires_admin_and_valid_fields() {
+    let harness = Harness::new(NodeId::new());
+    let app = app(&harness);
+    let root_account = harness
+        .state
+        .auth
+        .register("root@example.com", "pw")
+        .await
+        .expect("registers");
+    harness.grant_root_admin(root_account.id()).await;
+    harness
+        .state
+        .auth
+        .register("member@example.com", "pw")
+        .await
+        .expect("registers");
+    let root = login(&app, "root@example.com", "pw").await;
+    let member_cookie = login(&app, "member@example.com", "pw").await;
+
+    let created = call(
+        &app,
+        "POST",
+        "/api/v1/notices",
+        ("cookie", &root),
+        Some(serde_json::json!({
+            "title": "Original",
+            "body": "Body"
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let id = json(created).await["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+
+    let refused = call(
+        &app,
+        "PATCH",
+        &format!("/api/v1/notices/{id}"),
+        ("cookie", &member_cookie),
+        Some(serde_json::json!({
+            "title": "Hijack",
+            "body": "Body"
+        })),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+
+    let invalid = call(
+        &app,
+        "PATCH",
+        &format!("/api/v1/notices/{id}"),
+        ("cookie", &root),
+        Some(serde_json::json!({
+            "title": " ",
+            "body": "Body"
+        })),
+    )
+    .await;
+    assert_eq!(invalid.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let missing = call(
+        &app,
+        "PATCH",
+        "/api/v1/notices/00000000-0000-4000-8000-000000000000",
+        ("cookie", &root),
+        Some(serde_json::json!({
+            "title": "Title",
+            "body": "Body"
+        })),
+    )
+    .await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+}

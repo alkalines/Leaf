@@ -1620,6 +1620,9 @@ import type {
   UpdateNodeData,
   UpdateNodeErrors,
   UpdateNodeResponses,
+  UpdateNoticeData,
+  UpdateNoticeErrors,
+  UpdateNoticeResponses,
   UpdateOrganizationData,
   UpdateOrganizationErrors,
   UpdateOrganizationMemberData,
@@ -6934,6 +6937,30 @@ export const deleteNotice = <ThrowOnError extends boolean = false>(
     DeleteNoticeErrors,
     ThrowOnError
   >({ url: "/api/v1/notices/{id}", ...options });
+
+/**
+ * `PATCH /notices/{id}`: edit a notice's title, body, and audience.
+ *
+ * # Errors
+ *
+ * Returns `403` for a non-administrator, `404` for an unknown notice, and
+ * `422` for invalid fields.
+ */
+export const updateNotice = <ThrowOnError extends boolean = false>(
+  options: Options<UpdateNoticeData, ThrowOnError>,
+): RequestResult<UpdateNoticeResponses, UpdateNoticeErrors, ThrowOnError> =>
+  (options.client ?? client).patch<
+    UpdateNoticeResponses,
+    UpdateNoticeErrors,
+    ThrowOnError
+  >({
+    url: "/api/v1/notices/{id}",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  });
 
 /**
  * `POST /notices/{id}/dismiss`: dismiss a notice for the caller.
