@@ -10,19 +10,25 @@ import {
   FieldTitle,
 } from "@/components/ui/field"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+import { useTranslation } from "@/lib/i18n"
 
 export type AppearanceProps = {
   className?: string
 }
 
 const OPTIONS = [
-  { value: "system", label: "System", icon: Monitor },
-  { value: "light", label: "Light", icon: Sun },
-  { value: "dark", label: "Dark", icon: Moon },
+  {
+    value: "system",
+    labelKey: "settings.appearance.system",
+    icon: Monitor,
+  },
+  { value: "light", labelKey: "settings.appearance.light", icon: Sun },
+  { value: "dark", labelKey: "settings.appearance.dark", icon: Moon },
 ] as const
 
 /// Appearance selector backed by `next-themes` and the account preference.
 export function Appearance({ className }: AppearanceProps) {
+  const { t } = useTranslation()
   const { theme, setTheme, themes = [], forcedTheme } = useTheme()
   const [mounted, setMounted] = useState(false)
 
@@ -41,11 +47,13 @@ export function Appearance({ className }: AppearanceProps) {
 
   return (
     <div>
-      <h2 className="mb-3 text-sm font-semibold">Appearance</h2>
+      <h2 className="mb-3 text-sm font-semibold">
+        {t("settings.appearance.title")}
+      </h2>
       <Card className={cn(className)}>
         <CardContent>
           <Field>
-            <FieldLabel>Theme</FieldLabel>
+            <FieldLabel>{t("settings.appearance.theme")}</FieldLabel>
             <RadioGroup
               value={current}
               onValueChange={choose}
@@ -64,7 +72,7 @@ export function Appearance({ className }: AppearanceProps) {
                         <div className="flex items-center justify-between gap-2">
                           <FieldTitle>
                             <Icon className="size-4 text-muted-foreground" />
-                            {option.label}
+                            {t(option.labelKey)}
                           </FieldTitle>
                           <RadioGroupItem
                             value={option.value}

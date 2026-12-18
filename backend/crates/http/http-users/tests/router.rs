@@ -647,3 +647,54 @@ async fn profile_avatar_requires_uploads_enabled_and_clears_with_null() {
     .await;
     assert_eq!(unsupported.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }
+
+#[tokio::test]
+async fn a_profile_language_is_saved_and_a_malformed_tag_keeps_the_previous_one() {
+    let harness = Harness::new(NodeId::new());
+    let app = app(&harness);
+    harness
+        .state
+        .auth
+        .register("owner@example.com", "pw")
+        .await
+        .expect("registers");
+    let cookie = login(&app, "owner@example.com", "pw").await;
+
+    let saved = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri("/api/v1/users/me")
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"language":"pt-BR"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(saved.status(), StatusCode::OK);
+    assert_eq!(json(saved).await["language"], "pt-BR");
+
+    let rejected = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri("/api/v1/users/me")
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"language":"portuguese"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(rejected.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let current = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/users/me")
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(json(current).await["language"], "pt-BR");
+}

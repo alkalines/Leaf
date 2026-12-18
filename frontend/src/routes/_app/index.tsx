@@ -11,12 +11,14 @@ import {
 import { Badge, serverStatusTone } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { keys, toApiError } from "@/lib/api"
+import { useTranslation } from "@/lib/i18n"
 
 export const Route = createFileRoute("/_app/")({
   component: Dashboard,
 })
 
 function Dashboard() {
+  const { t } = useTranslation()
   const servers = useQuery({
     queryKey: keys.servers,
     queryFn: async () => {
@@ -54,36 +56,36 @@ function Dashboard() {
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
-        title="Dashboard"
-        description="A quick view of your servers and notifications."
+        title={t("dashboard.title")}
+        description={t("dashboard.description")}
       />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
-          label="Servers up"
+          label={t("dashboard.serversUp")}
           value={running}
-          hint={`${items.length} total`}
+          hint={t("dashboard.total", { count: items.length })}
           icon={CirclePlay}
           tone="success"
         />
         <StatCard
-          label="Errors"
+          label={t("dashboard.errors")}
           value={failing}
-          hint="Servers reporting errors"
+          hint={t("dashboard.errorHint")}
           icon={TriangleAlert}
           tone="destructive"
         />
         <StatCard
-          label="Stopped"
+          label={t("dashboard.stopped")}
           value={stopped}
-          hint="Servers powered off"
+          hint={t("dashboard.stoppedHint")}
           icon={Square}
           tone="neutral"
         />
         <StatCard
-          label="Notifications"
+          label={t("dashboard.notifications")}
           value={activeNotices}
-          hint={`${notices.data?.length ?? 0} notices`}
+          hint={t("dashboard.notices", { count: notices.data?.length ?? 0 })}
           icon={Bell}
           tone="info"
         />
@@ -92,24 +94,26 @@ function Dashboard() {
       <Surface className="flex flex-col gap-4 p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex flex-col gap-1">
-            <h2 className="text-sm font-medium">Recent servers</h2>
+            <h2 className="text-sm font-medium">
+              {t("dashboard.recentServers")}
+            </h2>
             <p className="text-sm text-muted-foreground">
-              Open one to power it or attach a console.
+              {t("dashboard.recentDescription")}
             </p>
           </div>
           <Button variant="outline" size="sm" asChild>
-            <Link to="/servers">View servers</Link>
+            <Link to="/servers">{t("dashboard.viewServers")}</Link>
           </Button>
         </div>
 
         {items.length === 0 ? (
           <EmptyState
             icon={Server}
-            title="No servers yet"
-            description="Create a server to see it here and manage its power, console, and lifecycle."
+            title={t("dashboard.emptyTitle")}
+            description={t("dashboard.emptyDescription")}
             action={
               <Button size="sm" asChild>
-                <Link to="/servers">Create a server</Link>
+                <Link to="/servers">{t("dashboard.createServer")}</Link>
               </Button>
             }
           />

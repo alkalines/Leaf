@@ -26,6 +26,7 @@ import {
   isChallengeView,
   useLogin,
 } from "@/features/sessions/hooks"
+import { useTranslation } from "@/lib/i18n"
 import { storeChallengeToken } from "./two-factor/challenge-storage"
 
 export type SignInProps = {
@@ -37,6 +38,7 @@ export type SignInProps = {
 export function SignIn({ className, redirectTo }: SignInProps) {
   const navigate = useNavigate()
   const login = useLogin()
+  const { t } = useTranslation()
   const providers = useQuery({
     queryKey: ["sso", "sign-in-providers"],
     queryFn: async () => {
@@ -103,7 +105,7 @@ export function SignIn({ className, redirectTo }: SignInProps) {
   return (
     <Card className={cn("w-full max-w-sm", className)}>
       <CardHeader>
-        <h1 className="text-xl font-semibold">Sign in</h1>
+        <h1 className="text-xl font-semibold">{t("auth.signIn.title")}</h1>
       </CardHeader>
 
       <CardContent>
@@ -111,7 +113,9 @@ export function SignIn({ className, redirectTo }: SignInProps) {
           <form onSubmit={submit} noValidate>
             <FieldGroup>
               <Field>
-                <FieldLabel htmlFor="identifier">Email or username</FieldLabel>
+                <FieldLabel htmlFor="identifier">
+                  {t("auth.signIn.identifier")}
+                </FieldLabel>
                 <Input
                   id="identifier"
                   name="identifier"
@@ -126,7 +130,9 @@ export function SignIn({ className, redirectTo }: SignInProps) {
               </Field>
 
               <Field>
-                <FieldLabel htmlFor="password">Password</FieldLabel>
+                <FieldLabel htmlFor="password">
+                  {t("auth.signIn.password")}
+                </FieldLabel>
                 <InputGroup>
                   <InputGroupInput
                     id="password"
@@ -142,10 +148,14 @@ export function SignIn({ className, redirectTo }: SignInProps) {
                     <InputGroupButton
                       size="icon-xs"
                       aria-label={
-                        isPasswordVisible ? "Hide password" : "Show password"
+                        isPasswordVisible
+                          ? t("auth.signIn.hidePassword")
+                          : t("auth.signIn.showPassword")
                       }
                       title={
-                        isPasswordVisible ? "Hide password" : "Show password"
+                        isPasswordVisible
+                          ? t("auth.signIn.hidePassword")
+                          : t("auth.signIn.showPassword")
                       }
                       onClick={() =>
                         setIsPasswordVisible((visible) => !visible)
@@ -172,7 +182,7 @@ export function SignIn({ className, redirectTo }: SignInProps) {
                     htmlFor="rememberMe"
                     className="cursor-pointer text-sm font-normal"
                   >
-                    Remember me
+                    {t("auth.signIn.rememberMe")}
                   </FieldLabel>
                 </div>
               </Field>
@@ -190,14 +200,14 @@ export function SignIn({ className, redirectTo }: SignInProps) {
               ) : null}
 
               <Button type="submit" disabled={login.isPending}>
-                Sign in
+                {t("auth.signIn.submit")}
               </Button>
             </FieldGroup>
           </form>
 
           {availableProviders.length > 0 ? (
             <>
-              <FieldSeparator>OR</FieldSeparator>
+              <FieldSeparator>{t("auth.signIn.or")}</FieldSeparator>
               <div className="flex flex-col gap-3">
                 {availableProviders.map((provider) => (
                   <Button
@@ -206,7 +216,7 @@ export function SignIn({ className, redirectTo }: SignInProps) {
                     variant="outline"
                     onClick={() => signInWithProvider(provider.provider_id)}
                   >
-                    Continue with {provider.provider_id}
+                    {t("auth.signIn.continueWith")} {provider.provider_id}
                   </Button>
                 ))}
               </div>
@@ -219,13 +229,13 @@ export function SignIn({ className, redirectTo }: SignInProps) {
             to="/auth/forgot-password"
             className="self-center text-sm underline-offset-4 hover:underline"
           >
-            Forgot password?
+            {t("auth.signIn.forgotPassword")}
           </Link>
 
           <FieldDescription className="text-center">
-            Need to create an account?{" "}
+            {t("auth.signIn.needAccount")}{" "}
             <Link to="/auth/sign-up" className="underline underline-offset-4">
-              Sign up
+              {t("auth.signIn.signUp")}
             </Link>
           </FieldDescription>
         </div>

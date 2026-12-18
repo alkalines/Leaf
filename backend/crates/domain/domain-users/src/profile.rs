@@ -47,8 +47,9 @@ impl ProfilePreferences {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::Validation`] for an unknown timezone, a blank
-    /// language or display name, or an appearance mode outside the set.
+    /// Returns [`DomainError::Validation`] for an unknown timezone, a
+    /// malformed language tag, a blank display name, or an appearance mode
+    /// outside the set.
     pub fn new(
         display_name: Option<String>,
         language: Option<String>,
@@ -81,7 +82,7 @@ impl ProfilePreferences {
         }
 
         if let Some(language) = language.as_deref()
-            && (language.trim().is_empty() || !language.is_ascii())
+            && !valid_language_tag(language)
         {
             return Err(DomainError::validation("language", "unknown"));
         }
@@ -153,6 +154,47 @@ impl ProfilePreferences {
     }
 }
 
+/// Whether a language tag matches the allowed BCP 47 subset: a two- or
+/// three-letter language, an optional Titlecase script, and an optional
+/// uppercase region or three-digit area code.
+fn valid_language_tag(tag: &str) -> bool {
+    let mut parts = tag.split('-');
+    let Some(language) = parts.next() else {
+        return false;
+    };
+    if !(2..=3).contains(&language.len()) || !language.bytes().all(|byte| byte.is_ascii_lowercase())
+    {
+        return false;
+    }
+
+    let mut script_seen = false;
+    let mut region_seen = false;
+    for part in parts {
+        let bytes = part.as_bytes();
+        let is_script = !script_seen
+            && !region_seen
+            && bytes.len() == 4
+            && bytes[0].is_ascii_uppercase()
+            && bytes[1..].iter().all(u8::is_ascii_lowercase);
+        if is_script {
+            script_seen = true;
+            continue;
+        }
+
+        let is_region = !region_seen
+            && ((bytes.len() == 2 && bytes.iter().all(u8::is_ascii_uppercase))
+                || (bytes.len() == 3 && bytes.iter().all(u8::is_ascii_digit)));
+        if is_region {
+            region_seen = true;
+            continue;
+        }
+
+        return false;
+    }
+
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -213,5 +255,27 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_valid_language_tag_is_accepted() {
+        for tag in ["en-US", "pt-BR", "es-419", "zh-Hant-TW", "fil"] {
+            assert!(
+                ProfilePreferences::new(None, Some(tag.to_owned()), None, None).is_ok(),
+                "{tag} should be accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn a_malformed_language_tag_is_rejected() {
+        for tag in ["portuguese", "pt_BR", "pt-br", "en-US-extra", "pt-BR-x"] {
+            let error = ProfilePreferences::new(None, Some(tag.to_owned()), None, None)
+                .expect_err("not a language tag");
+            assert!(
+                matches!(error, DomainError::Validation { .. }),
+                "{tag}: {error}"
+            );
+        }
     }
 }

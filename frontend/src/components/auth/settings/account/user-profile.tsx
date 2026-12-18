@@ -6,10 +6,18 @@ import { Card, CardContent, CardFooter } from "@/components/ui/card"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import {
   errorMessage,
   useSession,
   useUpdateMe,
 } from "@/features/sessions/hooks"
+import { useLanguage } from "@/lib/i18n"
 import { ChangeAvatar } from "./change-avatar"
 
 export type UserProfileProps = {
@@ -20,15 +28,14 @@ export type UserProfileProps = {
 export function UserProfile({ className }: UserProfileProps) {
   const session = useSession()
   const update = useUpdateMe()
+  const { t, locale, languages, setLanguage } = useLanguage()
   const account = session.data
   const [displayName, setDisplayName] = useState("")
-  const [language, setLanguage] = useState("")
   const [timezone, setTimezone] = useState("")
 
   useEffect(() => {
     if (!account) return
     setDisplayName(account.display_name ?? "")
-    setLanguage(account.language ?? "")
     setTimezone(account.timezone ?? "")
   }, [account])
 
@@ -37,10 +44,9 @@ export function UserProfile({ className }: UserProfileProps) {
     try {
       await update.mutateAsync({
         displayName: displayName.trim() || null,
-        language: language.trim() || null,
         timezone: timezone.trim() || null,
       })
-      toast.success("Profile updated.")
+      toast.success(t("settings.profile.updated"))
     } catch (error) {
       toast.error(errorMessage(error))
     }
@@ -48,14 +54,16 @@ export function UserProfile({ className }: UserProfileProps) {
 
   return (
     <div>
-      <h2 className="mb-3 text-sm font-semibold">Profile</h2>
+      <h2 className="mb-3 text-sm font-semibold">
+        {t("settings.profile.title")}
+      </h2>
       <Card className={cn(className)}>
         <form onSubmit={submit}>
           <CardContent className="flex flex-col gap-6">
             <ChangeAvatar />
             <Field>
               <FieldLabel htmlFor="profile-display-name">
-                Display name
+                {t("settings.profile.displayName")}
               </FieldLabel>
               <Input
                 id="profile-display-name"
@@ -68,23 +76,37 @@ export function UserProfile({ className }: UserProfileProps) {
             </Field>
             {account?.email && (
               <Field>
-                <FieldLabel htmlFor="profile-email">Email</FieldLabel>
+                <FieldLabel htmlFor="profile-email">
+                  {t("settings.profile.email")}
+                </FieldLabel>
                 <Input id="profile-email" value={account.email} disabled />
               </Field>
             )}
             <Field>
-              <FieldLabel htmlFor="profile-language">Language</FieldLabel>
-              <Input
-                id="profile-language"
-                autoComplete="language"
-                placeholder="en-US"
-                value={language}
+              <FieldLabel htmlFor="profile-language">
+                {t("settings.profile.language")}
+              </FieldLabel>
+              <Select
+                value={locale}
+                onValueChange={(value) => void setLanguage(value)}
                 disabled={!account || update.isPending}
-                onChange={(event) => setLanguage(event.target.value)}
-              />
+              >
+                <SelectTrigger id="profile-language" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {languages.map((language) => (
+                    <SelectItem key={language.code} value={language.code}>
+                      {language.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </Field>
             <Field>
-              <FieldLabel htmlFor="profile-timezone">Timezone</FieldLabel>
+              <FieldLabel htmlFor="profile-timezone">
+                {t("settings.profile.timezone")}
+              </FieldLabel>
               <Input
                 id="profile-timezone"
                 autoComplete="off"
@@ -101,7 +123,7 @@ export function UserProfile({ className }: UserProfileProps) {
               size="sm"
               disabled={!account || update.isPending}
             >
-              Save changes
+              {t("settings.profile.save")}
             </Button>
           </CardFooter>
         </form>

@@ -4,6 +4,7 @@ import type { ReactNode } from "react"
 import { OrganizationSwitcher } from "@/components/auth/organization/organization-switcher"
 import { UserButton } from "@/components/auth/user/user-button"
 import { BrandingFooter, Brandmark } from "@/lib/branding"
+import { useTranslation } from "@/lib/i18n"
 
 const navClass =
   "flex shrink-0 items-center gap-2 rounded-md px-2 py-1.5 text-sm whitespace-nowrap text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[status=active]:bg-muted data-[status=active]:font-medium data-[status=active]:text-foreground"
@@ -12,6 +13,8 @@ const navClass =
 /// with the brand home link, primary navigation and the organization switcher
 /// at the bottom, a topbar with the icon-only account menu, and the page body.
 export function AppShell({ children }: { children: ReactNode }) {
+  const { t } = useTranslation()
+
   return (
     <div className="flex min-h-dvh flex-col bg-background md:flex-row">
       <aside className="sticky top-0 z-30 flex shrink-0 flex-col gap-2 border-b bg-sidebar p-2 text-sidebar-foreground md:h-dvh md:w-60 md:border-r md:border-b-0 md:p-3">
@@ -23,16 +26,16 @@ export function AppShell({ children }: { children: ReactNode }) {
         </Link>
 
         <nav
-          aria-label="Main"
+          aria-label={t("shell.nav.label")}
           className="no-scrollbar flex items-center gap-1 overflow-x-auto md:flex-col md:items-stretch md:overflow-visible"
         >
           <Link to="/servers" className={navClass}>
             <Server className="size-4" />
-            Servers
+            {t("shell.nav.servers")}
           </Link>
           <Link to="/settings/account" className={navClass}>
             <Settings className="size-4" />
-            Settings
+            {t("shell.nav.settings")}
           </Link>
         </nav>
 
