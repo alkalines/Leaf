@@ -60,6 +60,25 @@ pub struct ApiConfig {
     pub installer_egg_catalog_file: String,
     /// The maximum number of tasks one schedule may hold.
     pub schedule_task_limit: u32,
+    /// The panel environment (`production`, `local`, ...).
+    pub environment: String,
+    /// Whether debug mode is enabled.
+    pub debug: bool,
+    /// Optional secret that protects the public health endpoint.
+    pub health_secret: Option<String>,
+    /// The oldest node software version accepted by the health checks.
+    pub minimum_node_version: String,
+    /// The oldest runtime version accepted by the health checks.
+    pub minimum_runtime_version: String,
+    /// Runtime extensions the health checks require.
+    pub required_extensions: Vec<String>,
+    /// How long the scheduler may stay silent before health fails, in seconds.
+    pub scheduler_window_seconds: i64,
+    /// The lowest acceptable free disk percentage.
+    pub disk_free_percent_threshold: u8,
+    /// Where the panel keeps data, the installation marker, and the scheduler
+    /// heartbeat.
+    pub data_dir: String,
     /// Outbound mail settings.
     pub mail: MailConfig,
 }
@@ -108,6 +127,15 @@ impl Default for ApiConfig {
             installer_egg_catalog_file: "./data/egg-catalog.json".to_owned(),
             schedule_task_limit: 10,
             mail: MailConfig::default(),
+            environment: "production".to_owned(),
+            debug: false,
+            health_secret: None,
+            minimum_node_version: "0.0.0".to_owned(),
+            minimum_runtime_version: "0.0.0".to_owned(),
+            required_extensions: vec!["postgres".to_owned()],
+            scheduler_window_seconds: 300,
+            disk_free_percent_threshold: 5,
+            data_dir: "./data".to_owned(),
         }
     }
 }

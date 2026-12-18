@@ -18,6 +18,7 @@ testing = [
     "domain-sessions/fakes",
     "domain-settings/fakes",
     "domain-organizations/fakes",
+    "domain-ops/fakes",
     "domain-sso/fakes",
     "domain-media/fakes",
     "domain-storage/fakes",
@@ -54,6 +55,7 @@ app-mounts.workspace = true
 app-databases.workspace = true
 app-operations.workspace = true
 app-clustering.workspace = true
+app-ops.workspace = true
 app-platform.workspace = true
 app-installer.workspace = true
 app-dns.workspace = true
@@ -64,6 +66,7 @@ domain-eggs.workspace = true
 domain-platform.workspace = true
 domain-operations.workspace = true
 domain-notifications.workspace = true
+domain-ops.workspace = true
 domain-users.workspace = true
 domain-nodes.workspace = true
 domain-media.workspace = true

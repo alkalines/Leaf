@@ -23,6 +23,7 @@ use app_networking::NetworkingService;
 use app_nodes::NodeService;
 use app_notifications::NotificationService;
 use app_operations::OperationsService;
+use app_ops::health::{HealthPorts, HealthService};
 use app_organizations::OrganizationService;
 use app_platform::{PanelPorts, PanelService, PlatformService, ToolsService};
 use app_servers::{ScheduleService, ServerService};
@@ -69,6 +70,8 @@ use domain_notifications::fakes::{
 use domain_operations::fakes::{
     InMemoryAuditLogRepository, InMemoryMonitoringRepository, InMemoryTaskRepository,
 };
+use domain_ops::HealthConfig;
+use domain_ops::fakes::FakeHealthProbe;
 use domain_platform::ports::{
     InMemoryApiCredentialRepository, InMemoryBaremetalRepository, InMemoryEmailTemplateRepository,
     InMemoryHighAvailabilityRepository, InMemoryHookRepository, InMemoryImportSourceRepository,
@@ -249,6 +252,8 @@ pub struct Harness {
     pub users: Arc<InMemoryUserRepository>,
     /// The roles.
     pub roles: Arc<InMemoryRoleRepository>,
+    /// The health probe fake behind the health service.
+    pub health_probe: Arc<FakeHealthProbe>,
     /// The device sessions.
     pub sessions: Arc<InMemorySessionRepository>,
     /// The nodes.
@@ -678,10 +683,31 @@ impl Harness {
             },
             false,
         ));
+        let health_probe = Arc::new(FakeHealthProbe::healthy(fixed_clock.now()));
+        let health = Arc::new(HealthService::new(HealthPorts {
+            probe: health_probe.clone(),
+            nodes: nodes.clone(),
+            gateway: gateway.clone(),
+            roles: roles.clone(),
+            clock: clock.clone(),
+            config: HealthConfig {
+                environment: "production".to_owned(),
+                debug: false,
+                encryption_key_present: true,
+                panel_version: "0.1.0".to_owned(),
+                minimum_node_version: "1.0.0".to_owned(),
+                minimum_runtime_version: "1.0.0".to_owned(),
+                required_extensions: vec!["postgres".to_owned()],
+                scheduler_window_seconds: 300,
+                disk_free_percent_threshold: 5,
+            },
+        }));
         Self {
             state: AppState {
                 auth,
                 session_service,
+                health,
+                health_secret: None,
                 tools,
                 panel,
                 notifications: notifications.clone(),
@@ -725,6 +751,7 @@ impl Harness {
             users,
             roles,
             sessions,
+            health_probe,
             nodes,
             servers,
             jobs,

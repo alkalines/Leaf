@@ -265,6 +265,8 @@ pub enum Permission {
     PanelView,
     /// Change panel operations.
     PanelUpdate,
+    /// Read the panel health checks.
+    HealthView,
     /// Read import sources.
     ImportList,
     /// Read one import source.
@@ -487,6 +489,7 @@ impl Permission {
         Self::RecipeDelete,
         Self::PanelView,
         Self::PanelUpdate,
+        Self::HealthView,
         Self::ImportList,
         Self::ImportView,
         Self::ImportCreate,
@@ -668,6 +671,7 @@ impl Permission {
             Self::RecipeDelete => "recipe delete",
             Self::PanelView => "panel view",
             Self::PanelUpdate => "panel update",
+            Self::HealthView => "health view",
             Self::ImportList => "import list",
             Self::ImportView => "import view",
             Self::ImportCreate => "import create",

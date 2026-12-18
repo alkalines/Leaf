@@ -26,6 +26,7 @@ use app_networking::NetworkingService;
 use app_nodes::NodeService;
 use app_notifications::{NotificationService, PanelNotificationSettings};
 use app_operations::OperationsService;
+use app_ops::{HealthPorts, HealthService};
 use app_organizations::OrganizationService;
 use app_platform::{PanelPorts, PanelService, PlatformService, ToolsService};
 use app_servers::{ScheduleService, ServerService, StartupService};
@@ -37,6 +38,7 @@ use axum::http::{HeaderValue, Method, header};
 use crypto::{AeadCipher, Argon2Hasher, TotpCode};
 use domain_access::{AccessEvent, AccessEvents};
 use domain_notifications::Notifier;
+use domain_ops::HealthConfig;
 use domain_users::{ProfilePreferences, User};
 use jobs::ApalisJobQueue;
 use leaf_config::ApiConfig;
@@ -48,7 +50,7 @@ use leaf_kernel::id::{NodeId, RoleId, UserId};
 use panel_adapters::{
     AcmeChallenges, CertificateService, HttpEggCatalogSource, HttpUpdateSource,
     LdapDirectoryAuthenticator, PgDatabaseMaintenance, SmtpMailer, SqlxDatabaseHost,
-    SystemPanelHost,
+    SystemHealthProbe, SystemPanelHost,
 };
 use persistence::{
     DeviceSessionIssuer, PgActiveOrganizationStore, PgApiKeyRepository, PgAuditLogRepository,
@@ -143,6 +145,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
     document.merge(http_platform::document());
     document.merge(http_notifications::document());
     document.merge(http_installer::document());
+    document.merge(http_ops::document());
 
     document
 }
@@ -930,7 +933,7 @@ async fn build_state(
     let api_key_service = Arc::new(ApiKeyService::new(
         api_keys,
         users.clone(),
-        roles,
+        roles.clone(),
         organizations.clone(),
         Arc::clone(&clock),
         Arc::new(app_api_keys::Sha256SecretHasher),
@@ -969,6 +972,28 @@ async fn build_state(
     webhook_service.set_timeout(std::time::Duration::from_secs(u64::from(
         effective_panel_settings.webhook_timeout_seconds(),
     )));
+    let health = Arc::new(HealthService::new(HealthPorts {
+        probe: Arc::new(SystemHealthProbe::new(
+            connection.clone(),
+            &config.data_dir,
+            &config.pki_dir,
+        )),
+        nodes: nodes.clone(),
+        gateway: gateway.clone(),
+        roles: roles.clone(),
+        clock: Arc::clone(&clock),
+        config: HealthConfig {
+            environment: config.environment.clone(),
+            debug: config.debug,
+            encryption_key_present: !config.secret_key.trim().is_empty(),
+            panel_version: env!("CARGO_PKG_VERSION").to_owned(),
+            minimum_node_version: config.minimum_node_version.clone(),
+            minimum_runtime_version: config.minimum_runtime_version.clone(),
+            required_extensions: config.required_extensions.clone(),
+            scheduler_window_seconds: config.scheduler_window_seconds,
+            disk_free_percent_threshold: config.disk_free_percent_threshold,
+        },
+    }));
     let state = http_core::AppState {
         auth,
         session_service,
@@ -1011,6 +1036,8 @@ async fn build_state(
         api_keys: Some(api_key_service),
         installer: installer_service,
         clock,
+        health,
+        health_secret: config.health_secret.clone(),
     };
     state
         .apply_panel_settings(&effective_panel_settings)
@@ -1137,6 +1164,7 @@ fn app(
         .merge(http_operations::router())
         .merge(http_platform::router())
         .merge(http_eggs::router())
+        .merge(http_ops::router())
         .merge(http_mounts::router())
         .merge(http_notifications::router())
         .merge(http_installer::router())
@@ -1168,6 +1196,7 @@ fn app(
             ),
         )
         .merge(http_core::health_router())
+        .merge(http_ops::health_router())
         .merge(resources)
         .merge(openapi_router())
         .layer(

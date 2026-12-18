@@ -115,6 +115,13 @@ impl FakeNodeGateway {
         }
     }
 
+    /// Set the agent version this gateway reports.
+    #[must_use]
+    pub fn with_version(mut self, version: impl Into<String>) -> Self {
+        self.info.version = version.into();
+        self
+    }
+
     /// Set the memory limit reported by instance stats, in megabytes.
     ///
     /// # Panics

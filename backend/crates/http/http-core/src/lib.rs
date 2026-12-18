@@ -58,6 +58,10 @@ pub struct AppState {
     pub auth: Arc<AuthService>,
     /// Device sessions: tracking, expiry, renaming and revocation.
     pub session_service: Arc<app_auth::SessionService>,
+    /// Panel health checks.
+    pub health: Arc<app_ops::HealthService>,
+    /// Optional secret that protects the public health endpoint.
+    pub health_secret: Option<String>,
     /// `VirtAI` settings, containers, files, SFTP, and installers.
     pub tools: Arc<ToolsService>,
     /// Panel operations, notifications, and panel security settings.
