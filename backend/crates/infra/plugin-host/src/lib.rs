@@ -1,0 +1,25 @@
+//! Extension host: manifest discovery, archive import, lifecycle, and
+//! sandboxed WASI execution for panel extensions and language packs.
+
+pub mod archive;
+pub mod error;
+pub mod host;
+pub mod limits;
+pub mod manifest;
+pub mod ports;
+pub mod sandbox;
+pub mod state;
+pub mod status;
+
+pub use error::ExtensionError;
+pub use host::{ExtensionHost, HostConfig};
+pub use limits::HostLimits;
+pub use manifest::{
+    Capabilities, ExtensionCategory, ExtensionId, Manifest, SettingField, setting_env_key,
+    validate_http_host, validate_http_url, validate_update_source,
+};
+pub use ports::{
+    ExtensionArchiveFetcher, ExtensionHttpClient, ExtensionRegistrationHook, ExtensionUpdateSource,
+    FetchedArchive, HostPorts, NoArchiveFetcher, NoHttpClient, NoRegistrationHook, NoUpdateSource,
+};
+pub use status::{Extension, ExtensionStatus, LoadError, LoadReport, LoadedExtension};

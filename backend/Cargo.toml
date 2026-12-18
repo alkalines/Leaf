@@ -92,6 +92,7 @@ members = [
     "crates/domain/domain-installer",
     "crates/app/app-installer",
     "crates/http/http-installer",
+    "crates/infra/plugin-host",
 ]
 
 [workspace.package]
@@ -191,6 +192,7 @@ leaf-mailer = { path = "crates/infra/mailer" }
 crypto = { path = "crates/infra/crypto" }
 jobs = { path = "crates/infra/jobs" }
 panel-adapters = { path = "crates/infra/panel-adapters" }
+plugin-host = { path = "crates/infra/plugin-host" }
 http-core = { path = "crates/http/http-core" }
 http-access = { path = "crates/http/http-access" }
 http-settings = { path = "crates/http/http-settings" }
@@ -272,3 +274,8 @@ ldap3 = { version = "0.12.1", default-features = false, features = ["sync", "tls
 sysinfo = "0.40.5"
 instant-acme = "0.8.6"
 time = "0.3.44"
+semver = { version = "1.0.28", features = ["serde"] }
+tempfile = "3.27.0"
+wasmtime = { version = "51.0.2", default-features = false, features = ["cranelift", "runtime", "std", "wat"] }
+wasmtime-wasi = { version = "51.0.2", default-features = false, features = ["p1"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
