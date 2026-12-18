@@ -289,7 +289,8 @@ impl DatabaseService {
             return Err(DomainError::conflict("server database limit reached"));
         }
 
-        let host = self.select_host(&server, request.host_id).await?;
+        // Without random host selection, only hosts linked to the server's node are eligible.
+        let host = self.select_host(&server, request.host_id, false).await?;
         let host_count =
             u32::try_from(self.databases.list_by_host(host.id()).await?.len()).unwrap_or(u32::MAX);
         if host.is_full(host_count) {
@@ -525,6 +526,7 @@ impl DatabaseService {
         &self,
         server: &Server,
         requested: Option<DatabaseHostId>,
+        random_selection_enabled: bool,
     ) -> Result<DatabaseHost, DomainError> {
         let hosts = self.hosts.list().await?;
         if let Some(id) = requested {
@@ -532,37 +534,39 @@ impl DatabaseService {
                 .into_iter()
                 .find(|host| host.id() == id)
                 .ok_or_else(|| DomainError::not_found("database host"))?;
-            if !host.is_linked_to(server.node_id()) {
-                if host.is_global() {
-                    return Err(DomainError::conflict(
-                        "a global database host requires random host selection",
-                    ));
-                }
+            if host.is_eligible_for(server.node_id(), random_selection_enabled) {
+                return Ok(host);
+            }
+            if host.is_global() {
                 return Err(DomainError::conflict(
-                    "database host is not linked to the server's node",
+                    "a global database host requires random host selection",
                 ));
             }
-            return Ok(host);
+            return Err(DomainError::conflict(
+                "database host is not linked to the server's node",
+            ));
         }
 
-        let mut linked: Vec<DatabaseHost> = hosts
+        let mut eligible: Vec<DatabaseHost> = hosts
             .into_iter()
-            .filter(|host| host.is_linked_to(server.node_id()))
+            .filter(|host| host.is_eligible_for(server.node_id(), random_selection_enabled))
             .collect();
-        if linked.is_empty() {
+        if eligible.is_empty() {
             return Err(DomainError::conflict(
                 "no database host is linked to the server's node",
             ));
         }
-        linked.sort_by_key(DatabaseHost::id);
-        for host in linked {
+        eligible.sort_by_key(DatabaseHost::id);
+        for host in eligible {
             let count = u32::try_from(self.databases.list_by_host(host.id()).await?.len())
                 .unwrap_or(u32::MAX);
             if !host.is_full(count) {
                 return Ok(host);
             }
         }
-        Err(DomainError::conflict("every linked database host is full"))
+        Err(DomainError::conflict(
+            "every eligible database host is full",
+        ))
     }
 
     async fn visible_host(

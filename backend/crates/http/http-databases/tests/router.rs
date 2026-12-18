@@ -482,6 +482,61 @@ async fn creating_and_listing_a_database_respects_password_visibility() {
 }
 
 #[tokio::test]
+async fn a_database_connection_limit_is_applied_on_the_host() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let host = create_host(&app, &fixture.admin, vec![fixture.node], 10).await;
+    let host_id = host["id"].as_str().expect("an id");
+    let host_uuid = DatabaseHostId::from_str(host_id).expect("uuid");
+
+    let response = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &format!("/api/v1/servers/{}/databases", fixture.server_id),
+        Some(serde_json::json!({
+            "host": host_id,
+            "name": "app",
+            "remote": "%",
+            "max_connections": 50
+        })),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let created = json(response).await;
+    assert_eq!(created["max_connections"], 50);
+    let username = created["username"].as_str().expect("username");
+    assert_eq!(
+        fixture
+            .harness
+            .database_port
+            .user_max_connections(host_uuid, username),
+        Some(Some(50))
+    );
+    assert!(
+        fixture
+            .harness
+            .database_port
+            .calls()
+            .iter()
+            .any(|call| call == &format!("set_connection_limit:{username}"))
+    );
+
+    let listed = json(
+        call(
+            &app,
+            "GET",
+            &fixture.owner,
+            &format!("/api/v1/servers/{}/databases", fixture.server_id),
+            None,
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(listed[0]["max_connections"], 50);
+}
+
+#[tokio::test]
 async fn invalid_names_limits_and_missing_hosts_map_to_the_documented_statuses() {
     let fixture = fixture_with_limit(1).await;
     let app = app(&fixture.harness);
@@ -545,38 +600,45 @@ async fn invalid_names_limits_and_missing_hosts_map_to_the_documented_statuses()
     )
     .await;
     assert_eq!(missing.status(), StatusCode::CONFLICT);
+}
 
-    let global_host = no_host
-        .harness
-        .state
-        .databases
-        .create_host(
-            app_databases::NewDatabaseHost {
-                name: "global".to_owned(),
-                hostname: "global.internal".to_owned(),
-                port: 3306,
-                username: "root".to_owned(),
-                password: "secret".to_owned(),
-                max_databases: 10,
-                nodes: Vec::new(),
-            },
-            None,
-        )
-        .await
-        .expect("created");
-    let global = call(
-        &no_host_app,
+#[tokio::test]
+async fn a_global_host_is_refused_without_random_selection() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let global = create_host(&app, &fixture.admin, Vec::new(), 10).await;
+    let global_id_text = global["id"].as_str().expect("an id");
+    let global_id = DatabaseHostId::from_str(global_id_text).expect("uuid");
+
+    let omitted = call(
+        &app,
         "POST",
-        &no_host.owner,
-        &format!("/api/v1/servers/{}/databases", no_host.server_id),
+        &fixture.owner,
+        &format!("/api/v1/servers/{}/databases", fixture.server_id),
         Some(serde_json::json!({
-            "host": global_host.host.id().to_string(),
             "name": "app",
             "remote": "%"
         })),
     )
     .await;
-    assert_eq!(global.status(), StatusCode::CONFLICT);
+    assert_eq!(omitted.status(), StatusCode::CONFLICT);
+
+    let explicit = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &format!("/api/v1/servers/{}/databases", fixture.server_id),
+        Some(serde_json::json!({
+            "host": global_id_text,
+            "name": "app",
+            "remote": "%"
+        })),
+    )
+    .await;
+    assert_eq!(explicit.status(), StatusCode::CONFLICT);
+
+    assert_eq!(fixture.harness.database_port.calls(), Vec::<String>::new());
+    assert_eq!(fixture.harness.database_port.database_count(global_id), 0);
 }
 
 #[tokio::test]

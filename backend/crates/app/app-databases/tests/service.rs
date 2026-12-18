@@ -409,6 +409,96 @@ async fn creating_a_database_provisions_the_prefixed_objects_and_returns_the_pas
 }
 
 #[tokio::test]
+async fn the_connection_limit_is_applied_to_the_created_user() {
+    let fixture = fixture();
+    let node = NodeId::new();
+    let owner = UserId::new();
+    let record = server(owner, node, 5);
+    fixture.servers.create(&record).await.expect("stored");
+    let host = fixture
+        .service
+        .create_host(new_host(node, 10), None)
+        .await
+        .expect("created")
+        .host;
+
+    let created = fixture
+        .service
+        .create_database(
+            owner,
+            record.id(),
+            NewServerDatabase {
+                host_id: Some(host.id()),
+                name: "app".to_owned(),
+                remote: "%".to_owned(),
+                max_connections: Some(50),
+            },
+        )
+        .await
+        .expect("created");
+
+    assert_eq!(created.database.max_connections(), Some(50));
+    assert_eq!(
+        fixture
+            .port
+            .user_max_connections(host.id(), created.database.username()),
+        Some(Some(50))
+    );
+    assert!(
+        fixture
+            .port
+            .calls()
+            .iter()
+            .any(|call| call == &format!("set_connection_limit:{}", created.database.username()))
+    );
+}
+
+#[tokio::test]
+async fn a_database_without_a_connection_limit_leaves_the_user_unlimited() {
+    let fixture = fixture();
+    let node = NodeId::new();
+    let owner = UserId::new();
+    let record = server(owner, node, 5);
+    fixture.servers.create(&record).await.expect("stored");
+    let host = fixture
+        .service
+        .create_host(new_host(node, 10), None)
+        .await
+        .expect("created")
+        .host;
+
+    let created = fixture
+        .service
+        .create_database(
+            owner,
+            record.id(),
+            NewServerDatabase {
+                host_id: Some(host.id()),
+                name: "app".to_owned(),
+                remote: "%".to_owned(),
+                max_connections: None,
+            },
+        )
+        .await
+        .expect("created");
+
+    assert_eq!(created.database.max_connections(), None);
+    assert_eq!(
+        fixture
+            .port
+            .user_max_connections(host.id(), created.database.username()),
+        Some(None)
+    );
+    assert!(
+        !fixture
+            .port
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("set_connection_limit:"))
+    );
+}
+
+#[tokio::test]
 async fn an_invalid_database_name_is_rejected_before_reaching_the_host() {
     let fixture = fixture();
     let node = NodeId::new();
@@ -595,6 +685,93 @@ async fn a_global_host_is_refused_when_random_selection_is_disabled() {
         .expect_err("global host needs random selection");
     assert!(matches!(error, DomainError::Conflict(_)), "{error}");
     assert_eq!(fixture.port.calls(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_global_host_is_not_chosen_when_random_selection_is_disabled() {
+    let fixture = fixture();
+    let node = NodeId::new();
+    let owner = UserId::new();
+    let record = server(owner, node, 5);
+    fixture.servers.create(&record).await.expect("stored");
+    let mut global_new = new_host(node, 10);
+    global_new.name = "global".to_owned();
+    global_new.nodes = Vec::new();
+    let global = fixture
+        .service
+        .create_host(global_new, None)
+        .await
+        .expect("created")
+        .host;
+
+    let error = fixture
+        .service
+        .create_database(
+            owner,
+            record.id(),
+            NewServerDatabase {
+                host_id: None,
+                name: "app".to_owned(),
+                remote: "%".to_owned(),
+                max_connections: None,
+            },
+        )
+        .await
+        .expect_err("global host needs random selection");
+    assert!(matches!(error, DomainError::Conflict(_)), "{error}");
+    assert_eq!(fixture.port.calls(), Vec::<String>::new());
+    assert_eq!(fixture.port.database_count(global.id()), 0);
+}
+
+#[tokio::test]
+async fn a_linked_host_is_chosen_over_a_global_host_when_random_selection_is_disabled() {
+    let fixture = fixture();
+    let node = NodeId::new();
+    let owner = UserId::new();
+    let record = server(owner, node, 5);
+    fixture.servers.create(&record).await.expect("stored");
+    let mut global_new = new_host(node, 10);
+    global_new.name = "global".to_owned();
+    global_new.nodes = Vec::new();
+    let global = fixture
+        .service
+        .create_host(global_new, None)
+        .await
+        .expect("created")
+        .host;
+    let linked = fixture
+        .service
+        .create_host(new_host(node, 10), None)
+        .await
+        .expect("created")
+        .host;
+
+    let created = fixture
+        .service
+        .create_database(
+            owner,
+            record.id(),
+            NewServerDatabase {
+                host_id: None,
+                name: "app".to_owned(),
+                remote: "%".to_owned(),
+                max_connections: None,
+            },
+        )
+        .await
+        .expect("created");
+
+    assert_eq!(created.database.host_id(), linked.id());
+    assert!(
+        !fixture
+            .port
+            .database_exists(global.id(), created.database.name())
+    );
+    assert!(
+        fixture
+            .port
+            .database_exists(linked.id(), created.database.name())
+    );
 }
 
 #[tokio::test]

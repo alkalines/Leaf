@@ -134,6 +134,15 @@ impl DatabaseHost {
         self.nodes.contains(&node)
     }
 
+    /// Whether this host may serve a database for `node`.
+    ///
+    /// A host linked to the node is eligible. A global host is eligible only
+    /// when random host selection is enabled.
+    #[must_use]
+    pub fn is_eligible_for(&self, node: NodeId, random_selection_enabled: bool) -> bool {
+        self.is_linked_to(node) || (random_selection_enabled && self.is_global())
+    }
+
     /// Whether the host is full at `database_count`.
     ///
     /// A maximum of zero means unlimited, so such a host is never full.
@@ -319,6 +328,22 @@ mod tests {
         assert!(!linked.is_global());
         assert!(linked.is_linked_to(node));
         assert!(!linked.is_linked_to(NodeId::new()));
+    }
+
+    #[test]
+    fn a_global_host_is_eligible_only_with_random_selection() {
+        let node = NodeId::new();
+        let global = host(0, Vec::new());
+        assert!(!global.is_eligible_for(node, false));
+        assert!(global.is_eligible_for(node, true));
+
+        let linked = host(0, vec![node]);
+        assert!(linked.is_eligible_for(node, false));
+        assert!(linked.is_eligible_for(node, true));
+
+        let foreign = host(0, vec![NodeId::new()]);
+        assert!(!foreign.is_eligible_for(node, false));
+        assert!(!foreign.is_eligible_for(node, true));
     }
 
     #[test]
