@@ -230,6 +230,9 @@ impl AppState {
             .with_databases_enabled(
                 self.features.databases_enabled() && panel.client_databases_enabled(),
             )
+            .with_databases_allow_random(
+                self.features.databases_allow_random() && panel.client_databases_allow_random(),
+            )
     }
 
     /// Whether owners may edit server descriptions after runtime settings.

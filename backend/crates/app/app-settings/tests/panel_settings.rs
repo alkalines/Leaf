@@ -149,6 +149,7 @@ async fn client_features_follow_the_runtime_settings() {
         .set_panel_settings(PanelSettingsUpdate {
             client_allocations_enabled: Some(true),
             client_databases_enabled: Some(false),
+            client_databases_allow_random: Some(false),
             ..PanelSettingsUpdate::default()
         })
         .await
@@ -156,6 +157,9 @@ async fn client_features_follow_the_runtime_settings() {
     let settings = service.current_panel_settings();
     assert!(settings.client_allocations_enabled());
     assert!(!settings.client_databases_enabled());
+    assert!(!settings.client_databases_allow_random());
+    let view = service.panel_settings().await.expect("loads");
+    assert!(!view.general.client_databases_allow_random);
 }
 
 #[tokio::test]
@@ -251,4 +255,30 @@ async fn default_language_is_a_panel_setting_exposed_in_public_branding() {
         refused,
         Err(leaf_kernel::error::DomainError::Validation { .. })
     ));
+}
+
+#[tokio::test]
+async fn display_width_and_navigation_layout_are_exposed_in_public_branding() {
+    let service = service();
+    let public = service.public_branding().await.expect("loads");
+    assert_eq!(public.display_width, domain_settings::DisplayWidth::Normal);
+    assert_eq!(
+        public.navigation_layout,
+        domain_settings::NavigationLayout::Side
+    );
+
+    service
+        .set_panel_settings(PanelSettingsUpdate {
+            display_width: Some(domain_settings::DisplayWidth::Wide),
+            navigation_layout: Some(domain_settings::NavigationLayout::Top),
+            ..PanelSettingsUpdate::default()
+        })
+        .await
+        .expect("valid layout");
+    let public = service.public_branding().await.expect("loads");
+    assert_eq!(public.display_width, domain_settings::DisplayWidth::Wide);
+    assert_eq!(
+        public.navigation_layout,
+        domain_settings::NavigationLayout::Top
+    );
 }

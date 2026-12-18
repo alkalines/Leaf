@@ -4557,6 +4557,11 @@ export type GeneralSettingsResponse = {
    */
   client_allocations_enabled: boolean;
   /**
+   * Whether clients may pick a random database host and generate a missing
+   * name.
+   */
+  client_databases_allow_random: boolean;
+  /**
    * Whether clients may manage databases.
    */
   client_databases_enabled: boolean;
@@ -11751,6 +11756,10 @@ export type PublicBrandingView = {
    */
   default_theme: string;
   /**
+   * How wide the panel layout is rendered.
+   */
+  display_width: string;
+  /**
    * The favicon asset, when set.
    */
   favicon?: string | null;
@@ -11766,6 +11775,10 @@ export type PublicBrandingView = {
    * The logo asset, when set.
    */
   logo?: string | null;
+  /**
+   * Where the primary navigation is placed.
+   */
+  navigation_layout: string;
   /**
    * The primary color.
    */
@@ -14933,6 +14946,11 @@ export type UpdatePanelSettings = {
    * Whether clients may add allocations.
    */
   client_allocations_enabled?: boolean | null;
+  /**
+   * Whether clients may pick a random database host and generate a missing
+   * name.
+   */
+  client_databases_allow_random?: boolean | null;
   /**
    * Whether clients may manage databases.
    */

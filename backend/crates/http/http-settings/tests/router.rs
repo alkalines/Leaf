@@ -315,6 +315,7 @@ async fn admin_reads_settings_grouped_by_area_and_regular_users_are_refused() {
     let body = json(response).await;
     assert_eq!(body["general"]["display_units"], "binary");
     assert_eq!(body["general"]["client_databases_enabled"], true);
+    assert_eq!(body["general"]["client_databases_allow_random"], true);
     assert_eq!(body["mail"]["account_created"], true);
     assert_eq!(body["backup"]["backup_throttle_limit"], 0);
     assert_eq!(body["miscellaneous"]["avatar_provider"], "initials");
@@ -614,6 +615,7 @@ async fn operational_settings_round_trip_and_validate() {
             "display_width": "wide",
             "navigation_layout": "top",
             "client_allocations_enabled": true,
+            "client_databases_allow_random": false,
             "client_databases_enabled": false,
             "allocation_creation_enabled": true,
             "allocation_port_range": { "start": 25565, "end": 25575 },
@@ -636,6 +638,7 @@ async fn operational_settings_round_trip_and_validate() {
     assert_eq!(body["general"]["navigation_layout"], "top");
     assert_eq!(body["general"]["client_allocations_enabled"], true);
     assert_eq!(body["general"]["client_databases_enabled"], false);
+    assert_eq!(body["general"]["client_databases_allow_random"], false);
     assert_eq!(body["general"]["allocation_creation_enabled"], true);
     assert_eq!(body["general"]["allocation_port_range"]["start"], 25565);
     assert_eq!(body["general"]["allocation_port_range"]["end"], 25575);
@@ -656,6 +659,23 @@ async fn operational_settings_round_trip_and_validate() {
             .is_err(),
         "disabling client databases refuses database creation"
     );
+    assert!(
+        !harness.state.effective_features().databases_allow_random(),
+        "disabling random database hosts turns off the feature"
+    );
+
+    let public = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/branding")
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(public.status(), StatusCode::OK);
+    let public = json(public).await;
+    assert_eq!(public["display_width"], "wide");
+    assert_eq!(public["navigation_layout"], "top");
 
     let invalid = call(
         &app,

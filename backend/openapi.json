@@ -31848,6 +31848,7 @@
           "default_language",
           "client_allocations_enabled",
           "client_databases_enabled",
+          "client_databases_allow_random",
           "allocation_creation_enabled",
           "allocation_port_range",
           "editable_server_descriptions",
@@ -31866,6 +31867,10 @@
           "client_allocations_enabled": {
             "type": "boolean",
             "description": "Whether clients may add allocations."
+          },
+          "client_databases_allow_random": {
+            "type": "boolean",
+            "description": "Whether clients may pick a random database host and generate a missing\nname."
           },
           "client_databases_enabled": {
             "type": "boolean",
@@ -42108,7 +42113,9 @@
           "default_language",
           "light_enabled",
           "dark_enabled",
-          "attribution"
+          "attribution",
+          "display_width",
+          "navigation_layout"
         ],
         "properties": {
           "accent_color": {
@@ -42130,6 +42137,10 @@
           "default_theme": {
             "type": "string",
             "description": "The installation default theme."
+          },
+          "display_width": {
+            "type": "string",
+            "description": "How wide the panel layout is rendered."
           },
           "favicon": {
             "type": [
@@ -42155,6 +42166,10 @@
               "null"
             ],
             "description": "The logo asset, when set."
+          },
+          "navigation_layout": {
+            "type": "string",
+            "description": "Where the primary navigation is placed."
           },
           "primary_color": {
             "type": "string",
@@ -46899,6 +46914,13 @@
               "null"
             ],
             "description": "Whether clients may add allocations."
+          },
+          "client_databases_allow_random": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether clients may pick a random database host and generate a missing\nname."
           },
           "client_databases_enabled": {
             "type": [

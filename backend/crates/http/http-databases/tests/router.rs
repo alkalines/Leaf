@@ -1068,6 +1068,76 @@ async fn client_database_creation_follows_the_runtime_panel_setting() {
 }
 
 #[tokio::test]
+async fn random_database_host_selection_follows_the_runtime_panel_setting() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let linked = create_host(&app, &fixture.admin, vec![fixture.node], 10).await;
+    let global = create_host(&app, &fixture.admin, Vec::new(), 10).await;
+    let linked_id = linked["id"].as_str().expect("an id");
+    let global_id = global["id"].as_str().expect("an id");
+
+    fixture
+        .harness
+        .state
+        .settings
+        .set_panel_settings(domain_settings::PanelSettingsUpdate {
+            client_databases_allow_random: Some(false),
+            ..domain_settings::PanelSettingsUpdate::default()
+        })
+        .await
+        .expect("saved");
+
+    let omitted_name = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &format!("/api/v1/servers/{}/databases", fixture.server_id),
+        Some(serde_json::json!({
+            "host": linked_id,
+            "remote": "%"
+        })),
+    )
+    .await;
+    assert_eq!(omitted_name.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let explicit_global = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &format!("/api/v1/servers/{}/databases", fixture.server_id),
+        Some(serde_json::json!({
+            "host": global_id,
+            "name": "app",
+            "remote": "%"
+        })),
+    )
+    .await;
+    assert_eq!(explicit_global.status(), StatusCode::CONFLICT);
+    assert_eq!(fixture.harness.database_port.calls(), Vec::<String>::new());
+
+    fixture
+        .harness
+        .state
+        .settings
+        .set_panel_settings(domain_settings::PanelSettingsUpdate {
+            client_databases_allow_random: Some(true),
+            ..domain_settings::PanelSettingsUpdate::default()
+        })
+        .await
+        .expect("saved");
+
+    let created = call(
+        &app,
+        "POST",
+        &fixture.owner,
+        &format!("/api/v1/servers/{}/databases", fixture.server_id),
+        Some(serde_json::json!({ "remote": "%" })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+}
+
+#[tokio::test]
 async fn omitting_the_name_without_random_selection_is_unprocessable() {
     let fixture = fixture().await;
     let mut state = fixture.harness.state.clone();

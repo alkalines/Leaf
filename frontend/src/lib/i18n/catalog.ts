@@ -48,6 +48,11 @@ export const enUS = {
   "settings.appearance.system": "System",
   "settings.appearance.light": "Light",
   "settings.appearance.dark": "Dark",
+  "settings.appearance.console.title": "Console",
+  "settings.appearance.console.rows": "Console rows",
+  "settings.appearance.console.fontSize": "Console font size",
+  "settings.appearance.console.save": "Save console preferences",
+  "settings.appearance.console.saved": "Console preferences saved.",
   "settings.changeEmail.title": "Change email",
   "settings.changeEmail.currentPassword": "Current password",
   "settings.changeEmail.submit": "Update email",
@@ -783,6 +788,9 @@ export const enUS = {
   "admin.runtime.clientAllocationsDesc": "Allow clients to add allocations.",
   "admin.runtime.clientDatabases": "Client databases",
   "admin.runtime.clientDatabasesDesc": "Allow clients to manage databases.",
+  "admin.runtime.clientDatabasesAllowRandom": "Random database host",
+  "admin.runtime.clientDatabasesAllowRandomDesc":
+    "Allow clients to pick a random linked or global host and generate a missing name.",
   "admin.runtime.allocationCreation": "Allocation creation",
   "admin.runtime.allocationCreationDesc":
     "Allow clients to create allocations in the configured range.",
@@ -1916,6 +1924,11 @@ export const ptBR = {
   "settings.appearance.system": "Sistema",
   "settings.appearance.light": "Claro",
   "settings.appearance.dark": "Escuro",
+  "settings.appearance.console.title": "Console",
+  "settings.appearance.console.rows": "Linhas do console",
+  "settings.appearance.console.fontSize": "Tamanho da fonte do console",
+  "settings.appearance.console.save": "Salvar preferências do console",
+  "settings.appearance.console.saved": "Preferências do console salvas.",
   "settings.changeEmail.title": "Alterar e-mail",
   "settings.changeEmail.currentPassword": "Senha atual",
   "settings.changeEmail.submit": "Atualizar e-mail",
@@ -2666,6 +2679,10 @@ export const ptBR = {
   "admin.runtime.clientDatabases": "Bancos de dados de clientes",
   "admin.runtime.clientDatabasesDesc":
     "Permitir que clientes gerenciem bancos de dados.",
+  "admin.runtime.clientDatabasesAllowRandom":
+    "Host aleatório de banco de dados",
+  "admin.runtime.clientDatabasesAllowRandomDesc":
+    "Permitir que clientes escolham um host vinculado ou global aleatório e gerem um nome ausente.",
   "admin.runtime.allocationCreation": "Criação de alocações",
   "admin.runtime.allocationCreationDesc":
     "Permitir que clientes criem alocações na faixa configurada.",

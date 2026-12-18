@@ -170,6 +170,7 @@ mod tests {
         let mut environment = SettingsEnvironment::default();
         environment.set_override("display_units", "decimal");
         environment.set_override("mail_notifications.account_created", "false");
+        environment.set_override("client_databases_allow_random", "false");
         environment.set_override("mail.host", "smtp.env.test");
         let mut settings = PanelSettings::default();
 
@@ -184,6 +185,7 @@ mod tests {
                 .allows(MailNotification::AccountCreated)
         );
         assert!(environment.is_locked("display_units"));
+        assert!(!settings.client_databases_allow_random());
         assert!(environment.is_locked("mail.host"));
         assert_eq!(
             environment

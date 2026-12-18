@@ -79,6 +79,8 @@ const branding = {
   accent_color: "#2563eb",
   default_theme: "system",
   default_language: "en-US",
+  display_width: "normal",
+  navigation_layout: "side",
   light_enabled: true,
   dark_enabled: true,
   attribution: {
@@ -110,6 +112,7 @@ const runtimeSettings = {
     default_language: "en-US",
     client_allocations_enabled: true,
     client_databases_enabled: true,
+    client_databases_allow_random: true,
     allocation_creation_enabled: false,
     allocation_port_range: { start: 20000, end: 30000 },
     editable_server_descriptions: true,

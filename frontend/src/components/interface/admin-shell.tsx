@@ -36,7 +36,7 @@ import {
 import { UserButton } from "@/components/auth/user/user-button"
 import { buttonVariants } from "@/components/ui/button"
 import { useSession } from "@/features/sessions/hooks"
-import { BrandingFooter, Brandmark } from "@/lib/branding"
+import { BrandingFooter, Brandmark, useBranding } from "@/lib/branding"
 import { useExtensionPoints } from "@/lib/extensions"
 import { useTranslation } from "@/lib/i18n"
 import { RenderHook } from "@/lib/render-hooks"
@@ -88,6 +88,7 @@ const subnavClass =
 export function AdminShell({ children }: { children: ReactNode }) {
   const session = useSession()
   const { t } = useTranslation()
+  const { branding } = useBranding()
   const { adminScreens } = useExtensionPoints()
   const categories = session.data ? visibleCategories(session.data) : []
   const screens = adminScreens.filter(
@@ -236,7 +237,14 @@ export function AdminShell({ children }: { children: ReactNode }) {
         </header>
 
         <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
-          <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
+          <div
+            className={cn(
+              "mx-auto flex w-full flex-col gap-6",
+              branding.display_width === "wide"
+                ? "max-w-screen-2xl"
+                : "max-w-6xl",
+            )}
+          >
             <RenderHook position="page-components" />
             {children}
           </div>

@@ -36,6 +36,7 @@ type RuntimeDraft = {
   defaultLanguage: string
   clientAllocationsEnabled: boolean
   clientDatabasesEnabled: boolean
+  clientDatabasesAllowRandom: boolean
   allocationCreationEnabled: boolean
   portRangeStart: string
   portRangeEnd: string
@@ -97,6 +98,7 @@ export function PanelRuntimeSettings() {
       defaultLanguage: data.general.default_language,
       clientAllocationsEnabled: data.general.client_allocations_enabled,
       clientDatabasesEnabled: data.general.client_databases_enabled,
+      clientDatabasesAllowRandom: data.general.client_databases_allow_random,
       allocationCreationEnabled: data.general.allocation_creation_enabled,
       portRangeStart: String(data.general.allocation_port_range.start),
       portRangeEnd: String(data.general.allocation_port_range.end),
@@ -142,6 +144,7 @@ export function PanelRuntimeSettings() {
           default_language: input.defaultLanguage,
           client_allocations_enabled: input.clientAllocationsEnabled,
           client_databases_enabled: input.clientDatabasesEnabled,
+          client_databases_allow_random: input.clientDatabasesAllowRandom,
           allocation_creation_enabled: input.allocationCreationEnabled,
           allocation_port_range: {
             start: Number(input.portRangeStart),
@@ -354,6 +357,20 @@ export function PanelRuntimeSettings() {
                 disabled={isLocked("client_databases_enabled")}
                 onCheckedChange={(checked) =>
                   update({ clientDatabasesEnabled: checked })
+                }
+              />
+            </SettingsRow>
+            <SettingsRow
+              title={t("admin.runtime.clientDatabasesAllowRandom")}
+              description={t("admin.runtime.clientDatabasesAllowRandomDesc")}
+              htmlFor="runtime-client-databases-allow-random"
+            >
+              <Switch
+                id="runtime-client-databases-allow-random"
+                checked={draft.clientDatabasesAllowRandom}
+                disabled={isLocked("client_databases_allow_random")}
+                onCheckedChange={(checked) =>
+                  update({ clientDatabasesAllowRandom: checked })
                 }
               />
             </SettingsRow>

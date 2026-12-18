@@ -113,5 +113,5 @@
 - [ ] 11.4 Use the panel SMTP settings for account emails and render and send the server, bandwidth, auto-suspend, and task failure templates
 - [x] 11.5 Allow editing a notice through the API and the admin form
 - [x] 11.6 Add field filters and sorting to the remaining paginated collections (backup destinations, plans, hosts, databases, eggs, mounts, roles)
-- [ ] 11.7 Apply display width and navigation layout settings in the shell, expose console row and font settings in the interface, and make random database host selection configurable
+- [x] 11.7 Apply display width and navigation layout settings in the shell, expose console row and font settings in the interface, and make random database host selection configurable
 - [ ] 11.8 Accept hostname and organization ownership when creating a server

@@ -79,6 +79,8 @@ const branding = {
   accent_color: "#2563eb",
   default_theme: "system",
   default_language: "en-US",
+  display_width: "normal",
+  navigation_layout: "side",
   light_enabled: true,
   dark_enabled: true,
   attribution: {
@@ -276,6 +278,28 @@ describe("the normal application shell", () => {
       await screen.findByRole("heading", { name: "Administration" }),
     ).toBeInTheDocument()
   })
+
+  it("applies the installation display width and top navigation layout", async () => {
+    panel.on("GET /api/v1/branding", () =>
+      json({ ...branding, display_width: "wide", navigation_layout: "top" }),
+    )
+    panel.on("GET /api/v1/users/me", () => json(member))
+
+    renderApp("/")
+
+    await waitFor(
+      () => {
+        const nav = screen.getByRole("navigation", { name: "Main" })
+        expect(nav.closest("header")).not.toBeNull()
+        expect(screen.queryByRole("complementary")).not.toBeInTheDocument()
+      },
+      { timeout: 30_000 },
+    )
+
+    const main = screen.getByRole("main")
+    expect(main).toHaveAttribute("data-display-width", "wide")
+    expect(main.firstElementChild).toHaveClass("max-w-screen-2xl")
+  }, 120_000)
 })
 
 describe("the administration shell", () => {

@@ -6,7 +6,8 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use domain_extensions::ExtensionPointRegistry;
 use domain_settings::{
-    AvatarProviderSetting, Branding, PanelSettings, SettingsRepository, ThemeMode,
+    AvatarProviderSetting, Branding, DisplayWidth, NavigationLayout, PanelSettings,
+    SettingsRepository, ThemeMode,
 };
 use leaf_kernel::error::DomainError;
 use serde::{Deserialize, Serialize};
@@ -106,6 +107,10 @@ pub struct PublicBranding {
     pub forced_theme: Option<ThemeMode>,
     /// Attribution metadata; text and URL are present even when hidden.
     pub attribution: AttributionView,
+    /// How wide the panel layout is rendered.
+    pub display_width: DisplayWidth,
+    /// Where the primary navigation is placed.
+    pub navigation_layout: NavigationLayout,
 }
 
 /// Branding settings service over the settings repository.
@@ -275,7 +280,10 @@ impl SettingsService {
     pub async fn public_branding(&self) -> Result<PublicBranding, DomainError> {
         let branding = self.repository.load_branding().await?;
         let settings = self.refresh_panel_settings().await?;
-        Ok(PublicBranding::from(&branding).with_default_language(settings.default_language()))
+        Ok(PublicBranding::from(&branding)
+            .with_default_language(settings.default_language())
+            .with_display_width(settings.display_width())
+            .with_navigation_layout(settings.navigation_layout()))
     }
 
     /// Apply branding changes atomically: every field is validated and the
@@ -436,6 +444,8 @@ impl From<&Branding> for PublicBranding {
             light_enabled: branding.light_enabled(),
             dark_enabled: branding.dark_enabled(),
             forced_theme: branding.forced_theme(),
+            display_width: DisplayWidth::Normal,
+            navigation_layout: NavigationLayout::Side,
             attribution: attribution_view(branding),
         }
     }
@@ -446,6 +456,20 @@ impl PublicBranding {
     #[must_use]
     pub fn with_default_language(mut self, language: &str) -> Self {
         language.clone_into(&mut self.default_language);
+        self
+    }
+
+    /// Set the panel display width.
+    #[must_use]
+    pub fn with_display_width(mut self, width: DisplayWidth) -> Self {
+        self.display_width = width;
+        self
+    }
+
+    /// Set the primary navigation layout.
+    #[must_use]
+    pub fn with_navigation_layout(mut self, layout: NavigationLayout) -> Self {
+        self.navigation_layout = layout;
         self
     }
 }

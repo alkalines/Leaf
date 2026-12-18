@@ -51,6 +51,9 @@ pub struct GeneralSettingsView {
     pub client_allocations_enabled: bool,
     /// Whether clients may manage databases.
     pub client_databases_enabled: bool,
+    /// Whether clients may pick a random database host and generate a missing
+    /// name.
+    pub client_databases_allow_random: bool,
     /// Whether clients may create new allocations.
     pub allocation_creation_enabled: bool,
     /// The port range clients may allocate from.
@@ -215,6 +218,7 @@ impl PanelSettingsView {
                 navigation_layout: settings.navigation_layout().as_str().to_owned(),
                 client_allocations_enabled: settings.client_allocations_enabled(),
                 client_databases_enabled: settings.client_databases_enabled(),
+                client_databases_allow_random: settings.client_databases_allow_random(),
                 allocation_creation_enabled: settings.allocation_creation_enabled(),
                 allocation_port_range: PortRangeView {
                     start: range.start(),

@@ -33,6 +33,8 @@ export const DEFAULT_BRANDING: PublicBrandingView = {
   forced_theme: null,
   attribution: { ...DEFAULT_ATTRIBUTION },
   default_language: "en-US",
+  display_width: "normal",
+  navigation_layout: "side",
 }
 
 /// Shared query key so the root loader and the provider read one cache entry.

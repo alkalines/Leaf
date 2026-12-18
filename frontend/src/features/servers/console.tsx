@@ -19,42 +19,7 @@ import { useSession } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
 import { useTranslation } from "@/lib/i18n"
 import { connect, socketUrl } from "@/lib/socket"
-
-/// The xterm font size when the account has no preference.
-const DEFAULT_FONT_SIZE = 13
-
-/// The terminal sizing values the account configured in its profile.
-type ConsolePreferences = {
-  rows?: number
-  fontSize: number
-}
-
-/// Read the console row count and font size from the account's display
-/// customization values, ignoring absent or malformed entries.
-function consolePreferences(customization: unknown): ConsolePreferences {
-  if (typeof customization !== "object" || customization === null) {
-    return { fontSize: DEFAULT_FONT_SIZE }
-  }
-
-  const values = customization as Record<string, unknown>
-
-  return {
-    rows: positiveInteger(values.console_rows),
-    fontSize: positiveNumber(values.console_font_size) ?? DEFAULT_FONT_SIZE,
-  }
-}
-
-function positiveInteger(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isInteger(value) && value > 0
-    ? value
-    : undefined
-}
-
-function positiveNumber(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value > 0
-    ? value
-    : undefined
-}
+import { consolePreferences } from "./console-preferences"
 
 /// The browser console attached to a server.
 ///

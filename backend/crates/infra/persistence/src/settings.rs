@@ -106,3 +106,21 @@ impl PgSettingsRepository {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panel_settings_document_without_random_database_selection_defaults_to_enabled() {
+        let mut stored = serde_json::to_value(PanelSettings::default()).expect("serializes");
+        stored
+            .as_object_mut()
+            .expect("an object")
+            .remove("client_databases_allow_random");
+
+        let restored: PanelSettings = serde_json::from_value(stored).expect("deserializes");
+
+        assert!(restored.client_databases_allow_random());
+    }
+}

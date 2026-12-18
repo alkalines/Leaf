@@ -114,6 +114,10 @@ pub struct PublicBrandingView {
     pub forced_theme: Option<String>,
     /// The attribution metadata, present even when hidden.
     pub attribution: AttributionView,
+    /// How wide the panel layout is rendered.
+    pub display_width: String,
+    /// Where the primary navigation is placed.
+    pub navigation_layout: String,
 }
 
 /// The resolved theme for the caller.
@@ -179,6 +183,9 @@ pub struct UpdatePanelSettings {
     pub client_allocations_enabled: Option<bool>,
     /// Whether clients may manage databases.
     pub client_databases_enabled: Option<bool>,
+    /// Whether clients may pick a random database host and generate a missing
+    /// name.
+    pub client_databases_allow_random: Option<bool>,
     /// Whether clients may create allocations.
     pub allocation_creation_enabled: Option<bool>,
     /// The client allocation port range.
@@ -244,6 +251,9 @@ pub struct GeneralSettingsResponse {
     pub client_allocations_enabled: bool,
     /// Whether clients may manage databases.
     pub client_databases_enabled: bool,
+    /// Whether clients may pick a random database host and generate a missing
+    /// name.
+    pub client_databases_allow_random: bool,
     /// Whether clients may create allocations.
     pub allocation_creation_enabled: bool,
     /// The client allocation port range.
@@ -426,6 +436,8 @@ pub async fn public_branding(
             url: branding.attribution.url,
             visible: branding.attribution.visible,
         },
+        display_width: branding.display_width.as_str().to_owned(),
+        navigation_layout: branding.navigation_layout.as_str().to_owned(),
     }))
 }
 
@@ -714,6 +726,7 @@ fn parse_panel_update(
         default_language,
         client_allocations_enabled: request.client_allocations_enabled,
         client_databases_enabled: request.client_databases_enabled,
+        client_databases_allow_random: request.client_databases_allow_random,
         allocation_creation_enabled: request.allocation_creation_enabled,
         allocation_port_range,
         editable_server_descriptions: request.editable_server_descriptions,
@@ -748,6 +761,7 @@ fn panel_settings_response(view: &app_settings::PanelSettingsView) -> PanelSetti
             default_language: view.general.default_language.clone(),
             client_allocations_enabled: view.general.client_allocations_enabled,
             client_databases_enabled: view.general.client_databases_enabled,
+            client_databases_allow_random: view.general.client_databases_allow_random,
             allocation_creation_enabled: view.general.allocation_creation_enabled,
             allocation_port_range: PortRangeResponse {
                 start: view.general.allocation_port_range.start,

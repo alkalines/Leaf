@@ -531,6 +531,8 @@ pub struct PanelSettings {
     default_language: String,
     client_allocations_enabled: bool,
     client_databases_enabled: bool,
+    #[serde(default = "default_true")]
+    client_databases_allow_random: bool,
     allocation_creation_enabled: bool,
     allocation_port_range: PortRange,
     editable_server_descriptions: bool,
@@ -568,6 +570,7 @@ impl Default for PanelSettings {
             navigation_layout: NavigationLayout::Side,
             client_allocations_enabled: false,
             client_databases_enabled: true,
+            client_databases_allow_random: true,
             allocation_creation_enabled: false,
             allocation_port_range: PortRange {
                 start: DEFAULT_ALLOCATION_PORT_START,
@@ -606,6 +609,7 @@ pub const PANEL_SETTING_KEYS: &[&str] = &[
     "default_language",
     "client_allocations_enabled",
     "client_databases_enabled",
+    "client_databases_allow_random",
     "allocation_creation_enabled",
     "allocation_port_range",
     "editable_server_descriptions",
@@ -688,6 +692,13 @@ impl PanelSettings {
     #[must_use]
     pub fn client_databases_enabled(&self) -> bool {
         self.client_databases_enabled
+    }
+
+    /// Whether clients may pick a random database host and generate a missing
+    /// name.
+    #[must_use]
+    pub fn client_databases_allow_random(&self) -> bool {
+        self.client_databases_allow_random
     }
 
     /// Whether clients may create new allocations.
@@ -948,6 +959,9 @@ impl PanelSettings {
         if let Some(value) = update.client_databases_enabled {
             next.client_databases_enabled = value;
         }
+        if let Some(value) = update.client_databases_allow_random {
+            next.client_databases_allow_random = value;
+        }
         if let Some(value) = update.allocation_creation_enabled {
             next.allocation_creation_enabled = value;
         }
@@ -1069,6 +1083,10 @@ impl PanelSettings {
             }
             "client_databases_enabled" => {
                 self.client_databases_enabled = parse_bool("client_databases_enabled", trimmed)?;
+            }
+            "client_databases_allow_random" => {
+                self.client_databases_allow_random =
+                    parse_bool("client_databases_allow_random", trimmed)?;
             }
             "allocation_creation_enabled" => {
                 self.allocation_creation_enabled =
@@ -1219,6 +1237,9 @@ pub struct PanelSettingsUpdate {
     pub client_allocations_enabled: Option<bool>,
     /// Whether clients may manage databases.
     pub client_databases_enabled: Option<bool>,
+    /// Whether clients may pick a random database host and generate a missing
+    /// name.
+    pub client_databases_allow_random: Option<bool>,
     /// Whether clients may create allocations.
     pub allocation_creation_enabled: Option<bool>,
     /// The client allocation port range.
@@ -1314,6 +1335,9 @@ impl PanelSettingsUpdate {
         }
         if self.client_databases_enabled.is_some() {
             keys.push("client_databases_enabled");
+        }
+        if self.client_databases_allow_random.is_some() {
+            keys.push("client_databases_allow_random");
         }
         if self.allocation_creation_enabled.is_some() {
             keys.push("allocation_creation_enabled");
@@ -1425,6 +1449,9 @@ fn default_language() -> String {
 fn default_mail_toggle() -> bool {
     true
 }
+fn default_true() -> bool {
+    true
+}
 fn parse_bool(key: &'static str, text: &str) -> Result<bool, DomainError> {
     match text.to_ascii_lowercase().as_str() {
         "true" | "1" | "yes" | "on" => Ok(true),
@@ -1480,6 +1507,7 @@ mod tests {
         assert_eq!(settings.display_units(), DisplayUnits::Binary);
         assert!(!settings.client_allocations_enabled());
         assert!(settings.client_databases_enabled());
+        assert!(settings.client_databases_allow_random());
         assert!(
             settings
                 .mail_notifications()
@@ -1533,6 +1561,10 @@ mod tests {
         settings
             .set_from_key("rate_limits.file-pull.period_seconds", "30")
             .expect("rate period");
+        settings
+            .set_from_key("client_databases_allow_random", "false")
+            .expect("random database host toggle");
+        assert!(!settings.client_databases_allow_random());
         assert_eq!(settings.display_units(), DisplayUnits::Decimal);
         assert!(settings.allocation_port_range().contains(25565));
         assert!(!settings.mail_notifications().account_created());
