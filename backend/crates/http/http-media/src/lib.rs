@@ -200,7 +200,7 @@ pub struct CreateDistribution {
         ("architecture" = Option<String>, Query, description = "Only templates of this architecture"),
         ("node_id" = Option<String>, Query, description = "Only templates available on this node"),
         ("page" = Option<u64>, Query, description = "The 1-based page number"),
-        ("per_page" = Option<u64>, Query, description = "Items per page, at most 100"),
+        ("per_page" = Option<u64>, Query, description = "Items per page, at most 200"),
         ("search" = Option<String>, Query, description = "Case-insensitive text matched against the template name, distribution, version, or architecture")
     ),
     responses((status = 200, body = http_core::PageOf<TemplateView>), (status = 401, description = "no session"))

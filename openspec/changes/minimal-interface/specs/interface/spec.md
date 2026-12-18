@@ -82,6 +82,9 @@ Administration data lists SHALL read their rows from the resource's dedicated en
 - **WHEN** an administrator opens a list with more rows than the page size
 - **THEN** the grid shows the first page and the total, and the next page is fetched from the server when requested
 
+#### Scenario: Page size selection
+- **WHEN** an administrator opens a data grid
+- **THEN** the grid starts at 50 rows per page and offers 25, 50, 100, 150, 200, and a custom row count, and choosing one requests that page size from the server
 #### Scenario: Search filters on the server
 - **WHEN** an administrator types a search term in a list toolbar
 - **THEN** the grid requests the list with the search term and shows only matching rows from the server

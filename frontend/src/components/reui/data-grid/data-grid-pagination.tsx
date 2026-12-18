@@ -6,8 +6,10 @@
 import { cn } from "cn"
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react"
 import type { JSX, ReactNode } from "react"
+import { useState } from "react"
 import { useDataGrid } from "@/components/reui/data-grid/data-grid"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import {
   Select,
   SelectContent,
@@ -19,7 +21,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 
 interface DataGridPaginationProps {
   sizes?: number[]
-  sizesInfo?: string
+  allowCustomSize?: boolean
   sizesLabel?: string
   sizesDescription?: string
   sizesSkeleton?: ReactNode
@@ -133,6 +135,8 @@ const PAGE_BUTTON_WIDTH_CLASS = "min-w-7"
 function DataGridPagination(props: DataGridPaginationProps): JSX.Element {
   const { i18n, table, recordCount, isLoading } = useDataGrid()
 
+  const [customDraft, setCustomDraft] = useState<string | null>(null)
+
   const defaultProps: Partial<DataGridPaginationProps> = {
     sizes: [5, 10, 25, 50, 100],
     sizesSkeleton: <Skeleton className="h-8 w-44" />,
@@ -146,10 +150,27 @@ function DataGridPagination(props: DataGridPaginationProps): JSX.Element {
 
   const mergedProps: DataGridPaginationProps = { ...defaultProps, ...props }
 
-  const btnBaseClasses = "p-0 text-sm"
-  const btnArrowClasses = `${btnBaseClasses} rtl:transform rtl:rotate-180`
+  const sizes = mergedProps.sizes ?? [5, 10, 25, 50, 100]
   const pageIndex = table.state.pagination.pageIndex
   const pageSize = table.state.pagination.pageSize
+  const isCustom =
+    mergedProps.allowCustomSize === true && !sizes.includes(pageSize)
+  const customActive = customDraft !== null || isCustom
+
+  const applyCustom = () => {
+    if (customDraft === null) {
+      return
+    }
+
+    const next = Number.parseInt(customDraft, 10)
+    if (Number.isFinite(next) && next >= 1) {
+      table.setPageSize(next)
+    }
+    setCustomDraft(null)
+  }
+
+  const btnBaseClasses = "p-0 text-sm"
+  const btnArrowClasses = `${btnBaseClasses} rtl:transform rtl:rotate-180`
   const from = recordCount === 0 ? 0 : pageIndex * pageSize + 1
   const to = Math.min((pageIndex + 1) * pageSize, recordCount)
   const pageCount = table.getPageCount()
@@ -186,10 +207,14 @@ function DataGridPagination(props: DataGridPaginationProps): JSX.Element {
               {mergedProps.rowsPerPageLabel}
             </div>
             <Select
-              value={`${pageSize}`}
+              value={customActive ? "custom" : `${pageSize}`}
               onValueChange={(value) => {
-                const newPageSize = Number(value)
-                table.setPageSize(newPageSize)
+                if (value === "custom") {
+                  setCustomDraft(`${pageSize}`)
+                  return
+                }
+                setCustomDraft(null)
+                table.setPageSize(Number(value))
               }}
             >
               {/* w-fit with a min, never a fixed width: a fixed w-16 clipped
@@ -208,13 +233,33 @@ function DataGridPagination(props: DataGridPaginationProps): JSX.Element {
                 align="start"
                 className="min-w-(--radix-select-trigger-width)"
               >
-                {mergedProps.sizes?.map((size: number) => (
+                {sizes.map((size: number) => (
                   <SelectItem key={size} value={`${size}`}>
                     {size}
                   </SelectItem>
                 ))}
+                {mergedProps.allowCustomSize ? (
+                  <SelectItem value="custom">Custom</SelectItem>
+                ) : null}
               </SelectContent>
             </Select>
+            {customActive ? (
+              <Input
+                type="number"
+                min={1}
+                aria-label="Custom rows per page"
+                className="h-8 w-20"
+                value={customDraft ?? `${pageSize}`}
+                onChange={(event) => setCustomDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault()
+                    applyCustom()
+                  }
+                }}
+                onBlur={applyCustom}
+              />
+            ) : null}
           </>
         )}
       </div>

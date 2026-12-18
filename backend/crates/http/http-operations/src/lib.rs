@@ -237,7 +237,7 @@ pub struct AlertQuery {
         ("subject" = Option<String>, Query, description = "Filter by subject"),
         ("status" = Option<String>, Query, description = "Filter by status"),
         ("page" = Option<u64>, Query, description = "The 1-based page number"),
-        ("per_page" = Option<u64>, Query, description = "Items per page, at most 100"),
+        ("per_page" = Option<u64>, Query, description = "Items per page, at most 200"),
         ("search" = Option<String>, Query, description = "Case-insensitive text matched against the task type, subject, or status")
     ),
     responses((status = 200, body = http_core::PageOf<TaskView>), (status = 401, description = "no session"))

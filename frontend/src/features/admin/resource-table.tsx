@@ -10,13 +10,15 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import {
   type ColumnDef,
+  type ColumnPinningState,
   type PaginationState,
   type SortingState,
   useTable,
 } from "@tanstack/react-table"
+import { cn } from "cn"
 import { MoreHorizontal, Search } from "lucide-react"
 import type { ReactNode } from "react"
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import {
   DataGrid,
   DataGridContainer,
@@ -108,6 +110,9 @@ export type ResourceTableProps<TData extends object> = {
 
 const SEARCH_DELAY_MS = 250
 
+const ACTIONS_COLUMN_ID = "actions"
+const ACTIONS_COLUMN_SIZE = 64
+const PAGE_SIZES = [25, 50, 100, 150, 200]
 /// A card-framed data grid that reads one server page at a time.
 export function ResourceTable<TData extends object>({
   title,
@@ -119,13 +124,49 @@ export function ResourceTable<TData extends object>({
   actions,
   searchPlaceholder = "Search…",
   empty = "Nothing yet.",
-  initialPageSize = 20,
+  initialPageSize = 50,
   refetchInterval,
 }: ResourceTableProps<TData>) {
   const [pagination, setPagination] = useState<PaginationState>({
     pageIndex: 0,
     pageSize: initialPageSize,
   })
+  const hasActionsColumn = columns.some(
+    (column) => column.id === ACTIONS_COLUMN_ID,
+  )
+  const [columnPinning, setColumnPinning] = useState<ColumnPinningState>({
+    start: [],
+    end: hasActionsColumn ? [ACTIONS_COLUMN_ID] : [],
+  })
+  const preparedColumns = useMemo<ColumnDef<DataGridFeatures, TData>[]>(() => {
+    const firstDataIndex = columns.findIndex(
+      (column) => column.id !== ACTIONS_COLUMN_ID,
+    )
+
+    return columns.map((column, index) => {
+      if (column.id === ACTIONS_COLUMN_ID) {
+        return {
+          ...column,
+          size: ACTIONS_COLUMN_SIZE,
+          minSize: ACTIONS_COLUMN_SIZE,
+          maxSize: ACTIONS_COLUMN_SIZE,
+          meta: {
+            ...column.meta,
+            cellClassName: cn(column.meta?.cellClassName, "text-right"),
+          },
+        }
+      }
+
+      if (index === firstDataIndex) {
+        return {
+          ...column,
+          meta: { ...column.meta, fillWidth: true },
+        }
+      }
+
+      return column
+    })
+  }, [columns])
   const [sorting, setSorting] = useState<SortingState>([])
   const [search, setSearch] = useState("")
   const [debounced, setDebounced] = useState("")
@@ -164,23 +205,25 @@ export function ResourceTable<TData extends object>({
 
   const table = useTable({
     features: dataGridFeatures,
-    columns,
+    columns: preparedColumns,
     data: rows,
     manualPagination: true,
     rowCount: total,
     autoResetPageIndex: false,
     getRowId,
-    state: { pagination, sorting },
+    state: { pagination, sorting, columnPinning },
     onPaginationChange: setPagination,
     onSortingChange: setSorting,
+    onColumnPinningChange: setColumnPinning,
   })
 
   return (
     <DataGrid
       table={table}
       recordCount={total}
-      isLoading={result.isFetching}
-      tableClassNames={{ edgeCell: "px-5" }}
+      isLoading={result.isLoading}
+      loadingMode="spinner"
+      tableClassNames={{ edgeCell: "px-4" }}
       tableLayout={{
         columnsPinnable: true,
         columnsResizable: true,
@@ -188,8 +231,8 @@ export function ResourceTable<TData extends object>({
         columnsVisibility: true,
       }}
     >
-      <Card className="w-full gap-3 py-3.5">
-        <CardHeader className="flex items-center justify-between gap-3 px-3.5">
+      <Card className="w-full gap-0 py-0">
+        <CardHeader className="flex items-center justify-between gap-3 px-4 py-3.5">
           <div className="flex flex-col gap-0.5">
             <CardTitle>
               <h2>{title}</h2>
@@ -214,12 +257,12 @@ export function ResourceTable<TData extends object>({
           </CardAction>
         </CardHeader>
         {result.error ? (
-          <p role="alert" className="px-3.5 text-sm text-destructive">
+          <p role="alert" className="px-4 text-sm text-destructive">
             {errorMessage(result.error)}
           </p>
         ) : null}
         {!result.isFetching && rows.length === 0 ? (
-          <p className="px-3.5 text-sm text-muted-foreground">{empty}</p>
+          <p className="px-4 text-sm text-muted-foreground">{empty}</p>
         ) : (
           <DataGridContainer className="border-y">
             <DataGridScrollArea>
@@ -228,8 +271,12 @@ export function ResourceTable<TData extends object>({
           </DataGridContainer>
         )}
         {total > 0 ? (
-          <CardFooter className="border-none bg-transparent! px-3.5 py-0">
-            <DataGridPagination />
+          <CardFooter className="border-none bg-transparent! px-4 py-2.5">
+            <DataGridPagination
+              sizes={PAGE_SIZES}
+              allowCustomSize
+              className="py-0"
+            />
           </CardFooter>
         ) : null}
       </Card>

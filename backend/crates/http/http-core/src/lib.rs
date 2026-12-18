@@ -312,14 +312,14 @@ pub struct PageMeta {
 }
 
 /// The largest page a caller may ask for.
-pub const MAX_PER_PAGE: u64 = 100;
+pub const MAX_PER_PAGE: u64 = 200;
 
 /// `?page=1&per_page=25`, with the documented defaults and cap.
 #[derive(Debug, Clone, Copy, Deserialize, IntoParams)]
 pub struct PageQuery {
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
 }
 
@@ -360,7 +360,7 @@ impl PageQuery {
 pub struct SearchPageQuery {
     /// The 1-based page number.
     pub page: Option<u64>,
-    /// Items per page, at most 100.
+    /// Items per page, at most 200.
     pub per_page: Option<u64>,
     /// Case-insensitive text matched against the resource's label fields.
     pub search: Option<String>,

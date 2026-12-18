@@ -61,11 +61,11 @@ beforeEach(() => {
 })
 
 describe("the resource table", () => {
-  it("requests the first server page and renders the returned rows", async () => {
+  it("requests the first server page with the default size and renders the rows", async () => {
     panel.on("GET /api/v1/things", () =>
       json({
         data: [{ id: "1", name: "Alpha" }],
-        meta: { page: 1, per_page: 20, total: 41 },
+        meta: { page: 1, per_page: 50, total: 41 },
       }),
     )
 
@@ -78,7 +78,59 @@ describe("the resource table", () => {
     expect(request).toBeDefined()
     const url = new URL(request?.url ?? "")
     expect(url.searchParams.get("page")).toBe("1")
-    expect(url.searchParams.get("per_page")).toBe("20")
+    expect(url.searchParams.get("per_page")).toBe("50")
+    expect(screen.getByText("1 - 41 of 41")).toBeInTheDocument()
+  })
+
+  it("offers the standard page sizes and a custom size", async () => {
+    panel.on("GET /api/v1/things", () =>
+      json({ data: [], meta: { page: 1, per_page: 50, total: 0 } }),
+    )
+    panel.on("GET /api/v1/things", () =>
+      json({
+        data: [{ id: "1", name: "Alpha" }],
+        meta: { page: 1, per_page: 50, total: 1 },
+      }),
+    )
+
+    renderTable()
+    await screen.findByText("Alpha")
+
+    await userEvent.click(
+      screen.getByRole("combobox", { name: "Rows per page" }),
+    )
+    const options = screen
+      .getAllByRole("option")
+      .map((item) => item.textContent)
+    expect(options).toEqual(["25", "50", "100", "150", "200", "Custom"])
+  })
+
+  it("applies a custom page size", async () => {
+    panel.on("GET /api/v1/things", () =>
+      json({
+        data: [{ id: "1", name: "Alpha" }],
+        meta: { page: 1, per_page: 50, total: 1 },
+      }),
+    )
+
+    renderTable()
+    await screen.findByText("Alpha")
+
+    await userEvent.click(
+      screen.getByRole("combobox", { name: "Rows per page" }),
+    )
+    await userEvent.click(screen.getByRole("option", { name: "Custom" }))
+    const input = await screen.findByRole("spinbutton", {
+      name: "Custom rows per page",
+    })
+    await userEvent.clear(input)
+    await userEvent.type(input, "75{Enter}")
+
+    await waitFor(() => {
+      expect(panel.calls.some((call) => call.url.includes("per_page=75"))).toBe(
+        true,
+      )
+    })
   })
 
   it("sends the search term to the endpoint", async () => {
@@ -119,5 +171,26 @@ describe("the resource table", () => {
 
     const items = screen.getAllByRole("menuitem")
     expect(items.map((item) => item.textContent)).toEqual(["Edit", "Delete"])
+  })
+
+  it("pins the actions column to the right and stretches a data column", async () => {
+    panel.on("GET /api/v1/things", () =>
+      json({
+        data: [{ id: "1", name: "Alpha" }],
+        meta: { page: 1, per_page: 50, total: 1 },
+      }),
+    )
+
+    renderTable()
+    await screen.findByText("Alpha")
+
+    const actionsHeader = document.querySelector('th[data-col-id="actions"]')
+    expect(actionsHeader?.getAttribute("data-pinned")).toBe("end")
+    const table = document.querySelector<HTMLTableElement>(
+      'table[data-slot="data-grid-table"]',
+    )
+    expect(table?.style.getPropertyValue("--col-name-size")).toContain(
+      "var(--data-grid-fill",
+    )
   })
 })

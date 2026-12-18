@@ -291,7 +291,7 @@ pub async fn addresses(
         ("kind" = Option<String>, Query, description = "Only servers of this kind"),
         ("state" = Option<String>, Query, description = "Only servers in this state"),
         ("page" = Option<u64>, Query, description = "The 1-based page number"),
-        ("per_page" = Option<u64>, Query, description = "Items per page, at most 100"),
+        ("per_page" = Option<u64>, Query, description = "Items per page, at most 200"),
         ("search" = Option<String>, Query, description = "Case-insensitive text matched against the server name, owner, or organization")
     ),
     responses((status = 200, body = http_core::PageOf<ServerView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
@@ -361,7 +361,7 @@ pub async fn list(
         ("owner_id" = Option<String>, Query, description = "Only this user's servers"),
         ("organization_id" = Option<String>, Query, description = "Only this organization's servers"),
         ("page" = Option<u64>, Query, description = "The 1-based page number"),
-        ("per_page" = Option<u64>, Query, description = "Items per page, at most 100"),
+        ("per_page" = Option<u64>, Query, description = "Items per page, at most 200"),
         ("search" = Option<String>, Query, description = "Case-insensitive text matched against the server name, owner, or organization")
     ),
     responses((status = 200, body = http_core::PageOf<ServerView>), (status = 403, description = "refused"))

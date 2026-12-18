@@ -289,7 +289,7 @@ describe("the admin user screen", () => {
     panel.on("GET /api/v1/users", () =>
       json({
         data: [admin, plain],
-        meta: { page: 1, per_page: 20, total: 41 },
+        meta: { page: 1, per_page: 50, total: 120 },
       }),
     )
     panel.on("GET /api/v1/roles", () => json(page([])))
@@ -297,7 +297,7 @@ describe("the admin user screen", () => {
     renderApp("/admin/users")
 
     await screen.findByText("user@example.com")
-    expect(screen.getByText("1 - 20 of 41")).toBeInTheDocument()
+    expect(screen.getByText("1 - 50 of 120")).toBeInTheDocument()
 
     await userEvent.type(
       screen.getByRole("searchbox", { name: "Search Accounts" }),
