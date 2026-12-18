@@ -6,8 +6,8 @@ use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
 
-use crate::monitoring::{Alert, AuditLogEntry, AuditLogFilter, MonitoringSample};
-use crate::task::{AlertId, AuditLogId, MonitoringSampleId, Task, TaskFilter, TaskId};
+use crate::monitoring::{Alert, MonitoringSample};
+use crate::task::{AlertId, MonitoringSampleId, Task, TaskFilter, TaskId};
 
 /// Storage for [`Task`] records.
 #[async_trait]
@@ -29,20 +29,6 @@ pub trait TaskRepository: Send + Sync {
         &self,
         subject: crate::task::TaskSubject,
     ) -> Result<Option<Task>, DomainError>;
-}
-
-/// Storage for [`AuditLogEntry`] records.
-#[async_trait]
-pub trait AuditLogRepository: Send + Sync {
-    /// Append an entry; entries are never updated.
-    async fn append(&self, entry: &AuditLogEntry) -> Result<(), DomainError>;
-
-    /// Entries matching a filter, oldest first.
-    async fn list(&self, filter: &AuditLogFilter) -> Result<Vec<AuditLogEntry>, DomainError>;
-
-    /// Remove entries recorded before `cutoff`, reporting how many were
-    /// removed.
-    async fn prune_before(&self, cutoff: jiff::Timestamp) -> Result<u64, DomainError>;
 }
 
 /// Storage for monitoring samples and alerts.
@@ -124,51 +110,6 @@ pub async fn run_task_contract(build: impl Fn() -> Arc<dyn TaskRepository>) {
     assert_eq!(
         repository.find_by_id(task.id()).await.expect("lookup"),
         Some(task)
-    );
-}
-
-/// Run the [`AuditLogRepository`] contract against one implementation.
-///
-/// # Panics
-///
-/// Panics when the implementation under test breaks the contract.
-pub async fn run_audit_log_contract(build: impl Fn() -> Arc<dyn AuditLogRepository>) {
-    let repository = build();
-    let at: jiff::Timestamp = "2026-12-15T10:00:00Z".parse().expect("valid");
-    let entry = AuditLogEntry::new(
-        AuditLogId::new(),
-        crate::monitoring::AuditLogKind::Admin,
-        Some(UserId::new()),
-        "settings.update".to_owned(),
-        Some("panel".to_owned()),
-        serde_json::json!({}),
-        true,
-        at,
-    )
-    .expect("valid entry");
-    repository.append(&entry).await.expect("append succeeds");
-    assert_eq!(
-        repository
-            .list(&AuditLogFilter::default())
-            .await
-            .expect("list"),
-        vec![entry]
-    );
-
-    let cutoff: jiff::Timestamp = "2026-12-16T00:00:00Z".parse().expect("valid");
-    assert_eq!(
-        repository
-            .prune_before(cutoff)
-            .await
-            .expect("prune succeeds"),
-        1
-    );
-    assert_eq!(
-        repository
-            .list(&AuditLogFilter::default())
-            .await
-            .expect("list"),
-        Vec::new()
     );
 }
 

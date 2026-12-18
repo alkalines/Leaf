@@ -1215,7 +1215,7 @@ pub async fn save_email_settings(
     }
     state
         .platform
-        .save_email_settings(&settings)
+        .save_email_settings(actor.audit(), &settings)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(email_settings_view(&settings)))
@@ -1444,7 +1444,7 @@ pub async fn save_setting(
     actor.require(Permission::SettingsUpdate)?;
     let setting = state
         .platform
-        .save_setting(key, request.value, request.read_only)
+        .save_setting(actor.audit(), key, request.value, request.read_only)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(setting_view(&setting)))
@@ -2218,7 +2218,7 @@ pub async fn set_maintenance(
     actor.require(Permission::PanelUpdate)?;
     let operations = state
         .platform
-        .set_maintenance(request.enabled)
+        .set_maintenance(actor.audit(), request.enabled)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(PanelOperationsView {
@@ -2247,7 +2247,7 @@ pub async fn set_update_running(
     actor.require(Permission::PanelUpdate)?;
     let operations = state
         .platform
-        .set_update_running(request.running)
+        .set_update_running(actor.audit(), request.running)
         .await
         .map_err(ApiError::from)?;
     Ok(Json(PanelOperationsView {

@@ -223,8 +223,6 @@ pub enum Permission {
     LogList,
     /// Read one log record.
     LogView,
-    /// Delete log records.
-    LogDelete,
     /// Read notices.
     NoticeList,
     /// Read one notice.
@@ -436,7 +434,6 @@ impl Permission {
         Self::PlanDelete,
         Self::LogList,
         Self::LogView,
-        Self::LogDelete,
         Self::NoticeList,
         Self::NoticeView,
         Self::NoticeCreate,
@@ -602,7 +599,6 @@ impl Permission {
             Self::PlanDelete => "plan delete",
             Self::LogList => "log list",
             Self::LogView => "log view",
-            Self::LogDelete => "log delete",
             Self::NoticeList => "notice list",
             Self::NoticeView => "notice view",
             Self::NoticeCreate => "notice create",

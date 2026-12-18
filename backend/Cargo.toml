@@ -75,6 +75,9 @@ members = [
     "crates/http/http-networking",
     "crates/http/http-firewall",
     "crates/http/http-backups",
+    "crates/domain/domain-audit",
+    "crates/app/app-audit",
+    "crates/http/http-audit",
     "crates/http/http-operations",
     "crates/http/http-platform",
 ]
@@ -139,6 +142,9 @@ http-firewall = { path = "crates/http/http-firewall" }
 http-backups = { path = "crates/http/http-backups" }
 http-operations = { path = "crates/http/http-operations" }
 http-platform = { path = "crates/http/http-platform" }
+domain-audit = { path = "crates/domain/domain-audit" }
+app-audit = { path = "crates/app/app-audit" }
+http-audit = { path = "crates/http/http-audit" }
 domain-sessions = { path = "crates/domain/domain-sessions" }
 domain-organizations = { path = "crates/domain/domain-organizations" }
 domain-api-keys = { path = "crates/domain/domain-api-keys" }

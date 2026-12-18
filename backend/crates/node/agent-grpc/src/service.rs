@@ -768,4 +768,24 @@ impl NodeAgent for NodeAgentService {
     ) -> Result<tonic::Response<v1::ExecInstanceResponse>, tonic::Status> {
         self.parity_exec_instance(request.into_inner()).await
     }
+
+    async fn drain_activity(
+        &self,
+        _request: tonic::Request<v1::DrainActivityRequest>,
+    ) -> Result<tonic::Response<v1::DrainActivityResponse>, tonic::Status> {
+        let records = self
+            .registry
+            .drain_activity()
+            .into_iter()
+            .map(|record| v1::ActivityRecord {
+                user: record.user.unwrap_or_default(),
+                server: record.server.unwrap_or_default(),
+                event: record.event,
+                metadata_json: record.metadata_json,
+                ip: record.ip.unwrap_or_default(),
+                timestamp: record.timestamp.unwrap_or_default(),
+            })
+            .collect();
+        Ok(tonic::Response::new(v1::DrainActivityResponse { records }))
+    }
 }

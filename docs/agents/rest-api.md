@@ -38,5 +38,9 @@ Resources are plural nouns; the action is the HTTP method. Actions that are not 
 | Servers | `GET /servers` (users see their own; admin sees all, filter `?owner_id=`), `POST /servers` (`202`, `provisioning`), `GET /servers/{id}`, `PUT /servers/{id}`, `PATCH /servers/{id}`, `DELETE /servers/{id}` (`202`, `deleting`) |
 | Power | `POST /servers/{id}/power-actions` (`{ "action": "start" \| "stop" \| "restart" \| "kill" }` → `202`), `GET /servers/{id}/power-actions` (history) |
 | Real time | `GET /servers/{id}/stats/stream` (WS), `GET /servers/{id}/console` (bidirectional WS) |
+| Audit logs (admin) | `GET /logs` (`log list`), `GET /logs/{id}` (`log view`), `GET /logs/integrity` (`log list`); `DELETE /logs` is absent (`405`) |
+| Audit logs (scoped) | `GET /organizations/{id}/audit-logs` (membership-scoped), `GET /me/audit-logs` (caller's own entries) |
 
+
+Audit list endpoints use cursor pagination instead of `page`/`per_page`: they accept `cursor` (the last seen sequence) and `limit` (bounded), return `{ "data": [...], "meta": { "next_cursor": ... } }` newest first, apply filters in SQL, and send `Cache-Control: no-store`.
 A new resource = an `http-<resource>` crate, one handler per method, its own DTOs, routes registered with `utoipa-axum`. Requests that create, delete or trigger power actions only enqueue jobs; the worker talks to the agent.

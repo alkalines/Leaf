@@ -149,6 +149,28 @@ pub trait InstanceProvider: Send + Sync {
     ///
     /// Returns [`DomainError::NotFound`] when the provider does not know the id.
     async fn console(&self, id: &ExternalId) -> Result<ConsoleSession, DomainError>;
+
+    /// Drain daemon activity records buffered since the last call.
+    fn drain_activity(&self) -> Vec<ActivityRecord> {
+        Vec::new()
+    }
+}
+
+/// One daemon activity record buffered by a provider.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivityRecord {
+    /// The user id that performed the action, when known.
+    pub user: Option<String>,
+    /// The server id the event concerns.
+    pub server: Option<String>,
+    /// The event name.
+    pub event: String,
+    /// Event-specific metadata encoded as JSON.
+    pub metadata_json: String,
+    /// The client address, when reported.
+    pub ip: Option<String>,
+    /// The reported timestamp.
+    pub timestamp: Option<String>,
 }
 
 /// Run the [`InstanceProvider`] contract against one implementation.

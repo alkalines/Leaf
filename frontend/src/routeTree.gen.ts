@@ -33,6 +33,7 @@ import { Route as AuthTwoFactorRouteImport } from './routes/auth/two-factor'
 import { Route as AuthVerifyEmailRouteImport } from './routes/auth/verify-email'
 import { Route as AppAdminIndexRouteImport } from './routes/_app/admin/index'
 import { Route as AppAdminAccessRouteImport } from './routes/_app/admin/access'
+import { Route as AppAdminAuditLogsRouteImport } from './routes/_app/admin/audit-logs'
 import { Route as AppAdminBackupsRouteImport } from './routes/_app/admin/backups'
 import { Route as AppAdminClusteringRouteImport } from './routes/_app/admin/clustering'
 import { Route as AppAdminDnsRouteImport } from './routes/_app/admin/dns'
@@ -58,6 +59,7 @@ import { Route as AppServersServerIdRouteImport } from './routes/_app/servers/$s
 import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings/index'
 import { Route as AppSettingsSplatRouteImport } from './routes/_app/settings/$'
 import { Route as AppSettingsAccountRouteImport } from './routes/_app/settings/account'
+import { Route as AppSettingsActivityRouteImport } from './routes/_app/settings/activity'
 import { Route as AppSettingsAppearanceRouteImport } from './routes/_app/settings/appearance'
 import { Route as AppSettingsOrganizationsRouteImport } from './routes/_app/settings/organizations'
 import { Route as AppSettingsSecurityRouteImport } from './routes/_app/settings/security'
@@ -186,6 +188,11 @@ const AppAdminAccessRoute = AppAdminAccessRouteImport.update({
   path: '/access',
   getParentRoute: () => AppAdminRoute,
 } as any)
+const AppAdminAuditLogsRoute = AppAdminAuditLogsRouteImport.update({
+  id: '/audit-logs',
+  path: '/audit-logs',
+  getParentRoute: () => AppAdminRoute,
+} as any)
 const AppAdminBackupsRoute = AppAdminBackupsRouteImport.update({
   id: '/backups',
   path: '/backups',
@@ -311,6 +318,11 @@ const AppSettingsAccountRoute = AppSettingsAccountRouteImport.update({
   path: '/account',
   getParentRoute: () => AppSettingsRoute,
 } as any)
+const AppSettingsActivityRoute = AppSettingsActivityRouteImport.update({
+  id: '/activity',
+  path: '/activity',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
 const AppSettingsAppearanceRoute = AppSettingsAppearanceRouteImport.update({
   id: '/appearance',
   path: '/appearance',
@@ -376,6 +388,7 @@ export interface FileRoutesByFullPath {
   '/auth/verify-email': typeof AuthVerifyEmailRoute
   '/auth/': typeof AuthIndexRoute
   '/admin/access': typeof AppAdminAccessRoute
+  '/admin/audit-logs': typeof AppAdminAuditLogsRoute
   '/admin/backups': typeof AppAdminBackupsRoute
   '/admin/clustering': typeof AppAdminClusteringRoute
   '/admin/dns': typeof AppAdminDnsRoute
@@ -398,6 +411,7 @@ export interface FileRoutesByFullPath {
   '/servers/$serverId': typeof AppServersServerIdRoute
   '/settings/$': typeof AppSettingsSplatRoute
   '/settings/account': typeof AppSettingsAccountRoute
+  '/settings/activity': typeof AppSettingsActivityRoute
   '/settings/appearance': typeof AppSettingsAppearanceRoute
   '/settings/organizations': typeof AppSettingsOrganizationsRoute
   '/settings/security': typeof AppSettingsSecurityRoute
@@ -430,6 +444,7 @@ export interface FileRoutesByTo {
   '/': typeof AppIndexRoute
   '/auth': typeof AuthIndexRoute
   '/admin/access': typeof AppAdminAccessRoute
+  '/admin/audit-logs': typeof AppAdminAuditLogsRoute
   '/admin/backups': typeof AppAdminBackupsRoute
   '/admin/clustering': typeof AppAdminClusteringRoute
   '/admin/dns': typeof AppAdminDnsRoute
@@ -452,6 +467,7 @@ export interface FileRoutesByTo {
   '/servers/$serverId': typeof AppServersServerIdRoute
   '/settings/$': typeof AppSettingsSplatRoute
   '/settings/account': typeof AppSettingsAccountRoute
+  '/settings/activity': typeof AppSettingsActivityRoute
   '/settings/appearance': typeof AppSettingsAppearanceRoute
   '/settings/organizations': typeof AppSettingsOrganizationsRoute
   '/settings/security': typeof AppSettingsSecurityRoute
@@ -490,6 +506,7 @@ export interface FileRoutesById {
   '/_app/': typeof AppIndexRoute
   '/auth/': typeof AuthIndexRoute
   '/_app/admin/access': typeof AppAdminAccessRoute
+  '/_app/admin/audit-logs': typeof AppAdminAuditLogsRoute
   '/_app/admin/backups': typeof AppAdminBackupsRoute
   '/_app/admin/clustering': typeof AppAdminClusteringRoute
   '/_app/admin/dns': typeof AppAdminDnsRoute
@@ -512,6 +529,7 @@ export interface FileRoutesById {
   '/_app/servers/$serverId': typeof AppServersServerIdRoute
   '/_app/settings/$': typeof AppSettingsSplatRoute
   '/_app/settings/account': typeof AppSettingsAccountRoute
+  '/_app/settings/activity': typeof AppSettingsActivityRoute
   '/_app/settings/appearance': typeof AppSettingsAppearanceRoute
   '/_app/settings/organizations': typeof AppSettingsOrganizationsRoute
   '/_app/settings/security': typeof AppSettingsSecurityRoute
@@ -550,6 +568,7 @@ export interface FileRouteTypes {
     | '/auth/verify-email'
     | '/auth/'
     | '/admin/access'
+    | '/admin/audit-logs'
     | '/admin/backups'
     | '/admin/clustering'
     | '/admin/dns'
@@ -572,6 +591,7 @@ export interface FileRouteTypes {
     | '/servers/$serverId'
     | '/settings/$'
     | '/settings/account'
+    | '/settings/activity'
     | '/settings/appearance'
     | '/settings/organizations'
     | '/settings/security'
@@ -604,6 +624,7 @@ export interface FileRouteTypes {
     | '/'
     | '/auth'
     | '/admin/access'
+    | '/admin/audit-logs'
     | '/admin/backups'
     | '/admin/clustering'
     | '/admin/dns'
@@ -626,6 +647,7 @@ export interface FileRouteTypes {
     | '/servers/$serverId'
     | '/settings/$'
     | '/settings/account'
+    | '/settings/activity'
     | '/settings/appearance'
     | '/settings/organizations'
     | '/settings/security'
@@ -663,6 +685,7 @@ export interface FileRouteTypes {
     | '/_app/'
     | '/auth/'
     | '/_app/admin/access'
+    | '/_app/admin/audit-logs'
     | '/_app/admin/backups'
     | '/_app/admin/clustering'
     | '/_app/admin/dns'
@@ -685,6 +708,7 @@ export interface FileRouteTypes {
     | '/_app/servers/$serverId'
     | '/_app/settings/$'
     | '/_app/settings/account'
+    | '/_app/settings/activity'
     | '/_app/settings/appearance'
     | '/_app/settings/organizations'
     | '/_app/settings/security'
@@ -876,6 +900,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAdminAccessRouteImport
       parentRoute: typeof AppAdminRoute
     }
+    '/_app/admin/audit-logs': {
+      id: '/_app/admin/audit-logs'
+      path: '/audit-logs'
+      fullPath: '/admin/audit-logs'
+      preLoaderRoute: typeof AppAdminAuditLogsRouteImport
+      parentRoute: typeof AppAdminRoute
+    }
     '/_app/admin/backups': {
       id: '/_app/admin/backups'
       path: '/backups'
@@ -1051,6 +1082,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsAccountRouteImport
       parentRoute: typeof AppSettingsRoute
     }
+    '/_app/settings/activity': {
+      id: '/_app/settings/activity'
+      path: '/activity'
+      fullPath: '/settings/activity'
+      preLoaderRoute: typeof AppSettingsActivityRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
     '/_app/settings/appearance': {
       id: '/_app/settings/appearance'
       path: '/appearance'
@@ -1112,6 +1150,7 @@ declare module '@tanstack/react-router' {
 
 interface AppAdminRouteChildren {
   AppAdminAccessRoute: typeof AppAdminAccessRoute
+  AppAdminAuditLogsRoute: typeof AppAdminAuditLogsRoute
   AppAdminBackupsRoute: typeof AppAdminBackupsRoute
   AppAdminClusteringRoute: typeof AppAdminClusteringRoute
   AppAdminDnsRoute: typeof AppAdminDnsRoute
@@ -1138,6 +1177,7 @@ interface AppAdminRouteChildren {
 
 const AppAdminRouteChildren: AppAdminRouteChildren = {
   AppAdminAccessRoute: AppAdminAccessRoute,
+  AppAdminAuditLogsRoute: AppAdminAuditLogsRoute,
   AppAdminBackupsRoute: AppAdminBackupsRoute,
   AppAdminClusteringRoute: AppAdminClusteringRoute,
   AppAdminDnsRoute: AppAdminDnsRoute,
@@ -1187,6 +1227,7 @@ const AppOrganizationRouteWithChildren = AppOrganizationRoute._addFileChildren(
 interface AppSettingsRouteChildren {
   AppSettingsSplatRoute: typeof AppSettingsSplatRoute
   AppSettingsAccountRoute: typeof AppSettingsAccountRoute
+  AppSettingsActivityRoute: typeof AppSettingsActivityRoute
   AppSettingsAppearanceRoute: typeof AppSettingsAppearanceRoute
   AppSettingsOrganizationsRoute: typeof AppSettingsOrganizationsRoute
   AppSettingsSecurityRoute: typeof AppSettingsSecurityRoute
@@ -1196,6 +1237,7 @@ interface AppSettingsRouteChildren {
 const AppSettingsRouteChildren: AppSettingsRouteChildren = {
   AppSettingsSplatRoute: AppSettingsSplatRoute,
   AppSettingsAccountRoute: AppSettingsAccountRoute,
+  AppSettingsActivityRoute: AppSettingsActivityRoute,
   AppSettingsAppearanceRoute: AppSettingsAppearanceRoute,
   AppSettingsOrganizationsRoute: AppSettingsOrganizationsRoute,
   AppSettingsSecurityRoute: AppSettingsSecurityRoute,

@@ -17,7 +17,7 @@ pub use networking::{
     PgVpcRepository,
 };
 pub use other::{
-    PgApiCredentialRepository, PgAuditLogRepository, PgBackupPlanRepository, PgBackupRepository,
+    PgApiCredentialRepository, PgBackupPlanRepository, PgBackupRepository,
     PgBackupServerRepository, PgBaremetalRepository, PgConsoleSessionRepository,
     PgDatacenterRepository, PgDnsPlanRepository, PgEmailTemplateRepository,
     PgFirewallPlanRepository, PgHighAvailabilityRepository, PgHookRepository,

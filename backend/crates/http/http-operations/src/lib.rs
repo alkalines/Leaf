@@ -1,5 +1,5 @@
-//! `/tasks`, `/logs`, `/monitoring`, `/alerts`: tasks, bulk operations, audit
-//! logs, monitoring samples, and alerts.
+//! `/tasks`, `/monitoring`, `/alerts`: tasks, bulk operations, monitoring
+//! samples, and alerts.
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -7,9 +7,8 @@ use axum::routing::{get as route_get, post as route_post};
 use axum::{Json, Router};
 use domain_access::Permission;
 use domain_operations::{
-    Alert, AlertId, AlertSeverity, AuditLogEntry, AuditLogFilter, AuditLogKind, BulkAction,
-    BulkOperationReport, CpuAutoSuspendPolicy, MonitoringSample, Task, TaskFilter, TaskId,
-    TaskStatus, TaskSubject, TaskType,
+    Alert, AlertId, AlertSeverity, BulkAction, BulkOperationReport, CpuAutoSuspendPolicy,
+    MonitoringSample, Task, TaskFilter, TaskId, TaskStatus, TaskSubject, TaskType,
 };
 use http_core::{Actor, ApiError, AppState, CurrentUser, Page, PageQuery};
 use leaf_kernel::error::DomainError;
@@ -127,65 +126,6 @@ pub struct BulkFailureView {
     pub server_id: String,
     /// Why it failed.
     pub reason: String,
-}
-
-/// One audit log entry as the API renders it.
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct AuditLogView {
-    /// The entry id.
-    pub id: String,
-    /// The log category.
-    pub kind: String,
-    /// The actor, when a user performed it.
-    pub actor_id: Option<String>,
-    /// The action name.
-    pub action: String,
-    /// The subject.
-    pub subject: Option<String>,
-    /// The parameters.
-    pub parameters: serde_json::Value,
-    /// The outcome text.
-    pub result: String,
-    /// Whether the action succeeded.
-    pub success: bool,
-    /// The client address, when recorded.
-    pub address: Option<String>,
-    /// When recorded.
-    pub at: String,
-}
-
-/// The list filters of `GET /logs`.
-#[derive(Debug, Clone, Deserialize)]
-pub struct LogQuery {
-    /// Filter by kind.
-    pub kind: Option<String>,
-    /// Filter by actor id.
-    pub actor: Option<String>,
-    /// Filter by action.
-    pub action: Option<String>,
-    /// Filter by subject.
-    pub subject: Option<String>,
-    /// Only entries at or after this instant.
-    pub from: Option<String>,
-    /// Only entries at or before this instant.
-    pub to: Option<String>,
-    /// The page to read.
-    #[serde(flatten)]
-    pub page: PageQuery,
-}
-
-/// What an administrator posts to prune logs.
-#[derive(Debug, Clone, Deserialize, ToSchema)]
-pub struct PruneLogs {
-    /// Entries older than this instant are removed.
-    pub before: String,
-}
-
-/// The number of entries removed.
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub struct PruneResult {
-    /// The number of entries removed.
-    pub removed: u64,
 }
 
 /// One monitoring sample as the API renders it.
@@ -556,93 +496,6 @@ pub async fn bulk_action(
     Ok(Json(bulk_view(&report)))
 }
 
-/// `GET /logs`: audit log entries.
-///
-/// # Errors
-///
-/// Returns `403` for a non-administrator.
-#[utoipa::path(
-    get,
-    path = "/api/v1/logs",
-    operation_id = "listAuditLogs",
-    responses((status = 200, body = http_core::PageOf<AuditLogView>), (status = 401, description = "no session"), (status = 403, description = "refused"))
-)]
-pub async fn list_logs(
-    actor: Actor,
-    State(state): State<AppState>,
-    query: Query<LogQuery>,
-) -> Result<Json<Page<AuditLogView>>, ApiError> {
-    actor.require(Permission::LogList)?;
-    let kind = query
-        .kind
-        .as_deref()
-        .map(|text| match text {
-            "admin" => Ok(AuditLogKind::Admin),
-            "server" => Ok(AuditLogKind::Server),
-            "user" => Ok(AuditLogKind::User),
-            "login" => Ok(AuditLogKind::Login),
-            "ip" => Ok(AuditLogKind::Ip),
-            "api" => Ok(AuditLogKind::Api),
-            other => Err(DomainError::validation(
-                "kind",
-                format!("unknown log kind `{other}`"),
-            )),
-        })
-        .transpose()
-        .map_err(ApiError::from)?;
-    let actor_id = query
-        .actor
-        .as_deref()
-        .map(|text| {
-            text.parse()
-                .map_err(|_| ApiError::bad_request("malformed actor id"))
-        })
-        .transpose()?;
-    let filter = AuditLogFilter {
-        kind,
-        actor: actor_id,
-        action: query.action.clone(),
-        subject: query.subject.clone(),
-        from: query.from.as_deref().map(parse_time).transpose()?,
-        to: query.to.as_deref().map(parse_time).transpose()?,
-    };
-    let entries = state
-        .operations
-        .logs(&filter)
-        .await
-        .map_err(ApiError::from)?;
-    Ok(Json(
-        query.page.paginate(entries.iter().map(log_view).collect()),
-    ))
-}
-
-/// `DELETE /logs`: prune entries older than a cutoff.
-///
-/// # Errors
-///
-/// Returns `403` for a non-administrator and `422` for an invalid instant.
-#[utoipa::path(
-    delete,
-    path = "/api/v1/logs",
-    operation_id = "pruneAuditLogs",
-    request_body = PruneLogs,
-    responses((status = 200, body = PruneResult), (status = 401, description = "no session"), (status = 403, description = "refused"), (status = 422, description = "validation"))
-)]
-pub async fn prune_logs(
-    actor: Actor,
-    State(state): State<AppState>,
-    Json(request): Json<PruneLogs>,
-) -> Result<Json<PruneResult>, ApiError> {
-    actor.require(Permission::LogDelete)?;
-    let cutoff = parse_time(&request.before)?;
-    let removed = state
-        .operations
-        .prune_logs(cutoff)
-        .await
-        .map_err(ApiError::from)?;
-    Ok(Json(PruneResult { removed }))
-}
-
 /// `POST /nodes/{id}/samples`: record a node monitoring sample.
 ///
 /// # Errors
@@ -855,6 +708,7 @@ async fn server_actor(
             .allowed_node_ids(user.id)
             .await
             .map_err(ApiError::from)?,
+        audit: domain_audit::AuditContext::user(user.id),
     })
 }
 
@@ -1017,21 +871,6 @@ fn bulk_view(report: &BulkOperationReport) -> BulkOperationView {
     }
 }
 
-fn log_view(entry: &AuditLogEntry) -> AuditLogView {
-    AuditLogView {
-        id: entry.id().to_string(),
-        kind: entry.kind().as_str().to_owned(),
-        actor_id: entry.actor().map(|id| id.to_string()),
-        action: entry.action().to_owned(),
-        subject: entry.subject().map(ToOwned::to_owned),
-        parameters: entry.parameters().clone(),
-        result: entry.result().to_owned(),
-        success: entry.is_success(),
-        address: entry.address().map(ToOwned::to_owned),
-        at: entry.at().to_string(),
-    }
-}
-
 fn sample_view(sample: &MonitoringSample) -> SampleView {
     SampleView {
         id: sample.id().to_string(),
@@ -1074,7 +913,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/tasks/{id}/fail", route_post(fail_task))
         .route("/api/v1/tasks/{id}/cancel", route_post(cancel_task))
         .route("/api/v1/servers/bulk", route_post(bulk_action))
-        .route("/api/v1/logs", route_get(list_logs).delete(prune_logs))
         .route(
             "/api/v1/nodes/{id}/samples",
             route_get(list_node_samples).post(record_node_sample),
@@ -1105,8 +943,6 @@ pub fn document() -> utoipa::openapi::OpenApi {
             fail_task,
             cancel_task,
             bulk_action,
-            list_logs,
-            prune_logs,
             record_node_sample,
             record_server_sample,
             list_node_samples,
@@ -1124,9 +960,6 @@ pub fn document() -> utoipa::openapi::OpenApi {
             BulkOperationView,
             BulkTaskView,
             BulkFailureView,
-            AuditLogView,
-            PruneLogs,
-            PruneResult,
             SampleView,
             RecordSample,
             RecordServerSample,

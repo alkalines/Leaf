@@ -108,6 +108,16 @@ identifier! {
     IdentityProviderId,
     /// Identifier of a registered passkey.
     PasskeyId,
+    /// Identifier of an audit ledger entry.
+    AuditEntryId,
+    /// Identifier of the idempotency key of an audit entry.
+    AuditEventId,
+    /// Identifier grouping related audit entries.
+    CorrelationId,
+    /// Identifier linking an audit intent to its outcome.
+    IntentId,
+    /// Identifier of an operational activity entry.
+    ActivityEntryId,
 }
 
 #[cfg(test)]

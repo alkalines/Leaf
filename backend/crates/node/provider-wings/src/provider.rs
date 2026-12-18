@@ -20,7 +20,7 @@ use agent_core::network::{
 };
 use agent_core::passthrough::{PassthroughDeviceInfo, PassthroughKind, PassthroughProvider};
 use agent_core::provider::{
-    ConsoleSession, ExternalId, InstanceProvider, PowerAction, ProgressSink,
+    ActivityRecord, ConsoleSession, ExternalId, InstanceProvider, PowerAction, ProgressSink,
 };
 use agent_core::spec::InstanceSpec;
 use agent_core::state::InstanceState;
@@ -223,6 +223,22 @@ fn process_configuration(spec: &InstanceSpec) -> Value {
 impl InstanceProvider for WingsProvider {
     fn kinds(&self) -> &[InstanceKind] {
         &[InstanceKind::Game]
+    }
+
+    fn drain_activity(&self) -> Vec<ActivityRecord> {
+        self.shim
+            .drain_activity()
+            .into_iter()
+            .map(|record| ActivityRecord {
+                user: record.user,
+                server: record.server,
+                event: record.event,
+                metadata_json: serde_json::to_string(&record.metadata)
+                    .unwrap_or_else(|_| "{}".to_owned()),
+                ip: record.ip,
+                timestamp: record.timestamp,
+            })
+            .collect()
     }
 
     async fn create(

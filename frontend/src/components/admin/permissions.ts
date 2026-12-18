@@ -86,6 +86,7 @@ export type AdminSection = {
     | "firewall"
     | "backups"
     | "operations"
+    | "audit-logs"
     | "clustering"
     | "platform"
     | "panel"
@@ -106,6 +107,7 @@ export type AdminSection = {
     | "/admin/firewall"
     | "/admin/backups"
     | "/admin/operations"
+    | "/admin/audit-logs"
     | "/admin/clustering"
     | "/admin/platform"
     | "/admin/panel"
@@ -213,6 +215,12 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     permissions: ["monitoring view", "log list"],
   },
   {
+    key: "audit-logs",
+    label: "Audit Logs",
+    to: "/admin/audit-logs",
+    permissions: ["log list"],
+  },
+  {
     key: "clustering",
     label: "Clustering",
     to: "/admin/clustering",
@@ -284,7 +292,7 @@ export const ADMIN_CATEGORIES: readonly AdminCategory[] = [
   {
     key: "operations",
     label: "Operations",
-    sections: [section("operations")],
+    sections: [section("operations"), section("audit-logs")],
   },
   {
     key: "media",

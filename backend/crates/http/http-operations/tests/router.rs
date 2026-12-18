@@ -388,88 +388,6 @@ async fn bulk_actions_require_an_administrator_and_report_each_server() {
 }
 
 #[tokio::test]
-async fn audit_logs_are_appended_filtered_and_pruned_by_administrators() {
-    let fixture = fixture().await;
-    let app = app(&fixture.harness);
-
-    fixture
-        .harness
-        .state
-        .operations
-        .log(
-            domain_operations::AuditLogKind::Admin,
-            Some(fixture.owner_id),
-            "settings.update".to_owned(),
-            Some("panel".to_owned()),
-            serde_json::json!({ "site_name": "Leaf" }),
-            true,
-            "2026-12-15T10:00:00Z".parse().expect("a timestamp"),
-        )
-        .await
-        .expect("logged");
-
-    let listed = json(call(&app, "GET", &fixture.admin, "/api/v1/logs", None).await).await;
-    let entries = listed["data"].as_array().expect("a page");
-    assert_eq!(entries.len(), 1);
-    assert_eq!(entries[0]["action"], "settings.update");
-    assert_eq!(entries[0]["kind"], "admin");
-    assert_eq!(entries[0]["success"], true);
-
-    let filtered = json(
-        call(
-            &app,
-            "GET",
-            &fixture.admin,
-            "/api/v1/logs?kind=admin&action=settings.update",
-            None,
-        )
-        .await,
-    )
-    .await;
-    assert_eq!(filtered["data"].as_array().expect("a page").len(), 1);
-
-    let bad_kind = call(&app, "GET", &fixture.admin, "/api/v1/logs?kind=audit", None).await;
-    assert_eq!(bad_kind.status(), StatusCode::UNPROCESSABLE_ENTITY);
-
-    let bad_time = call(
-        &app,
-        "GET",
-        &fixture.admin,
-        "/api/v1/logs?from=not-a-time",
-        None,
-    )
-    .await;
-    assert_eq!(bad_time.status(), StatusCode::UNPROCESSABLE_ENTITY);
-
-    let refused = call(&app, "GET", &fixture.owner, "/api/v1/logs", None).await;
-    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
-
-    let bad_prune = call(
-        &app,
-        "DELETE",
-        &fixture.admin,
-        "/api/v1/logs",
-        Some(serde_json::json!({ "before": "yesterday" })),
-    )
-    .await;
-    assert_eq!(bad_prune.status(), StatusCode::UNPROCESSABLE_ENTITY);
-
-    let pruned = call(
-        &app,
-        "DELETE",
-        &fixture.admin,
-        "/api/v1/logs",
-        Some(serde_json::json!({ "before": "2026-12-16T00:00:00Z" })),
-    )
-    .await;
-    assert_eq!(pruned.status(), StatusCode::OK);
-    assert_eq!(json(pruned).await["removed"], 1);
-
-    let after = json(call(&app, "GET", &fixture.admin, "/api/v1/logs", None).await).await;
-    assert_eq!(after["data"].as_array().expect("a page").len(), 0);
-}
-
-#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "the monitoring scenario covers samples, CPU policy suspension, alerts, and acknowledgement"
@@ -713,39 +631,14 @@ async fn an_alert_raised_directly_can_be_listed_since_a_cutoff() {
 }
 
 #[tokio::test]
-async fn log_and_monitoring_permissions_gate_their_own_routes() {
+async fn monitoring_permissions_gate_their_own_routes() {
     let fixture = fixture().await;
     let app = app(&fixture.harness);
-    let log_reader = fixture
-        .harness
-        .state
-        .auth
-        .register("logs@example.com", "pw")
-        .await
-        .expect("registers");
-    fixture
-        .harness
-        .grant(log_reader.id(), domain_access::Permission::LogList)
-        .await;
-    let log_cookie = login(&app, "logs@example.com", "pw").await;
-
-    let listed = call(&app, "GET", &log_cookie, "/api/v1/logs", None).await;
-    assert_eq!(listed.status(), StatusCode::OK);
-
-    let prune = call(
-        &app,
-        "DELETE",
-        &log_cookie,
-        "/api/v1/logs",
-        Some(serde_json::json!({ "before": "2026-12-15T10:00:00Z" })),
-    )
-    .await;
-    assert_eq!(prune.status(), StatusCode::FORBIDDEN);
 
     let refused_sample = call(
         &app,
         "POST",
-        &log_cookie,
+        &fixture.owner,
         &format!("/api/v1/nodes/{}/samples", NodeId::new()),
         Some(serde_json::json!({ "metric": "cpu", "value": 0.5 })),
     )
@@ -768,6 +661,6 @@ async fn log_and_monitoring_permissions_gate_their_own_routes() {
     let alerts = call(&app, "GET", &monitoring_cookie, "/api/v1/alerts", None).await;
     assert_eq!(alerts.status(), StatusCode::OK);
 
-    let refused_logs = call(&app, "GET", &monitoring_cookie, "/api/v1/logs", None).await;
-    assert_eq!(refused_logs.status(), StatusCode::FORBIDDEN);
+    let refused_alerts = call(&app, "GET", &fixture.owner, "/api/v1/alerts", None).await;
+    assert_eq!(refused_alerts.status(), StatusCode::FORBIDDEN);
 }

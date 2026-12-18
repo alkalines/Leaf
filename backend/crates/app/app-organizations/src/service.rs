@@ -3,6 +3,9 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use domain_audit::{
+    AuditContext, AuditEvent, AuditOutcome, AuditSink, AuditSubject, FieldChange, SubjectType,
+};
 use domain_organizations::{
     Invitation, MemberRole, Membership, Organization, OrganizationRepository,
 };
@@ -11,6 +14,7 @@ use jiff::SignedDuration;
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{InvitationId, OrganizationId, UserId};
+use serde_json::json;
 
 /// How long an invitation stays acceptable.
 const INVITATION_TTL: SignedDuration = SignedDuration::from_secs(7 * 24 * 60 * 60);
@@ -62,6 +66,7 @@ pub struct OrganizationService {
     clock: Arc<dyn Clock>,
     resources: Arc<dyn OrganizationResources>,
     active: Arc<dyn ActiveOrganizationStore>,
+    audit: Arc<dyn AuditSink>,
 }
 
 impl OrganizationService {
@@ -73,6 +78,7 @@ impl OrganizationService {
         clock: Arc<dyn Clock>,
         resources: Arc<dyn OrganizationResources>,
         active: Arc<dyn ActiveOrganizationStore>,
+        audit: Arc<dyn AuditSink>,
     ) -> Self {
         Self {
             organizations,
@@ -80,6 +86,7 @@ impl OrganizationService {
             clock,
             resources,
             active,
+            audit,
         }
     }
 
@@ -91,26 +98,40 @@ impl OrganizationService {
     /// blank name or a malformed slug.
     pub async fn create(
         &self,
-        creator: UserId,
+        creator: impl Into<AuditContext>,
         slug: &str,
         name: &str,
         logo: Option<String>,
     ) -> Result<Organization, DomainError> {
+        let context: AuditContext = creator.into();
+        let creator_id = context.user_id().ok_or(DomainError::Forbidden)?;
+        let now = self.clock.now();
         let organization = Organization::new(OrganizationId::new(), slug, name, logo)?;
         self.organizations.create(&organization).await?;
 
-        let membership = Membership::new(
-            organization.id(),
-            creator,
-            MemberRole::Owner,
-            self.clock.now(),
-        );
+        let membership = Membership::new(organization.id(), creator_id, MemberRole::Owner, now);
         if let Err(error) = self.organizations.add_member(&membership).await {
             // Do not leave an ownerless organization behind.
             let _ = self.organizations.delete(organization.id()).await;
             return Err(error);
         }
 
+        let draft = context
+            .draft(AuditEvent::OrganizationCreated, now)
+            .with_outcome(AuditOutcome::Success)
+            .with_organization(organization.id())
+            .with_subject(AuditSubject::organization(
+                organization.id(),
+                Some(organization.name().to_owned()),
+            ))
+            .with_subject(AuditSubject::user(creator_id, None))
+            .with_properties(json!({
+                "slug": organization.slug(),
+                "name": organization.name(),
+                "owner_id": creator_id.to_string(),
+                "role": MemberRole::Owner.as_str(),
+            }));
+        self.audit.append(&draft).await?;
         Ok(organization)
     }
 
@@ -173,9 +194,50 @@ impl OrganizationService {
     ///
     /// Returns `NotFound` when it does not exist and `Conflict` when the slug
     /// belongs to another organization.
-    pub async fn update(&self, organization: &Organization) -> Result<(), DomainError> {
-        self.require_organization(organization.id()).await?;
-        self.organizations.update(organization).await
+    pub async fn update(
+        &self,
+        actor: impl Into<AuditContext>,
+        organization: &Organization,
+    ) -> Result<(), DomainError> {
+        let context: AuditContext = actor.into();
+        context.user_id().ok_or(DomainError::Forbidden)?;
+        let previous = self.require_organization(organization.id()).await?;
+        let changes: Vec<FieldChange> = [
+            FieldChange::diff(
+                "name",
+                Some(json!(previous.name())),
+                Some(json!(organization.name())),
+            ),
+            FieldChange::diff(
+                "slug",
+                Some(json!(previous.slug())),
+                Some(json!(organization.slug())),
+            ),
+            FieldChange::diff(
+                "logo",
+                previous.logo().map(|value| json!(value)),
+                organization.logo().map(|value| json!(value)),
+            ),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if changes.is_empty() {
+            return Ok(());
+        }
+        self.organizations.update(organization).await?;
+        let draft = context
+            .draft(AuditEvent::OrganizationUpdated, self.clock.now())
+            .with_outcome(AuditOutcome::Success)
+            .with_organization(organization.id())
+            .with_subject(AuditSubject::organization(
+                organization.id(),
+                Some(organization.name().to_owned()),
+            ))
+            .with_changes(changes)
+            .with_properties(json!({}));
+        self.audit.append(&draft).await?;
+        Ok(())
     }
 
     /// Delete an organization and its memberships and invitations.
@@ -184,12 +246,32 @@ impl OrganizationService {
     ///
     /// Returns `Conflict` while the organization still owns servers, and
     /// `NotFound` when it does not exist.
-    pub async fn delete(&self, id: OrganizationId) -> Result<(), DomainError> {
-        self.require_organization(id).await?;
+    pub async fn delete(
+        &self,
+        actor: impl Into<AuditContext>,
+        id: OrganizationId,
+    ) -> Result<(), DomainError> {
+        let context: AuditContext = actor.into();
+        context.user_id().ok_or(DomainError::Forbidden)?;
+        let organization = self.require_organization(id).await?;
         if self.resources.owns_servers(id).await? {
             return Err(DomainError::conflict("organization still owns servers"));
         }
-        self.organizations.delete(id).await
+        self.organizations.delete(id).await?;
+        let draft = context
+            .draft(AuditEvent::OrganizationDeleted, self.clock.now())
+            .with_outcome(AuditOutcome::Success)
+            .with_organization(id)
+            .with_subject(AuditSubject::organization(
+                id,
+                Some(organization.name().to_owned()),
+            ))
+            .with_properties(json!({
+                "slug": organization.slug(),
+                "name": organization.name(),
+            }));
+        self.audit.append(&draft).await?;
+        Ok(())
     }
 
     /// The members of an organization, as seen by a fellow member.
@@ -215,15 +297,31 @@ impl OrganizationService {
     /// grant the role, and Conflict when the user is already a member.
     pub async fn add_member(
         &self,
-        actor: UserId,
+        actor: impl Into<AuditContext>,
         organization_id: OrganizationId,
         target: UserId,
         role: MemberRole,
     ) -> Result<(), DomainError> {
-        self.require_organization(organization_id).await?;
-        self.require_manager(organization_id, actor, role).await?;
-        let membership = Membership::new(organization_id, target, role, self.clock.now());
-        self.organizations.add_member(&membership).await
+        let context: AuditContext = actor.into();
+        let actor_id = context.user_id().ok_or(DomainError::Forbidden)?;
+        let organization = self.require_organization(organization_id).await?;
+        self.require_manager(organization_id, actor_id, role)
+            .await?;
+        let now = self.clock.now();
+        let membership = Membership::new(organization_id, target, role, now);
+        self.organizations.add_member(&membership).await?;
+        let draft = context
+            .draft(AuditEvent::OrganizationMemberAdded, now)
+            .with_outcome(AuditOutcome::Success)
+            .with_organization(organization_id)
+            .with_subject(AuditSubject::organization(
+                organization_id,
+                Some(organization.name().to_owned()),
+            ))
+            .with_subject(AuditSubject::user(target, None))
+            .with_properties(json!({"role": role.as_str()}));
+        self.audit.append(&draft).await?;
+        Ok(())
     }
 
     /// Change a member's role to one the actor may grant.
@@ -235,20 +333,51 @@ impl OrganizationService {
     /// target is not a member.
     pub async fn update_member_role(
         &self,
-        actor: UserId,
+        actor: impl Into<AuditContext>,
         organization_id: OrganizationId,
         target: UserId,
         role: MemberRole,
     ) -> Result<(), DomainError> {
-        self.require_organization(organization_id).await?;
-        let actor_role = self.require_manager(organization_id, actor, role).await?;
+        let context: AuditContext = actor.into();
+        let actor_id = context.user_id().ok_or(DomainError::Forbidden)?;
+        let organization = self.require_organization(organization_id).await?;
+        let actor_role = self
+            .require_manager(organization_id, actor_id, role)
+            .await?;
         let mut membership = self
             .organizations
             .find_member(organization_id, target)
             .await?
             .ok_or_else(|| DomainError::not_found("member"))?;
+        let previous_role = membership.role();
+        let changes: Vec<FieldChange> = FieldChange::diff(
+            "role",
+            Some(json!(previous_role.as_str())),
+            Some(json!(role.as_str())),
+        )
+        .into_iter()
+        .collect();
+        if changes.is_empty() {
+            return Ok(());
+        }
         membership.set_role(actor_role, role)?;
-        self.organizations.update_member(&membership).await
+        self.organizations.update_member(&membership).await?;
+        let draft = context
+            .draft(AuditEvent::OrganizationMemberRoleChanged, self.clock.now())
+            .with_outcome(AuditOutcome::Success)
+            .with_organization(organization_id)
+            .with_subject(AuditSubject::organization(
+                organization_id,
+                Some(organization.name().to_owned()),
+            ))
+            .with_subject(AuditSubject::user(target, None))
+            .with_changes(changes)
+            .with_properties(json!({
+                "previous_role": previous_role.as_str(),
+                "role": role.as_str(),
+            }));
+        self.audit.append(&draft).await?;
+        Ok(())
     }
 
     /// Remove a member, who then loses access to the organization.
@@ -259,17 +388,19 @@ impl OrganizationService {
     /// the target's role, and `NotFound` when the target is not a member.
     pub async fn remove_member(
         &self,
-        actor: UserId,
+        actor: impl Into<AuditContext>,
         organization_id: OrganizationId,
         target: UserId,
     ) -> Result<(), DomainError> {
-        self.require_organization(organization_id).await?;
+        let context: AuditContext = actor.into();
+        let actor_id = context.user_id().ok_or(DomainError::Forbidden)?;
+        let organization = self.require_organization(organization_id).await?;
         let target_membership = self
             .organizations
             .find_member(organization_id, target)
             .await?
             .ok_or_else(|| DomainError::not_found("member"))?;
-        let actor_role = self.actor_role(organization_id, actor).await?;
+        let actor_role = self.actor_role(organization_id, actor_id).await?;
         if !is_manager(actor_role) || !actor_role.may_grant(target_membership.role()) {
             return Err(DomainError::Forbidden);
         }
@@ -277,11 +408,21 @@ impl OrganizationService {
             .organizations
             .remove_member(organization_id, target)
             .await?;
-        if removed {
-            Ok(())
-        } else {
-            Err(DomainError::not_found("member"))
+        if !removed {
+            return Err(DomainError::not_found("member"));
         }
+        let draft = context
+            .draft(AuditEvent::OrganizationMemberRemoved, self.clock.now())
+            .with_outcome(AuditOutcome::Success)
+            .with_organization(organization_id)
+            .with_subject(AuditSubject::organization(
+                organization_id,
+                Some(organization.name().to_owned()),
+            ))
+            .with_subject(AuditSubject::user(target, None))
+            .with_properties(json!({"role": target_membership.role().as_str()}));
+        self.audit.append(&draft).await?;
+        Ok(())
     }
 
     /// Invite an email address to join with a role the actor may grant.
@@ -293,16 +434,20 @@ impl OrganizationService {
     /// cannot grant the role.
     pub async fn invite(
         &self,
-        actor: UserId,
+        actor: impl Into<AuditContext>,
         organization_id: OrganizationId,
         email: &Email,
         role: MemberRole,
     ) -> Result<Invitation, DomainError> {
-        self.require_organization(organization_id).await?;
-        self.require_manager(organization_id, actor, role).await?;
+        let context: AuditContext = actor.into();
+        let actor_id = context.user_id().ok_or(DomainError::Forbidden)?;
+        let organization = self.require_organization(organization_id).await?;
+        self.require_manager(organization_id, actor_id, role)
+            .await?;
         let now = self.clock.now();
+        let invited_user = self.users.find_by_email(email).await?;
 
-        if let Some(user) = self.users.find_by_email(email).await? {
+        if let Some(user) = &invited_user {
             let existing = self
                 .organizations
                 .find_member(organization_id, user.id())
@@ -328,10 +473,33 @@ impl OrganizationService {
             organization_id,
             email.as_str(),
             role,
-            actor,
+            actor_id,
             now + INVITATION_TTL,
         );
         self.organizations.create_invitation(&invitation).await?;
+        let mut draft = context
+            .draft(AuditEvent::OrganizationInvitationSent, now)
+            .with_outcome(AuditOutcome::Success)
+            .with_organization(organization_id)
+            .with_subject(AuditSubject::organization(
+                organization_id,
+                Some(organization.name().to_owned()),
+            ))
+            .with_subject(AuditSubject::new(
+                SubjectType::Invitation,
+                invitation.id().to_string(),
+                Some(invitation.email().to_owned()),
+            )?);
+        if let Some(user) = &invited_user {
+            draft = draft.with_subject(AuditSubject::user(user.id(), None));
+        }
+        let draft = draft.with_properties(json!({
+            "email": invitation.email(),
+            "role": invitation.role().as_str(),
+            "invitation_id": invitation.id().to_string(),
+            "expires_at": invitation.expires_at().to_string(),
+        }));
+        self.audit.append(&draft).await?;
         Ok(invitation)
     }
 
@@ -344,13 +512,16 @@ impl OrganizationService {
     /// member, and `NotFound` when the invitation does not exist.
     pub async fn accept_invitation(
         &self,
-        user_id: UserId,
+        actor: impl Into<AuditContext>,
         email: &Email,
         invitation_id: InvitationId,
     ) -> Result<Membership, DomainError> {
+        let context: AuditContext = actor.into();
+        let user_id = context.user_id().ok_or(DomainError::Forbidden)?;
         let mut invitation = self.require_invitation(invitation_id).await?;
         require_invited_address(&invitation, email)?;
         let now = self.clock.now();
+        self.record_expired_invitation(&invitation, now).await?;
         invitation.accept(now)?;
 
         let existing = self
@@ -369,6 +540,26 @@ impl OrganizationService {
         );
         self.organizations.add_member(&membership).await?;
         self.organizations.update_invitation(&invitation).await?;
+        let draft = context
+            .draft(AuditEvent::OrganizationInvitationAccepted, now)
+            .with_outcome(AuditOutcome::Success)
+            .with_organization(invitation.organization_id())
+            .with_subject(AuditSubject::organization(
+                invitation.organization_id(),
+                None,
+            ))
+            .with_subject(AuditSubject::user(user_id, None))
+            .with_subject(AuditSubject::new(
+                SubjectType::Invitation,
+                invitation.id().to_string(),
+                Some(invitation.email().to_owned()),
+            )?)
+            .with_properties(json!({
+                "email": invitation.email(),
+                "role": invitation.role().as_str(),
+                "invitation_id": invitation.id().to_string(),
+            }));
+        self.audit.append(&draft).await?;
         Ok(membership)
     }
 
@@ -381,15 +572,39 @@ impl OrganizationService {
     /// invitation does not exist.
     pub async fn reject_invitation(
         &self,
-        user_id: UserId,
+        actor: impl Into<AuditContext>,
         email: &Email,
         invitation_id: InvitationId,
     ) -> Result<(), DomainError> {
-        let _ = user_id;
+        let context: AuditContext = actor.into();
+        let user_id = context.user_id().ok_or(DomainError::Forbidden)?;
         let mut invitation = self.require_invitation(invitation_id).await?;
         require_invited_address(&invitation, email)?;
-        invitation.reject(self.clock.now())?;
-        self.organizations.update_invitation(&invitation).await
+        let now = self.clock.now();
+        self.record_expired_invitation(&invitation, now).await?;
+        invitation.reject(now)?;
+        self.organizations.update_invitation(&invitation).await?;
+        let draft = context
+            .draft(AuditEvent::OrganizationInvitationRejected, now)
+            .with_outcome(AuditOutcome::Success)
+            .with_organization(invitation.organization_id())
+            .with_subject(AuditSubject::organization(
+                invitation.organization_id(),
+                None,
+            ))
+            .with_subject(AuditSubject::user(user_id, None))
+            .with_subject(AuditSubject::new(
+                SubjectType::Invitation,
+                invitation.id().to_string(),
+                Some(invitation.email().to_owned()),
+            )?)
+            .with_properties(json!({
+                "email": invitation.email(),
+                "role": invitation.role().as_str(),
+                "invitation_id": invitation.id().to_string(),
+            }));
+        self.audit.append(&draft).await?;
+        Ok(())
     }
 
     /// The pending invitations addressed to an email address.
@@ -492,6 +707,42 @@ impl OrganizationService {
             .find_invitation(id)
             .await?
             .ok_or_else(|| DomainError::not_found("invitation"))
+    }
+
+    /// Record an automatic expiration decision for a still-open invitation
+    /// whose deadline has passed.
+    async fn record_expired_invitation(
+        &self,
+        invitation: &Invitation,
+        now: jiff::Timestamp,
+    ) -> Result<(), DomainError> {
+        let expired = !invitation.is_accepted()
+            && !invitation.is_rejected()
+            && now >= invitation.expires_at();
+        if !expired {
+            return Ok(());
+        }
+        let draft = AuditContext::system("organization-service", Some("invitation-expired"))
+            .draft(AuditEvent::OrganizationInvitationExpired, now)
+            .with_outcome(AuditOutcome::Denied)
+            .with_organization(invitation.organization_id())
+            .with_subject(AuditSubject::organization(
+                invitation.organization_id(),
+                None,
+            ))
+            .with_subject(AuditSubject::new(
+                SubjectType::Invitation,
+                invitation.id().to_string(),
+                Some(invitation.email().to_owned()),
+            )?)
+            .with_properties(json!({
+                "email": invitation.email(),
+                "role": invitation.role().as_str(),
+                "invitation_id": invitation.id().to_string(),
+                "expired_at": invitation.expires_at().to_string(),
+            }));
+        self.audit.append(&draft).await?;
+        Ok(())
     }
 
     /// The actor's role, or Forbidden for a non-member.

@@ -4,10 +4,14 @@
 
 use std::sync::Arc;
 
+use domain_audit::{
+    Actor, AuditContext, AuditEvent, AuditOutcome, AuditSink, AuditSubject, AuthMethod, FieldChange,
+};
 use domain_sessions::SessionRepository;
 use domain_users::{
-    AuthSettingsRepository, AuthToken, DirectoryAuthenticator, Email, LdapSettings, LoginThrottle,
-    PasswordHash, ProfilePreferences, TokenKind, TokenRepository, User, UserRepository, Username,
+    AppearanceMode, AuthSettingsRepository, AuthToken, DirectoryAuthenticator, Email, LdapSettings,
+    LoginThrottle, PasswordHash, ProfilePreferences, TokenKind, TokenRepository, User,
+    UserRepository, Username,
 };
 use jiff::{SignedDuration, Timestamp};
 use leaf_kernel::cipher::SecretCipher;
@@ -15,6 +19,7 @@ use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{SessionId, TokenId, UserId};
 use leaf_kernel::policy::SessionPolicy;
+use serde_json::{Value, json};
 
 use crate::email_log::EmailChangeLog;
 use crate::password::{PasswordHasher, TotpProvider};
@@ -60,6 +65,8 @@ pub struct AuthPorts {
     pub cipher: Arc<dyn SecretCipher>,
     /// The clock.
     pub clock: Arc<dyn Clock>,
+    /// The audit ledger.
+    pub audit: Arc<dyn AuditSink>,
 }
 
 /// What a caller supplies to register.
@@ -229,6 +236,13 @@ impl AuthService {
 
         self.ports.users.create(&user).await?;
 
+        let context = AuditContext::from_actor(user_actor(&user, AuthMethod::Password));
+        let draft = context
+            .draft(AuditEvent::UserCreated, self.ports.clock.now())
+            .with_subject(user_subject(&user))
+            .with_properties(json!({ "is_admin": user.is_admin() }));
+        self.ports.audit.append(&draft).await?;
+
         Ok(user)
     }
 
@@ -253,6 +267,7 @@ impl AuthService {
 
         let Some(user) = self.find_by_identifier(&input.identifier).await? else {
             self.throttle_state.record_failure(&key, throttle, now);
+            self.record_credential_failure(input).await?;
             return Err(DomainError::Forbidden);
         };
 
@@ -274,6 +289,7 @@ impl AuthService {
         };
         if !password_matches {
             self.throttle_state.record_failure(&key, throttle, now);
+            self.record_credential_failure(input).await?;
             return Err(DomainError::Forbidden);
         }
         self.throttle_state.clear(&key);
@@ -325,10 +341,16 @@ impl AuthService {
         let now = self.ports.clock.now();
         let digest = self.ports.secrets.digest(&input.token);
         let Some(mut challenge) = self.ports.tokens.find_by_hash(&digest).await? else {
+            let context = AuditContext::anonymous("two-factor-challenge");
+            self.record_login_failure(&context, None, "token").await?;
             return Err(DomainError::Forbidden);
         };
 
         if challenge.kind() != TokenKind::TwoFactorChallenge || !challenge.is_valid(now) {
+            let context = AuditContext::anonymous("two-factor-challenge");
+            let subject = AuditSubject::user(challenge.user_id(), None);
+            self.record_login_failure(&context, Some(subject), "token")
+                .await?;
             return Err(DomainError::Forbidden);
         }
 
@@ -359,6 +381,9 @@ impl AuthService {
             return Ok(user);
         }
 
+        let context = AuditContext::from_actor(user_actor(&user, AuthMethod::Password));
+        self.record_login_failure(&context, Some(user_subject(&user)), "code")
+            .await?;
         Err(DomainError::Forbidden)
     }
 
@@ -416,7 +441,10 @@ impl AuthService {
         self.ports.tokens.update(&record).await?;
 
         // A reset signs out every existing session.
-        self.ports.sessions.delete_by_user(user.id()).await?;
+        let revoked = self.ports.sessions.delete_by_user(user.id()).await?;
+        let context = AuditContext::from_actor(user_actor(&user, AuthMethod::Token));
+        self.record_password_changed(&context, &user, "reset", revoked)
+            .await?;
 
         Ok(())
     }
@@ -476,10 +504,12 @@ impl AuthService {
     /// [`DomainError::Validation`] for a malformed address.
     pub async fn change_email(
         &self,
-        id: UserId,
+        actor: impl Into<AuditContext>,
         current_password: &str,
         new_email: &str,
     ) -> Result<(), DomainError> {
+        let context = actor.into();
+        let id = context.user_id().ok_or(DomainError::Forbidden)?;
         let parsed: Email = new_email.parse()?;
         let mut user = self.load(id).await?;
 
@@ -525,6 +555,19 @@ impl AuthService {
             .record(id, &old, parsed.as_str(), now)
             .await?;
 
+        let change = FieldChange::diff(
+            "email",
+            Some(Value::String(old)),
+            Some(Value::String(parsed.as_str().to_owned())),
+        );
+        if let Some(change) = change {
+            let draft = context
+                .draft(AuditEvent::UserEmailChanged, now)
+                .with_subject(user_subject(&user))
+                .with_changes(vec![change]);
+            self.ports.audit.append(&draft).await?;
+        }
+
         Ok(())
     }
 
@@ -537,10 +580,12 @@ impl AuthService {
     /// [`DomainError::Validation`] for an invalid username.
     pub async fn change_username(
         &self,
-        id: UserId,
+        actor: impl Into<AuditContext>,
         current_password: &str,
         username: &str,
     ) -> Result<(), DomainError> {
+        let context = actor.into();
+        let id = context.user_id().ok_or(DomainError::Forbidden)?;
         let parsed: Username = username.parse()?;
         let mut user = self.load(id).await?;
 
@@ -566,8 +611,26 @@ impl AuthService {
             return Err(DomainError::conflict("username already taken"));
         }
 
-        user.set_username(parsed)?;
-        self.ports.users.update(&user).await
+        let previous = user
+            .username()
+            .map(|current| Value::String(current.as_str().to_owned()));
+        user.set_username(parsed.clone())?;
+        self.ports.users.update(&user).await?;
+
+        let change = FieldChange::diff(
+            "username",
+            previous,
+            Some(Value::String(parsed.as_str().to_owned())),
+        );
+        if let Some(change) = change {
+            let draft = context
+                .draft(AuditEvent::UserProfileUpdated, self.ports.clock.now())
+                .with_subject(user_subject(&user))
+                .with_changes(vec![change]);
+            self.ports.audit.append(&draft).await?;
+        }
+
+        Ok(())
     }
 
     /// Change an account's username as an administrator, without the
@@ -580,9 +643,11 @@ impl AuthService {
     /// for an invalid username.
     pub async fn change_username_as_admin(
         &self,
+        actor: impl Into<AuditContext>,
         id: UserId,
         username: &str,
     ) -> Result<(), DomainError> {
+        let context = actor.into();
         let parsed: Username = username.parse()?;
         let mut user = self.load(id).await?;
 
@@ -596,8 +661,26 @@ impl AuthService {
             return Err(DomainError::conflict("username already taken"));
         }
 
-        user.set_username(parsed)?;
-        self.ports.users.update(&user).await
+        let previous = user
+            .username()
+            .map(|current| Value::String(current.as_str().to_owned()));
+        user.set_username(parsed.clone())?;
+        self.ports.users.update(&user).await?;
+
+        let change = FieldChange::diff(
+            "username",
+            previous,
+            Some(Value::String(parsed.as_str().to_owned())),
+        );
+        if let Some(change) = change {
+            let draft = context
+                .draft(AuditEvent::UserUpdated, self.ports.clock.now())
+                .with_subject(user_subject(&user))
+                .with_changes(vec![change]);
+            self.ports.audit.append(&draft).await?;
+        }
+
+        Ok(())
     }
 
     /// Look up an account by username.
@@ -617,12 +700,24 @@ impl AuthService {
     /// Returns [`DomainError::Validation`] for invalid preference values.
     pub async fn update_profile(
         &self,
-        id: UserId,
+        actor: impl Into<AuditContext>,
         preferences: ProfilePreferences,
     ) -> Result<User, DomainError> {
+        let context = actor.into();
+        let id = context.user_id().ok_or(DomainError::Forbidden)?;
         let mut user = self.load(id).await?;
+        let changes = profile_changes(user.profile(), &preferences);
         user.set_profile(preferences);
         self.ports.users.update(&user).await?;
+
+        if !changes.is_empty() {
+            let draft = context
+                .draft(AuditEvent::UserProfileUpdated, self.ports.clock.now())
+                .with_subject(user_subject(&user))
+                .with_changes(changes);
+            self.ports.audit.append(&draft).await?;
+        }
+
         Ok(user)
     }
 
@@ -657,9 +752,11 @@ impl AuthService {
     /// [`DomainError::Validation`] when the code does not verify.
     pub async fn confirm_totp_activation(
         &self,
-        id: UserId,
+        actor: impl Into<AuditContext>,
         code: &str,
     ) -> Result<Vec<String>, DomainError> {
+        let context = actor.into();
+        let id = context.user_id().ok_or(DomainError::Forbidden)?;
         let mut user = self.load(id).await?;
         let secret = user
             .pending_totp_secret()
@@ -678,6 +775,12 @@ impl AuthService {
         let (plain, hashed) = self.issue_recovery_codes();
         user.set_recovery_codes(hashed);
         self.ports.users.update(&user).await?;
+
+        let draft = context
+            .draft(AuditEvent::SecurityTwoFactorEnabled, self.ports.clock.now())
+            .with_subject(user_subject(&user))
+            .with_properties(json!({ "method": "totp" }));
+        self.ports.audit.append(&draft).await?;
 
         Ok(plain)
     }
@@ -721,7 +824,13 @@ impl AuthService {
     /// Returns [`DomainError::NotFound`] for an unknown account,
     /// [`DomainError::Conflict`] when 2FA is not active, and
     /// [`DomainError::Validation`] for a code that does not verify.
-    pub async fn deactivate_totp(&self, id: UserId, code: &str) -> Result<(), DomainError> {
+    pub async fn deactivate_totp(
+        &self,
+        actor: impl Into<AuditContext>,
+        code: &str,
+    ) -> Result<(), DomainError> {
+        let context = actor.into();
+        let id = context.user_id().ok_or(DomainError::Forbidden)?;
         let mut user = self.load(id).await?;
         let secret = user
             .totp_secret()
@@ -737,7 +846,18 @@ impl AuthService {
         }
 
         user.deactivate_totp();
-        self.ports.users.update(&user).await
+        self.ports.users.update(&user).await?;
+
+        let draft = context
+            .draft(
+                AuditEvent::SecurityTwoFactorDisabled,
+                self.ports.clock.now(),
+            )
+            .with_subject(user_subject(&user))
+            .with_properties(json!({ "method": "totp" }));
+        self.ports.audit.append(&draft).await?;
+
+        Ok(())
     }
 
     /// Enable the emailed-code second factor.
@@ -745,10 +865,26 @@ impl AuthService {
     /// # Errors
     ///
     /// Returns [`DomainError::NotFound`] for an unknown account.
-    pub async fn enable_email_mfa(&self, id: UserId) -> Result<(), DomainError> {
+    pub async fn enable_email_mfa(
+        &self,
+        actor: impl Into<AuditContext>,
+    ) -> Result<(), DomainError> {
+        let context = actor.into();
+        let id = context.user_id().ok_or(DomainError::Forbidden)?;
         let mut user = self.load(id).await?;
+        let was_enabled = user.email_mfa_enabled();
         user.set_email_mfa(true);
-        self.ports.users.update(&user).await
+        self.ports.users.update(&user).await?;
+
+        if !was_enabled {
+            let draft = context
+                .draft(AuditEvent::SecurityTwoFactorEnabled, self.ports.clock.now())
+                .with_subject(user_subject(&user))
+                .with_properties(json!({ "method": "email" }));
+            self.ports.audit.append(&draft).await?;
+        }
+
+        Ok(())
     }
 
     /// Disable the emailed-code second factor with a valid TOTP code, when one
@@ -758,7 +894,13 @@ impl AuthService {
     ///
     /// Returns [`DomainError::NotFound`] for an unknown account and
     /// [`DomainError::Validation`] for a code that does not verify.
-    pub async fn disable_email_mfa(&self, id: UserId, code: &str) -> Result<(), DomainError> {
+    pub async fn disable_email_mfa(
+        &self,
+        actor: impl Into<AuditContext>,
+        code: &str,
+    ) -> Result<(), DomainError> {
+        let context = actor.into();
+        let id = context.user_id().ok_or(DomainError::Forbidden)?;
         let mut user = self.load(id).await?;
 
         if let Some(secret) = user.totp_secret()
@@ -770,8 +912,22 @@ impl AuthService {
             return Err(DomainError::validation("totp_code", "invalid code"));
         }
 
+        let was_enabled = user.email_mfa_enabled();
         user.set_email_mfa(false);
-        self.ports.users.update(&user).await
+        self.ports.users.update(&user).await?;
+
+        if was_enabled {
+            let draft = context
+                .draft(
+                    AuditEvent::SecurityTwoFactorDisabled,
+                    self.ports.clock.now(),
+                )
+                .with_subject(user_subject(&user))
+                .with_properties(json!({ "method": "email" }));
+            self.ports.audit.append(&draft).await?;
+        }
+
+        Ok(())
     }
 
     /// Change a password, requiring the current one, and revoke every other
@@ -785,10 +941,12 @@ impl AuthService {
     /// managed account.
     pub async fn change_password(
         &self,
-        id: UserId,
+        actor: impl Into<AuditContext>,
         current: &str,
         replacement: &str,
     ) -> Result<(), DomainError> {
+        let context = actor.into();
+        let id = context.user_id().ok_or(DomainError::Forbidden)?;
         let mut user = self.load(id).await?;
 
         if !self.ports.hasher.verify(current, user.password_hash()) {
@@ -801,7 +959,9 @@ impl AuthService {
         let hash: PasswordHash = self.ports.hasher.hash(replacement)?;
         user.change_password(hash)?;
         self.ports.users.update(&user).await?;
-        self.ports.sessions.delete_by_user(id).await?;
+        let revoked = self.ports.sessions.delete_by_user(id).await?;
+        self.record_password_changed(&context, &user, "change", revoked)
+            .await?;
 
         Ok(())
     }
@@ -814,11 +974,13 @@ impl AuthService {
     /// Same as [`AuthService::change_password`].
     pub async fn change_password_keeping_session(
         &self,
-        id: UserId,
+        actor: impl Into<AuditContext>,
         current: &str,
         replacement: &str,
         keep: Option<SessionId>,
     ) -> Result<(), DomainError> {
+        let context = actor.into();
+        let id = context.user_id().ok_or(DomainError::Forbidden)?;
         let mut user = self.load(id).await?;
 
         if !self.ports.hasher.verify(current, user.password_hash()) {
@@ -831,7 +993,9 @@ impl AuthService {
         let hash: PasswordHash = self.ports.hasher.hash(replacement)?;
         user.change_password(hash)?;
         self.ports.users.update(&user).await?;
-        self.ports.sessions.delete_others(id, keep).await?;
+        let revoked = self.ports.sessions.delete_others(id, keep).await?;
+        self.record_password_changed(&context, &user, "change", revoked)
+            .await?;
 
         Ok(())
     }
@@ -846,14 +1010,18 @@ impl AuthService {
     /// [`DomainError::Forbidden`] for an externally managed account.
     pub async fn set_password_as_admin(
         &self,
+        actor: impl Into<AuditContext>,
         id: UserId,
         password: &str,
     ) -> Result<(), DomainError> {
+        let context = actor.into();
         let mut user = self.load(id).await?;
         let hash: PasswordHash = self.ports.hasher.hash(password)?;
         user.change_password(hash)?;
         self.ports.users.update(&user).await?;
-        self.ports.sessions.delete_by_user(id).await?;
+        let revoked = self.ports.sessions.delete_by_user(id).await?;
+        self.record_password_changed(&context, &user, "admin_reset", revoked)
+            .await?;
 
         Ok(())
     }
@@ -872,9 +1040,20 @@ impl AuthService {
     /// # Errors
     ///
     /// Returns [`DomainError::NotFound`] for an unknown account.
-    pub async fn delete_user(&self, id: UserId) -> Result<(), DomainError> {
-        self.load(id).await?;
-        self.ports.users.delete(id).await
+    pub async fn delete_user(
+        &self,
+        actor: impl Into<AuditContext>,
+        id: UserId,
+    ) -> Result<(), DomainError> {
+        let context = actor.into();
+        let user = self.load(id).await?;
+        self.ports.users.delete(id).await?;
+        let draft = context
+            .draft(AuditEvent::UserDeleted, self.ports.clock.now())
+            .with_subject(user_subject(&user))
+            .with_properties(json!({ "email": user.email().as_str() }));
+        self.ports.audit.append(&draft).await?;
+        Ok(())
     }
 
     /// Change the address an account logs in with, as an administrator.
@@ -885,7 +1064,13 @@ impl AuthService {
     /// [`DomainError::Validation`] for a malformed address,
     /// [`DomainError::Conflict`] when another account holds it, and
     /// [`DomainError::Forbidden`] for an externally managed account.
-    pub async fn change_email_as_admin(&self, id: UserId, email: &str) -> Result<(), DomainError> {
+    pub async fn change_email_as_admin(
+        &self,
+        actor: impl Into<AuditContext>,
+        id: UserId,
+        email: &str,
+    ) -> Result<(), DomainError> {
+        let context = actor.into();
         let parsed: Email = email.parse()?;
         let mut user = self.load(id).await?;
 
@@ -899,8 +1084,24 @@ impl AuthService {
             return Err(DomainError::conflict("email already registered"));
         }
 
-        user.change_email(parsed)?;
-        self.ports.users.update(&user).await
+        let previous = user.email().as_str().to_owned();
+        user.change_email(parsed.clone())?;
+        self.ports.users.update(&user).await?;
+
+        let change = FieldChange::diff(
+            "email",
+            Some(Value::String(previous)),
+            Some(Value::String(parsed.as_str().to_owned())),
+        );
+        if let Some(change) = change {
+            let draft = context
+                .draft(AuditEvent::UserEmailChanged, self.ports.clock.now())
+                .with_subject(user_subject(&user))
+                .with_changes(vec![change]);
+            self.ports.audit.append(&draft).await?;
+        }
+
+        Ok(())
     }
 
     /// Grant or revoke the administrative role flag.
@@ -908,10 +1109,28 @@ impl AuthService {
     /// # Errors
     ///
     /// Returns [`DomainError::NotFound`] for an unknown account.
-    pub async fn set_admin(&self, id: UserId, is_admin: bool) -> Result<(), DomainError> {
+    pub async fn set_admin(
+        &self,
+        actor: impl Into<AuditContext>,
+        id: UserId,
+        is_admin: bool,
+    ) -> Result<(), DomainError> {
+        let context = actor.into();
         let mut user = self.load(id).await?;
+        let previous = user.is_admin();
         user.set_admin(is_admin);
-        self.ports.users.update(&user).await
+        self.ports.users.update(&user).await?;
+
+        let change = FieldChange::diff("is_admin", Some(json!(previous)), Some(json!(is_admin)));
+        if let Some(change) = change {
+            let draft = context
+                .draft(AuditEvent::UserUpdated, self.ports.clock.now())
+                .with_subject(user_subject(&user))
+                .with_changes(vec![change]);
+            self.ports.audit.append(&draft).await?;
+        }
+
+        Ok(())
     }
 
     /// Read an account by id, which the HTTP layer needs on every request.
@@ -943,13 +1162,15 @@ impl AuthService {
     /// [`DomainError::Conflict`] when another account holds the identifier.
     pub async fn set_external_identity(
         &self,
+        actor: impl Into<AuditContext>,
         id: UserId,
         external_id: Option<String>,
         externally_managed: bool,
     ) -> Result<(), DomainError> {
+        let context = actor.into();
         let mut user = self.load(id).await?;
 
-        if let Some(ref external) = external_id
+        if let Some(external) = external_id.as_deref()
             && self
                 .ports
                 .users
@@ -960,8 +1181,35 @@ impl AuthService {
             return Err(DomainError::conflict("external identifier already in use"));
         }
 
-        user.set_external_identity(external_id, externally_managed);
-        self.ports.users.update(&user).await
+        let previous_external = user.external_id().map(ToOwned::to_owned);
+        let previous_managed = user.externally_managed();
+        user.set_external_identity(external_id.clone(), externally_managed);
+        self.ports.users.update(&user).await?;
+
+        let mut changes = Vec::new();
+        if let Some(change) = FieldChange::diff(
+            "external_id",
+            previous_external.map(Value::String),
+            external_id.map(Value::String),
+        ) {
+            changes.push(change);
+        }
+        if let Some(change) = FieldChange::diff(
+            "externally_managed",
+            Some(json!(previous_managed)),
+            Some(json!(externally_managed)),
+        ) {
+            changes.push(change);
+        }
+        if !changes.is_empty() {
+            let draft = context
+                .draft(AuditEvent::UserUpdated, self.ports.clock.now())
+                .with_subject(user_subject(&user))
+                .with_changes(changes);
+            self.ports.audit.append(&draft).await?;
+        }
+
+        Ok(())
     }
 
     /// Whether an account satisfies the installation's two-factor requirement.
@@ -1065,6 +1313,50 @@ impl AuthService {
         self.ports.settings.load_login_throttle().await
     }
 
+    async fn record_credential_failure(&self, input: &LoginInput) -> Result<(), DomainError> {
+        let context = AuditContext::anonymous(input.identifier.trim().to_owned())
+            .with_client(input.client_ip.clone(), None);
+        self.record_login_failure(&context, None, "credentials")
+            .await
+    }
+
+    async fn record_login_failure(
+        &self,
+        context: &AuditContext,
+        subject: Option<AuditSubject>,
+        stage: &'static str,
+    ) -> Result<(), DomainError> {
+        let mut draft = context
+            .draft(AuditEvent::SecurityLoginFailed, self.ports.clock.now())
+            .with_outcome(AuditOutcome::Failure)
+            .with_properties(json!({ "stage": stage }));
+        if let Some(subject) = subject {
+            draft = draft.with_subject(subject);
+        }
+        self.ports.audit.append(&draft).await?;
+        Ok(())
+    }
+
+    async fn record_password_changed(
+        &self,
+        context: &AuditContext,
+        user: &User,
+        via: &'static str,
+        sessions_revoked: u64,
+    ) -> Result<(), DomainError> {
+        let change = FieldChange::new("password", None, None)?;
+        let draft = context
+            .draft(AuditEvent::SecurityPasswordChanged, self.ports.clock.now())
+            .with_subject(user_subject(user))
+            .with_changes(vec![change])
+            .with_properties(json!({
+                "via": via,
+                "sessions_revoked": sessions_revoked,
+            }));
+        self.ports.audit.append(&draft).await?;
+        Ok(())
+    }
+
     fn verify_captcha(&self, response: Option<&str>) -> Result<(), DomainError> {
         if self.ports.captcha.is_enabled() && !self.ports.captcha.verify(response) {
             return Err(DomainError::validation("captcha", "invalid captcha"));
@@ -1149,6 +1441,75 @@ impl AuthService {
             .find_by_id(id)
             .await?
             .ok_or_else(|| DomainError::not_found("user"))
+    }
+}
+
+/// The audit actor for an authenticated account.
+fn user_actor(user: &User, auth_method: AuthMethod) -> Actor {
+    Actor::user(
+        user.id(),
+        user.email().as_str(),
+        user.is_admin().then_some("admin"),
+        auth_method,
+    )
+}
+
+/// The audit subject naming an account.
+fn user_subject(user: &User) -> AuditSubject {
+    AuditSubject::user(user.id(), Some(user.email().as_str().to_owned()))
+}
+
+/// The changed profile fields between two preference sets.
+fn profile_changes(previous: &ProfilePreferences, next: &ProfilePreferences) -> Vec<FieldChange> {
+    let mut changes = Vec::new();
+    let fields: [(&str, Option<Value>, Option<Value>); 6] = [
+        (
+            "display_name",
+            previous.display_name().map(|value| json!(value)),
+            next.display_name().map(|value| json!(value)),
+        ),
+        (
+            "language",
+            previous.language().map(|value| json!(value)),
+            next.language().map(|value| json!(value)),
+        ),
+        (
+            "timezone",
+            previous.timezone().map(|value| json!(value)),
+            next.timezone().map(|value| json!(value)),
+        ),
+        (
+            "appearance",
+            previous
+                .appearance()
+                .map(|mode| json!(appearance_label(mode))),
+            next.appearance().map(|mode| json!(appearance_label(mode))),
+        ),
+        (
+            "avatar",
+            previous.avatar().map(|value| json!(value)),
+            next.avatar().map(|value| json!(value)),
+        ),
+        (
+            "customization",
+            previous.customization().cloned(),
+            next.customization().cloned(),
+        ),
+    ];
+    for (field, previous, next) in fields {
+        if let Some(change) = FieldChange::diff(field, previous, next) {
+            changes.push(change);
+        }
+    }
+    changes
+}
+
+/// The wire label of an appearance mode.
+fn appearance_label(mode: AppearanceMode) -> &'static str {
+    match mode {
+        AppearanceMode::System => "system",
+        AppearanceMode::Light => "light",
+        AppearanceMode::Dark => "dark",
     }
 }
 

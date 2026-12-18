@@ -11,6 +11,8 @@ path = "src/main.rs"
 
 [dependencies]
 db-entities.workspace = true
+domain-audit.workspace = true
+leaf-kernel.workspace = true
 leaf-telemetry.workspace = true
 sea-orm.workspace = true
 sea-orm-migration.workspace = true
@@ -18,6 +20,10 @@ apalis-postgres.workspace = true
 tokio.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+jiff.workspace = true
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 [lints]

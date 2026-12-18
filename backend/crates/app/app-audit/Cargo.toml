@@ -1,0 +1,32 @@
+[package]
+name = "app-audit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+fakes = []
+
+[dependencies]
+domain-audit.workspace = true
+domain-access.workspace = true
+domain-organizations.workspace = true
+domain-servers.workspace = true
+leaf-kernel.workspace = true
+async-trait.workspace = true
+jiff.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+workspace-hack = { version = "0.1", path = "../../workspace-hack" }
+
+[dev-dependencies]
+domain-audit = { path = "../../domain/domain-audit", features = ["fakes"] }
+domain-organizations = { path = "../../domain/domain-organizations", features = ["fakes"] }
+domain-servers = { path = "../../domain/domain-servers", features = ["fakes"] }
+leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
+tokio.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

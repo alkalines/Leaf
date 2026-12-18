@@ -14,6 +14,7 @@ domain-storage.workspace = true
 domain-networking.workspace = true
 domain-operations.workspace = true
 domain-backups.workspace = true
+domain-audit.workspace = true
 leaf-kernel.workspace = true
 serde_json.workspace = true
 serde.workspace = true
@@ -33,6 +34,7 @@ domain-storage = { path = "../../domain/domain-storage", features = ["fakes"] }
 domain-networking = { path = "../../domain/domain-networking", features = ["fakes"] }
 domain-operations = { path = "../../domain/domain-operations", features = ["fakes"] }
 domain-backups = { path = "../../domain/domain-backups", features = ["fakes"] }
+domain-audit = { path = "../../domain/domain-audit", features = ["fakes"] }
 leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
 tokio.workspace = true
 

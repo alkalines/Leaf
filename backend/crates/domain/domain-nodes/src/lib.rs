@@ -10,8 +10,9 @@ pub mod fakes;
 
 pub use gateway::{
     BandwidthCounters, CloneSpec, DiskResizeOutcome, FirewallRuleSpec, MediaEntry, MigrateDiskSpec,
-    MigrateSpec, NodeGateway, NodeGatewayParity, NodeInfo, NodeStats, OrphanedDiskInfo,
-    PassthroughDeviceInfo, PoolInfo, RaidArrayInfo, SmartDiskInfo, VncSessionInfo, VolumeInfo,
+    MigrateSpec, NodeActivityRecord, NodeGateway, NodeGatewayParity, NodeInfo, NodeStats,
+    OrphanedDiskInfo, PassthroughDeviceInfo, PoolInfo, RaidArrayInfo, SmartDiskInfo,
+    VncSessionInfo, VolumeInfo,
 };
 pub use node::Node;
 pub use repository::NodeRepository;

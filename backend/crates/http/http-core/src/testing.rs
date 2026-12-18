@@ -47,9 +47,7 @@ use domain_networking::fakes::{
     InMemorySecurityGroupRepository, InMemoryVpcRepository,
 };
 use domain_nodes::fakes::{FakeNodeGateway, InMemoryNodeRepository};
-use domain_operations::fakes::{
-    InMemoryAuditLogRepository, InMemoryMonitoringRepository, InMemoryTaskRepository,
-};
+use domain_operations::fakes::{InMemoryMonitoringRepository, InMemoryTaskRepository};
 use domain_platform::ports::{
     InMemoryApiCredentialRepository, InMemoryBaremetalRepository, InMemoryEmailTemplateRepository,
     InMemoryHighAvailabilityRepository, InMemoryHookRepository, InMemoryImportSourceRepository,
@@ -302,6 +300,8 @@ impl Harness {
         let subusers = Arc::new(InMemorySubuserRepository::default());
         let revoker = Arc::new(RecordingSftpRevoker::default());
         let access_events = Arc::new(InMemoryAccessEvents::default());
+        let audit_contract = domain_audit::fakes::in_memory_contract();
+        let audit_sink = audit_contract.sink.clone();
 
         let auth = Arc::new(AuthService::new(AuthPorts {
             users: users.clone(),
@@ -317,20 +317,26 @@ impl Harness {
             settings: auth_settings,
             cipher: Arc::new(FakeCipher),
             clock: Arc::clone(&clock),
+            audit: audit_sink.clone(),
         }));
-        let access = Arc::new(AccessService::new(roles.clone(), users.clone()));
+        let access = Arc::new(AccessService::new(
+            roles.clone(),
+            users.clone(),
+            audit_sink.clone(),
+        ));
         let session_service = Arc::new(app_auth::SessionService::new(
             sessions.clone(),
             Arc::clone(&clock),
             leaf_kernel::policy::SessionPolicy::default(),
+            audit_sink.clone(),
         ));
         let node_service = Arc::new(NodeService::new(
             nodes.clone(),
             servers.clone(),
             gateway.clone(),
             Arc::clone(&clock),
+            audit_sink.clone(),
         ));
-        let audit_logs = Arc::new(InMemoryAuditLogRepository::default());
         let server_service = Arc::new(ServerService::new(
             servers.clone(),
             nodes.clone(),
@@ -342,8 +348,8 @@ impl Harness {
             Arc::new(InMemoryVpsPlanRepository::default()),
             Arc::new(InMemoryVolumeRepository::default()),
             Arc::new(InMemoryVpcRepository::default()),
-            audit_logs.clone(),
             Arc::new(InMemoryPassthroughDeviceRepository::default()),
+            audit_sink.clone(),
         ));
         let subuser_service = Arc::new(SubuserService::new(
             subusers.clone(),
@@ -381,8 +387,8 @@ impl Harness {
             Arc::new(InMemoryNetworkOperationsRepository::default()),
             servers.clone(),
             gateway.clone(),
-            audit_logs.clone(),
             Arc::new(InMemoryVpsPlanRepository::default()),
+            audit_sink.clone(),
         ));
         let firewall = Arc::new(FirewallService::new(
             Arc::new(InMemoryFirewallPlanRepository::default()),
@@ -397,12 +403,13 @@ impl Harness {
             servers.clone(),
             jobs.clone(),
             Arc::new(InMemoryTaskRepository::default()),
+            audit_sink.clone(),
         ));
         let operations = Arc::new(OperationsService::new(
             Arc::new(InMemoryTaskRepository::default()),
-            audit_logs.clone(),
             Arc::new(InMemoryMonitoringRepository::default()),
             servers.clone(),
+            audit_sink.clone(),
         ));
         let clustering = Arc::new(ClusteringService::new(
             Arc::new(InMemoryNodeGroupRepository::default()),
@@ -430,6 +437,7 @@ impl Harness {
             Arc::new(InMemoryHighAvailabilityRepository::default()),
             servers.clone(),
             gateway.clone(),
+            audit_sink.clone(),
         ));
         let dns = Arc::new(DnsService::new(
             Arc::new(InMemoryDnsServerRepository::default()),
@@ -471,7 +479,7 @@ impl Harness {
             templates,
             isos: isos.clone(),
             ip_pools,
-            logs: audit_logs,
+            audit: audit_sink.clone(),
             settings: panel_settings,
             email_templates,
             servers: servers.clone(),
@@ -479,12 +487,20 @@ impl Harness {
         }));
         let organization_repo =
             Arc::new(domain_organizations::fakes::InMemoryOrganizationRepository::default());
+        let audit = Arc::new(app_audit::AuditService::new(
+            audit_contract.repository.clone(),
+            audit_sink.clone(),
+            audit_contract.unit_of_work.clone(),
+            organization_repo.clone(),
+            Arc::clone(&clock),
+        ));
         let organizations = Arc::new(OrganizationService::new(
             organization_repo.clone(),
             users.clone(),
             Arc::clone(&clock),
             Arc::new(HarnessResources),
             Arc::new(app_organizations::InMemoryActiveOrganizationStore::default()),
+            audit_sink.clone(),
         ));
         let settings = Arc::new(SettingsService::new(Arc::new(
             domain_settings::fakes::InMemorySettingsRepository::default(),
@@ -502,6 +518,7 @@ impl Harness {
             organization_repo,
             Arc::clone(&clock),
             Arc::new(app_api_keys::Sha256SecretHasher),
+            audit_sink.clone(),
         ));
 
         Self {
@@ -519,6 +536,7 @@ impl Harness {
                 firewall,
                 backups,
                 operations,
+                audit,
                 clustering,
                 platform,
                 dns,

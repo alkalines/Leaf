@@ -49,7 +49,6 @@ async fn clear(connection: &DatabaseConnection) {
         "vps_plans",
         "alerts",
         "monitoring_samples",
-        "audit_logs",
         "tasks",
         "panel_database_backups",
         "backups",
@@ -205,7 +204,7 @@ async fn pg_networking_repositories_honour_the_contract() {
 #[tokio::test]
 async fn pg_firewall_backup_operation_repositories_honour_the_contract() {
     use persistence::{
-        PgAuditLogRepository, PgBackupPlanRepository, PgBackupRepository, PgBackupServerRepository,
+        PgBackupPlanRepository, PgBackupRepository, PgBackupServerRepository,
         PgFirewallPlanRepository, PgMonitoringRepository, PgServerFirewallRepository,
         PgTaskRepository,
     };
@@ -250,13 +249,6 @@ async fn pg_firewall_backup_operation_repositories_honour_the_contract() {
     domain_operations::ports::run_task_contract(|| {
         let connection = connection.clone();
         Arc::new(PgTaskRepository::new(connection)) as Arc<dyn domain_operations::TaskRepository>
-    })
-    .await;
-    clear(&connection).await;
-    domain_operations::ports::run_audit_log_contract(|| {
-        let connection = connection.clone();
-        Arc::new(PgAuditLogRepository::new(connection))
-            as Arc<dyn domain_operations::AuditLogRepository>
     })
     .await;
     clear(&connection).await;

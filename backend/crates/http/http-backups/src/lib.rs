@@ -508,7 +508,7 @@ pub async fn complete_backup(
     let id: BackupId = id.parse().map_err(ApiError::from)?;
     let backup = state
         .backups
-        .complete_backup(id, request.archive_path, request.size_bytes)
+        .complete_backup(id, request.archive_path, request.size_bytes, actor.audit())
         .await
         .map_err(ApiError::from)?;
     Ok(Json(backup_view(&backup)))
@@ -537,7 +537,7 @@ pub async fn fail_backup(
     let id: BackupId = id.parse().map_err(ApiError::from)?;
     let backup = state
         .backups
-        .fail_backup(id, request.reason)
+        .fail_backup(id, request.reason, actor.audit())
         .await
         .map_err(ApiError::from)?;
     Ok(Json(backup_view(&backup)))
@@ -579,7 +579,11 @@ pub async fn restore_backup(
     if server.owner() != domain_servers::ServerOwner::User(actor.user_id) {
         actor.require(Permission::BackupUpdate)?;
     }
-    let backup = state.backups.restore(id).await.map_err(ApiError::from)?;
+    let backup = state
+        .backups
+        .restore(id, actor.audit())
+        .await
+        .map_err(ApiError::from)?;
     Ok(Json(backup_view(&backup)))
 }
 
@@ -715,6 +719,7 @@ async fn server_actor(
             .allowed_node_ids(user_id)
             .await
             .map_err(ApiError::from)?,
+        audit: domain_audit::AuditContext::user(user_id),
     })
 }
 

@@ -11,6 +11,8 @@ domain/domain-users     User, Email, PasswordHash · UserRepository port · `fak
 domain/domain-nodes     Node, NodeStatus · NodeRepository, NodeGateway ports · `fakes` feature
 domain/domain-servers   Server, ServerSpec, ServerStatus · ServerRepository, JobQueue ports · `fakes` feature
 app/app-auth         AuthService · PasswordHasher port
+app/app-audit        AuditService (recording, scoped queries, integrity, reconciliation, activity ingestion)
+domain/domain-audit  AuditEntry/AuditDraft/AuditEvent/AuditContext · AuditSink/AuditRepository/AuditUnitOfWork ports · `fakes` feature
 app/app-nodes        NodeService
 app/app-servers      ServerService, ProvisioningService
 infra/db-entities    SeaORM entities
@@ -23,7 +25,7 @@ infra/jobs           apalis jobs, ApalisJobQueue (JobQueue adapter)
 http/http-core       AppState, CurrentUser, AdminOnly, ApiError, pagination, OpenAPI base
 http/http-sessions   /sessions
 http/http-users      /users, /users/me, password, 2FA
-http/http-nodes      /nodes, /allocations
+http/http-audit      /logs, /logs/{id}, /logs/integrity, /organizations/{id}/audit-logs, /me/audit-logs
 http/http-servers    /servers, power-actions, WebSockets
 node/agent-core      InstanceProvider port, ProviderRegistry, MockProvider (`mock` feature)
 node/agent-grpc      tonic NodeAgent service
@@ -43,6 +45,9 @@ bins/api · bins/worker · bins/agent   composition roots
 | `domain-*` | `kernel` |
 | `app-*` | `domain-*`, `kernel` |
 | `persistence` | `domain-*`, `db-entities`, `kernel` |
+| `domain-audit` | `kernel` |
+| `app-audit` | `domain-*`, `kernel` |
+| `http-audit` | `http-core`, `app-audit`, `domain-audit` |
 | `agent-client` | `domain-nodes`, `proto`, `pki` |
 | `http-core` | `app-*`, `kernel` |
 | `http-*` | `http-core`, `app-*` |

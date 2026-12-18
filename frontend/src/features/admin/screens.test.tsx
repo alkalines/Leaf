@@ -2,6 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it } from "vitest"
 import type {
+  AuditEntryView,
   BrandingView,
   InvitationView,
   LinkedIdentityView,
@@ -738,5 +739,282 @@ describe("the security settings screen", () => {
     expect(
       await screen.findByText("the current password is wrong"),
     ).toBeInTheDocument()
+  })
+})
+
+const auditEntry = {
+  id: "6a1c1f1e-0000-4000-8000-0000000000a1",
+  event_id: "6a1c1f1e-0000-4000-8000-0000000000a2",
+  sequence: 42,
+  occurred_at: "2026-12-16T10:00:00Z",
+  recorded_at: "2026-12-16T10:00:01Z",
+  category: "server",
+  event: "server.updated",
+  outcome: "success",
+  actor: {
+    kind: "user",
+    id: admin.id,
+    label: "admin@example.com",
+    role: "Root Admin",
+    auth_method: "api_key",
+    token_id: "6a1c1f1e-0000-4000-8000-0000000000b1",
+  },
+  organization_id: "6a1c1f1e-0000-4000-8000-0000000000d1",
+  server_id: "6a1c1f1e-0000-4000-8000-0000000000e1",
+  node_id: node.id,
+  subjects: [
+    {
+      kind: "server",
+      id: "6a1c1f1e-0000-4000-8000-0000000000e1",
+      label: "alpha",
+    },
+  ],
+  changes: [
+    { field: "memory_mb", previous: 1024, current: 2048, redacted: false },
+    { field: "password", redacted: true },
+  ],
+  properties: { reason: "resize" },
+  ip: "203.0.113.7",
+  user_agent: "Test Browser",
+  correlation_id: "6a1c1f1e-0000-4000-8000-0000000000c1",
+  intent_id: null,
+  source: "panel",
+  prev_hash: null,
+  hash: "abc123",
+} satisfies AuditEntryView
+
+const securityEntry = {
+  ...auditEntry,
+  id: "6a1c1f1e-0000-4000-8000-0000000000a3",
+  event_id: "6a1c1f1e-0000-4000-8000-0000000000a4",
+  sequence: 41,
+  category: "security",
+  event: "security.login.failed",
+  outcome: "failure",
+  changes: [],
+} satisfies AuditEntryView
+
+describe("the admin audit logs screen", () => {
+  it("lists entries, exposes its navigation link, and filters on the server", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/logs", (request) => {
+      const category = new URL(request.url).searchParams.get("category")
+
+      return json({
+        data: category === "security" ? [securityEntry] : [auditEntry],
+        meta: { next_cursor: null },
+      })
+    })
+
+    renderApp("/admin/audit-logs")
+
+    expect(
+      await screen.findByRole("heading", { name: "Audit Logs" }),
+    ).toBeInTheDocument()
+    const nav = await screen.findByRole("navigation", {
+      name: "Administration",
+    })
+    expect(
+      within(nav).getByRole("link", { name: "Audit Logs" }),
+    ).toHaveAttribute("href", "/admin/audit-logs")
+    expect(await screen.findByText("server.updated")).toBeInTheDocument()
+
+    await userEvent.type(screen.getByLabelText("Category"), "security")
+    await userEvent.click(screen.getByRole("button", { name: "Filter" }))
+
+    expect(await screen.findByText("security.login.failed")).toBeInTheDocument()
+    expect(screen.queryByText("server.updated")).not.toBeInTheDocument()
+    expect(
+      panel.calls.some(
+        (call) =>
+          call.url.includes("/api/v1/logs") &&
+          new URL(call.url).searchParams.get("category") === "security",
+      ),
+    ).toBe(true)
+  })
+
+  it("loads the next page with the cursor", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/logs", (request) => {
+      const cursor = new URL(request.url).searchParams.get("cursor")
+
+      if (cursor === null) {
+        return json({
+          data: [auditEntry],
+          meta: { next_cursor: 42 },
+        })
+      }
+
+      return json({
+        data: [securityEntry],
+        meta: { next_cursor: null },
+      })
+    })
+
+    renderApp("/admin/audit-logs")
+
+    expect(await screen.findByText("server.updated")).toBeInTheDocument()
+    await userEvent.click(screen.getByRole("button", { name: "Load more" }))
+
+    expect(await screen.findByText("security.login.failed")).toBeInTheDocument()
+    expect(
+      panel.calls.some(
+        (call) => new URL(call.url).searchParams.get("cursor") === "42",
+      ),
+    ).toBe(true)
+  })
+
+  it("shows the entry detail with actor, subjects, changes, and outcome", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/logs", () =>
+      json({ data: [auditEntry], meta: { next_cursor: null } }),
+    )
+    panel.on(`GET /api/v1/logs/${auditEntry.id}`, () => json(auditEntry))
+
+    renderApp("/admin/audit-logs")
+
+    expect(await screen.findByText("server.updated")).toBeInTheDocument()
+    await userEvent.click(screen.getByRole("button", { name: "Details" }))
+
+    const dialog = await screen.findByRole("dialog")
+    expect(within(dialog).getByText("admin@example.com")).toBeInTheDocument()
+    expect(within(dialog).getByText("Root Admin")).toBeInTheDocument()
+    expect(within(dialog).getByText(/alpha/)).toBeInTheDocument()
+    expect(within(dialog).getByText("memory_mb")).toBeInTheDocument()
+    expect(within(dialog).getByText("1024")).toBeInTheDocument()
+    expect(within(dialog).getByText("2048")).toBeInTheDocument()
+    expect(
+      within(dialog).getByText("Secret value redacted"),
+    ).toBeInTheDocument()
+    expect(dialog).toHaveTextContent("resize")
+    expect(within(dialog).getByText("203.0.113.7")).toBeInTheDocument()
+    expect(within(dialog).getByText("Test Browser")).toBeInTheDocument()
+    expect(
+      within(dialog).getByText(auditEntry.correlation_id),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByText(auditEntry.actor.token_id ?? ""),
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByText(auditEntry.organization_id ?? ""),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByText("success")).toBeInTheDocument()
+    expect(
+      within(dialog).queryByRole("button", { name: /delete|prune|edit/i }),
+    ).not.toBeInTheDocument()
+    expect(
+      panel.calls.some((call) =>
+        call.url.endsWith(`/api/v1/logs/${auditEntry.id}`),
+      ),
+    ).toBe(true)
+  })
+
+  it("renders no delete, prune, or edit controls", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/logs", () =>
+      json({ data: [auditEntry], meta: { next_cursor: null } }),
+    )
+
+    renderApp("/admin/audit-logs")
+
+    expect(await screen.findByText("server.updated")).toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: /delete|prune|edit/i }),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText(/prune/i)).not.toBeInTheDocument()
+  })
+
+  it("hides the Audit Logs section without log list", async () => {
+    const limited = {
+      ...plain,
+      permissions: ["node list"],
+    } satisfies UserView
+
+    panel.on("GET /api/v1/users/me", () => json(limited))
+    panel.on("GET /api/v1/nodes", () => json(page([])))
+
+    renderApp("/admin/nodes")
+
+    const nav = await screen.findByRole("navigation", {
+      name: "Administration",
+    })
+    expect(
+      await within(nav).findByRole("link", { name: "Nodes" }),
+    ).toBeInTheDocument()
+    expect(
+      within(nav).queryByRole("button", { name: "Operations" }),
+    ).not.toBeInTheDocument()
+    expect(
+      within(nav).queryByRole("link", { name: "Audit Logs" }),
+    ).not.toBeInTheDocument()
+  })
+
+  it("keeps an administrator without log list out of the audit route", async () => {
+    const limited = {
+      ...plain,
+      permissions: ["node list"],
+    } satisfies UserView
+
+    panel.on("GET /api/v1/users/me", () => json(limited))
+    panel.on("GET /api/v1/nodes", () => json(page([])))
+    panel.on("GET /api/v1/notices", () => json([]))
+
+    renderApp("/admin/audit-logs")
+
+    expect(
+      await screen.findByRole("heading", { name: "Administration" }),
+    ).toBeInTheDocument()
+    expect(panel.calls.some((call) => call.url.includes("/api/v1/logs"))).toBe(
+      false,
+    )
+  })
+})
+
+describe("the admin operations screen", () => {
+  it("shows tasks and alerts without an audit table or prune form", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/tasks", () =>
+      json(
+        page([
+          {
+            id: "task-1",
+            task_type: "provision",
+            subject: "server-1",
+            status: "running",
+            progress: 50,
+            error: null,
+          },
+        ]),
+      ),
+    )
+    panel.on("GET /api/v1/alerts", () =>
+      json([
+        {
+          id: "alert-1",
+          kind: "cpu",
+          severity: "warning",
+          message: "High load",
+          active: true,
+        },
+      ]),
+    )
+
+    renderApp("/admin/operations")
+
+    expect(
+      await screen.findByRole("heading", { name: "Operations" }),
+    ).toBeInTheDocument()
+    expect(await screen.findByText("provision")).toBeInTheDocument()
+    expect(await screen.findByText("High load")).toBeInTheDocument()
+    expect(
+      screen.queryByRole("heading", { name: "Audit logs" }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: /prune/i }),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText("Prune before")).not.toBeInTheDocument()
+    expect(panel.calls.some((call) => call.url.includes("/api/v1/logs"))).toBe(
+      false,
+    )
   })
 })

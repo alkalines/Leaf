@@ -27,10 +27,12 @@ testing = [
     "domain-operations/fakes",
     "domain-platform/fakes",
     "leaf-kernel/fakes",
+    "domain-audit/fakes",
 ]
 
 [dependencies]
 app-auth.workspace = true
+app-audit.workspace = true
 app-nodes.workspace = true
 app-servers.workspace = true
 app-access.workspace = true
@@ -48,6 +50,7 @@ app-clustering.workspace = true
 app-platform.workspace = true
 app-dns.workspace = true
 domain-access.workspace = true
+domain-audit.workspace = true
 domain-api-keys.workspace = true
 domain-servers.workspace = true
 domain-platform.workspace = true

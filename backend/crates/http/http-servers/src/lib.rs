@@ -1019,6 +1019,7 @@ pub(crate) async fn actor_for(
             .allowed_node_ids(user_id)
             .await
             .map_err(ApiError::from)?,
+        audit: domain_audit::AuditContext::user(user_id),
     })
 }
 

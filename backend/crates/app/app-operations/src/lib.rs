@@ -1,24 +1,27 @@
-//! `OperationsService`: tasks, cancellation, bulk operations, audit logs, and
-//! monitoring with CPU-threshold auto-suspension.
+//! `OperationsService`: tasks, cancellation, bulk operations, and monitoring
+//! with CPU-threshold auto-suspension.
 
 use std::sync::Arc;
 
+use domain_audit::{
+    AuditContext, AuditDraft, AuditEvent, AuditOutcome, AuditSink, AuditSubject, FieldChange,
+};
 use domain_operations::{
-    Alert, AlertId, AlertKind, AlertSeverity, AuditLogEntry, AuditLogFilter, AuditLogId,
-    AuditLogKind, AuditLogRepository, AutoSuspendOutcome, BulkAction, BulkOperationReport,
+    Alert, AlertId, AlertKind, AlertSeverity, AutoSuspendOutcome, BulkAction, BulkOperationReport,
     CpuAutoSuspendPolicy, MonitoringRepository, MonitoringSample, MonitoringSampleId, Task,
     TaskFilter, TaskId, TaskRepository, TaskSubject, TaskType,
 };
-use domain_servers::{ServerRepository, ServerStatus};
+use domain_servers::{Server, ServerOwner, ServerRepository, ServerStatus};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
+use serde_json::json;
 
-/// Task, audit, and monitoring use cases.
+/// Task and monitoring use cases.
 pub struct OperationsService {
     tasks: Arc<dyn TaskRepository>,
-    logs: Arc<dyn AuditLogRepository>,
     monitoring: Arc<dyn MonitoringRepository>,
     servers: Arc<dyn ServerRepository>,
+    audit: Arc<dyn AuditSink>,
 }
 
 impl OperationsService {
@@ -26,15 +29,15 @@ impl OperationsService {
     #[must_use]
     pub fn new(
         tasks: Arc<dyn TaskRepository>,
-        logs: Arc<dyn AuditLogRepository>,
         monitoring: Arc<dyn MonitoringRepository>,
         servers: Arc<dyn ServerRepository>,
+        audit: Arc<dyn AuditSink>,
     ) -> Self {
         Self {
             tasks,
-            logs,
             monitoring,
             servers,
+            audit,
         }
     }
 
@@ -161,15 +164,19 @@ impl OperationsService {
         &self,
         action: BulkAction,
         servers: &[ServerId],
-        actor: UserId,
+        actor: impl Into<AuditContext>,
         now: jiff::Timestamp,
     ) -> Result<BulkOperationReport, DomainError> {
+        let context = actor.into();
+        let actor_id = context.user_id().ok_or(DomainError::Forbidden)?;
         let mut report = BulkOperationReport::new(action);
         for server_id in servers {
             let Some(mut server) = self.servers.find_by_id(*server_id).await? else {
                 report.record_failure(*server_id, "server not found");
                 continue;
             };
+            let previous_status = server.status();
+            let was_suspended = server.is_suspended();
             let outcome = match action {
                 BulkAction::Start => server.mark_running(),
                 BulkAction::Stop | BulkAction::Poweroff => server.mark_stopped(),
@@ -185,11 +192,53 @@ impl OperationsService {
             match outcome {
                 Ok(()) => {
                     self.servers.update(&server).await?;
+                    if server.status() != previous_status {
+                        let draft = server_audit_draft(
+                            &context,
+                            AuditEvent::ServerStatusChanged,
+                            now,
+                            &server,
+                            AuditOutcome::Success,
+                        )
+                        .with_changes(vec![FieldChange::new(
+                            "status",
+                            Some(json!(previous_status.as_str())),
+                            Some(json!(server.status().as_str())),
+                        )?])
+                        .with_properties(json!({
+                            "previous_status": previous_status.as_str(),
+                            "status": server.status().as_str(),
+                            "cause": format!("bulk_{}", action.as_str()),
+                        }));
+                        self.audit.append(&draft).await?;
+                    }
+                    if action == BulkAction::Suspend && !was_suspended && server.is_suspended() {
+                        let draft = server_audit_draft(
+                            &context,
+                            AuditEvent::ServerSuspended,
+                            now,
+                            &server,
+                            AuditOutcome::Success,
+                        )
+                        .with_properties(json!({ "cause": "bulk_suspend" }));
+                        self.audit.append(&draft).await?;
+                    }
+                    if action == BulkAction::Unsuspend && was_suspended && !server.is_suspended() {
+                        let draft = server_audit_draft(
+                            &context,
+                            AuditEvent::ServerUnsuspended,
+                            now,
+                            &server,
+                            AuditOutcome::Success,
+                        )
+                        .with_properties(json!({ "cause": "bulk_unsuspend" }));
+                        self.audit.append(&draft).await?;
+                    }
                     let task = Task::queued(
                         TaskId::new(),
                         task_type_for(action),
                         TaskSubject::Server(*server_id),
-                        Some(actor),
+                        Some(actor_id),
                         now,
                     );
                     self.tasks.create(&task).await?;
@@ -199,57 +248,6 @@ impl OperationsService {
             }
         }
         Ok(report)
-    }
-
-    /// Append an audit log entry.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`DomainError::Validation`] for a blank action.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "an audit entry carries the full record as one value"
-    )]
-    pub async fn log(
-        &self,
-        kind: AuditLogKind,
-        actor: Option<UserId>,
-        action: String,
-        subject: Option<String>,
-        parameters: serde_json::Value,
-        success: bool,
-        now: jiff::Timestamp,
-    ) -> Result<AuditLogEntry, DomainError> {
-        let entry = AuditLogEntry::new(
-            AuditLogId::new(),
-            kind,
-            actor,
-            action,
-            subject,
-            parameters,
-            success,
-            now,
-        )?;
-        self.logs.append(&entry).await?;
-        Ok(entry)
-    }
-
-    /// Audit log entries matching a filter.
-    ///
-    /// # Errors
-    ///
-    /// Propagates storage failures.
-    pub async fn logs(&self, filter: &AuditLogFilter) -> Result<Vec<AuditLogEntry>, DomainError> {
-        self.logs.list(filter).await
-    }
-
-    /// Prune entries older than a cutoff.
-    ///
-    /// # Errors
-    ///
-    /// Propagates storage failures.
-    pub async fn prune_logs(&self, cutoff: jiff::Timestamp) -> Result<u64, DomainError> {
-        self.logs.prune_before(cutoff).await
     }
 
     /// Record a node monitoring sample.
@@ -328,6 +326,42 @@ impl OperationsService {
                     now,
                 );
                 self.monitoring.save_alert(&alert).await?;
+                let context = AuditContext::system("monitoring", Some("cpu_auto_suspend"));
+                let decision = server_audit_draft(
+                    &context,
+                    AuditEvent::SystemCpuAutoSuspend,
+                    now,
+                    &record,
+                    AuditOutcome::Success,
+                )
+                .with_properties(json!({
+                    "threshold_percent": policy.threshold_percent(),
+                    "window_minutes": policy.window_minutes(),
+                    "sustained_minutes": sustained_minutes,
+                    "sample_value": value,
+                    "metric": metric,
+                }));
+                self.audit.append(&decision).await?;
+                let transition = server_audit_draft(
+                    &context,
+                    AuditEvent::ServerStatusChanged,
+                    now,
+                    &record,
+                    AuditOutcome::Success,
+                )
+                .with_changes(vec![FieldChange::new(
+                    "status",
+                    Some(json!("running")),
+                    Some(json!("suspended")),
+                )?])
+                .with_properties(json!({
+                    "previous_status": "running",
+                    "status": "suspended",
+                    "cause": "cpu_auto_suspend",
+                    "threshold_percent": policy.threshold_percent(),
+                    "sample_value": value,
+                }));
+                self.audit.append(&transition).await?;
             }
         }
         Ok(sample)
@@ -395,15 +429,17 @@ impl OperationsService {
     pub async fn acknowledge_alert(
         &self,
         id: AlertId,
-        actor: UserId,
+        actor: impl Into<AuditContext>,
         now: jiff::Timestamp,
     ) -> Result<Alert, DomainError> {
+        let context = actor.into();
+        let actor_id = context.user_id().ok_or(DomainError::Forbidden)?;
         let mut alert = self
             .monitoring
             .find_alert(id)
             .await?
             .ok_or_else(|| DomainError::not_found("alert"))?;
-        alert.acknowledge(actor, now)?;
+        alert.acknowledge(actor_id, now)?;
         self.monitoring.save_alert(&alert).await?;
         Ok(alert)
     }
@@ -419,4 +455,30 @@ fn task_type_for(action: BulkAction) -> TaskType {
         BulkAction::Delete => TaskType::Convert,
         BulkAction::FirewallApply => TaskType::FirewallApply,
     }
+}
+
+/// Build a server-scoped audit draft carrying its owner, node, and subjects.
+fn server_audit_draft(
+    context: &AuditContext,
+    event: AuditEvent,
+    at: jiff::Timestamp,
+    server: &Server,
+    outcome: AuditOutcome,
+) -> AuditDraft {
+    let mut draft = context
+        .draft(event, at)
+        .with_outcome(outcome)
+        .with_server(server.id())
+        .with_node(server.node_id())
+        .with_subject(AuditSubject::server(
+            server.id(),
+            Some(server.name().to_owned()),
+        ))
+        .with_subject(AuditSubject::node(server.node_id(), None));
+    if let ServerOwner::Organization(organization) = server.owner() {
+        draft = draft
+            .with_organization(organization)
+            .with_subject(AuditSubject::organization(organization, None));
+    }
+    draft
 }

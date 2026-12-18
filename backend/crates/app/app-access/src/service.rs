@@ -10,9 +10,13 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use domain_access::{Permission, PermissionSet, ROOT_ADMIN_ROLE_NAME, Role, RoleRepository};
+use domain_audit::{
+    AuditContext, AuditEvent, AuditOutcome, AuditSink, AuditSubject, FieldChange, SubjectType,
+};
 use domain_users::UserRepository;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, RoleId, UserId};
+use serde_json::{Value, json};
 
 /// What a caller supplies to create a role.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -43,13 +47,22 @@ pub struct RoleChanges {
 pub struct AccessService {
     roles: Arc<dyn RoleRepository>,
     users: Arc<dyn UserRepository>,
+    audit: Arc<dyn AuditSink>,
 }
 
 impl AccessService {
     /// Assemble the service over its ports.
     #[must_use]
-    pub fn new(roles: Arc<dyn RoleRepository>, users: Arc<dyn UserRepository>) -> Self {
-        Self { roles, users }
+    pub fn new(
+        roles: Arc<dyn RoleRepository>,
+        users: Arc<dyn UserRepository>,
+        audit: Arc<dyn AuditSink>,
+    ) -> Self {
+        Self {
+            roles,
+            users,
+            audit,
+        }
     }
 
     /// Create a role. The Root Admin grant is refused: only the built-in
@@ -59,7 +72,13 @@ impl AccessService {
     ///
     /// Returns `422` for a blank name, `403` when the role would grant Root
     /// Admin, and `409` when the name is already taken.
-    pub async fn create_role(&self, new_role: NewRole) -> Result<Role, DomainError> {
+    pub async fn create_role(
+        &self,
+        actor: impl Into<AuditContext>,
+        new_role: NewRole,
+    ) -> Result<Role, DomainError> {
+        let context: AuditContext = actor.into();
+        context.user_id().ok_or(DomainError::Forbidden)?;
         refuse_root_grant(&new_role.permissions)?;
         let role = Role::new(
             RoleId::new(),
@@ -68,6 +87,16 @@ impl AccessService {
             new_role.node_ids,
         )?;
         self.roles.create(&role).await?;
+        let draft = context
+            .draft(AuditEvent::AdminRoleCreated, jiff::Timestamp::now())
+            .with_outcome(AuditOutcome::Success)
+            .with_subject(role_subject(&role)?)
+            .with_properties(json!({
+                "name": role.name(),
+                "permissions": permission_names(&role),
+                "node_ids": node_id_names(&role),
+            }));
+        self.audit.append(&draft).await?;
         Ok(role)
     }
 
@@ -99,8 +128,16 @@ impl AccessService {
     /// Returns `404` when no such role exists, `403` when renaming the
     /// built-in Root Admin role, changing its grants or restriction, or
     /// granting Root Admin, and `422`/`409` for a blank or taken name.
-    pub async fn update_role(&self, id: RoleId, changes: RoleChanges) -> Result<Role, DomainError> {
-        let mut role = self.get_role(id).await?;
+    pub async fn update_role(
+        &self,
+        actor: impl Into<AuditContext>,
+        id: RoleId,
+        changes: RoleChanges,
+    ) -> Result<Role, DomainError> {
+        let context: AuditContext = actor.into();
+        context.user_id().ok_or(DomainError::Forbidden)?;
+        let previous = self.get_role(id).await?;
+        let mut role = previous.clone();
 
         if role.is_root_admin() && (changes.permissions.is_some() || changes.node_ids.is_some()) {
             return Err(DomainError::Forbidden);
@@ -117,7 +154,37 @@ impl AccessService {
         if let Some(node_ids) = changes.node_ids {
             role.set_node_ids(node_ids);
         }
+        let changes: Vec<FieldChange> = [
+            FieldChange::diff(
+                "name",
+                Some(json!(previous.name())),
+                Some(json!(role.name())),
+            ),
+            FieldChange::diff(
+                "permissions",
+                Some(permissions_value(&previous)),
+                Some(permissions_value(&role)),
+            ),
+            FieldChange::diff("node_ids", node_ids_value(&previous), node_ids_value(&role)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if changes.is_empty() {
+            return Ok(role);
+        }
         self.roles.update(&role).await?;
+        let draft = context
+            .draft(AuditEvent::AdminRoleUpdated, jiff::Timestamp::now())
+            .with_outcome(AuditOutcome::Success)
+            .with_subject(role_subject(&role)?)
+            .with_changes(changes)
+            .with_properties(json!({
+                "name": role.name(),
+                "permissions": permission_names(&role),
+                "node_ids": node_id_names(&role),
+            }));
+        self.audit.append(&draft).await?;
         Ok(role)
     }
 
@@ -127,7 +194,13 @@ impl AccessService {
     ///
     /// Returns `404` when no such role exists, `403` for the built-in Root
     /// Admin role, and `409` while the role is still assigned to a user.
-    pub async fn delete_role(&self, id: RoleId) -> Result<(), DomainError> {
+    pub async fn delete_role(
+        &self,
+        actor: impl Into<AuditContext>,
+        id: RoleId,
+    ) -> Result<(), DomainError> {
+        let context: AuditContext = actor.into();
+        context.user_id().ok_or(DomainError::Forbidden)?;
         let role = self.get_role(id).await?;
 
         if role.is_root_admin() {
@@ -136,7 +209,18 @@ impl AccessService {
         if self.roles.assignment_count(id).await? > 0 {
             return Err(DomainError::conflict("role is still assigned to a user"));
         }
-        self.roles.delete(id).await
+        self.roles.delete(id).await?;
+        let draft = context
+            .draft(AuditEvent::AdminRoleDeleted, jiff::Timestamp::now())
+            .with_outcome(AuditOutcome::Success)
+            .with_subject(role_subject(&role)?)
+            .with_properties(json!({
+                "name": role.name(),
+                "permissions": permission_names(&role),
+                "node_ids": node_id_names(&role),
+            }));
+        self.audit.append(&draft).await?;
+        Ok(())
     }
 
     /// Every role assigned to a user.
@@ -163,14 +247,32 @@ impl AccessService {
     ///
     /// Returns `404` when the user or role does not exist and `403` when the
     /// role is the Root Admin role, which the API must never assign.
-    pub async fn assign_role(&self, user_id: UserId, role_id: RoleId) -> Result<(), DomainError> {
+    pub async fn assign_role(
+        &self,
+        actor: impl Into<AuditContext>,
+        user_id: UserId,
+        role_id: RoleId,
+    ) -> Result<(), DomainError> {
+        let context: AuditContext = actor.into();
+        context.user_id().ok_or(DomainError::Forbidden)?;
         self.require_user(user_id).await?;
         let role = self.get_role(role_id).await?;
 
         if is_root_role(&role) {
             return Err(DomainError::Forbidden);
         }
-        self.roles.assign(user_id, role_id).await
+        self.roles.assign(user_id, role_id).await?;
+        let draft = context
+            .draft(AuditEvent::AdminRoleAssigned, jiff::Timestamp::now())
+            .with_outcome(AuditOutcome::Success)
+            .with_subject(role_subject(&role)?)
+            .with_subject(AuditSubject::user(user_id, None))
+            .with_properties(json!({
+                "role": role.name(),
+                "role_id": role.id().to_string(),
+            }));
+        self.audit.append(&draft).await?;
+        Ok(())
     }
 
     /// Remove a role from a user.
@@ -179,7 +281,14 @@ impl AccessService {
     ///
     /// Returns `404` when the user or role does not exist and `403` when the
     /// removal would leave the installation without a Root Admin.
-    pub async fn unassign_role(&self, user_id: UserId, role_id: RoleId) -> Result<(), DomainError> {
+    pub async fn unassign_role(
+        &self,
+        actor: impl Into<AuditContext>,
+        user_id: UserId,
+        role_id: RoleId,
+    ) -> Result<(), DomainError> {
+        let context: AuditContext = actor.into();
+        context.user_id().ok_or(DomainError::Forbidden)?;
         self.require_user(user_id).await?;
         let role = self.get_role(role_id).await?;
 
@@ -195,6 +304,16 @@ impl AccessService {
             return Err(DomainError::Forbidden);
         }
         self.roles.unassign(user_id, role_id).await?;
+        let draft = context
+            .draft(AuditEvent::AdminRoleUnassigned, jiff::Timestamp::now())
+            .with_outcome(AuditOutcome::Success)
+            .with_subject(role_subject(&role)?)
+            .with_subject(AuditSubject::user(user_id, None))
+            .with_properties(json!({
+                "role": role.name(),
+                "role_id": role.id().to_string(),
+            }));
+        self.audit.append(&draft).await?;
         Ok(())
     }
 
@@ -233,16 +352,31 @@ impl AccessService {
     /// role is not the Root Admin role.
     pub async fn assign_root_admin(
         &self,
+        actor: impl Into<AuditContext>,
         user_id: UserId,
         role_id: RoleId,
     ) -> Result<(), DomainError> {
+        let context: AuditContext = actor.into();
+        context.user_id().ok_or(DomainError::Forbidden)?;
         self.require_user(user_id).await?;
         let role = self.get_role(role_id).await?;
 
         if !role.is_root_admin() {
             return Err(DomainError::validation("role", "not the Root Admin role"));
         }
-        self.roles.assign(user_id, role_id).await
+        self.roles.assign(user_id, role_id).await?;
+        let draft = context
+            .draft(AuditEvent::AdminRoleAssigned, jiff::Timestamp::now())
+            .with_outcome(AuditOutcome::Success)
+            .with_subject(role_subject(&role)?)
+            .with_subject(AuditSubject::user(user_id, None))
+            .with_properties(json!({
+                "role": role.name(),
+                "role_id": role.id().to_string(),
+                "bootstrap": true,
+            }));
+        self.audit.append(&draft).await?;
+        Ok(())
     }
 
     /// How many users currently hold the Root Admin role.
@@ -345,6 +479,39 @@ impl AccessService {
             .map(|_| ())
             .ok_or_else(|| DomainError::not_found("user"))
     }
+}
+
+fn role_subject(role: &Role) -> Result<AuditSubject, DomainError> {
+    AuditSubject::new(
+        SubjectType::Role,
+        role.id().to_string(),
+        Some(role.name().to_owned()),
+    )
+}
+
+fn permission_names(role: &Role) -> Vec<&'static str> {
+    role.permissions()
+        .iter()
+        .map(|permission| permission.as_str())
+        .collect()
+}
+
+fn node_id_names(role: &Role) -> Option<Vec<String>> {
+    role.node_ids()
+        .map(|nodes| nodes.iter().map(ToString::to_string).collect())
+}
+
+fn permissions_value(role: &Role) -> Value {
+    Value::Array(
+        permission_names(role)
+            .into_iter()
+            .map(|name| Value::String(name.to_owned()))
+            .collect(),
+    )
+}
+
+fn node_ids_value(role: &Role) -> Option<Value> {
+    node_id_names(role).map(|nodes| Value::Array(nodes.into_iter().map(Value::String).collect()))
 }
 
 /// Whether a role is the Root Admin role, by identity or by holding the

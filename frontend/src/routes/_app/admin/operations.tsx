@@ -1,25 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router"
-import {
-  acknowledgeAlert,
-  cancelTask,
-  listAlerts,
-  listAuditLogs,
-  listTasks,
-  pruneAuditLogs,
-} from "@/client"
+import { acknowledgeAlert, cancelTask, listAlerts, listTasks } from "@/client"
 import { AdminPageHeader } from "@/components/admin/common"
 import { requireAdminPermission } from "@/components/admin/guard"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  DataTable,
-  Field,
-  FormRow,
-  Section,
-  useAction,
-  useList,
-  useText,
-} from "@/features/admin/kit"
+import { DataTable, Section, useAction, useList } from "@/features/admin/kit"
 
 export const Route = createFileRoute("/_app/admin/operations")({
   beforeLoad: async ({ context }) => {
@@ -37,11 +22,6 @@ function OperationsScreen() {
 
     return data?.data ?? []
   })
-  const logs = useList(["operations", "logs"], async () => {
-    const { data } = await listAuditLogs({ throwOnError: true })
-
-    return data?.data ?? []
-  })
   const alerts = useList(["operations", "alerts"], async () => {
     const { data } = await listAlerts({ throwOnError: true })
 
@@ -50,7 +30,6 @@ function OperationsScreen() {
 
   const invalidate = [
     ["operations", "tasks"],
-    ["operations", "logs"],
     ["operations", "alerts"],
   ]
 
@@ -62,17 +41,10 @@ function OperationsScreen() {
     (id: string) => acknowledgeAlert({ path: { id }, throwOnError: true }),
     invalidate,
   )
-  const [before, setBefore] = useText()
-  const prune = useAction(async () => {
-    await pruneAuditLogs({ body: { before }, throwOnError: true })
-  }, invalidate)
 
   return (
     <div className="flex flex-col gap-4">
-      <AdminPageHeader
-        title="Operations"
-        description="Tasks, alerts, and audit logs."
-      />
+      <AdminPageHeader title="Operations" description="Tasks and alerts." />
 
       <Section title="Tasks" error={tasks.error ?? cancel.error}>
         <DataTable
@@ -143,36 +115,6 @@ function OperationsScreen() {
                 </Button>
               ),
             },
-          ]}
-        />
-      </Section>
-
-      <Section title="Audit logs" error={logs.error ?? prune.error}>
-        <FormRow
-          submit="Prune before"
-          pending={prune.isPending}
-          onSubmit={() => prune.mutate(undefined)}
-        >
-          <Field
-            id="prune-before"
-            label="Before (ISO timestamp)"
-            value={before}
-            onChange={setBefore}
-            required
-          />
-        </FormRow>
-        <DataTable
-          rows={logs.data ?? []}
-          rowKey={(row) => row.id}
-          columns={[
-            { header: "Action", render: (row) => row.action },
-            { header: "Kind", render: (row) => row.kind },
-            { header: "Result", render: (row) => row.result },
-            {
-              header: "Success",
-              render: (row) => (row.success ? "yes" : "no"),
-            },
-            { header: "At", render: (row) => row.at },
           ]}
         />
       </Section>

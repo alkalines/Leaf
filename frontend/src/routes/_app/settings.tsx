@@ -1,5 +1,5 @@
 import { createFileRoute, Link, Outlet } from "@tanstack/react-router"
-import { Briefcase, Palette, Shield, User2 } from "lucide-react"
+import { Briefcase, Palette, ScrollText, Shield, User2 } from "lucide-react"
 import { PageHeader } from "@/components/interface/primitives"
 
 export const Route = createFileRoute("/_app/settings")({
@@ -10,6 +10,7 @@ const navItems = [
   { to: "/settings/account", label: "Account", icon: User2 },
   { to: "/settings/security", label: "Security", icon: Shield },
   { to: "/settings/appearance", label: "Appearance", icon: Palette },
+  { to: "/settings/activity", label: "Activity", icon: ScrollText },
   { to: "/settings/organizations", label: "Organizations", icon: Briefcase },
 ] as const
 
@@ -21,7 +22,7 @@ function SettingsLayout() {
     <div className="flex w-full max-w-5xl flex-col gap-6">
       <PageHeader
         title="Settings"
-        description="Manage your account, security, appearance, and organizations."
+        description="Manage your account, security, appearance, activity, and organizations."
       />
       <div className="flex flex-col gap-6 md:flex-row md:gap-8">
         <nav
