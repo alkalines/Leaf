@@ -1594,3 +1594,201 @@ async fn push_failure_still_saves_the_node_update() {
     .await;
     assert_eq!(node_json(saved).await["base_directory"], "/srv/updated");
 }
+async fn admin_with_registered_node(known: NodeId) -> (Harness, Router, String) {
+    let harness = Harness::new(known);
+    let node = domain_nodes::Node::new(
+        known,
+        "node-a".to_owned(),
+        "10.0.0.5".to_owned(),
+        7171,
+        "rack-a".to_owned(),
+        domain_nodes::NodeStatus::Offline,
+    )
+    .expect("a valid node");
+    harness.nodes.create(&node).await.expect("stored");
+    let (app, cookie) = admin_cookie(&harness).await;
+
+    (harness, app, cookie)
+}
+
+#[tokio::test]
+async fn node_overview_reports_version_system_utilization_and_addresses() {
+    let known = NodeId::new();
+    let (_, app, cookie) = admin_with_registered_node(known).await;
+
+    let response = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/nodes/{known}/overview"))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = node_json(response).await;
+    assert_eq!(body["version"], "fake-agent/0.1.0");
+    assert_eq!(body["system_info"]["hostname"], "node.example.com");
+    assert_eq!(body["system_info"]["os"], "Linux");
+    assert_eq!(body["system_info"]["cpu_cores"], 4);
+    assert_eq!(body["utilization"]["memory_used_mb"], 512);
+    assert_eq!(body["utilization"]["memory_total_mb"], 4096);
+    assert_eq!(body["utilization"]["disk_total_gb"], 100);
+    assert_eq!(
+        body["ip_addresses"],
+        serde_json::json!(["10.0.0.5", "203.0.113.5"])
+    );
+}
+
+#[tokio::test]
+async fn unreachable_node_overview_reports_unreachable() {
+    let known = NodeId::new();
+    let (harness, app, cookie) = admin_with_registered_node(known).await;
+    harness.gateway.set_unreachable("connection refused");
+
+    let response = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/nodes/{known}/overview"))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        response
+            .headers()
+            .get("content-type")
+            .expect("a problem document"),
+        "application/problem+json"
+    );
+    let body = node_json(response).await;
+    assert_eq!(body["title"], "Node unreachable");
+    assert!(
+        body["detail"]
+            .as_str()
+            .expect("a detail")
+            .contains("unreachable"),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn node_diagnostics_are_redacted() {
+    let known = NodeId::new();
+    let (_, app, cookie) = admin_with_registered_node(known).await;
+
+    let response = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/nodes/{known}/diagnostics"))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = node_json(response).await;
+    let lines = body["log_lines"].as_array().expect("log lines");
+    assert_eq!(lines.len(), 3);
+    let joined = lines
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(!joined.contains("hunter2"), "{joined}");
+    assert!(!joined.contains("fake-token"), "{joined}");
+    assert!(joined.contains("[redacted]"), "{joined}");
+    assert_eq!(body["endpoints"]["grpc_bind"], "0.0.0.0:7171");
+    assert_eq!(body["endpoints"]["signed_url_secret"], "[redacted]");
+    assert!(
+        !body.to_string().contains("super-secret"),
+        "the endpoint secret is omitted"
+    );
+}
+
+#[tokio::test]
+async fn unreachable_node_diagnostics_report_unreachable() {
+    let known = NodeId::new();
+    let (harness, app, cookie) = admin_with_registered_node(known).await;
+    harness.gateway.set_unreachable("connection refused");
+
+    let response = send(
+        &app,
+        Request::builder()
+            .uri(format!("/api/v1/nodes/{known}/diagnostics"))
+            .header("cookie", &cookie)
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = node_json(response).await;
+    assert_eq!(body["title"], "Node unreachable");
+    assert!(
+        body["detail"]
+            .as_str()
+            .expect("a detail")
+            .contains("unreachable"),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn node_overview_and_diagnostics_require_node_view() {
+    let known = NodeId::new();
+    let harness = Harness::new(known);
+    let node = domain_nodes::Node::new(
+        known,
+        "node-a".to_owned(),
+        "10.0.0.5".to_owned(),
+        7171,
+        "rack-a".to_owned(),
+        domain_nodes::NodeStatus::Offline,
+    )
+    .expect("a valid node");
+    harness.nodes.create(&node).await.expect("stored");
+    let admin = harness
+        .state
+        .auth
+        .register("admin@example.com", "pw")
+        .await
+        .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
+    harness
+        .state
+        .auth
+        .register("plain@example.com", "pw")
+        .await
+        .expect("registers");
+    let app = app(&harness);
+    let cookie = login(&app, "plain@example.com", "pw").await;
+
+    for path in ["overview", "diagnostics"] {
+        let response = send(
+            &app,
+            Request::builder()
+                .uri(format!("/api/v1/nodes/{known}/{path}"))
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .expect("a valid request"),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn the_openapi_document_lists_the_node_overview_and_diagnostics_routes() {
+    let document = http_nodes::document().to_json().expect("serializes");
+    let document: serde_json::Value = serde_json::from_str(&document).expect("JSON");
+    let paths = document["paths"].as_object().expect("paths");
+
+    assert!(paths.contains_key("/api/v1/nodes/{id}/overview"));
+    assert!(paths.contains_key("/api/v1/nodes/{id}/diagnostics"));
+}

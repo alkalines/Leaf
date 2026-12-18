@@ -15,6 +15,16 @@ service NodeAgent {
   // Node-level resource readings, repeated until the caller cancels.
   rpc StreamNodeStats(NodeStatsRequest) returns (stream NodeStats);
 
+  // System information about the host the agent runs on.
+  rpc GetNodeSystemInfo(NodeSystemInfoRequest) returns (NodeSystemInfo);
+
+  // IP addresses assigned to the host the agent runs on.
+  rpc ListAddresses(ListAddressesRequest) returns (ListAddressesResponse);
+
+  // Recent agent log lines and endpoint information, with secrets redacted.
+  rpc CollectDiagnostics(CollectDiagnosticsRequest)
+      returns (CollectDiagnosticsResponse);
+
   // Instance-level resource readings, repeated until the caller cancels.
   rpc StreamInstanceStats(InstanceStatsRequest) returns (stream InstanceStats);
 
@@ -193,6 +203,32 @@ message NodeStats {
   uint64 disk_used_gb = 4;
   uint64 disk_total_gb = 5;
   int64 observed_at_unix_ms = 6;
+}
+
+message NodeSystemInfoRequest {}
+
+message NodeSystemInfo {
+  string hostname = 1;
+  string os = 2;
+  string kernel = 3;
+  string architecture = 4;
+  uint32 cpu_cores = 5;
+  uint64 memory_total_mb = 6;
+  uint64 disk_total_gb = 7;
+  string cpu_model = 8;
+}
+
+message ListAddressesRequest {}
+
+message ListAddressesResponse {
+  repeated string ip_addresses = 1;
+}
+
+message CollectDiagnosticsRequest {}
+
+message CollectDiagnosticsResponse {
+  repeated string log_lines = 1;
+  map<string, string> endpoints = 2;
 }
 
 message InstanceStatsRequest {

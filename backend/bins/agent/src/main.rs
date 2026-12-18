@@ -4,6 +4,7 @@
 //! certificate material, and the listener. Missing certificates are a startup
 //! error, never a fallback to plaintext.
 
+mod host;
 mod providers;
 
 use std::path::Path;
@@ -19,7 +20,7 @@ use tonic::transport::{Certificate, Identity, Server, ServerTlsConfig};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    leaf_telemetry::init();
+    let logs = leaf_telemetry::init_capturing(500);
 
     // tonic's TLS stack leaves the crypto provider to the process; the panel and
     // the agent both use ring, so the choice is made here, before any listener.
@@ -37,7 +38,7 @@ async fn main() -> anyhow::Result<()> {
         }
     }
 
-    serve(config).await
+    serve(config, logs).await
 }
 
 fn init_ca(config: &AgentConfig) -> anyhow::Result<()> {
@@ -61,7 +62,7 @@ fn issue_node_cert(config: &AgentConfig) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn serve(config: AgentConfig) -> anyhow::Result<()> {
+async fn serve(config: AgentConfig, logs: Arc<leaf_telemetry::LogBuffer>) -> anyhow::Result<()> {
     let material = CertificateMaterial::load(&config)?;
     let registry = registry_for(&config)?;
 
@@ -74,6 +75,7 @@ async fn serve(config: AgentConfig) -> anyhow::Result<()> {
                 .collect(),
         },
         Arc::new(node_stats),
+        Arc::new(host::HostSystem::new(&config, logs)),
     )
     .with_transfer_verifier(Arc::new(TransferVerifier::system(
         config.signed_url_secret.clone().into_bytes(),

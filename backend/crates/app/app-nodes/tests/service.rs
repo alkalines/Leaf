@@ -345,6 +345,14 @@ async fn an_unknown_node_is_not_found() {
         service.heartbeat(unknown).await.expect_err("unknown"),
         DomainError::NotFound { .. }
     ));
+    assert!(matches!(
+        service.overview(unknown).await.expect_err("unknown"),
+        DomainError::NotFound { .. }
+    ));
+    assert!(matches!(
+        service.diagnostics(unknown).await.expect_err("unknown"),
+        DomainError::NotFound { .. }
+    ));
 }
 
 #[tokio::test]
@@ -505,6 +513,88 @@ async fn viable_nodes_return_public_nodes_matching_every_requested_tag() {
 
     let all = service.viable_nodes(0, 0, 0, &[]).await.expect("lists");
     assert_eq!(all.len(), 2, "private nodes are never deployable");
+}
+
+async fn service_with_node(name: &str) -> (NodeService, Arc<FakeNodeGateway>, Node) {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let nodes = Arc::new(InMemoryNodeRepository::default());
+    let servers = Arc::new(InMemoryServerRepository::default());
+    let node = Node::new(
+        NodeId::new(),
+        name.to_owned(),
+        "10.0.0.5".to_owned(),
+        7171,
+        "rack-a".to_owned(),
+        NodeStatus::Offline,
+    )
+    .expect("a valid node");
+    nodes.create(&node).await.expect("stored");
+    let gateway = Arc::new(FakeNodeGateway::answering_for(node.id()));
+    let service = NodeService::new(nodes, servers, gateway.clone(), clock, deployment_ports());
+
+    (service, gateway, node)
+}
+
+#[tokio::test]
+async fn overview_reports_version_system_utilization_and_addresses() {
+    let (service, _, node) = service_with_node("node-a").await;
+
+    let overview = service.overview(node.id()).await.expect("overview");
+
+    assert_eq!(overview.version, "fake-agent/0.1.0");
+    assert!(overview.supported_kinds.contains(&"container".to_owned()));
+    assert_eq!(overview.system_info.hostname, "node.example.com");
+    assert_eq!(overview.system_info.os, "Linux");
+    assert_eq!(overview.utilization.memory_used_mb, 512);
+    assert_eq!(overview.utilization.memory_total_mb, 4096);
+    assert_eq!(overview.utilization.disk_total_gb, 100);
+    assert_eq!(overview.ip_addresses, ["10.0.0.5", "203.0.113.5"]);
+}
+
+#[tokio::test]
+async fn overview_reports_an_unreachable_node() {
+    let (service, gateway, node) = service_with_node("node-a").await;
+    gateway.set_unreachable("connection refused");
+
+    let error = service
+        .overview(node.id())
+        .await
+        .expect_err("an unreachable node reports unavailable");
+
+    assert!(
+        matches!(error, DomainError::Unavailable(_)),
+        "unexpected error: {error}"
+    );
+}
+
+#[tokio::test]
+async fn diagnostics_are_redacted_before_returning() {
+    let (service, _, node) = service_with_node("node-a").await;
+
+    let diagnostics = service.diagnostics(node.id()).await.expect("diagnostics");
+
+    let joined = diagnostics.log_lines.join("\n");
+    assert!(!joined.contains("hunter2"), "{joined}");
+    assert!(!joined.contains("fake-token"), "{joined}");
+    assert!(joined.contains("[redacted]"), "{joined}");
+    assert_eq!(diagnostics.endpoints["grpc_bind"], "0.0.0.0:7171");
+    assert_eq!(diagnostics.endpoints["signed_url_secret"], "[redacted]");
+}
+
+#[tokio::test]
+async fn diagnostics_report_an_unreachable_node() {
+    let (service, gateway, node) = service_with_node("node-a").await;
+    gateway.set_unreachable("connection refused");
+
+    let error = service
+        .diagnostics(node.id())
+        .await
+        .expect_err("an unreachable node reports unavailable");
+
+    assert!(
+        matches!(error, DomainError::Unavailable(_)),
+        "unexpected error: {error}"
+    );
 }
 
 #[allow(dead_code)]

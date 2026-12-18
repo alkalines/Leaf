@@ -20,6 +20,7 @@ pub mod spec;
 pub mod state;
 pub mod stats;
 pub mod storage;
+pub mod system;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
@@ -68,6 +69,7 @@ pub use storage::{
     DiskResizeResult, OrphanedDiskInfo, PoolInfo, RaidArrayInfo, SmartDiskInfo, StorageProvider,
     VolumeInfo,
 };
+pub use system::{NodeDiagnostics, NodeSystemInfo};
 
 #[cfg(test)]
 mod contract_tests;

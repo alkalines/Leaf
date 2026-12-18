@@ -18,8 +18,9 @@ pub use config::{
 pub use gateway::{
     BackupArchive, BackupStore, BandwidthCounters, CloneSpec, CreateBackupSpec, DiskResizeOutcome,
     FileContent, FileEntry, FirewallRuleSpec, MediaEntry, MigrateDiskSpec, MigrateSpec,
-    NodeGateway, NodeGatewayParity, NodeInfo, NodeStats, OrphanedDiskInfo, PassthroughDeviceInfo,
-    PoolInfo, RaidArrayInfo, SmartDiskInfo, VncSessionInfo, VolumeInfo,
+    NodeDiagnostics, NodeGateway, NodeGatewayParity, NodeInfo, NodeStats, NodeSystemInfo,
+    OrphanedDiskInfo, PassthroughDeviceInfo, PoolInfo, RaidArrayInfo, SmartDiskInfo,
+    VncSessionInfo, VolumeInfo,
 };
 pub use node::Node;
 pub use repository::NodeRepository;

@@ -8,8 +8,11 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::{NodeAgentService, NodeIdentity, StreamTiming};
-use agent_core::{InstanceKind, InstanceSpec, MockProvider, ProviderRegistry, TransferVerifier};
+use crate::{NodeAgentService, NodeIdentity, NodeSystemSource, StreamTiming};
+use agent_core::{
+    InstanceKind, InstanceSpec, MockProvider, NodeDiagnostics, NodeSystemInfo, ProviderRegistry,
+    TransferVerifier,
+};
 use futures::StreamExt;
 use leaf_kernel::id::ServerId;
 use leaf_kernel::transfer::{TransferAction, TransferGrant};
@@ -45,6 +48,57 @@ fn live_expiry() -> i64 {
     jiff::Timestamp::now().as_second() + 300
 }
 
+#[derive(Debug, Clone)]
+struct TestSystem {
+    info: NodeSystemInfo,
+    addresses: Vec<String>,
+    diagnostics: NodeDiagnostics,
+}
+
+impl Default for TestSystem {
+    fn default() -> Self {
+        Self {
+            info: NodeSystemInfo {
+                hostname: "node-1.example.com".to_owned(),
+                os: "Linux".to_owned(),
+                kernel: "6.8.0".to_owned(),
+                architecture: "x86_64".to_owned(),
+                cpu_model: "Test CPU".to_owned(),
+                cpu_cores: 4,
+                memory_total_mb: 8_192,
+                disk_total_gb: 200,
+            },
+            addresses: vec!["10.0.0.5".to_owned(), "203.0.113.5".to_owned()],
+            diagnostics: NodeDiagnostics {
+                log_lines: vec![
+                    "agent started".to_owned(),
+                    "signed_url_secret=super-secret".to_owned(),
+                ],
+                endpoints: [
+                    ("grpc_bind".to_owned(), "0.0.0.0:7171".to_owned()),
+                    ("signed_url_secret".to_owned(), "top-secret".to_owned()),
+                ]
+                .into_iter()
+                .collect(),
+            },
+        }
+    }
+}
+
+impl NodeSystemSource for TestSystem {
+    fn system_info(&self) -> NodeSystemInfo {
+        self.info.clone()
+    }
+
+    fn addresses(&self) -> Vec<String> {
+        self.addresses.clone()
+    }
+
+    fn diagnostics(&self) -> NodeDiagnostics {
+        self.diagnostics.clone()
+    }
+}
+
 fn service_with(provider: MockProvider) -> NodeAgentService {
     let mut registry = ProviderRegistry::new();
     registry
@@ -66,6 +120,7 @@ fn service_with(provider: MockProvider) -> NodeAgentService {
             disk_used_gb: 40,
             disk_total_gb: 200,
         }),
+        Arc::new(TestSystem::default()),
     )
     .with_transfer_verifier(transfer_verifier())
     .with_timing(StreamTiming {
@@ -153,6 +208,53 @@ async fn node_stats_stream_repeats_readings() {
 
     assert_eq!(first.memory_total_mb, 8_000);
     assert_eq!(second.memory_used_mb, 2_000);
+}
+
+#[tokio::test]
+async fn node_system_info_reports_host_facts() {
+    let response = service()
+        .get_node_system_info(tonic::Request::new(v1::NodeSystemInfoRequest {}))
+        .await
+        .expect("the service answers")
+        .into_inner();
+
+    assert_eq!(response.hostname, "node-1.example.com");
+    assert_eq!(response.os, "Linux");
+    assert_eq!(response.kernel, "6.8.0");
+    assert_eq!(response.architecture, "x86_64");
+    assert_eq!(response.cpu_model, "Test CPU");
+    assert_eq!(response.cpu_cores, 4);
+    assert_eq!(response.memory_total_mb, 8_192);
+    assert_eq!(response.disk_total_gb, 200);
+}
+
+#[tokio::test]
+async fn list_addresses_returns_the_hosts_ip_addresses() {
+    let response = service()
+        .list_addresses(tonic::Request::new(v1::ListAddressesRequest {}))
+        .await
+        .expect("the service answers")
+        .into_inner();
+
+    assert_eq!(response.ip_addresses, ["10.0.0.5", "203.0.113.5"]);
+}
+
+#[tokio::test]
+async fn diagnostics_are_redacted_before_leaving_the_agent() {
+    let response = service()
+        .collect_diagnostics(tonic::Request::new(v1::CollectDiagnosticsRequest {}))
+        .await
+        .expect("the service answers")
+        .into_inner();
+
+    assert_eq!(response.log_lines[0], "agent started");
+    assert!(
+        !response.log_lines[1].contains("super-secret"),
+        "{}",
+        response.log_lines[1]
+    );
+    assert_eq!(response.endpoints["grpc_bind"], "0.0.0.0:7171");
+    assert_eq!(response.endpoints["signed_url_secret"], "[redacted]");
 }
 
 #[tokio::test]
@@ -573,6 +675,7 @@ async fn an_unsupported_operation_is_unimplemented() {
             disk_used_gb: 0,
             disk_total_gb: 0,
         }),
+        Arc::new(TestSystem::default()),
     );
     let id = created_id(&service, InstanceKind::Vm).await;
 
@@ -1216,6 +1319,7 @@ async fn invalid_backup_requests_and_unsupported_providers_are_reported() {
             disk_used_gb: 0,
             disk_total_gb: 0,
         }),
+        Arc::new(TestSystem::default()),
     );
     let plain_id = created_id(&plain, InstanceKind::Container).await;
 

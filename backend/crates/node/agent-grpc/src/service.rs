@@ -12,7 +12,7 @@ use std::sync::{Arc, RwLock};
 use agent_core::provider::ProgressSink;
 use agent_core::{
     ConsoleInput, ConsoleSession, ExternalId, InstanceKind, InstanceProvider, InstanceStats,
-    NodeStats, ProviderRegistry, TransferVerifier,
+    NodeDiagnostics, NodeStats, NodeSystemInfo, ProviderRegistry, TransferVerifier,
 };
 use futures::{Stream, StreamExt};
 use leaf_kernel::error::DomainError;
@@ -65,12 +65,23 @@ where
     }
 }
 
+/// A source of host system facts, IP addresses, and diagnostics.
+pub trait NodeSystemSource: Send + Sync {
+    /// System information about the host.
+    fn system_info(&self) -> NodeSystemInfo;
+    /// IP addresses assigned to the host.
+    fn addresses(&self) -> Vec<String>;
+    /// Recent log lines and endpoint information.
+    fn diagnostics(&self) -> NodeDiagnostics;
+}
+
 /// The gRPC service the panel calls.
 pub struct NodeAgentService {
     registry: Arc<ProviderRegistry>,
     identity: NodeIdentity,
     timing: StreamTiming,
     node_stats: Arc<dyn NodeStatsSource>,
+    system: Arc<dyn NodeSystemSource>,
     transfers: Option<Arc<TransferVerifier>>,
     node_config: Arc<RwLock<Option<v1::UpdateNodeConfigRequest>>>,
 }
@@ -82,12 +93,14 @@ impl NodeAgentService {
         registry: Arc<ProviderRegistry>,
         identity: NodeIdentity,
         node_stats: Arc<dyn NodeStatsSource>,
+        system: Arc<dyn NodeSystemSource>,
     ) -> Self {
         Self {
             registry,
             identity,
             timing: StreamTiming::default(),
             node_stats,
+            system,
             transfers: None,
             node_config: Arc::new(RwLock::new(None)),
         }
@@ -411,6 +424,45 @@ impl NodeAgent for NodeAgentService {
         });
 
         Ok(tonic::Response::new(Box::pin(ReceiverStream::new(rx))))
+    }
+
+    async fn get_node_system_info(
+        &self,
+        _request: tonic::Request<v1::NodeSystemInfoRequest>,
+    ) -> Result<tonic::Response<v1::NodeSystemInfo>, tonic::Status> {
+        let info = self.system.system_info();
+
+        Ok(tonic::Response::new(v1::NodeSystemInfo {
+            hostname: info.hostname,
+            os: info.os,
+            kernel: info.kernel,
+            architecture: info.architecture,
+            cpu_cores: info.cpu_cores,
+            memory_total_mb: info.memory_total_mb,
+            disk_total_gb: info.disk_total_gb,
+            cpu_model: info.cpu_model,
+        }))
+    }
+
+    async fn list_addresses(
+        &self,
+        _request: tonic::Request<v1::ListAddressesRequest>,
+    ) -> Result<tonic::Response<v1::ListAddressesResponse>, tonic::Status> {
+        Ok(tonic::Response::new(v1::ListAddressesResponse {
+            ip_addresses: self.system.addresses(),
+        }))
+    }
+
+    async fn collect_diagnostics(
+        &self,
+        _request: tonic::Request<v1::CollectDiagnosticsRequest>,
+    ) -> Result<tonic::Response<v1::CollectDiagnosticsResponse>, tonic::Status> {
+        let diagnostics = self.system.diagnostics().redacted();
+
+        Ok(tonic::Response::new(v1::CollectDiagnosticsResponse {
+            log_lines: diagnostics.log_lines,
+            endpoints: diagnostics.endpoints.into_iter().collect(),
+        }))
     }
 
     type StreamInstanceStatsStream =

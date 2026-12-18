@@ -428,6 +428,17 @@ impl ApiError {
         )
     }
 
+    /// A node agent could not be reached.
+    #[must_use]
+    pub fn unreachable(detail: impl Into<String>) -> Self {
+        Self::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "unreachable",
+            "Node unreachable",
+            detail,
+        )
+    }
+
     fn new(status: StatusCode, kind: &str, title: &str, detail: impl Into<String>) -> Self {
         Self {
             status,

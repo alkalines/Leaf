@@ -12,7 +12,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use domain_nodes::config::NodeConfig;
 use domain_nodes::gateway::{
-    ConsoleFrame, InstanceRequest, InstanceStats, NodeGateway, NodeInfo, NodeStats, PowerAction,
+    ConsoleFrame, InstanceRequest, InstanceStats, NodeDiagnostics, NodeGateway, NodeInfo,
+    NodeStats, NodeSystemInfo, PowerAction,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
@@ -264,6 +265,57 @@ impl NodeGateway for AgentPool {
             load_centi: percent_to_centi(reading.cpu_percent),
             memory_used_mb: reading.memory_used_mb,
             memory_total_mb: reading.memory_total_mb,
+            disk_used_gb: reading.disk_used_gb,
+            disk_total_gb: reading.disk_total_gb,
+        })
+    }
+
+    async fn system_info(&self, node: NodeId) -> Result<NodeSystemInfo, DomainError> {
+        let info = self
+            .call(node, |mut client| async move {
+                client
+                    .get_node_system_info(v1::NodeSystemInfoRequest {})
+                    .await
+                    .map(tonic::Response::into_inner)
+            })
+            .await?;
+
+        Ok(NodeSystemInfo {
+            hostname: info.hostname,
+            os: info.os,
+            kernel: info.kernel,
+            architecture: info.architecture,
+            cpu_model: info.cpu_model,
+            cpu_cores: info.cpu_cores,
+            memory_total_mb: info.memory_total_mb,
+            disk_total_gb: info.disk_total_gb,
+        })
+    }
+
+    async fn addresses(&self, node: NodeId) -> Result<Vec<String>, DomainError> {
+        self.call(node, |mut client| async move {
+            client
+                .list_addresses(v1::ListAddressesRequest {})
+                .await
+                .map(tonic::Response::into_inner)
+        })
+        .await
+        .map(|response| response.ip_addresses)
+    }
+
+    async fn diagnostics(&self, node: NodeId) -> Result<NodeDiagnostics, DomainError> {
+        let response = self
+            .call(node, |mut client| async move {
+                client
+                    .collect_diagnostics(v1::CollectDiagnosticsRequest {})
+                    .await
+                    .map(tonic::Response::into_inner)
+            })
+            .await?;
+
+        Ok(NodeDiagnostics {
+            log_lines: response.log_lines,
+            endpoints: response.endpoints.into_iter().collect(),
         })
     }
 

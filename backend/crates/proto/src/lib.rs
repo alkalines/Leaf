@@ -116,6 +116,25 @@ mod tests {
             disk_used_gb: 8,
             observed_at_unix_ms: 1_766_000_000_000,
         });
+        round_trip(&v1::NodeSystemInfo {
+            hostname: "node-1".to_owned(),
+            os: "Linux".to_owned(),
+            kernel: "6.8.0".to_owned(),
+            architecture: "x86_64".to_owned(),
+            cpu_cores: 8,
+            memory_total_mb: 16_384,
+            disk_total_gb: 500,
+            cpu_model: "Example CPU".to_owned(),
+        });
+        round_trip(&v1::ListAddressesResponse {
+            ip_addresses: vec!["10.0.0.5".to_owned(), "203.0.113.5".to_owned()],
+        });
+        round_trip(&v1::CollectDiagnosticsResponse {
+            log_lines: vec!["agent started".to_owned()],
+            endpoints: [("grpc_bind".to_owned(), "0.0.0.0:7171".to_owned())]
+                .into_iter()
+                .collect(),
+        });
     }
 
     #[test]
@@ -173,6 +192,9 @@ mod tests {
                 "GetNodeInfo",
                 "UpdateNodeConfig",
                 "StreamNodeStats",
+                "GetNodeSystemInfo",
+                "ListAddresses",
+                "CollectDiagnostics",
                 "StreamInstanceStats",
                 "CreateInstance",
                 "DeleteInstance",
@@ -260,6 +282,9 @@ mod tests {
                 ("GetNodeInfo", false, false),
                 ("UpdateNodeConfig", false, false),
                 ("StreamNodeStats", true, false),
+                ("GetNodeSystemInfo", false, false),
+                ("ListAddresses", false, false),
+                ("CollectDiagnostics", false, false),
                 ("StreamInstanceStats", true, false),
                 ("CreateInstance", true, false),
                 ("DeleteInstance", false, false),

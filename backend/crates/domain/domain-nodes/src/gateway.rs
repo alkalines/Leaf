@@ -25,12 +25,65 @@ pub struct NodeInfo {
 /// Resource usage the agent reports for its node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NodeStats {
-    /// Load average over the last minute, in hundredths.
+    /// CPU load, as hundredths of a percent.
     pub load_centi: u32,
     /// Memory in use, in megabytes.
     pub memory_used_mb: u64,
     /// Total memory, in megabytes.
     pub memory_total_mb: u64,
+    /// Disk in use, in gigabytes.
+    pub disk_used_gb: u64,
+    /// Total disk, in gigabytes.
+    pub disk_total_gb: u64,
+}
+
+/// System information the agent reports about its host.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct NodeSystemInfo {
+    /// The host's name.
+    pub hostname: String,
+    /// The operating system distribution or name.
+    pub os: String,
+    /// The kernel version.
+    pub kernel: String,
+    /// The CPU architecture.
+    pub architecture: String,
+    /// The CPU model, when reported.
+    pub cpu_model: String,
+    /// Logical CPU cores.
+    pub cpu_cores: u32,
+    /// Total memory in megabytes.
+    pub memory_total_mb: u64,
+    /// Total disk space in gigabytes.
+    pub disk_total_gb: u64,
+}
+
+/// Recent agent log lines and endpoint information.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct NodeDiagnostics {
+    /// Recent log lines, oldest first.
+    pub log_lines: Vec<String>,
+    /// Endpoint information, keyed by name.
+    pub endpoints: BTreeMap<String, String>,
+}
+
+impl NodeDiagnostics {
+    /// A copy with secrets removed from every line and endpoint value.
+    #[must_use]
+    pub fn redacted(&self) -> Self {
+        Self {
+            log_lines: self
+                .log_lines
+                .iter()
+                .map(|line| leaf_kernel::redact::redact_text(line))
+                .collect(),
+            endpoints: self
+                .endpoints
+                .iter()
+                .map(|(key, value)| (key.clone(), leaf_kernel::redact::redact_entry(key, value)))
+                .collect(),
+        }
+    }
 }
 
 /// What a node needs to know to create an instance.
@@ -104,6 +157,15 @@ pub trait NodeGateway: NodeGatewayParity + Send + Sync {
 
     /// Push the node's configuration to its agent.
     async fn update_config(&self, node: NodeId, config: &NodeConfig) -> Result<(), DomainError>;
+
+    /// Read the host's system information.
+    async fn system_info(&self, node: NodeId) -> Result<NodeSystemInfo, DomainError>;
+
+    /// Read the host's IP addresses.
+    async fn addresses(&self, node: NodeId) -> Result<Vec<String>, DomainError>;
+
+    /// Collect recent log lines and endpoint information from the node.
+    async fn diagnostics(&self, node: NodeId) -> Result<NodeDiagnostics, DomainError>;
 
     /// Create the instance a server describes, returning the provider's id.
     async fn create_instance(
@@ -1255,6 +1317,7 @@ pub async fn run_contract(build: impl Fn(NodeId) -> Arc<dyn NodeGateway>) {
 
     reports_info_for_the_known_node(gateway.as_ref(), known).await;
     reports_stats_for_the_known_node(gateway.as_ref(), known).await;
+    reports_system_facts_for_the_known_node(gateway.as_ref(), known).await;
     fails_for_an_unknown_node(gateway.as_ref(), NodeId::new()).await;
 }
 
@@ -1269,6 +1332,27 @@ async fn reports_stats_for_the_known_node(gateway: &dyn NodeGateway, node: NodeI
     let stats = gateway.stats(node).await.expect("the fake knows the node");
 
     assert!(stats.memory_total_mb >= stats.memory_used_mb);
+    assert!(stats.disk_total_gb >= stats.disk_used_gb);
+}
+
+async fn reports_system_facts_for_the_known_node(gateway: &dyn NodeGateway, node: NodeId) {
+    let system = gateway
+        .system_info(node)
+        .await
+        .expect("the fake knows the node");
+    let addresses = gateway
+        .addresses(node)
+        .await
+        .expect("the fake knows the node");
+    let diagnostics = gateway
+        .diagnostics(node)
+        .await
+        .expect("the fake knows the node");
+
+    assert_ne!(system.hostname, "");
+    assert_ne!(system.os, "");
+    assert_ne!(addresses.len(), 0);
+    assert_ne!(diagnostics.endpoints.len(), 0);
 }
 
 async fn fails_for_an_unknown_node(gateway: &dyn NodeGateway, unknown: NodeId) {
@@ -1277,6 +1361,12 @@ async fn fails_for_an_unknown_node(gateway: &dyn NodeGateway, unknown: NodeId) {
         .await
         .expect_err("the fake only knows the node it was built for");
 
+    assert!(matches!(error, DomainError::NotFound { .. }), "{error}");
+
+    let error = gateway
+        .diagnostics(unknown)
+        .await
+        .expect_err("the fake only knows the node it was built for");
     assert!(matches!(error, DomainError::NotFound { .. }), "{error}");
 }
 

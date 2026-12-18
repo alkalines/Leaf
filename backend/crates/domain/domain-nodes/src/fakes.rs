@@ -10,8 +10,8 @@ use leaf_kernel::id::NodeId;
 use crate::config::{NodeCertificateAuthority, NodeConfig};
 use crate::gateway::{
     BackupArchive, BackupStore, CloneSpec, ConsoleFrame, CreateBackupSpec, FileContent, FileEntry,
-    InstanceRequest, InstanceStats, MediaEntry, MigrateSpec, NodeGateway, NodeGatewayParity,
-    NodeInfo, NodeStats, PowerAction,
+    InstanceRequest, InstanceStats, MediaEntry, MigrateSpec, NodeDiagnostics, NodeGateway,
+    NodeGatewayParity, NodeInfo, NodeStats, NodeSystemInfo, PowerAction,
 };
 use crate::node::Node;
 use crate::repository::NodeRepository;
@@ -82,8 +82,12 @@ pub struct FakeNodeGateway {
     known: NodeId,
     info: NodeInfo,
     stats: NodeStats,
+    system_info: NodeSystemInfo,
+    addresses: Vec<String>,
+    diagnostics: NodeDiagnostics,
     calls: Arc<Mutex<Vec<String>>>,
     refusal: Arc<Mutex<Option<String>>>,
+    unreachable: Arc<Mutex<Option<String>>>,
     media: Arc<Mutex<Vec<MediaEntry>>>,
     exec_stdout: Arc<Mutex<String>>,
     stats_memory_limit_mb: Arc<Mutex<u64>>,
@@ -106,9 +110,34 @@ impl FakeNodeGateway {
                 load_centi: 12,
                 memory_used_mb: 512,
                 memory_total_mb: 4096,
+                disk_used_gb: 20,
+                disk_total_gb: 100,
+            },
+            system_info: NodeSystemInfo {
+                hostname: "node.example.com".to_owned(),
+                os: "Linux".to_owned(),
+                kernel: "6.8.0".to_owned(),
+                architecture: "x86_64".to_owned(),
+                cpu_model: "Fake CPU".to_owned(),
+                cpu_cores: 4,
+                memory_total_mb: 8192,
+                disk_total_gb: 200,
+            },
+            addresses: vec!["10.0.0.5".to_owned(), "203.0.113.5".to_owned()],
+            diagnostics: NodeDiagnostics {
+                log_lines: vec![
+                    "agent started".to_owned(),
+                    "password=hunter2".to_owned(),
+                    "Authorization: Bearer fake-token".to_owned(),
+                ],
+                endpoints: BTreeMap::from([
+                    ("grpc_bind".to_owned(), "0.0.0.0:7171".to_owned()),
+                    ("signed_url_secret".to_owned(), "super-secret".to_owned()),
+                ]),
             },
             calls: Arc::new(Mutex::new(Vec::new())),
             refusal: Arc::new(Mutex::new(None)),
+            unreachable: Arc::new(Mutex::new(None)),
             media: Arc::new(Mutex::new(Vec::new())),
             exec_stdout: Arc::new(Mutex::new(String::new())),
             stats_memory_limit_mb: Arc::new(Mutex::new(1024)),
@@ -123,6 +152,42 @@ impl FakeNodeGateway {
     pub fn with_version(mut self, version: impl Into<String>) -> Self {
         self.info.version = version.into();
         self
+    }
+
+    /// Make the agent unreachable for identity, stats, and diagnostics calls.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding the internal lock.
+    pub fn set_unreachable(&self, reason: &str) {
+        self.unreachable
+            .lock()
+            .expect("no test panics while holding it")
+            .replace(reason.to_owned());
+    }
+
+    /// Make the agent reachable again.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a test panicked while holding the internal lock.
+    pub fn clear_unreachable(&self) {
+        self.unreachable
+            .lock()
+            .expect("no test panics while holding it")
+            .take();
+    }
+
+    fn ensure_reachable(&self) -> Result<(), DomainError> {
+        match self
+            .unreachable
+            .lock()
+            .expect("no test panics while holding it")
+            .clone()
+        {
+            Some(reason) => Err(DomainError::unavailable(reason)),
+            None => Ok(()),
+        }
     }
 
     /// Set the memory limit reported by instance stats, in megabytes.
@@ -329,11 +394,13 @@ impl FakeNodeGateway {
 impl NodeGateway for FakeNodeGateway {
     async fn info(&self, node: NodeId) -> Result<NodeInfo, DomainError> {
         self.ensure_known(node)?;
+        self.ensure_reachable()?;
         Ok(self.info.clone())
     }
 
     async fn stats(&self, node: NodeId) -> Result<NodeStats, DomainError> {
         self.ensure_known(node)?;
+        self.ensure_reachable()?;
         Ok(self.stats)
     }
 
@@ -351,6 +418,24 @@ impl NodeGateway for FakeNodeGateway {
             .push(config.clone());
 
         Ok(())
+    }
+
+    async fn system_info(&self, node: NodeId) -> Result<NodeSystemInfo, DomainError> {
+        self.ensure_known(node)?;
+        self.ensure_reachable()?;
+        Ok(self.system_info.clone())
+    }
+
+    async fn addresses(&self, node: NodeId) -> Result<Vec<String>, DomainError> {
+        self.ensure_known(node)?;
+        self.ensure_reachable()?;
+        Ok(self.addresses.clone())
+    }
+
+    async fn diagnostics(&self, node: NodeId) -> Result<NodeDiagnostics, DomainError> {
+        self.ensure_known(node)?;
+        self.ensure_reachable()?;
+        Ok(self.diagnostics.clone())
     }
 
     async fn create_instance(

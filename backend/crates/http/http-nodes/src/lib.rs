@@ -1,5 +1,6 @@
 //! `/nodes` and `/allocations`: node administration and port allocations.
 
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -1161,6 +1162,8 @@ async fn stream_stats(mut socket: WebSocket, state: AppState, node: NodeId) {
             load_centi: reading.load_centi,
             memory_used_mb: reading.memory_used_mb,
             memory_total_mb: reading.memory_total_mb,
+            disk_used_gb: reading.disk_used_gb,
+            disk_total_gb: reading.disk_total_gb,
         };
 
         let Ok(payload) = serde_json::to_string(&message) else {
@@ -1178,12 +1181,16 @@ async fn stream_stats(mut socket: WebSocket, state: AppState, node: NodeId) {
 /// One node stats reading on the wire.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct StatsMessage {
-    /// Load average over the last minute, in hundredths.
+    /// CPU load, as hundredths of a percent.
     pub load_centi: u32,
     /// Memory in use, in megabytes.
     pub memory_used_mb: u64,
     /// Total memory, in megabytes.
     pub memory_total_mb: u64,
+    /// Disk in use, in gigabytes.
+    pub disk_used_gb: u64,
+    /// Total disk, in gigabytes.
+    pub disk_total_gb: u64,
 }
 
 fn view(node: &domain_nodes::Node) -> NodeView {
@@ -1347,6 +1354,172 @@ pub async fn probe(
     }))
 }
 
+/// System information about a node's host.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct NodeSystemInfoView {
+    /// The host's name.
+    pub hostname: String,
+    /// The operating system distribution or name.
+    pub os: String,
+    /// The kernel version.
+    pub kernel: String,
+    /// The CPU architecture.
+    pub architecture: String,
+    /// The CPU model.
+    pub cpu_model: String,
+    /// Logical CPU cores.
+    pub cpu_cores: u32,
+    /// Total memory in megabytes.
+    pub memory_total_mb: u64,
+    /// Total disk space in gigabytes.
+    pub disk_total_gb: u64,
+}
+
+/// A node's live resource utilization.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct UtilizationView {
+    /// CPU load, as hundredths of a percent.
+    pub load_centi: u32,
+    /// Memory in use, in megabytes.
+    pub memory_used_mb: u64,
+    /// Total memory, in megabytes.
+    pub memory_total_mb: u64,
+    /// Disk in use, in gigabytes.
+    pub disk_used_gb: u64,
+    /// Total disk, in gigabytes.
+    pub disk_total_gb: u64,
+}
+
+/// A node's overview: version, host facts, utilization, and IP addresses.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct NodeOverviewView {
+    /// The agent's software version.
+    pub version: String,
+    /// Instance kinds the node serves.
+    pub supported_kinds: Vec<String>,
+    /// System information about the host.
+    pub system_info: NodeSystemInfoView,
+    /// Resource utilization.
+    pub utilization: UtilizationView,
+    /// IP addresses assigned to the host.
+    pub ip_addresses: Vec<String>,
+}
+
+/// Recent node log lines and endpoint information.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct NodeDiagnosticsView {
+    /// Recent log lines, oldest first.
+    pub log_lines: Vec<String>,
+    /// Endpoint information, keyed by name.
+    pub endpoints: BTreeMap<String, String>,
+}
+
+/// Map a gateway failure for a node onto an API error.
+fn node_gateway_error(node: NodeId, error: leaf_kernel::error::DomainError) -> ApiError {
+    match error {
+        leaf_kernel::error::DomainError::Unavailable(reason) => {
+            ApiError::unreachable(format!("node {node} is unreachable: {reason}"))
+        }
+        other => ApiError::from(other),
+    }
+}
+
+/// `GET /nodes/{id}/overview`: version, system information, utilization, and
+/// IP addresses.
+///
+/// # Errors
+///
+/// Returns `403` without node view, `404` for an unknown node, and `503` when
+/// the node cannot be reached.
+#[utoipa::path(
+    get,
+    path = "/api/v1/nodes/{id}/overview",
+    operation_id = "getNodeOverview",
+    params(("id" = String, description = "The node id")),
+    responses(
+        (status = 200, body = NodeOverviewView),
+        (status = 403, description = "refused"),
+        (status = 404, description = "not found"),
+        (status = 503, description = "node unreachable")
+    )
+)]
+pub async fn overview(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<NodeOverviewView>, ApiError> {
+    actor.require(Permission::NodeView)?;
+    let node = parse_node(&id)?;
+    require_visible(&state, &actor, node).await?;
+    let overview = state
+        .nodes
+        .overview(node)
+        .await
+        .map_err(|error| node_gateway_error(node, error))?;
+
+    Ok(Json(NodeOverviewView {
+        version: overview.version,
+        supported_kinds: overview.supported_kinds,
+        system_info: NodeSystemInfoView {
+            hostname: overview.system_info.hostname,
+            os: overview.system_info.os,
+            kernel: overview.system_info.kernel,
+            architecture: overview.system_info.architecture,
+            cpu_model: overview.system_info.cpu_model,
+            cpu_cores: overview.system_info.cpu_cores,
+            memory_total_mb: overview.system_info.memory_total_mb,
+            disk_total_gb: overview.system_info.disk_total_gb,
+        },
+        utilization: UtilizationView {
+            load_centi: overview.utilization.load_centi,
+            memory_used_mb: overview.utilization.memory_used_mb,
+            memory_total_mb: overview.utilization.memory_total_mb,
+            disk_used_gb: overview.utilization.disk_used_gb,
+            disk_total_gb: overview.utilization.disk_total_gb,
+        },
+        ip_addresses: overview.ip_addresses,
+    }))
+}
+
+/// `GET /nodes/{id}/diagnostics`: recent redacted log lines and endpoint
+/// information.
+///
+/// # Errors
+///
+/// Returns `403` without node view, `404` for an unknown node, and `503` when
+/// the node cannot be reached.
+#[utoipa::path(
+    get,
+    path = "/api/v1/nodes/{id}/diagnostics",
+    operation_id = "collectNodeDiagnostics",
+    params(("id" = String, description = "The node id")),
+    responses(
+        (status = 200, body = NodeDiagnosticsView),
+        (status = 403, description = "refused"),
+        (status = 404, description = "not found"),
+        (status = 503, description = "node unreachable")
+    )
+)]
+pub async fn diagnostics(
+    actor: Actor,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<NodeDiagnosticsView>, ApiError> {
+    actor.require(Permission::NodeView)?;
+    let node = parse_node(&id)?;
+    require_visible(&state, &actor, node).await?;
+    let diagnostics = state
+        .nodes
+        .diagnostics(node)
+        .await
+        .map_err(|error| node_gateway_error(node, error))?;
+
+    Ok(Json(NodeDiagnosticsView {
+        log_lines: diagnostics.log_lines,
+        endpoints: diagnostics.endpoints,
+    }))
+}
+
 /// What an administrator posts for bulk power.
 #[derive(Debug, Clone, Deserialize, ToSchema)]
 pub struct BulkPowerRequest {
@@ -1483,6 +1656,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/nodes/placement", route_get(placement))
         .route("/api/v1/nodes/deployable", route_get(deployable))
         .route("/api/v1/nodes/{id}/probe", route_get(probe))
+        .route("/api/v1/nodes/{id}/overview", route_get(overview))
+        .route("/api/v1/nodes/{id}/diagnostics", route_get(diagnostics))
         .route(
             "/api/v1/nodes/{id}/bulk-power",
             axum::routing::post(bulk_power),
@@ -1535,7 +1710,8 @@ pub fn document() -> utoipa::openapi::OpenApi {
             placement,
             deployable,
             probe,
-            bulk_power,
+            overview,
+            diagnostics,
             list_allocations,
             create_allocation,
             create_bulk_allocations,
@@ -1555,7 +1731,6 @@ pub fn document() -> utoipa::openapi::OpenApi {
             AllocationView,
             CreateAllocation,
             BulkAllocationRequest,
-            PlacementView,
             ProbeView,
             BulkPowerRequest,
             BulkPowerOutcome,
@@ -1566,6 +1741,10 @@ pub fn document() -> utoipa::openapi::OpenApi {
             EnrollmentTokenView,
             EnrollNode,
             EnrollmentView,
+            NodeSystemInfoView,
+            UtilizationView,
+            NodeOverviewView,
+            NodeDiagnosticsView,
         ))
     )]
     struct Document;

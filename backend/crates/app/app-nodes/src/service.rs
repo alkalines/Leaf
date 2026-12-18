@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use domain_nodes::gateway::NodeGateway;
+use domain_nodes::gateway::{NodeDiagnostics, NodeGateway, NodeStats, NodeSystemInfo};
 use domain_nodes::{
     ENROLLMENT_TOKEN_PREFIX, ENROLLMENT_TOKEN_TTL_SECONDS, NODE_CREDENTIAL_PREFIX,
     NODE_CREDENTIAL_TTL_SECONDS, NODE_READ_SCOPE, Node, NodeCertificateAuthority, NodeConfig,
@@ -228,6 +228,21 @@ pub struct NodeUpdateOutcome {
     /// Why the configuration could not be pushed, when it failed.
     pub push_error: Option<String>,
 }
+/// What an administrator sees when opening a node's overview.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeOverview {
+    /// The agent's software version.
+    pub version: String,
+    /// Instance kinds the node serves.
+    pub supported_kinds: Vec<String>,
+    /// System information about the host.
+    pub system_info: NodeSystemInfo,
+    /// Resource utilization.
+    pub utilization: NodeStats,
+    /// IP addresses assigned to the host.
+    pub ip_addresses: Vec<String>,
+}
+
 /// Node administration, liveness, configuration, and deployment.
 pub struct NodeService {
     nodes: Arc<dyn NodeRepository>,
@@ -557,6 +572,55 @@ impl NodeService {
             .ok_or_else(|| DomainError::not_found("node"))?;
 
         self.gateway.info(id).await
+    }
+
+    /// Read a node's version, system information, utilization, and addresses.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown node and
+    /// [`DomainError::Unavailable`] when the agent cannot be reached.
+    pub async fn overview(&self, id: NodeId) -> Result<NodeOverview, DomainError> {
+        self.ensure_exists(id).await?;
+
+        let (info, system_info, utilization, ip_addresses) = futures::future::try_join4(
+            self.gateway.info(id),
+            self.gateway.system_info(id),
+            self.gateway.stats(id),
+            self.gateway.addresses(id),
+        )
+        .await?;
+
+        Ok(NodeOverview {
+            version: info.version,
+            supported_kinds: info.supported_kinds,
+            system_info,
+            utilization,
+            ip_addresses,
+        })
+    }
+
+    /// Collect redacted diagnostics from a node.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] for an unknown node and
+    /// [`DomainError::Unavailable`] when the agent cannot be reached.
+    pub async fn diagnostics(&self, id: NodeId) -> Result<NodeDiagnostics, DomainError> {
+        self.ensure_exists(id).await?;
+
+        let diagnostics = self.gateway.diagnostics(id).await?;
+
+        Ok(diagnostics.redacted())
+    }
+
+    async fn ensure_exists(&self, id: NodeId) -> Result<(), DomainError> {
+        self.nodes
+            .find_by_id(id)
+            .await?
+            .ok_or_else(|| DomainError::not_found("node"))?;
+
+        Ok(())
     }
 
     /// Whether a node can accept a new server.
