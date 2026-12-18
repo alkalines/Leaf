@@ -214,6 +214,10 @@ pub struct WorkerConfig {
     pub retention_prune_seconds: u64,
     /// Secret used to decrypt stored credentials, shared with the panel.
     pub secret_key: String,
+    /// Secret key used to sign instance transfer credentials.
+    pub signed_url_secret: String,
+    /// How long an instance transfer credential stays valid, in seconds.
+    pub signed_url_ttl_seconds: i64,
     /// Where the worker writes its log files.
     pub log_dir: String,
 }
@@ -229,6 +233,8 @@ impl Default for WorkerConfig {
             backup_prune_seconds: 60,
             retention_prune_seconds: 3600,
             secret_key: "leaf-development-secret".to_owned(),
+            signed_url_secret: "leaf-dev-signed-url-secret".to_owned(),
+            signed_url_ttl_seconds: 900,
             log_dir: "./data/logs".to_owned(),
         }
     }

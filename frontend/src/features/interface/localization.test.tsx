@@ -24,6 +24,7 @@ const branding = {
   primary_color: "#0f172a",
   accent_color: "#2563eb",
   default_theme: "system",
+  default_language: "en-US",
   light_enabled: true,
   dark_enabled: true,
   attribution: {
@@ -134,6 +135,21 @@ describe("localization", () => {
     }, SLOW)
     await userEvent.click(screen.getByRole("button", { name: "Unknown" }))
     expect(screen.getByTestId("locale")).toHaveTextContent("pt-BR")
+  })
+
+  it("uses the installation default language from branding for an anonymous visitor", async () => {
+    panel.on("GET /api/v1/branding", () =>
+      json({ ...branding, default_language: "pt-BR" }),
+    )
+    panel.on("GET /api/v1/users/me", () => problem(401, "no session"))
+    panel.on("GET /api/v1/sso/sign-in-providers", () => json([]))
+
+    renderApp("/auth/sign-in")
+
+    expect(
+      await screen.findByRole("heading", { name: "Entrar" }, SLOW),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText("E-mail ou usuário")).toBeInTheDocument()
   })
 
   it("lists a plugin language pack and applies it when selected", async () => {

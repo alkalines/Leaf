@@ -656,6 +656,20 @@ pub async fn update_me(
         Some(None) => None,
         None => profile.avatar().map(ToOwned::to_owned),
     };
+    if let Some(language) = changes.language.as_deref() {
+        let plugin_pack = state
+            .extensions
+            .language_packs()
+            .iter()
+            .any(|pack| pack.locale == language);
+        if !leaf_kernel::language::is_supported_language(language) && !plugin_pack {
+            return Err(DomainError::validation(
+                "language",
+                format!("no catalog for `{language}`"),
+            )
+            .into());
+        }
+    }
     let preferences = ProfilePreferences::with_extras(
         changes
             .display_name
@@ -1104,7 +1118,7 @@ async fn current_actor(state: &AppState, session: Session) -> Result<Option<Acto
     Ok(Some(Actor {
         user_id: id,
         permissions,
-        from_api_key: false,
+        access_token: None,
     }))
 }
 

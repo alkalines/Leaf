@@ -45,6 +45,8 @@ pub struct GeneralSettingsView {
     pub display_width: String,
     /// `side` or `top`.
     pub navigation_layout: String,
+    /// The installation default language.
+    pub default_language: String,
     /// Whether clients may add allocations.
     pub client_allocations_enabled: bool,
     /// Whether clients may manage databases.
@@ -202,6 +204,7 @@ impl PanelSettingsView {
         Self {
             general: GeneralSettingsView {
                 display_units: settings.display_units().as_str().to_owned(),
+                default_language: settings.default_language().to_owned(),
                 display_width: settings.display_width().as_str().to_owned(),
                 navigation_layout: settings.navigation_layout().as_str().to_owned(),
                 client_allocations_enabled: settings.client_allocations_enabled(),
@@ -272,6 +275,7 @@ impl SettingsService {
         let environment = self.environment();
         let mut effective = stored;
         environment.apply_to(&mut effective)?;
+        self.ensure_supported_language(&effective)?;
         *self.runtime.write().unwrap_or_else(PoisonError::into_inner) = effective.clone();
         Ok(effective)
     }
@@ -321,6 +325,7 @@ impl SettingsService {
         let mut effective = candidate.clone();
         environment.apply_to(&mut effective)?;
         effective.validate()?;
+        self.ensure_supported_language(&effective)?;
         self.repository.save_panel_settings(&candidate).await?;
         *self.runtime.write().unwrap_or_else(PoisonError::into_inner) = effective.clone();
         let branding = self.repository.load_branding().await?;
@@ -338,5 +343,25 @@ impl SettingsService {
     pub fn is_locked(&self, key: &str) -> bool {
         let environment = self.environment();
         environment.demo_mode() || environment.read_only() || environment.is_locked(key)
+    }
+
+    /// Refuse a default language without a core catalog or a plugin language
+    /// pack.
+    fn ensure_supported_language(&self, settings: &PanelSettings) -> Result<(), DomainError> {
+        let language = settings.default_language();
+        let plugin_pack = self.extension_points.as_ref().is_some_and(|registry| {
+            registry
+                .language_packs()
+                .iter()
+                .any(|pack| pack.locale == language)
+        });
+        if leaf_kernel::language::is_supported_language(language) || plugin_pack {
+            Ok(())
+        } else {
+            Err(DomainError::validation(
+                "default_language",
+                format!("no catalog for `{language}`"),
+            ))
+        }
     }
 }

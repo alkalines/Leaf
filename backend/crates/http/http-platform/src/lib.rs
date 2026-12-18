@@ -1283,6 +1283,7 @@ pub async fn save_email_settings(
         .activity
         .record_admin_change(
             actor.user_id,
+            actor.access_token,
             "admin:settings.update",
             app_operations::ActivitySubject::user(actor.user_id),
             &before,

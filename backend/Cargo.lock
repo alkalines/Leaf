@@ -3852,9 +3852,11 @@ name = "http-eggs"
 version = "0.1.0"
 dependencies = [
  "app-eggs",
+ "app-operations",
  "axum",
  "domain-access",
  "domain-eggs",
+ "domain-operations",
  "futures",
  "http-core",
  "http-sessions",
@@ -3976,9 +3978,11 @@ name = "http-mounts"
 version = "0.1.0"
 dependencies = [
  "app-mounts",
+ "app-operations",
  "axum",
  "domain-access",
  "domain-mounts",
+ "domain-operations",
  "domain-servers",
  "futures",
  "http-access",
@@ -4035,6 +4039,7 @@ dependencies = [
  "app-servers",
  "axum",
  "domain-access",
+ "domain-api-keys",
  "domain-nodes",
  "domain-operations",
  "domain-platform",

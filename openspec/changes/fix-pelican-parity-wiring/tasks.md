@@ -38,10 +38,10 @@
 
 ## 7. Remaining wiring
 
-- [ ] 7.1 Record the API key used by a request in activity and run activity and webhook retention on a worker schedule
-- [ ] 7.2 Validate installer environment, cache, queue, and session steps
-- [ ] 7.3 Record changed fields in admin audit records for roles, eggs, mounts, backup hosts, webhooks, and database hosts
-- [ ] 7.4 Make the installation default language a panel setting
+- [x] 7.1 Record the API key used by a request in activity and run activity and webhook retention on a worker schedule
+- [x] 7.2 Validate installer environment, cache, queue, and session steps
+- [x] 7.3 Record changed fields in admin audit records for roles, eggs, mounts, backup hosts, webhooks, and database hosts
+- [x] 7.4 Make the installation default language a panel setting
 - [x] 7.5 Enforce the node upload limit on regular file uploads
 - [x] 7.6 Complete allocation admin fields (notes, locked, show_port) on create and view
 - [x] 7.7 Serialize deployment placement in the database

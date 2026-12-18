@@ -27331,6 +27331,7 @@
           "display_units",
           "display_width",
           "navigation_layout",
+          "default_language",
           "client_allocations_enabled",
           "client_databases_enabled",
           "allocation_creation_enabled",
@@ -27355,6 +27356,10 @@
           "client_databases_enabled": {
             "type": "boolean",
             "description": "Whether clients may manage databases."
+          },
+          "default_language": {
+            "type": "string",
+            "description": "The installation default language."
           },
           "display_units": {
             "type": "string",
@@ -34672,6 +34677,7 @@
           "primary_color",
           "accent_color",
           "default_theme",
+          "default_language",
           "light_enabled",
           "dark_enabled",
           "attribution"
@@ -34688,6 +34694,10 @@
           "dark_enabled": {
             "type": "boolean",
             "description": "Whether dark mode is offered."
+          },
+          "default_language": {
+            "type": "string",
+            "description": "The installation default language."
           },
           "default_theme": {
             "type": "string",
@@ -39260,6 +39270,13 @@
               "null"
             ],
             "description": "Whether the dashboard shows update controls."
+          },
+          "default_language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The installation default language."
           },
           "display_units": {
             "type": [

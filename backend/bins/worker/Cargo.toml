@@ -39,6 +39,7 @@ serde_json.workspace = true
 workspace-hack = { version = "0.1", path = "../../crates/workspace-hack" }
 
 [dev-dependencies]
-domain-operations = { workspace = true, features = ["fakes"] }
 domain-settings = { workspace = true, features = ["fakes"] }
+domain-operations = { workspace = true, features = ["fakes"] }
 leaf-kernel = { workspace = true, features = ["fakes"] }
+serde_json.workspace = true

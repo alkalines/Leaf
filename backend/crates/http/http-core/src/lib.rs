@@ -29,7 +29,7 @@ use axum::response::{IntoResponse, Response};
 use domain_access::{Permission, PermissionSet, ServerAccess};
 use domain_servers::{Server, ServerOwner};
 use leaf_kernel::error::DomainError;
-use leaf_kernel::id::{ServerId, UserId};
+use leaf_kernel::id::{ApiKeyId, ServerId, UserId};
 use serde::{Deserialize, Serialize};
 use tower_sessions::Session;
 use utoipa::{IntoParams, ToSchema};
@@ -605,6 +605,19 @@ pub fn page_query(query: Option<Query<PageQuery>>) -> Result<PageQuery, ApiError
     ))
 }
 
+/// Attach the API key that authenticated a request, when any, to an activity
+/// draft.
+#[must_use]
+pub fn with_access_token(
+    access_token: Option<ApiKeyId>,
+    draft: app_operations::ActivityDraft,
+) -> app_operations::ActivityDraft {
+    match access_token {
+        Some(token) => draft.with_access_token(token),
+        None => draft,
+    }
+}
+
 /// The authenticated user behind a request.
 ///
 /// Carries the resolved permission set and whether the account administers the
@@ -618,6 +631,8 @@ pub struct CurrentUser {
     pub is_admin: bool,
     /// The account's effective permissions.
     pub permissions: PermissionSet,
+    /// The API key the request came through, when any.
+    pub access_token: Option<ApiKeyId>,
 }
 
 impl CurrentUser {
@@ -638,6 +653,15 @@ impl CurrentUser {
         } else {
             Err(ApiError::forbidden())
         }
+    }
+
+    /// Attach the API key that authenticated this request, when any.
+    #[must_use]
+    pub fn attach_token(
+        &self,
+        draft: app_operations::ActivityDraft,
+    ) -> app_operations::ActivityDraft {
+        with_access_token(self.access_token, draft)
     }
 
     /// Load a server and resolve this caller's access to it.
@@ -664,8 +688,8 @@ pub struct Actor {
     pub user_id: UserId,
     /// The acting permissions.
     pub permissions: PermissionSet,
-    /// Whether the identity came from an API key.
-    pub from_api_key: bool,
+    /// The API key the request came through, when any.
+    pub access_token: Option<ApiKeyId>,
 }
 
 impl Actor {
@@ -686,6 +710,21 @@ impl Actor {
         } else {
             Err(ApiError::forbidden())
         }
+    }
+
+    /// Whether the identity came from an API key.
+    #[must_use]
+    pub fn from_api_key(&self) -> bool {
+        self.access_token.is_some()
+    }
+
+    /// Attach the API key that authenticated this request, when any.
+    #[must_use]
+    pub fn attach_token(
+        &self,
+        draft: app_operations::ActivityDraft,
+    ) -> app_operations::ActivityDraft {
+        with_access_token(self.access_token, draft)
     }
 
     /// Whether the actor is a Root Admin.
@@ -759,7 +798,7 @@ pub async fn resolve_actor(parts: &mut Parts, state: &AppState) -> Result<Actor,
         return Ok(Actor {
             user_id,
             permissions: authenticated.effective_scope,
-            from_api_key: true,
+            access_token: Some(authenticated.key.id()),
         });
     }
 
@@ -804,7 +843,7 @@ pub async fn resolve_actor(parts: &mut Parts, state: &AppState) -> Result<Actor,
     Ok(Actor {
         user_id: user.id(),
         permissions,
-        from_api_key: false,
+        access_token: None,
     })
 }
 
@@ -830,6 +869,7 @@ impl FromRequestParts<AppState> for CurrentUser {
             id: actor.user_id,
             is_admin: actor.permissions.is_admin(),
             permissions: actor.permissions,
+            access_token: actor.access_token,
         })
     }
 }

@@ -687,6 +687,19 @@ async fn a_profile_language_is_saved_and_a_malformed_tag_keeps_the_previous_one(
     .await;
     assert_eq!(rejected.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
+    let unknown = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri("/api/v1/users/me")
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"language":"xx-XX"}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(unknown.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
     let current = send(
         &app,
         Request::builder()

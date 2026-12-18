@@ -12,6 +12,7 @@ import {
   useState,
 } from "react"
 import { useSession, useUpdateMe } from "@/features/sessions/hooks"
+import { useOptionalBranding } from "@/lib/branding"
 import type { MessageKey } from "./catalog"
 import {
   DEFAULT_LOCALE,
@@ -48,9 +49,15 @@ export function LanguageProvider({
 }: LanguageProviderProps) {
   const session = useSession()
   const update = useUpdateMe()
+  const branding = useOptionalBranding()?.branding
   const [override, setOverride] = useState<string | null>(null)
   const accountLanguage = session.data?.language ?? undefined
-  const sessionLocale = resolveLocale(accountLanguage, defaultLocale, registry)
+  const installationDefault = branding?.default_language || defaultLocale
+  const sessionLocale = resolveLocale(
+    accountLanguage,
+    installationDefault,
+    registry,
+  )
   const locale =
     override !== null && registry.accepts(override) ? override : sessionLocale
 

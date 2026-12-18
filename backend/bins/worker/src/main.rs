@@ -134,6 +134,8 @@ async fn main() -> anyhow::Result<()> {
         activity,
         notifications,
         secret_key: config.secret_key.clone(),
+        signed_url_secret: config.signed_url_secret.clone(),
+        signed_url_ttl_seconds: config.signed_url_ttl_seconds,
     };
     let backup = build_backup_service(&ports);
     let provisioning = Arc::new(build_provisioning_service(&ports));
@@ -289,6 +291,8 @@ struct WorkerPorts {
     activity: Arc<dyn app_operations::ActivitySink>,
     notifications: Arc<dyn domain_notifications::Notifier>,
     secret_key: String,
+    signed_url_secret: String,
+    signed_url_ttl_seconds: i64,
 }
 
 fn build_backup_service(ports: &WorkerPorts) -> Arc<BackupService> {
@@ -362,6 +366,11 @@ fn build_transfer_service(ports: &WorkerPorts) -> TransferService {
         Arc::clone(&ports.backups),
         Arc::new(SystemClock),
         Arc::clone(&ports.queue),
+        Arc::new(TransferSigner::new(
+            ports.signed_url_secret.clone().into_bytes(),
+            Arc::new(SystemClock),
+            ports.signed_url_ttl_seconds,
+        )),
     )
 }
 

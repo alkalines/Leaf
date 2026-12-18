@@ -1342,3 +1342,63 @@ async fn panel_activity_dispatches_matching_webhooks() {
         1
     );
 }
+
+#[tokio::test]
+async fn updating_a_webhook_audits_changed_fields_and_redacts_secrets() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let created = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/webhooks",
+        Some(serde_json::json!({
+            "name": "hook",
+            "endpoint": "https://example.com/old",
+            "events": ["activity.logged"],
+            "secret": "old-secret",
+            "scope": "global"
+        })),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let id = json(created).await["id"].as_str().expect("id").to_owned();
+
+    for _ in 0..2 {
+        let updated = call(
+            &app,
+            "PATCH",
+            &fixture.admin,
+            &format!("/api/v1/webhooks/{id}"),
+            Some(serde_json::json!({
+                "name": "renamed",
+                "endpoint": "https://example.com/new",
+                "events": ["activity.logged"],
+                "secret": "new-secret",
+                "scope": "global"
+            })),
+        )
+        .await;
+        assert_eq!(updated.status(), StatusCode::OK);
+    }
+
+    let records = fixture
+        .harness
+        .state
+        .activity
+        .list(&domain_operations::ActivityFilter {
+            event: Some("admin:webhook.update".to_owned()),
+            ..domain_operations::ActivityFilter::default()
+        })
+        .await
+        .expect("activity lists");
+    assert_eq!(records.len(), 1);
+    let properties = records[0].properties();
+    assert_eq!(properties["name"]["old"], "hook");
+    assert_eq!(properties["name"]["new"], "renamed");
+    assert_eq!(properties["secret"]["old"], "[redacted]");
+    assert_eq!(properties["secret"]["new"], "[redacted]");
+    assert_eq!(properties["endpoint"]["old"], "[redacted]");
+    assert_eq!(properties["endpoint"]["new"], "[redacted]");
+    assert!(!properties.to_string().contains("new-secret"));
+}

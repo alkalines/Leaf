@@ -96,6 +96,8 @@ pub struct PublicBranding {
     pub accent_color: String,
     /// Installation default theme.
     pub default_theme: ThemeMode,
+    /// The installation default language.
+    pub default_language: String,
     /// Whether light mode is offered.
     pub light_enabled: bool,
     /// Whether dark mode is offered.
@@ -272,7 +274,8 @@ impl SettingsService {
     /// Propagates a repository failure.
     pub async fn public_branding(&self) -> Result<PublicBranding, DomainError> {
         let branding = self.repository.load_branding().await?;
-        Ok(PublicBranding::from(&branding))
+        let settings = self.refresh_panel_settings().await?;
+        Ok(PublicBranding::from(&branding).with_default_language(settings.default_language()))
     }
 
     /// Apply branding changes atomically: every field is validated and the
@@ -429,10 +432,20 @@ impl From<&Branding> for PublicBranding {
             primary_color: branding.primary_color().to_owned(),
             accent_color: branding.accent_color().to_owned(),
             default_theme: branding.default_theme(),
+            default_language: leaf_kernel::language::DEFAULT_LANGUAGE.to_owned(),
             light_enabled: branding.light_enabled(),
             dark_enabled: branding.dark_enabled(),
             forced_theme: branding.forced_theme(),
             attribution: attribution_view(branding),
         }
+    }
+}
+
+impl PublicBranding {
+    /// Set the installation default language.
+    #[must_use]
+    pub fn with_default_language(mut self, language: &str) -> Self {
+        language.clone_into(&mut self.default_language);
+        self
     }
 }

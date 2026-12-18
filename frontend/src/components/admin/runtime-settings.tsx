@@ -29,6 +29,7 @@ type RuntimeDraft = {
   displayUnits: string
   displayWidth: string
   navigationLayout: string
+  defaultLanguage: string
   clientAllocationsEnabled: boolean
   clientDatabasesEnabled: boolean
   allocationCreationEnabled: boolean
@@ -88,6 +89,7 @@ export function PanelRuntimeSettings() {
       displayUnits: data.general.display_units,
       displayWidth: data.general.display_width,
       navigationLayout: data.general.navigation_layout,
+      defaultLanguage: data.general.default_language,
       clientAllocationsEnabled: data.general.client_allocations_enabled,
       clientDatabasesEnabled: data.general.client_databases_enabled,
       allocationCreationEnabled: data.general.allocation_creation_enabled,
@@ -129,6 +131,7 @@ export function PanelRuntimeSettings() {
           display_units: input.displayUnits,
           display_width: input.displayWidth,
           navigation_layout: input.navigationLayout,
+          default_language: input.defaultLanguage,
           client_allocations_enabled: input.clientAllocationsEnabled,
           client_databases_enabled: input.clientDatabasesEnabled,
           allocation_creation_enabled: input.allocationCreationEnabled,
@@ -283,6 +286,22 @@ export function PanelRuntimeSettings() {
               >
                 <SelectOption value="side">Side</SelectOption>
                 <SelectOption value="top">Top</SelectOption>
+              </SelectInput>
+            </SettingsRow>
+            <SettingsRow
+              title="Default language"
+              description="Language anonymous visitors and accounts without a preference see."
+              htmlFor="runtime-default-language"
+            >
+              <SelectInput
+                id="runtime-default-language"
+                value={draft.defaultLanguage}
+                onChange={(value) => update({ defaultLanguage: value })}
+                disabled={isLocked("default_language")}
+                className="w-44"
+              >
+                <SelectOption value="en-US">English</SelectOption>
+                <SelectOption value="pt-BR">Português (Brasil)</SelectOption>
               </SelectInput>
             </SettingsRow>
             <SettingsRow

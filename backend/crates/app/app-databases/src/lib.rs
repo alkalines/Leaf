@@ -218,6 +218,7 @@ impl DatabaseService {
         allowed_nodes: Option<&BTreeSet<NodeId>>,
     ) -> Result<HostSummary, DomainError> {
         let mut host = self.visible_host(id, allowed_nodes).await?;
+        let before = database_host_audit_json(&host);
         if let Some(name) = update.name {
             host.set_name(name)?;
         }
@@ -245,15 +246,17 @@ impl DatabaseService {
             host.set_nodes(nodes);
         }
         self.hosts.update(&host).await?;
-        self.record_admin_activity(
-            actor,
-            "admin:database_host.update",
-            serde_json::json!({
-                "host": host.id().to_string(),
-                "name": host.name(),
-            }),
-        )
-        .await?;
+        let after = database_host_audit_json(&host);
+        self.activity
+            .record_admin_change(
+                actor,
+                None,
+                "admin:database_host.update",
+                ActivitySubject::user(actor),
+                &before,
+                &after,
+            )
+            .await?;
         self.summary(host).await
     }
 
@@ -700,6 +703,18 @@ fn check_nodes_allowed(
         return Err(DomainError::Forbidden);
     }
     Ok(())
+}
+
+fn database_host_audit_json(host: &DatabaseHost) -> serde_json::Value {
+    serde_json::json!({
+        "name": host.name(),
+        "hostname": host.hostname(),
+        "port": host.port(),
+        "username": host.admin_username(),
+        "password": host.password_ciphertext(),
+        "max_databases": host.max_databases(),
+        "nodes": host.nodes().iter().map(ToString::to_string).collect::<Vec<_>>(),
+    })
 }
 
 fn generate_password() -> String {

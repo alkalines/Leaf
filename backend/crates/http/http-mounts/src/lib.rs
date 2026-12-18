@@ -168,6 +168,23 @@ pub async fn create(
         .create(request.into_new(), allowed.as_ref())
         .await
         .map_err(ApiError::from)?;
+    state
+        .activity
+        .record(
+            actor.attach_token(
+                app_operations::ActivityDraft::new(
+                    "admin:mount.create",
+                    vec![app_operations::ActivitySubject::user(actor.user_id)],
+                )
+                .with_actor(actor.user_id)
+                .with_properties(serde_json::json!({
+                    "mount": mount.id().to_string(),
+                    "name": mount.name(),
+                })),
+            ),
+        )
+        .await
+        .map_err(ApiError::from)?;
     Ok((StatusCode::CREATED, Json(MountView::from(&mount))))
 }
 
@@ -210,9 +227,26 @@ pub async fn update(
     actor.require(Permission::MountUpdate)?;
     let allowed = allowed_nodes(&state, &actor).await?;
     let id = parse_id(&id)?;
+    let before = state
+        .mounts
+        .find(id, allowed.as_ref())
+        .await
+        .map_err(ApiError::from)?;
     let mount = state
         .mounts
         .update(id, request.into_changes(), allowed.as_ref())
+        .await
+        .map_err(ApiError::from)?;
+    state
+        .activity
+        .record_admin_change(
+            actor.user_id,
+            actor.access_token,
+            "admin:mount.update",
+            app_operations::ActivitySubject::user(actor.user_id),
+            &mount_audit_json(&before),
+            &mount_audit_json(&mount),
+        )
         .await
         .map_err(ApiError::from)?;
     Ok(Json(MountView::from(&mount)))
@@ -233,9 +267,31 @@ pub async fn remove(
     actor.require(Permission::MountDelete)?;
     let allowed = allowed_nodes(&state, &actor).await?;
     let id = parse_id(&id)?;
+    let mount = state
+        .mounts
+        .find(id, allowed.as_ref())
+        .await
+        .map_err(ApiError::from)?;
     state
         .mounts
         .delete(id, allowed.as_ref())
+        .await
+        .map_err(ApiError::from)?;
+    state
+        .activity
+        .record(
+            actor.attach_token(
+                app_operations::ActivityDraft::new(
+                    "admin:mount.delete",
+                    vec![app_operations::ActivitySubject::user(actor.user_id)],
+                )
+                .with_actor(actor.user_id)
+                .with_properties(serde_json::json!({
+                    "mount": id.to_string(),
+                    "name": mount.name(),
+                })),
+            ),
+        )
         .await
         .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)
@@ -541,6 +597,10 @@ async fn allowed_nodes(
         .allowed_node_ids(actor.user_id)
         .await
         .map_err(ApiError::from)
+}
+
+fn mount_audit_json(mount: &Mount) -> serde_json::Value {
+    serde_json::to_value(MountView::from(mount)).unwrap_or_default()
 }
 
 fn parse_id(text: &str) -> Result<MountId, ApiError> {

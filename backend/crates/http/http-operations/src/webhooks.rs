@@ -282,6 +282,23 @@ pub async fn create(
         .create(request.into_new()?)
         .await
         .map_err(ApiError::from)?;
+    state
+        .activity
+        .record(
+            actor.attach_token(
+                app_operations::ActivityDraft::new(
+                    "admin:webhook.create",
+                    vec![app_operations::ActivitySubject::user(actor.user_id)],
+                )
+                .with_actor(actor.user_id)
+                .with_properties(serde_json::json!({
+                    "webhook": webhook.id().to_string(),
+                    "name": webhook.name(),
+                })),
+            ),
+        )
+        .await
+        .map_err(ApiError::from)?;
     Ok((StatusCode::CREATED, Json(webhook.into())))
 }
 
@@ -319,9 +336,23 @@ pub async fn update(
     Json(request): Json<WebhookRequest>,
 ) -> Result<Json<WebhookView>, ApiError> {
     actor.require(Permission::LogList)?;
+    let id = parse_id(&id)?;
+    let before = state.webhooks.get(id).await.map_err(ApiError::from)?;
     let webhook = state
         .webhooks
-        .update(parse_id(&id)?, request.into_new()?)
+        .update(id, request.into_new()?)
+        .await
+        .map_err(ApiError::from)?;
+    state
+        .activity
+        .record_admin_change(
+            actor.user_id,
+            actor.access_token,
+            "admin:webhook.update",
+            app_operations::ActivitySubject::user(actor.user_id),
+            &webhook_audit_json(&before),
+            &webhook_audit_json(&webhook),
+        )
         .await
         .map_err(ApiError::from)?;
     Ok(Json(webhook.into()))
@@ -339,9 +370,24 @@ pub async fn remove(
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     actor.require(Permission::LogList)?;
+    let id = parse_id(&id)?;
+    let webhook = state.webhooks.get(id).await.map_err(ApiError::from)?;
+    state.webhooks.delete(id).await.map_err(ApiError::from)?;
     state
-        .webhooks
-        .delete(parse_id(&id)?)
+        .activity
+        .record(
+            actor.attach_token(
+                app_operations::ActivityDraft::new(
+                    "admin:webhook.delete",
+                    vec![app_operations::ActivitySubject::user(actor.user_id)],
+                )
+                .with_actor(actor.user_id)
+                .with_properties(serde_json::json!({
+                    "webhook": id.to_string(),
+                    "name": webhook.name(),
+                })),
+            ),
+        )
         .await
         .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)
@@ -427,6 +473,22 @@ pub async fn list_deliveries(
     Ok(Json(
         deliveries.into_iter().map(DeliveryView::from).collect(),
     ))
+}
+
+fn webhook_audit_json(webhook: &Webhook) -> serde_json::Value {
+    serde_json::json!({
+        "name": webhook.name(),
+        "description": webhook.description(),
+        "endpoint": webhook.endpoint(),
+        "events": webhook.events(),
+        "type": webhook.webhook_type(),
+        "payload_template": webhook.payload_template(),
+        "headers": webhook.headers(),
+        "secret": webhook.secret(),
+        "scope": webhook.scope().as_str(),
+        "server_id": webhook.server_id().map(|id| id.to_string()),
+        "deleted": webhook.deleted_at().is_some(),
+    })
 }
 
 fn parse_id(text: &str) -> Result<WebhookId, ApiError> {

@@ -1565,3 +1565,53 @@ async fn a_queued_backup_job_runs_once_and_a_retry_does_not_repeat_node_work() {
         .expect("present");
     assert_eq!(stored.status(), &BackupStatus::Successful);
 }
+
+#[tokio::test]
+async fn host_updates_audit_changed_fields_and_redact_configuration() {
+    let fixture = fixture();
+    let host = create_host(&fixture, vec![fixture.node]).await;
+    let actor = admin();
+    fixture
+        .service
+        .update_host(
+            &actor,
+            host.id(),
+            BackupHostChanges {
+                name: Some("renamed".to_owned()),
+                configuration: Some(BTreeMap::from([(
+                    "bucket".to_owned(),
+                    "other-bucket".to_owned(),
+                )])),
+                ..BackupHostChanges::default()
+            },
+        )
+        .await
+        .expect("host updated");
+    fixture
+        .service
+        .update_host(
+            &actor,
+            host.id(),
+            BackupHostChanges {
+                name: Some("renamed".to_owned()),
+                ..BackupHostChanges::default()
+            },
+        )
+        .await
+        .expect("unchanged");
+
+    let records = fixture
+        .activity
+        .list(&domain_operations::ActivityFilter {
+            event: Some("admin:backup_host.update".to_owned()),
+            ..domain_operations::ActivityFilter::default()
+        })
+        .await
+        .expect("activity lists");
+    assert_eq!(records.len(), 1);
+    let properties = records[0].properties();
+    assert_eq!(properties["name"]["new"], "renamed");
+    assert_eq!(properties["configuration"]["old"], "[redacted]");
+    assert_eq!(properties["configuration"]["new"], "[redacted]");
+    assert!(properties.get("schema").is_none());
+}

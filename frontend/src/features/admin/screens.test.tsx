@@ -76,6 +76,7 @@ const branding = {
   primary_color: "#0f172a",
   accent_color: "#2563eb",
   default_theme: "system",
+  default_language: "en-US",
   light_enabled: true,
   dark_enabled: true,
   attribution: {
@@ -104,6 +105,7 @@ const runtimeSettings = {
     display_units: "binary",
     display_width: "normal",
     navigation_layout: "side",
+    default_language: "en-US",
     client_allocations_enabled: true,
     client_databases_enabled: true,
     allocation_creation_enabled: false,

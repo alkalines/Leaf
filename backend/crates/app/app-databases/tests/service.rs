@@ -1388,3 +1388,57 @@ async fn database_activity_carries_actor_and_subjects() {
         vec![app_operations::ActivitySubject::server(record.id())]
     );
 }
+
+#[tokio::test]
+async fn updating_a_host_audits_changed_fields_and_redacts_the_password() {
+    let fixture = fixture();
+    let node = NodeId::new();
+    let admin = UserId::new();
+    let host = fixture
+        .service
+        .create_host(admin, new_host(node, 10), None)
+        .await
+        .expect("created")
+        .host;
+
+    fixture
+        .service
+        .update_host(
+            admin,
+            host.id(),
+            UpdateDatabaseHost {
+                password: Some("rotated".to_owned()),
+                max_databases: Some(5),
+                ..UpdateDatabaseHost::default()
+            },
+            None,
+        )
+        .await
+        .expect("updated");
+    fixture
+        .service
+        .update_host(
+            admin,
+            host.id(),
+            UpdateDatabaseHost {
+                max_databases: Some(5),
+                ..UpdateDatabaseHost::default()
+            },
+            None,
+        )
+        .await
+        .expect("unchanged");
+
+    let drafts = fixture.activity.drafts.lock().expect("lock");
+    let audits: Vec<_> = drafts
+        .iter()
+        .filter(|draft| draft.event == "admin:database_host.update")
+        .collect();
+    assert_eq!(audits.len(), 1);
+    let properties = audits[0].properties.as_object().expect("object");
+    assert_eq!(properties["max_databases"]["old"], 10);
+    assert_eq!(properties["max_databases"]["new"], 5);
+    assert_eq!(properties["password"]["old"], "[redacted]");
+    assert_eq!(properties["password"]["new"], "[redacted]");
+    assert!(properties.get("name").is_none());
+}

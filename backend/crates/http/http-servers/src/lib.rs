@@ -965,7 +965,8 @@ pub async fn update(
             .map_err(ApiError::from)?;
         state
             .activity
-            .record(
+            .record(http_core::with_access_token(
+                user.access_token,
                 app_operations::ActivityDraft::new(
                     "server:description.update",
                     vec![app_operations::ActivitySubject::server(server.id())],
@@ -975,7 +976,7 @@ pub async fn update(
                     "old": previous,
                     "new": description,
                 })),
-            )
+            ))
             .await
             .map_err(ApiError::from)?;
     }
@@ -994,14 +995,15 @@ pub async fn update(
             .map_err(ApiError::from)?;
         state
             .activity
-            .record(
+            .record(http_core::with_access_token(
+                user.access_token,
                 app_operations::ActivityDraft::new(
                     "server:image.update",
                     vec![app_operations::ActivitySubject::server(server.id())],
                 )
                 .with_actor(actor.user_id)
                 .with_properties(serde_json::json!({ "image": server.spec().image() })),
-            )
+            ))
             .await
             .map_err(ApiError::from)?;
     }
@@ -1711,20 +1713,22 @@ pub async fn update_limits(
     state
         .activity
         .record(
-            app_operations::ActivityDraft::new(
-                "admin:server.limits",
-                vec![app_operations::ActivitySubject::server(server.id())],
-            )
-            .with_actor(actor.user_id)
-            .with_properties(serde_json::json!({
-                "swap_mb": server.resource_limits().swap_mb(),
-                "io_weight": server.resource_limits().io_weight(),
-                "cpu_percent": server.resource_limits().cpu_percent(),
-                "oom_killer": server.resource_limits().oom_killer(),
-                "database_limit": server.feature_limits().databases(),
-                "allocation_limit": server.feature_limits().allocations(),
-                "backup_limit": server.feature_limits().backups(),
-            })),
+            actor.attach_token(
+                app_operations::ActivityDraft::new(
+                    "admin:server.limits",
+                    vec![app_operations::ActivitySubject::server(server.id())],
+                )
+                .with_actor(actor.user_id)
+                .with_properties(serde_json::json!({
+                    "swap_mb": server.resource_limits().swap_mb(),
+                    "io_weight": server.resource_limits().io_weight(),
+                    "cpu_percent": server.resource_limits().cpu_percent(),
+                    "oom_killer": server.resource_limits().oom_killer(),
+                    "database_limit": server.feature_limits().databases(),
+                    "allocation_limit": server.feature_limits().allocations(),
+                    "backup_limit": server.feature_limits().backups(),
+                })),
+            ),
         )
         .await
         .map_err(ApiError::from)?;
@@ -1925,14 +1929,15 @@ pub async fn add_allocation(
     }
     state
         .activity
-        .record(
+        .record(http_core::with_access_token(
+            user.access_token,
             app_operations::ActivityDraft::new(
                 "server:allocation.create",
                 vec![app_operations::ActivitySubject::server(server.id())],
             )
             .with_actor(actor.user_id)
             .with_properties(serde_json::json!({ "allocation": bound.id().to_string() })),
-        )
+        ))
         .await
         .map_err(ApiError::from)?;
     Ok((StatusCode::CREATED, Json(AllocationView::from(bound))))
@@ -2018,14 +2023,15 @@ pub async fn update_allocation(
         .map_err(ApiError::from)?;
     state
         .activity
-        .record(
+        .record(http_core::with_access_token(
+            user.access_token,
             app_operations::ActivityDraft::new(
                 "server:allocation.update",
                 vec![app_operations::ActivitySubject::server(server.id())],
             )
             .with_actor(actor.user_id)
             .with_properties(serde_json::json!({ "allocation": allocation.id().to_string() })),
-        )
+        ))
         .await
         .map_err(ApiError::from)?;
     Ok(Json(AllocationView::from(allocation)))
@@ -2104,14 +2110,15 @@ pub async fn release_allocation(
     }
     state
         .activity
-        .record(
+        .record(http_core::with_access_token(
+            user.access_token,
             app_operations::ActivityDraft::new(
                 "server:allocation.delete",
                 vec![app_operations::ActivitySubject::server(server.id())],
             )
             .with_actor(actor.user_id)
             .with_properties(serde_json::json!({ "allocation": allocation_id.to_string() })),
-        )
+        ))
         .await
         .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)
@@ -2225,12 +2232,14 @@ pub async fn set_install_state(
     state
         .activity
         .record(
-            app_operations::ActivityDraft::new(
-                "admin:server.install_state",
-                vec![app_operations::ActivitySubject::server(server.id())],
-            )
-            .with_actor(actor.user_id)
-            .with_properties(serde_json::json!({ "installed": request.installed })),
+            actor.attach_token(
+                app_operations::ActivityDraft::new(
+                    "admin:server.install_state",
+                    vec![app_operations::ActivitySubject::server(server.id())],
+                )
+                .with_actor(actor.user_id)
+                .with_properties(serde_json::json!({ "installed": request.installed })),
+            ),
         )
         .await
         .map_err(ApiError::from)?;
@@ -2271,13 +2280,14 @@ pub async fn upload_icon(
         .map_err(ApiError::from)?;
     state
         .activity
-        .record(
+        .record(http_core::with_access_token(
+            user.access_token,
             app_operations::ActivityDraft::new(
                 "server:icon.update",
                 vec![app_operations::ActivitySubject::server(server.id())],
             )
             .with_actor(actor.user_id),
-        )
+        ))
         .await
         .map_err(ApiError::from)?;
     Ok(Json(view(&server)))
@@ -2313,13 +2323,14 @@ pub async fn remove_icon(
         .map_err(ApiError::from)?;
     state
         .activity
-        .record(
+        .record(http_core::with_access_token(
+            user.access_token,
             app_operations::ActivityDraft::new(
                 "server:icon.delete",
                 vec![app_operations::ActivitySubject::server(server.id())],
             )
             .with_actor(actor.user_id),
-        )
+        ))
         .await
         .map_err(ApiError::from)?;
     Ok(Json(view(&server)))
@@ -2356,12 +2367,14 @@ pub async fn set_skip_install_scripts(
     state
         .activity
         .record(
-            app_operations::ActivityDraft::new(
-                "admin:server.skip_scripts",
-                vec![app_operations::ActivitySubject::server(server.id())],
-            )
-            .with_actor(actor.user_id)
-            .with_properties(serde_json::json!({ "skip": request.skip })),
+            actor.attach_token(
+                app_operations::ActivityDraft::new(
+                    "admin:server.skip_scripts",
+                    vec![app_operations::ActivitySubject::server(server.id())],
+                )
+                .with_actor(actor.user_id)
+                .with_properties(serde_json::json!({ "skip": request.skip })),
+            ),
         )
         .await
         .map_err(ApiError::from)?;
@@ -2399,11 +2412,13 @@ pub async fn set_labels(
     state
         .activity
         .record(
-            app_operations::ActivityDraft::new(
-                "admin:server.labels",
-                vec![app_operations::ActivitySubject::server(server.id())],
-            )
-            .with_actor(actor.user_id),
+            actor.attach_token(
+                app_operations::ActivityDraft::new(
+                    "admin:server.labels",
+                    vec![app_operations::ActivitySubject::server(server.id())],
+                )
+                .with_actor(actor.user_id),
+            ),
         )
         .await
         .map_err(ApiError::from)?;
@@ -2514,14 +2529,15 @@ pub async fn send_command(
     let _ = tokio::time::timeout(std::time::Duration::from_millis(200), pump).await;
     state
         .activity
-        .record(
+        .record(http_core::with_access_token(
+            user.access_token,
             app_operations::ActivityDraft::new(
                 "server:command",
                 vec![app_operations::ActivitySubject::server(server.id())],
             )
             .with_actor(actor.user_id)
             .with_properties(serde_json::json!({ "command": request.command })),
-        )
+        ))
         .await
         .map_err(ApiError::from)?;
     Ok(Json(CommandView { output }))

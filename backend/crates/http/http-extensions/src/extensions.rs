@@ -615,6 +615,7 @@ pub async fn save_extension_settings(
         .activity
         .record_admin_change(
             actor.user_id,
+            actor.access_token,
             "admin:extension.settings.update",
             app_operations::ActivitySubject::user(actor.user_id),
             &before_values,

@@ -251,6 +251,25 @@ impl EnvironmentConfig {
         })
     }
 
+    /// Re-check the invariants of an existing configuration, including one
+    /// built through deserialization rather than [`EnvironmentConfig::new`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for the same failures as
+    /// [`EnvironmentConfig::new`].
+    pub fn validate(&self) -> Result<(), DomainError> {
+        Self::new(
+            self.panel_name.clone(),
+            self.panel_url.clone(),
+            self.environment.clone(),
+            self.debug,
+            self.timezone.clone(),
+            self.language.clone(),
+        )
+        .map(|_| ())
+    }
+
     /// The panel name.
     #[must_use]
     pub fn panel_name(&self) -> &str {
@@ -438,6 +457,17 @@ impl CacheConfig {
         Ok(Self { driver, host, port })
     }
 
+    /// Re-check the invariants of an existing configuration, including one
+    /// built through deserialization rather than [`CacheConfig::new`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for the same failures as
+    /// [`CacheConfig::new`].
+    pub fn validate(&self) -> Result<(), DomainError> {
+        Self::new(self.driver.clone(), self.host.clone(), self.port).map(|_| ())
+    }
+
     /// The cache driver.
     #[must_use]
     pub fn driver(&self) -> &str {
@@ -494,6 +524,17 @@ impl QueueConfig {
         Ok(Self { driver, host, port })
     }
 
+    /// Re-check the invariants of an existing configuration, including one
+    /// built through deserialization rather than [`QueueConfig::new`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for the same failures as
+    /// [`QueueConfig::new`].
+    pub fn validate(&self) -> Result<(), DomainError> {
+        Self::new(self.driver.clone(), self.host.clone(), self.port).map(|_| ())
+    }
+
     /// The queue driver.
     #[must_use]
     pub fn driver(&self) -> &str {
@@ -543,6 +584,16 @@ impl SessionConfig {
         })
     }
 
+    /// Re-check the invariants of an existing configuration, including one
+    /// built through deserialization rather than [`SessionConfig::new`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] for the same failures as
+    /// [`SessionConfig::new`].
+    pub fn validate(&self) -> Result<(), DomainError> {
+        Self::new(self.driver.clone(), self.lifetime_minutes).map(|_| ())
+    }
     /// The session driver.
     #[must_use]
     pub fn driver(&self) -> &str {

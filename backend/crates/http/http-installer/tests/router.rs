@@ -8,7 +8,10 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
-use domain_installer::{CatalogCategory, CatalogEgg, Requirement};
+use domain_installer::{
+    CacheConfig, CatalogCategory, CatalogEgg, EnvironmentConfig, QueueConfig, Requirement,
+    SessionConfig,
+};
 use http_core::testing::Harness;
 use leaf_kernel::id::NodeId;
 use tower::ServiceExt;
@@ -443,4 +446,71 @@ async fn a_failed_migration_leaves_the_panel_uninstalled_and_retryable() {
     assert_eq!(harness.installer_eggs.installed(), ["vanilla"]);
     let login_response = login(&app, "admin@example.com", "pw").await;
     assert_eq!(login_response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn each_configured_step_rejects_an_invalid_configuration() {
+    let (harness, _) = ready_harness();
+
+    let invalid_environment: EnvironmentConfig = serde_json::from_value(serde_json::json!({
+        "panel_name": "Leaf",
+        "panel_url": "not a url",
+        "environment": "production",
+        "debug": false,
+        "timezone": "UTC",
+        "language": "en"
+    }))
+    .expect("deserializes");
+    let error = harness
+        .state
+        .installer
+        .validate_environment(&invalid_environment)
+        .await
+        .expect_err("an invalid environment is rejected");
+    assert!(matches!(
+        error,
+        leaf_kernel::error::DomainError::Validation { .. }
+    ));
+
+    let invalid_cache: CacheConfig =
+        serde_json::from_value(serde_json::json!({ "driver": "redis" })).expect("deserializes");
+    let error = harness
+        .state
+        .installer
+        .validate_cache(&invalid_cache)
+        .await
+        .expect_err("a redis cache without a host is rejected");
+    assert!(matches!(
+        error,
+        leaf_kernel::error::DomainError::Validation { .. }
+    ));
+
+    let invalid_queue: QueueConfig =
+        serde_json::from_value(serde_json::json!({ "driver": "redis" })).expect("deserializes");
+    let error = harness
+        .state
+        .installer
+        .validate_queue(&invalid_queue)
+        .await
+        .expect_err("a redis queue without a host is rejected");
+    assert!(matches!(
+        error,
+        leaf_kernel::error::DomainError::Validation { .. }
+    ));
+
+    let invalid_session: SessionConfig = serde_json::from_value(serde_json::json!({
+        "driver": "database",
+        "lifetime_minutes": 0
+    }))
+    .expect("deserializes");
+    let error = harness
+        .state
+        .installer
+        .validate_session(&invalid_session)
+        .await
+        .expect_err("a zero session lifetime is rejected");
+    assert!(matches!(
+        error,
+        leaf_kernel::error::DomainError::Validation { .. }
+    ));
 }

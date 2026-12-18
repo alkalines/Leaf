@@ -1173,3 +1173,47 @@ async fn catalog_routes_require_egg_permissions() {
     .await;
     assert_eq!(refused.status(), StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn updating_an_egg_audits_only_changed_fields_and_skips_unchanged_saves() {
+    let fixture = fixture().await;
+    let app = app(&fixture.harness);
+    let created = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/eggs",
+        Some(egg_body("Vanilla", "vanilla")),
+    )
+    .await;
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let id = json(created).await["id"].as_str().expect("id").to_owned();
+
+    for _ in 0..2 {
+        let updated = call(
+            &app,
+            "PATCH",
+            &fixture.admin,
+            &format!("/api/v1/eggs/{id}"),
+            Some(serde_json::json!({ "name": "Renamed" })),
+        )
+        .await;
+        assert_eq!(updated.status(), StatusCode::OK);
+    }
+
+    let records = fixture
+        .harness
+        .state
+        .activity
+        .list(&domain_operations::ActivityFilter {
+            event: Some("admin:egg.update".to_owned()),
+            ..domain_operations::ActivityFilter::default()
+        })
+        .await
+        .expect("activity lists");
+    assert_eq!(records.len(), 1);
+    let properties = records[0].properties();
+    assert_eq!(properties["name"]["old"], "Vanilla");
+    assert_eq!(properties["name"]["new"], "Renamed");
+    assert!(properties.get("author").is_none());
+}

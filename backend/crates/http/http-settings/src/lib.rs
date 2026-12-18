@@ -104,6 +104,8 @@ pub struct PublicBrandingView {
     pub accent_color: String,
     /// The installation default theme.
     pub default_theme: String,
+    /// The installation default language.
+    pub default_language: String,
     /// Whether light mode is offered.
     pub light_enabled: bool,
     /// Whether dark mode is offered.
@@ -165,6 +167,8 @@ pub struct UpdatePanelSettings {
     pub display_width: Option<String>,
     /// `side` or `top`.
     pub navigation_layout: Option<String>,
+    /// The installation default language.
+    pub default_language: Option<String>,
     /// Whether clients may add allocations.
     pub client_allocations_enabled: Option<bool>,
     /// Whether clients may manage databases.
@@ -228,6 +232,8 @@ pub struct GeneralSettingsResponse {
     pub display_width: String,
     /// `side` or `top`.
     pub navigation_layout: String,
+    /// The installation default language.
+    pub default_language: String,
     /// Whether clients may add allocations.
     pub client_allocations_enabled: bool,
     /// Whether clients may manage databases.
@@ -399,6 +405,7 @@ pub async fn public_branding(
         primary_color: branding.primary_color,
         accent_color: branding.accent_color,
         default_theme: branding.default_theme.as_str().to_owned(),
+        default_language: branding.default_language,
         light_enabled: branding.light_enabled,
         dark_enabled: branding.dark_enabled,
         forced_theme: branding.forced_theme.map(|mode| mode.as_str().to_owned()),
@@ -492,6 +499,7 @@ pub async fn update_branding(
         .activity
         .record_admin_change(
             actor.user_id,
+            actor.access_token,
             "admin:settings.update",
             app_operations::ActivitySubject::user(actor.user_id),
             &before_json,
@@ -620,6 +628,7 @@ pub async fn update_panel_settings(
         .activity
         .record_admin_change(
             actor.user_id,
+            actor.access_token,
             "admin:settings.update",
             app_operations::ActivitySubject::user(actor.user_id),
             &before_json,
@@ -646,6 +655,7 @@ fn parse_panel_update(
         Some(text) => Some(text.parse::<NavigationLayout>().map_err(ApiError::from)?),
         None => None,
     };
+    let default_language = request.default_language;
     let allocation_port_range = match request.allocation_port_range {
         Some(range) => Some(PortRange::new(range.start, range.end).map_err(ApiError::from)?),
         None => None,
@@ -686,6 +696,7 @@ fn parse_panel_update(
         display_units,
         display_width,
         navigation_layout,
+        default_language,
         client_allocations_enabled: request.client_allocations_enabled,
         client_databases_enabled: request.client_databases_enabled,
         allocation_creation_enabled: request.allocation_creation_enabled,
@@ -719,6 +730,7 @@ fn panel_settings_response(view: &app_settings::PanelSettingsView) -> PanelSetti
             display_units: view.general.display_units.clone(),
             display_width: view.general.display_width.clone(),
             navigation_layout: view.general.navigation_layout.clone(),
+            default_language: view.general.default_language.clone(),
             client_allocations_enabled: view.general.client_allocations_enabled,
             client_databases_enabled: view.general.client_databases_enabled,
             allocation_creation_enabled: view.general.allocation_creation_enabled,

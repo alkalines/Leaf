@@ -492,6 +492,8 @@ pub struct PanelSettings {
     display_units: DisplayUnits,
     display_width: DisplayWidth,
     navigation_layout: NavigationLayout,
+    #[serde(default = "default_language")]
+    default_language: String,
     client_allocations_enabled: bool,
     client_databases_enabled: bool,
     allocation_creation_enabled: bool,
@@ -545,6 +547,7 @@ impl Default for PanelSettings {
             captcha_provider: "none".to_owned(),
             mail_notifications: MailNotifications::default(),
             activity_retention_days: DEFAULT_ACTIVITY_RETENTION_DAYS,
+            default_language: leaf_kernel::language::DEFAULT_LANGUAGE.to_owned(),
             activity_hide_admin: false,
             webhook_retention_days: DEFAULT_WEBHOOK_RETENTION_DAYS,
             webhook_timeout_seconds: DEFAULT_WEBHOOK_TIMEOUT_SECONDS,
@@ -565,6 +568,7 @@ pub const PANEL_SETTING_KEYS: &[&str] = &[
     "display_units",
     "display_width",
     "navigation_layout",
+    "default_language",
     "client_allocations_enabled",
     "client_databases_enabled",
     "allocation_creation_enabled",
@@ -707,6 +711,12 @@ impl PanelSettings {
         self.activity_retention_days
     }
 
+    /// The installation default language.
+    #[must_use]
+    pub fn default_language(&self) -> &str {
+        &self.default_language
+    }
+
     /// Whether server feeds hide administrator actions.
     #[must_use]
     pub fn activity_hide_admin(&self) -> bool {
@@ -834,6 +844,12 @@ impl PanelSettings {
                 "must be positive",
             ));
         }
+        if !leaf_kernel::language::is_valid_language_tag(&self.default_language) {
+            return Err(DomainError::validation(
+                "default_language",
+                "unknown locale",
+            ));
+        }
         if self.extension_import_size_limit_bytes == 0 {
             return Err(DomainError::validation(
                 "extension_import_size_limit_bytes",
@@ -876,6 +892,9 @@ impl PanelSettings {
         }
         if let Some(value) = update.navigation_layout {
             next.navigation_layout = value;
+        }
+        if let Some(value) = &update.default_language {
+            next.default_language.clone_from(value);
         }
         if let Some(value) = update.client_allocations_enabled {
             next.client_allocations_enabled = value;
@@ -988,6 +1007,7 @@ impl PanelSettings {
             "display_units" => self.display_units = trimmed.parse()?,
             "display_width" => self.display_width = trimmed.parse()?,
             "navigation_layout" => self.navigation_layout = trimmed.parse()?,
+            "default_language" => trimmed.clone_into(&mut self.default_language),
             "client_allocations_enabled" => {
                 self.client_allocations_enabled =
                     parse_bool("client_allocations_enabled", trimmed)?;
@@ -1126,6 +1146,8 @@ pub struct PanelSettingsUpdate {
     pub display_width: Option<DisplayWidth>,
     /// Navigation layout.
     pub navigation_layout: Option<NavigationLayout>,
+    /// The installation default language.
+    pub default_language: Option<String>,
     /// Whether clients may add allocations.
     pub client_allocations_enabled: Option<bool>,
     /// Whether clients may manage databases.
@@ -1210,6 +1232,9 @@ impl PanelSettingsUpdate {
         }
         if self.navigation_layout.is_some() {
             keys.push("navigation_layout");
+        }
+        if self.default_language.is_some() {
+            keys.push("default_language");
         }
         if self.client_allocations_enabled.is_some() {
             keys.push("client_allocations_enabled");
@@ -1312,6 +1337,9 @@ impl PanelSettingsUpdate {
     }
 }
 
+fn default_language() -> String {
+    leaf_kernel::language::DEFAULT_LANGUAGE.to_owned()
+}
 fn parse_bool(key: &'static str, text: &str) -> Result<bool, DomainError> {
     match text.to_ascii_lowercase().as_str() {
         "true" | "1" | "yes" | "on" => Ok(true),

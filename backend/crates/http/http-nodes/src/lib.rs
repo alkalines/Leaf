@@ -510,6 +510,7 @@ pub async fn update(
         .activity
         .record_admin_change(
             actor.user_id,
+            actor.access_token,
             "admin:node.update",
             app_operations::ActivitySubject::node(node.id()),
             &before_json,
@@ -970,16 +971,18 @@ pub async fn create_allocation(
     state
         .activity
         .record(
-            app_operations::ActivityDraft::new(
-                "admin:allocation.create",
-                vec![app_operations::ActivitySubject::node(node)],
-            )
-            .with_actor(actor.user_id)
-            .with_properties(serde_json::json!({
-                "allocation": allocation.id().to_string(),
-                "ip": allocation.ip().to_string(),
-                "port": allocation.port(),
-            })),
+            actor.attach_token(
+                app_operations::ActivityDraft::new(
+                    "admin:allocation.create",
+                    vec![app_operations::ActivitySubject::node(node)],
+                )
+                .with_actor(actor.user_id)
+                .with_properties(serde_json::json!({
+                    "allocation": allocation.id().to_string(),
+                    "ip": allocation.ip().to_string(),
+                    "port": allocation.port(),
+                })),
+            ),
         )
         .await
         .map_err(ApiError::from)?;
@@ -1052,12 +1055,14 @@ pub async fn create_bulk_allocations(
     state
         .activity
         .record(
-            app_operations::ActivityDraft::new(
-                "admin:allocation.bulk_create",
-                vec![app_operations::ActivitySubject::node(node)],
-            )
-            .with_actor(actor.user_id)
-            .with_properties(serde_json::json!({ "created": created.len() })),
+            actor.attach_token(
+                app_operations::ActivityDraft::new(
+                    "admin:allocation.bulk_create",
+                    vec![app_operations::ActivitySubject::node(node)],
+                )
+                .with_actor(actor.user_id)
+                .with_properties(serde_json::json!({ "created": created.len() })),
+            ),
         )
         .await
         .map_err(ApiError::from)?;
@@ -1219,14 +1224,16 @@ pub async fn remove_allocation(
     state
         .activity
         .record(
-            app_operations::ActivityDraft::new(
-                "admin:allocation.delete",
-                vec![app_operations::ActivitySubject::node(allocation.node_id())],
-            )
-            .with_actor(actor.user_id)
-            .with_properties(serde_json::json!({
-                "allocation": allocation.id().to_string(),
-            })),
+            actor.attach_token(
+                app_operations::ActivityDraft::new(
+                    "admin:allocation.delete",
+                    vec![app_operations::ActivitySubject::node(allocation.node_id())],
+                )
+                .with_actor(actor.user_id)
+                .with_properties(serde_json::json!({
+                    "allocation": allocation.id().to_string(),
+                })),
+            ),
         )
         .await
         .map_err(ApiError::from)?;

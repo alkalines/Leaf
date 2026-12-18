@@ -4,6 +4,7 @@ pub mod cipher;
 pub mod clock;
 pub mod error;
 pub mod id;
+pub mod language;
 pub mod mail;
 pub mod policy;
 pub mod redact;

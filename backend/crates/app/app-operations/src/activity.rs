@@ -96,6 +96,28 @@ pub trait ActivitySink: Send + Sync {
     ///
     /// Propagates validation and storage failures.
     async fn record(&self, activity: ActivityDraft) -> Result<(), DomainError>;
+
+    /// Record an administrative change with changed fields only and secret
+    /// values redacted. Does nothing when nothing changed.
+    ///
+    /// # Errors
+    ///
+    /// Propagates validation and storage failures.
+    async fn record_admin_change(
+        &self,
+        actor: UserId,
+        access_token: Option<ApiKeyId>,
+        event: &str,
+        subject: ActivitySubject,
+        before: &serde_json::Value,
+        after: &serde_json::Value,
+    ) -> Result<(), DomainError> {
+        let Some(draft) = admin_change_draft(actor, access_token, event, subject, before, after)
+        else {
+            return Ok(());
+        };
+        self.record(draft).await
+    }
 }
 
 /// Records, lists, and prunes append-only activity records.
@@ -208,22 +230,17 @@ impl ActivityService {
     pub async fn record_admin_change(
         &self,
         actor: UserId,
+        access_token: Option<ApiKeyId>,
         event: &str,
         subject: ActivitySubject,
         before: &serde_json::Value,
         after: &serde_json::Value,
     ) -> Result<Option<ActivityRecord>, DomainError> {
-        let changes = changed_fields(before, after);
-        if changes.is_empty() {
+        let Some(draft) = admin_change_draft(actor, access_token, event, subject, before, after)
+        else {
             return Ok(None);
-        }
-        let record = self
-            .record(
-                ActivityDraft::new(event, vec![subject])
-                    .with_actor(actor)
-                    .with_properties(serde_json::Value::Object(changes)),
-            )
-            .await?;
+        };
+        let record = self.record(draft).await?;
         Ok(Some(record))
     }
 
@@ -332,9 +349,16 @@ const REDACTED: &str = "[redacted]";
 
 fn is_secret_key(key: &str) -> bool {
     let key = key.to_ascii_lowercase();
-    ["password", "secret", "token", "header", "endpoint"]
-        .iter()
-        .any(|needle| key.contains(needle))
+    [
+        "password",
+        "secret",
+        "token",
+        "header",
+        "endpoint",
+        "configuration",
+    ]
+    .iter()
+    .any(|needle| key.contains(needle))
 }
 
 fn redact(value: &serde_json::Value) -> serde_json::Value {
@@ -386,6 +410,27 @@ fn changed_fields(
         changes.insert(key.clone(), serde_json::json!({ "old": old, "new": new }));
     }
     changes
+}
+
+fn admin_change_draft(
+    actor: UserId,
+    access_token: Option<ApiKeyId>,
+    event: &str,
+    subject: ActivitySubject,
+    before: &serde_json::Value,
+    after: &serde_json::Value,
+) -> Option<ActivityDraft> {
+    let changes = changed_fields(before, after);
+    if changes.is_empty() {
+        return None;
+    }
+    let mut draft = ActivityDraft::new(event, vec![subject])
+        .with_actor(actor)
+        .with_properties(serde_json::Value::Object(changes));
+    if let Some(token) = access_token {
+        draft = draft.with_access_token(token);
+    }
+    Some(draft)
 }
 
 #[cfg(test)]
@@ -565,6 +610,7 @@ mod tests {
         let record = service
             .record_admin_change(
                 actor,
+                None,
                 "admin:node.update",
                 ActivitySubject::user(actor),
                 &before,
@@ -583,6 +629,7 @@ mod tests {
         let unchanged = service
             .record_admin_change(
                 actor,
+                None,
                 "admin:node.update",
                 ActivitySubject::user(actor),
                 &after,
@@ -744,6 +791,7 @@ mod tests {
         let record = service
             .record_admin_change(
                 actor,
+                None,
                 "admin:node.update",
                 ActivitySubject::user(actor),
                 &serde_json::json!({ "memory": 1024 }),

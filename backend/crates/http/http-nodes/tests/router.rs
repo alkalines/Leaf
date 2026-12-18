@@ -1988,3 +1988,77 @@ async fn the_openapi_document_lists_the_node_overview_and_diagnostics_routes() {
     assert!(paths.contains_key("/api/v1/nodes/{id}/overview"));
     assert!(paths.contains_key("/api/v1/nodes/{id}/diagnostics"));
 }
+
+#[tokio::test]
+async fn an_action_performed_with_an_api_key_records_the_token_in_activity() {
+    let harness = Harness::new(NodeId::new());
+    let admin = harness
+        .state
+        .auth
+        .register("admin@example.com", "pw")
+        .await
+        .expect("registers");
+    harness.grant_root_admin(admin.id()).await;
+    let app = app(&harness);
+    let cookie = login(&app, "admin@example.com", "pw").await;
+
+    let created = send(
+        &app,
+        Request::builder()
+            .method("POST")
+            .uri("/api/v1/nodes")
+            .header("cookie", &cookie)
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"name":"node-a","hostname":"10.0.0.5","port":7171,"location":"rack-a"}"#,
+            ))
+            .expect("a valid request"),
+    )
+    .await;
+    let body = axum::body::to_bytes(created.into_body(), 64 * 1024)
+        .await
+        .expect("a readable body");
+    let node: serde_json::Value = serde_json::from_slice(&body).expect("a node document");
+    let node_id = node["id"].as_str().expect("an id").to_owned();
+
+    let (key, secret) = harness
+        .state
+        .api_keys
+        .as_ref()
+        .expect("api keys enabled")
+        .create(
+            admin.id(),
+            domain_api_keys::KeyOwner::User(admin.id()),
+            "automation",
+            std::collections::BTreeSet::from([domain_access::Permission::RootAdmin]),
+            None,
+            Vec::new(),
+        )
+        .await
+        .expect("key created");
+
+    let updated = send(
+        &app,
+        Request::builder()
+            .method("PATCH")
+            .uri(format!("/api/v1/nodes/{node_id}"))
+            .header("authorization", format!("Bearer {secret}"))
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"memory_total_mb":2048}"#))
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(updated.status(), StatusCode::OK);
+
+    let records = harness
+        .state
+        .activity
+        .list(&domain_operations::ActivityFilter {
+            event: Some("admin:node.update".to_owned()),
+            ..domain_operations::ActivityFilter::default()
+        })
+        .await
+        .expect("lists activity");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].access_token(), Some(key.id()));
+}

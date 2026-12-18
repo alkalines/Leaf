@@ -554,3 +554,52 @@ async fn a_user_with_mount_update_attaches_and_detaches_a_user_mountable_mount()
     .await;
     assert_eq!(refused.status(), StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn updating_a_mount_audits_changed_fields_and_skips_unchanged_saves() {
+    let fixture = fixture().await;
+    let created = create_mount(
+        &fixture.app,
+        &fixture.admin,
+        "shared",
+        "/srv/shared",
+        "/mnt/shared",
+    )
+    .await;
+    let id = created["id"].as_str().expect("an id").to_owned();
+
+    for _ in 0..2 {
+        let updated = call(
+            &fixture.app,
+            "PATCH",
+            &fixture.admin,
+            &format!("/api/v1/mounts/{id}"),
+            Some(serde_json::json!({
+                "name": "renamed",
+                "description": "shared volume",
+                "source": "/srv/shared",
+                "target": "/mnt/shared",
+                "read_only": false,
+                "user_mountable": true,
+            })),
+        )
+        .await;
+        assert_eq!(updated.status(), StatusCode::OK);
+    }
+
+    let records = fixture
+        .harness
+        .state
+        .activity
+        .list(&domain_operations::ActivityFilter {
+            event: Some("admin:mount.update".to_owned()),
+            ..domain_operations::ActivityFilter::default()
+        })
+        .await
+        .expect("activity lists");
+    assert_eq!(records.len(), 1);
+    let properties = records[0].properties();
+    assert_eq!(properties["name"]["old"], "shared");
+    assert_eq!(properties["name"]["new"], "renamed");
+    assert!(properties.get("source").is_none());
+}

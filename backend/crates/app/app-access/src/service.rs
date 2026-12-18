@@ -96,7 +96,7 @@ impl AccessService {
         self.roles.create(&role).await?;
         self.record_activity(
             actor,
-            "role:create",
+            "admin:role.create",
             vec![ActivitySubject::user(actor)],
             serde_json::json!({
                 "role": role.id().to_string(),
@@ -142,6 +142,7 @@ impl AccessService {
         changes: RoleChanges,
     ) -> Result<Role, DomainError> {
         let mut role = self.get_role(id).await?;
+        let before = role_audit_json(&role);
 
         if role.is_root_admin() && (changes.permissions.is_some() || changes.node_ids.is_some()) {
             return Err(DomainError::Forbidden);
@@ -159,16 +160,17 @@ impl AccessService {
             role.set_node_ids(node_ids);
         }
         self.roles.update(&role).await?;
-        self.record_activity(
-            actor,
-            "role:update",
-            vec![ActivitySubject::user(actor)],
-            serde_json::json!({
-                "role": role.id().to_string(),
-                "name": role.name(),
-            }),
-        )
-        .await?;
+        let after = role_audit_json(&role);
+        self.activity
+            .record_admin_change(
+                actor,
+                None,
+                "admin:role.update",
+                ActivitySubject::user(actor),
+                &before,
+                &after,
+            )
+            .await?;
         Ok(role)
     }
 
@@ -190,7 +192,7 @@ impl AccessService {
         self.roles.delete(id).await?;
         self.record_activity(
             actor,
-            "role:delete",
+            "admin:role.delete",
             vec![ActivitySubject::user(actor)],
             serde_json::json!({ "role": id.to_string() }),
         )
@@ -236,7 +238,7 @@ impl AccessService {
         self.roles.assign(user_id, role_id).await?;
         self.record_activity(
             actor,
-            "role:assign",
+            "admin:role.assign",
             vec![ActivitySubject::user(user_id)],
             serde_json::json!({ "role": role_id.to_string() }),
         )
@@ -272,7 +274,7 @@ impl AccessService {
         self.roles.unassign(user_id, role_id).await?;
         self.record_activity(
             actor,
-            "role:unassign",
+            "admin:role.unassign",
             vec![ActivitySubject::user(user_id)],
             serde_json::json!({ "role": role_id.to_string() }),
         )
@@ -445,4 +447,18 @@ fn refuse_root_grant(permissions: &BTreeSet<Permission>) -> Result<(), DomainErr
     } else {
         Ok(())
     }
+}
+
+fn role_audit_json(role: &Role) -> serde_json::Value {
+    serde_json::json!({
+        "name": role.name(),
+        "permissions": role
+            .permissions()
+            .iter()
+            .map(|permission| permission.as_str())
+            .collect::<Vec<_>>(),
+        "node_ids": role.node_ids().map(|nodes| {
+            nodes.iter().map(ToString::to_string).collect::<Vec<_>>()
+        }),
+    })
 }

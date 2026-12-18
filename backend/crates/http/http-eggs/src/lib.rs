@@ -628,6 +628,24 @@ pub async fn create_egg(
         .get_egg(created.id())
         .await
         .map_err(ApiError::from)?;
+    state
+        .activity
+        .record(
+            actor.attach_token(
+                app_operations::ActivityDraft::new(
+                    "admin:egg.create",
+                    vec![app_operations::ActivitySubject::user(actor.user_id)],
+                )
+                .with_actor(actor.user_id)
+                .with_properties(serde_json::json!({
+                    "egg": egg.id().to_string(),
+                    "name": egg.name(),
+                    "identifier": egg.identifier(),
+                })),
+            ),
+        )
+        .await
+        .map_err(ApiError::from)?;
     Ok((StatusCode::CREATED, Json(egg_view(&egg))))
 }
 
@@ -679,9 +697,23 @@ pub async fn update_egg(
     Json(request): Json<UpdateEggRequest>,
 ) -> Result<Json<EggView>, ApiError> {
     actor.require(Permission::EggUpdate)?;
+    let id = parse_egg_id(&id)?;
+    let before = state.eggs.get_egg(id).await.map_err(ApiError::from)?;
     let egg = state
         .eggs
-        .update_egg(parse_egg_id(&id)?, egg_changes(request)?)
+        .update_egg(id, egg_changes(request)?)
+        .await
+        .map_err(ApiError::from)?;
+    state
+        .activity
+        .record_admin_change(
+            actor.user_id,
+            actor.access_token,
+            "admin:egg.update",
+            app_operations::ActivitySubject::user(actor.user_id),
+            &egg_audit_json(&before),
+            &egg_audit_json(&egg),
+        )
         .await
         .map_err(ApiError::from)?;
     Ok(Json(egg_view(&egg)))
@@ -706,9 +738,24 @@ pub async fn delete_egg(
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     actor.require(Permission::EggDelete)?;
+    let id = parse_egg_id(&id)?;
+    let egg = state.eggs.get_egg(id).await.map_err(ApiError::from)?;
+    state.eggs.delete_egg(id).await.map_err(ApiError::from)?;
     state
-        .eggs
-        .delete_egg(parse_egg_id(&id)?)
+        .activity
+        .record(
+            actor.attach_token(
+                app_operations::ActivityDraft::new(
+                    "admin:egg.delete",
+                    vec![app_operations::ActivitySubject::user(actor.user_id)],
+                )
+                .with_actor(actor.user_id)
+                .with_properties(serde_json::json!({
+                    "egg": id.to_string(),
+                    "name": egg.name(),
+                })),
+            ),
+        )
         .await
         .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)
@@ -1288,6 +1335,7 @@ fn egg_view(egg: &Egg) -> EggView {
     EggView {
         id: egg.id().to_string(),
         version: egg.version().to_owned(),
+
         update_available: egg.update_available().map(str::to_owned),
         name: egg.name().to_owned(),
         identifier: egg.identifier().to_owned(),
@@ -1308,6 +1356,10 @@ fn egg_view(egg: &Egg) -> EggView {
         tags: egg.tags().to_vec(),
         parent_id: egg.parent_id().map(|id| id.to_string()),
     }
+}
+
+fn egg_audit_json(egg: &Egg) -> serde_json::Value {
+    serde_json::to_value(egg_view(egg)).unwrap_or_default()
 }
 
 fn variable_view(variable: &EggVariable) -> VariableView {

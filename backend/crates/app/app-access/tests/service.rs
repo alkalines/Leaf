@@ -475,17 +475,84 @@ async fn role_changes_record_activity_with_actor_and_subjects() {
         .await
         .expect("listed");
     assert_eq!(records.len(), 3);
-    assert_eq!(records[0].event(), "role:create");
+    assert_eq!(records[0].event(), "admin:role.create");
     assert_eq!(records[0].actor(), Some(actor));
     assert_eq!(
         records[0].subjects(),
         &[domain_operations::ActivitySubject::user(actor)]
     );
-    assert_eq!(records[1].event(), "role:assign");
+    assert_eq!(records[1].event(), "admin:role.assign");
     assert_eq!(records[1].actor(), Some(actor));
     assert_eq!(
         records[1].subjects(),
         &[domain_operations::ActivitySubject::user(account)]
     );
-    assert_eq!(records[2].event(), "role:unassign");
+    assert_eq!(records[2].event(), "admin:role.unassign");
+}
+
+#[tokio::test]
+async fn updating_a_role_audits_only_changed_fields_and_skips_unchanged_saves() {
+    use domain_operations::{ActivityFilter, ActivityRepository as _};
+
+    let users = Arc::new(InMemoryUserRepository::default());
+    let roles = Arc::new(InMemoryRoleRepository::default());
+    let activity = Arc::new(domain_operations::fakes::InMemoryActivityRepository::default());
+    let service = AccessService::new(
+        roles,
+        users,
+        Arc::new(app_operations::ActivityService::new(
+            activity.clone(),
+            Arc::new(leaf_kernel::clock::SystemClock),
+        )),
+    );
+    let actor = admin();
+    let role = service
+        .create_role(actor, new_role("audited", &[Permission::NodeList]))
+        .await
+        .expect("created");
+
+    service
+        .update_role(
+            actor,
+            role.id(),
+            RoleChanges {
+                name: None,
+                permissions: Some(
+                    [Permission::NodeList, Permission::NodeView]
+                        .into_iter()
+                        .collect(),
+                ),
+                node_ids: None,
+            },
+        )
+        .await
+        .expect("updated");
+    service
+        .update_role(
+            actor,
+            role.id(),
+            RoleChanges {
+                name: None,
+                permissions: Some(
+                    [Permission::NodeList, Permission::NodeView]
+                        .into_iter()
+                        .collect(),
+                ),
+                node_ids: None,
+            },
+        )
+        .await
+        .expect("unchanged");
+
+    let records = activity
+        .list(&ActivityFilter {
+            event: Some("admin:role.update".to_owned()),
+            ..ActivityFilter::default()
+        })
+        .await
+        .expect("listed");
+    assert_eq!(records.len(), 1);
+    let properties = records[0].properties();
+    assert!(properties.get("permissions").is_some());
+    assert!(properties.get("name").is_none());
 }

@@ -132,12 +132,13 @@ impl InstallerService {
     ///
     /// # Errors
     ///
-    /// Returns `404` when unavailable.
+    /// Returns `404` when unavailable and `422` for an invalid configuration.
     pub async fn validate_environment(
         &self,
-        _config: &EnvironmentConfig,
+        config: &EnvironmentConfig,
     ) -> Result<InstallerStep, DomainError> {
         self.ensure_available().await?;
+        config.validate()?;
         Ok(InstallerStep::Database)
     }
 
@@ -182,12 +183,10 @@ impl InstallerService {
     ///
     /// # Errors
     ///
-    /// Returns `404` when unavailable.
-    pub async fn validate_cache(
-        &self,
-        _config: &CacheConfig,
-    ) -> Result<InstallerStep, DomainError> {
+    /// Returns `404` when unavailable and `422` for an invalid configuration.
+    pub async fn validate_cache(&self, config: &CacheConfig) -> Result<InstallerStep, DomainError> {
         self.ensure_available().await?;
+        config.validate()?;
         Ok(InstallerStep::Queue)
     }
 
@@ -195,12 +194,10 @@ impl InstallerService {
     ///
     /// # Errors
     ///
-    /// Returns `404` when unavailable.
-    pub async fn validate_queue(
-        &self,
-        _config: &QueueConfig,
-    ) -> Result<InstallerStep, DomainError> {
+    /// Returns `404` when unavailable and `422` for an invalid configuration.
+    pub async fn validate_queue(&self, config: &QueueConfig) -> Result<InstallerStep, DomainError> {
         self.ensure_available().await?;
+        config.validate()?;
         Ok(InstallerStep::Session)
     }
 
@@ -208,12 +205,13 @@ impl InstallerService {
     ///
     /// # Errors
     ///
-    /// Returns `404` when unavailable.
+    /// Returns `404` when unavailable and `422` for an invalid configuration.
     pub async fn validate_session(
         &self,
-        _config: &SessionConfig,
+        config: &SessionConfig,
     ) -> Result<InstallerStep, DomainError> {
         self.ensure_available().await?;
+        config.validate()?;
         Ok(InstallerStep::Admin)
     }
 
@@ -233,6 +231,10 @@ impl InstallerService {
         let _guard = self.completion.lock().await;
         self.ensure_available().await?;
 
+        request.environment.validate()?;
+        request.cache.validate()?;
+        request.queue.validate()?;
+        request.session.validate()?;
         let report = self.requirements().await?;
         ensure_requirements(&report)?;
         self.check_database(&request.database).await?;

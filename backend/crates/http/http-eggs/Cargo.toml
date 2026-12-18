@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 http-core.workspace = true
 app-eggs.workspace = true
+app-operations.workspace = true
 domain-eggs.workspace = true
 domain-access.workspace = true
 leaf-kernel.workspace = true
@@ -30,6 +31,7 @@ tower-sessions.workspace = true
 tokio.workspace = true
 serde_json.workspace = true
 serde_yaml.workspace = true
+domain-operations.workspace = true
 
 [lints]
 workspace = true

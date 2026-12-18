@@ -4488,6 +4488,10 @@ export type GeneralSettingsResponse = {
    */
   client_databases_enabled: boolean;
   /**
+   * The installation default language.
+   */
+  default_language: string;
+  /**
    * `binary` or `decimal`.
    */
   display_units: string;
@@ -9602,6 +9606,10 @@ export type PublicBrandingView = {
    */
   dark_enabled: boolean;
   /**
+   * The installation default language.
+   */
+  default_language: string;
+  /**
    * The installation default theme.
    */
   default_theme: string;
@@ -12687,6 +12695,10 @@ export type UpdatePanelSettings = {
    * Whether the dashboard shows update controls.
    */
   dashboard_update_entry?: boolean | null;
+  /**
+   * The installation default language.
+   */
+  default_language?: string | null;
   /**
    * `binary` or `decimal`.
    */

@@ -703,3 +703,41 @@ async fn extension_captcha_and_avatar_providers_appear_in_settings() {
         .expect("avatar providers");
     assert!(avatars.contains(&serde_json::json!("boring-avatars")));
 }
+
+#[tokio::test]
+async fn default_language_is_saved_and_served_in_public_branding() {
+    let (_, app) = admin_harness().await;
+    let cookie = login(&app, "admin@example.com", "pw").await;
+
+    let saved = call(
+        &app,
+        "PUT",
+        "/api/v1/settings",
+        &cookie,
+        Some(serde_json::json!({ "default_language": "pt-BR" })),
+    )
+    .await;
+    assert_eq!(saved.status(), StatusCode::OK);
+    assert_eq!(json(saved).await["general"]["default_language"], "pt-BR");
+
+    let branding = send(
+        &app,
+        Request::builder()
+            .uri("/api/v1/branding")
+            .body(Body::empty())
+            .expect("a valid request"),
+    )
+    .await;
+    assert_eq!(branding.status(), StatusCode::OK);
+    assert_eq!(json(branding).await["default_language"], "pt-BR");
+
+    let refused = call(
+        &app,
+        "PUT",
+        "/api/v1/settings",
+        &cookie,
+        Some(serde_json::json!({ "default_language": "xx-XX" })),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}

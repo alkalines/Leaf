@@ -211,3 +211,44 @@ async fn extension_providers_appear_in_the_settings_catalogs() {
         .expect("extension avatar provider saves");
     assert_eq!(branding.avatar_provider.as_str(), "boring-avatars");
 }
+
+#[tokio::test]
+async fn default_language_is_a_panel_setting_exposed_in_public_branding() {
+    let service = service();
+    assert_eq!(
+        service
+            .public_branding()
+            .await
+            .expect("loads")
+            .default_language,
+        "en-US"
+    );
+
+    let view = service
+        .set_panel_settings(PanelSettingsUpdate {
+            default_language: Some("pt-BR".to_owned()),
+            ..PanelSettingsUpdate::default()
+        })
+        .await
+        .expect("valid default language");
+    assert_eq!(view.general.default_language, "pt-BR");
+    assert_eq!(
+        service
+            .public_branding()
+            .await
+            .expect("loads")
+            .default_language,
+        "pt-BR"
+    );
+
+    let refused = service
+        .set_panel_settings(PanelSettingsUpdate {
+            default_language: Some("xx-XX".to_owned()),
+            ..PanelSettingsUpdate::default()
+        })
+        .await;
+    assert!(matches!(
+        refused,
+        Err(leaf_kernel::error::DomainError::Validation { .. })
+    ));
+}

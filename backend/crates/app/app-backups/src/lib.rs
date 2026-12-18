@@ -1177,6 +1177,7 @@ impl BackupService {
         changes: BackupHostChanges,
     ) -> Result<BackupHost, DomainError> {
         let mut host = self.host(actor, id).await?;
+        let before = backup_host_audit_json(&host);
         if let Some(nodes) = &changes.nodes {
             Self::ensure_nodes_accessible(actor, nodes)?;
         }
@@ -1196,15 +1197,17 @@ impl BackupService {
             host.set_nodes(nodes);
         }
         self.hosts.update(&host).await?;
-        self.record_admin_activity(
-            actor.user_id,
-            "admin:backup_host.update",
-            serde_json::json!({
-                "host": host.id().to_string(),
-                "name": host.name(),
-            }),
-        )
-        .await?;
+        let after = backup_host_audit_json(&host);
+        self.activity
+            .record_admin_change(
+                actor.user_id,
+                None,
+                "admin:backup_host.update",
+                app_operations::ActivitySubject::user(actor.user_id),
+                &before,
+                &after,
+            )
+            .await?;
         Ok(host)
     }
 
@@ -2820,6 +2823,14 @@ fn restore_properties(restore: &RestoreRecord) -> serde_json::Value {
     }
 }
 
+fn backup_host_audit_json(host: &BackupHost) -> serde_json::Value {
+    serde_json::json!({
+        "name": host.name(),
+        "schema": host.schema().as_str(),
+        "configuration": host.configuration_ciphertext(),
+        "nodes": host.nodes().iter().map(ToString::to_string).collect::<Vec<_>>(),
+    })
+}
 #[async_trait::async_trait]
 impl domain_backups::ScheduledBackup for BackupService {
     async fn run_scheduled_backup(&self, server_id: ServerId) -> Result<(), DomainError> {
