@@ -85,6 +85,28 @@ service NodeAgent {
   rpc DetachPassthroughDevice(DetachPassthroughDeviceRequest)
       returns (DetachPassthroughDeviceResponse);
 
+  // --- Files ---------------------------------------------------------------
+  rpc ListFiles(ListFilesRequest) returns (ListFilesResponse);
+  rpc SearchFiles(SearchFilesRequest) returns (SearchFilesResponse);
+  rpc ReadFile(ReadFileRequest) returns (ReadFileResponse);
+  rpc WriteFile(WriteFileRequest) returns (WriteFileResponse);
+  rpc CreateDirectory(CreateDirectoryRequest) returns (CreateDirectoryResponse);
+  rpc RenameFile(RenameFileRequest) returns (RenameFileResponse);
+  rpc CopyFile(CopyFileRequest) returns (CopyFileResponse);
+  rpc DeleteFiles(DeleteFilesRequest) returns (DeleteFilesResponse);
+  rpc ChmodFile(ChmodFileRequest) returns (ChmodFileResponse);
+  rpc CompressFiles(CompressFilesRequest) returns (CompressFilesResponse);
+  rpc DecompressFile(DecompressFileRequest) returns (DecompressFileResponse);
+  rpc PullFile(PullFileRequest) returns (PullFileResponse);
+  rpc DownloadFile(DownloadFileRequest) returns (DownloadFileResponse);
+  rpc UploadFile(UploadFileRequest) returns (UploadFileResponse);
+
+  // --- Backups -------------------------------------------------------------
+  // Start a backup and stream its progress; the last event is completion or
+  // failure with the reason.
+  rpc CreateBackup(CreateBackupRequest) returns (stream BackupProgress);
+  rpc DeleteBackup(DeleteBackupRequest) returns (DeleteBackupResponse);
+
   // --- Tools ---------------------------------------------------------------
   // Run one non-interactive command inside an instance and capture its output.
   rpc ExecInstance(ExecInstanceRequest) returns (ExecInstanceResponse);
@@ -474,7 +496,14 @@ message SetRootPasswordResponse {}
 
 message RestoreBackupRequest {
   string provider_id = 1;
+  // An archive already on the node, used when no backup store is named.
   string archive = 2;
+  // Whether to remove existing files before extracting the archive.
+  bool truncate = 3;
+  // The panel's backup identifier, when restoring through a backup store.
+  string backup_id = 4;
+  // The store holding the archive; absent for a node-local archive path.
+  BackupStore store = 5;
 }
 
 message RestoreBackupResponse {}
@@ -616,3 +645,245 @@ message ExecInstanceResponse {
   string stdout = 2;
   string stderr = 3;
 }
+
+// --- Files -----------------------------------------------------------------
+
+enum FileKind {
+  FILE_KIND_UNSPECIFIED = 0;
+  FILE_KIND_FILE = 1;
+  FILE_KIND_DIRECTORY = 2;
+  FILE_KIND_SYMLINK = 3;
+}
+
+// One entry inside an instance's root. Paths always start with `/` and are
+// resolved inside that root.
+message FileEntry {
+  string path = 1;
+  string name = 2;
+  FileKind kind = 3;
+  uint64 size_bytes = 4;
+  // Octal permission text, for example `644`.
+  string permissions = 5;
+  int64 modified_at_unix_ms = 6;
+  // Whether the node lets the file manager overwrite this entry.
+  bool editable = 7;
+}
+
+message ListFilesRequest {
+  string provider_id = 1;
+  string path = 2;
+}
+
+message ListFilesResponse {
+  repeated FileEntry entries = 1;
+}
+
+message SearchFilesRequest {
+  string provider_id = 1;
+  string path = 2;
+  string pattern = 3;
+}
+
+message SearchFilesResponse {
+  repeated FileEntry entries = 1;
+}
+
+message ReadFileRequest {
+  string provider_id = 1;
+  string path = 2;
+  // The configured edit limit in bytes; zero uses the node's default.
+  uint64 max_bytes = 3;
+}
+
+message ReadFileResponse {
+  bytes content = 1;
+  FileEntry entry = 2;
+}
+
+message WriteFileRequest {
+  string provider_id = 1;
+  string path = 2;
+  bytes content = 3;
+}
+
+message WriteFileResponse {
+  FileEntry entry = 1;
+}
+
+message CreateDirectoryRequest {
+  string provider_id = 1;
+  string path = 2;
+}
+
+message CreateDirectoryResponse {
+  FileEntry entry = 1;
+}
+
+// Rename or move an entry inside the instance root.
+message RenameFileRequest {
+  string provider_id = 1;
+  string source = 2;
+  string destination = 3;
+}
+
+message RenameFileResponse {
+  FileEntry entry = 1;
+}
+
+message CopyFileRequest {
+  string provider_id = 1;
+  string source = 2;
+  string destination = 3;
+}
+
+message CopyFileResponse {
+  FileEntry entry = 1;
+}
+
+// Delete exact paths or wildcard patterns expanded against the listing.
+message DeleteFilesRequest {
+  string provider_id = 1;
+  repeated string paths = 2;
+}
+
+message DeleteFilesResponse {
+  repeated string deleted = 1;
+}
+
+message ChmodFileRequest {
+  string provider_id = 1;
+  string path = 2;
+  // Octal permission text, for example `644`.
+  string permissions = 3;
+}
+
+message ChmodFileResponse {
+  FileEntry entry = 1;
+}
+
+message CompressFilesRequest {
+  string provider_id = 1;
+  string destination = 2;
+  repeated string sources = 3;
+  // Archive format; empty lets the provider pick from the destination name.
+  string format = 4;
+}
+
+message CompressFilesResponse {
+  FileEntry entry = 1;
+}
+
+message DecompressFileRequest {
+  string provider_id = 1;
+  string source = 2;
+  string destination = 3;
+}
+
+message DecompressFileResponse {
+  repeated FileEntry entries = 1;
+}
+
+message PullFileRequest {
+  string provider_id = 1;
+  string url = 2;
+  string directory = 3;
+  string filename = 4;
+  // An optional HTTP header sent with the pull request.
+  string header = 5;
+}
+
+message PullFileResponse {
+  FileEntry entry = 1;
+}
+
+// A signed download: the token is minted by the panel and verified by the
+// agent before the filesystem is touched.
+message DownloadFileRequest {
+  string provider_id = 1;
+  string path = 2;
+  string token = 3;
+}
+
+message DownloadFileResponse {
+  bytes content = 1;
+  FileEntry entry = 2;
+}
+
+message UploadFileRequest {
+  string provider_id = 1;
+  string path = 2;
+  string token = 3;
+  bytes content = 4;
+  // The node's upload size limit in bytes; zero uses the node's default.
+  uint64 max_bytes = 5;
+}
+
+message UploadFileResponse {
+  FileEntry entry = 1;
+}
+
+// --- Backups ---------------------------------------------------------------
+
+enum BackupStatus {
+  BACKUP_STATUS_UNSPECIFIED = 0;
+  BACKUP_STATUS_IN_PROGRESS = 1;
+  BACKUP_STATUS_SUCCESSFUL = 2;
+  BACKUP_STATUS_FAILED = 3;
+}
+
+// Where a backup archive is stored. `schema` is `node_local`, `s3`, or an
+// extension-registered adapter name.
+message BackupStore {
+  string schema = 1;
+  map<string, string> configuration = 2;
+  // The archive key or path inside the store; for a create the node may fill
+  // it in when empty.
+  string location = 3;
+}
+
+message CreateBackupRequest {
+  string provider_id = 1;
+  string backup_id = 2;
+  string name = 3;
+  repeated string ignored_files = 4;
+  bool include_configuration = 5;
+  bytes configuration = 6;
+  BackupStore store = 7;
+}
+
+// One step or the final outcome of a backup run. The stream ends with
+// `completed` or `failed`.
+message BackupProgress {
+  message Step {
+    string message = 1;
+    optional uint32 percent = 2;
+  }
+
+  message Completed {
+    string backup_id = 1;
+    BackupStatus status = 2;
+    uint64 size_bytes = 3;
+    string checksum = 4;
+    string location = 5;
+    int64 completed_at_unix_ms = 6;
+  }
+
+  message Failed {
+    string backup_id = 1;
+    string error = 2;
+  }
+
+  oneof event {
+    Step step = 1;
+    Completed completed = 2;
+    Failed failed = 3;
+  }
+}
+
+message DeleteBackupRequest {
+  string provider_id = 1;
+  string backup_id = 2;
+  BackupStore store = 3;
+}
+
+message DeleteBackupResponse {}

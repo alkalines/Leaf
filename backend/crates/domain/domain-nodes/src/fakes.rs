@@ -7,8 +7,9 @@ use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
 
 use crate::gateway::{
-    CloneSpec, ConsoleFrame, InstanceRequest, InstanceStats, MediaEntry, MigrateSpec, NodeGateway,
-    NodeGatewayParity, NodeInfo, NodeStats, PowerAction,
+    BackupArchive, BackupStore, CloneSpec, ConsoleFrame, CreateBackupSpec, FileContent, FileEntry,
+    InstanceRequest, InstanceStats, MediaEntry, MigrateSpec, NodeGateway, NodeGatewayParity,
+    NodeInfo, NodeStats, PowerAction,
 };
 use crate::node::Node;
 use crate::repository::NodeRepository;
@@ -523,5 +524,280 @@ impl NodeGatewayParity for FakeNodeGateway {
                 .clone(),
             stderr: String::new(),
         })
+    }
+
+    async fn list_files(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        path: &str,
+    ) -> Result<Vec<FileEntry>, DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!("list_files {provider_id} {path}"));
+        Ok(Vec::new())
+    }
+
+    async fn search_files(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        path: &str,
+        pattern: &str,
+    ) -> Result<Vec<FileEntry>, DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!("search_files {provider_id} {path} {pattern}"));
+        Ok(Vec::new())
+    }
+
+    async fn read_file(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        path: &str,
+        _max_bytes: u64,
+    ) -> Result<FileContent, DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!("read_file {provider_id} {path}"));
+        Ok(FileContent {
+            content: Vec::new(),
+            entry: fake_file_entry(path, "file", 0, "644", true),
+        })
+    }
+
+    async fn write_file(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        path: &str,
+        content: &[u8],
+    ) -> Result<FileEntry, DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!("write_file {provider_id} {path}"));
+        Ok(fake_file_entry(
+            path,
+            "file",
+            u64::try_from(content.len()).unwrap_or(u64::MAX),
+            "644",
+            true,
+        ))
+    }
+
+    async fn create_directory(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        path: &str,
+    ) -> Result<FileEntry, DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!("create_directory {provider_id} {path}"));
+        Ok(fake_file_entry(path, "directory", 0, "755", false))
+    }
+
+    async fn rename_file(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        source: &str,
+        destination: &str,
+    ) -> Result<FileEntry, DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!("rename_file {provider_id} {source} {destination}"));
+        Ok(fake_file_entry(destination, "file", 0, "644", true))
+    }
+
+    async fn copy_file(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        source: &str,
+        destination: &str,
+    ) -> Result<FileEntry, DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!("copy_file {provider_id} {source} {destination}"));
+        Ok(fake_file_entry(destination, "file", 0, "644", true))
+    }
+
+    async fn delete_files(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        paths: &[String],
+    ) -> Result<Vec<String>, DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!("delete_files {provider_id} {}", paths.join(",")));
+        Ok(paths.to_vec())
+    }
+
+    async fn chmod_file(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        path: &str,
+        permissions: &str,
+    ) -> Result<FileEntry, DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!("chmod_file {provider_id} {path} {permissions}"));
+        Ok(fake_file_entry(path, "file", 0, permissions, true))
+    }
+
+    async fn compress_files(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        destination: &str,
+        sources: &[String],
+        format: &str,
+    ) -> Result<FileEntry, DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!(
+            "compress_files {provider_id} {destination} {} {format}",
+            sources.join(",")
+        ));
+        Ok(fake_file_entry(destination, "file", 0, "644", true))
+    }
+
+    async fn decompress_file(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        source: &str,
+        destination: &str,
+    ) -> Result<Vec<FileEntry>, DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!(
+            "decompress_file {provider_id} {source} {destination}"
+        ));
+        Ok(Vec::new())
+    }
+
+    async fn pull_file(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        url: &str,
+        directory: &str,
+        filename: &str,
+        header: &str,
+    ) -> Result<FileEntry, DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!(
+            "pull_file {provider_id} {url} {directory} {filename} {header}"
+        ));
+        let path = if directory == "/" {
+            format!("/{filename}")
+        } else {
+            format!("{directory}/{filename}")
+        };
+        Ok(fake_file_entry(&path, "file", 0, "644", true))
+    }
+
+    async fn download_file(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        path: &str,
+        token: &str,
+    ) -> Result<Vec<u8>, DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!("download_file {provider_id} {path} {token}"));
+        Ok(Vec::new())
+    }
+
+    async fn upload_file(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        path: &str,
+        content: &[u8],
+        token: &str,
+        _max_bytes: u64,
+    ) -> Result<FileEntry, DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!("upload_file {provider_id} {path} {token}"));
+        Ok(fake_file_entry(
+            path,
+            "file",
+            u64::try_from(content.len()).unwrap_or(u64::MAX),
+            "644",
+            true,
+        ))
+    }
+
+    async fn create_backup(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        spec: &CreateBackupSpec,
+    ) -> Result<BackupArchive, DomainError> {
+        self.ensure_known(node)?;
+        if let Some(reason) = self.refusal() {
+            return Err(DomainError::unavailable(reason));
+        }
+        self.record(format!(
+            "create_backup {provider_id} {} {}",
+            spec.backup_id, spec.store.schema
+        ));
+        Ok(BackupArchive {
+            backup_id: spec.backup_id.clone(),
+            status: "successful".to_owned(),
+            size_bytes: u64::try_from(spec.configuration.len()).unwrap_or(u64::MAX),
+            checksum: "fake-checksum".to_owned(),
+            location: if spec.store.location.is_empty() {
+                format!("/backups/{}.tar.gz", spec.backup_id)
+            } else {
+                spec.store.location.clone()
+            },
+            completed_at_unix_ms: 0,
+        })
+    }
+
+    async fn delete_backup(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        backup_id: &str,
+        store: &BackupStore,
+    ) -> Result<(), DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!(
+            "delete_backup {provider_id} {backup_id} {} {}",
+            store.schema, store.location
+        ));
+        Ok(())
+    }
+
+    async fn restore_backup_from_store(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        backup_id: &str,
+        store: &BackupStore,
+        truncate: bool,
+    ) -> Result<(), DomainError> {
+        self.ensure_known(node)?;
+        self.record(format!(
+            "restore_backup_from_store {provider_id} {backup_id} {} {} truncate={truncate}",
+            store.schema, store.location
+        ));
+        Ok(())
+    }
+}
+
+/// Build a file entry for a fake gateway response.
+fn fake_file_entry(
+    path: &str,
+    kind: &str,
+    size_bytes: u64,
+    permissions: &str,
+    editable: bool,
+) -> FileEntry {
+    FileEntry {
+        path: path.to_owned(),
+        name: path.rsplit('/').next().unwrap_or(path).to_owned(),
+        kind: kind.to_owned(),
+        size_bytes,
+        permissions: permissions.to_owned(),
+        modified_at_unix_ms: 0,
+        editable,
     }
 }

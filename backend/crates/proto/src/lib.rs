@@ -200,6 +200,7 @@ mod tests {
                 "Resize",
                 "Migrate",
                 "MigrateDisk",
+                "CancelTransfer",
                 "SetHostname",
                 "SetRootPassword",
                 "RestoreBackup",
@@ -216,6 +217,22 @@ mod tests {
                 "ListPassthroughDevices",
                 "AttachPassthroughDevice",
                 "DetachPassthroughDevice",
+                "ListFiles",
+                "SearchFiles",
+                "ReadFile",
+                "WriteFile",
+                "CreateDirectory",
+                "RenameFile",
+                "CopyFile",
+                "DeleteFiles",
+                "ChmodFile",
+                "CompressFiles",
+                "DecompressFile",
+                "PullFile",
+                "DownloadFile",
+                "UploadFile",
+                "CreateBackup",
+                "DeleteBackup",
                 "ExecInstance",
             ]
         );
@@ -269,6 +286,7 @@ mod tests {
                 ("Resize", true, false),
                 ("Migrate", true, false),
                 ("MigrateDisk", false, false),
+                ("CancelTransfer", false, false),
                 ("SetHostname", false, false),
                 ("SetRootPassword", false, false),
                 ("RestoreBackup", false, false),
@@ -285,6 +303,22 @@ mod tests {
                 ("ListPassthroughDevices", false, false),
                 ("AttachPassthroughDevice", false, false),
                 ("DetachPassthroughDevice", false, false),
+                ("ListFiles", false, false),
+                ("SearchFiles", false, false),
+                ("ReadFile", false, false),
+                ("WriteFile", false, false),
+                ("CreateDirectory", false, false),
+                ("RenameFile", false, false),
+                ("CopyFile", false, false),
+                ("DeleteFiles", false, false),
+                ("ChmodFile", false, false),
+                ("CompressFiles", false, false),
+                ("DecompressFile", false, false),
+                ("PullFile", false, false),
+                ("DownloadFile", false, false),
+                ("UploadFile", false, false),
+                ("CreateBackup", true, false),
+                ("DeleteBackup", false, false),
                 ("ExecInstance", false, false),
             ]
         );
@@ -318,5 +352,90 @@ mod tests {
 
         client::<tonic::transport::Channel>(std::marker::PhantomData);
         server::<u8>(std::marker::PhantomData);
+    }
+
+    #[test]
+    fn file_operations_round_trip() {
+        round_trip(&v1::ListFilesRequest {
+            provider_id: "abc".to_owned(),
+            path: "/".to_owned(),
+        });
+        round_trip(&v1::FileEntry {
+            path: "/server.properties".to_owned(),
+            name: "server.properties".to_owned(),
+            kind: v1::FileKind::File as i32,
+            size_bytes: 42,
+            permissions: "644".to_owned(),
+            modified_at_unix_ms: 1_766_000_000_000,
+            editable: true,
+        });
+        round_trip(&v1::ReadFileResponse {
+            content: b"motd=hello\n".to_vec(),
+            entry: Some(v1::FileEntry {
+                path: "/server.properties".to_owned(),
+                name: "server.properties".to_owned(),
+                kind: v1::FileKind::File as i32,
+                size_bytes: 11,
+                permissions: "644".to_owned(),
+                modified_at_unix_ms: 0,
+                editable: true,
+            }),
+        });
+        round_trip(&v1::DeleteFilesRequest {
+            provider_id: "abc".to_owned(),
+            paths: vec!["/logs/*.log".to_owned()],
+        });
+        round_trip(&v1::UploadFileRequest {
+            provider_id: "abc".to_owned(),
+            path: "/upload.txt".to_owned(),
+            token: "signed-token".to_owned(),
+            content: b"hello".to_vec(),
+            max_bytes: 1024,
+        });
+    }
+
+    #[test]
+    fn backup_operations_round_trip() {
+        round_trip(&v1::BackupStore {
+            schema: "s3".to_owned(),
+            configuration: [("bucket".to_owned(), "backups".to_owned())]
+                .into_iter()
+                .collect(),
+            location: "backups/server-1.tar.gz".to_owned(),
+        });
+        round_trip(&v1::CreateBackupRequest {
+            provider_id: "abc".to_owned(),
+            backup_id: "backup-1".to_owned(),
+            name: "nightly".to_owned(),
+            ignored_files: vec!["*.log".to_owned()],
+            include_configuration: true,
+            configuration: b"{}".to_vec(),
+            store: Some(v1::BackupStore {
+                schema: "node_local".to_owned(),
+                configuration: std::collections::HashMap::new(),
+                location: String::new(),
+            }),
+        });
+        round_trip(&v1::BackupProgress {
+            event: Some(v1::backup_progress::Event::Completed(
+                v1::backup_progress::Completed {
+                    backup_id: "backup-1".to_owned(),
+                    status: v1::BackupStatus::Successful as i32,
+                    size_bytes: 2048,
+                    checksum: "sha256:abc".to_owned(),
+                    location: "/backups/backup-1.tar.gz".to_owned(),
+                    completed_at_unix_ms: 1_766_000_000_000,
+                },
+            )),
+        });
+        round_trip(&v1::DeleteBackupRequest {
+            provider_id: "abc".to_owned(),
+            backup_id: "backup-1".to_owned(),
+            store: Some(v1::BackupStore {
+                schema: "node_local".to_owned(),
+                configuration: std::collections::HashMap::new(),
+                location: "/backups/backup-1.tar.gz".to_owned(),
+            }),
+        });
     }
 }

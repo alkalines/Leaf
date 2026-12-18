@@ -5,6 +5,8 @@
 
 use std::collections::BTreeMap;
 
+use agent_core::backups::{BackupArchive, BackupStatus, BackupStore};
+use agent_core::files::{FileEntry as CoreFileEntry, FileError, FileKind};
 use agent_core::{InstanceKind, InstanceSpec, InstanceState, PowerAction};
 use leaf_kernel::error::DomainError;
 use leaf_proto::agent::v1;
@@ -117,6 +119,83 @@ pub fn status_from_error(error: &DomainError) -> tonic::Status {
     }
 }
 
+/// The protocol form of a file entry kind.
+#[must_use]
+pub fn file_kind_to_proto(kind: FileKind) -> v1::FileKind {
+    match kind {
+        FileKind::File => v1::FileKind::File,
+        FileKind::Directory => v1::FileKind::Directory,
+        FileKind::Symlink => v1::FileKind::Symlink,
+    }
+}
+
+/// The protocol form of a file entry.
+#[must_use]
+pub fn file_entry_to_proto(entry: CoreFileEntry) -> v1::FileEntry {
+    v1::FileEntry {
+        path: entry.path,
+        name: entry.name,
+        kind: file_kind_to_proto(entry.kind) as i32,
+        size_bytes: entry.size_bytes,
+        permissions: entry.permissions,
+        modified_at_unix_ms: entry.modified_at_unix_ms,
+        editable: entry.editable,
+    }
+}
+
+/// The protocol form of a backup status.
+#[must_use]
+pub fn backup_status_to_proto(status: BackupStatus) -> v1::BackupStatus {
+    match status {
+        BackupStatus::InProgress => v1::BackupStatus::InProgress,
+        BackupStatus::Successful => v1::BackupStatus::Successful,
+        BackupStatus::Failed => v1::BackupStatus::Failed,
+    }
+}
+
+/// The completion event a finished backup reports.
+#[must_use]
+pub fn backup_completed_to_proto(archive: BackupArchive) -> v1::backup_progress::Completed {
+    v1::backup_progress::Completed {
+        backup_id: archive.backup_id,
+        status: backup_status_to_proto(archive.status) as i32,
+        size_bytes: archive.size_bytes,
+        checksum: archive.checksum,
+        location: archive.location,
+        completed_at_unix_ms: archive.completed_at_unix_ms,
+    }
+}
+
+/// Read a backup store descriptor off the wire.
+///
+/// # Errors
+///
+/// Returns [`DomainError::Validation`] when the schema is blank.
+pub fn backup_store_from_proto(store: &v1::BackupStore) -> Result<BackupStore, DomainError> {
+    let configuration = store
+        .configuration
+        .iter()
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    BackupStore::new(store.schema.clone(), configuration, store.location.clone())
+}
+
+/// Map a file failure onto the status the panel receives.
+#[must_use]
+pub fn status_from_file_error(error: &FileError) -> tonic::Status {
+    match error {
+        FileError::InvalidPath(_) | FileError::InvalidPermissions(_) => {
+            tonic::Status::invalid_argument(error.to_string())
+        }
+        FileError::NotFound(_) => tonic::Status::not_found(error.to_string()),
+        FileError::AlreadyExists(_) => tonic::Status::already_exists(error.to_string()),
+        FileError::NotEditable(_) => tonic::Status::failed_precondition(error.to_string()),
+        FileError::TooLarge(_) => tonic::Status::resource_exhausted(error.to_string()),
+        FileError::TransferRefused(_) => tonic::Status::permission_denied(error.to_string()),
+        FileError::Unsupported(_) => tonic::Status::unimplemented(error.to_string()),
+        FileError::Provider(_) => tonic::Status::internal(error.to_string()),
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,5 +268,59 @@ mod tests {
         unique.dedup();
 
         assert_eq!(unique.len(), codes.len(), "{codes:?}");
+    }
+
+    #[test]
+    fn every_file_error_maps_to_a_distinct_status() {
+        let codes: Vec<tonic::Code> = [
+            FileError::InvalidPath("/../x".to_owned()),
+            FileError::NotFound("/x".to_owned()),
+            FileError::AlreadyExists("/x".to_owned()),
+            FileError::NotEditable("/x".to_owned()),
+            FileError::TooLarge("x".to_owned()),
+            FileError::TransferRefused("expired".to_owned()),
+            FileError::Unsupported("file write"),
+            FileError::Provider("disk full".to_owned()),
+        ]
+        .iter()
+        .map(|error| status_from_file_error(error).code())
+        .collect();
+
+        let mut unique: Vec<String> = codes.iter().map(ToString::to_string).collect();
+        unique.sort_unstable();
+        unique.dedup();
+
+        assert_eq!(unique.len(), codes.len(), "{codes:?}");
+    }
+
+    #[test]
+    fn a_blank_backup_store_schema_is_refused() {
+        let error = backup_store_from_proto(&v1::BackupStore {
+            schema: " ".to_owned(),
+            configuration: std::collections::HashMap::new(),
+            location: String::new(),
+        })
+        .expect_err("a store needs a schema");
+
+        assert!(
+            matches!(error, DomainError::Validation { field, .. } if field == "schema"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn backup_store_configuration_crosses_the_wire() {
+        let store = backup_store_from_proto(&v1::BackupStore {
+            schema: "s3".to_owned(),
+            configuration: [("bucket".to_owned(), "backups".to_owned())]
+                .into_iter()
+                .collect(),
+            location: "server-1/backup-1.tar.gz".to_owned(),
+        })
+        .expect("a valid store");
+
+        assert_eq!(store.schema(), "s3");
+        assert_eq!(store.configuration()["bucket"], "backups");
+        assert_eq!(store.location(), "server-1/backup-1.tar.gz");
     }
 }

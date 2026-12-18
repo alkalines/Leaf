@@ -5,6 +5,7 @@
 //! agent goes away, so a node restart is invisible to the service layer.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -174,7 +175,22 @@ impl AgentPool {
     pub(crate) async fn call<T, F, Fut>(&self, node: NodeId, call: F) -> Result<T, DomainError>
     where
         F: Fn(NodeAgentClient<Channel>) -> Fut,
-        Fut: std::future::Future<Output = Result<T, tonic::Status>>,
+        Fut: Future<Output = Result<T, tonic::Status>>,
+    {
+        self.call_mapped(node, call, unavailable).await
+    }
+
+    /// Run a call like [`call`](Self::call), mapping a non-retryable status
+    /// through `map` so a caller keeps the agent's error kind.
+    pub(crate) async fn call_mapped<T, F, Fut>(
+        &self,
+        node: NodeId,
+        call: F,
+        map: impl Fn(NodeId, &tonic::Status) -> DomainError,
+    ) -> Result<T, DomainError>
+    where
+        F: Fn(NodeAgentClient<Channel>) -> Fut,
+        Fut: Future<Output = Result<T, tonic::Status>>,
     {
         let client = self.client(node).await?;
 
@@ -183,11 +199,9 @@ impl AgentPool {
             Err(status) if retryable(&status) => {
                 self.forget(node).await;
                 let client = self.client(node).await?;
-                call(client)
-                    .await
-                    .map_err(|error| unavailable(node, &error))
+                call(client).await.map_err(|error| map(node, &error))
             }
-            Err(status) => Err(unavailable(node, &status)),
+            Err(status) => Err(map(node, &status)),
         }
     }
 }

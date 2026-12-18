@@ -3,9 +3,10 @@
 
 use async_trait::async_trait;
 use domain_nodes::gateway::{
-    BandwidthCounters, CloneSpec, DiskResizeOutcome, FirewallRuleSpec, MediaEntry, MigrateDiskSpec,
-    MigrateSpec, NodeGatewayParity, OrphanedDiskInfo, PassthroughDeviceInfo, PoolInfo,
-    RaidArrayInfo, SmartDiskInfo, VncSessionInfo, VolumeInfo,
+    BackupArchive, BackupStore, BandwidthCounters, CloneSpec, CreateBackupSpec, DiskResizeOutcome,
+    FileContent, FileEntry, FirewallRuleSpec, MediaEntry, MigrateDiskSpec, MigrateSpec,
+    NodeGatewayParity, OrphanedDiskInfo, PassthroughDeviceInfo, PoolInfo, RaidArrayInfo,
+    SmartDiskInfo, VncSessionInfo, VolumeInfo,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
@@ -44,6 +45,48 @@ macro_rules! parity_stream {
                         .map(tonic::Response::into_inner)
                 }
             })
+            .await
+    }};
+}
+
+/// Run one unary RPC with a retry, mapping failures through `map`.
+macro_rules! parity_call_mapped {
+    ($self:ident, $node:ident, $request:expr, $method:ident, $map:path) => {{
+        let request = $request;
+        $self
+            .call_mapped(
+                $node,
+                |mut client| {
+                    let request = request.clone();
+                    async move {
+                        NodeAgentClient::$method(&mut client, request)
+                            .await
+                            .map(tonic::Response::into_inner)
+                    }
+                },
+                $map,
+            )
+            .await
+    }};
+}
+
+/// Start one server-streaming RPC with a retry, mapping failures through `map`.
+macro_rules! parity_stream_mapped {
+    ($self:ident, $node:ident, $request:expr, $method:ident, $map:path) => {{
+        let request = $request;
+        $self
+            .call_mapped(
+                $node,
+                |mut client| {
+                    let request = request.clone();
+                    async move {
+                        NodeAgentClient::$method(&mut client, request)
+                            .await
+                            .map(tonic::Response::into_inner)
+                    }
+                },
+                $map,
+            )
             .await
     }};
 }
@@ -609,6 +652,9 @@ impl NodeGatewayParity for AgentPool {
         let request = v1::RestoreBackupRequest {
             provider_id: provider_id.to_owned(),
             archive: archive.to_owned(),
+            truncate: false,
+            backup_id: String::new(),
+            store: None,
         };
         parity_call!(self, node, request, restore_backup).map(|_response| ())
     }
@@ -671,6 +717,328 @@ impl NodeGatewayParity for AgentPool {
             stderr: response.stderr,
         })
     }
+
+    async fn list_files(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        path: &str,
+    ) -> Result<Vec<FileEntry>, DomainError> {
+        let request = v1::ListFilesRequest {
+            provider_id: provider_id.to_owned(),
+            path: path.to_owned(),
+        };
+        let response = parity_call_mapped!(self, node, request, list_files, file_error)?;
+        Ok(response
+            .entries
+            .into_iter()
+            .map(|entry| file_entry_from_proto(Some(entry)))
+            .collect())
+    }
+
+    async fn search_files(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        path: &str,
+        pattern: &str,
+    ) -> Result<Vec<FileEntry>, DomainError> {
+        let request = v1::SearchFilesRequest {
+            provider_id: provider_id.to_owned(),
+            path: path.to_owned(),
+            pattern: pattern.to_owned(),
+        };
+        let response = parity_call_mapped!(self, node, request, search_files, file_error)?;
+        Ok(response
+            .entries
+            .into_iter()
+            .map(|entry| file_entry_from_proto(Some(entry)))
+            .collect())
+    }
+
+    async fn read_file(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        path: &str,
+        max_bytes: u64,
+    ) -> Result<FileContent, DomainError> {
+        let request = v1::ReadFileRequest {
+            provider_id: provider_id.to_owned(),
+            path: path.to_owned(),
+            max_bytes,
+        };
+        let response = parity_call_mapped!(self, node, request, read_file, file_error)?;
+        Ok(FileContent {
+            content: response.content,
+            entry: file_entry_from_proto(response.entry),
+        })
+    }
+
+    async fn write_file(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        path: &str,
+        content: &[u8],
+    ) -> Result<FileEntry, DomainError> {
+        let request = v1::WriteFileRequest {
+            provider_id: provider_id.to_owned(),
+            path: path.to_owned(),
+            content: content.to_vec(),
+        };
+        let response = parity_call_mapped!(self, node, request, write_file, file_error)?;
+        Ok(file_entry_from_proto(response.entry))
+    }
+
+    async fn create_directory(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        path: &str,
+    ) -> Result<FileEntry, DomainError> {
+        let request = v1::CreateDirectoryRequest {
+            provider_id: provider_id.to_owned(),
+            path: path.to_owned(),
+        };
+        let response = parity_call_mapped!(self, node, request, create_directory, file_error)?;
+        Ok(file_entry_from_proto(response.entry))
+    }
+
+    async fn rename_file(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        source: &str,
+        destination: &str,
+    ) -> Result<FileEntry, DomainError> {
+        let request = v1::RenameFileRequest {
+            provider_id: provider_id.to_owned(),
+            source: source.to_owned(),
+            destination: destination.to_owned(),
+        };
+        let response = parity_call_mapped!(self, node, request, rename_file, file_error)?;
+        Ok(file_entry_from_proto(response.entry))
+    }
+
+    async fn copy_file(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        source: &str,
+        destination: &str,
+    ) -> Result<FileEntry, DomainError> {
+        let request = v1::CopyFileRequest {
+            provider_id: provider_id.to_owned(),
+            source: source.to_owned(),
+            destination: destination.to_owned(),
+        };
+        let response = parity_call_mapped!(self, node, request, copy_file, file_error)?;
+        Ok(file_entry_from_proto(response.entry))
+    }
+
+    async fn delete_files(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        paths: &[String],
+    ) -> Result<Vec<String>, DomainError> {
+        let request = v1::DeleteFilesRequest {
+            provider_id: provider_id.to_owned(),
+            paths: paths.to_vec(),
+        };
+        let response = parity_call_mapped!(self, node, request, delete_files, file_error)?;
+        Ok(response.deleted)
+    }
+
+    async fn chmod_file(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        path: &str,
+        permissions: &str,
+    ) -> Result<FileEntry, DomainError> {
+        let request = v1::ChmodFileRequest {
+            provider_id: provider_id.to_owned(),
+            path: path.to_owned(),
+            permissions: permissions.to_owned(),
+        };
+        let response = parity_call_mapped!(self, node, request, chmod_file, file_error)?;
+        Ok(file_entry_from_proto(response.entry))
+    }
+
+    async fn compress_files(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        destination: &str,
+        sources: &[String],
+        format: &str,
+    ) -> Result<FileEntry, DomainError> {
+        let request = v1::CompressFilesRequest {
+            provider_id: provider_id.to_owned(),
+            destination: destination.to_owned(),
+            sources: sources.to_vec(),
+            format: format.to_owned(),
+        };
+        let response = parity_call_mapped!(self, node, request, compress_files, file_error)?;
+        Ok(file_entry_from_proto(response.entry))
+    }
+
+    async fn decompress_file(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        source: &str,
+        destination: &str,
+    ) -> Result<Vec<FileEntry>, DomainError> {
+        let request = v1::DecompressFileRequest {
+            provider_id: provider_id.to_owned(),
+            source: source.to_owned(),
+            destination: destination.to_owned(),
+        };
+        let response = parity_call_mapped!(self, node, request, decompress_file, file_error)?;
+        Ok(response
+            .entries
+            .into_iter()
+            .map(|entry| file_entry_from_proto(Some(entry)))
+            .collect())
+    }
+
+    async fn pull_file(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        url: &str,
+        directory: &str,
+        filename: &str,
+        header: &str,
+    ) -> Result<FileEntry, DomainError> {
+        let request = v1::PullFileRequest {
+            provider_id: provider_id.to_owned(),
+            url: url.to_owned(),
+            directory: directory.to_owned(),
+            filename: filename.to_owned(),
+            header: header.to_owned(),
+        };
+        let response = parity_call_mapped!(self, node, request, pull_file, file_error)?;
+        Ok(file_entry_from_proto(response.entry))
+    }
+
+    async fn download_file(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        path: &str,
+        token: &str,
+    ) -> Result<Vec<u8>, DomainError> {
+        let request = v1::DownloadFileRequest {
+            provider_id: provider_id.to_owned(),
+            path: path.to_owned(),
+            token: token.to_owned(),
+        };
+        let response = parity_call_mapped!(self, node, request, download_file, file_error)?;
+        Ok(response.content)
+    }
+
+    async fn upload_file(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        path: &str,
+        content: &[u8],
+        token: &str,
+        max_bytes: u64,
+    ) -> Result<FileEntry, DomainError> {
+        let request = v1::UploadFileRequest {
+            provider_id: provider_id.to_owned(),
+            path: path.to_owned(),
+            token: token.to_owned(),
+            content: content.to_vec(),
+            max_bytes,
+        };
+        let response = parity_call_mapped!(self, node, request, upload_file, file_error)?;
+        Ok(file_entry_from_proto(response.entry))
+    }
+
+    async fn create_backup(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        spec: &CreateBackupSpec,
+    ) -> Result<BackupArchive, DomainError> {
+        let request = v1::CreateBackupRequest {
+            provider_id: provider_id.to_owned(),
+            backup_id: spec.backup_id.clone(),
+            name: spec.name.clone(),
+            ignored_files: spec.ignored_files.clone(),
+            include_configuration: spec.include_configuration,
+            configuration: spec.configuration.clone(),
+            store: Some(store_to_proto(&spec.store)),
+        };
+        let mut stream = parity_stream_mapped!(self, node, request, create_backup, backup_error)?;
+        while let Some(message) = stream
+            .message()
+            .await
+            .map_err(|status| unavailable(node, &status))?
+        {
+            match message.event {
+                Some(v1::backup_progress::Event::Completed(completed)) => {
+                    return Ok(BackupArchive {
+                        backup_id: completed.backup_id,
+                        status: backup_status_from_proto(completed.status),
+                        size_bytes: completed.size_bytes,
+                        checksum: completed.checksum,
+                        location: completed.location,
+                        completed_at_unix_ms: completed.completed_at_unix_ms,
+                    });
+                }
+                Some(v1::backup_progress::Event::Failed(failure)) => {
+                    return Err(DomainError::unavailable(format!(
+                        "node {node}: {}",
+                        failure.error
+                    )));
+                }
+                Some(v1::backup_progress::Event::Step(_)) | None => {}
+            }
+        }
+        Err(DomainError::unavailable(format!(
+            "node {node}: the backup stream ended without an outcome"
+        )))
+    }
+
+    async fn delete_backup(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        backup_id: &str,
+        store: &BackupStore,
+    ) -> Result<(), DomainError> {
+        let request = v1::DeleteBackupRequest {
+            provider_id: provider_id.to_owned(),
+            backup_id: backup_id.to_owned(),
+            store: Some(store_to_proto(store)),
+        };
+        parity_call_mapped!(self, node, request, delete_backup, backup_error).map(|_response| ())
+    }
+
+    async fn restore_backup_from_store(
+        &self,
+        node: NodeId,
+        provider_id: &str,
+        backup_id: &str,
+        store: &BackupStore,
+        truncate: bool,
+    ) -> Result<(), DomainError> {
+        let request = v1::RestoreBackupRequest {
+            provider_id: provider_id.to_owned(),
+            archive: String::new(),
+            truncate,
+            backup_id: backup_id.to_owned(),
+            store: Some(store_to_proto(store)),
+        };
+        parity_call_mapped!(self, node, request, restore_backup, backup_error).map(|_response| ())
+    }
 }
 
 fn media_kind_from_name(kind: &str) -> Result<i32, DomainError> {
@@ -722,5 +1090,132 @@ fn volume_from_proto(volume: Option<v1::VolumeInfo>) -> VolumeInfo {
             size_gb: 0,
             attached_to: None,
         },
+    }
+}
+
+/// Map a file-operation status back into the panel's domain error.
+fn file_error(node: NodeId, status: &tonic::Status) -> DomainError {
+    match status.code() {
+        tonic::Code::InvalidArgument => {
+            DomainError::validation("path", status.message().to_owned())
+        }
+        tonic::Code::NotFound => DomainError::not_found("file"),
+        tonic::Code::AlreadyExists | tonic::Code::FailedPrecondition => {
+            DomainError::conflict(status.message().to_owned())
+        }
+        tonic::Code::ResourceExhausted => {
+            DomainError::validation("content", status.message().to_owned())
+        }
+        tonic::Code::PermissionDenied => DomainError::Forbidden,
+        tonic::Code::Unimplemented => DomainError::unsupported(status.message().to_owned()),
+        _ => unavailable(node, status),
+    }
+}
+
+/// Map a backup-operation status back into the panel's domain error.
+fn backup_error(node: NodeId, status: &tonic::Status) -> DomainError {
+    match status.code() {
+        tonic::Code::InvalidArgument => {
+            DomainError::validation("backup", status.message().to_owned())
+        }
+        tonic::Code::NotFound => DomainError::not_found("backup"),
+        tonic::Code::FailedPrecondition => DomainError::conflict(status.message().to_owned()),
+        tonic::Code::Unimplemented => DomainError::unsupported(status.message().to_owned()),
+        _ => unavailable(node, status),
+    }
+}
+
+fn file_kind_from_proto(kind: i32) -> String {
+    match v1::FileKind::try_from(kind) {
+        Ok(v1::FileKind::File) => "file".to_owned(),
+        Ok(v1::FileKind::Directory) => "directory".to_owned(),
+        Ok(v1::FileKind::Symlink) => "symlink".to_owned(),
+        _ => "unknown".to_owned(),
+    }
+}
+
+fn file_entry_from_proto(entry: Option<v1::FileEntry>) -> FileEntry {
+    let entry = entry.unwrap_or_default();
+    FileEntry {
+        path: entry.path,
+        name: entry.name,
+        kind: file_kind_from_proto(entry.kind),
+        size_bytes: entry.size_bytes,
+        permissions: entry.permissions,
+        modified_at_unix_ms: entry.modified_at_unix_ms,
+        editable: entry.editable,
+    }
+}
+
+fn backup_status_from_proto(status: i32) -> String {
+    match v1::BackupStatus::try_from(status) {
+        Ok(v1::BackupStatus::InProgress) => "in_progress".to_owned(),
+        Ok(v1::BackupStatus::Successful) => "successful".to_owned(),
+        Ok(v1::BackupStatus::Failed) => "failed".to_owned(),
+        _ => "unknown".to_owned(),
+    }
+}
+
+fn store_to_proto(store: &BackupStore) -> v1::BackupStore {
+    v1::BackupStore {
+        schema: store.schema.clone(),
+        configuration: store
+            .configuration
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
+        location: store.location.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_statuses_map_to_distinct_domain_errors() {
+        let node = NodeId::new();
+        let errors: Vec<DomainError> = [
+            tonic::Status::invalid_argument("bad path"),
+            tonic::Status::not_found("missing"),
+            tonic::Status::already_exists("taken"),
+            tonic::Status::failed_precondition("not editable"),
+            tonic::Status::resource_exhausted("too large"),
+            tonic::Status::permission_denied("expired token"),
+            tonic::Status::unimplemented("file write"),
+        ]
+        .iter()
+        .map(|status| file_error(node, status))
+        .collect();
+
+        assert!(matches!(errors[0], DomainError::Validation { .. }));
+        assert!(matches!(errors[1], DomainError::NotFound { .. }));
+        assert!(matches!(errors[2], DomainError::Conflict(_)));
+        assert!(matches!(errors[3], DomainError::Conflict(_)));
+        assert!(matches!(errors[4], DomainError::Validation { .. }));
+        assert!(matches!(errors[5], DomainError::Forbidden));
+        assert!(matches!(errors[6], DomainError::Unsupported(_)));
+    }
+
+    #[test]
+    fn backup_statuses_map_to_domain_errors() {
+        let node = NodeId::new();
+
+        assert!(matches!(
+            backup_error(node, &tonic::Status::invalid_argument("blank")),
+            DomainError::Validation { .. }
+        ));
+        assert!(matches!(
+            backup_error(node, &tonic::Status::not_found("missing")),
+            DomainError::NotFound { .. }
+        ));
+        assert!(matches!(
+            backup_error(node, &tonic::Status::failed_precondition("busy")),
+            DomainError::Conflict(_)
+        ));
+        assert!(matches!(
+            backup_error(node, &tonic::Status::unimplemented("backups")),
+            DomainError::Unsupported(_)
+        ));
     }
 }

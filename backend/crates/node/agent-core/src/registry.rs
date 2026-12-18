@@ -9,8 +9,10 @@ use std::sync::Arc;
 
 use leaf_kernel::error::DomainError;
 
+use crate::backups::BackupProvider;
 use crate::console::ConsoleProvider;
 use crate::exec::ExecProvider;
+use crate::files::FileProvider;
 use crate::kind::InstanceKind;
 use crate::lifecycle::LifecycleProvider;
 use crate::media::MediaProvider;
@@ -29,6 +31,8 @@ struct Entry {
     console: Option<Arc<dyn ConsoleProvider>>,
     passthrough: Option<Arc<dyn PassthroughProvider>>,
     exec: Option<Arc<dyn ExecProvider>>,
+    files: Option<Arc<dyn FileProvider>>,
+    backups: Option<Arc<dyn BackupProvider>>,
 }
 
 impl Entry {
@@ -83,6 +87,20 @@ impl Entry {
         {
             capabilities.push("exec");
         }
+        if self
+            .files
+            .as_ref()
+            .is_some_and(|provider| provider.supports_files())
+        {
+            capabilities.push("files");
+        }
+        if self
+            .backups
+            .as_ref()
+            .is_some_and(|provider| provider.supports_backups())
+        {
+            capabilities.push("backups");
+        }
         capabilities
     }
 }
@@ -121,6 +139,8 @@ impl ProviderRegistry {
             console: None,
             passthrough: None,
             exec: None,
+            files: None,
+            backups: None,
         })
     }
 
@@ -139,6 +159,8 @@ impl ProviderRegistry {
             + ConsoleProvider
             + PassthroughProvider
             + ExecProvider
+            + FileProvider
+            + BackupProvider
             + 'static,
     {
         let instance: Arc<dyn InstanceProvider> = provider.clone();
@@ -148,7 +170,9 @@ impl ProviderRegistry {
         let network: Arc<dyn NetworkProvider> = provider.clone();
         let console: Arc<dyn ConsoleProvider> = provider.clone();
         let passthrough: Arc<dyn PassthroughProvider> = provider.clone();
-        let exec: Arc<dyn ExecProvider> = provider;
+        let exec: Arc<dyn ExecProvider> = provider.clone();
+        let files: Arc<dyn FileProvider> = provider.clone();
+        let backups: Arc<dyn BackupProvider> = provider;
 
         self.insert(Entry {
             instance,
@@ -159,6 +183,8 @@ impl ProviderRegistry {
             console: Some(console),
             passthrough: Some(passthrough),
             exec: Some(exec),
+            files: Some(files),
+            backups: Some(backups),
         })
     }
 
@@ -370,6 +396,42 @@ impl ProviderRegistry {
             .ok_or_else(|| DomainError::unsupported("exec"))
     }
 
+    /// The file provider that owns an instance.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] when no provider knows the id, and
+    /// [`DomainError::Unsupported`] when it does not serve file operations.
+    pub async fn files_for_instance(
+        &self,
+        id: &ExternalId,
+    ) -> Result<Arc<dyn FileProvider>, DomainError> {
+        let entry = self.entry_for_instance(id).await?;
+        entry
+            .files
+            .clone()
+            .filter(|provider| provider.supports_files())
+            .ok_or_else(|| DomainError::unsupported("files"))
+    }
+
+    /// The backup provider that owns an instance.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::NotFound`] when no provider knows the id, and
+    /// [`DomainError::Unsupported`] when it does not serve backups.
+    pub async fn backups_for_instance(
+        &self,
+        id: &ExternalId,
+    ) -> Result<Arc<dyn BackupProvider>, DomainError> {
+        let entry = self.entry_for_instance(id).await?;
+        entry
+            .backups
+            .clone()
+            .filter(|provider| provider.supports_backups())
+            .ok_or_else(|| DomainError::unsupported("backups"))
+    }
+
     /// Every provider that serves media.
     #[must_use]
     pub fn media_providers(&self) -> Vec<Arc<dyn MediaProvider>> {
@@ -502,6 +564,8 @@ mod tests {
             .expect("free kinds");
 
         let capabilities = registry.capabilities();
+        assert!(capabilities.contains(&"files"), "{capabilities:?}");
+        assert!(capabilities.contains(&"backups"), "{capabilities:?}");
         assert!(capabilities.contains(&"media"), "{capabilities:?}");
         assert!(capabilities.contains(&"storage"), "{capabilities:?}");
         assert!(capabilities.contains(&"lifecycle"), "{capabilities:?}");

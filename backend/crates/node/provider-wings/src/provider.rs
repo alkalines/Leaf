@@ -368,6 +368,8 @@ impl InstanceProvider for WingsProvider {
 }
 
 impl agent_core::ExecProvider for WingsProvider {}
+impl agent_core::FileProvider for WingsProvider {}
+impl agent_core::BackupProvider for WingsProvider {}
 
 #[async_trait]
 impl MediaProvider for WingsProvider {

@@ -4,8 +4,10 @@
 //! Transport-free on purpose: everything here is unit-tested without gRPC, and
 //! `agent-grpc` is the only crate that turns these calls into the protocol.
 
+pub mod backups;
 pub mod console;
 pub mod exec;
+pub mod files;
 pub mod kind;
 pub mod lifecycle;
 pub mod media;
@@ -24,8 +26,16 @@ pub mod testing;
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
 
+pub use backups::{
+    BackupArchive, BackupProgressSink, BackupProvider, BackupStatus, BackupStore,
+    CreateBackupRequest, DeleteBackupRequest, RestoreBackupRequest, STORE_NODE_LOCAL, STORE_S3,
+};
 pub use console::{ConsoleProvider, VncSession};
 pub use exec::{ExecOutput, ExecProvider};
+pub use files::{
+    DEFAULT_READ_LIMIT_BYTES, DEFAULT_UPLOAD_LIMIT_BYTES, FileContent, FileEntry, FileError,
+    FileKind, FileProvider, RootPath,
+};
 pub use kind::InstanceKind;
 pub use lifecycle::{
     CloneRequest, LifecycleProvider, MigrateDiskRequest, MigrateRequest, RebuildRequest,

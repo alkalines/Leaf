@@ -493,6 +493,7 @@ impl NodeAgent for NodeAgentService {
     type CloneStream = crate::parity::ProgressStream;
     type ResizeStream = crate::parity::ProgressStream;
     type MigrateStream = crate::parity::ProgressStream;
+    type CreateBackupStream = crate::parity::BackupStream;
 
     async fn list_media(
         &self,
@@ -774,5 +775,117 @@ impl NodeAgent for NodeAgentService {
         request: tonic::Request<v1::ExecInstanceRequest>,
     ) -> Result<tonic::Response<v1::ExecInstanceResponse>, tonic::Status> {
         self.parity_exec_instance(request.into_inner()).await
+    }
+
+    async fn list_files(
+        &self,
+        request: tonic::Request<v1::ListFilesRequest>,
+    ) -> Result<tonic::Response<v1::ListFilesResponse>, tonic::Status> {
+        self.parity_list_files(request.into_inner()).await
+    }
+
+    async fn search_files(
+        &self,
+        request: tonic::Request<v1::SearchFilesRequest>,
+    ) -> Result<tonic::Response<v1::SearchFilesResponse>, tonic::Status> {
+        self.parity_search_files(request.into_inner()).await
+    }
+
+    async fn read_file(
+        &self,
+        request: tonic::Request<v1::ReadFileRequest>,
+    ) -> Result<tonic::Response<v1::ReadFileResponse>, tonic::Status> {
+        self.parity_read_file(request.into_inner()).await
+    }
+
+    async fn write_file(
+        &self,
+        request: tonic::Request<v1::WriteFileRequest>,
+    ) -> Result<tonic::Response<v1::WriteFileResponse>, tonic::Status> {
+        self.parity_write_file(request.into_inner()).await
+    }
+
+    async fn create_directory(
+        &self,
+        request: tonic::Request<v1::CreateDirectoryRequest>,
+    ) -> Result<tonic::Response<v1::CreateDirectoryResponse>, tonic::Status> {
+        self.parity_create_directory(request.into_inner()).await
+    }
+
+    async fn rename_file(
+        &self,
+        request: tonic::Request<v1::RenameFileRequest>,
+    ) -> Result<tonic::Response<v1::RenameFileResponse>, tonic::Status> {
+        self.parity_rename_file(request.into_inner()).await
+    }
+
+    async fn copy_file(
+        &self,
+        request: tonic::Request<v1::CopyFileRequest>,
+    ) -> Result<tonic::Response<v1::CopyFileResponse>, tonic::Status> {
+        self.parity_copy_file(request.into_inner()).await
+    }
+
+    async fn delete_files(
+        &self,
+        request: tonic::Request<v1::DeleteFilesRequest>,
+    ) -> Result<tonic::Response<v1::DeleteFilesResponse>, tonic::Status> {
+        self.parity_delete_files(request.into_inner()).await
+    }
+
+    async fn chmod_file(
+        &self,
+        request: tonic::Request<v1::ChmodFileRequest>,
+    ) -> Result<tonic::Response<v1::ChmodFileResponse>, tonic::Status> {
+        self.parity_chmod_file(request.into_inner()).await
+    }
+
+    async fn compress_files(
+        &self,
+        request: tonic::Request<v1::CompressFilesRequest>,
+    ) -> Result<tonic::Response<v1::CompressFilesResponse>, tonic::Status> {
+        self.parity_compress_files(request.into_inner()).await
+    }
+
+    async fn decompress_file(
+        &self,
+        request: tonic::Request<v1::DecompressFileRequest>,
+    ) -> Result<tonic::Response<v1::DecompressFileResponse>, tonic::Status> {
+        self.parity_decompress_file(request.into_inner()).await
+    }
+
+    async fn pull_file(
+        &self,
+        request: tonic::Request<v1::PullFileRequest>,
+    ) -> Result<tonic::Response<v1::PullFileResponse>, tonic::Status> {
+        self.parity_pull_file(request.into_inner()).await
+    }
+
+    async fn download_file(
+        &self,
+        request: tonic::Request<v1::DownloadFileRequest>,
+    ) -> Result<tonic::Response<v1::DownloadFileResponse>, tonic::Status> {
+        self.parity_download_file(request.into_inner()).await
+    }
+
+    async fn upload_file(
+        &self,
+        request: tonic::Request<v1::UploadFileRequest>,
+    ) -> Result<tonic::Response<v1::UploadFileResponse>, tonic::Status> {
+        self.parity_upload_file(request.into_inner()).await
+    }
+
+    async fn create_backup(
+        &self,
+        request: tonic::Request<v1::CreateBackupRequest>,
+    ) -> Result<tonic::Response<Self::CreateBackupStream>, tonic::Status> {
+        self.parity_create_backup(request.into_inner()).await
+    }
+
+    async fn delete_backup(
+        &self,
+        request: tonic::Request<v1::DeleteBackupRequest>,
+    ) -> Result<tonic::Response<v1::DeleteBackupResponse>, tonic::Status> {
+        self.parity_delete_backup(request.into_inner()).await
     }
 }

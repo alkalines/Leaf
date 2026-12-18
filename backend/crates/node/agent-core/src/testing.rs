@@ -155,6 +155,8 @@ impl crate::storage::StorageProvider for FakeProvider {}
 impl crate::lifecycle::LifecycleProvider for FakeProvider {}
 impl crate::network::NetworkProvider for FakeProvider {}
 impl crate::console::ConsoleProvider for FakeProvider {}
+impl crate::files::FileProvider for FakeProvider {}
+impl crate::backups::BackupProvider for FakeProvider {}
 impl crate::passthrough::PassthroughProvider for FakeProvider {}
 
 /// A provider built from one shared handle, for tests that need to inspect it
