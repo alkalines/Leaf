@@ -159,6 +159,24 @@ impl ExtensionHost {
         self.extensions.get(id)
     }
 
+    /// Enabled extensions whose declared compatibility excludes
+    /// `target_version`.
+    #[must_use]
+    pub fn incompatible_enabled(&self, target_version: &Version) -> Vec<String> {
+        self.list()
+            .into_iter()
+            .filter(|extension| extension.enabled)
+            .filter(|extension| {
+                extension.manifest.as_ref().is_some_and(|manifest| {
+                    manifest
+                        .incompatibility(target_version, &self.config.api_version)
+                        .is_some()
+                })
+            })
+            .map(|extension| extension.id.to_string())
+            .collect()
+    }
+
     /// Identifiers loaded by the last [`Self::start`].
     #[must_use]
     pub fn loaded(&self) -> &[ExtensionId] {

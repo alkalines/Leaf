@@ -712,13 +712,17 @@ async fn build_state(
         .refresh_panel_settings()
         .await
         .context("loading panel settings")?;
-    let extension_service = build_extension_service(
+    let extension_host = build_extension_host(
         config,
         effective_panel_settings.extension_safe_mode(),
         effective_panel_settings.extension_development_mode(),
         effective_panel_settings.extension_import_size_limit_bytes(),
         Arc::clone(&extensions),
     )?;
+    let extension_host_port: Arc<dyn domain_extensions::ExtensionHostPort> = extension_host.clone();
+    let extension_compatibility: Arc<dyn domain_extensions::ExtensionCompatibility> =
+        extension_host.clone();
+    let extension_service = Arc::new(ExtensionService::new(extension_host_port));
     let networking = Arc::new(NetworkingService::new(
         Arc::new(PgIpPoolRepository::new(connection.clone())),
         Arc::new(PgIpv6SubnetRepository::new(connection.clone())),
@@ -848,14 +852,17 @@ async fn build_state(
     }
 
     let panel = Arc::new(PanelService::new(PanelPorts {
-        host: Arc::new(SystemPanelHost::new(
-            env!("CARGO_PKG_VERSION"),
-            vec![
-                "leaf-api".to_owned(),
-                "leaf-worker".to_owned(),
-                "leaf-agent".to_owned(),
-            ],
-        )),
+        host: Arc::new(
+            SystemPanelHost::new(
+                env!("CARGO_PKG_VERSION"),
+                vec![
+                    "leaf-api".to_owned(),
+                    "leaf-worker".to_owned(),
+                    "leaf-agent".to_owned(),
+                ],
+            )
+            .with_extension_compatibility(extension_compatibility),
+        ),
         updates: Arc::new(HttpUpdateSource::new(config.update_url.clone())),
         certificates: Arc::new(CertificateService::new(
             acme_challenges.clone(),
@@ -1142,6 +1149,7 @@ async fn build_state(
     Ok(state)
 }
 
+#[cfg(test)]
 /// Build the extension host from the configured data directory and register
 /// enabled extensions' contributions in `registry`.
 fn build_extension_service(
@@ -1151,6 +1159,26 @@ fn build_extension_service(
     import_size_limit_bytes: u64,
     registry: Arc<domain_extensions::ExtensionPointRegistry>,
 ) -> anyhow::Result<Arc<ExtensionService>> {
+    let host = build_extension_host(
+        config,
+        safe_mode,
+        development_mode,
+        import_size_limit_bytes,
+        registry,
+    )?;
+    let host_port: Arc<dyn domain_extensions::ExtensionHostPort> = host;
+    Ok(Arc::new(ExtensionService::new(host_port)))
+}
+
+/// Open the extension host from the configured data directory and register
+/// enabled extensions' contributions in `registry`.
+fn build_extension_host(
+    config: &ApiConfig,
+    safe_mode: bool,
+    development_mode: bool,
+    import_size_limit_bytes: u64,
+    registry: Arc<domain_extensions::ExtensionPointRegistry>,
+) -> anyhow::Result<Arc<ExtensionHostAdapter>> {
     let extensions_dir = std::path::Path::new(&config.data_dir).join("extensions");
     let panel_version =
         Version::parse(env!("CARGO_PKG_VERSION")).context("parsing the panel version")?;
@@ -1161,7 +1189,7 @@ fn build_extension_service(
     host_config.limits.max_archive_bytes = import_size_limit_bytes;
     let host =
         ExtensionHostAdapter::open(host_config, registry).context("opening the extension host")?;
-    Ok(Arc::new(ExtensionService::new(Arc::new(host))))
+    Ok(Arc::new(host))
 }
 
 /// Assemble the SSO service over its Postgres-backed adapters.

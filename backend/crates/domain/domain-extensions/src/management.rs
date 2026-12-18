@@ -251,3 +251,19 @@ pub trait ExtensionHostPort: Send + Sync {
         import_size_limit_bytes: u64,
     ) -> Result<(), DomainError>;
 }
+
+/// Reports enabled extensions whose declared compatibility excludes a target
+/// panel version.
+pub trait ExtensionCompatibility: Send + Sync {
+    /// Enabled extensions whose declared compatibility excludes
+    /// `target_version`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`DomainError::Validation`] when `target_version` is not a
+    /// valid version, and propagates host failures.
+    fn incompatible_enabled_extensions(
+        &self,
+        target_version: &str,
+    ) -> Result<Vec<String>, DomainError>;
+}

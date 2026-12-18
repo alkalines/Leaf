@@ -5,7 +5,7 @@ use std::io::Write as _;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use domain_extensions::{ExtensionHostPort, ExtensionPointRegistry};
+use domain_extensions::{ExtensionCompatibility, ExtensionHostPort, ExtensionPointRegistry};
 use leaf_kernel::error::DomainError;
 use plugin_host::archive::sha256_hex;
 use plugin_host::{
@@ -64,6 +64,30 @@ fn versioned_archive(id: &str, version: &str, update_source: Option<&str>) -> Ve
     if let Some(source) = update_source {
         manifest["update_source"] = serde_json::json!(source);
     }
+    let manifest_bytes = serde_json::to_vec_pretty(&manifest).expect("manifest JSON");
+    let mut writer = ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    for (path, bytes) in [
+        ("manifest.json", manifest_bytes.as_slice()),
+        ("extension.wasm", OK_WAT.as_bytes()),
+    ] {
+        writer.start_file(path, options).expect("starts entry");
+        writer.write_all(bytes).expect("writes entry");
+    }
+    writer.finish().expect("finishes archive").into_inner()
+}
+
+fn panel_constrained_archive(id: &str, panel_version: &str) -> Vec<u8> {
+    let manifest = serde_json::json!({
+        "id": id,
+        "name": "Audit",
+        "author": "Leaf",
+        "version": "1.0.0",
+        "description": "Audit extension",
+        "category": "extension",
+        "panel_version": panel_version,
+        "api_version": "^1.0.0"
+    });
     let manifest_bytes = serde_json::to_vec_pretty(&manifest).expect("manifest JSON");
     let mut writer = ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
@@ -306,4 +330,40 @@ async fn update_from_source_rejects_bad_checksum_and_missing_source() {
         .await
         .expect_err("no update source");
     assert!(matches!(error, DomainError::Validation { .. }));
+}
+
+#[test]
+fn incompatible_enabled_extensions_names_enabled_extensions_excluded_by_the_target() {
+    let temp = TempDir::new().expect("temp dir");
+    let registry = Arc::new(ExtensionPointRegistry::new());
+    let config =
+        HostConfig::new(temp.path()).with_versions(Version::new(0, 1, 0), Version::new(1, 0, 0));
+    let adapter = ExtensionHostAdapter::open(config, Arc::clone(&registry)).expect("host opens");
+    adapter
+        .import_archive(panel_constrained_archive("audit", ">=0.1.0, <0.2.0"), None)
+        .expect("imports audit");
+    adapter.enable("audit").expect("enables audit");
+    adapter
+        .import_archive(
+            panel_constrained_archive("disabled", ">=0.1.0, <0.2.0"),
+            None,
+        )
+        .expect("imports disabled");
+
+    assert_eq!(
+        adapter
+            .incompatible_enabled_extensions("0.2.0")
+            .expect("checked"),
+        vec!["audit".to_owned()]
+    );
+    assert_eq!(
+        adapter
+            .incompatible_enabled_extensions("0.1.0")
+            .expect("checked"),
+        Vec::<String>::new()
+    );
+    assert!(matches!(
+        adapter.incompatible_enabled_extensions("not-a-version"),
+        Err(DomainError::Validation { .. })
+    ));
 }

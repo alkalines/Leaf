@@ -5,11 +5,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use domain_extensions::{
-    ExtensionCategory, ExtensionExecutor, ExtensionHostPort, ExtensionHubClient,
-    ExtensionHubConfig, ExtensionManifestSummary, ExtensionPointRegistry, ExtensionSettingsForm,
-    ExtensionSummary, HubExtension, HubQuery,
+    ExtensionCategory, ExtensionCompatibility, ExtensionExecutor, ExtensionHostPort,
+    ExtensionHubClient, ExtensionHubConfig, ExtensionManifestSummary, ExtensionPointRegistry,
+    ExtensionSettingsForm, ExtensionSummary, HubExtension, HubQuery,
 };
 use leaf_kernel::error::DomainError;
+use semver::Version;
 
 use crate::error::ExtensionError;
 use crate::host::{ExtensionHost, HostConfig};
@@ -403,6 +404,22 @@ impl ExtensionExecutor for ExtensionHostAdapter {
         let mut guard = self.lock();
         guard.host.execute_background_task(&id, name)?;
         Ok(())
+    }
+}
+
+impl ExtensionCompatibility for ExtensionHostAdapter {
+    fn incompatible_enabled_extensions(
+        &self,
+        target_version: &str,
+    ) -> Result<Vec<String>, DomainError> {
+        let target = Version::parse(target_version).map_err(|error| {
+            DomainError::validation(
+                "version",
+                format!("invalid target version `{target_version}`: {error}"),
+            )
+        })?;
+        let guard = self.lock();
+        Ok(guard.host.incompatible_enabled(&target))
     }
 }
 

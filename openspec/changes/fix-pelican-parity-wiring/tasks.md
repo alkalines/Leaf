@@ -100,7 +100,7 @@
 - [ ] 10.9 Rate limit only the login route and return problem+json on 429
 - [ ] 10.10 Document health and WebSocket routes in the OpenAPI document
 - [ ] 10.11 Exclude private nodes from automatic placement
-- [ ] 10.12 Check incompatible extensions in the update preflight through the loaded extension host and replace the installation through the external updater
-- [ ] 10.13 Give the worker webhook service the extension points so extension webhook types keep templates and retries
+- [x] 10.12 Check incompatible extensions in the update preflight through the loaded extension host and replace the installation through the external updater
+- [x] 10.13 Give the worker webhook service the extension points so extension webhook types keep templates and retries
 - [ ] 10.14 Create tasks for provisioning and lifecycle operations and pass template and ISO selection to the node
 - [ ] 10.15 Refuse rename, description, image, and icon changes with 409 while a server is in a conflict state

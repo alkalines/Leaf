@@ -11,7 +11,8 @@ pub mod status;
 pub use execution::ExtensionExecutor;
 pub use hub::{ExtensionHubClient, HubCredentials, HubExtension, HubQuery};
 pub use management::{
-    ExtensionHostPort, ExtensionHubConfig, ExtensionManifestSummary, ExtensionSummary,
+    ExtensionCompatibility, ExtensionHostPort, ExtensionHubConfig, ExtensionManifestSummary,
+    ExtensionSummary,
 };
 pub use points::{
     AdminScreen, AvatarProviderDefinition, BackgroundTaskDefinition, BackupAdapterDefinition,

@@ -119,17 +119,19 @@ async fn main() -> anyhow::Result<()> {
         PgSettingsRepository::new(connection.clone())
             .with_default_language(config.default_language.clone()),
     )));
-    let webhook_service = Arc::new(WebhookService::new(
+    let webhook_dispatcher = Arc::new(
+        HttpWebhookDispatcher::new(Duration::from_secs(u64::from(
+            current_settings.webhook_timeout_seconds(),
+        )))
+        .context("building the webhook dispatcher")?,
+    );
+    let webhook_service = Arc::new(build_webhook_service(
         Arc::new(PgWebhookRepository::new(connection.clone())),
         Arc::new(SystemClock),
-        Arc::new(
-            HttpWebhookDispatcher::new(Duration::from_secs(u64::from(
-                current_settings.webhook_timeout_seconds(),
-            )))
-            .context("building the webhook dispatcher")?,
-        ),
+        webhook_dispatcher,
+        current_settings.webhook_retention_days(),
+        Arc::clone(&extensions),
     ));
-    webhook_service.set_retention(i64::from(current_settings.webhook_retention_days()));
     activity_service.set_webhooks(Arc::clone(&webhook_service));
     let activity: Arc<dyn app_operations::ActivitySink> = activity_service.clone();
     let databases = Arc::new(app_databases::DatabaseService::new(
@@ -452,6 +454,21 @@ fn build_transfer_service(ports: &WorkerPorts) -> TransferService {
             ports.signed_url_ttl_seconds,
         )),
     )
+}
+
+/// Build the webhook service with the extension points so extension webhook
+/// types keep their payload templates and retry limits in the worker.
+fn build_webhook_service(
+    repository: Arc<dyn domain_operations::WebhookRepository>,
+    clock: Arc<dyn Clock>,
+    dispatcher: Arc<dyn app_operations::WebhookDispatcher>,
+    retention_days: u32,
+    extensions: Arc<ExtensionPointRegistry>,
+) -> WebhookService {
+    let service =
+        WebhookService::new(repository, clock, dispatcher).with_extension_points(extensions);
+    service.set_retention(i64::from(retention_days));
+    service
 }
 
 /// One job, as apalis calls it.
@@ -841,5 +858,130 @@ mod tests {
             "the health probe can parse the heartbeat"
         );
         std::fs::remove_dir_all(&root).expect("cleanup");
+    }
+
+    async fn failing_webhook_server() -> (
+        String,
+        Arc<std::sync::Mutex<Vec<String>>>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("binds");
+        let address = listener.local_addr().expect("address");
+        let bodies = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = Arc::clone(&bodies);
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let captured = Arc::clone(&captured);
+                tokio::spawn(async move {
+                    let mut buffer = Vec::new();
+                    let mut chunk = [0u8; 1024];
+                    while let Ok(read) = socket.read(&mut chunk).await {
+                        if read == 0 {
+                            break;
+                        }
+                        buffer.extend_from_slice(&chunk[..read]);
+                        let Some(position) =
+                            buffer.windows(4).position(|window| window == b"\r\n\r\n")
+                        else {
+                            continue;
+                        };
+                        let headers = String::from_utf8_lossy(&buffer[..position]).to_lowercase();
+                        let length = headers
+                            .lines()
+                            .find_map(|line| line.strip_prefix("content-length:"))
+                            .and_then(|value| value.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        if buffer.len() >= position + 4 + length {
+                            let body = String::from_utf8_lossy(
+                                &buffer[position + 4..position + 4 + length],
+                            )
+                            .into_owned();
+                            captured.lock().expect("lock").push(body);
+                            break;
+                        }
+                    }
+                    let _ = socket
+                        .write_all(
+                            b"HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+                        )
+                        .await;
+                });
+            }
+        });
+        (format!("http://{address}/hook"), bodies, server)
+    }
+
+    #[tokio::test]
+    async fn worker_delivers_extension_webhook_with_its_template_and_retry_limit() {
+        use domain_extensions::{ResolvedExtensionPoints, WebhookTypeDefinition};
+        use domain_operations::{NewWebhook, WebhookScope};
+
+        let registry = Arc::new(ExtensionPointRegistry::new());
+        registry
+            .register(
+                "audit",
+                ResolvedExtensionPoints {
+                    webhook_types: vec![WebhookTypeDefinition {
+                        name: "slack".into(),
+                        payload_template: Some(r#"{"text":"{{event}}"}"#.into()),
+                        max_retries: 1,
+                    }],
+                    ..ResolvedExtensionPoints::default()
+                },
+            )
+            .expect("extension points register");
+        let (endpoint, bodies, server) = failing_webhook_server().await;
+        let repository = Arc::new(InMemoryWebhookRepository::default());
+        let clock: Arc<dyn Clock> = Arc::new(FixedClock::new(
+            "2026-12-17T12:00:00Z".parse().expect("instant"),
+        ));
+        let dispatcher =
+            Arc::new(HttpWebhookDispatcher::new(Duration::from_millis(200)).expect("dispatcher"));
+        let service = build_webhook_service(repository, clock, dispatcher, 30, registry);
+        let webhook = service
+            .create(NewWebhook {
+                name: "extension hook".to_owned(),
+                description: None,
+                endpoint,
+                events: vec!["activity.logged".to_owned()],
+                webhook_type: "slack".to_owned(),
+                payload_template: None,
+                headers: std::collections::BTreeMap::new(),
+                secret: "s3cret".to_owned(),
+                scope: WebhookScope::Global,
+                server_id: None,
+            })
+            .await
+            .expect("extension webhook type is selectable");
+
+        let delivered = service
+            .dispatch("activity.logged", None, serde_json::json!({"x": 1}))
+            .await
+            .expect("dispatched");
+
+        assert_eq!(delivered, 1);
+        let deliveries = service.deliveries(webhook.id()).await.expect("deliveries");
+        assert_eq!(
+            deliveries.len(),
+            2,
+            "one attempt plus the extension's retry limit"
+        );
+        assert!(deliveries.iter().all(|delivery| !delivery.success));
+        let bodies = bodies.lock().expect("lock");
+        assert_eq!(bodies.len(), 2);
+        assert!(
+            bodies
+                .iter()
+                .all(|body| body.contains(r#""text":"activity.logged""#)),
+            "{bodies:?}"
+        );
+        server.abort();
     }
 }

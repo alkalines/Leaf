@@ -6070,6 +6070,7 @@ dependencies = [
  "domain-backups",
  "domain-databases",
  "domain-eggs",
+ "domain-extensions",
  "domain-nodes",
  "domain-ops",
  "domain-platform",
