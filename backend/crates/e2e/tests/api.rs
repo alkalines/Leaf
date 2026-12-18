@@ -749,6 +749,7 @@ async fn parity_backups_flow(panel: &Panel, server_id: &str) {
                 json!({
                     "name": "e2e-nightly",
                     "backup_type": "full",
+                    "scheme": "always_full",
                     "frequency_cron": "0 2 * * *",
                     "run_time": "02:00",
                     "rotation": 7,

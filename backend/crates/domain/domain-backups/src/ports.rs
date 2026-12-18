@@ -248,17 +248,24 @@ pub async fn run_backup_server_contract(build: impl Fn() -> Arc<dyn BackupServer
 /// Panics when the implementation under test breaks the contract.
 pub async fn run_backup_plan_contract(build: impl Fn() -> Arc<dyn BackupPlanRepository>) {
     let repository = build();
-    let plan = BackupPlan::new(
+    let mut plan = BackupPlan::new(
         BackupPlanId::new(),
         "daily".to_owned(),
         BackupType::Full,
+        crate::BackupScheme::AlwaysFull,
         "0 2 * * *".to_owned(),
         "02:00".to_owned(),
         7,
         true,
-        BackupServerId::new(),
+        Some(BackupServerId::new()),
+        None,
     )
     .expect("valid");
+    plan.set_rotation_counts(Some(2), Some(4))
+        .expect("valid rotation counts");
+    plan.set_priorities(crate::BackupPriority::High, crate::BackupPriority::Low);
+    plan.set_io_speed_limit(512);
+    plan.set_host_id(Some(BackupHostId::new()));
     repository.create(&plan).await.expect("create succeeds");
     assert_eq!(
         repository.find_by_id(plan.id()).await.expect("lookup"),

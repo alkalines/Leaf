@@ -305,7 +305,7 @@ async fn destinations_hide_credentials_and_test_connectivity() {
     clippy::too_many_lines,
     reason = "the plan scenario covers creation, validation, listing, and deletion"
 )]
-async fn plans_require_a_destination_and_a_five_part_cron() {
+async fn plans_require_a_scheme_target_and_a_five_part_cron() {
     let fixture = fixture().await;
     let app = app(&fixture.harness);
     let destination = create_destination(&app, &fixture.admin).await;
@@ -319,10 +319,16 @@ async fn plans_require_a_destination_and_a_five_part_cron() {
         Some(serde_json::json!({
             "name": "nightly",
             "backup_type": "full",
+            "scheme": "custom_cron",
             "frequency_cron": "0 2 * * *",
             "run_time": "02:00",
             "rotation": 7,
+            "chain_rotation": 2,
+            "incremental_rotation": 4,
             "compression": true,
+            "process_priority": "high",
+            "io_priority": "low",
+            "io_speed_limit": 512,
             "target": destination_id
         })),
     )
@@ -330,8 +336,68 @@ async fn plans_require_a_destination_and_a_five_part_cron() {
     assert_eq!(created.status(), StatusCode::CREATED);
     let plan = json(created).await;
     assert_eq!(plan["backup_type"], "full");
+    assert_eq!(plan["scheme"], "custom_cron");
     assert_eq!(plan["rotation"], 7);
+    assert_eq!(plan["chain_rotation"], 2);
+    assert_eq!(plan["incremental_rotation"], 4);
+    assert_eq!(plan["process_priority"], "high");
+    assert_eq!(plan["io_priority"], "low");
+    assert_eq!(plan["io_speed_limit"], 512);
+    assert_eq!(plan["target"], destination_id);
     let plan_id = plan["id"].as_str().expect("an id");
+
+    let missing_scheme = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/backups/plans",
+        Some(serde_json::json!({
+            "name": "broken",
+            "backup_type": "full",
+            "frequency_cron": "0 2 * * *",
+            "run_time": "02:00",
+            "rotation": 7,
+            "target": destination_id
+        })),
+    )
+    .await;
+    assert_eq!(missing_scheme.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let invalid_scheme = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/backups/plans",
+        Some(serde_json::json!({
+            "name": "broken",
+            "backup_type": "full",
+            "scheme": "never",
+            "frequency_cron": "0 2 * * *",
+            "run_time": "02:00",
+            "rotation": 7,
+            "target": destination_id
+        })),
+    )
+    .await;
+    assert_eq!(invalid_scheme.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    let invalid_cron = call(
+        &app,
+        "POST",
+        &fixture.admin,
+        "/api/v1/backups/plans",
+        Some(serde_json::json!({
+            "name": "broken",
+            "backup_type": "full",
+            "scheme": "always_full",
+            "frequency_cron": "0 25 * * *",
+            "run_time": "02:00",
+            "rotation": 7,
+            "target": destination_id
+        })),
+    )
+    .await;
+    assert_eq!(invalid_cron.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
     let short_cron = call(
         &app,
@@ -341,6 +407,7 @@ async fn plans_require_a_destination_and_a_five_part_cron() {
         Some(serde_json::json!({
             "name": "broken",
             "backup_type": "full",
+            "scheme": "always_full",
             "frequency_cron": "daily",
             "run_time": "02:00",
             "rotation": 7,
@@ -358,6 +425,7 @@ async fn plans_require_a_destination_and_a_five_part_cron() {
         Some(serde_json::json!({
             "name": "broken",
             "backup_type": "full",
+            "scheme": "always_full",
             "frequency_cron": "0 2 * * *",
             "run_time": "02:00",
             "rotation": 0,
@@ -375,6 +443,7 @@ async fn plans_require_a_destination_and_a_five_part_cron() {
         Some(serde_json::json!({
             "name": "broken",
             "backup_type": "snapshot",
+            "scheme": "always_full",
             "frequency_cron": "0 2 * * *",
             "run_time": "02:00",
             "rotation": 7,
@@ -392,6 +461,7 @@ async fn plans_require_a_destination_and_a_five_part_cron() {
         Some(serde_json::json!({
             "name": "broken",
             "backup_type": "full",
+            "scheme": "always_full",
             "frequency_cron": "0 2 * * *",
             "run_time": "02:00",
             "rotation": 7,
@@ -409,6 +479,7 @@ async fn plans_require_a_destination_and_a_five_part_cron() {
         Some(serde_json::json!({
             "name": "mine",
             "backup_type": "full",
+            "scheme": "always_full",
             "frequency_cron": "0 2 * * *",
             "run_time": "02:00",
             "rotation": 7,

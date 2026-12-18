@@ -33,6 +33,7 @@ pub mod m20261221_000002_transfer_batches;
 pub mod m20261221_000003_server_suspended_status;
 pub mod m20261221_000003_transfer_dispatch_and_batch_selection;
 pub mod m20261222_000001_pending_uploads;
+pub mod m20261223_000001_backup_plan_fields;
 
 /// Every migration, in the order they apply.
 pub struct Migrator;
@@ -73,6 +74,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261221_000003_server_suspended_status::Migration),
             Box::new(m20261221_000003_transfer_dispatch_and_batch_selection::Migration),
             Box::new(m20261222_000001_pending_uploads::Migration),
+            Box::new(m20261223_000001_backup_plan_fields::Migration),
         ]
     }
 }

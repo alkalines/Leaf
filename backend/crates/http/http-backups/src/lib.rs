@@ -17,9 +17,9 @@ use axum::{Json, Router};
 use domain_access::Permission;
 use domain_backups::{
     Backup, BackupCredentials, BackupHistoryEntry, BackupHost, BackupHostId, BackupId, BackupPlan,
-    BackupPlanId, BackupServer, BackupServerId, BackupServerKind, BackupSettings, BackupStatus,
-    BackupThrottle, BackupType, ConnectivityResult, PanelDatabaseBackup, RestoreId, RestoreRecord,
-    RestoreStatus,
+    BackupPlanId, BackupPriority, BackupScheme, BackupServer, BackupServerId, BackupServerKind,
+    BackupSettings, BackupStatus, BackupThrottle, BackupType, ConnectivityResult,
+    PanelDatabaseBackup, RestoreId, RestoreRecord, RestoreStatus,
 };
 use domain_nodes::{NODE_CREDENTIAL_PREFIX, NODE_READ_SCOPE};
 use domain_servers::{FeatureLimits, Server, ServerConfiguration, ServerKind, ServerSpec};
@@ -91,16 +91,30 @@ pub struct BackupPlanView {
     pub name: String,
     /// The backup type.
     pub backup_type: String,
+    /// The backup scheme.
+    pub scheme: String,
     /// The cron schedule.
     pub frequency_cron: String,
     /// The run time.
     pub run_time: String,
     /// The rotation count.
     pub rotation: u32,
+    /// How many chains the chain rotation keeps, when set.
+    pub chain_rotation: Option<u32>,
+    /// How many incremental members each chain keeps, when set.
+    pub incremental_rotation: Option<u32>,
     /// Whether archives are compressed.
     pub compression: bool,
-    /// The destination id.
-    pub target: String,
+    /// The process priority for backup work.
+    pub process_priority: String,
+    /// The I/O priority for backup work.
+    pub io_priority: String,
+    /// The I/O speed limit in KiB per second; zero is unlimited.
+    pub io_speed_limit: u32,
+    /// The destination id, when set.
+    pub target: Option<String>,
+    /// The backup host id, when set.
+    pub host_id: Option<String>,
     /// The maximum number of backups, when limited.
     pub backup_limit: Option<u32>,
     /// The maximum number of restores, when limited.
@@ -115,17 +129,42 @@ pub struct CreateBackupPlan {
     /// The backup type: `full`, `differential`, `incremental`, or
     /// `backuply_chain`.
     pub backup_type: String,
+    /// The backup scheme: `always_full`,
+    /// `weekly_full_daily_incremental`,
+    /// `monthly_full_weekly_differential_daily_incremental`, or
+    /// `custom_cron`.
+    #[serde(alias = "backup_scheme")]
+    pub scheme: String,
     /// The cron schedule.
     pub frequency_cron: String,
     /// The run time.
     pub run_time: String,
     /// The rotation count.
     pub rotation: u32,
+    /// How many chains the chain rotation keeps, when set.
+    #[serde(default)]
+    pub chain_rotation: Option<u32>,
+    /// How many incremental members each chain keeps, when set.
+    #[serde(default)]
+    pub incremental_rotation: Option<u32>,
     /// Whether archives are compressed.
     #[serde(default)]
     pub compression: bool,
-    /// The destination id.
-    pub target: String,
+    /// The process priority: `low`, `normal`, or `high`.
+    #[serde(default)]
+    pub process_priority: Option<String>,
+    /// The I/O priority: `low`, `normal`, or `high`.
+    #[serde(default)]
+    pub io_priority: Option<String>,
+    /// The I/O speed limit in KiB per second; zero is unlimited.
+    #[serde(default)]
+    pub io_speed_limit: u32,
+    /// The destination id, when targeting a legacy destination.
+    #[serde(default)]
+    pub target: Option<String>,
+    /// The backup host id, when targeting a backup host.
+    #[serde(default, alias = "backup_host_id")]
+    pub host_id: Option<String>,
     /// The maximum number of backups, when limited.
     pub backup_limit: Option<u32>,
     /// The maximum number of restores, when limited.
@@ -702,7 +741,19 @@ pub async fn create_plan(
 ) -> Result<(StatusCode, Json<BackupPlanView>), ApiError> {
     actor.require(Permission::BackupCreate)?;
     let backup_type = parse_type(&request.backup_type)?;
-    let target: BackupServerId = request.target.parse().map_err(ApiError::from)?;
+    let scheme = BackupScheme::from_str(&request.scheme).map_err(ApiError::from)?;
+    let process_priority = parse_priority(request.process_priority.as_deref())?;
+    let io_priority = parse_priority(request.io_priority.as_deref())?;
+    let target = request
+        .target
+        .map(|text| text.parse::<BackupServerId>())
+        .transpose()
+        .map_err(ApiError::from)?;
+    let host_id = request
+        .host_id
+        .map(|text| text.parse::<BackupHostId>())
+        .transpose()
+        .map_err(ApiError::from)?;
     let plan = state
         .backups
         .create_plan(
@@ -711,11 +762,18 @@ pub async fn create_plan(
             NewBackupPlan {
                 name: request.name,
                 backup_type,
+                scheme,
                 frequency_cron: request.frequency_cron,
                 run_time: request.run_time,
                 rotation: request.rotation,
+                chain_rotation: request.chain_rotation,
+                incremental_rotation: request.incremental_rotation,
                 compression: request.compression,
+                process_priority,
+                io_priority,
+                io_speed_limit: request.io_speed_limit,
                 target,
+                host_id,
                 backup_limit: request.backup_limit,
                 restore_limit: request.restore_limit,
             },
@@ -2223,6 +2281,13 @@ fn parse_type(text: &str) -> Result<BackupType, ApiError> {
     }
 }
 
+fn parse_priority(text: Option<&str>) -> Result<BackupPriority, ApiError> {
+    text.map(BackupPriority::from_str)
+        .transpose()
+        .map_err(ApiError::from)
+        .map(Option::unwrap_or_default)
+}
+
 fn destination_view(destination: &BackupServer) -> DestinationView {
     DestinationView {
         id: destination.id().to_string(),
@@ -2245,11 +2310,18 @@ fn plan_view(plan: &BackupPlan) -> BackupPlanView {
         id: plan.id().to_string(),
         name: plan.name().to_owned(),
         backup_type: plan.backup_type().as_str().to_owned(),
+        scheme: plan.scheme().as_str().to_owned(),
         frequency_cron: plan.frequency_cron().to_owned(),
         run_time: plan.run_time().to_owned(),
         rotation: plan.rotation(),
+        chain_rotation: plan.chain_rotation(),
+        incremental_rotation: plan.incremental_rotation(),
         compression: plan.compression(),
-        target: plan.target().to_string(),
+        process_priority: plan.process_priority().as_str().to_owned(),
+        io_priority: plan.io_priority().as_str().to_owned(),
+        io_speed_limit: plan.io_speed_limit(),
+        target: plan.target().map(|id| id.to_string()),
+        host_id: plan.host_id().map(|id| id.to_string()),
         backup_limit: plan.backup_limit(),
         restore_limit: plan.restore_limit(),
     }

@@ -9,11 +9,12 @@ use domain_access::{ServerAccess, ServerPermission};
 use domain_backups::{
     ArchiveUrl, Backup, BackupArchiveTransport, BackupCredentials, BackupHistoryEntry, BackupHost,
     BackupHostId, BackupHostRepository, BackupHostSchema, BackupId, BackupPlan, BackupPlanId,
-    BackupPlanRepository, BackupRepository, BackupServer, BackupServerId, BackupServerKind,
-    BackupServerRepository, BackupSettings, BackupSettingsRepository, BackupStatus, BackupThrottle,
-    BackupType, HostResolver, PanelDatabaseBackup, PendingUpload, PendingUploadRepository,
-    RestoreId, RestoreRecord, RestoreRepository, RestoreStatus, eligible_hosts, is_public_address,
-    plan_rotation, redact_configuration,
+    BackupPlanRepository, BackupPriority, BackupRepository, BackupScheme, BackupServer,
+    BackupServerId, BackupServerKind, BackupServerRepository, BackupSettings,
+    BackupSettingsRepository, BackupStatus, BackupThrottle, BackupType, HostResolver,
+    PanelDatabaseBackup, PendingUpload, PendingUploadRepository, RestoreId, RestoreRecord,
+    RestoreRepository, RestoreStatus, eligible_hosts, is_public_address, plan_rotation_with_chains,
+    redact_configuration,
 };
 use domain_extensions::ExtensionPointRegistry;
 use domain_nodes::{BackupStore, CreateBackupSpec, NodeGateway, NodeGatewayParity};
@@ -52,16 +53,30 @@ pub struct NewBackupPlan {
     pub name: String,
     /// The backup type.
     pub backup_type: BackupType,
+    /// The backup scheme.
+    pub scheme: BackupScheme,
     /// The cron schedule.
     pub frequency_cron: String,
     /// The run time.
     pub run_time: String,
     /// The rotation count.
     pub rotation: u32,
+    /// How many chains the chain rotation keeps, when set.
+    pub chain_rotation: Option<u32>,
+    /// How many incremental members each chain keeps, when set.
+    pub incremental_rotation: Option<u32>,
     /// Whether archives are compressed.
     pub compression: bool,
-    /// The destination backups go to.
-    pub target: BackupServerId,
+    /// The process priority for backup work.
+    pub process_priority: BackupPriority,
+    /// The I/O priority for backup work.
+    pub io_priority: BackupPriority,
+    /// The I/O speed limit in KiB per second; zero is unlimited.
+    pub io_speed_limit: u32,
+    /// The destination backups go to, when set.
+    pub target: Option<BackupServerId>,
+    /// The backup host backups go to, when set.
+    pub host_id: Option<BackupHostId>,
     /// The maximum number of backups, when limited.
     pub backup_limit: Option<u32>,
     /// The maximum number of restores, when limited.
@@ -142,6 +157,19 @@ pub struct NewHostedBackup {
     pub lock: bool,
     /// Whether the archive includes the server configuration.
     pub include_configuration: bool,
+}
+
+/// The inputs to one hosted backup, including plan-driven schedule details.
+struct HostedBackupSpec {
+    server: Server,
+    created_by: Option<UserId>,
+    access_token: Option<ApiKeyId>,
+    request: NewHostedBackup,
+    scheduled: bool,
+    plan_id: Option<BackupPlanId>,
+    backup_type: BackupType,
+    host_id: Option<BackupHostId>,
+    destination_id: Option<BackupServerId>,
 }
 
 /// What the node reports when a backup finishes.
@@ -243,6 +271,7 @@ pub struct BackupService {
     clock: Arc<dyn Clock>,
     extension_points: Option<Arc<ExtensionPointRegistry>>,
     create_gates: Mutex<BTreeMap<ServerId, Arc<tokio::sync::Mutex<()>>>>,
+    plan_runs: Mutex<BTreeMap<BackupPlanId, i64>>,
     archive_transport: Option<Arc<dyn BackupArchiveTransport>>,
     pending_uploads: Arc<dyn PendingUploadRepository>,
 }
@@ -290,6 +319,7 @@ impl BackupService {
             clock,
             extension_points: None,
             create_gates: Mutex::new(BTreeMap::new()),
+            plan_runs: Mutex::new(BTreeMap::new()),
             archive_transport: None,
             pending_uploads,
         }
@@ -581,34 +611,47 @@ impl BackupService {
         access_token: Option<ApiKeyId>,
         new: NewBackupPlan,
     ) -> Result<BackupPlan, DomainError> {
-        let destination = self
-            .destinations
-            .find_by_id(new.target)
-            .await?
-            .ok_or_else(|| DomainError::not_found("backup server"))?;
-        if destination.directory().contains(' ') {
+        if new.target.is_none() && new.host_id.is_none() {
             return Err(DomainError::validation(
-                "directory",
-                "the backup directory must not contain spaces",
+                "target",
+                "a backup destination or host is required",
             ));
         }
-        if new.frequency_cron.split_whitespace().count() < 5 {
-            return Err(DomainError::validation(
-                "frequency_cron",
-                "a cron field needs five parts",
-            ));
+        if let Some(target) = new.target {
+            let destination = self
+                .destinations
+                .find_by_id(target)
+                .await?
+                .ok_or_else(|| DomainError::not_found("backup server"))?;
+            if destination.directory().contains(' ') {
+                return Err(DomainError::validation(
+                    "directory",
+                    "the backup directory must not contain spaces",
+                ));
+            }
+        }
+        if let Some(host_id) = new.host_id {
+            self.hosts
+                .find_by_id(host_id)
+                .await?
+                .ok_or_else(|| DomainError::not_found("backup host"))?;
         }
         let mut plan = BackupPlan::new(
             BackupPlanId::new(),
             new.name,
             new.backup_type,
+            new.scheme,
             new.frequency_cron,
             new.run_time,
             new.rotation,
             new.compression,
             new.target,
+            new.host_id,
         )?;
         plan.set_limits(new.backup_limit, new.restore_limit)?;
+        plan.set_rotation_counts(new.chain_rotation, new.incremental_rotation)?;
+        plan.set_priorities(new.process_priority, new.io_priority);
+        plan.set_io_speed_limit(new.io_speed_limit);
         self.plans.create(&plan).await?;
         self.record_admin_activity(
             actor,
@@ -790,7 +833,12 @@ impl BackupService {
                 .filter(|backup| backup.plan_id() == Some(plan.id()))
                 .cloned()
                 .collect();
-            for id in plan_rotation(&members, plan.rotation()) {
+            for id in plan_rotation_with_chains(
+                &members,
+                plan.rotation(),
+                plan.chain_rotation(),
+                plan.incremental_rotation(),
+            ) {
                 self.backups.delete(id).await?;
                 deleted.push(id);
             }
@@ -1513,17 +1561,23 @@ impl BackupService {
         let server = self
             .authorize_server(actor, server_id, ServerPermission::BackupCreate)
             .await?;
-        self.create_hosted_backup_for(
+        self.create_hosted_backup_for(HostedBackupSpec {
             server,
-            Some(actor.user_id),
-            actor.access_token,
+            created_by: Some(actor.user_id),
+            access_token: actor.access_token,
             request,
             scheduled,
-        )
+            plan_id: None,
+            backup_type: BackupType::Full,
+            host_id: None,
+            destination_id: None,
+        })
         .await
     }
 
     /// Run one scheduled backup for `server_id` without a user actor.
+    ///
+    /// A suspended server is skipped and the skip is recorded.
     ///
     /// # Errors
     ///
@@ -1544,19 +1598,178 @@ impl BackupService {
             lock: false,
             include_configuration: false,
         };
-        self.create_hosted_backup_for(server, None, None, request, true)
-            .await
+        self.create_hosted_backup_for(HostedBackupSpec {
+            server,
+            created_by: None,
+            access_token: None,
+            request,
+            scheduled: true,
+            plan_id: None,
+            backup_type: BackupType::Full,
+            host_id: None,
+            destination_id: None,
+        })
+        .await
     }
 
+    /// Run every backup plan whose cron matches now for its matching servers.
+    ///
+    /// A suspended server is skipped and the skip is recorded. A plan runs at
+    /// most once per minute. Each created backup records its plan so rotation
+    /// applies.
+    ///
+    /// # Errors
+    ///
+    /// Propagates storage failures. A failure to start one server's backup is
+    /// logged and does not stop the other servers or plans.
+    pub async fn run_due_scheduled_backups(&self) -> Result<Vec<Backup>, DomainError> {
+        let now = self.clock.now();
+        let minute = now.as_second() / 60;
+        let plans = self.plans.list().await?;
+        let servers = self.servers.list().await?;
+        let mut created = Vec::new();
+        for plan in plans {
+            if !plan.matches_cron(now) {
+                continue;
+            }
+            {
+                let mut runs = self
+                    .plan_runs
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                if runs.get(&plan.id()) == Some(&minute) {
+                    continue;
+                }
+                runs.insert(plan.id(), minute);
+            }
+            let host = match plan.host_id() {
+                Some(id) => {
+                    if let Some(host) = self.hosts.find_by_id(id).await? {
+                        Some(host)
+                    } else {
+                        tracing::warn!(
+                            plan = %plan.id(),
+                            host = %id,
+                            "the plan's backup host no longer exists"
+                        );
+                        continue;
+                    }
+                }
+                None => None,
+            };
+            let destination = match (plan.host_id(), plan.target()) {
+                (None, Some(id)) => {
+                    if let Some(destination) = self.destinations.find_by_id(id).await? {
+                        Some(destination)
+                    } else {
+                        tracing::warn!(
+                            plan = %plan.id(),
+                            destination = %id,
+                            "the plan's backup destination no longer exists"
+                        );
+                        continue;
+                    }
+                }
+                _ => None,
+            };
+            for server in &servers {
+                let matches = if let Some(host) = &host {
+                    host.is_global() || host.associates_node(server.node_id())
+                } else if let Some(destination) = &destination {
+                    destination.is_allowed_for(server.node_id())
+                } else {
+                    false
+                };
+                if !matches {
+                    continue;
+                }
+                let request = NewHostedBackup {
+                    name: format!("{} scheduled backup", server.name()),
+                    ignored_files: Vec::new(),
+                    lock: false,
+                    include_configuration: false,
+                };
+                match self
+                    .create_hosted_backup_for(HostedBackupSpec {
+                        server: server.clone(),
+                        created_by: None,
+                        access_token: None,
+                        request,
+                        scheduled: true,
+                        plan_id: Some(plan.id()),
+                        backup_type: plan.backup_type_at(now),
+                        host_id: plan.host_id(),
+                        destination_id: plan.target(),
+                    })
+                    .await
+                {
+                    Ok(backup) => created.push(backup),
+                    Err(error) => tracing::warn!(
+                        plan = %plan.id(),
+                        server = %server.id(),
+                        %error,
+                        "the scheduled backup could not start"
+                    ),
+                }
+            }
+        }
+        Ok(created)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the hosted backup path handles skip recording, limits, host selection, and job enqueue in one flow"
+    )]
     async fn create_hosted_backup_for(
         &self,
-        server: Server,
-        created_by: Option<UserId>,
-        access_token: Option<ApiKeyId>,
-        request: NewHostedBackup,
-        scheduled: bool,
+        spec: HostedBackupSpec,
     ) -> Result<Backup, DomainError> {
+        let HostedBackupSpec {
+            server,
+            created_by,
+            access_token,
+            request,
+            scheduled,
+            plan_id,
+            backup_type,
+            host_id,
+            destination_id,
+        } = spec;
         let server_id = server.id();
+        if scheduled && server.is_suspended() {
+            let mut backup = Backup::skipped(
+                BackupId::new(),
+                server_id,
+                plan_id,
+                destination_id,
+                host_id,
+                request.name,
+                self.clock.now(),
+                "the server is suspended",
+            );
+            backup.set_node_id(Some(server.node_id()));
+            backup.set_server_name(server.name().to_owned());
+            backup.set_server_owner(match server.owner() {
+                ServerOwner::User(owner) => Some(owner),
+                ServerOwner::Organization(_) => None,
+            });
+            backup.set_backup_type(backup_type);
+            self.backups.create(&backup).await?;
+            self.record_activity(
+                created_by,
+                access_token,
+                "backup:skip",
+                server_id,
+                serde_json::json!({
+                    "backup": backup.id().to_string(),
+                    "plan": plan_id.map(|id| id.to_string()),
+                    "reason": "suspended",
+                }),
+            )
+            .await?;
+            return Ok(backup);
+        }
+
         let gate = self.create_gate(server_id);
         let _guard = gate.lock().await;
 
@@ -1584,7 +1797,14 @@ impl BackupService {
             ));
         }
 
-        let host = self.select_host(server.node_id(), &settings).await?;
+        let host = match host_id {
+            Some(id) => self
+                .hosts
+                .find_by_id(id)
+                .await?
+                .ok_or_else(|| DomainError::not_found("backup host"))?,
+            None => self.select_host(server.node_id(), &settings).await?,
+        };
 
         let document = if request.include_configuration {
             Some(ServerConfiguration::from_server(&server).to_json()?)
@@ -1601,6 +1821,8 @@ impl BackupService {
             created_by,
             now,
         )?;
+        backup.set_plan_id(plan_id);
+        backup.set_backup_type(backup_type);
         backup.set_node_id(Some(server.node_id()));
         backup.set_server_name(server.name().to_owned());
         backup.set_server_owner(match server.owner() {
@@ -1730,6 +1952,7 @@ impl BackupService {
                         completed_at,
                     );
                     self.backups.update(&backup).await?;
+                    self.rotate(server.id()).await?;
                     self.record_activity(
                         created_by,
                         None,
@@ -1810,6 +2033,7 @@ impl BackupService {
                 completed_at,
             );
             self.backups.update(&backup).await?;
+            self.rotate(backup.server_id()).await?;
             self.record_activity(
                 actor,
                 None,
@@ -2101,6 +2325,8 @@ impl BackupService {
             now,
         );
         self.restores.create(&restore).await?;
+        self.create_restore_task(server.id(), Some(actor.user_id), now)
+            .await?;
         self.servers.update(&server).await?;
         restore.start(now)?;
         self.restores.update(&restore).await?;
@@ -2195,6 +2421,8 @@ impl BackupService {
         }
         restore.mark_dispatched(self.clock.now());
         self.restores.update(&restore).await?;
+        self.start_restore_task(server.id(), self.clock.now())
+            .await?;
         let truncate = restore.truncate();
         let gateway = self.gateway.clone();
         let parity: &dyn NodeGatewayParity = gateway.as_ref();
@@ -2265,9 +2493,12 @@ impl BackupService {
             now,
         );
         self.restores.create(&restore).await?;
+        self.create_restore_task(server.id(), Some(actor.user_id), now)
+            .await?;
         self.servers.update(&server).await?;
         restore.start(now)?;
         self.restores.update(&restore).await?;
+        self.start_restore_task(server.id(), now).await?;
         self.record_activity(
             Some(actor.user_id),
             actor.access_token,
@@ -2344,9 +2575,12 @@ impl BackupService {
             now,
         );
         self.restores.create(&restore).await?;
+        self.create_restore_task(server.id(), Some(actor.user_id), now)
+            .await?;
         self.servers.update(&server).await?;
         restore.start(now)?;
         self.restores.update(&restore).await?;
+        self.start_restore_task(server.id(), now).await?;
         self.record_activity(
             Some(actor.user_id),
             actor.access_token,
@@ -2442,6 +2676,82 @@ impl BackupService {
         Ok(())
     }
 
+    async fn create_restore_task(
+        &self,
+        server_id: ServerId,
+        actor: Option<UserId>,
+        now: jiff::Timestamp,
+    ) -> Result<(), DomainError> {
+        let task = domain_operations::Task::queued(
+            domain_operations::TaskId::new(),
+            domain_operations::TaskType::Restore,
+            domain_operations::TaskSubject::Server(server_id),
+            actor,
+            now,
+        );
+        self.tasks.create(&task).await
+    }
+
+    async fn start_restore_task(
+        &self,
+        server_id: ServerId,
+        now: jiff::Timestamp,
+    ) -> Result<(), DomainError> {
+        let filter = domain_operations::TaskFilter {
+            task_type: Some(domain_operations::TaskType::Restore),
+            subject: Some(domain_operations::TaskSubject::Server(server_id)),
+            status: None,
+            actor: None,
+        };
+        let Some(mut task) = self
+            .tasks
+            .list(&filter)
+            .await?
+            .into_iter()
+            .rev()
+            .find(|task| task.status().is_active())
+        else {
+            return Ok(());
+        };
+        if task.status() == domain_operations::TaskStatus::Queued {
+            task.start(now)?;
+            self.tasks.update(&task).await?;
+        }
+        Ok(())
+    }
+
+    async fn finish_restore_task(
+        &self,
+        server_id: ServerId,
+        outcome: Result<serde_json::Value, String>,
+        now: jiff::Timestamp,
+    ) -> Result<(), DomainError> {
+        let filter = domain_operations::TaskFilter {
+            task_type: Some(domain_operations::TaskType::Restore),
+            subject: Some(domain_operations::TaskSubject::Server(server_id)),
+            status: None,
+            actor: None,
+        };
+        let Some(mut task) = self
+            .tasks
+            .list(&filter)
+            .await?
+            .into_iter()
+            .rev()
+            .find(|task| task.status().is_active())
+        else {
+            return Ok(());
+        };
+        if task.status() == domain_operations::TaskStatus::Queued {
+            task.start(now)?;
+        }
+        match outcome {
+            Ok(result) => task.succeed(result, now)?,
+            Err(error) => task.fail(error, now)?,
+        }
+        self.tasks.update(&task).await
+    }
+
     async fn complete_restore(
         &self,
         actor: UserId,
@@ -2450,6 +2760,7 @@ impl BackupService {
         restore: &mut RestoreRecord,
         backup: Option<&mut Backup>,
     ) -> Result<(), DomainError> {
+        let now = self.clock.now();
         let outcome = server.complete_restore();
         if let Err(error) = &outcome {
             let _ = server.fail_restore(error.to_string());
@@ -2459,8 +2770,14 @@ impl BackupService {
             backup.mark_restored();
             self.backups.update(backup).await?;
         }
-        restore.complete(self.clock.now())?;
+        restore.complete(now)?;
         self.restores.update(restore).await?;
+        let task_outcome = outcome
+            .as_ref()
+            .map(|()| serde_json::json!({ "restore": restore.id().to_string() }))
+            .map_err(ToString::to_string);
+        self.finish_restore_task(server.id(), task_outcome, now)
+            .await?;
         self.record_activity(
             Some(actor),
             access_token,
@@ -2482,10 +2799,13 @@ impl BackupService {
         restore: &mut RestoreRecord,
         reason: String,
     ) -> Result<(), DomainError> {
+        let now = self.clock.now();
         let _ = server.fail_restore(reason.clone());
         self.servers.update(server).await?;
-        let _ = restore.fail(reason.clone(), self.clock.now());
+        let _ = restore.fail(reason.clone(), now);
         self.restores.update(restore).await?;
+        self.finish_restore_task(server.id(), Err(reason.clone()), now)
+            .await?;
         let mut properties = restore_properties(restore);
         properties["reason"] = serde_json::Value::String(reason.clone());
         self.record_activity(
@@ -2813,6 +3133,15 @@ impl BackupService {
             let mut backup = backup;
             backup.mark_restored();
             self.backups.update(&backup).await?;
+            self.finish_restore_task(
+                server.id(),
+                outcome
+                    .as_ref()
+                    .map(|()| serde_json::json!({ "backup": backup.id().to_string() }))
+                    .map_err(ToString::to_string),
+                now,
+            )
+            .await?;
             self.record_activity(
                 None,
                 None,
@@ -2833,6 +3162,8 @@ impl BackupService {
                 let _ = restore.fail(reason.clone(), now);
                 self.restores.update(&restore).await?;
             }
+            self.finish_restore_task(server.id(), Err(reason.clone()), now)
+                .await?;
             self.record_activity(
                 None,
                 None,

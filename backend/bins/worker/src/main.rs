@@ -321,13 +321,22 @@ fn spawn_background(
         async move { background_ticker.run().await }
     });
     let pruner = Arc::new(BackupPruner {
-        service: backup,
+        service: Arc::clone(&backup),
         interval: Duration::from_secs(config.backup_prune_seconds.max(1)),
     });
     tokio::spawn({
         let pruner = Arc::clone(&pruner);
 
         async move { pruner.run().await }
+    });
+    let plan_ticker = Arc::new(BackupPlanTicker {
+        service: backup,
+        interval: Duration::from_secs(config.schedule_poll_seconds.max(1)),
+    });
+    tokio::spawn({
+        let plan_ticker = Arc::clone(&plan_ticker);
+
+        async move { plan_ticker.run().await }
     });
     let batch_driver = Arc::new(TransferBatchTicker {
         service: transfers,
@@ -608,6 +617,31 @@ impl BackupPruner {
                 }
                 Ok(_) => {}
                 Err(error) => tracing::warn!(%error, "the backup pruner failed"),
+            }
+        }
+    }
+}
+
+/// The backup plan ticker: every tick, start scheduled backups for every plan
+/// whose cron matches now.
+struct BackupPlanTicker {
+    service: Arc<BackupService>,
+    interval: Duration,
+}
+
+impl BackupPlanTicker {
+    async fn run(&self) {
+        let mut tick = tokio::time::interval(self.interval);
+
+        loop {
+            tick.tick().await;
+
+            match self.service.run_due_scheduled_backups().await {
+                Ok(backups) if !backups.is_empty() => {
+                    tracing::info!(count = backups.len(), "started scheduled backups");
+                }
+                Ok(_) => {}
+                Err(error) => tracing::warn!(%error, "the backup plan ticker failed"),
             }
         }
     }

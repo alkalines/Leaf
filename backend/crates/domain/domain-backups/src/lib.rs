@@ -1,22 +1,24 @@
 //! Backups: destinations, plans, backup records, rotation, and history.
 
 pub mod backup;
+pub mod cron;
 pub mod destination;
+#[cfg(feature = "fakes")]
+pub mod fakes;
 pub mod host;
 pub mod ports;
 pub mod restore;
 pub mod source;
 pub mod upload;
 
-#[cfg(feature = "fakes")]
-pub mod fakes;
-
 pub use backup::{
     Backup, BackupHistoryEntry, BackupStatus, ChainMember, PanelDatabaseBackup, plan_rotation,
+    plan_rotation_with_chains,
 };
 pub use destination::{
-    BackupCredentials, BackupHostId, BackupId, BackupPlan, BackupPlanId, BackupServer,
-    BackupServerId, BackupServerKind, BackupType, ConnectivityResult, RestoreId,
+    BackupCredentials, BackupHostId, BackupId, BackupPlan, BackupPlanId, BackupPriority,
+    BackupScheme, BackupServer, BackupServerId, BackupServerKind, BackupType, ConnectivityResult,
+    RestoreId,
 };
 pub use host::{
     BackupHost, BackupHostSchema, BackupSettings, BackupThrottle, DEFAULT_PRUNE_AGE_SECONDS,

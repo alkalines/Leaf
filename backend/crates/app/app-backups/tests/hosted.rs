@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use app_backups::{
     BackupActor, BackupCompletionReport, BackupHostChanges, BackupService, NewBackupHost,
-    NewHostedBackup,
+    NewBackupPlan, NewHostedBackup,
 };
 use app_operations::ActivityService;
 use domain_backups::fakes::{
@@ -16,8 +16,8 @@ use domain_backups::fakes::{
     InMemoryPendingUploadRepository, InMemoryRestoreRepository,
 };
 use domain_backups::{
-    Backup, BackupHost, BackupId, BackupRepository as _, BackupSettings, BackupStatus,
-    BackupThrottle, BackupType, RestoreId, RestoreRepository as _,
+    Backup, BackupHost, BackupId, BackupPriority, BackupRepository as _, BackupScheme,
+    BackupSettings, BackupStatus, BackupThrottle, BackupType, RestoreId, RestoreRepository as _,
 };
 use domain_extensions::ExtensionPointRegistry;
 use domain_nodes::fakes::FakeNodeGateway;
@@ -50,6 +50,7 @@ struct Fixture {
     clock: Arc<FixedClock>,
     notifier: Arc<RecordingNotifier>,
     jobs: Arc<FakeJobQueue>,
+    tasks: Arc<domain_operations::fakes::InMemoryTaskRepository>,
     extensions: Arc<ExtensionPointRegistry>,
     resolver: Arc<FakeHostResolver>,
     node: NodeId,
@@ -60,6 +61,7 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
     let backups = Arc::new(InMemoryBackupRepository::default());
     let restores = Arc::new(InMemoryRestoreRepository::default());
     let jobs = Arc::new(FakeJobQueue::default());
+    let tasks = Arc::new(domain_operations::fakes::InMemoryTaskRepository::default());
     let servers = Arc::new(InMemoryServerRepository::default());
     let hosts = Arc::new(InMemoryBackupHostRepository::default());
     let settings = Arc::new(InMemoryBackupSettingsRepository::default());
@@ -91,7 +93,7 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
         restores.clone(),
         servers.clone(),
         jobs.clone(),
-        Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
+        tasks.clone(),
         hosts.clone(),
         settings.clone(),
         gateway.clone(),
@@ -109,6 +111,7 @@ fn fixture_with(gateway: FakeNodeGateway, node: NodeId) -> Fixture {
     Fixture {
         service,
         jobs,
+        tasks,
         backups,
         restores,
         servers,
@@ -147,7 +150,7 @@ fn restarted_service(fixture: &Fixture) -> BackupService {
         Arc::new(InMemoryRestoreRepository::default()),
         fixture.servers.clone(),
         Arc::new(FakeJobQueue::default()),
-        Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
+        fixture.tasks.clone(),
         fixture.hosts.clone(),
         fixture.settings.clone(),
         fixture.gateway.clone(),
@@ -1915,4 +1918,312 @@ async fn panel_settings_throttle_limits_hosted_and_scheduled_creates() {
         .create_scheduled_backup(server.id())
         .await
         .expect("the window recovers");
+}
+
+async fn create_plan_for_host(
+    fixture: &Fixture,
+    host: &BackupHost,
+    rotation: u32,
+    chain_rotation: Option<u32>,
+) -> domain_backups::BackupPlan {
+    fixture
+        .service
+        .create_plan(
+            admin().user_id,
+            None,
+            NewBackupPlan {
+                name: "nightly".to_owned(),
+                backup_type: BackupType::Full,
+                scheme: BackupScheme::AlwaysFull,
+                frequency_cron: "0 12 * * *".to_owned(),
+                run_time: "12:00".to_owned(),
+                rotation,
+                chain_rotation,
+                incremental_rotation: None,
+                compression: false,
+                process_priority: BackupPriority::Normal,
+                io_priority: BackupPriority::Normal,
+                io_speed_limit: 0,
+                target: None,
+                host_id: Some(host.id()),
+                backup_limit: None,
+                restore_limit: None,
+            },
+        )
+        .await
+        .expect("the plan is created")
+}
+
+#[tokio::test]
+async fn scheduled_plan_runs_record_the_plan_and_rotate_hosted_backups() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    let host = create_host(&fixture, vec![fixture.node]).await;
+    let plan = create_plan_for_host(&fixture, &host, 2, None).await;
+
+    let first = fixture
+        .service
+        .run_due_scheduled_backups()
+        .await
+        .expect("the plan runs");
+    assert_eq!(first.len(), 1, "one server matched the plan");
+    assert_eq!(first[0].plan_id(), Some(plan.id()));
+    assert!(first[0].is_scheduled());
+    run_jobs(&fixture).await;
+
+    fixture.clock.advance(86_400);
+    let second = fixture
+        .service
+        .run_due_scheduled_backups()
+        .await
+        .expect("the plan runs again");
+    assert_eq!(second.len(), 1);
+    run_jobs(&fixture).await;
+
+    fixture.clock.advance(86_400);
+    let third = fixture
+        .service
+        .run_due_scheduled_backups()
+        .await
+        .expect("the plan runs a third time");
+    assert_eq!(third.len(), 1);
+    run_jobs(&fixture).await;
+
+    let history = fixture
+        .service
+        .server_history(server.id())
+        .await
+        .expect("history lists");
+    assert_eq!(history.len(), 2, "rotation keeps two hosted backups");
+    assert!(
+        history
+            .iter()
+            .all(|backup| backup.plan_id() == Some(plan.id())),
+        "hosted backups record their plan"
+    );
+    assert!(
+        fixture
+            .backups
+            .find_by_id(first[0].id())
+            .await
+            .expect("lookup")
+            .is_none(),
+        "the oldest hosted backup is deleted"
+    );
+    assert!(
+        fixture
+            .backups
+            .find_by_id(third[0].id())
+            .await
+            .expect("lookup")
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn scheduled_backups_skip_suspended_servers_and_record_the_skip() {
+    let fixture = fixture();
+    let mut server = store_server(&fixture, 5).await;
+    let host = create_host(&fixture, vec![fixture.node]).await;
+    let plan = create_plan_for_host(&fixture, &host, 2, None).await;
+    server.suspend().expect("suspended");
+    fixture.servers.update(&server).await.expect("stored");
+
+    let ran = fixture
+        .service
+        .run_due_scheduled_backups()
+        .await
+        .expect("the plan runs");
+    assert_eq!(ran.len(), 1);
+    assert!(matches!(ran[0].status(), BackupStatus::Skipped(_)));
+    assert_eq!(ran[0].plan_id(), Some(plan.id()));
+
+    let history = fixture
+        .service
+        .server_history(server.id())
+        .await
+        .expect("history lists");
+    assert_eq!(history.len(), 1);
+    assert!(
+        matches!(history[0].status(), BackupStatus::Skipped(reason) if reason.contains("suspended"))
+    );
+    let records = fixture
+        .activity
+        .list(&domain_operations::ActivityFilter::default())
+        .await
+        .expect("activity lists");
+    assert!(
+        records.iter().any(|record| record.event() == "backup:skip"),
+        "the skip is recorded"
+    );
+
+    let scheduled = fixture
+        .service
+        .create_scheduled_backup(server.id())
+        .await
+        .expect("the scheduled backup is skipped");
+    assert!(matches!(scheduled.status(), BackupStatus::Skipped(_)));
+}
+
+#[tokio::test]
+async fn chain_rotation_keeps_chain_members_together() {
+    let fixture = fixture();
+    let server = store_server(&fixture, 10).await;
+    let host = create_host(&fixture, vec![fixture.node]).await;
+    let plan = create_plan_for_host(&fixture, &host, 10, Some(1)).await;
+
+    let mut root_a = Backup::new_hosted(
+        BackupId::new(),
+        server.id(),
+        host.id(),
+        "root-a".to_owned(),
+        Some(fixture.owner),
+        fixture.clock.now(),
+    )
+    .expect("valid");
+    root_a.set_plan_id(Some(plan.id()));
+    root_a.set_backup_type(BackupType::Full);
+    fixture.backups.create(&root_a).await.expect("stored");
+    fixture.clock.advance(10);
+
+    let mut child_a = Backup::new_hosted(
+        BackupId::new(),
+        server.id(),
+        host.id(),
+        "child-a".to_owned(),
+        Some(fixture.owner),
+        fixture.clock.now(),
+    )
+    .expect("valid");
+    child_a.set_plan_id(Some(plan.id()));
+    child_a.set_backup_type(BackupType::Incremental);
+    child_a.set_parent(Some(root_a.id()));
+    fixture.backups.create(&child_a).await.expect("stored");
+    fixture.clock.advance(10);
+
+    let mut root_b = Backup::new_hosted(
+        BackupId::new(),
+        server.id(),
+        host.id(),
+        "root-b".to_owned(),
+        Some(fixture.owner),
+        fixture.clock.now(),
+    )
+    .expect("valid");
+    root_b.set_plan_id(Some(plan.id()));
+    root_b.set_backup_type(BackupType::Full);
+    fixture.backups.create(&root_b).await.expect("stored");
+
+    let deleted = fixture
+        .service
+        .rotate(server.id())
+        .await
+        .expect("rotation runs");
+    assert!(deleted.contains(&root_a.id()));
+    assert!(deleted.contains(&child_a.id()));
+    assert!(!deleted.contains(&root_b.id()));
+    let remaining = fixture
+        .service
+        .server_history(server.id())
+        .await
+        .expect("history lists");
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].id(), root_b.id());
+}
+
+#[tokio::test]
+async fn hosted_s3_and_url_restores_create_tasks_and_restore_the_server() {
+    use domain_operations::{TaskFilter, TaskRepository as _, TaskStatus, TaskType};
+
+    let fixture = fixture();
+    let server = store_server(&fixture, 5).await;
+    let host = create_host(&fixture, vec![fixture.node]).await;
+    let backup = seed_successful_backup(&fixture, &server, &host).await;
+
+    fixture
+        .service
+        .restore_hosted_backup(&owner_actor(&fixture), backup.id(), true)
+        .await
+        .expect("the hosted restore is queued");
+    let queued = fixture
+        .tasks
+        .list(&TaskFilter {
+            task_type: Some(TaskType::Restore),
+            ..TaskFilter::default()
+        })
+        .await
+        .expect("tasks list");
+    assert_eq!(queued.len(), 1, "the hosted restore creates a task");
+    assert_eq!(queued[0].status(), TaskStatus::Queued);
+    let restoring = fixture
+        .servers
+        .find_by_id(server.id())
+        .await
+        .expect("lookup")
+        .expect("present");
+    assert_eq!(restoring.status(), ServerStatus::RestoringBackup);
+    run_jobs(&fixture).await;
+    let completed = fixture
+        .tasks
+        .list(&TaskFilter {
+            task_type: Some(TaskType::Restore),
+            ..TaskFilter::default()
+        })
+        .await
+        .expect("tasks list");
+    assert_eq!(completed[0].status(), TaskStatus::Succeeded);
+
+    fixture
+        .service
+        .restore_from_s3_key(
+            &admin(),
+            server.id(),
+            host.id(),
+            "keys/nightly.tar.gz".to_owned(),
+            true,
+        )
+        .await
+        .expect("the S3 restore completes");
+    let after_s3 = fixture
+        .tasks
+        .list(&TaskFilter {
+            task_type: Some(TaskType::Restore),
+            ..TaskFilter::default()
+        })
+        .await
+        .expect("tasks list");
+    assert_eq!(after_s3.len(), 2, "the S3 restore creates a task");
+    assert_eq!(after_s3[1].status(), TaskStatus::Succeeded);
+
+    fixture.resolver.resolve_to(
+        "archive.example.com",
+        vec!["93.184.216.34".parse().expect("an address")],
+    );
+    fixture
+        .service
+        .restore_from_url(
+            &admin(),
+            server.id(),
+            "https://archive.example.com/a.tar.gz".to_owned(),
+            true,
+        )
+        .await
+        .expect("the URL restore completes");
+    let after_url = fixture
+        .tasks
+        .list(&TaskFilter {
+            task_type: Some(TaskType::Restore),
+            ..TaskFilter::default()
+        })
+        .await
+        .expect("tasks list");
+    assert_eq!(after_url.len(), 3, "the URL restore creates a task");
+    assert_eq!(after_url[2].status(), TaskStatus::Succeeded);
+    let stored = fixture
+        .servers
+        .find_by_id(server.id())
+        .await
+        .expect("lookup")
+        .expect("present");
+    assert_eq!(stored.status(), ServerStatus::Running);
 }
