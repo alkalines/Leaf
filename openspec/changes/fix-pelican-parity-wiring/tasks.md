@@ -34,7 +34,7 @@
 
 ## 6. Console UI
 
-- [ ] 6.1 Add console command submission, history recall, row and font preferences, and the WebSocket failure banner
+- [x] 6.1 Add console command submission, history recall, row and font preferences, and the WebSocket failure banner
 
 ## 7. Remaining wiring
 
