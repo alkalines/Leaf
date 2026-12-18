@@ -857,7 +857,7 @@ pub async fn test_mail_transport(
     actor.require(Permission::EmailUpdate)?;
     state
         .panel
-        .test_email_transport()
+        .test_email_transport(actor.audit())
         .await
         .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)

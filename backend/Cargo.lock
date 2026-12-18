@@ -288,11 +288,14 @@ version = "0.1.0"
 dependencies = [
  "app-auth",
  "domain-access",
+ "domain-audit",
  "domain-servers",
  "domain-users",
+ "jiff 1.1.1",
  "leaf-kernel",
  "rand 0.10.5",
  "serde",
+ "serde_json",
  "tokio",
  "workspace-hack",
 ]
@@ -304,14 +307,33 @@ dependencies = [
  "base64 0.23.1",
  "domain-access",
  "domain-api-keys",
+ "domain-audit",
  "domain-organizations",
  "domain-users",
  "jiff 1.1.1",
  "leaf-kernel",
  "rand 0.10.5",
+ "serde_json",
  "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
+ "workspace-hack",
+]
+
+[[package]]
+name = "app-audit"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-access",
+ "domain-audit",
+ "domain-organizations",
+ "domain-servers",
+ "jiff 1.1.1",
+ "leaf-kernel",
+ "serde_json",
+ "tokio",
+ "uuid",
  "workspace-hack",
 ]
 
@@ -320,6 +342,7 @@ name = "app-auth"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "domain-audit",
  "domain-sessions",
  "domain-users",
  "futures",
@@ -327,9 +350,11 @@ dependencies = [
  "leaf-kernel",
  "rand 0.10.5",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "uuid",
+ "workspace-hack",
 ]
 
 [[package]]
@@ -337,6 +362,7 @@ name = "app-backups"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "domain-audit",
  "domain-backups",
  "domain-nodes",
  "domain-operations",
@@ -455,6 +481,7 @@ name = "app-networking"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "domain-audit",
  "domain-networking",
  "domain-nodes",
  "domain-operations",
@@ -476,12 +503,14 @@ name = "app-nodes"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "domain-audit",
  "domain-nodes",
  "domain-servers",
  "futures",
  "jiff 1.1.1",
  "leaf-kernel",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "uuid",
@@ -493,6 +522,7 @@ name = "app-operations"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "domain-audit",
  "domain-nodes",
  "domain-operations",
  "domain-servers",
@@ -535,10 +565,12 @@ name = "app-organizations"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "domain-audit",
  "domain-organizations",
  "domain-users",
  "jiff 1.1.1",
  "leaf-kernel",
+ "serde_json",
  "tokio",
  "workspace-hack",
 ]
@@ -549,6 +581,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
+ "domain-audit",
  "domain-media",
  "domain-networking",
  "domain-nodes",
@@ -575,6 +608,7 @@ name = "app-servers"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "domain-audit",
  "domain-backups",
  "domain-networking",
  "domain-nodes",
@@ -2008,11 +2042,17 @@ dependencies = [
  "anyhow",
  "apalis-postgres",
  "db-entities",
+ "domain-audit",
+ "jiff 1.1.1",
+ "leaf-kernel",
  "leaf-telemetry",
  "sea-orm",
  "sea-orm-migration",
+ "serde",
+ "serde_json",
  "tokio",
  "tracing",
+ "uuid",
  "workspace-hack",
 ]
 
@@ -2199,6 +2239,25 @@ dependencies = [
  "jiff 1.1.1",
  "leaf-kernel",
  "serde",
+ "thiserror 2.0.21",
+ "tokio",
+ "uuid",
+ "workspace-hack",
+]
+
+[[package]]
+name = "domain-audit"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain-audit",
+ "futures",
+ "hex",
+ "jiff 1.1.1",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
  "uuid",
@@ -2501,6 +2560,7 @@ name = "e2e"
 version = "0.1.0"
 dependencies = [
  "app-servers",
+ "domain-audit",
  "domain-backups",
  "domain-networking",
  "domain-nodes",
@@ -3240,6 +3300,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "http-audit"
+version = "0.1.0"
+dependencies = [
+ "app-audit",
+ "axum",
+ "domain-access",
+ "domain-api-keys",
+ "domain-audit",
+ "domain-organizations",
+ "hex",
+ "http-core",
+ "http-sessions",
+ "http-users",
+ "jiff 1.1.1",
+ "leaf-kernel",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower",
+ "tower-sessions",
+ "utoipa",
+ "workspace-hack",
+]
+
+[[package]]
 name = "http-backups"
 version = "0.1.0"
 dependencies = [
@@ -3247,6 +3332,7 @@ dependencies = [
  "app-servers",
  "axum",
  "domain-access",
+ "domain-audit",
  "domain-backups",
  "domain-platform",
  "domain-servers",
@@ -3318,6 +3404,7 @@ version = "0.1.0"
 dependencies = [
  "app-access",
  "app-api-keys",
+ "app-audit",
  "app-auth",
  "app-backups",
  "app-clustering",
@@ -3337,6 +3424,7 @@ dependencies = [
  "axum",
  "domain-access",
  "domain-api-keys",
+ "domain-audit",
  "domain-backups",
  "domain-firewall",
  "domain-media",
@@ -3372,6 +3460,7 @@ dependencies = [
  "app-servers",
  "axum",
  "domain-access",
+ "domain-audit",
  "domain-firewall",
  "domain-platform",
  "domain-servers",
@@ -3424,6 +3513,7 @@ dependencies = [
  "app-servers",
  "axum",
  "domain-access",
+ "domain-audit",
  "domain-networking",
  "domain-operations",
  "domain-platform",
@@ -3480,6 +3570,7 @@ dependencies = [
  "app-servers",
  "axum",
  "domain-access",
+ "domain-audit",
  "domain-operations",
  "domain-platform",
  "domain-servers",
@@ -3587,6 +3678,7 @@ dependencies = [
  "app-servers",
  "axum",
  "domain-access",
+ "domain-audit",
  "domain-media",
  "domain-nodes",
  "domain-organizations",
@@ -3687,6 +3779,7 @@ dependencies = [
  "app-storage",
  "axum",
  "domain-access",
+ "domain-audit",
  "domain-platform",
  "domain-servers",
  "domain-storage",
@@ -3713,6 +3806,7 @@ dependencies = [
  "app-settings",
  "axum",
  "domain-access",
+ "domain-audit",
  "domain-platform",
  "domain-settings",
  "domain-users",
@@ -4413,6 +4507,7 @@ dependencies = [
  "apalis-postgres",
  "app-access",
  "app-api-keys",
+ "app-audit",
  "app-auth",
  "app-backups",
  "app-clustering",
@@ -4436,6 +4531,7 @@ dependencies = [
  "db-entities",
  "domain-access",
  "domain-api-keys",
+ "domain-audit",
  "domain-nodes",
  "domain-operations",
  "domain-organizations",
@@ -4447,6 +4543,7 @@ dependencies = [
  "governor",
  "http-access",
  "http-api-keys",
+ "http-audit",
  "http-backups",
  "http-core",
  "http-firewall",
@@ -4558,18 +4655,23 @@ dependencies = [
  "anyhow",
  "apalis",
  "apalis-postgres",
+ "app-audit",
  "app-nodes",
  "app-servers",
+ "domain-audit",
  "domain-backups",
  "domain-nodes",
  "domain-operations",
+ "domain-organizations",
  "domain-servers",
+ "jiff 1.1.1",
  "jobs",
  "leaf-config",
  "leaf-kernel",
  "leaf-telemetry",
  "persistence",
  "sea-orm",
+ "serde_json",
  "tokio",
  "tracing",
  "workspace-hack",
@@ -5441,6 +5543,7 @@ dependencies = [
  "db-migration",
  "domain-access",
  "domain-api-keys",
+ "domain-audit",
  "domain-backups",
  "domain-firewall",
  "domain-media",

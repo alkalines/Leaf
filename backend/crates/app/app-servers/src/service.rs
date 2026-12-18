@@ -3,6 +3,9 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use domain_audit::{
+    AuditContext, AuditDraft, AuditEvent, AuditOutcome, AuditSink, AuditSubject, FieldChange,
+};
 use domain_nodes::{NodeGateway, NodeRepository, NodeStatus};
 use domain_servers::job::{Job, JobQueue};
 use domain_servers::{
@@ -11,6 +14,7 @@ use domain_servers::{
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, OrganizationId, ServerId, UserId};
+use serde_json::json;
 
 /// The identity acting on a server.
 ///
@@ -27,6 +31,8 @@ pub struct Actor {
     /// Nodes the user's node-restricted roles allow, or `None` when
     /// unrestricted.
     pub allowed_nodes: Option<BTreeSet<NodeId>>,
+    /// The audit context for actions this actor performs.
+    pub audit: AuditContext,
 }
 
 impl Actor {
@@ -114,8 +120,8 @@ pub struct ServerService {
     pub(crate) plans: Arc<dyn domain_platform::VpsPlanRepository>,
     pub(crate) volumes: Arc<dyn domain_storage::VolumeRepository>,
     pub(crate) vpcs: Arc<dyn domain_networking::VpcRepository>,
-    pub(crate) logs: Arc<dyn domain_operations::AuditLogRepository>,
     pub(crate) passthrough: Arc<dyn domain_platform::PassthroughDeviceRepository>,
+    pub(crate) audit: Arc<dyn AuditSink>,
     /// One admission gate per destination node, so capacity checks and the
     /// reservation write serialize against overlapping migrations.
     migration_gates:
@@ -140,8 +146,8 @@ impl ServerService {
         plans: Arc<dyn domain_platform::VpsPlanRepository>,
         volumes: Arc<dyn domain_storage::VolumeRepository>,
         vpcs: Arc<dyn domain_networking::VpcRepository>,
-        logs: Arc<dyn domain_operations::AuditLogRepository>,
         passthrough: Arc<dyn domain_platform::PassthroughDeviceRepository>,
+        audit: Arc<dyn AuditSink>,
     ) -> Self {
         Self {
             servers,
@@ -154,8 +160,8 @@ impl ServerService {
             plans,
             volumes,
             vpcs,
-            logs,
             passthrough,
+            audit,
             migration_gates: std::sync::Mutex::default(),
         }
     }
@@ -169,27 +175,6 @@ impl ServerService {
             .expect("no task panics while holding it");
         gates.retain(|_, gate| Arc::strong_count(gate) > 1);
         gates.entry(node).or_default().clone()
-    }
-
-    /// Record an activity entry for a server action.
-    pub(crate) async fn audit(
-        &self,
-        action: &str,
-        subject: &str,
-        parameters: serde_json::Value,
-        success: bool,
-    ) -> Result<(), DomainError> {
-        let entry = domain_operations::AuditLogEntry::new(
-            domain_operations::AuditLogId::new(),
-            domain_operations::AuditLogKind::Server,
-            None,
-            action.to_owned(),
-            Some(subject.to_owned()),
-            parameters,
-            success,
-            jiff::Timestamp::now(),
-        )?;
-        self.logs.append(&entry).await
     }
 
     /// The server repository behind this service.
@@ -335,6 +320,31 @@ impl ServerService {
                 server: server.clone(),
             })
             .await?;
+        let context = actor.audit.clone();
+        let draft = server_audit_draft(
+            &context,
+            AuditEvent::ServerCreated,
+            now(),
+            &server,
+            AuditOutcome::Success,
+        )
+        .with_properties(json!({
+            "name": server.name(),
+            "kind": server.kind().as_str(),
+            "node_id": server.node_id().to_string(),
+            "spec": {
+                "cores": server.spec().cores(),
+                "memory_mb": server.spec().memory_mb(),
+                "disk_gb": server.spec().disk_gb(),
+                "image": server.spec().image(),
+            },
+            "template_id": server.template_id(),
+            "iso_id": server.iso_id(),
+            "plan_id": server.plan_id(),
+            "reinstall_limit": server.reinstall_limit(),
+            "bandwidth_gb": server.bandwidth_limit().as_gb(),
+        }));
+        self.audit.append(&draft).await?;
 
         Ok(server)
     }
@@ -374,6 +384,16 @@ impl ServerService {
                 action,
             })
             .await?;
+        let context = actor.audit.clone();
+        let draft = server_audit_draft(
+            &context,
+            AuditEvent::ServerPowerRequested,
+            now(),
+            &server,
+            AuditOutcome::Success,
+        )
+        .with_properties(json!({ "action": action.as_str() }));
+        self.audit.append(&draft).await?;
 
         Ok(record)
     }
@@ -386,8 +406,22 @@ impl ServerService {
     /// [`DomainError::Conflict`] when it is already being deleted.
     pub async fn delete(&self, actor: Actor, id: ServerId) -> Result<(), DomainError> {
         let mut server = self.get(actor.clone(), id).await?;
+        let context = actor.audit.clone();
+        let at = now();
+        let previous = server.status();
 
         server.mark_deleting()?;
+        if !server.notes().trim().is_empty() {
+            let notes = server_audit_draft(
+                &context,
+                AuditEvent::ServerNotesArchived,
+                at,
+                &server,
+                AuditOutcome::Success,
+            )
+            .with_properties(json!({ "notes": server.notes() }));
+            self.audit.append(&notes).await?;
+        }
         self.servers.update(&server).await?;
         self.addresses.release(id, actor.user_id).await?;
         // A deleted server no longer holds volumes or VPC addresses.
@@ -402,7 +436,18 @@ impl ServerService {
                 self.vpcs.update(&vpc).await?;
             }
         }
-        self.jobs.enqueue(Job::Delete { server_id: id }).await
+        self.jobs.enqueue(Job::Delete { server_id: id }).await?;
+        let requested = server_audit_draft(
+            &context,
+            AuditEvent::ServerDeletionRequested,
+            at,
+            &server,
+            AuditOutcome::Success,
+        );
+        self.audit.append(&requested).await?;
+        let status = status_change_draft(&context, at, &server, previous, "delete_requested");
+        self.audit.append(&status).await?;
+        Ok(())
     }
 
     /// The addresses a server holds, which the caller may see.
@@ -449,9 +494,32 @@ impl ServerService {
         if server.owner() == new_owner {
             return Ok(server);
         }
-
+        let previous_owner = server.owner();
+        let context = actor.audit.clone();
         server.transfer_owner(new_owner);
         self.servers.update(&server).await?;
+        let mut changes = Vec::new();
+        if let Some(change) = FieldChange::diff(
+            "owner",
+            Some(json!({ "type": previous_owner.kind(), "id": previous_owner.id_text() })),
+            Some(json!({
+                "type": server.owner().kind(),
+                "id": server.owner().id_text(),
+            })),
+        ) {
+            changes.push(change);
+        }
+        if !changes.is_empty() {
+            let draft = server_audit_draft(
+                &context,
+                AuditEvent::ServerUpdated,
+                now(),
+                &server,
+                AuditOutcome::Success,
+            )
+            .with_changes(changes);
+            self.audit.append(&draft).await?;
+        }
         Ok(server)
     }
 
@@ -504,4 +572,68 @@ impl ServerService {
             Err(DomainError::Forbidden)
         }
     }
+}
+
+/// The current wall-clock instant for a panel-initiated audit entry.
+fn now() -> jiff::Timestamp {
+    jiff::Timestamp::now()
+}
+
+/// Build a server-scoped audit draft carrying its owner, node, and subjects.
+pub(crate) fn server_audit_draft(
+    context: &AuditContext,
+    event: AuditEvent,
+    at: jiff::Timestamp,
+    server: &Server,
+    outcome: AuditOutcome,
+) -> AuditDraft {
+    let mut draft = context
+        .draft(event, at)
+        .with_outcome(outcome)
+        .with_server(server.id())
+        .with_node(server.node_id())
+        .with_subject(AuditSubject::server(
+            server.id(),
+            Some(server.name().to_owned()),
+        ))
+        .with_subject(AuditSubject::node(server.node_id(), None));
+    if let ServerOwner::Organization(organization) = server.owner() {
+        draft = draft
+            .with_organization(organization)
+            .with_subject(AuditSubject::organization(organization, None));
+    }
+    draft
+}
+
+/// Build a status-transition entry from the server's previous status to its
+/// current one.
+pub(crate) fn status_change_draft(
+    context: &AuditContext,
+    at: jiff::Timestamp,
+    server: &Server,
+    previous: ServerStatus,
+    cause: &str,
+) -> AuditDraft {
+    let status = server.status();
+    let mut changes = Vec::new();
+    if let Some(change) = FieldChange::diff(
+        "status",
+        Some(json!(previous.as_str())),
+        Some(json!(status.as_str())),
+    ) {
+        changes.push(change);
+    }
+    server_audit_draft(
+        context,
+        AuditEvent::ServerStatusChanged,
+        at,
+        server,
+        AuditOutcome::Success,
+    )
+    .with_changes(changes)
+    .with_properties(json!({
+        "previous_status": previous.as_str(),
+        "status": status.as_str(),
+        "cause": cause,
+    }))
 }

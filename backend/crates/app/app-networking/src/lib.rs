@@ -5,6 +5,10 @@
 //! meet: a month's usage over the limit suspends the server's network, and
 //! unsuspending clears the flag.
 
+use domain_audit::{
+    AuditContext, AuditDraft, AuditEvent, AuditOutcome, AuditSink, AuditSubject, FieldChange,
+    SubjectType,
+};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 
@@ -16,10 +20,11 @@ use domain_networking::{
     VpcSubnetId,
 };
 use domain_nodes::NodeGateway;
-use domain_operations::{AuditLogEntry, AuditLogId, AuditLogKind, AuditLogRepository};
+use domain_servers::ServerOwner;
 use domain_servers::{BandwidthLimitGb, ServerRepository, SpeedCapMbps, SpeedCaps};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
+use serde_json::json;
 
 /// What a caller supplies to create an IP pool.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,8 +46,8 @@ pub struct NetworkingService {
     operations: Arc<dyn NetworkOperationsRepository>,
     servers: Arc<dyn ServerRepository>,
     gateway: Arc<dyn NodeGateway>,
-    logs: Arc<dyn AuditLogRepository>,
     plans: Arc<dyn domain_platform::VpsPlanRepository>,
+    audit: Arc<dyn AuditSink>,
 }
 
 impl NetworkingService {
@@ -60,8 +65,8 @@ impl NetworkingService {
         operations: Arc<dyn NetworkOperationsRepository>,
         servers: Arc<dyn ServerRepository>,
         gateway: Arc<dyn NodeGateway>,
-        logs: Arc<dyn AuditLogRepository>,
         plans: Arc<dyn domain_platform::VpsPlanRepository>,
+        audit: Arc<dyn AuditSink>,
     ) -> Self {
         Self {
             pools,
@@ -71,8 +76,8 @@ impl NetworkingService {
             operations,
             servers,
             gateway,
-            logs,
             plans,
+            audit,
         }
     }
 
@@ -134,14 +139,20 @@ impl NetworkingService {
     /// # Errors
     ///
     /// Returns [`DomainError::NotFound`] for an unknown pool,
-    /// [`DomainError::Conflict`] when the pool is exhausted.
+    /// [`DomainError::Conflict`] when the pool is exhausted, and propagates
+    /// storage or audit failures.
     pub async fn allocate(
         &self,
         id: IpPoolId,
         server: ServerId,
-        actor: Option<UserId>,
+        actor: Option<impl Into<AuditContext>>,
         now: jiff::Timestamp,
     ) -> Result<PoolIp, DomainError> {
+        let context = match actor {
+            Some(actor) => actor.into(),
+            None => AuditContext::system("networking", Some("ip_allocation")),
+        };
+        let log_actor = context.user_id();
         let mut pool = self
             .pools
             .find_by_id(id)
@@ -154,11 +165,39 @@ impl NetworkingService {
                 domain_networking::IpLogId::new(),
                 Some(server),
                 IpAddr::V4(allocated.address()),
-                actor,
+                log_actor,
                 IpLogAction::Allocate,
                 now,
             ))
             .await?;
+        let server_record = self.servers.find_by_id(server).await?;
+        let subject = AuditSubject::new(
+            SubjectType::IpAllocation,
+            allocated.address().to_string(),
+            Some(pool.name().to_owned()),
+        )?;
+        let changes: Vec<FieldChange> = [
+            FieldChange::diff("state", Some(json!("free")), Some(json!("assigned"))),
+            FieldChange::diff("server_id", None, Some(json!(server.to_string()))),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let draft = scoped_to_server(
+            context
+                .draft(AuditEvent::IpAllocationCreated, now)
+                .with_outcome(AuditOutcome::Success)
+                .with_server(server)
+                .with_subject(subject)
+                .with_changes(changes)
+                .with_properties(json!({
+                    "pool_id": pool.id().to_string(),
+                    "address": allocated.address().to_string(),
+                    "server_id": server.to_string(),
+                })),
+            server_record.as_ref(),
+        );
+        self.audit.append(&draft).await?;
         Ok(allocated)
     }
 
@@ -166,13 +205,19 @@ impl NetworkingService {
     ///
     /// # Errors
     ///
-    /// Propagates storage failures.
+    /// Propagates storage or audit failures.
     pub async fn release_server(
         &self,
         server: ServerId,
-        actor: Option<UserId>,
+        actor: Option<impl Into<AuditContext>>,
         now: jiff::Timestamp,
     ) -> Result<(), DomainError> {
+        let context = match actor {
+            Some(actor) => actor.into(),
+            None => AuditContext::system("networking", Some("ip_allocation")),
+        };
+        let log_actor = context.user_id();
+        let server_record = self.servers.find_by_id(server).await?;
         for mut pool in self.pools.list().await? {
             let addresses = pool.addresses_for(server);
             if addresses.is_empty() {
@@ -186,11 +231,38 @@ impl NetworkingService {
                         domain_networking::IpLogId::new(),
                         Some(server),
                         IpAddr::V4(address.address()),
-                        actor,
+                        log_actor,
                         IpLogAction::Release,
                         now,
                     ))
                     .await?;
+                let subject = AuditSubject::new(
+                    SubjectType::IpAllocation,
+                    address.address().to_string(),
+                    Some(pool.name().to_owned()),
+                )?;
+                let changes: Vec<FieldChange> = [
+                    FieldChange::diff("state", Some(json!("assigned")), Some(json!("free"))),
+                    FieldChange::diff("server_id", Some(json!(server.to_string())), None),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                let draft = scoped_to_server(
+                    context
+                        .draft(AuditEvent::IpAllocationReleased, now)
+                        .with_outcome(AuditOutcome::Success)
+                        .with_server(server)
+                        .with_subject(subject)
+                        .with_changes(changes)
+                        .with_properties(json!({
+                            "pool_id": pool.id().to_string(),
+                            "address": address.address().to_string(),
+                            "server_id": server.to_string(),
+                        })),
+                    server_record.as_ref(),
+                );
+                self.audit.append(&draft).await?;
             }
         }
         Ok(())
@@ -200,21 +272,49 @@ impl NetworkingService {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::NotFound`] for an unknown pool or address and
-    /// [`DomainError::Validation`] for a blank name.
+    /// Returns [`DomainError::NotFound`] for an unknown pool or address,
+    /// [`DomainError::Validation`] for a blank name, and propagates storage or
+    /// audit failures.
     pub async fn set_ptr(
         &self,
         pool_id: IpPoolId,
         address: Ipv4Addr,
         ptr: String,
+        actor: impl Into<AuditContext>,
     ) -> Result<IpPool, DomainError> {
+        let context: AuditContext = actor.into();
         let mut pool = self
             .pools
             .find_by_id(pool_id)
             .await?
             .ok_or_else(|| DomainError::not_found("ip pool"))?;
-        pool.set_ptr(address, ptr)?;
+        let previous = pool
+            .find_address_by_value(address)
+            .and_then(|ip| ip.ptr().map(str::to_owned));
+        pool.set_ptr(address, ptr.clone())?;
         self.pools.update(&pool).await?;
+        if let Some(change) = FieldChange::diff(
+            "ptr",
+            previous.map(|value| json!(value)),
+            Some(json!(ptr.clone())),
+        ) {
+            let subject = AuditSubject::new(
+                SubjectType::IpAllocation,
+                address.to_string(),
+                Some(pool.name().to_owned()),
+            )?;
+            let draft = context
+                .draft(AuditEvent::IpAllocationUpdated, jiff::Timestamp::now())
+                .with_outcome(AuditOutcome::Success)
+                .with_subject(subject)
+                .with_changes(vec![change])
+                .with_properties(json!({
+                    "pool_id": pool.id().to_string(),
+                    "address": address.to_string(),
+                    "ptr": ptr,
+                }));
+            self.audit.append(&draft).await?;
+        }
         Ok(pool)
     }
 
@@ -266,9 +366,15 @@ impl NetworkingService {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::NotFound`] for an unknown subnet and
-    /// [`DomainError::Conflict`] when exhausted.
-    pub async fn allocate_ipv6(&self, id: Ipv6SubnetId) -> Result<Ipv6Addr, DomainError> {
+    /// Returns [`DomainError::NotFound`] for an unknown subnet,
+    /// [`DomainError::Conflict`] when exhausted, and propagates storage or
+    /// audit failures.
+    pub async fn allocate_ipv6(
+        &self,
+        id: Ipv6SubnetId,
+        actor: impl Into<AuditContext>,
+    ) -> Result<Ipv6Addr, DomainError> {
+        let context: AuditContext = actor.into();
         let mut subnet = self
             .ipv6
             .find_by_id(id)
@@ -276,6 +382,21 @@ impl NetworkingService {
             .ok_or_else(|| DomainError::not_found("ipv6 subnet"))?;
         let address = subnet.allocate()?;
         self.ipv6.update(&subnet).await?;
+        let subject = AuditSubject::new(SubjectType::IpAllocation, address.to_string(), None)?;
+        let changes: Vec<FieldChange> =
+            FieldChange::diff("address", None, Some(json!(address.to_string())))
+                .into_iter()
+                .collect();
+        let draft = context
+            .draft(AuditEvent::IpAllocationCreated, jiff::Timestamp::now())
+            .with_outcome(AuditOutcome::Success)
+            .with_subject(subject)
+            .with_changes(changes)
+            .with_properties(json!({
+                "subnet_id": id.to_string(),
+                "address": address.to_string(),
+            }));
+        self.audit.append(&draft).await?;
         Ok(address)
     }
 
@@ -569,24 +690,63 @@ impl NetworkingService {
         // The server counter tracks the month too; its return value says the
         // limit was reached on this sample. Overuse suspends the network flag,
         // not the administrator suspension.
-        let reached = server_record.record_bandwidth(bytes);
-        if reached {
-            self.servers.update(&server_record).await?;
-            let entry = AuditLogEntry::new(
-                AuditLogId::new(),
-                AuditLogKind::Server,
-                None,
-                "bandwidth overuse suspended".to_owned(),
-                Some(server.to_string()),
-                serde_json::json!({ "used_bytes": record.used_bytes, "limit_bytes": record.limit_bytes }),
-                true,
-                now,
-            )?;
-            self.logs.append(&entry).await?;
-        } else {
-            self.servers.update(&server_record).await?;
+        let suspended_now = server_record.record_bandwidth(bytes);
+        self.servers.update(&server_record).await?;
+        if suspended_now {
+            self.audit_bandwidth_suspension(&server_record, month, now)
+                .await?;
         }
         Ok(record)
+    }
+
+    async fn audit_bandwidth_suspension(
+        &self,
+        server: &domain_servers::Server,
+        month: &str,
+        now: jiff::Timestamp,
+    ) -> Result<(), DomainError> {
+        let used_bytes = server.bandwidth_usage().used_bytes();
+        let limit_bytes = server.bandwidth_limit().as_bytes();
+        let context = AuditContext::system("networking", Some("bandwidth_overuse"));
+        let suspended_changes: Vec<FieldChange> =
+            FieldChange::diff("suspended", Some(json!(false)), Some(json!(true)))
+                .into_iter()
+                .collect();
+        let suspended = scoped_to_server(
+            context
+                .draft(AuditEvent::ServerSuspended, now)
+                .with_outcome(AuditOutcome::Success)
+                .with_changes(suspended_changes)
+                .with_properties(json!({
+                    "reason": "bandwidth_overuse",
+                    "used_bytes": used_bytes,
+                    "limit_bytes": limit_bytes,
+                    "month": month,
+                })),
+            Some(server),
+        );
+        self.audit.append(&suspended).await?;
+        let status_changes: Vec<FieldChange> =
+            FieldChange::diff("status", Some(json!("active")), Some(json!("suspended")))
+                .into_iter()
+                .collect();
+        let status = scoped_to_server(
+            context
+                .draft(AuditEvent::ServerStatusChanged, now)
+                .with_outcome(AuditOutcome::Success)
+                .with_changes(status_changes)
+                .with_properties(json!({
+                    "reason": "bandwidth_overuse",
+                    "previous": "active",
+                    "status": "suspended",
+                    "used_bytes": used_bytes,
+                    "limit_bytes": limit_bytes,
+                    "month": month,
+                })),
+            Some(server),
+        );
+        self.audit.append(&status).await?;
+        Ok(())
     }
 
     /// Clear a bandwidth overuse suspension.
@@ -753,7 +913,7 @@ impl domain_servers::ServerAddressAllocator for NetworkingService {
         if ipv6 {
             let subnets = self.ipv6.list_by_node(node).await?;
             if let Some(subnet) = subnets.first() {
-                let address = self.allocate_ipv6(subnet.id()).await?;
+                let address = self.allocate_ipv6(subnet.id(), actor).await?;
                 allocated.push(domain_servers::ServerAddress {
                     address: address.to_string(),
                     pool_id: None,
@@ -787,4 +947,22 @@ impl domain_servers::ServerAddressAllocator for NetworkingService {
         }
         Ok(addresses)
     }
+}
+
+fn scoped_to_server(mut draft: AuditDraft, server: Option<&domain_servers::Server>) -> AuditDraft {
+    if let Some(server) = server {
+        draft = draft
+            .with_server(server.id())
+            .with_node(server.node_id())
+            .with_subject(AuditSubject::server(
+                server.id(),
+                Some(server.name().to_owned()),
+            ));
+        if let ServerOwner::Organization(organization) = server.owner() {
+            draft = draft
+                .with_organization(organization)
+                .with_subject(AuditSubject::organization(organization, None));
+        }
+    }
+    draft
 }

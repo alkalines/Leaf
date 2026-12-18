@@ -217,6 +217,7 @@ mod tests {
                 "AttachPassthroughDevice",
                 "DetachPassthroughDevice",
                 "ExecInstance",
+                "DrainActivity",
             ]
         );
     }
@@ -286,6 +287,7 @@ mod tests {
                 ("AttachPassthroughDevice", false, false),
                 ("DetachPassthroughDevice", false, false),
                 ("ExecInstance", false, false),
+                ("DrainActivity", false, false),
             ]
         );
     }

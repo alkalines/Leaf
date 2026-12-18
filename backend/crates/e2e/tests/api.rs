@@ -916,9 +916,6 @@ async fn parity_operations_flow(panel: &Panel, server_id: &str, node_id: &str) {
         "alert acknowledged",
     )
     .await;
-
-    let logs = panel.get_json("/api/v1/logs").await;
-    assert!(logs["data"].is_array(), "{logs}");
 }
 
 #[expect(

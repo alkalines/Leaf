@@ -11,15 +11,21 @@ use std::time::Duration;
 use agent_client::{AgentPool, NodeAddress, NodeLookup, PkiMaterial};
 use anyhow::Context;
 use apalis::prelude::WorkerBuilder;
+use app_audit::{ActivityIngestionService, AuditService};
 use app_servers::ProvisioningService;
+use domain_audit::{AuditRepository, AuditSink, AuditUnitOfWork};
 use domain_nodes::{NodeGateway, NodeRepository};
+use domain_organizations::OrganizationRepository;
 use domain_servers::ServerRepository;
 use domain_servers::job::Job;
 use leaf_config::WorkerConfig;
 use leaf_kernel::clock::Clock;
 use leaf_kernel::clock::SystemClock;
 use leaf_kernel::id::NodeId;
-use persistence::{PgNodeRepository, PgServerRepository};
+use persistence::{
+    PgAuditRepository, PgAuditSink, PgAuditUnitOfWork, PgNodeRepository, PgOrganizationRepository,
+    PgServerRepository,
+};
 use sea_orm::Database;
 
 #[tokio::main]
@@ -42,19 +48,35 @@ async fn main() -> anyhow::Result<()> {
     let node_repository: Arc<dyn domain_nodes::NodeRepository> = nodes.clone();
     let backups: Arc<dyn domain_backups::BackupRepository> =
         Arc::new(persistence::PgBackupRepository::new(connection.clone()));
-    let logs: Arc<dyn domain_operations::AuditLogRepository> =
-        Arc::new(persistence::PgAuditLogRepository::new(connection.clone()));
+    let audit_repository: Arc<dyn AuditRepository> =
+        Arc::new(PgAuditRepository::new(connection.clone()));
+    let audit_sink: Arc<dyn AuditSink> = Arc::new(PgAuditSink::new(connection.clone()));
+    let audit_unit: Arc<dyn AuditUnitOfWork> = Arc::new(PgAuditUnitOfWork::new(connection.clone()));
+    let organizations: Arc<dyn OrganizationRepository> =
+        Arc::new(PgOrganizationRepository::new(connection.clone()));
+    let audit = Arc::new(AuditService::new(
+        audit_repository,
+        audit_sink.clone(),
+        audit_unit,
+        organizations,
+        Arc::new(SystemClock),
+    ));
+    let activity_ingestion = Arc::new(ActivityIngestionService::new(
+        audit_sink.clone(),
+        Arc::clone(&servers),
+        Arc::new(SystemClock),
+    ));
     let provisioning = Arc::new(ProvisioningService::new(
         Arc::clone(&servers),
         node_repository,
         Arc::clone(&gateway),
         backups,
-        logs,
         Arc::new(persistence::PgTaskRepository::new(connection.clone())),
         Arc::new(persistence::PgInstalledApplicationRepository::new(
             connection.clone(),
         )),
         Arc::new(SystemClock),
+        audit_sink,
     ));
 
     let pool = sea_orm::sqlx::postgres::PgPoolOptions::new()
@@ -74,6 +96,22 @@ async fn main() -> anyhow::Result<()> {
         let heartbeat = Arc::clone(&heartbeat);
 
         async move { heartbeat.run().await }
+    });
+
+    tokio::spawn({
+        let audit = Arc::clone(&audit);
+        async move { reconcile_loop(audit).await }
+    });
+    tokio::spawn({
+        let audit = Arc::clone(&audit);
+        async move { activity_retention_loop(audit).await }
+    });
+
+    tokio::spawn({
+        let nodes = Arc::clone(&nodes);
+        let gateway = Arc::clone(&gateway);
+        let ingestion = Arc::clone(&activity_ingestion);
+        async move { activity_ingest_loop(nodes, gateway, ingestion).await }
     });
 
     tracing::info!(
@@ -123,6 +161,78 @@ async fn handle(
         .run(job)
         .await
         .map_err(|error| format!("the job failed: {error}").into())
+}
+
+/// Append interrupted outcomes for orphaned intents at startup and
+/// periodically.
+async fn reconcile_loop(audit: Arc<AuditService>) {
+    let mut interval = tokio::time::interval(Duration::from_secs(60));
+    loop {
+        interval.tick().await;
+        let cutoff = SystemClock.now() - jiff::SignedDuration::from_secs(60);
+        match audit.reconcile_interrupted(cutoff).await {
+            Ok(appended) if !appended.is_empty() => {
+                tracing::warn!(
+                    count = appended.len(),
+                    "reconciled interrupted audit intents"
+                );
+            }
+            Ok(_) => {}
+            Err(error) => tracing::warn!(%error, "audit reconciliation failed"),
+        }
+    }
+}
+
+/// Prune operational activity older than the retention window; audit entries
+/// are never touched.
+async fn activity_retention_loop(audit: Arc<AuditService>) {
+    let mut interval = tokio::time::interval(Duration::from_hours(1));
+    loop {
+        interval.tick().await;
+        let cutoff = SystemClock.now() - jiff::SignedDuration::from_hours(24 * 30);
+        if let Err(error) = audit.prune_activity(cutoff).await {
+            tracing::warn!(%error, "activity retention failed");
+        }
+    }
+}
+
+/// Drain daemon activity from every node and ingest it through the shared
+/// audit sink.
+async fn activity_ingest_loop(
+    nodes: Arc<PgNodeRepository>,
+    gateway: Arc<dyn NodeGateway>,
+    ingestion: Arc<ActivityIngestionService>,
+) {
+    let mut interval = tokio::time::interval(Duration::from_secs(10));
+    loop {
+        interval.tick().await;
+        let Ok(node_list) = NodeRepository::list(nodes.as_ref()).await else {
+            continue;
+        };
+        for node in node_list {
+            let Ok(records) = gateway.drain_activity(node.id()).await else {
+                continue;
+            };
+            if records.is_empty() {
+                continue;
+            }
+            let batch: Vec<domain_audit::DaemonActivityRecord> = records
+                .into_iter()
+                .map(|record| domain_audit::DaemonActivityRecord {
+                    user: record.user,
+                    server: record.server,
+                    event: record.event,
+                    metadata: serde_json::from_str(&record.metadata_json)
+                        .unwrap_or(serde_json::Value::Null),
+                    ip: record.ip,
+                    timestamp: record.timestamp,
+                })
+                .collect();
+            if let Err(error) = ingestion.ingest_batch(node.id(), &batch).await {
+                tracing::warn!(%error, "daemon activity ingestion failed");
+            }
+        }
+    }
 }
 
 /// The node heartbeat: every tick, ask each node's agent who it is and record

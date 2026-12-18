@@ -197,10 +197,28 @@ async fn archive_transfer_reset_and_activity_are_recorded() {
         &app,
         "POST",
         "/api/remote/activity",
-        Some(r#"{ "data": [] }"#),
+        Some(
+            r#"{
+                "data": [{
+                    "user": "6a1c1f1e-0000-4000-8000-0000000000c1",
+                    "server": "6a1c1f1e-0000-4000-8000-0000000000b1",
+                    "event": "server:file.write",
+                    "metadata": { "path": "/srv/a.txt" },
+                    "ip": "203.0.113.7",
+                    "timestamp": "2026-12-15T10:00:00Z"
+                }]
+            }"#,
+        ),
     )
     .await;
     assert_eq!(activity.status(), StatusCode::NO_CONTENT);
+    let drained = shim.drain_activity();
+    assert_eq!(drained.len(), 1);
+    assert_eq!(drained[0].event, "server:file.write");
+    assert_eq!(
+        drained[0].server.as_deref(),
+        Some("6a1c1f1e-0000-4000-8000-0000000000b1")
+    );
 
     let reports = shim.reports();
     assert!(reports.iter().any(|(what, _)| what.contains("archive")));

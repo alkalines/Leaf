@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use app_servers::{Actor, NewServer, ProvisioningService, ServerService};
+use domain_audit::{AuditContext, AuditEvent, AuditOutcome, AuditQuery, AuditScope, SubjectType};
 use domain_nodes::fakes::{FakeNodeGateway, InMemoryNodeRepository};
 use domain_nodes::{Node, NodeRepository, NodeStatus};
 use domain_organizations::MemberRole;
@@ -84,8 +85,8 @@ struct Fixture {
     volumes: Arc<domain_storage::fakes::InMemoryVolumeRepository>,
     vpcs: Arc<domain_networking::fakes::InMemoryVpcRepository>,
     backups: Arc<domain_backups::fakes::InMemoryBackupRepository>,
-    logs: Arc<domain_operations::fakes::InMemoryAuditLogRepository>,
     passthrough: Arc<domain_platform::ports::InMemoryPassthroughDeviceRepository>,
+    audit: domain_audit::AuditContract,
 }
 
 async fn fixture(node_status: NodeStatus) -> Fixture {
@@ -95,9 +96,9 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
     let plans = Arc::new(domain_platform::ports::InMemoryVpsPlanRepository::default());
     let volumes = Arc::new(domain_storage::fakes::InMemoryVolumeRepository::default());
     let vpcs = Arc::new(domain_networking::fakes::InMemoryVpcRepository::default());
-    let logs = Arc::new(domain_operations::fakes::InMemoryAuditLogRepository::default());
     let passthrough =
         Arc::new(domain_platform::ports::InMemoryPassthroughDeviceRepository::default());
+    let audit = domain_audit::fakes::in_memory_contract();
     let node = online_node(node_status);
     nodes.create(&node).await.expect("the node is stored");
 
@@ -114,8 +115,8 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         plans.clone(),
         volumes.clone(),
         vpcs.clone(),
-        logs.clone(),
         passthrough.clone(),
+        audit.sink.clone(),
     );
     let backups = Arc::new(domain_backups::fakes::InMemoryBackupRepository::default());
     let provisioning = ProvisioningService::new(
@@ -123,10 +124,10 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         nodes.clone(),
         gateway.clone(),
         backups.clone(),
-        logs.clone(),
         Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
         Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
         Arc::new(leaf_kernel::clock::SystemClock),
+        audit.sink.clone(),
     );
 
     Fixture {
@@ -140,17 +141,37 @@ async fn fixture(node_status: NodeStatus) -> Fixture {
         volumes,
         vpcs,
         backups,
-        logs,
         passthrough,
+        audit,
     }
 }
 
+async fn entries_for(fixture: &Fixture, event: AuditEvent) -> Vec<domain_audit::AuditEntry> {
+    fixture
+        .audit
+        .repository
+        .query(
+            &AuditQuery {
+                event: Some(event),
+                ..AuditQuery::default()
+            },
+            &AuditScope::Global {
+                allowed_nodes: None,
+            },
+        )
+        .await
+        .expect("the audit query succeeds")
+        .into_entries()
+}
+
 fn owner() -> Actor {
+    let user_id = UserId::new();
     Actor {
-        user_id: UserId::new(),
+        user_id,
         is_admin: false,
         organizations: Vec::new(),
         allowed_nodes: None,
+        audit: AuditContext::user(user_id),
     }
 }
 
@@ -160,6 +181,7 @@ fn member_of(user_id: UserId, organization: OrganizationId, role: MemberRole) ->
         is_admin: false,
         organizations: vec![(organization, role)],
         allowed_nodes: None,
+        audit: AuditContext::user(user_id),
     }
 }
 
@@ -218,12 +240,7 @@ async fn an_administrator_sees_anybodys_server() {
     let server = provisioned(UserId::new(), node);
     fixture.servers.create(&server).await.expect("stored");
 
-    let admin = Actor {
-        user_id: UserId::new(),
-        is_admin: true,
-        organizations: Vec::new(),
-        allowed_nodes: None,
-    };
+    let admin = admin();
 
     fixture
         .service
@@ -247,12 +264,7 @@ async fn listing_shows_only_what_the_actor_may_see() {
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].id(), mine.id());
 
-    let admin = Actor {
-        user_id: UserId::new(),
-        is_admin: true,
-        organizations: Vec::new(),
-        allowed_nodes: None,
-    };
+    let admin = admin();
     assert_eq!(fixture.service.list(admin).await.expect("lists").len(), 2);
 }
 
@@ -372,10 +384,10 @@ async fn a_failed_provisioning_records_the_reason() {
         fixture.nodes.clone(),
         gateway,
         fixture.backups.clone(),
-        fixture.logs.clone(),
         Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
         Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
         Arc::new(leaf_kernel::clock::SystemClock),
+        fixture.audit.sink.clone(),
     );
 
     provisioning
@@ -492,10 +504,10 @@ async fn a_failed_deletion_leaves_the_server_in_error() {
         fixture.nodes.clone(),
         gateway,
         fixture.backups.clone(),
-        fixture.logs.clone(),
         Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
         Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
         Arc::new(leaf_kernel::clock::SystemClock),
+        fixture.audit.sink.clone(),
     );
     provisioning
         .run(Job::Delete {
@@ -669,10 +681,10 @@ async fn a_failed_power_action_leaves_the_server_in_error() {
         fixture.nodes.clone(),
         gateway,
         fixture.backups.clone(),
-        fixture.logs.clone(),
         Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
         Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
         Arc::new(leaf_kernel::clock::SystemClock),
+        fixture.audit.sink.clone(),
     );
     provisioning
         .run(Job::Power {
@@ -742,11 +754,13 @@ async fn deleting_twice_is_a_conflict() {
 }
 
 fn admin() -> Actor {
+    let user_id = UserId::new();
     Actor {
-        user_id: UserId::new(),
+        user_id,
         is_admin: true,
         organizations: Vec::new(),
         allowed_nodes: None,
+        audit: AuditContext::user(user_id),
     }
 }
 
@@ -1404,10 +1418,10 @@ async fn the_worker_closes_the_restore_task_with_the_outcome() {
         fixture.nodes.clone(),
         fixture.gateway.clone(),
         fixture.backups.clone(),
-        fixture.logs.clone(),
         tasks.clone(),
         Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
         Arc::new(leaf_kernel::clock::SystemClock),
+        fixture.audit.sink.clone(),
     );
 
     provisioning
@@ -1454,10 +1468,10 @@ async fn the_worker_records_the_application_only_when_the_installer_succeeds() {
         fixture.nodes.clone(),
         fixture.gateway.clone(),
         fixture.backups.clone(),
-        fixture.logs.clone(),
         tasks.clone(),
         applications.clone(),
         Arc::new(leaf_kernel::clock::SystemClock),
+        fixture.audit.sink.clone(),
     );
 
     provisioning
@@ -1482,83 +1496,6 @@ async fn the_worker_records_the_application_only_when_the_installer_succeeds() {
     let tasks_recorded = tasks.list(&TaskFilter::default()).await.expect("tasks");
     assert_eq!(tasks_recorded.len(), 1);
     assert_eq!(tasks_recorded[0].status(), TaskStatus::Succeeded);
-}
-
-#[tokio::test]
-async fn a_completed_migration_records_an_activity_entry() {
-    use domain_operations::AuditLogRepository as _;
-    let fixture = fixture(NodeStatus::Online).await;
-    let actor = owner();
-    let source = fixture.nodes.list().await.expect("lists")[0].id();
-    let destination = Node::new(
-        NodeId::new(),
-        "node-b".to_owned(),
-        "10.0.0.6".to_owned(),
-        7171,
-        "rack-b".to_owned(),
-        NodeStatus::Online,
-    )
-    .expect("a valid node");
-    fixture.nodes.create(&destination).await.expect("stored");
-    let mut server = provisioned(actor.user_id, source);
-    server
-        .begin_migrate(destination.id())
-        .expect("migration starts");
-    fixture.servers.create(&server).await.expect("stored");
-
-    fixture
-        .provisioning
-        .run(Job::Migrate {
-            server_id: server.id(),
-            live: true,
-        })
-        .await
-        .expect("the job runs");
-
-    let logs = fixture
-        .logs
-        .list(&domain_operations::AuditLogFilter::default())
-        .await
-        .expect("logs");
-    assert!(
-        logs.iter()
-            .any(|entry| entry.action() == "migrate server completed"),
-        "{logs:?}"
-    );
-}
-
-#[tokio::test]
-async fn a_rebuild_records_a_reinstall_entry() {
-    use domain_operations::AuditLogRepository as _;
-
-    let fixture = fixture(NodeStatus::Online).await;
-    let actor = owner();
-    let node = fixture.nodes.list().await.expect("lists")[0].id();
-    let server = provisioned(actor.user_id, node);
-    fixture.servers.create(&server).await.expect("stored");
-
-    fixture
-        .service
-        .rebuild(
-            actor,
-            server.id(),
-            "alpine".to_owned(),
-            "Long-enough1".to_owned(),
-            None,
-        )
-        .await
-        .expect("accepted");
-
-    let logs = fixture
-        .logs
-        .list(&domain_operations::AuditLogFilter::default())
-        .await
-        .expect("logs");
-    assert!(
-        logs.iter()
-            .any(|entry| entry.action() == "reinstall server"),
-        "{logs:?}"
-    );
 }
 
 #[tokio::test]
@@ -1654,12 +1591,7 @@ async fn an_administrator_lists_and_filters_every_server() {
     let shared = provisioned_owner(ServerOwner::Organization(organization), node);
     fixture.servers.create(&personal).await.expect("stored");
     fixture.servers.create(&shared).await.expect("stored");
-    let admin = Actor {
-        user_id: UserId::new(),
-        is_admin: true,
-        organizations: Vec::new(),
-        allowed_nodes: None,
-    };
+    let admin = admin();
 
     let all = fixture
         .service
@@ -1693,6 +1625,7 @@ async fn a_node_restricted_user_sees_only_servers_on_their_nodes() {
         is_admin: false,
         organizations: Vec::new(),
         allowed_nodes: Some(std::collections::BTreeSet::from([node])),
+        audit: AuditContext::user(user),
     };
 
     let mine = provisioned_owner(ServerOwner::User(user), node);
@@ -1703,4 +1636,336 @@ async fn a_node_restricted_user_sees_only_servers_on_their_nodes() {
     let visible = fixture.service.list(actor).await.expect("lists");
     assert_eq!(visible.len(), 1);
     assert_eq!(visible[0].id(), mine.id());
+}
+
+#[tokio::test]
+async fn creating_a_server_records_actor_subject_and_spec() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let created = fixture
+        .service
+        .create(actor.clone(), new_server(node))
+        .await
+        .expect("created");
+
+    let entries = entries_for(&fixture, AuditEvent::ServerCreated).await;
+    assert_eq!(entries.len(), 1);
+    let entry = &entries[0];
+    assert_eq!(entry.actor().user_id(), Some(actor.user_id));
+    assert_eq!(entry.outcome(), AuditOutcome::Success);
+    assert_eq!(entry.server_id(), Some(created.id()));
+    assert_eq!(entry.node_id(), Some(node));
+    assert!(
+        entry
+            .subjects()
+            .iter()
+            .any(|subject| subject.kind() == SubjectType::Server
+                && subject.id() == created.id().to_string())
+    );
+    assert_eq!(entry.properties()["spec"]["cores"], 2);
+    assert_eq!(entry.properties()["spec"]["memory_mb"], 1024);
+    assert_eq!(entry.properties()["spec"]["image"], "images:alpine/3.22");
+}
+
+#[tokio::test]
+async fn manual_lifecycle_actions_record_requested_and_status_transitions() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let server = provisioned(actor.user_id, node);
+    fixture.servers.create(&server).await.expect("stored");
+
+    fixture
+        .service
+        .rebuild(
+            actor.clone(),
+            server.id(),
+            "alpine".to_owned(),
+            "Long-enough1".to_owned(),
+            None,
+        )
+        .await
+        .expect("rebuild accepted");
+
+    let requested = entries_for(&fixture, AuditEvent::ServerRebuildRequested).await;
+    assert_eq!(requested.len(), 1);
+    assert_eq!(requested[0].actor().user_id(), Some(actor.user_id));
+    assert_eq!(requested[0].outcome(), AuditOutcome::Success);
+    assert_eq!(requested[0].properties()["template"], "alpine");
+
+    let transitions = entries_for(&fixture, AuditEvent::ServerStatusChanged).await;
+    assert!(
+        transitions.iter().any(|entry| {
+            entry.properties()["previous_status"] == "running"
+                && entry.properties()["status"] == "rebuilding"
+                && entry.properties()["cause"] == "rebuild_requested"
+                && entry.actor().user_id() == Some(actor.user_id)
+        }),
+        "{transitions:?}"
+    );
+}
+
+#[tokio::test]
+async fn unchanged_edits_create_no_entry_and_org_context_is_recorded() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let organization = OrganizationId::new();
+    let actor = member_of(UserId::new(), organization, MemberRole::Owner);
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let server = provisioned_owner(ServerOwner::Organization(organization), node);
+    fixture.servers.create(&server).await.expect("stored");
+
+    fixture
+        .service
+        .set_notes_and_tags(
+            actor.clone(),
+            server.id(),
+            Some("hello".to_owned()),
+            Some(vec!["prod".to_owned()]),
+        )
+        .await
+        .expect("updated");
+
+    let updated = entries_for(&fixture, AuditEvent::ServerUpdated).await;
+    assert_eq!(updated.len(), 1);
+    let entry = &updated[0];
+    assert_eq!(entry.actor().user_id(), Some(actor.user_id));
+    assert_eq!(entry.organization_id(), Some(organization));
+    assert!(
+        entry
+            .subjects()
+            .iter()
+            .any(|subject| subject.kind() == SubjectType::Organization)
+    );
+    let notes = entry
+        .changes()
+        .iter()
+        .find(|change| change.field() == "notes")
+        .expect("notes changed");
+    assert_eq!(notes.previous(), Some(&serde_json::json!("")));
+    assert_eq!(notes.current(), Some(&serde_json::json!("hello")));
+
+    fixture
+        .service
+        .set_notes_and_tags(
+            actor,
+            server.id(),
+            Some("hello".to_owned()),
+            Some(vec!["prod".to_owned()]),
+        )
+        .await
+        .expect("unchanged save succeeds");
+    assert_eq!(
+        entries_for(&fixture, AuditEvent::ServerUpdated).await.len(),
+        1,
+        "an unchanged save creates no entry"
+    );
+
+    let administrator = admin();
+    fixture
+        .service
+        .set_lock(administrator.clone(), server.id(), true)
+        .await
+        .expect("locked");
+    fixture
+        .service
+        .set_lock(administrator, server.id(), true)
+        .await
+        .expect("locking twice succeeds");
+    assert_eq!(
+        entries_for(&fixture, AuditEvent::ServerUpdated).await.len(),
+        2,
+        "an unchanged lock creates no entry"
+    );
+}
+
+#[tokio::test]
+async fn root_password_change_records_a_redacted_field() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let mut server = provisioned(actor.user_id, node);
+    server.set_provider_id(None);
+    fixture.servers.create(&server).await.expect("stored");
+
+    fixture
+        .service
+        .set_root_password(actor.clone(), server.id(), "Long-enough1".to_owned())
+        .await
+        .expect("password changed");
+
+    let updated = entries_for(&fixture, AuditEvent::ServerUpdated).await;
+    assert_eq!(updated.len(), 1);
+    let change = updated[0]
+        .changes()
+        .iter()
+        .find(|change| change.field() == "root_password")
+        .expect("root_password change recorded");
+    assert!(change.is_redacted());
+    assert!(change.previous().is_none());
+    assert!(change.current().is_none());
+}
+
+#[tokio::test]
+async fn deleting_a_server_with_notes_archives_them_before_removal() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let mut server = provisioned(actor.user_id, node);
+    server.set_notes("keep this".to_owned());
+    fixture.servers.create(&server).await.expect("stored");
+
+    fixture
+        .service
+        .delete(actor.clone(), server.id())
+        .await
+        .expect("deletion accepted");
+
+    let archived = entries_for(&fixture, AuditEvent::ServerNotesArchived).await;
+    assert_eq!(archived.len(), 1);
+    assert_eq!(archived[0].properties()["notes"], "keep this");
+    let requested = entries_for(&fixture, AuditEvent::ServerDeletionRequested).await;
+    assert_eq!(requested.len(), 1);
+    assert_eq!(requested[0].actor().user_id(), Some(actor.user_id));
+    assert!(archived[0].sequence() < requested[0].sequence());
+    let transitions = entries_for(&fixture, AuditEvent::ServerStatusChanged).await;
+    assert!(transitions.iter().any(|entry| {
+        entry.properties()["previous_status"] == "running"
+            && entry.properties()["status"] == "deleting"
+    }));
+}
+
+#[tokio::test]
+async fn provisioning_records_intent_before_outcome_and_system_status_transition() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let created = fixture
+        .service
+        .create(actor.clone(), new_server(node))
+        .await
+        .expect("created");
+
+    fixture
+        .provisioning
+        .run(Job::Provision {
+            server: created.clone(),
+        })
+        .await
+        .expect("the handler runs");
+
+    let requested = entries_for(&fixture, AuditEvent::ServerProvisioningRequested).await;
+    let succeeded = entries_for(&fixture, AuditEvent::ServerProvisioningSucceeded).await;
+    assert_eq!(requested.len(), 1);
+    assert_eq!(succeeded.len(), 1);
+    assert_eq!(requested[0].outcome(), AuditOutcome::Pending);
+    assert_eq!(succeeded[0].outcome(), AuditOutcome::Success);
+    assert_eq!(requested[0].intent_id(), succeeded[0].intent_id());
+    assert!(requested[0].intent_id().is_some());
+    assert!(requested[0].sequence() < succeeded[0].sequence());
+    assert_eq!(requested[0].actor().kind(), "system");
+    assert_eq!(requested[0].actor().label(), "worker");
+    assert_eq!(succeeded[0].actor().kind(), "system");
+    assert_eq!(succeeded[0].server_id(), Some(created.id()));
+
+    let transitions = entries_for(&fixture, AuditEvent::ServerStatusChanged).await;
+    assert!(
+        transitions.iter().any(|entry| {
+            entry.properties()["previous_status"] == "provisioning"
+                && entry.properties()["status"] == "running"
+                && entry.properties()["cause"] == "provisioned"
+                && entry.actor().kind() == "system"
+        }),
+        "{transitions:?}"
+    );
+}
+
+#[tokio::test]
+async fn failed_provisioning_records_the_system_actor_and_reason() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let created = fixture
+        .service
+        .create(owner(), new_server(node))
+        .await
+        .expect("created");
+
+    let gateway = Arc::new(FakeNodeGateway::refusing(node, "the image is gone"));
+    let provisioning = ProvisioningService::new(
+        fixture.servers.clone(),
+        fixture.nodes.clone(),
+        gateway,
+        fixture.backups.clone(),
+        Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
+        Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
+        Arc::new(leaf_kernel::clock::SystemClock),
+        fixture.audit.sink.clone(),
+    );
+    provisioning
+        .run(Job::Provision {
+            server: created.clone(),
+        })
+        .await
+        .expect("the handler records the failure");
+
+    let requested = entries_for(&fixture, AuditEvent::ServerProvisioningRequested).await;
+    let failed = entries_for(&fixture, AuditEvent::ServerProvisioningFailed).await;
+    assert_eq!(requested.len(), 1);
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].outcome(), AuditOutcome::Failure);
+    assert_eq!(failed[0].actor().kind(), "system");
+    assert_eq!(failed[0].actor().label(), "worker");
+    assert_eq!(requested[0].intent_id(), failed[0].intent_id());
+    assert!(requested[0].sequence() < failed[0].sequence());
+    assert!(
+        failed[0].properties()["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("image")),
+        "{}",
+        failed[0].properties()
+    );
+    let transitions = entries_for(&fixture, AuditEvent::ServerStatusChanged).await;
+    assert!(transitions.iter().any(|entry| {
+        entry.properties()["previous_status"] == "provisioning"
+            && entry.properties()["status"] == "error"
+            && entry.actor().kind() == "system"
+    }));
+}
+
+#[tokio::test]
+async fn clone_records_intent_outcome_and_status_around_the_node_call() {
+    let fixture = fixture(NodeStatus::Online).await;
+    let actor = owner();
+    let node = fixture.nodes.list().await.expect("lists")[0].id();
+    let server = provisioned(actor.user_id, node);
+    fixture.servers.create(&server).await.expect("stored");
+
+    let clone = fixture
+        .service
+        .clone(actor.clone(), server.id(), "copy".to_owned(), true, None)
+        .await
+        .expect("cloned");
+
+    let requested = entries_for(&fixture, AuditEvent::ServerCloneRequested).await;
+    let succeeded = entries_for(&fixture, AuditEvent::ServerCloneSucceeded).await;
+    assert_eq!(requested.len(), 1);
+    assert_eq!(succeeded.len(), 1);
+    assert_eq!(requested[0].outcome(), AuditOutcome::Pending);
+    assert_eq!(succeeded[0].outcome(), AuditOutcome::Success);
+    assert_eq!(requested[0].actor().user_id(), Some(actor.user_id));
+    assert_eq!(requested[0].intent_id(), succeeded[0].intent_id());
+    assert!(requested[0].sequence() < succeeded[0].sequence());
+    assert_eq!(
+        succeeded[0].properties()["clone_id"],
+        clone.id().to_string()
+    );
+    let transitions = entries_for(&fixture, AuditEvent::ServerStatusChanged).await;
+    assert!(transitions.iter().any(|entry| {
+        entry.properties()["status"] == "cloning"
+            && entry.properties()["cause"] == "clone_requested"
+    }));
+    assert!(transitions.iter().any(|entry| {
+        entry.properties()["status"] == "running"
+            && entry.properties()["cause"] == "clone_succeeded"
+    }));
 }

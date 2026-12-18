@@ -530,7 +530,7 @@ pub async fn set_ptr(
         .map_err(|_| ApiError::from(DomainError::validation("address", "not an ipv4 address")))?;
     let pool = state
         .networking
-        .set_ptr(id, address, request.ptr)
+        .set_ptr(id, address, request.ptr, actor.audit())
         .await
         .map_err(ApiError::from)?;
     Ok(Json(pool_view(&pool)))
@@ -669,7 +669,7 @@ pub async fn allocate_ipv6(
     let id: Ipv6SubnetId = id.parse().map_err(ApiError::from)?;
     let address = state
         .networking
-        .allocate_ipv6(id)
+        .allocate_ipv6(id, actor.audit())
         .await
         .map_err(ApiError::from)?;
     Ok(Json(address.to_string()))
@@ -1352,6 +1352,7 @@ async fn server_actor(
             .allowed_node_ids(user.id)
             .await
             .map_err(ApiError::from)?,
+        audit: domain_audit::AuditContext::user(user.id),
     })
 }
 

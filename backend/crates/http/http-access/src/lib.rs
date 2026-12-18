@@ -148,11 +148,14 @@ pub async fn create_role(
     actor.require(Permission::RoleCreate)?;
     let role = state
         .access
-        .create_role(NewRole {
-            name: request.name,
-            permissions: parse_permissions(&request.permissions)?,
-            node_ids: parse_optional_node_ids(request.node_ids.as_deref())?,
-        })
+        .create_role(
+            actor.audit(),
+            NewRole {
+                name: request.name,
+                permissions: parse_permissions(&request.permissions)?,
+                node_ids: parse_optional_node_ids(request.node_ids.as_deref())?,
+            },
+        )
         .await
         .map_err(ApiError::from)?;
     Ok((StatusCode::CREATED, Json(view(&role))))
@@ -216,6 +219,7 @@ pub async fn update_role(
     let role = state
         .access
         .update_role(
+            actor.audit(),
             parse_role_id(&id)?,
             RoleChanges {
                 name: request.name,
@@ -248,7 +252,7 @@ pub async fn delete_role(
     actor.require(Permission::RoleDelete)?;
     state
         .access
-        .delete_role(parse_role_id(&id)?)
+        .delete_role(actor.audit(), parse_role_id(&id)?)
         .await
         .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)
@@ -276,7 +280,11 @@ pub async fn assign_role(
     actor.require(Permission::RoleAssign)?;
     state
         .access
-        .assign_role(parse_user_id(&id)?, parse_role_id(&request.role_id)?)
+        .assign_role(
+            actor.audit(),
+            parse_user_id(&id)?,
+            parse_role_id(&request.role_id)?,
+        )
         .await
         .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)
@@ -302,7 +310,7 @@ pub async fn unassign_role(
     actor.require(Permission::RoleAssign)?;
     state
         .access
-        .unassign_role(parse_user_id(&id)?, parse_role_id(&role_id)?)
+        .unassign_role(actor.audit(), parse_user_id(&id)?, parse_role_id(&role_id)?)
         .await
         .map_err(ApiError::from)?;
     Ok(StatusCode::NO_CONTENT)

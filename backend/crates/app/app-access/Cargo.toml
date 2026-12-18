@@ -8,16 +8,20 @@ publish.workspace = true
 [dependencies]
 app-auth.workspace = true
 domain-access.workspace = true
+domain-audit.workspace = true
 domain-servers.workspace = true
 domain-users.workspace = true
+jiff.workspace = true
 leaf-kernel.workspace = true
 rand.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 workspace-hack = { version = "0.1", path = "../../workspace-hack" }
 
 [dev-dependencies]
 domain-access = { path = "../../domain/domain-access", features = ["fakes"] }
 domain-servers = { path = "../../domain/domain-servers", features = ["fakes"] }
+domain-audit = { path = "../../domain/domain-audit", features = ["fakes"] }
 domain-users = { path = "../../domain/domain-users", features = ["fakes"] }
 leaf-kernel = { path = "../../shared/kernel", features = ["fakes"] }
 tokio.workspace = true

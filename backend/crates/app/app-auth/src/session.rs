@@ -2,12 +2,14 @@
 
 use std::sync::Arc;
 
+use domain_audit::{Actor, AuditContext, AuditEvent, AuditSink, AuditSubject, AuthMethod};
 use domain_sessions::{DeviceSession, SessionRepository};
 use jiff::{SignedDuration, Timestamp};
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{SessionId, UserId};
 use leaf_kernel::policy::SessionPolicy;
+use serde_json::json;
 
 /// The device name recorded for a support-access session.
 pub const SUPPORT_SESSION_NAME: &str = "Support access";
@@ -32,6 +34,7 @@ pub struct SessionService {
     sessions: Arc<dyn SessionRepository>,
     clock: Arc<dyn Clock>,
     policy: SessionPolicy,
+    audit: Arc<dyn AuditSink>,
 }
 
 impl SessionService {
@@ -41,11 +44,13 @@ impl SessionService {
         sessions: Arc<dyn SessionRepository>,
         clock: Arc<dyn Clock>,
         policy: SessionPolicy,
+        audit: Arc<dyn AuditSink>,
     ) -> Self {
         Self {
             sessions,
             clock,
             policy,
+            audit,
         }
     }
 
@@ -62,6 +67,13 @@ impl SessionService {
     /// Propagates storage failures.
     pub async fn start(&self, input: SessionStart) -> Result<DeviceSession, DomainError> {
         let now = self.clock.now();
+        let context = AuditContext::from_actor(Actor::user(
+            input.user_id,
+            input.user_id.to_string(),
+            None,
+            AuthMethod::Password,
+        ))
+        .with_client(input.ip.clone(), input.user_agent.clone());
         let lifetime = if input.remember_me {
             self.policy.remember_me_seconds
         } else {
@@ -84,6 +96,15 @@ impl SessionService {
         .with_client(input.ip, input.user_agent);
 
         self.sessions.create(&session).await?;
+
+        let draft = context
+            .draft(AuditEvent::SecurityLoginSucceeded, now)
+            .with_subject(AuditSubject::user(input.user_id, None))
+            .with_properties(json!({
+                "device": name,
+                "remember_me": input.remember_me,
+            }));
+        self.audit.append(&draft).await?;
 
         Ok(session)
     }
@@ -175,9 +196,23 @@ impl SessionService {
     /// # Errors
     ///
     /// Returns [`DomainError::NotFound`] for another user's session.
-    pub async fn revoke(&self, user_id: UserId, id: SessionId) -> Result<(), DomainError> {
-        self.owned(user_id, id).await?;
+    pub async fn revoke(
+        &self,
+        actor: impl Into<AuditContext>,
+        id: SessionId,
+    ) -> Result<(), DomainError> {
+        let context = actor.into();
+        let user_id = context.user_id().ok_or(DomainError::Forbidden)?;
+        let session = self.owned(user_id, id).await?;
         self.sessions.delete(id).await?;
+        let draft = context
+            .draft(AuditEvent::SecuritySessionRevoked, self.clock.now())
+            .with_subject(AuditSubject::user(user_id, None))
+            .with_properties(json!({
+                "session_id": id.to_string(),
+                "name": session.name(),
+            }));
+        self.audit.append(&draft).await?;
         Ok(())
     }
 
@@ -188,10 +223,22 @@ impl SessionService {
     /// Propagates storage failures.
     pub async fn revoke_others(
         &self,
-        user_id: UserId,
+        actor: impl Into<AuditContext>,
         keep: Option<SessionId>,
     ) -> Result<u64, DomainError> {
-        self.sessions.delete_others(user_id, keep).await
+        let context = actor.into();
+        let user_id = context.user_id().ok_or(DomainError::Forbidden)?;
+        let count = self.sessions.delete_others(user_id, keep).await?;
+        let draft = context
+            .draft(AuditEvent::SecuritySessionRevoked, self.clock.now())
+            .with_subject(AuditSubject::user(user_id, None))
+            .with_properties(json!({
+                "scope": "others",
+                "count": count,
+                "keep": keep.map(|id| id.to_string()),
+            }));
+        self.audit.append(&draft).await?;
+        Ok(count)
     }
 
     /// Revoke every session of the user.
@@ -199,8 +246,19 @@ impl SessionService {
     /// # Errors
     ///
     /// Propagates storage failures.
-    pub async fn revoke_all(&self, user_id: UserId) -> Result<u64, DomainError> {
-        self.sessions.delete_by_user(user_id).await
+    pub async fn revoke_all(&self, actor: impl Into<AuditContext>) -> Result<u64, DomainError> {
+        let context = actor.into();
+        let user_id = context.user_id().ok_or(DomainError::Forbidden)?;
+        let count = self.sessions.delete_by_user(user_id).await?;
+        let draft = context
+            .draft(AuditEvent::SecuritySessionRevoked, self.clock.now())
+            .with_subject(AuditSubject::user(user_id, None))
+            .with_properties(json!({
+                "scope": "all",
+                "count": count,
+            }));
+        self.audit.append(&draft).await?;
+        Ok(count)
     }
 
     /// Revoke a session by id without an owner check, for logout of the
@@ -209,8 +267,21 @@ impl SessionService {
     /// # Errors
     ///
     /// Propagates storage failures.
-    pub async fn revoke_any(&self, id: SessionId) -> Result<(), DomainError> {
+    pub async fn revoke_any(
+        &self,
+        actor: impl Into<AuditContext>,
+        id: SessionId,
+    ) -> Result<(), DomainError> {
+        let context = actor.into();
+        let session = self.sessions.find_by_id(id).await?;
         self.sessions.delete(id).await?;
+        if let Some(session) = session {
+            let draft = context
+                .draft(AuditEvent::SecurityLogout, self.clock.now())
+                .with_subject(AuditSubject::user(session.user_id(), None))
+                .with_properties(json!({ "session_id": id.to_string() }));
+            self.audit.append(&draft).await?;
+        }
         Ok(())
     }
 

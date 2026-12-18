@@ -467,49 +467,225 @@ export type AttributionView = {
 };
 
 /**
- * One audit log entry as the API renders it.
+ * One actor as the API renders it.
  */
-export type AuditLogView = {
+export type AuditActorView = {
   /**
-   * The action name.
+   * The authentication method.
    */
-  action: string;
+  auth_method?: string | null;
   /**
-   * The actor, when a user performed it.
+   * The actor identifier, when the kind has one.
    */
-  actor_id?: string | null;
+  id?: string | null;
   /**
-   * The client address, when recorded.
-   */
-  address?: string | null;
-  /**
-   * When recorded.
-   */
-  at: string;
-  /**
-   * The entry id.
-   */
-  id: string;
-  /**
-   * The log category.
+   * The actor kind: user, `api_token`, system, agent, or anonymous.
    */
   kind: string;
   /**
-   * The parameters.
+   * The display label captured at the time of the action.
    */
-  parameters: unknown;
+  label: string;
   /**
-   * The outcome text.
+   * The role or rule the actor acted under.
    */
-  result: string;
+  role?: string | null;
   /**
-   * The subject.
+   * The API token used, when the action came through one.
    */
-  subject?: string | null;
+  token_id?: string | null;
+};
+
+/**
+ * One changed field as the API renders it.
+ */
+export type AuditChangeView = {
   /**
-   * Whether the action succeeded.
+   * The new value, omitted for a secret field.
    */
-  success: boolean;
+  current?: unknown;
+  /**
+   * The field name.
+   */
+  field: string;
+  /**
+   * The previous value, omitted for a secret field.
+   */
+  previous?: unknown;
+  /**
+   * Whether the values were omitted because the field is secret.
+   */
+  redacted: boolean;
+};
+
+/**
+ * One audit entry as the API renders it.
+ */
+export type AuditEntryView = {
+  /**
+   * The actor context.
+   */
+  actor: AuditActorView;
+  /**
+   * The event category.
+   */
+  category: string;
+  /**
+   * The changed fields.
+   */
+  changes: Array<AuditChangeView>;
+  /**
+   * The correlation identifier.
+   */
+  correlation_id: string;
+  /**
+   * The event name.
+   */
+  event: string;
+  /**
+   * The idempotency key.
+   */
+  event_id: string;
+  /**
+   * The entry hash as hex.
+   */
+  hash: string;
+  /**
+   * The entry identifier.
+   */
+  id: string;
+  /**
+   * The intent identifier, when this entry is an intent or outcome.
+   */
+  intent_id?: string | null;
+  /**
+   * The client address, when visible and recorded.
+   */
+  ip?: string | null;
+  /**
+   * The node context.
+   */
+  node_id?: string | null;
+  /**
+   * When the audited operation occurred.
+   */
+  occurred_at: string;
+  /**
+   * The organization context.
+   */
+  organization_id?: string | null;
+  /**
+   * The outcome.
+   */
+  outcome: string;
+  /**
+   * The previous entry hash as hex.
+   */
+  prev_hash?: string | null;
+  /**
+   * The redacted, bounded properties.
+   */
+  properties: unknown;
+  /**
+   * When the entry was recorded.
+   */
+  recorded_at: string;
+  /**
+   * The chain sequence.
+   */
+  sequence: number;
+  /**
+   * The server context.
+   */
+  server_id?: string | null;
+  /**
+   * The entry source.
+   */
+  source: string;
+  /**
+   * The affected subjects.
+   */
+  subjects: Array<AuditSubjectView>;
+  /**
+   * The client user agent, when visible and recorded.
+   */
+  user_agent?: string | null;
+};
+
+/**
+ * The hash-chain integrity report.
+ */
+export type AuditIntegrityView = {
+  /**
+   * How many entries were checked.
+   */
+  checked: number;
+  /**
+   * The identifier of the first broken entry, when available.
+   */
+  first_broken_entry_id?: string | null;
+  /**
+   * The sequence of the first broken entry, when invalid.
+   */
+  first_broken_sequence?: number | null;
+  /**
+   * The hash of the chain head as hex.
+   */
+  head_hash?: string | null;
+  /**
+   * The sequence of the chain head.
+   */
+  head_sequence?: number | null;
+  /**
+   * Why the chain is invalid.
+   */
+  reason?: string | null;
+  /**
+   * Whether the chain verified without a break.
+   */
+  valid: boolean;
+};
+
+/**
+ * A cursor-paginated audit list.
+ */
+export type AuditListResponse = {
+  /**
+   * The entries, newest first.
+   */
+  data: Array<AuditEntryView>;
+  /**
+   * The cursor metadata.
+   */
+  meta: AuditMeta;
+};
+
+/**
+ * The cursor metadata of an audit list.
+ */
+export type AuditMeta = {
+  /**
+   * The cursor for the next page, when more entries exist.
+   */
+  next_cursor?: number | null;
+};
+
+/**
+ * One subject as the API renders it.
+ */
+export type AuditSubjectView = {
+  /**
+   * The subject identifier.
+   */
+  id: string;
+  /**
+   * The subject type.
+   */
+  kind: string;
+  /**
+   * The display label.
+   */
+  label?: string | null;
 };
 
 /**
@@ -3758,65 +3934,6 @@ export type PageOfApiKeyView = {
  * resource crate names in `#[utoipa::path]`, which is why the item type is a
  * parameter rather than a field.
  */
-export type PageOfAuditLogView = {
-  /**
-   * The items on this page.
-   */
-  data: Array<{
-    /**
-     * The action name.
-     */
-    action: string;
-    /**
-     * The actor, when a user performed it.
-     */
-    actor_id?: string | null;
-    /**
-     * The client address, when recorded.
-     */
-    address?: string | null;
-    /**
-     * When recorded.
-     */
-    at: string;
-    /**
-     * The entry id.
-     */
-    id: string;
-    /**
-     * The log category.
-     */
-    kind: string;
-    /**
-     * The parameters.
-     */
-    parameters: unknown;
-    /**
-     * The outcome text.
-     */
-    result: string;
-    /**
-     * The subject.
-     */
-    subject?: string | null;
-    /**
-     * Whether the action succeeded.
-     */
-    success: boolean;
-  }>;
-  /**
-   * Where this page sits in the whole.
-   */
-  meta: PageMeta;
-};
-
-/**
- * A page of `T`, as `utoipa` needs it named for a response body.
- *
- * The generic [`Page`] is what the handlers build; this is the schema a
- * resource crate names in `#[utoipa::path]`, which is why the item type is a
- * parameter rather than a field.
- */
 export type PageOfBackupPlanView = {
   /**
    * The items on this page.
@@ -6071,26 +6188,6 @@ export type ProviderView = {
    * The scopes requested.
    */
   scopes: Array<string>;
-};
-
-/**
- * What an administrator posts to prune logs.
- */
-export type PruneLogs = {
-  /**
-   * Entries older than this instant are removed.
-   */
-  before: string;
-};
-
-/**
- * The number of entries removed.
- */
-export type PruneResult = {
-  /**
-   * The number of entries removed.
-   */
-  removed: number;
 };
 
 /**
@@ -11200,14 +11297,71 @@ export type ReportLoadBalancerStatsResponses = {
 export type ReportLoadBalancerStatsResponse =
   ReportLoadBalancerStatsResponses[keyof ReportLoadBalancerStatsResponses];
 
-export type PruneAuditLogsData = {
-  body: PruneLogs;
+export type ListAuditLogsData = {
+  body?: never;
   path?: never;
-  query?: never;
+  query?: {
+    /**
+     * Filter by category.
+     */
+    category?: string;
+    /**
+     * Filter by event.
+     */
+    event?: string;
+    /**
+     * Filter by outcome.
+     */
+    outcome?: string;
+    /**
+     * Filter by acting user id.
+     */
+    actor_id?: string;
+    /**
+     * Filter by API token id.
+     */
+    token_id?: string;
+    /**
+     * Filter by organization id.
+     */
+    organization_id?: string;
+    /**
+     * Filter by server id.
+     */
+    server_id?: string;
+    /**
+     * Filter by node id.
+     */
+    node_id?: string;
+    /**
+     * Filter by subject type.
+     */
+    subject_type?: string;
+    /**
+     * Filter by subject id.
+     */
+    subject_id?: string;
+    /**
+     * Only entries at or after this RFC 3339 instant.
+     */
+    from?: string;
+    /**
+     * Only entries at or before this RFC 3339 instant.
+     */
+    to?: string;
+    /**
+     * Return entries with a sequence strictly below this cursor.
+     */
+    cursor?: number;
+    /**
+     * The maximum number of entries to return.
+     */
+    limit?: number;
+  };
   url: "/api/v1/logs";
 };
 
-export type PruneAuditLogsErrors = {
+export type ListAuditLogsErrors = {
   /**
    * no session
    */
@@ -11222,21 +11376,21 @@ export type PruneAuditLogsErrors = {
   422: unknown;
 };
 
-export type PruneAuditLogsResponses = {
-  200: PruneResult;
+export type ListAuditLogsResponses = {
+  200: AuditListResponse;
 };
 
-export type PruneAuditLogsResponse =
-  PruneAuditLogsResponses[keyof PruneAuditLogsResponses];
+export type ListAuditLogsResponse =
+  ListAuditLogsResponses[keyof ListAuditLogsResponses];
 
-export type ListAuditLogsData = {
+export type AuditLogIntegrityData = {
   body?: never;
   path?: never;
   query?: never;
-  url: "/api/v1/logs";
+  url: "/api/v1/logs/integrity";
 };
 
-export type ListAuditLogsErrors = {
+export type AuditLogIntegrityErrors = {
   /**
    * no session
    */
@@ -11247,12 +11401,132 @@ export type ListAuditLogsErrors = {
   403: unknown;
 };
 
-export type ListAuditLogsResponses = {
-  200: PageOfAuditLogView;
+export type AuditLogIntegrityResponses = {
+  200: AuditIntegrityView;
 };
 
-export type ListAuditLogsResponse =
-  ListAuditLogsResponses[keyof ListAuditLogsResponses];
+export type AuditLogIntegrityResponse =
+  AuditLogIntegrityResponses[keyof AuditLogIntegrityResponses];
+
+export type GetAuditLogData = {
+  body?: never;
+  path: {
+    /**
+     * The resource id
+     */
+    id: string;
+  };
+  query?: never;
+  url: "/api/v1/logs/{id}";
+};
+
+export type GetAuditLogErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * refused
+   */
+  403: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type GetAuditLogResponses = {
+  200: AuditEntryView;
+};
+
+export type GetAuditLogResponse =
+  GetAuditLogResponses[keyof GetAuditLogResponses];
+
+export type ListMyAuditLogsData = {
+  body?: never;
+  path?: never;
+  query?: {
+    /**
+     * Filter by category.
+     */
+    category?: string;
+    /**
+     * Filter by event.
+     */
+    event?: string;
+    /**
+     * Filter by outcome.
+     */
+    outcome?: string;
+    /**
+     * Filter by acting user id.
+     */
+    actor_id?: string;
+    /**
+     * Filter by API token id.
+     */
+    token_id?: string;
+    /**
+     * Filter by organization id.
+     */
+    organization_id?: string;
+    /**
+     * Filter by server id.
+     */
+    server_id?: string;
+    /**
+     * Filter by node id.
+     */
+    node_id?: string;
+    /**
+     * Filter by subject type.
+     */
+    subject_type?: string;
+    /**
+     * Filter by subject id.
+     */
+    subject_id?: string;
+    /**
+     * Only entries at or after this RFC 3339 instant.
+     */
+    from?: string;
+    /**
+     * Only entries at or before this RFC 3339 instant.
+     */
+    to?: string;
+    /**
+     * Return entries with a sequence strictly below this cursor.
+     */
+    cursor?: number;
+    /**
+     * The maximum number of entries to return.
+     */
+    limit?: number;
+  };
+  url: "/api/v1/me/audit-logs";
+};
+
+export type ListMyAuditLogsErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type ListMyAuditLogsResponses = {
+  200: AuditListResponse;
+};
+
+export type ListMyAuditLogsResponse =
+  ListMyAuditLogsResponses[keyof ListMyAuditLogsResponses];
 
 export type ListMediaGroupsData = {
   body?: never;
@@ -12280,6 +12554,97 @@ export type CreateOrganizationApiKeyResponses = {
 
 export type CreateOrganizationApiKeyResponse =
   CreateOrganizationApiKeyResponses[keyof CreateOrganizationApiKeyResponses];
+
+export type ListOrganizationAuditLogsData = {
+  body?: never;
+  path: {
+    /**
+     * The organization id
+     */
+    id: string;
+  };
+  query?: {
+    /**
+     * Filter by category.
+     */
+    category?: string;
+    /**
+     * Filter by event.
+     */
+    event?: string;
+    /**
+     * Filter by outcome.
+     */
+    outcome?: string;
+    /**
+     * Filter by acting user id.
+     */
+    actor_id?: string;
+    /**
+     * Filter by API token id.
+     */
+    token_id?: string;
+    /**
+     * Filter by organization id.
+     */
+    organization_id?: string;
+    /**
+     * Filter by server id.
+     */
+    server_id?: string;
+    /**
+     * Filter by node id.
+     */
+    node_id?: string;
+    /**
+     * Filter by subject type.
+     */
+    subject_type?: string;
+    /**
+     * Filter by subject id.
+     */
+    subject_id?: string;
+    /**
+     * Only entries at or after this RFC 3339 instant.
+     */
+    from?: string;
+    /**
+     * Only entries at or before this RFC 3339 instant.
+     */
+    to?: string;
+    /**
+     * Return entries with a sequence strictly below this cursor.
+     */
+    cursor?: number;
+    /**
+     * The maximum number of entries to return.
+     */
+    limit?: number;
+  };
+  url: "/api/v1/organizations/{id}/audit-logs";
+};
+
+export type ListOrganizationAuditLogsErrors = {
+  /**
+   * no session
+   */
+  401: unknown;
+  /**
+   * not found
+   */
+  404: unknown;
+  /**
+   * validation
+   */
+  422: unknown;
+};
+
+export type ListOrganizationAuditLogsResponses = {
+  200: AuditListResponse;
+};
+
+export type ListOrganizationAuditLogsResponse =
+  ListOrganizationAuditLogsResponses[keyof ListOrganizationAuditLogsResponses];
 
 export type ListOrganizationInvitationsData = {
   body?: never;

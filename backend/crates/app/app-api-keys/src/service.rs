@@ -8,12 +8,16 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use domain_access::{Permission, PermissionSet, Role, RoleRepository};
 use domain_api_keys::{ApiKey, ApiKeyRepository, KeyOwner};
+use domain_audit::{
+    Actor, AuditContext, AuditEvent, AuditOutcome, AuditSink, AuditSubject, SubjectType,
+};
 use domain_organizations::{MemberRole, OrganizationRepository};
 use domain_users::UserRepository;
 use jiff::Timestamp;
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{ApiKeyId, RoleId, UserId};
+use serde_json::json;
 
 use crate::error::AuthError;
 use crate::hasher::SecretHasher;
@@ -90,6 +94,7 @@ pub struct ApiKeyService {
     organizations: Arc<dyn OrganizationRepository>,
     clock: Arc<dyn Clock>,
     hasher: Arc<dyn SecretHasher>,
+    audit: Arc<dyn AuditSink>,
 }
 
 impl ApiKeyService {
@@ -102,6 +107,7 @@ impl ApiKeyService {
         organizations: Arc<dyn OrganizationRepository>,
         clock: Arc<dyn Clock>,
         hasher: Arc<dyn SecretHasher>,
+        audit: Arc<dyn AuditSink>,
     ) -> Self {
         Self {
             keys,
@@ -110,6 +116,7 @@ impl ApiKeyService {
             organizations,
             clock,
             hasher,
+            audit,
         }
     }
 
@@ -125,13 +132,15 @@ impl ApiKeyService {
     /// user owner does not exist.
     pub async fn create(
         &self,
-        actor: UserId,
+        actor: impl Into<AuditContext>,
         owner: KeyOwner,
         name: impl Into<String>,
         scope: BTreeSet<Permission>,
         expires_at: Option<Timestamp>,
         allowed_ips: Vec<String>,
     ) -> Result<(ApiKey, String), DomainError> {
+        let context: AuditContext = actor.into();
+        let actor_id = context.user_id().ok_or(DomainError::Forbidden)?;
         let now = self.clock.now();
         if expires_at.is_some_and(|expiry| expiry <= now) {
             return Err(DomainError::validation(
@@ -139,8 +148,8 @@ impl ApiKeyService {
                 "must be in the future",
             ));
         }
-        self.require_user(actor).await?;
-        let actor_permissions = self.permissions_of(actor).await?;
+        self.require_user(actor_id).await?;
+        let actor_permissions = self.permissions_of(actor_id).await?;
         if scope
             .iter()
             .any(|permission| !actor_permissions.allows(*permission))
@@ -150,12 +159,15 @@ impl ApiKeyService {
         match owner {
             KeyOwner::User(owner_id) => {
                 self.require_user(owner_id).await?;
-                if owner_id != actor && !actor_permissions.allows(Permission::ApiKeyCreate) {
+                if owner_id != actor_id && !actor_permissions.allows(Permission::ApiKeyCreate) {
                     return Err(DomainError::Forbidden);
                 }
             }
             KeyOwner::Organization(organization_id) => {
-                if !self.is_organization_manager(organization_id, actor).await? {
+                if !self
+                    .is_organization_manager(organization_id, actor_id)
+                    .await?
+                {
                     return Err(DomainError::Forbidden);
                 }
             }
@@ -166,7 +178,7 @@ impl ApiKeyService {
         let key = ApiKey::new(
             ApiKeyId::new(),
             owner,
-            actor,
+            actor_id,
             name,
             prefix,
             self.hasher.hash(&secret),
@@ -176,6 +188,39 @@ impl ApiKeyService {
             now,
         )?;
         self.keys.create(&key).await?;
+        let event = match owner {
+            KeyOwner::Organization(_) => AuditEvent::OrganizationApiKeyCreated,
+            KeyOwner::User(_) => AuditEvent::UserApiKeyCreated,
+        };
+        let mut draft = context
+            .draft(event, now)
+            .with_outcome(AuditOutcome::Success);
+        match owner {
+            KeyOwner::Organization(organization_id) => {
+                draft = draft
+                    .with_organization(organization_id)
+                    .with_subject(AuditSubject::organization(organization_id, None));
+            }
+            KeyOwner::User(owner_id) => {
+                draft = draft.with_subject(AuditSubject::user(owner_id, None));
+            }
+        }
+        let draft = draft
+            .with_subject(AuditSubject::new(
+                SubjectType::ApiKey,
+                key.id().to_string(),
+                Some(key.name().to_owned()),
+            )?)
+            .with_properties(json!({
+                "name": key.name(),
+                "prefix": key.prefix(),
+                "owner_kind": owner.kind(),
+                "owner_id": owner.id_text(),
+                "scope": key.scope().iter().map(|permission| permission.as_str()).collect::<Vec<_>>(),
+                "allowed_ips": key.allowed_ips(),
+                "expires_at": key.expires_at().map(|expiry| expiry.to_string()),
+            }));
+        self.audit.append(&draft).await?;
         Ok((key, secret))
     }
 
@@ -210,25 +255,64 @@ impl ApiKeyService {
     ///
     /// Returns [`DomainError::NotFound`] for an unknown key and
     /// [`DomainError::Forbidden`] when `actor` may not manage it.
-    pub async fn revoke(&self, actor: UserId, id: ApiKeyId) -> Result<ApiKey, DomainError> {
+    pub async fn revoke(
+        &self,
+        actor: impl Into<AuditContext>,
+        id: ApiKeyId,
+    ) -> Result<ApiKey, DomainError> {
+        let context: AuditContext = actor.into();
+        let actor_id = context.user_id().ok_or(DomainError::Forbidden)?;
         let mut key = self
             .keys
             .find_by_id(id)
             .await?
             .ok_or_else(|| DomainError::not_found("api key"))?;
-        let actor_permissions = self.permissions_of(actor).await?;
+        let actor_permissions = self.permissions_of(actor_id).await?;
         let allowed = actor_permissions.allows(Permission::ApiKeyDelete)
             || match key.owner() {
-                KeyOwner::User(owner_id) => owner_id == actor,
+                KeyOwner::User(owner_id) => owner_id == actor_id,
                 KeyOwner::Organization(organization_id) => {
-                    self.is_organization_manager(organization_id, actor).await?
+                    self.is_organization_manager(organization_id, actor_id)
+                        .await?
                 }
             };
         if !allowed {
             return Err(DomainError::Forbidden);
         }
-        key.revoke(self.clock.now());
+        let now = self.clock.now();
+        key.revoke(now);
         self.keys.update(&key).await?;
+        let event = match key.owner() {
+            KeyOwner::Organization(_) => AuditEvent::OrganizationApiKeyRevoked,
+            KeyOwner::User(_) => AuditEvent::UserApiKeyRevoked,
+        };
+        let mut draft = context
+            .draft(event, now)
+            .with_outcome(AuditOutcome::Success);
+        match key.owner() {
+            KeyOwner::Organization(organization_id) => {
+                draft = draft
+                    .with_organization(organization_id)
+                    .with_subject(AuditSubject::organization(organization_id, None));
+            }
+            KeyOwner::User(owner_id) => {
+                draft = draft.with_subject(AuditSubject::user(owner_id, None));
+            }
+        }
+        let draft = draft
+            .with_subject(AuditSubject::new(
+                SubjectType::ApiKey,
+                key.id().to_string(),
+                Some(key.name().to_owned()),
+            )?)
+            .with_properties(json!({
+                "name": key.name(),
+                "prefix": key.prefix(),
+                "owner_kind": key.owner().kind(),
+                "owner_id": key.owner().id_text(),
+                "revoked_at": now.to_string(),
+            }));
+        self.audit.append(&draft).await?;
         Ok(key)
     }
 
@@ -278,6 +362,42 @@ impl ApiKeyService {
             return Err(AuthError::Unauthenticated);
         }
         if !key.allows_ip(ip) {
+            let acting_user = match key.owner() {
+                KeyOwner::User(owner_id) => owner_id,
+                KeyOwner::Organization(_) => key.created_by(),
+            };
+            let context = AuditContext::from_actor(Actor::user_with_token(
+                acting_user,
+                key.name(),
+                None,
+                key.id(),
+            ))
+            .with_client(Some(ip.to_string()), None);
+            let mut draft = context
+                .draft(AuditEvent::ApiAllowlistDenied, now)
+                .with_outcome(AuditOutcome::Denied);
+            match key.owner() {
+                KeyOwner::Organization(organization_id) => {
+                    draft = draft
+                        .with_organization(organization_id)
+                        .with_subject(AuditSubject::organization(organization_id, None));
+                }
+                KeyOwner::User(owner_id) => {
+                    draft = draft.with_subject(AuditSubject::user(owner_id, None));
+                }
+            }
+            let draft = draft
+                .with_subject(AuditSubject::new(
+                    SubjectType::ApiKey,
+                    key.id().to_string(),
+                    Some(key.name().to_owned()),
+                )?)
+                .with_properties(json!({
+                    "ip": ip.to_string(),
+                    "owner_kind": key.owner().kind(),
+                    "owner_id": key.owner().id_text(),
+                }));
+            self.audit.append(&draft).await?;
             return Err(AuthError::Forbidden);
         }
 

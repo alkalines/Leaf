@@ -2,12 +2,16 @@
 
 use std::sync::Arc;
 
+use domain_audit::{
+    AuditContext, AuditDraft, AuditEvent, AuditOutcome, AuditSink, AuditSubject, FieldChange,
+};
 use domain_nodes::gateway::NodeGateway;
 use domain_nodes::{Node, NodeRepository, NodeStatus};
 use domain_servers::ServerRepository;
 use leaf_kernel::clock::Clock;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::NodeId;
+use serde_json::json;
 
 /// What an administrator supplies to register a node.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +60,7 @@ pub struct NodeService {
     servers: Arc<dyn ServerRepository>,
     gateway: Arc<dyn NodeGateway>,
     clock: Arc<dyn Clock>,
+    audit: Arc<dyn AuditSink>,
 }
 
 impl NodeService {
@@ -66,12 +71,14 @@ impl NodeService {
         servers: Arc<dyn ServerRepository>,
         gateway: Arc<dyn NodeGateway>,
         clock: Arc<dyn Clock>,
+        audit: Arc<dyn AuditSink>,
     ) -> Self {
         Self {
             nodes,
             servers,
             gateway,
             clock,
+            audit,
         }
     }
 
@@ -88,7 +95,12 @@ impl NodeService {
     ///
     /// Returns [`DomainError::Validation`] for a blank name or hostname, a zero
     /// port, and [`DomainError::Conflict`] for a name another node holds.
-    pub async fn register(&self, new: NewNode) -> Result<Node, DomainError> {
+    pub async fn register(
+        &self,
+        actor: impl Into<AuditContext>,
+        new: NewNode,
+    ) -> Result<Node, DomainError> {
+        let context = actor.into();
         let node = Node::new(
             NodeId::new(),
             new.name,
@@ -99,6 +111,19 @@ impl NodeService {
         )?;
 
         self.nodes.create(&node).await?;
+        let draft = node_audit_draft(
+            &context,
+            AuditEvent::AdminNodeCreated,
+            self.clock.now(),
+            &node,
+        )
+        .with_properties(json!({
+            "name": node.name(),
+            "hostname": node.hostname(),
+            "port": node.port(),
+            "location": node.location(),
+        }));
+        self.audit.append(&draft).await?;
 
         Ok(node)
     }
@@ -135,12 +160,30 @@ impl NodeService {
     ///
     /// Returns [`DomainError::NotFound`] for an unknown node and
     /// [`DomainError::Validation`] for a value the node rejects.
-    pub async fn update(&self, id: NodeId, changes: NodeChanges) -> Result<Node, DomainError> {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "node updates capture previous values, apply each change, and audit the diffs"
+    )]
+    pub async fn update(
+        &self,
+        actor: impl Into<AuditContext>,
+        id: NodeId,
+        changes: NodeChanges,
+    ) -> Result<Node, DomainError> {
+        let context = actor.into();
         let mut node = self
             .nodes
             .find_by_id(id)
             .await?
             .ok_or_else(|| DomainError::not_found("node"))?;
+        let previous_name = node.name().to_owned();
+        let previous_hostname = node.hostname().to_owned();
+        let previous_port = node.port();
+        let previous_location = node.location().to_owned();
+        let previous_status = node.status();
+        let previous_kinds = node.kinds().to_vec();
+        let previous_memory = node.memory_total_mb();
+        let previous_disk = node.disk_total_gb();
 
         if let Some(name) = changes.name {
             node.rename(name)?;
@@ -168,6 +211,82 @@ impl NodeService {
         }
 
         self.nodes.update(&node).await?;
+        let at = self.clock.now();
+        let status_change = FieldChange::diff(
+            "status",
+            Some(json!(previous_status.as_str())),
+            Some(json!(node.status().as_str())),
+        );
+        let maintenance = previous_status != node.status()
+            && (previous_status == NodeStatus::Maintenance
+                || node.status() == NodeStatus::Maintenance);
+        if maintenance {
+            let mut draft =
+                node_audit_draft(&context, AuditEvent::AdminNodeMaintenanceChanged, at, &node)
+                    .with_properties(json!({
+                        "previous_status": previous_status.as_str(),
+                        "status": node.status().as_str(),
+                        "cause": "administrator",
+                    }));
+            if let Some(change) = status_change.clone() {
+                draft = draft.with_changes(vec![change]);
+            }
+            self.audit.append(&draft).await?;
+        }
+        let mut field_changes = Vec::new();
+        if let Some(change) =
+            FieldChange::diff("name", Some(json!(previous_name)), Some(json!(node.name())))
+        {
+            field_changes.push(change);
+        }
+        if let Some(change) = FieldChange::diff(
+            "hostname",
+            Some(json!(previous_hostname)),
+            Some(json!(node.hostname())),
+        ) {
+            field_changes.push(change);
+        }
+        if let Some(change) =
+            FieldChange::diff("port", Some(json!(previous_port)), Some(json!(node.port())))
+        {
+            field_changes.push(change);
+        }
+        if let Some(change) = FieldChange::diff(
+            "location",
+            Some(json!(previous_location)),
+            Some(json!(node.location())),
+        ) {
+            field_changes.push(change);
+        }
+        if let Some(change) = FieldChange::diff(
+            "kinds",
+            Some(json!(previous_kinds)),
+            Some(json!(node.kinds())),
+        ) {
+            field_changes.push(change);
+        }
+        if let Some(change) = FieldChange::diff(
+            "memory_total_mb",
+            Some(json!(previous_memory)),
+            Some(json!(node.memory_total_mb())),
+        ) {
+            field_changes.push(change);
+        }
+        if let Some(change) = FieldChange::diff(
+            "disk_total_gb",
+            Some(json!(previous_disk)),
+            Some(json!(node.disk_total_gb())),
+        ) {
+            field_changes.push(change);
+        }
+        if !maintenance && let Some(change) = status_change {
+            field_changes.push(change);
+        }
+        if !field_changes.is_empty() {
+            let draft = node_audit_draft(&context, AuditEvent::AdminNodeUpdated, at, &node)
+                .with_changes(field_changes);
+            self.audit.append(&draft).await?;
+        }
 
         Ok(node)
     }
@@ -178,8 +297,14 @@ impl NodeService {
     ///
     /// Returns [`DomainError::NotFound`] for an unknown node and
     /// [`DomainError::Conflict`] while any server still points at it.
-    pub async fn remove(&self, id: NodeId) -> Result<(), DomainError> {
-        self.nodes
+    pub async fn remove(
+        &self,
+        actor: impl Into<AuditContext>,
+        id: NodeId,
+    ) -> Result<(), DomainError> {
+        let context = actor.into();
+        let node = self
+            .nodes
             .find_by_id(id)
             .await?
             .ok_or_else(|| DomainError::not_found("node"))?;
@@ -188,7 +313,19 @@ impl NodeService {
             return Err(DomainError::conflict("the node still hosts servers"));
         }
 
-        self.nodes.delete(id).await
+        self.nodes.delete(id).await?;
+        let draft = node_audit_draft(
+            &context,
+            AuditEvent::AdminNodeDeleted,
+            self.clock.now(),
+            &node,
+        )
+        .with_properties(json!({
+            "name": node.name(),
+            "hostname": node.hostname(),
+        }));
+        self.audit.append(&draft).await?;
+        Ok(())
     }
 
     /// Record a report from a node's agent.
@@ -205,6 +342,7 @@ impl NodeService {
             .find_by_id(id)
             .await?
             .ok_or_else(|| DomainError::not_found("node"))?;
+        let previous = node.status();
 
         node.record_heartbeat(self.clock.as_ref());
 
@@ -213,6 +351,26 @@ impl NodeService {
         }
 
         self.nodes.update(&node).await?;
+        if node.status() != previous {
+            let context = AuditContext::system("node-heartbeat", Some("liveness"));
+            let draft = node_audit_draft(
+                &context,
+                AuditEvent::SystemNodeStatusChanged,
+                self.clock.now(),
+                &node,
+            )
+            .with_changes(vec![FieldChange::new(
+                "status",
+                Some(json!(previous.as_str())),
+                Some(json!(node.status().as_str())),
+            )?])
+            .with_properties(json!({
+                "previous_status": previous.as_str(),
+                "status": node.status().as_str(),
+                "cause": "heartbeat",
+            }));
+            self.audit.append(&draft).await?;
+        }
 
         Ok(node)
     }
@@ -273,4 +431,18 @@ impl NodeService {
             node.set_status(NodeStatus::Offline);
         }
     }
+}
+
+/// Build a node-scoped audit draft carrying the node as its subject.
+fn node_audit_draft(
+    context: &AuditContext,
+    event: AuditEvent,
+    at: jiff::Timestamp,
+    node: &Node,
+) -> AuditDraft {
+    context
+        .draft(event, at)
+        .with_outcome(AuditOutcome::Success)
+        .with_node(node.id())
+        .with_subject(AuditSubject::node(node.id(), Some(node.name().to_owned())))
 }

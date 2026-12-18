@@ -87,6 +87,9 @@ import type {
   AttachVpcServerData,
   AttachVpcServerErrors,
   AttachVpcServerResponses,
+  AuditLogIntegrityData,
+  AuditLogIntegrityErrors,
+  AuditLogIntegrityResponses,
   AuthenticateSftpData,
   AuthenticateSftpErrors,
   AuthenticateSftpResponses,
@@ -374,6 +377,9 @@ import type {
   GetAllocationData,
   GetAllocationErrors,
   GetAllocationResponses,
+  GetAuditLogData,
+  GetAuditLogErrors,
+  GetAuditLogResponses,
   GetBrandingData,
   GetBrandingErrors,
   GetBrandingResponses,
@@ -579,6 +585,9 @@ import type {
   ListMediaGroupsData,
   ListMediaGroupsErrors,
   ListMediaGroupsResponses,
+  ListMyAuditLogsData,
+  ListMyAuditLogsErrors,
+  ListMyAuditLogsResponses,
   ListMyInvitationsData,
   ListMyInvitationsResponses,
   ListNodeGroupsData,
@@ -595,6 +604,9 @@ import type {
   ListNoticesResponses,
   ListOrganizationApiKeysData,
   ListOrganizationApiKeysResponses,
+  ListOrganizationAuditLogsData,
+  ListOrganizationAuditLogsErrors,
+  ListOrganizationAuditLogsResponses,
   ListOrganizationInvitationsData,
   ListOrganizationInvitationsResponses,
   ListOrganizationMembersData,
@@ -727,9 +739,6 @@ import type {
   OpenTerminalData,
   OpenTerminalErrors,
   OpenTerminalResponses,
-  PruneAuditLogsData,
-  PruneAuditLogsErrors,
-  PruneAuditLogsResponses,
   QueueTaskData,
   QueueTaskErrors,
   QueueTaskResponses,
@@ -3164,34 +3173,11 @@ export const reportLoadBalancerStats = <ThrowOnError extends boolean = false>(
   });
 
 /**
- * `DELETE /logs`: prune entries older than a cutoff.
+ * `GET /logs`: the global administrator audit feed.
  *
  * # Errors
  *
- * Returns `403` for a non-administrator and `422` for an invalid instant.
- */
-export const pruneAuditLogs = <ThrowOnError extends boolean = false>(
-  options: Options<PruneAuditLogsData, ThrowOnError>,
-): RequestResult<PruneAuditLogsResponses, PruneAuditLogsErrors, ThrowOnError> =>
-  (options.client ?? client).delete<
-    PruneAuditLogsResponses,
-    PruneAuditLogsErrors,
-    ThrowOnError
-  >({
-    url: "/api/v1/logs",
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...options.headers,
-    },
-  });
-
-/**
- * `GET /logs`: audit log entries.
- *
- * # Errors
- *
- * Returns `403` for a non-administrator.
+ * Returns `403` without `log list` and `422` for invalid filters.
  */
 export const listAuditLogs = <ThrowOnError extends boolean = false>(
   options?: Options<ListAuditLogsData, ThrowOnError>,
@@ -3201,6 +3187,63 @@ export const listAuditLogs = <ThrowOnError extends boolean = false>(
     ListAuditLogsErrors,
     ThrowOnError
   >({ url: "/api/v1/logs", ...options });
+
+/**
+ * `GET /logs/integrity`: verify the hash chain.
+ *
+ * # Errors
+ *
+ * Returns `403` without `log list`.
+ */
+export const auditLogIntegrity = <ThrowOnError extends boolean = false>(
+  options?: Options<AuditLogIntegrityData, ThrowOnError>,
+): RequestResult<
+  AuditLogIntegrityResponses,
+  AuditLogIntegrityErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    AuditLogIntegrityResponses,
+    AuditLogIntegrityErrors,
+    ThrowOnError
+  >({ url: "/api/v1/logs/integrity", ...options });
+
+/**
+ * `GET /logs/{id}`: one audit entry.
+ *
+ * # Errors
+ *
+ * Returns `403` without `log view`, `404` outside the caller's scope, and
+ * `422` for a malformed id.
+ */
+export const getAuditLog = <ThrowOnError extends boolean = false>(
+  options: Options<GetAuditLogData, ThrowOnError>,
+): RequestResult<GetAuditLogResponses, GetAuditLogErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    GetAuditLogResponses,
+    GetAuditLogErrors,
+    ThrowOnError
+  >({ url: "/api/v1/logs/{id}", ...options });
+
+/**
+ * `GET /me/audit-logs`: the caller's own activity feed.
+ *
+ * # Errors
+ *
+ * Returns `422` for invalid filters.
+ */
+export const listMyAuditLogs = <ThrowOnError extends boolean = false>(
+  options?: Options<ListMyAuditLogsData, ThrowOnError>,
+): RequestResult<
+  ListMyAuditLogsResponses,
+  ListMyAuditLogsErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    ListMyAuditLogsResponses,
+    ListMyAuditLogsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/me/audit-logs", ...options });
 
 /**
  * `GET /media-groups`: every media group.
@@ -3982,6 +4025,27 @@ export const createOrganizationApiKey = <ThrowOnError extends boolean = false>(
       ...options.headers,
     },
   });
+
+/**
+ * `GET /organizations/{id}/audit-logs`: one organization's audit log.
+ *
+ * # Errors
+ *
+ * Returns `404` for a non-member or a token confined to another
+ * organization, and `422` for invalid filters.
+ */
+export const listOrganizationAuditLogs = <ThrowOnError extends boolean = false>(
+  options: Options<ListOrganizationAuditLogsData, ThrowOnError>,
+): RequestResult<
+  ListOrganizationAuditLogsResponses,
+  ListOrganizationAuditLogsErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    ListOrganizationAuditLogsResponses,
+    ListOrganizationAuditLogsErrors,
+    ThrowOnError
+  >({ url: "/api/v1/organizations/{id}/audit-logs", ...options });
 
 /**
  * `GET /organizations/{id}/invitations`: the organization's invitations.

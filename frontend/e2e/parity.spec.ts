@@ -32,7 +32,7 @@ test("an administrator manages media, storage, backups, and sees the parity sect
       ["Nodes", "Servers", "Storage", "Network", "DNS", "Firewall", "Backups"],
     ],
     ["Access", ["Users", "Access Control", "Organizations"]],
-    ["Operations", ["Operations"]],
+    ["Operations", ["Operations", "Audit Logs"]],
     ["Media", ["OS Templates", "ISOs", "Media Groups"]],
     ["System", ["General Settings", "Platform", "Clustering", "Panel"]],
   ] as const) {
@@ -94,11 +94,12 @@ test("an administrator manages media, storage, backups, and sees the parity sect
     page.getByRole("cell", { name: `/backups/panel-${suffix}.sql` }),
   ).toBeVisible()
 
-  // Firewall, Network, and Operations open without an API error.
+  // Firewall, Network, Operations, and Audit Logs open without an API error.
   for (const [link, heading] of [
     ["Firewall", "Firewall"],
     ["Network", "Network"],
     ["Operations", "Operations"],
+    ["Audit Logs", "Audit Logs"],
   ] as const) {
     await page.getByRole("link", { name: link, exact: true }).click()
     await expect(

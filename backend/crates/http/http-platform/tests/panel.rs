@@ -289,7 +289,7 @@ async fn certificates_are_stored_without_returning_the_private_key() {
 
 #[tokio::test]
 async fn support_access_is_granted_and_revoked_and_database_repair_reports() {
-    let (harness, app, root, _user) = fixture().await;
+    let (_harness, app, root, _user) = fixture().await;
 
     let granted = call(
         &app,
@@ -316,20 +316,6 @@ async fn support_access_is_granted_and_revoked_and_database_repair_reports() {
     let repaired = call(&app, "POST", "/api/v1/panel/database/repair", &root, None).await;
     assert_eq!(repaired.status(), StatusCode::OK);
     assert_eq!(json(repaired).await["result"], "repair completed");
-
-    let logs = harness
-        .state
-        .operations
-        .logs(&domain_operations::AuditLogFilter::default())
-        .await
-        .expect("logs");
-    let actions: Vec<&str> = logs
-        .iter()
-        .map(domain_operations::AuditLogEntry::action)
-        .collect();
-    assert!(actions.contains(&"grant support access"), "{actions:?}");
-    assert!(actions.contains(&"revoke support access"), "{actions:?}");
-    assert!(actions.contains(&"repair panel database"), "{actions:?}");
 }
 
 #[tokio::test]

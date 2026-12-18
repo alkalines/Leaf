@@ -3,15 +3,20 @@
 
 use std::sync::Arc;
 
+use domain_audit::{
+    AuditContext, AuditDraft, AuditEvent, AuditOutcome, AuditSink, AuditSubject, FieldChange,
+    SubjectType,
+};
 use domain_backups::{
     Backup, BackupCredentials, BackupHistoryEntry, BackupId, BackupPlan, BackupPlanId,
     BackupPlanRepository, BackupRepository, BackupServer, BackupServerId, BackupServerKind,
     BackupServerRepository, BackupStatus, BackupType, PanelDatabaseBackup, plan_rotation,
 };
-use domain_servers::ServerRepository;
 use domain_servers::job::{Job, JobQueue};
+use domain_servers::{ServerOwner, ServerRepository};
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId, UserId};
+use serde_json::json;
 
 /// What a caller supplies to register a backup destination.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +68,7 @@ pub struct BackupService {
     servers: Arc<dyn ServerRepository>,
     jobs: Arc<dyn JobQueue>,
     tasks: Arc<dyn domain_operations::TaskRepository>,
+    audit: Arc<dyn AuditSink>,
 }
 
 impl BackupService {
@@ -75,6 +81,7 @@ impl BackupService {
         servers: Arc<dyn ServerRepository>,
         jobs: Arc<dyn JobQueue>,
         tasks: Arc<dyn domain_operations::TaskRepository>,
+        audit: Arc<dyn AuditSink>,
     ) -> Self {
         Self {
             destinations,
@@ -83,6 +90,7 @@ impl BackupService {
             servers,
             jobs,
             tasks,
+            audit,
         }
     }
 
@@ -259,8 +267,9 @@ impl BackupService {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::NotFound`] for an unknown server or destination
-    /// and [`DomainError::Validation`] for a blank archive path.
+    /// Returns [`DomainError::NotFound`] for an unknown server or destination,
+    /// [`DomainError::Conflict`] when the destination refuses the node, and
+    /// propagates storage or audit failures.
     pub async fn create_backup(
         &self,
         server: ServerId,
@@ -295,6 +304,25 @@ impl BackupService {
             now,
         );
         self.backups.create(&backup).await?;
+        let context = created_by.map_or_else(
+            || AuditContext::system("backup-scheduler", Some("scheduled_backup")),
+            AuditContext::user,
+        );
+        let draft = scoped_to_server(
+            context
+                .draft(AuditEvent::ServerBackupRequested, now)
+                .with_outcome(AuditOutcome::Pending)
+                .with_subject(backup_subject(&backup)?)
+                .with_properties(json!({
+                    "backup_id": backup.id().to_string(),
+                    "backup_type": backup.backup_type().as_str(),
+                    "destination_id": destination.to_string(),
+                    "plan_id": plan.map(|id| id.to_string()),
+                    "server_id": server.to_string(),
+                })),
+            Some(&server_record),
+        );
+        self.audit.append(&draft).await?;
         Ok(backup)
     }
 
@@ -302,20 +330,48 @@ impl BackupService {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::NotFound`] for an unknown backup.
+    /// Returns [`DomainError::NotFound`] for an unknown backup and propagates
+    /// storage or audit failures.
     pub async fn complete_backup(
         &self,
         id: BackupId,
         archive_path: String,
         size_bytes: u64,
+        actor: impl Into<AuditContext>,
     ) -> Result<Backup, DomainError> {
+        let context: AuditContext = actor.into();
         let mut backup = self
             .backups
             .find_by_id(id)
             .await?
             .ok_or_else(|| DomainError::not_found("backup"))?;
+        let previous_status = backup_status_name(backup.status());
+        let archive = archive_path.clone();
         backup.mark_successful(archive_path, size_bytes);
         self.backups.update(&backup).await?;
+        let server_record = self.servers.find_by_id(backup.server_id()).await?;
+        let changes: Vec<FieldChange> = FieldChange::diff(
+            "status",
+            Some(json!(previous_status)),
+            Some(json!("successful")),
+        )
+        .into_iter()
+        .collect();
+        let draft = scoped_to_server(
+            context
+                .draft(AuditEvent::ServerBackupSucceeded, jiff::Timestamp::now())
+                .with_outcome(AuditOutcome::Success)
+                .with_subject(backup_subject(&backup)?)
+                .with_changes(changes)
+                .with_properties(json!({
+                    "backup_id": backup.id().to_string(),
+                    "server_id": backup.server_id().to_string(),
+                    "archive_path": archive,
+                    "size_bytes": size_bytes,
+                })),
+            server_record.as_ref(),
+        );
+        self.audit.append(&draft).await?;
         self.rotate(backup.server_id()).await?;
         Ok(backup)
     }
@@ -324,15 +380,45 @@ impl BackupService {
     ///
     /// # Errors
     ///
-    /// Returns [`DomainError::NotFound`] for an unknown backup.
-    pub async fn fail_backup(&self, id: BackupId, reason: String) -> Result<Backup, DomainError> {
+    /// Returns [`DomainError::NotFound`] for an unknown backup and propagates
+    /// storage or audit failures.
+    pub async fn fail_backup(
+        &self,
+        id: BackupId,
+        reason: String,
+        actor: impl Into<AuditContext>,
+    ) -> Result<Backup, DomainError> {
+        let context: AuditContext = actor.into();
         let mut backup = self
             .backups
             .find_by_id(id)
             .await?
             .ok_or_else(|| DomainError::not_found("backup"))?;
-        backup.mark_failed(reason);
+        let previous_status = backup_status_name(backup.status());
+        backup.mark_failed(reason.clone());
         self.backups.update(&backup).await?;
+        let server_record = self.servers.find_by_id(backup.server_id()).await?;
+        let changes: Vec<FieldChange> = FieldChange::diff(
+            "status",
+            Some(json!(previous_status)),
+            Some(json!("failed")),
+        )
+        .into_iter()
+        .collect();
+        let draft = scoped_to_server(
+            context
+                .draft(AuditEvent::ServerBackupFailed, jiff::Timestamp::now())
+                .with_outcome(AuditOutcome::Failure)
+                .with_subject(backup_subject(&backup)?)
+                .with_changes(changes)
+                .with_properties(json!({
+                    "backup_id": backup.id().to_string(),
+                    "server_id": backup.server_id().to_string(),
+                    "reason": reason,
+                })),
+            server_record.as_ref(),
+        );
+        self.audit.append(&draft).await?;
         Ok(backup)
     }
 
@@ -366,9 +452,15 @@ impl BackupService {
     /// # Errors
     ///
     /// Returns [`DomainError::NotFound`] for an unknown backup or server,
-    /// [`DomainError::Conflict`] when the backup did not succeed, and
-    /// [`DomainError::Conflict`] when the server cannot enter restoring.
-    pub async fn restore(&self, id: BackupId) -> Result<Backup, DomainError> {
+    /// [`DomainError::Conflict`] when the backup did not succeed,
+    /// [`DomainError::Conflict`] when the server cannot enter restoring, and
+    /// propagates storage, queue, or audit failures.
+    pub async fn restore(
+        &self,
+        id: BackupId,
+        actor: impl Into<AuditContext>,
+    ) -> Result<Backup, DomainError> {
+        let context: AuditContext = actor.into();
         let backup = self
             .backups
             .find_by_id(id)
@@ -398,12 +490,26 @@ impl BackupService {
         );
         self.tasks.create(&task).await?;
         self.servers.update(&server).await?;
+        let subject = backup_subject(&backup)?;
+        let requested = scoped_to_server(
+            context
+                .draft(AuditEvent::ServerRestoreRequested, jiff::Timestamp::now())
+                .with_outcome(AuditOutcome::Pending)
+                .with_subject(subject.clone())
+                .with_properties(json!({
+                    "backup_id": id.to_string(),
+                    "server_id": server.id().to_string(),
+                    "archive_path": archive.clone(),
+                })),
+            Some(&server),
+        );
+        self.audit.append(&requested).await?;
         if let Err(error) = self
             .jobs
             .enqueue(Job::Restore {
                 server_id: server.id(),
                 backup_id: Some(id.as_uuid()),
-                archive,
+                archive: archive.clone(),
             })
             .await
         {
@@ -413,6 +519,20 @@ impl BackupService {
             let _ = task.start(now);
             let _ = task.fail(error.to_string(), now);
             let _ = self.tasks.update(&task).await;
+            let failed = scoped_to_server(
+                context
+                    .draft(AuditEvent::ServerRestoreFailed, now)
+                    .with_outcome(AuditOutcome::Failure)
+                    .with_subject(subject)
+                    .with_properties(json!({
+                        "backup_id": id.to_string(),
+                        "server_id": server.id().to_string(),
+                        "archive_path": archive,
+                        "reason": error.to_string(),
+                    })),
+                Some(&server),
+            );
+            self.audit.append(&failed).await?;
             return Err(error);
         }
         Ok(backup)
@@ -494,4 +614,40 @@ impl BackupService {
         }
         Ok(backup)
     }
+}
+
+fn backup_status_name(status: &BackupStatus) -> &'static str {
+    match status {
+        BackupStatus::Pending => "pending",
+        BackupStatus::Successful => "successful",
+        BackupStatus::Failed(_) => "failed",
+        BackupStatus::Skipped(_) => "skipped",
+        BackupStatus::Restored => "restored",
+    }
+}
+
+fn backup_subject(backup: &Backup) -> Result<AuditSubject, DomainError> {
+    AuditSubject::new(
+        SubjectType::Backup,
+        backup.id().to_string(),
+        Some(backup.backup_type().as_str().to_owned()),
+    )
+}
+
+fn scoped_to_server(mut draft: AuditDraft, server: Option<&domain_servers::Server>) -> AuditDraft {
+    if let Some(server) = server {
+        draft = draft
+            .with_server(server.id())
+            .with_node(server.node_id())
+            .with_subject(AuditSubject::server(
+                server.id(),
+                Some(server.name().to_owned()),
+            ));
+        if let ServerOwner::Organization(organization) = server.owner() {
+            draft = draft
+                .with_organization(organization)
+                .with_subject(AuditSubject::organization(organization, None));
+        }
+    }
+    draft
 }

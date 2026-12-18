@@ -501,6 +501,7 @@ async fn server_actor(
             .allowed_node_ids(user.id)
             .await
             .map_err(ApiError::from)?,
+        audit: domain_audit::AuditContext::user(user.id),
     })
 }
 

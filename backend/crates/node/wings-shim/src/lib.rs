@@ -95,12 +95,36 @@ pub struct Report {
     pub reinstall: bool,
 }
 
+/// One activity record Wings reports.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActivityRecord {
+    /// The user id that performed the action, when known.
+    #[serde(default)]
+    pub user: Option<String>,
+    /// The server id the event concerns.
+    #[serde(default)]
+    pub server: Option<String>,
+    /// The event name.
+    #[serde(default)]
+    pub event: String,
+    /// Event-specific metadata.
+    #[serde(default)]
+    pub metadata: Value,
+    /// The client address, when reported.
+    #[serde(default)]
+    pub ip: Option<String>,
+    /// The reported timestamp.
+    #[serde(default)]
+    pub timestamp: Option<String>,
+}
+
 /// The shim's whole state: the credentials and the servers.
 #[derive(Debug, Clone)]
 pub struct Shim {
     credentials: Credentials,
     servers: Arc<RwLock<BTreeMap<String, ServerRecord>>>,
     reports: Arc<RwLock<Vec<(String, String)>>>,
+    activity: Arc<RwLock<Vec<ActivityRecord>>>,
 }
 
 impl Shim {
@@ -111,6 +135,7 @@ impl Shim {
             credentials,
             servers: Arc::new(RwLock::new(BTreeMap::new())),
             reports: Arc::new(RwLock::new(Vec::new())),
+            activity: Arc::new(RwLock::new(Vec::new())),
         }
     }
 
@@ -164,6 +189,20 @@ impl Shim {
             .read()
             .expect("the shim's log is never poisoned by this code")
             .clone()
+    }
+
+    /// Drain the activity records Wings reported since the last drain.
+    ///
+    /// # Panics
+    ///
+    /// Panics only if a previous holder of the buffer's lock panicked.
+    #[must_use]
+    pub fn drain_activity(&self) -> Vec<ActivityRecord> {
+        let mut activity = self
+            .activity
+            .write()
+            .expect("the shim's activity buffer is never poisoned by this code");
+        std::mem::take(&mut *activity)
     }
 
     fn record(&self, what: &str, outcome: &str) {
@@ -484,11 +523,22 @@ async fn reset(State(shim): State<Shim>, headers: HeaderMap) -> Result<StatusCod
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Debug, Deserialize)]
+struct ActivityBatch {
+    #[serde(default)]
+    data: Vec<ActivityRecord>,
+}
+
 async fn post_activity(
     State(shim): State<Shim>,
     headers: HeaderMap,
+    Json(batch): Json<ActivityBatch>,
 ) -> Result<StatusCode, Failure> {
     authorize(&shim, &headers)?;
+    shim.activity
+        .write()
+        .expect("the shim's activity buffer is never poisoned by this code")
+        .extend(batch.data);
     shim.record("activity", "recorded");
 
     Ok(StatusCode::NO_CONTENT)

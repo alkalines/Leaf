@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use app_nodes::{LIVENESS_WINDOW_SECONDS, NewNode, NodeChanges, NodeService};
+use domain_audit::{AuditEvent, AuditOutcome, AuditQuery, AuditScope, SubjectType};
 use domain_nodes::fakes::{FakeNodeGateway, InMemoryNodeRepository};
 use domain_nodes::{NodeRepository, NodeStatus};
 use domain_servers::fakes::InMemoryServerRepository;
@@ -36,6 +37,30 @@ impl Clock for ManualClock {
     }
 }
 
+fn node_service_with_contract(
+    clock: Arc<ManualClock>,
+) -> (
+    NodeService,
+    Arc<InMemoryNodeRepository>,
+    Arc<InMemoryServerRepository>,
+    domain_audit::AuditContract,
+) {
+    let nodes = Arc::new(InMemoryNodeRepository::default());
+    let servers = Arc::new(InMemoryServerRepository::default());
+    let gateway = Arc::new(FakeNodeGateway::answering_for(NodeId::new()));
+    let audit = domain_audit::fakes::in_memory_contract();
+
+    let service = NodeService::new(
+        nodes.clone(),
+        servers.clone(),
+        gateway,
+        clock,
+        audit.sink.clone(),
+    );
+
+    (service, nodes, servers, audit)
+}
+
 fn node_service(
     clock: Arc<ManualClock>,
 ) -> (
@@ -43,13 +68,28 @@ fn node_service(
     Arc<InMemoryNodeRepository>,
     Arc<InMemoryServerRepository>,
 ) {
-    let nodes = Arc::new(InMemoryNodeRepository::default());
-    let servers = Arc::new(InMemoryServerRepository::default());
-    let gateway = Arc::new(FakeNodeGateway::answering_for(NodeId::new()));
-
-    let service = NodeService::new(nodes.clone(), servers.clone(), gateway, clock);
-
+    let (service, nodes, servers, _) = node_service_with_contract(clock);
     (service, nodes, servers)
+}
+
+async fn entries_for(
+    contract: &domain_audit::AuditContract,
+    event: AuditEvent,
+) -> Vec<domain_audit::AuditEntry> {
+    contract
+        .repository
+        .query(
+            &AuditQuery {
+                event: Some(event),
+                ..AuditQuery::default()
+            },
+            &AuditScope::Global {
+                allowed_nodes: None,
+            },
+        )
+        .await
+        .expect("the audit query succeeds")
+        .into_entries()
 }
 
 fn new_node(name: &str) -> NewNode {
@@ -87,7 +127,7 @@ async fn registering_a_node_lists_it_with_the_registered_fields() {
     let (service, _, _) = node_service(clock);
 
     let registered = service
-        .register(new_node("node-a"))
+        .register(UserId::new(), new_node("node-a"))
         .await
         .expect("registers");
     let listed = service.list().await.expect("lists");
@@ -107,12 +147,12 @@ async fn a_taken_node_name_is_a_conflict() {
     let clock = ManualClock::at("2026-12-15T10:00:00Z");
     let (service, _, _) = node_service(clock);
     service
-        .register(new_node("node-a"))
+        .register(UserId::new(), new_node("node-a"))
         .await
         .expect("registers");
 
     let error = service
-        .register(new_node("node-a"))
+        .register(UserId::new(), new_node("node-a"))
         .await
         .expect_err("the name is taken");
 
@@ -126,7 +166,10 @@ async fn a_node_with_a_blank_hostname_is_rejected() {
     let mut bad = new_node("node-a");
     bad.hostname = "  ".to_owned();
 
-    let error = service.register(bad).await.expect_err("blank hostname");
+    let error = service
+        .register(UserId::new(), bad)
+        .await
+        .expect_err("blank hostname");
 
     assert!(matches!(error, DomainError::Validation { .. }), "{error}");
 }
@@ -136,12 +179,13 @@ async fn updating_a_node_changes_only_what_was_given() {
     let clock = ManualClock::at("2026-12-15T10:00:00Z");
     let (service, _, _) = node_service(clock);
     let node = service
-        .register(new_node("node-a"))
+        .register(UserId::new(), new_node("node-a"))
         .await
         .expect("registers");
 
     let updated = service
         .update(
+            UserId::new(),
             node.id(),
             NodeChanges {
                 name: Some("node-renamed".to_owned()),
@@ -163,7 +207,7 @@ async fn removing_a_node_that_hosts_a_server_is_a_conflict() {
     let clock = ManualClock::at("2026-12-15T10:00:00Z");
     let (service, _, servers) = node_service(clock);
     let node = service
-        .register(new_node("node-a"))
+        .register(UserId::new(), new_node("node-a"))
         .await
         .expect("registers");
     servers
@@ -172,7 +216,7 @@ async fn removing_a_node_that_hosts_a_server_is_a_conflict() {
         .expect("the server is stored");
 
     let error = service
-        .remove(node.id())
+        .remove(UserId::new(), node.id())
         .await
         .expect_err("servers still point at it");
 
@@ -185,11 +229,14 @@ async fn removing_an_empty_node_deletes_it() {
     let clock = ManualClock::at("2026-12-15T10:00:00Z");
     let (service, _, _) = node_service(clock);
     let node = service
-        .register(new_node("node-a"))
+        .register(UserId::new(), new_node("node-a"))
         .await
         .expect("registers");
 
-    service.remove(node.id()).await.expect("the node is empty");
+    service
+        .remove(UserId::new(), node.id())
+        .await
+        .expect("the node is empty");
 
     assert!(
         service.list().await.expect("lists").is_empty(),
@@ -202,7 +249,7 @@ async fn a_heartbeat_refreshes_the_stamp_and_brings_the_node_online() {
     let clock = ManualClock::at("2026-12-15T10:00:00Z");
     let (service, _, _) = node_service(clock.clone());
     let node = service
-        .register(new_node("node-a"))
+        .register(UserId::new(), new_node("node-a"))
         .await
         .expect("registers");
 
@@ -221,7 +268,7 @@ async fn a_silent_node_reads_offline() {
     let clock = ManualClock::at("2026-12-15T10:00:00Z");
     let (service, _, _) = node_service(clock.clone());
     let node = service
-        .register(new_node("node-a"))
+        .register(UserId::new(), new_node("node-a"))
         .await
         .expect("registers");
     service.heartbeat(node.id()).await.expect("the node exists");
@@ -237,7 +284,7 @@ async fn a_heartbeat_inside_the_window_keeps_the_node_online() {
     let clock = ManualClock::at("2026-12-15T10:00:00Z");
     let (service, _, _) = node_service(clock.clone());
     let node = service
-        .register(new_node("node-a"))
+        .register(UserId::new(), new_node("node-a"))
         .await
         .expect("registers");
     service.heartbeat(node.id()).await.expect("the node exists");
@@ -253,11 +300,12 @@ async fn maintenance_survives_a_heartbeat() {
     let clock = ManualClock::at("2026-12-15T10:00:00Z");
     let (service, _, _) = node_service(clock);
     let node = service
-        .register(new_node("node-a"))
+        .register(UserId::new(), new_node("node-a"))
         .await
         .expect("registers");
     service
         .update(
+            UserId::new(),
             node.id(),
             NodeChanges {
                 status: Some(NodeStatus::Maintenance),
@@ -283,19 +331,21 @@ async fn probing_a_node_asks_its_agent() {
     let clock = ManualClock::at("2026-12-15T10:00:00Z");
     let nodes = Arc::new(InMemoryNodeRepository::default());
     let servers = Arc::new(InMemoryServerRepository::default());
+    let audit = domain_audit::fakes::in_memory_contract();
     let service_for_registration = NodeService::new(
         nodes.clone(),
         servers.clone(),
         Arc::new(FakeNodeGateway::answering_for(NodeId::new())),
         clock.clone(),
+        audit.sink.clone(),
     );
     let node = service_for_registration
-        .register(new_node("node-a"))
+        .register(UserId::new(), new_node("node-a"))
         .await
         .expect("registers");
 
     let gateway = Arc::new(FakeNodeGateway::answering_for(node.id()));
-    let service = NodeService::new(nodes, servers, gateway, clock);
+    let service = NodeService::new(nodes, servers, gateway, clock, audit.sink.clone());
 
     let info = service.probe(node.id()).await.expect("the agent answers");
 
@@ -313,7 +363,10 @@ async fn an_unknown_node_is_not_found() {
         DomainError::NotFound { .. }
     ));
     assert!(matches!(
-        service.remove(unknown).await.expect_err("unknown"),
+        service
+            .remove(UserId::new(), unknown)
+            .await
+            .expect_err("unknown"),
         DomainError::NotFound { .. }
     ));
     assert!(matches!(
@@ -327,7 +380,7 @@ async fn a_fresh_node_never_reported_stays_offline() {
     let clock = ManualClock::at("2026-12-15T10:00:00Z");
     let (service, _, _) = node_service(clock);
     let node = service
-        .register(new_node("node-a"))
+        .register(UserId::new(), new_node("node-a"))
         .await
         .expect("registers");
 
@@ -342,7 +395,7 @@ async fn the_node_repository_keeps_what_the_service_wrote() {
     let clock = ManualClock::at("2026-12-15T10:00:00Z");
     let (service, nodes, _) = node_service(clock);
     let registered = service
-        .register(new_node("node-a"))
+        .register(UserId::new(), new_node("node-a"))
         .await
         .expect("registers");
 
@@ -358,4 +411,116 @@ async fn the_node_repository_keeps_what_the_service_wrote() {
 #[allow(dead_code)]
 fn fixed(clock: &Arc<ManualClock>) -> FixedClock {
     FixedClock::new(clock.now())
+}
+
+#[tokio::test]
+async fn node_admin_actions_record_actor_subject_and_changes() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let (service, _, _, audit) = node_service_with_contract(clock);
+    let administrator = UserId::new();
+
+    let node = service
+        .register(administrator, new_node("node-a"))
+        .await
+        .expect("registers");
+    let created = entries_for(&audit, AuditEvent::AdminNodeCreated).await;
+    assert_eq!(created.len(), 1);
+    assert_eq!(created[0].actor().user_id(), Some(administrator));
+    assert_eq!(created[0].outcome(), AuditOutcome::Success);
+    assert_eq!(created[0].node_id(), Some(node.id()));
+    assert!(
+        created[0]
+            .subjects()
+            .iter()
+            .any(|subject| subject.kind() == SubjectType::Node)
+    );
+
+    service
+        .update(
+            administrator,
+            node.id(),
+            NodeChanges {
+                memory_total_mb: Some(8192),
+                ..NodeChanges::default()
+            },
+        )
+        .await
+        .expect("updates");
+    let updated = entries_for(&audit, AuditEvent::AdminNodeUpdated).await;
+    assert_eq!(updated.len(), 1);
+    let change = updated[0]
+        .changes()
+        .iter()
+        .find(|change| change.field() == "memory_total_mb")
+        .expect("memory changed");
+    assert_eq!(change.previous(), Some(&serde_json::json!(0)));
+    assert_eq!(change.current(), Some(&serde_json::json!(8192)));
+
+    service
+        .update(administrator, node.id(), NodeChanges::default())
+        .await
+        .expect("unchanged save succeeds");
+    assert_eq!(
+        entries_for(&audit, AuditEvent::AdminNodeUpdated)
+            .await
+            .len(),
+        1,
+        "an unchanged save creates no entry"
+    );
+
+    service
+        .update(
+            administrator,
+            node.id(),
+            NodeChanges {
+                status: Some(NodeStatus::Maintenance),
+                ..NodeChanges::default()
+            },
+        )
+        .await
+        .expect("enters maintenance");
+    let maintenance = entries_for(&audit, AuditEvent::AdminNodeMaintenanceChanged).await;
+    assert_eq!(maintenance.len(), 1);
+    assert_eq!(maintenance[0].properties()["previous_status"], "offline");
+    assert_eq!(maintenance[0].properties()["status"], "maintenance");
+    assert_eq!(maintenance[0].actor().user_id(), Some(administrator));
+
+    service
+        .remove(administrator, node.id())
+        .await
+        .expect("removes");
+    let deleted = entries_for(&audit, AuditEvent::AdminNodeDeleted).await;
+    assert_eq!(deleted.len(), 1);
+    assert_eq!(deleted[0].actor().user_id(), Some(administrator));
+    assert_eq!(deleted[0].properties()["name"], "node-a");
+}
+
+#[tokio::test]
+async fn heartbeat_status_transition_records_the_system_actor() {
+    let clock = ManualClock::at("2026-12-15T10:00:00Z");
+    let (service, _, _, audit) = node_service_with_contract(clock);
+    let node = service
+        .register(UserId::new(), new_node("node-a"))
+        .await
+        .expect("registers");
+
+    service.heartbeat(node.id()).await.expect("the node exists");
+    let transitions = entries_for(&audit, AuditEvent::SystemNodeStatusChanged).await;
+    assert_eq!(transitions.len(), 1);
+    let entry = &transitions[0];
+    assert_eq!(entry.actor().kind(), "system");
+    assert_eq!(entry.actor().label(), "node-heartbeat");
+    assert_eq!(entry.outcome(), AuditOutcome::Success);
+    assert_eq!(entry.properties()["previous_status"], "offline");
+    assert_eq!(entry.properties()["status"], "online");
+    assert_eq!(entry.node_id(), Some(node.id()));
+
+    service.heartbeat(node.id()).await.expect("the node exists");
+    assert_eq!(
+        entries_for(&audit, AuditEvent::SystemNodeStatusChanged)
+            .await
+            .len(),
+        1,
+        "a heartbeat that changes nothing creates no entry"
+    );
 }

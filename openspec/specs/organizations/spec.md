@@ -74,7 +74,7 @@ A user belonging to multiple organizations SHALL select an active organization t
 - **THEN** newly created resources are owned by the selected organization and the choice persists after reload
 
 ### Requirement: Organization settings view
-The interface SHALL provide organization management with settings, people, and roles navigation links for members, invitations, roles, and organization-scoped API keys. The organization switcher SHALL live at the bottom of the main sidebar, listing Personal before the organizations the account belongs to, and SHALL offer creating and managing an organization.
+The interface SHALL provide organization management with settings, people, roles, and audit log navigation links for members, invitations, roles, organization-scoped API keys, and audit history. The organization switcher SHALL live at the bottom of the main sidebar, listing Personal before the account's organizations, and SHALL offer creating and managing an organization. The audit view SHALL show the full log to owners and admins and own entries to a member.
 
 #### Scenario: View organization people
 - **WHEN** an owner opens the organization people view
@@ -91,6 +91,18 @@ The interface SHALL provide organization management with settings, people, and r
 #### Scenario: Personal offered without organizations
 - **WHEN** an account belonging to no organization opens the sidebar organization switcher
 - **THEN** Personal is still offered as an organization option
+
+#### Scenario: Owner opens organization audit log
+- **WHEN** an owner opens the organization audit log view
+- **THEN** the organization's audit entries appear
+
+#### Scenario: Member sees own organization entries
+- **WHEN** a regular member opens the organization audit log view
+- **THEN** only entries where that member is the actor appear
+
+#### Scenario: Audit link follows membership
+- **WHEN** a non-member opens an organization audit log link
+- **THEN** the API refuses the request as not found and no entries are shown
 
 ### Requirement: Admin organization management
 Administrators SHALL list, inspect, update, and delete organizations and manage their memberships. Deleting an organization that still owns servers SHALL be refused.

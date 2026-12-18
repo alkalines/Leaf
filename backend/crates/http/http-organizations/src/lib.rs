@@ -221,7 +221,7 @@ pub async fn update(
     }
     state
         .organizations
-        .update(&organization)
+        .update(user.audit(), &organization)
         .await
         .map_err(ApiError::from)?;
 
@@ -249,7 +249,7 @@ pub async fn delete(
     require_owner(&state, user.id, id).await?;
     state
         .organizations
-        .delete(id)
+        .delete(user.audit(), id)
         .await
         .map_err(ApiError::from)?;
 
@@ -678,7 +678,7 @@ pub async fn admin_delete(
     let id = parse_org(&id)?;
     state
         .organizations
-        .delete(id)
+        .delete(actor.audit(), id)
         .await
         .map_err(ApiError::from)?;
 

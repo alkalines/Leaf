@@ -2,10 +2,11 @@ import { cn } from "cn"
 import { OrganizationsSettings } from "@/components/auth/organization/organizations-settings"
 import { Appearance } from "@/components/auth/theme/appearance"
 import { AccountSettings } from "./account/account-settings"
+import { ActivitySettings } from "./account/activity-settings"
 import { SecuritySettings } from "./security/security-settings"
 
 export type SettingsView =
-  "account" | "security" | "appearance" | "organizations"
+  "account" | "security" | "appearance" | "organizations" | "activity"
 
 export type SettingsProps = {
   className?: string
@@ -19,6 +20,7 @@ const VALID: Record<string, SettingsView> = {
   security: "security",
   appearance: "appearance",
   organizations: "organizations",
+  activity: "activity",
 }
 
 /// Account settings content for one view. Navigation lives in the settings
@@ -28,7 +30,7 @@ export function Settings({ className, view, path }: SettingsProps) {
 
   if (!currentView) {
     throw new Error(
-      `[Leaf] Unknown settings path "${path}". Valid paths are: account, security, appearance, organizations`,
+      `[Leaf] Unknown settings path "${path}". Valid paths are: account, security, appearance, organizations, activity`,
     )
   }
 
@@ -38,6 +40,7 @@ export function Settings({ className, view, path }: SettingsProps) {
       {currentView === "security" ? <SecuritySettings /> : null}
       {currentView === "appearance" ? <Appearance /> : null}
       {currentView === "organizations" ? <OrganizationsSettings /> : null}
+      {currentView === "activity" ? <ActivitySettings /> : null}
     </div>
   )
 }

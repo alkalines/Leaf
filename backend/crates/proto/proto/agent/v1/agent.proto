@@ -87,6 +87,10 @@ service NodeAgent {
   // --- Tools ---------------------------------------------------------------
   // Run one non-interactive command inside an instance and capture its output.
   rpc ExecInstance(ExecInstanceRequest) returns (ExecInstanceResponse);
+
+  // --- Activity ------------------------------------------------------------
+  // Drain daemon activity records buffered since the last call.
+  rpc DrainActivity(DrainActivityRequest) returns (DrainActivityResponse);
 }
 
 // What kind of instance a node can host.
@@ -608,4 +612,21 @@ message ExecInstanceResponse {
   int32 exit_code = 1;
   string stdout = 2;
   string stderr = 3;
+}
+
+// --- Activity ----------------------------------------------------------------
+
+message DrainActivityRequest {}
+
+message ActivityRecord {
+  string user = 1;
+  string server = 2;
+  string event = 3;
+  string metadata_json = 4;
+  string ip = 5;
+  string timestamp = 6;
+}
+
+message DrainActivityResponse {
+  repeated ActivityRecord records = 1;
 }

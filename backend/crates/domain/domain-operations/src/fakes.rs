@@ -6,8 +6,8 @@ use async_trait::async_trait;
 use leaf_kernel::error::DomainError;
 use leaf_kernel::id::{NodeId, ServerId};
 
-use crate::monitoring::{Alert, AuditLogEntry, AuditLogFilter, MonitoringSample};
-use crate::ports::{AuditLogRepository, MonitoringRepository, TaskRepository};
+use crate::monitoring::{Alert, MonitoringSample};
+use crate::ports::{MonitoringRepository, TaskRepository};
 use crate::task::{AlertId, Task, TaskFilter, TaskId, TaskSubject};
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -68,37 +68,6 @@ impl TaskRepository for InMemoryTaskRepository {
             .collect();
         queued.sort_by_key(Task::created_at);
         Ok(queued.into_iter().next())
-    }
-}
-
-/// An [`AuditLogRepository`] that keeps records in memory.
-#[derive(Debug, Default)]
-pub struct InMemoryAuditLogRepository {
-    entries: Mutex<Vec<AuditLogEntry>>,
-}
-
-#[async_trait]
-impl AuditLogRepository for InMemoryAuditLogRepository {
-    async fn append(&self, entry: &AuditLogEntry) -> Result<(), DomainError> {
-        lock(&self.entries).push(entry.clone());
-        Ok(())
-    }
-
-    async fn list(&self, filter: &AuditLogFilter) -> Result<Vec<AuditLogEntry>, DomainError> {
-        let mut entries: Vec<AuditLogEntry> = lock(&self.entries)
-            .iter()
-            .filter(|entry| filter.matches(entry))
-            .cloned()
-            .collect();
-        entries.sort_by_key(AuditLogEntry::at);
-        Ok(entries)
-    }
-
-    async fn prune_before(&self, cutoff: jiff::Timestamp) -> Result<u64, DomainError> {
-        let mut entries = lock(&self.entries);
-        let before = entries.len();
-        entries.retain(|entry| entry.at() >= cutoff);
-        Ok((before - entries.len()) as u64)
     }
 }
 

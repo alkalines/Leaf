@@ -153,12 +153,15 @@ pub async fn register(
     actor.require(Permission::NodeCreate)?;
     let node = state
         .nodes
-        .register(app_nodes::NewNode {
-            name: request.name,
-            hostname: request.hostname,
-            port: request.port,
-            location: request.location,
-        })
+        .register(
+            actor.audit(),
+            app_nodes::NewNode {
+                name: request.name,
+                hostname: request.hostname,
+                port: request.port,
+                location: request.location,
+            },
+        )
         .await
         .map_err(ApiError::from)?;
 
@@ -224,6 +227,7 @@ pub async fn update(
     let node = state
         .nodes
         .update(
+            actor.audit(),
             target,
             app_nodes::NodeChanges {
                 name: changes.name,
@@ -264,7 +268,11 @@ pub async fn remove(
     actor.require(Permission::NodeDelete)?;
     let id = parse_node(&id)?;
     require_visible(&state, &actor, id).await?;
-    state.nodes.remove(id).await.map_err(ApiError::from)?;
+    state
+        .nodes
+        .remove(actor.audit(), id)
+        .await
+        .map_err(ApiError::from)?;
 
     Ok(StatusCode::NO_CONTENT)
 }

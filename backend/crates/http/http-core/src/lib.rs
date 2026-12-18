@@ -76,6 +76,8 @@ pub struct AppState {
     pub backups: Arc<BackupService>,
     /// Tasks, audit logs, and monitoring.
     pub operations: Arc<OperationsService>,
+    /// Audit ledger queries, recording, integrity, and reconciliation.
+    pub audit: Arc<app_audit::AuditService>,
     /// Node groups, server groups, and high availability.
     pub clustering: Arc<ClusteringService>,
     /// Plans, notices, email, recipes, hooks, and panel operations.
@@ -381,6 +383,12 @@ pub struct CurrentUser {
     pub is_admin: bool,
     /// The account's effective permissions.
     pub permissions: PermissionSet,
+    /// The API key used, when the identity came from one.
+    pub token_id: Option<leaf_kernel::id::ApiKeyId>,
+    /// The organization the token belongs to, when organization-owned.
+    pub token_organization_id: Option<leaf_kernel::id::OrganizationId>,
+    /// The audit actor, client details, and correlation for this request.
+    pub audit: domain_audit::AuditContext,
 }
 
 impl CurrentUser {
@@ -414,6 +422,12 @@ pub struct Actor {
     pub permissions: PermissionSet,
     /// Whether the identity came from an API key.
     pub from_api_key: bool,
+    /// The API key used, when the identity came from one.
+    pub token_id: Option<leaf_kernel::id::ApiKeyId>,
+    /// The organization the token belongs to, when organization-owned.
+    pub token_organization_id: Option<leaf_kernel::id::OrganizationId>,
+    /// The audit actor, client details, and correlation for this request.
+    pub audit: domain_audit::AuditContext,
 }
 
 impl Actor {
@@ -449,6 +463,45 @@ impl Actor {
     }
 }
 
+impl Actor {
+    /// The audit context for this request.
+    #[must_use]
+    pub fn audit(&self) -> domain_audit::AuditContext {
+        self.audit.clone()
+    }
+}
+
+impl CurrentUser {
+    /// The audit context for this request.
+    #[must_use]
+    pub fn audit(&self) -> domain_audit::AuditContext {
+        self.audit.clone()
+    }
+}
+
+fn audit_context(actor: domain_audit::Actor, parts: &Parts) -> domain_audit::AuditContext {
+    let ip = parts
+        .extensions
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|info| info.0.ip().to_string());
+    let user_agent = parts
+        .headers
+        .get(axum::http::header::USER_AGENT)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
+    domain_audit::AuditContext::from_actor(actor).with_client(ip, user_agent)
+}
+
+fn role_label(permissions: &PermissionSet) -> Option<&'static str> {
+    if permissions.is_root_admin() {
+        Some("root admin")
+    } else if permissions.is_admin() {
+        Some("admin")
+    } else {
+        None
+    }
+}
+
 /// Resolve the caller from a bearer key or a session cookie.
 ///
 /// A bearer key and a session cookie are never combined: presenting a bearer
@@ -458,6 +511,10 @@ impl Actor {
 ///
 /// Returns `401` without a valid credential, `403` for a covered account that
 /// has not enrolled two-factor, and `403` for a key outside its allowlist.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the extractor resolves API-key and session credentials in one place"
+)]
 pub async fn resolve_actor(parts: &mut Parts, state: &AppState) -> Result<Actor, ApiError> {
     if let Some(authorization) = parts
         .headers
@@ -489,10 +546,29 @@ pub async fn resolve_actor(parts: &mut Parts, state: &AppState) -> Result<Actor,
             domain_api_keys::KeyOwner::User(id) => id,
             domain_api_keys::KeyOwner::Organization(_) => authenticated.key.created_by(),
         };
+        let label = state.auth.find_user(user_id).await.ok().map_or_else(
+            || user_id.to_string(),
+            |user| user.email().as_str().to_owned(),
+        );
+        let token_organization_id = match authenticated.owner {
+            domain_api_keys::KeyOwner::Organization(organization_id) => Some(organization_id),
+            domain_api_keys::KeyOwner::User(_) => None,
+        };
         return Ok(Actor {
             user_id,
-            permissions: authenticated.effective_scope,
+            permissions: authenticated.effective_scope.clone(),
             from_api_key: true,
+            token_id: Some(authenticated.key.id()),
+            token_organization_id,
+            audit: audit_context(
+                domain_audit::Actor::user_with_token(
+                    user_id,
+                    label,
+                    role_label(&authenticated.effective_scope),
+                    authenticated.key.id(),
+                ),
+                parts,
+            ),
         });
     }
 
@@ -536,8 +612,19 @@ pub async fn resolve_actor(parts: &mut Parts, state: &AppState) -> Result<Actor,
 
     Ok(Actor {
         user_id: user.id(),
-        permissions,
+        permissions: permissions.clone(),
         from_api_key: false,
+        token_id: None,
+        token_organization_id: None,
+        audit: audit_context(
+            domain_audit::Actor::user(
+                user.id(),
+                user.email().as_str().to_owned(),
+                role_label(&permissions),
+                domain_audit::AuthMethod::Session,
+            ),
+            parts,
+        ),
     })
 }
 
@@ -563,6 +650,9 @@ impl FromRequestParts<AppState> for CurrentUser {
             id: actor.user_id,
             is_admin: actor.permissions.is_admin(),
             permissions: actor.permissions,
+            token_id: actor.token_id,
+            token_organization_id: actor.token_organization_id,
+            audit: actor.audit,
         })
     }
 }

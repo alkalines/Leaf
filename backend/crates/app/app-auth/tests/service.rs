@@ -8,6 +8,10 @@ use app_auth::{
     EmailChangeLog, InMemoryEmailChangeLog, LoginInput, LoginOutcome, Mailer, PasswordHasher,
     RegisterInput, SecretGenerator, TotpProvider,
 };
+use domain_audit::{
+    Actor, AuditContext, AuditContract, AuditEntry, AuditEvent, AuditOutcome, AuditQuery,
+    AuditScope, AuthMethod, SubjectType,
+};
 use domain_sessions::SessionRepository;
 use domain_sessions::fakes::InMemorySessionRepository;
 use domain_users::UserRepository;
@@ -120,6 +124,7 @@ struct Fixture {
     mail: Arc<RecordingMailer>,
     directory: Arc<InMemoryDirectoryAuthenticator>,
     settings: Arc<InMemoryAuthSettingsRepository>,
+    audit: AuditContract,
 }
 
 fn fixture() -> Fixture {
@@ -133,6 +138,7 @@ fn fixture() -> Fixture {
     let email_changes: Arc<dyn EmailChangeLog> = Arc::new(InMemoryEmailChangeLog::default());
     let directory = Arc::new(InMemoryDirectoryAuthenticator::default());
     let settings = Arc::new(InMemoryAuthSettingsRepository::default());
+    let audit = domain_audit::fakes::in_memory_contract();
 
     let service = AuthService::new(AuthPorts {
         users: users.clone(),
@@ -148,6 +154,7 @@ fn fixture() -> Fixture {
         settings: settings.clone(),
         cipher: Arc::new(ReverseCipher),
         clock: clock.clone(),
+        audit: audit.sink.clone(),
     });
 
     Fixture {
@@ -158,6 +165,7 @@ fn fixture() -> Fixture {
         mail,
         directory,
         settings,
+        audit,
     }
 }
 
@@ -187,6 +195,23 @@ fn current_code() -> String {
     CountingTotp
         .code_at("SECRET", 1_797_328_800)
         .expect("a code")
+}
+
+async fn entries(fixture: &Fixture, event: AuditEvent) -> Vec<AuditEntry> {
+    let mut query = AuditQuery::new();
+    query.event = Some(event);
+    fixture
+        .audit
+        .repository
+        .query(
+            &query,
+            &AuditScope::Global {
+                allowed_nodes: None,
+            },
+        )
+        .await
+        .expect("audit query")
+        .into_entries()
 }
 
 /// A captcha that accepts only the response `good`.
@@ -226,6 +251,7 @@ fn fixture_with_captcha() -> Fixture {
         settings,
         cipher: Arc::new(ReverseCipher),
         clock,
+        audit: fixture.audit.sink.clone(),
     });
     fixture
 }
@@ -877,7 +903,7 @@ async fn externally_managed_accounts_refuse_credential_changes() {
         .expect("registers");
     fixture
         .service
-        .set_external_identity(user.id(), Some("ext-1".to_owned()), true)
+        .set_external_identity(user.id(), user.id(), Some("ext-1".to_owned()), true)
         .await
         .expect("sets");
 
@@ -914,7 +940,7 @@ async fn an_external_identifier_is_unique_and_lookup_works() {
         .expect("registers");
     fixture
         .service
-        .set_external_identity(first.id(), Some("ext-1".to_owned()), false)
+        .set_external_identity(first.id(), first.id(), Some("ext-1".to_owned()), false)
         .await
         .expect("sets");
 
@@ -938,7 +964,7 @@ async fn an_external_identifier_is_unique_and_lookup_works() {
     assert!(matches!(
         fixture
             .service
-            .set_external_identity(second.id(), Some("ext-1".to_owned()), false)
+            .set_external_identity(second.id(), second.id(), Some("ext-1".to_owned()), false)
             .await
             .expect_err("duplicate"),
         DomainError::Conflict(_)
@@ -1170,7 +1196,7 @@ async fn an_admin_password_reset_changes_the_password_and_revokes_sessions() {
 
     fixture
         .service
-        .set_password_as_admin(user.id(), "new password")
+        .set_password_as_admin(user.id(), user.id(), "new password")
         .await
         .expect("resets");
 
@@ -1206,7 +1232,11 @@ async fn an_admin_password_reset_for_an_unknown_account_is_not_found() {
 
     let error = fixture
         .service
-        .set_password_as_admin(leaf_kernel::id::UserId::new(), "new password")
+        .set_password_as_admin(
+            leaf_kernel::id::UserId::new(),
+            leaf_kernel::id::UserId::new(),
+            "new password",
+        )
         .await
         .expect_err("unknown account");
 
@@ -1386,6 +1416,417 @@ async fn a_successful_login_clears_previous_failures() {
         .await
         .expect("not banned");
     assert!(matches!(accepted, LoginOutcome::Authenticated(_)));
+}
+
+#[tokio::test]
+async fn registration_records_user_created_audit_entry() {
+    let fixture = fixture();
+    let user = fixture
+        .service
+        .register("user@example.com", "pw")
+        .await
+        .expect("registers");
+
+    let entries = entries(&fixture, AuditEvent::UserCreated).await;
+    assert_eq!(entries.len(), 1);
+    let entry = &entries[0];
+    assert_eq!(entry.outcome(), AuditOutcome::Success);
+    assert_eq!(entry.actor().user_id(), Some(user.id()));
+    assert_eq!(entry.actor().label(), "user@example.com");
+    assert_eq!(entry.subjects().len(), 1);
+    assert_eq!(entry.subjects()[0].kind(), SubjectType::User);
+    assert_eq!(entry.subjects()[0].id(), user.id().to_string());
+    assert_eq!(entry.properties()["is_admin"], true);
+}
+
+#[tokio::test]
+async fn failed_login_records_anonymous_attempt_without_revealing_which_field_failed() {
+    let fixture = fixture();
+    fixture
+        .service
+        .register("user@example.com", "pw")
+        .await
+        .expect("registers");
+    let mut wrong = credentials("user@example.com", "wrong");
+    wrong.client_ip = Some("203.0.113.7".to_owned());
+    let mut unknown = credentials("nobody@example.com", "pw");
+    unknown.client_ip = Some("203.0.113.8".to_owned());
+
+    fixture
+        .service
+        .login(&wrong)
+        .await
+        .expect_err("wrong password");
+    fixture
+        .service
+        .login(&unknown)
+        .await
+        .expect_err("unknown identifier");
+
+    let entries = entries(&fixture, AuditEvent::SecurityLoginFailed).await;
+    assert_eq!(entries.len(), 2);
+    for entry in &entries {
+        assert_eq!(entry.outcome(), AuditOutcome::Failure);
+        assert!(matches!(entry.actor(), Actor::Anonymous { .. }));
+        assert_eq!(entry.subjects(), []);
+        assert_eq!(entry.properties()["stage"], "credentials");
+        assert!(entry.properties().get("user").is_none());
+    }
+    let wrong_entry = entries
+        .iter()
+        .find(|entry| entry.actor().label() == "user@example.com")
+        .expect("wrong password entry");
+    let unknown_entry = entries
+        .iter()
+        .find(|entry| entry.actor().label() == "nobody@example.com")
+        .expect("unknown identifier entry");
+    assert_eq!(wrong_entry.ip(), Some("203.0.113.7"));
+    assert_eq!(unknown_entry.ip(), Some("203.0.113.8"));
+    assert_eq!(wrong_entry.properties(), unknown_entry.properties());
+}
+
+#[tokio::test]
+async fn two_factor_challenge_failure_records_stage_and_user() {
+    let fixture = fixture();
+    let user = fixture
+        .service
+        .register("user@example.com", "pw")
+        .await
+        .expect("registers");
+    fixture
+        .service
+        .enable_email_mfa(user.id())
+        .await
+        .expect("enables");
+    let outcome = fixture
+        .service
+        .login(&credentials("user@example.com", "pw"))
+        .await
+        .expect("login");
+    let LoginOutcome::Challenge(challenge) = outcome else {
+        panic!("a challenge is expected");
+    };
+
+    let error = fixture
+        .service
+        .verify_challenge(&ChallengeVerification {
+            token: challenge.token,
+            code: "000000".to_owned(),
+        })
+        .await
+        .expect_err("wrong code");
+    assert_eq!(error, DomainError::Forbidden);
+
+    let code_entries = entries(&fixture, AuditEvent::SecurityLoginFailed).await;
+    assert_eq!(code_entries.len(), 1);
+    let entry = &code_entries[0];
+    assert_eq!(entry.outcome(), AuditOutcome::Failure);
+    assert_eq!(entry.actor().user_id(), Some(user.id()));
+    assert_eq!(entry.properties()["stage"], "code");
+    assert_eq!(entry.subjects()[0].id(), user.id().to_string());
+
+    let unknown = fixture
+        .service
+        .verify_challenge(&ChallengeVerification {
+            token: "nope".to_owned(),
+            code: "000000".to_owned(),
+        })
+        .await
+        .expect_err("unknown token");
+    assert_eq!(unknown, DomainError::Forbidden);
+
+    let token_entries = entries(&fixture, AuditEvent::SecurityLoginFailed).await;
+    assert_eq!(token_entries.len(), 2);
+    let token_entry = token_entries
+        .iter()
+        .find(|entry| entry.properties()["stage"] == "token")
+        .expect("token stage entry");
+    assert_eq!(token_entry.outcome(), AuditOutcome::Failure);
+    assert!(matches!(token_entry.actor(), Actor::Anonymous { .. }));
+}
+
+#[tokio::test]
+async fn password_change_records_redacted_security_event_and_revoked_sessions() {
+    let fixture = fixture();
+    let user = fixture
+        .service
+        .register("user@example.com", "pw")
+        .await
+        .expect("registers");
+    let device = device_session(user.id(), "Laptop");
+    fixture.sessions.create(&device).await.expect("creates");
+
+    fixture
+        .service
+        .change_password(user.id(), "pw", "new-secret")
+        .await
+        .expect("changes");
+
+    let entries = entries(&fixture, AuditEvent::SecurityPasswordChanged).await;
+    assert_eq!(entries.len(), 1);
+    let entry = &entries[0];
+    assert_eq!(entry.actor().user_id(), Some(user.id()));
+    assert_eq!(entry.subjects()[0].kind(), SubjectType::User);
+    assert_eq!(entry.subjects()[0].id(), user.id().to_string());
+    assert_eq!(entry.outcome(), AuditOutcome::Success);
+    assert_eq!(entry.changes().len(), 1);
+    let change = &entry.changes()[0];
+    assert_eq!(change.field(), "password");
+    assert!(change.is_redacted());
+    assert!(change.previous().is_none());
+    assert!(change.current().is_none());
+    assert_eq!(entry.properties()["sessions_revoked"], 1);
+    assert!(!entry.properties().to_string().contains("new-secret"));
+}
+
+#[tokio::test]
+async fn password_reset_records_security_event_with_token_actor() {
+    let fixture = fixture();
+    let user = fixture
+        .service
+        .register("user@example.com", "pw")
+        .await
+        .expect("registers");
+    fixture
+        .service
+        .request_password_reset("user@example.com")
+        .await
+        .expect("requests");
+    let (_, token) = fixture.mail.last();
+
+    fixture
+        .service
+        .reset_password(&token, "new")
+        .await
+        .expect("resets");
+
+    let entries = entries(&fixture, AuditEvent::SecurityPasswordChanged).await;
+    assert_eq!(entries.len(), 1);
+    let entry = &entries[0];
+    assert_eq!(entry.actor().user_id(), Some(user.id()));
+    assert_eq!(entry.actor().auth_method(), Some(AuthMethod::Token));
+    assert_eq!(entry.subjects()[0].id(), user.id().to_string());
+    assert_eq!(entry.properties()["via"], "reset");
+    assert!(entry.changes()[0].is_redacted());
+}
+
+#[tokio::test]
+async fn email_change_records_previous_and_new_email_and_skips_unchanged() {
+    let fixture = fixture();
+    let user = fixture
+        .service
+        .register("user@example.com", "pw")
+        .await
+        .expect("registers");
+
+    fixture
+        .service
+        .change_email(user.id(), "pw", "new@example.com")
+        .await
+        .expect("changes");
+    fixture
+        .service
+        .change_email(user.id(), "pw", "new@example.com")
+        .await
+        .expect("same address ignored");
+
+    let entries = entries(&fixture, AuditEvent::UserEmailChanged).await;
+    assert_eq!(entries.len(), 1);
+    let entry = &entries[0];
+    assert_eq!(entry.actor().user_id(), Some(user.id()));
+    assert_eq!(entry.subjects()[0].id(), user.id().to_string());
+    assert_eq!(entry.outcome(), AuditOutcome::Success);
+    assert_eq!(entry.changes().len(), 1);
+    assert_eq!(entry.changes()[0].field(), "email");
+    assert_eq!(
+        entry.changes()[0].previous(),
+        Some(&serde_json::json!("user@example.com"))
+    );
+    assert_eq!(
+        entry.changes()[0].current(),
+        Some(&serde_json::json!("new@example.com"))
+    );
+}
+
+#[tokio::test]
+async fn profile_and_username_updates_record_field_changes_and_skip_unchanged_saves() {
+    let fixture = fixture();
+    let user = fixture
+        .service
+        .register("user@example.com", "pw")
+        .await
+        .expect("registers");
+    let preferences =
+        domain_users::ProfilePreferences::new(Some("Alice".to_owned()), None, None, None)
+            .expect("valid preferences");
+
+    fixture
+        .service
+        .update_profile(user.id(), preferences.clone())
+        .await
+        .expect("updates");
+    fixture
+        .service
+        .update_profile(user.id(), preferences)
+        .await
+        .expect("unchanged save");
+
+    let profile_entries = entries(&fixture, AuditEvent::UserProfileUpdated).await;
+    assert_eq!(profile_entries.len(), 1);
+    let entry = &profile_entries[0];
+    assert_eq!(entry.changes().len(), 1);
+    assert_eq!(entry.changes()[0].field(), "display_name");
+    assert_eq!(entry.changes()[0].previous(), None);
+    assert_eq!(
+        entry.changes()[0].current(),
+        Some(&serde_json::json!("Alice"))
+    );
+
+    fixture
+        .service
+        .change_username(user.id(), "pw", "alice")
+        .await
+        .expect("changes username");
+    fixture
+        .service
+        .change_username(user.id(), "pw", "alice")
+        .await
+        .expect("same username ignored");
+
+    let updated_entries = entries(&fixture, AuditEvent::UserProfileUpdated).await;
+    assert_eq!(updated_entries.len(), 2);
+    let username_entry = updated_entries
+        .iter()
+        .find(|entry| {
+            entry
+                .changes()
+                .iter()
+                .any(|change| change.field() == "username")
+        })
+        .expect("username change entry");
+    assert_eq!(
+        username_entry.changes()[0].previous(),
+        Some(&serde_json::json!("user"))
+    );
+    assert_eq!(
+        username_entry.changes()[0].current(),
+        Some(&serde_json::json!("alice"))
+    );
+}
+
+#[tokio::test]
+async fn admin_user_changes_record_actor_and_subject() {
+    let fixture = fixture();
+    let admin = fixture
+        .service
+        .register("admin@example.com", "pw")
+        .await
+        .expect("registers");
+    let target = fixture
+        .service
+        .register("target@example.com", "pw")
+        .await
+        .expect("registers");
+    let context = AuditContext::from_actor(Actor::user(
+        admin.id(),
+        "admin@example.com",
+        Some("admin"),
+        AuthMethod::Session,
+    ))
+    .with_client(Some("203.0.113.4".to_owned()), Some("browser/1".to_owned()));
+
+    fixture
+        .service
+        .set_admin(context.clone(), target.id(), true)
+        .await
+        .expect("sets admin");
+    fixture
+        .service
+        .change_email_as_admin(context.clone(), target.id(), "renamed@example.com")
+        .await
+        .expect("changes email");
+    fixture
+        .service
+        .set_password_as_admin(context.clone(), target.id(), "new")
+        .await
+        .expect("resets password");
+    fixture
+        .service
+        .delete_user(context, target.id())
+        .await
+        .expect("deletes");
+
+    let updated = entries(&fixture, AuditEvent::UserUpdated).await;
+    assert_eq!(updated.len(), 1);
+    assert_eq!(updated[0].actor().user_id(), Some(admin.id()));
+    assert_eq!(updated[0].actor().role(), Some("admin"));
+    assert_eq!(updated[0].subjects()[0].id(), target.id().to_string());
+    assert_eq!(updated[0].changes()[0].field(), "is_admin");
+    assert_eq!(
+        updated[0].changes()[0].previous(),
+        Some(&serde_json::json!(false))
+    );
+    assert_eq!(
+        updated[0].changes()[0].current(),
+        Some(&serde_json::json!(true))
+    );
+
+    let email = entries(&fixture, AuditEvent::UserEmailChanged).await;
+    assert_eq!(email.len(), 1);
+    assert_eq!(email[0].actor().user_id(), Some(admin.id()));
+    assert_eq!(
+        email[0].changes()[0].previous(),
+        Some(&serde_json::json!("target@example.com"))
+    );
+    assert_eq!(
+        email[0].changes()[0].current(),
+        Some(&serde_json::json!("renamed@example.com"))
+    );
+
+    let password = entries(&fixture, AuditEvent::SecurityPasswordChanged).await;
+    assert_eq!(password.len(), 1);
+    assert_eq!(password[0].actor().user_id(), Some(admin.id()));
+    assert_eq!(password[0].subjects()[0].id(), target.id().to_string());
+    assert!(password[0].changes()[0].is_redacted());
+
+    let deleted = entries(&fixture, AuditEvent::UserDeleted).await;
+    assert_eq!(deleted.len(), 1);
+    assert_eq!(deleted[0].actor().user_id(), Some(admin.id()));
+    assert_eq!(deleted[0].subjects()[0].id(), target.id().to_string());
+    assert_eq!(deleted[0].outcome(), AuditOutcome::Success);
+}
+
+#[tokio::test]
+async fn two_factor_changes_record_security_events() {
+    let fixture = fixture();
+    let user = fixture
+        .service
+        .register("user@example.com", "pw")
+        .await
+        .expect("registers");
+
+    fixture
+        .service
+        .enable_email_mfa(user.id())
+        .await
+        .expect("enables");
+    fixture
+        .service
+        .enable_email_mfa(user.id())
+        .await
+        .expect("already enabled");
+    fixture
+        .service
+        .disable_email_mfa(user.id(), "unused")
+        .await
+        .expect("disables");
+
+    let enabled = entries(&fixture, AuditEvent::SecurityTwoFactorEnabled).await;
+    assert_eq!(enabled.len(), 1);
+    assert_eq!(enabled[0].properties()["method"], "email");
+    let disabled = entries(&fixture, AuditEvent::SecurityTwoFactorDisabled).await;
+    assert_eq!(disabled.len(), 1);
+    assert_eq!(disabled[0].properties()["method"], "email");
 }
 
 fn assert_eq_external(

@@ -438,6 +438,32 @@ impl NodeGateway for AgentPool {
 
         Ok(())
     }
+
+    async fn drain_activity(
+        &self,
+        node: NodeId,
+    ) -> Result<Vec<domain_nodes::NodeActivityRecord>, DomainError> {
+        let response = self
+            .call(node, |mut client| async move {
+                client
+                    .drain_activity(v1::DrainActivityRequest {})
+                    .await
+                    .map(tonic::Response::into_inner)
+            })
+            .await?;
+        Ok(response
+            .records
+            .into_iter()
+            .map(|record| domain_nodes::NodeActivityRecord {
+                user: (!record.user.is_empty()).then_some(record.user),
+                server: (!record.server.is_empty()).then_some(record.server),
+                event: record.event,
+                metadata_json: record.metadata_json,
+                ip: (!record.ip.is_empty()).then_some(record.ip),
+                timestamp: (!record.timestamp.is_empty()).then_some(record.timestamp),
+            })
+            .collect())
+    }
 }
 
 impl AgentPool {

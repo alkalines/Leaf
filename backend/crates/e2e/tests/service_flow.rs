@@ -48,7 +48,7 @@ async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
         .await
         .expect("stored");
 
-    let logs = Arc::new(domain_operations::fakes::InMemoryAuditLogRepository::default());
+    let audit_sink = domain_audit::fakes::in_memory_contract().sink;
     let service = ServerService::new(
         servers.clone(),
         nodes.clone(),
@@ -60,25 +60,27 @@ async fn a_server_created_through_the_service_is_provisioned_by_the_worker() {
         Arc::new(domain_platform::ports::InMemoryVpsPlanRepository::default()),
         Arc::new(domain_storage::fakes::InMemoryVolumeRepository::default()),
         Arc::new(domain_networking::fakes::InMemoryVpcRepository::default()),
-        logs.clone(),
         Arc::new(domain_platform::ports::InMemoryPassthroughDeviceRepository::default()),
+        audit_sink.clone(),
     );
     let provisioning = ProvisioningService::new(
         servers.clone(),
         nodes.clone(),
         gateway.clone(),
         Arc::new(domain_backups::fakes::InMemoryBackupRepository::default()),
-        logs,
         Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
         Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
         Arc::new(leaf_kernel::clock::SystemClock),
+        audit_sink,
     );
 
+    let user_id = UserId::new();
     let owner = Actor {
-        user_id: UserId::new(),
+        user_id,
         is_admin: false,
         organizations: Vec::new(),
         allowed_nodes: None,
+        audit: domain_audit::AuditContext::user(user_id),
     };
 
     let created = service
@@ -149,7 +151,7 @@ async fn a_deletion_requested_through_the_service_removes_the_instance_and_the_r
         .await
         .expect("stored");
 
-    let logs = Arc::new(domain_operations::fakes::InMemoryAuditLogRepository::default());
+    let audit_sink = domain_audit::fakes::in_memory_contract().sink;
     let service = ServerService::new(
         servers.clone(),
         nodes.clone(),
@@ -161,25 +163,27 @@ async fn a_deletion_requested_through_the_service_removes_the_instance_and_the_r
         Arc::new(domain_platform::ports::InMemoryVpsPlanRepository::default()),
         Arc::new(domain_storage::fakes::InMemoryVolumeRepository::default()),
         Arc::new(domain_networking::fakes::InMemoryVpcRepository::default()),
-        logs.clone(),
         Arc::new(domain_platform::ports::InMemoryPassthroughDeviceRepository::default()),
+        audit_sink.clone(),
     );
     let provisioning = ProvisioningService::new(
         servers.clone(),
         nodes.clone(),
         gateway.clone(),
         Arc::new(domain_backups::fakes::InMemoryBackupRepository::default()),
-        logs,
         Arc::new(domain_operations::fakes::InMemoryTaskRepository::default()),
         Arc::new(domain_platform::tools_ports::InMemoryApplicationStore::default()),
         Arc::new(leaf_kernel::clock::SystemClock),
+        audit_sink,
     );
 
+    let user_id = UserId::new();
     let owner = Actor {
-        user_id: UserId::new(),
+        user_id,
         is_admin: false,
         organizations: Vec::new(),
         allowed_nodes: None,
+        audit: domain_audit::AuditContext::user(user_id),
     };
 
     let created = service
