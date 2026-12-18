@@ -6,15 +6,17 @@ use std::sync::Arc;
 use app_operations::ActivityService;
 use app_servers::{
     Actor, SCHEDULE_DOCUMENT_VERSION, ScheduleDocument, ScheduleService, ScheduleTaskDocument,
+    TaskTypeRegistry,
 };
 use domain_access::{PermissionSet, ServerAccess, ServerPermission, ServerPermissionSet};
+use domain_extensions::{ExtensionPointRegistry, ResolvedExtensionPoints, TaskTypeDefinition};
 use domain_operations::ActivityFilter;
 use domain_operations::fakes::InMemoryActivityRepository;
 use domain_servers::fakes::{FakeJobQueue, InMemoryScheduleRepository, InMemoryServerRepository};
 use domain_servers::job::Job;
 use domain_servers::{
-    NewSchedule, NewScheduleTask, Schedule, ScheduleChanges, ScheduleTask, Server, ServerKind,
-    ServerOwner, ServerRepository, ServerSpec,
+    FeatureLimits, NewSchedule, NewScheduleTask, Schedule, ScheduleChanges, ScheduleTask, Server,
+    ServerKind, ServerOwner, ServerRepository, ServerSpec,
 };
 use leaf_kernel::error::DomainError;
 use leaf_kernel::fakes::FixedClock;
@@ -47,10 +49,14 @@ async fn fixture() -> Fixture {
 }
 
 async fn fixture_with_limit(limit: u32) -> Fixture {
+    fixture_with(limit, TaskTypeRegistry::builtin()).await
+}
+
+async fn fixture_with(limit: u32, task_types: TaskTypeRegistry) -> Fixture {
     let node = NodeId::new();
     let owner = UserId::new();
     let servers = Arc::new(InMemoryServerRepository::default());
-    let server = Server::new(
+    let mut server = Server::new(
         ServerId::new(),
         ServerOwner::User(owner),
         node,
@@ -59,6 +65,7 @@ async fn fixture_with_limit(limit: u32) -> Fixture {
         spec(),
     )
     .expect("a valid server");
+    server.set_feature_limits(FeatureLimits::new(0, 0, 1));
     servers.create(&server).await.expect("the server is stored");
     let jobs = Arc::new(FakeJobQueue::default());
     let clock = Arc::new(FixedClock::new(NOW.parse().expect("a valid instant")));
@@ -73,7 +80,8 @@ async fn fixture_with_limit(limit: u32) -> Fixture {
         activity.clone(),
         clock,
     )
-    .with_task_limit(limit);
+    .with_task_limit(limit)
+    .with_task_types(task_types);
 
     Fixture {
         service,
@@ -680,7 +688,7 @@ async fn import_rejects_invalid_documents_without_saving() {
         matches!(
             &error,
             DomainError::Validation { field: "tasks", reason }
-                if reason.contains("power payload")
+                if reason.contains("unknown power action `explode`")
         ),
         "unexpected error: {error:?}"
     );
@@ -696,7 +704,7 @@ async fn import_rejects_invalid_documents_without_saving() {
         matches!(
             &error,
             DomainError::Validation { field: "tasks", reason }
-                if reason.contains("command payload")
+                if reason.contains("task 2: payload: blank")
         ),
         "unexpected error: {error:?}"
     );
@@ -774,6 +782,160 @@ async fn import_rejects_invalid_documents_without_saving() {
 }
 
 #[tokio::test]
+async fn import_accepts_extension_registered_task_actions() {
+    let extensions = Arc::new(ExtensionPointRegistry::new());
+    extensions
+        .register(
+            "audit",
+            ResolvedExtensionPoints {
+                task_types: vec![TaskTypeDefinition {
+                    action: "audit_flush".to_owned(),
+                    permission: ServerPermission::StartupUpdate,
+                }],
+                ..ResolvedExtensionPoints::default()
+            },
+        )
+        .expect("extension points register");
+    let task_types = TaskTypeRegistry::builtin().with_extension_points(extensions);
+    let fixture = fixture_with(10, task_types).await;
+    let actor = owner_actor(&fixture);
+    let mut extension_document = document("extension");
+    extension_document.tasks = vec![ScheduleTaskDocument {
+        action: "audit_flush".to_owned(),
+        payload: String::new(),
+        offset: 0,
+        queued: false,
+        continue_on_failure: false,
+    }];
+
+    let imported = fixture
+        .service
+        .import(&actor, fixture.server, extension_document)
+        .await
+        .expect("a registered extension action imports");
+    assert_eq!(imported.tasks.len(), 1);
+    assert_eq!(imported.tasks[0].action(), "audit_flush");
+}
+
+#[tokio::test]
+async fn import_rejects_documents_over_the_task_limit() {
+    let fixture = fixture_with_limit(2).await;
+    let actor = owner_actor(&fixture);
+    let mut over_limit = document("too-many");
+    over_limit.tasks.truncate(3);
+
+    let error = fixture
+        .service
+        .import(&actor, fixture.server, over_limit)
+        .await
+        .expect_err("a document over the task limit is rejected");
+    assert!(
+        matches!(
+            &error,
+            DomainError::Validation { field: "tasks", reason }
+                if reason.contains("at most 2 tasks")
+        ),
+        "unexpected error: {error:?}"
+    );
+    assert!(
+        fixture
+            .service
+            .list(&actor, fixture.server)
+            .await
+            .expect("listing succeeds")
+            .is_empty(),
+        "no over-limit document creates a schedule"
+    );
+
+    let mut at_limit = document("at-limit");
+    at_limit.tasks.truncate(2);
+    let imported = fixture
+        .service
+        .import(&actor, fixture.server, at_limit)
+        .await
+        .expect("a document at the task limit imports");
+    assert_eq!(imported.tasks.len(), 2);
+}
+
+#[tokio::test]
+async fn import_enforces_task_action_permissions() {
+    let fixture = fixture().await;
+    let creator = subuser_actor(&fixture, UserId::new(), &[ServerPermission::ScheduleCreate]);
+    let mut command = document("denied");
+    command.tasks = vec![ScheduleTaskDocument {
+        action: "command".to_owned(),
+        payload: "say hello".to_owned(),
+        offset: 0,
+        queued: false,
+        continue_on_failure: false,
+    }];
+
+    let error = fixture
+        .service
+        .import(&creator, fixture.server, command)
+        .await
+        .expect_err("a task action without its permission is rejected");
+    assert!(
+        matches!(error, DomainError::Forbidden),
+        "unexpected error: {error:?}"
+    );
+    assert!(
+        fixture
+            .service
+            .list(&owner_actor(&fixture), fixture.server)
+            .await
+            .expect("listing succeeds")
+            .is_empty(),
+        "no denied document creates a schedule"
+    );
+}
+
+#[tokio::test]
+async fn import_rejects_backup_tasks_at_zero_backup_limit() {
+    let fixture = fixture().await;
+    let actor = owner_actor(&fixture);
+    let mut server = fixture
+        .servers
+        .find_by_id(fixture.server)
+        .await
+        .expect("reads")
+        .expect("the server exists");
+    server.set_feature_limits(FeatureLimits::new(0, 0, 0));
+    fixture.servers.update(&server).await.expect("updates");
+    let mut backup = document("backup");
+    backup.tasks = vec![ScheduleTaskDocument {
+        action: "backup".to_owned(),
+        payload: String::new(),
+        offset: 0,
+        queued: false,
+        continue_on_failure: false,
+    }];
+
+    let error = fixture
+        .service
+        .import(&actor, fixture.server, backup)
+        .await
+        .expect_err("a backup task at zero backup limit is rejected");
+    assert!(
+        matches!(
+            &error,
+            DomainError::Validation { field: "tasks", reason }
+                if reason.contains("backup limit is zero")
+        ),
+        "unexpected error: {error:?}"
+    );
+    assert!(
+        fixture
+            .service
+            .list(&actor, fixture.server)
+            .await
+            .expect("listing succeeds")
+            .is_empty(),
+        "no zero-backup-limit document creates a schedule"
+    );
+}
+
+#[tokio::test]
 async fn export_requires_read_and_import_requires_create() {
     let fixture = fixture().await;
     let owner = owner_actor(&fixture);
@@ -805,7 +967,15 @@ async fn export_requires_read_and_import_requires_create() {
         "a schedule reader cannot import"
     );
 
-    let creator = subuser_actor(&fixture, UserId::new(), &[ServerPermission::ScheduleCreate]);
+    let creator = subuser_actor(
+        &fixture,
+        UserId::new(),
+        &[
+            ServerPermission::ScheduleCreate,
+            ServerPermission::ControlRestart,
+            ServerPermission::ControlConsole,
+        ],
+    );
     assert!(
         matches!(
             fixture

@@ -16,7 +16,7 @@ use leaf_kernel::id::{ScheduleId, ScheduleTaskId, ServerId};
 use crate::Actor;
 use crate::schedule_document::{
     MAX_SCHEDULE_DOCUMENT_BYTES, SCHEDULE_DOCUMENT_VERSION, ScheduleDocument, ScheduleTaskDocument,
-    task_error, validate_task,
+    task_error,
 };
 use crate::task_types::TaskTypeRegistry;
 
@@ -473,21 +473,26 @@ impl ScheduleService {
     /// Import a schedule and its tasks from a portable document.
     ///
     /// Every field and task is validated before anything is stored, so a
-    /// rejected document leaves no schedule behind.
+    /// rejected document leaves no schedule behind. Task actions resolve
+    /// through the registered task types, and each task needs the permission
+    /// its action requires.
     ///
     /// # Errors
     ///
     /// Returns [`DomainError::NotFound`] for an invisible server,
-    /// [`DomainError::Forbidden`] without schedule create permission, and
-    /// [`DomainError::Validation`] for a malformed document, invalid cron
-    /// field, unknown task action, or invalid task payload.
+    /// [`DomainError::Forbidden`] without schedule create permission or the
+    /// permission a task action requires, and [`DomainError::Validation`] for
+    /// a malformed document, invalid cron field, unregistered task action,
+    /// invalid task payload, more tasks than the schedule limit, or a backup
+    /// task when the server's backup limit is zero.
     pub async fn import(
         &self,
         actor: &Actor,
         server_id: ServerId,
         document: ScheduleDocument,
     ) -> Result<ScheduleEntry, DomainError> {
-        self.authorize(actor, server_id, ServerPermission::ScheduleCreate)
+        let server = self
+            .authorize(actor, server_id, ServerPermission::ScheduleCreate)
             .await?;
 
         if document.version != SCHEDULE_DOCUMENT_VERSION {
@@ -497,6 +502,12 @@ impl ScheduleService {
                     "unsupported schedule document version {}; expected {SCHEDULE_DOCUMENT_VERSION}",
                     document.version
                 ),
+            ));
+        }
+        if u32::try_from(document.tasks.len()).unwrap_or(u32::MAX) > self.task_limit {
+            return Err(DomainError::validation(
+                "tasks",
+                format!("a schedule may hold at most {} tasks", self.task_limit),
             ));
         }
 
@@ -534,7 +545,7 @@ impl ScheduleService {
                 },
             )
             .and_then(|built| {
-                validate_task(built.action(), built.payload())?;
+                self.validate_task(actor, &server, built.action(), built.payload())?;
                 Ok(built)
             })
             .map_err(|error| task_error(index, error))?;

@@ -1,6 +1,5 @@
 //! Portable schedule documents for import and export.
 
-use domain_servers::PowerAction;
 use leaf_kernel::error::DomainError;
 use serde::{Deserialize, Serialize};
 
@@ -52,58 +51,6 @@ pub struct ScheduleTaskDocument {
     pub queued: bool,
     /// Whether a failure lets the next task run.
     pub continue_on_failure: bool,
-}
-
-/// Validate one task's action and payload before it is stored.
-///
-/// # Errors
-///
-/// Returns [`DomainError::Validation`] for an action outside the built-in set
-/// or a payload the action cannot run.
-pub(crate) fn validate_task(action: &str, payload: &str) -> Result<(), DomainError> {
-    match action.trim() {
-        "power" => {
-            let payload = payload.trim();
-            if PowerAction::all()
-                .iter()
-                .any(|candidate| candidate.as_str() == payload)
-            {
-                Ok(())
-            } else {
-                Err(DomainError::validation(
-                    "tasks",
-                    format!(
-                        "power payload must be one of start, stop, restart, or kill, got `{payload}`"
-                    ),
-                ))
-            }
-        }
-        "command" => {
-            if payload.trim().is_empty() {
-                Err(DomainError::validation(
-                    "tasks",
-                    "command payload must not be blank",
-                ))
-            } else {
-                Ok(())
-            }
-        }
-        "delete_files" => {
-            if payload.trim().is_empty() {
-                Err(DomainError::validation(
-                    "tasks",
-                    "delete_files payload must not be blank",
-                ))
-            } else {
-                Ok(())
-            }
-        }
-        "backup" => Ok(()),
-        other => Err(DomainError::validation(
-            "tasks",
-            format!("unknown task action `{other}`"),
-        )),
-    }
 }
 
 /// Prefix a task validation error with its 1-based position.
