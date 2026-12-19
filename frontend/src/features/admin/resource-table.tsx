@@ -125,6 +125,9 @@ export type ResourceTableProps<TData extends object> = {
   empty?: string
   initialPageSize?: number
   refetchInterval?: (page: Page<TData> | undefined) => number | false
+  /// Cells render inline editors instead of truncated text: the grid skips
+  /// cell truncation so controls keep their focus ring and popover anchors.
+  editable?: boolean
 }
 
 type DraftRule = FilterRule & { id: number }
@@ -273,6 +276,7 @@ export function ResourceTable<TData extends object>({
   empty = "This table has no data.",
   initialPageSize = 50,
   refetchInterval,
+  editable = false,
 }: ResourceTableProps<TData>) {
   const [pagination, setPagination] = useState<PaginationState>({
     pageIndex: 0,
@@ -355,7 +359,7 @@ export function ResourceTable<TData extends object>({
           ...meta,
           cellClassName: cn(
             column.meta?.cellClassName,
-            id === ACTIONS_COLUMN_ID ? undefined : "truncate",
+            id === ACTIONS_COLUMN_ID || editable ? undefined : "truncate",
           ),
         },
       }
@@ -389,7 +393,7 @@ export function ResourceTable<TData extends object>({
     }
 
     return next
-  }, [columns, showRowActions])
+  }, [columns, showRowActions, editable])
 
   useEffect(() => {
     const node = containerRef.current

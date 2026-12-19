@@ -346,6 +346,21 @@ describe("the resource table", () => {
     expect(screen.getByText("Status is active")).toBeInTheDocument()
   })
 
+  it("skips cell truncation when the table is editable", async () => {
+    panel.on("GET /api/v1/things", () =>
+      json({
+        data: [{ id: "1", name: "Alpha", status: "active" }],
+        meta: { page: 1, per_page: 50, total: 1 },
+      }),
+    )
+
+    renderTable({ editable: true })
+    await screen.findByText("Alpha")
+
+    const cell = document.querySelector("tbody td")
+    expect(cell?.className).not.toContain("truncate")
+  })
+
   it("does not scroll horizontally and truncates long cells", async () => {
     panel.on("GET /api/v1/things", () =>
       json({

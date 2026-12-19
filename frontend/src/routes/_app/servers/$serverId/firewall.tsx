@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router"
-import { FirewallPanel } from "@/features/servers/detail/infrastructure"
+import { FirewallPanel } from "@/features/servers/detail/firewall"
 import { useServer } from "@/features/servers/detail/server"
 import { errorMessage } from "@/features/sessions/hooks"
 

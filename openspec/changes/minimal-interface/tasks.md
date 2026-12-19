@@ -139,3 +139,23 @@
 - [x] 22.2 Build a dynamic shadcn ButtonGroup power control (Start with Play when stopped, Stop with Pause and Restart when running, destructive Kill while a stop is pending), move the server header to the Console page, and place the power group in the sidebar between the server name and usage tiles; write red component tests first, then verify they pass.
 - [x] 22.3 Update the interface and servers delta specs, design, and agent docs, then run the frontend checks and `openspec validate --all --strict`.
 - [x] 22.4 Make the power button group controls equal width and neutral gray (outline), leaving only Kill destructive; write red tests first, then verify.
+
+## 23. Firewall modes and inline rule editing
+
+- [x] 23.1 Write red component tests for the server firewall page's Simple and Advanced modes: allow a port, remove a port, disable after confirmation, inline field editing with Action and Protocol selects, add and remove rules, and the API error; verify they fail first.
+- [x] 23.2 Add the `editable` prop to `ResourceTable` to skip cell truncation for inline editor cells; write a red component test first, then verify it passes.
+- [x] 23.3 Rebuild the server Firewall page with Simple and Advanced modes, inline-editable Advanced cells that save the full rule list without a sheet, and a confirmation dialog for disabling the firewall; update the firewall route import, delta spec, design, and agent docs.
+- [x] 23.4 Run the frontend tests, `bun run lint`, `bun run build`, and `openspec validate --all --strict`; report `just verify` as blocked when Docker is unreachable.
+
+## 24. Firewall sheet and Edit/Save refinement
+
+- [x] 24.1 Update the firewall tests first: simple mode Add rule sheet with presets and error handling, Are you sure? disable confirmation, advanced Edit/Save flow, staged add/remove until Save, and save failure; verify red then green.
+- [x] 24.2 Move Simple mode's add form into a `FormSheet` opened from the Add rule table action with port presets, and move Disable firewall into the table actions with an Are you sure? `AlertDialog`.
+- [x] 24.3 Make Advanced mode read-only until Edit, switch cells to inline editors in edit mode, stage Add rule and Remove locally, and persist the full rule list on Save.
+- [x] 24.4 Update the servers delta spec, design, and agent docs, then run the frontend tests, `bun run lint`, `bun run build`, and `openspec validate --all --strict`.
+
+## 25. Firewall header controls
+
+- [x] 25.1 Add red tests for the icon mode button group, Disable firewall beside it in the page header, and disabling the firewall from Advanced mode; verify red then green.
+- [x] 25.2 Replace the Simple/Advanced fieldset with a shadcn `ButtonGroup` with icons, move Disable firewall beside it in the page header for both modes, and keep the Are you sure? `AlertDialog`.
+- [x] 25.3 Update the servers delta spec, design, and frontend docs, then run the frontend tests, `bun run lint`, `bun run build`, and `openspec validate --all --strict`.

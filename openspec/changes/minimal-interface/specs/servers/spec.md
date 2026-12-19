@@ -136,6 +136,40 @@ The Backups page SHALL show the server's backups in a ResourceTable with type, s
 - **WHEN** a permitted caller chooses a destination and submits the Create backup sheet
 - **THEN** the backup is created for the server and the table refreshes
 
+### Requirement: Server firewall modes
+The server Firewall page SHALL offer Simple and Advanced modes through a button group with icons and without tabs. Simple mode SHALL let an administrator add a port through an Add rule sheet with a port field and presets for SSH, Standard HTTP, Standard HTTPS, RDP, MySQL, and PostgreSQL. Disable firewall SHALL appear beside the mode button group in both modes and ask for an Are you sure? confirmation before clearing the firewall.
+
+#### Scenario: Simple mode adds a port from a preset
+- **WHEN** an administrator opens Add rule in Simple mode, picks the Standard HTTP preset, and submits
+- **THEN** the sheet closes, the page saves an allow TCP rule from 0.0.0.0/0 to 0.0.0.0/0 on port 80, and the port is listed
+
+#### Scenario: Simple mode sheet keeps the API refusal
+- **WHEN** saving a port from the Add rule sheet fails
+- **THEN** the sheet stays open and shows the API error
+
+#### Scenario: Disable firewall sits beside the mode group
+- **WHEN** an administrator opens Simple or Advanced mode
+- **THEN** Simple and Advanced appear in one icon button group and Disable firewall appears beside it
+
+#### Scenario: Simple mode disables the firewall
+- **WHEN** an administrator chooses Disable firewall in Simple mode and confirms the Are you sure? dialog
+- **THEN** the page clears the server's firewall rules and the ports table is empty
+
+#### Scenario: Advanced mode disables the firewall
+- **WHEN** an administrator chooses Disable firewall in Advanced mode and confirms the Are you sure? dialog
+- **THEN** the page clears the server's firewall rules and the table is empty
+
+### Requirement: Advanced firewall rule editing
+Advanced mode SHALL show Action, Source, Destination, Ports, and Protocol read-only with an Edit action. Edit SHALL switch the cells to inline editors with Action and Protocol as selects offering Allow, Deny, TCP, UDP, ICMP, and Any, and Save SHALL persist the rule list without a sheet. Add rule and Remove SHALL stage changes until Save.
+
+#### Scenario: Advanced mode edits and saves a rule inline
+- **WHEN** an administrator chooses Edit, changes a rule's Action, Source, and Protocol in the table, and chooses Save
+- **THEN** the page sends the updated rule list without opening a sheet, Action and Protocol are selects, and the table returns to read-only
+
+#### Scenario: Advanced mode stages adds and removes until Save
+- **WHEN** an administrator chooses Edit, adds or removes rules, and chooses Save
+- **THEN** no rule request is sent before Save and the table reflects the saved list after Save
+
 ## MODIFIED Requirements
 
 ### Requirement: Server list and creation
