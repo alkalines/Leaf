@@ -97,7 +97,7 @@ test("an administrator manages media, storage, backups, and sees the parity sect
     .fill("https://example.test/ubuntu.qcow2")
   await templateSheet.getByRole("button", { name: "Add", exact: true }).click()
   await expect(
-    page.getByRole("cell", { name: `ubuntu-${suffix}.qcow2` }),
+    page.getByText(`ubuntu-${suffix}.qcow2`, { exact: true }),
   ).toBeVisible()
   await expect(page.getByRole("cell", { name: "x86_64" }).first()).toBeVisible()
 
@@ -112,7 +112,7 @@ test("an administrator manages media, storage, backups, and sees the parity sect
   await poolSheet.locator("#pool-path").fill("/var/lib/leaf")
   await poolSheet.getByRole("button", { name: "Create pool" }).click()
   await expect(
-    page.getByRole("cell", { name: `local-${suffix}` }),
+    page.getByRole("cell", { name: `local-${suffix}`, exact: true }),
   ).toBeVisible()
 
   // A volume in that pool, created through the screen.
@@ -123,8 +123,9 @@ test("an administrator manages media, storage, backups, and sees the parity sect
   await page.getByRole("option", { name: `local-${suffix}` }).click()
   await volumeSheet.locator("#volume-size").fill("5")
   await volumeSheet.getByRole("button", { name: "Create volume" }).click()
-  await expect(page.getByRole("cell", { name: `data-${suffix}` })).toBeVisible()
-
+  await expect(
+    page.getByRole("cell", { name: `data-${suffix}`, exact: true }),
+  ).toBeVisible()
   // Backups: a panel database backup recorded through the screen.
   await page.getByRole("link", { name: "Backups", exact: true }).click()
   await expect(
@@ -137,7 +138,10 @@ test("an administrator manages media, storage, backups, and sees the parity sect
     .fill(`/backups/panel-${suffix}.sql`)
   await backupSheet.getByRole("button", { name: "Record backup" }).click()
   await expect(
-    page.getByRole("cell", { name: `/backups/panel-${suffix}.sql` }),
+    page.getByRole("cell", {
+      name: `/backups/panel-${suffix}.sql`,
+      exact: true,
+    }),
   ).toBeVisible()
 
   // The remaining parity screens open without an API error.
