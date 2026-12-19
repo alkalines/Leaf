@@ -350,6 +350,15 @@ fn settings_for(uuid: &str, spec: &InstanceSpec) -> Value {
         .get("skip_install_scripts")
         .is_some_and(|value| value == "true");
 
+    let environment = environment_for(
+        spec,
+        json!({
+            "SERVER_MEMORY": spec.memory_mb().to_string(),
+            "SERVER_PORT": port.to_string(),
+            "SERVER_IP": ip,
+        }),
+    );
+
     json!({
         "uuid": uuid,
         "id": 1,
@@ -357,11 +366,7 @@ fn settings_for(uuid: &str, spec: &InstanceSpec) -> Value {
         "suspended": false,
         "invocation": invocation,
         "skip_egg_scripts": skip_scripts,
-        "environment": {
-            "SERVER_MEMORY": spec.memory_mb().to_string(),
-            "SERVER_PORT": port.to_string(),
-            "SERVER_IP": ip,
-        },
+        "environment": environment,
         "labels": {},
         "allocations": {
             "default": { "ip": ip, "port": port },
@@ -382,9 +387,30 @@ fn settings_for(uuid: &str, spec: &InstanceSpec) -> Value {
         "container": { "image": spec.image() },
     })
 }
+/// Merge the panel's environment extras over the base `SERVER_*` values.
+fn environment_for(spec: &InstanceSpec, base: Value) -> Value {
+    let Some(Value::Object(extra)) = spec
+        .extras()
+        .get("environment")
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+    else {
+        return base;
+    };
+    let mut merged = base.as_object().cloned().unwrap_or_default();
+    merged.extend(extra);
+    Value::Object(merged)
+}
 
 /// Build the process configuration document Wings reads for a game server.
 fn process_configuration_for(spec: &InstanceSpec) -> Value {
+    if let Some(configured) = spec
+        .extras()
+        .get("process_configuration")
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .filter(Value::is_object)
+    {
+        return configured;
+    }
     let done = spec.extras().get("startup_done").map_or_else(
         || vec!["Server started".to_owned()],
         |line| vec![line.clone()],
@@ -458,19 +484,26 @@ fn record_for_config(
         "threads": "",
         "oom_killer": false,
     });
-    let allocations = config
+    let primary = config
         .allocations
         .iter()
-        .map(|allocation| {
-            json!({
-                "id": allocation.id,
-                "ip": allocation.ip,
-                "port": allocation.port,
-                "primary": allocation.primary,
-            })
-        })
-        .collect::<Vec<_>>();
-    settings["allocations"] = Value::Array(allocations);
+        .find(|allocation| allocation.primary)
+        .or_else(|| config.allocations.first());
+    let mut mappings: BTreeMap<String, Vec<u16>> = BTreeMap::new();
+    for allocation in &config.allocations {
+        mappings
+            .entry(allocation.ip.clone())
+            .or_default()
+            .push(allocation.port);
+    }
+    settings["allocations"] = json!({
+        "force_outgoing_ip": false,
+        "default": primary.map_or(Value::Null, |allocation| json!({
+            "ip": allocation.ip,
+            "port": allocation.port,
+        })),
+        "mappings": mappings,
+    });
     let mounts = config
         .mounts
         .iter()
