@@ -80,19 +80,19 @@ Opening a server SHALL replace the sidebar with a server-scoped navigation: the 
 
 #### Scenario: Virtual machine sidebar
 - **WHEN** a user opens a virtual machine
-- **THEN** the sidebar shows Console, Monitoring, Activity Log, Firewall, Access Control, Files, Schedules, Databases, Mounts, Allocations, Startup, Notifications, Volumes & Disks, Backups, Server settings, and Rescue, does not show Containers, and shows the power button group and four usage tiles below the name and status
+- **THEN** the sidebar shows Console, Monitoring, Activity Log, Network, Access Control, Files, Schedules, Databases, Startup, Volumes & Disks, Backups, Server settings, and Rescue, does not show Containers, Firewall, Allocations, Mounts, Notifications, Transfers, or Webhooks, and shows the power button group and four usage tiles below the name and status
 
 #### Scenario: Container sidebar
 - **WHEN** a user opens a container
-- **THEN** the sidebar shows Console, Monitoring, Activity Log, Firewall, Access Control, Files, Schedules, Databases, Mounts, Allocations, Startup, Notifications, Volumes & Disks, Backups, and Server settings, and does not show Containers or Rescue
+- **THEN** the sidebar shows Console, Monitoring, Activity Log, Network, Access Control, Files, Schedules, Databases, Startup, Volumes & Disks, Backups, and Server settings, and does not show Containers, Rescue, Firewall, Allocations, Mounts, Notifications, Transfers, or Webhooks
 
 #### Scenario: Pages follow server access
 - **WHEN** a subuser lacks a page's server permission
 - **THEN** that page link is not offered and its controls are hidden
 
-#### Scenario: Admin-only server pages
-- **WHEN** the caller holds the administrator permissions for transfers or webhooks
-- **THEN** Transfers and Webhooks appear in the server sidebar; otherwise they are not offered
+#### Scenario: No separate firewall, allocation, notification, or transfer pages
+- **WHEN** a user opens any server
+- **THEN** Firewall, Allocations, Mounts, Notifications, Transfers, and Webhooks are not offered in the sidebar; firewall and allocations appear in Network, mounts in Volumes & Disks, and notifications in Server settings
 
 #### Scenario: Global links removed from the server sidebar
 - **WHEN** a user opens any server
@@ -107,7 +107,7 @@ Opening a server SHALL replace the sidebar with a server-scoped navigation: the 
 - **THEN** CPU, RAM, Disk usage, and Network in/out tiles appear below the power button group and show the same values as the Monitoring page's live view
 
 #### Scenario: Server pages are routes
-- **WHEN** a user opens a server's Files, Firewall, or Server settings page
+- **WHEN** a user opens a server's Files, Network, or Server settings page
 - **THEN** the page renders at its own route without a tab bar
 
 #### Scenario: Wrong kind route returns to Console
@@ -115,7 +115,7 @@ Opening a server SHALL replace the sidebar with a server-scoped navigation: the 
 - **THEN** the server's Console opens
 
 ### Requirement: Server page set
-Every server SHALL have Console, Monitoring, Activity Log, Firewall, Access Control, Files, Schedules, Databases, Mounts, Allocations, Startup, Notifications, Volumes & Disks, Backups, and Server settings pages, plus Rescue for virtual machines and Transfers and Webhooks for permitted administrators.
+Every server SHALL have Console, Monitoring, Activity Log, Network, Access Control, Files, Schedules, Databases, Startup, Volumes & Disks, Backups, and Server settings pages, plus Rescue for virtual machines.
 
 #### Scenario: Console is the server index
 - **WHEN** a user opens a server
@@ -127,11 +127,15 @@ Every server SHALL have Console, Monitoring, Activity Log, Firewall, Access Cont
 
 #### Scenario: Storage and backups are server pages
 - **WHEN** a user opens a server
-- **THEN** Volumes & Disks and Backups are offered in the sidebar and open their own routes
+- **THEN** Volumes & Disks and Backups are offered in the sidebar and open their own routes, and Volumes & Disks lists the server's mounts with its volumes and disks
 
 #### Scenario: Parity pages are server pages
-- **WHEN** a user with the required server access opens Files, Schedules, Databases, Mounts, Allocations, Startup, or Notifications
+- **WHEN** a user with the required server access opens Files, Schedules, Databases, or Startup
 - **THEN** each renders at its own route without tabs
+
+#### Scenario: Sections live inside Network and Server settings
+- **WHEN** a user with the required access opens a server
+- **THEN** the Firewall and Allocations sections appear on the Network page, mounts appear in the Volumes & Disks table, and the Notifications placeholder card appears in Server settings, with no Firewall, Allocations, Mounts, Notifications, Transfers, or Webhooks page offered
 
 #### Scenario: Container has no Containers page
 - **WHEN** a user opens a container

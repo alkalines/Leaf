@@ -180,3 +180,16 @@
 - [x] 28.6 Merge origin/main's server capabilities into HEAD's server-scoped sidebar and routed pages per D3, including `ServerAccess` gating, console command history/preferences, files, schedules, databases, mounts, allocations, startup, notifications, transfers, webhooks, and the retained backup behavior.
 - [x] 28.7 Adapt origin/main's admin and server tests and e2e specs (`parity-screens`, `panel`, `backups`, `node-detail`, `extensions`, `extension-points`, `render-hooks`, `access-views`, `files-tab`, `parity-tabs`, `flow.spec`, `parity.spec`) to the merged routes, sheets, and copy; update OpenSpec deltas, design, and agent docs.
 - [ ] 28.8 Final verification: frontend `bun run lint`, `bun run test`, and `bun run build` are green; backend workspace tests and clippy are green; `openspec validate --all --strict` passes. `just verify` (and Playwright e2e) remain blocked because the Docker socket is unreachable.
+
+## 29. Server pages consolidation
+
+- [x] 29.1 Merge the Mounts page into the server Volumes & Disks page: remove the Mounts route and sidebar entry, list mounts with volumes and disks in one ResourceTable, add Attach mount and Detach mount actions gated by `mount.update`, keep volume and disk requests gated by full access and `storage view`, allow mount-only subusers to open the page, and update the navigation, parity, and access tests, servers delta spec, and design.
+- [x] 29.2 Remove the server Transfers page and route from the sidebar, update the tests, specs, and docs, and have a subagent create the `add-server-transfers` OpenSpec proposal for a future correct implementation.
+- [x] 29.3 Replace the server Notifications and Webhooks pages with one Notifications card holding the server webhooks ResourceTable in Server Settings between SFTP Credentials and Danger zone for callers holding `log list`, remove both routes and sidebar entries, and update the tests, specs, and docs; have a subagent create the `add-server-notifications` OpenSpec proposal for the unified notifications system.
+- [x] 29.4 Update the interface and servers delta specs, design, and agent docs, then run the frontend tests, `bun run lint`, `bun run build`, and `openspec validate --all --strict`.
+
+## 30. Network page and notifications placeholder
+
+- [x] 30.1 Replace the Server settings Notifications card with a to-be-constructed placeholder: keep the card header visible and blur the data rows under a To be constructed empty state, and update the settings tests, servers delta spec, design, and agent docs.
+- [x] 30.2 Unify the Firewall and Allocations pages into one Network server page with stacked Firewall and Allocations cards gated by full access and `allocation.read`, place the Firewall mode controls and Disable firewall in the Firewall card header, remove both sidebar entries and routes, and update the firewall, navigation, and access tests, delta specs, design, and agent docs.
+- [x] 30.3 Run the frontend tests, `bun run lint`, `bun run build`, and `openspec validate --all --strict`.

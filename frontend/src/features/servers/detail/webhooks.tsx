@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
-import { Plus, Send, Shield, Trash2 } from "lucide-react"
-import { useMemo, useState } from "react"
+import { Plus, Send, Trash2 } from "lucide-react"
+import { type ReactNode, useMemo, useState } from "react"
 import {
   createWebhook,
   deleteWebhook,
@@ -9,8 +9,6 @@ import {
   type WebhookView,
 } from "@/client"
 import { ErrorAlert } from "@/components/admin/common"
-import { hasPermission } from "@/components/admin/permissions"
-import { EmptyState, PageHeader } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
 import {
@@ -32,7 +30,6 @@ import {
   type PageRequest,
 } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
-import { useSession } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
 
 function splitEvents(value: string): string[] {
@@ -65,13 +62,18 @@ function localPage<T extends object>(
   }
 }
 
-/// Webhooks scoped to one server. Only administrators with the log permission
-/// may manage them, because the webhook endpoints require it.
-export function WebhooksPage({ serverId }: { serverId: string }) {
+/// The Notifications card in Server Settings: server-scoped webhook deliveries
+/// in one ResourceTable. The caller must hold the administrator `log list`
+/// permission, which the settings page checks before rendering the card. A
+/// placeholder keeps the card header visible over blurred, inert rows.
+export function ServerWebhooksCard({
+  serverId,
+  placeholder,
+}: {
+  serverId: string
+  placeholder?: ReactNode
+}) {
   const queryClient = useQueryClient()
-  const session = useSession()
-  const account = session.data
-  const allowed = account ? hasPermission(account, "log list") : false
   const [creating, setCreating] = useState(false)
   const [name, setName] = useState("")
   const [endpoint, setEndpoint] = useState("")
@@ -165,43 +167,13 @@ export function WebhooksPage({ serverId }: { serverId: string }) {
     [],
   )
 
-  if (session.isPending) {
-    return (
-      <div className="flex flex-col gap-4">
-        <PageHeader
-          title="Webhooks"
-          description="Deliveries for events on this server."
-        />
-      </div>
-    )
-  }
-
-  if (!allowed) {
-    return (
-      <div className="flex flex-col gap-4">
-        <PageHeader
-          title="Webhooks"
-          description="Deliveries for events on this server."
-        />
-        <EmptyState
-          icon={Shield}
-          title="Administrator access required"
-          description="Only administrators with the log permission can manage server webhooks."
-        />
-      </div>
-    )
-  }
-
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader
-        title="Webhooks"
-        description="Deliveries for events on this server."
-      />
       <ErrorAlert error={create.error ?? remove.error ?? test.error} />
       <ResourceTable
-        title="Webhooks"
-        description="Webhooks scoped to this server."
+        title="Notifications"
+        description="Deliver notifications for this server through webhooks."
+        placeholder={placeholder}
         columns={columns}
         getRowId={(webhook) => webhook.id}
         getRowLabel={(webhook) => webhook.name}

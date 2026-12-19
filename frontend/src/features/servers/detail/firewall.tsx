@@ -19,7 +19,6 @@ import {
   setServerFirewallRules,
 } from "@/client"
 import { ErrorAlert } from "@/components/admin/common"
-import { PageHeader } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
 import {
@@ -511,53 +510,50 @@ export function FirewallPanel({ server }: { server: ServerView }) {
     disable.error ??
     (addingPort ? undefined : saveRules.error)
   const loading = rows === null && !firewall.isError
+  const headerActions = (
+    <>
+      <ButtonGroup aria-label="Firewall mode">
+        {MODES.map((option) => {
+          const Icon = option.icon
+
+          return (
+            <Button
+              key={option.value}
+              type="button"
+              size="sm"
+              variant={mode === option.value ? "default" : "outline"}
+              aria-pressed={mode === option.value}
+              onClick={() => setMode(option.value)}
+            >
+              <Icon className="size-3.5" />
+              {option.label}
+            </Button>
+          )
+        })}
+      </ButtonGroup>
+      <Button
+        type="button"
+        size="sm"
+        variant="destructive"
+        disabled={disable.isPending || ruleRows.length === 0}
+        onClick={() => setConfirmingDisable(true)}
+      >
+        <ShieldOff className="size-3.5" />
+        Disable firewall
+      </Button>
+    </>
+  )
 
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader
-        title="Firewall"
-        description="Allow ports or manage the server's firewall rules."
-        actions={
-          <>
-            <ButtonGroup aria-label="Firewall mode">
-              {MODES.map((option) => {
-                const Icon = option.icon
-
-                return (
-                  <Button
-                    key={option.value}
-                    type="button"
-                    size="sm"
-                    variant={mode === option.value ? "default" : "outline"}
-                    aria-pressed={mode === option.value}
-                    onClick={() => setMode(option.value)}
-                  >
-                    <Icon className="size-3.5" />
-                    {option.label}
-                  </Button>
-                )
-              })}
-            </ButtonGroup>
-            <Button
-              type="button"
-              size="sm"
-              variant="destructive"
-              disabled={disable.isPending || ruleRows.length === 0}
-              onClick={() => setConfirmingDisable(true)}
-            >
-              <ShieldOff className="size-3.5" />
-              Disable firewall
-            </Button>
-          </>
-        }
-      />
       <ErrorAlert error={error} />
       {loading ? (
         <p className="text-sm text-muted-foreground">Loading</p>
       ) : rows === null ? null : mode === "simple" ? (
         <ResourceTable
-          title="Allowed ports"
+          title="Firewall"
           description="Ports opened by the firewall."
+          headerActions={headerActions}
           columns={simpleColumns}
           getRowId={(row) => row.id}
           getRowLabel={(row) => row.ports}
@@ -576,12 +572,13 @@ export function FirewallPanel({ server }: { server: ServerView }) {
         />
       ) : (
         <ResourceTable
-          title="Rules"
+          title="Firewall"
           description={
             editing
               ? "Edit rules directly in the table, then save."
               : "Rules applied to this server."
           }
+          headerActions={headerActions}
           columns={advancedColumns}
           getRowId={(row) => row.id}
           getRowLabel={(row) => row.ports}

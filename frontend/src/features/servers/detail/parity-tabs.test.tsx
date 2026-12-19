@@ -14,7 +14,7 @@ import type {
   TaskTypeView,
   UserView,
 } from "@/client"
-import { installPanel, json, type Panel, problem } from "@/test/panel"
+import { installPanel, json, type Panel } from "@/test/panel"
 import { renderApp } from "@/test/render"
 
 const page = <T,>(items: T[]) => ({
@@ -162,33 +162,6 @@ const activity = {
   subjects: [{ kind: "server", id: server.id }],
 } satisfies ActivityView
 
-const transfer = {
-  id: "transfer-1",
-  server_id: server.id,
-  source_node: "node-1",
-  target_node: "node-2",
-  status: "pending",
-  allocations: [],
-  backups: [],
-  created_at: "2026-12-18T10:00:00Z",
-  finished_at: null,
-  error: null,
-}
-
-const webhook = {
-  id: "webhook-1",
-  name: "Power events",
-  description: null,
-  endpoint: "https://hooks.example.com/leaf",
-  events: ["server:power.start"],
-  type: "generic",
-  payload_template: null,
-  headers: {},
-  scope: "server",
-  server_id: server.id,
-  deleted: false,
-}
-
 const baseTaskTypes = [
   {
     action: "power",
@@ -230,11 +203,15 @@ beforeEach(() => {
     json({ full_access: true, permissions: [] }),
   )
   panel.on(`GET /api/v1/servers/${server.id}/addresses`, () => json(page([])))
+  panel.on(`GET /api/v1/servers/${server.id}/sftp/credentials`, () =>
+    json(null),
+  )
+  panel.on("GET /api/v1/webhooks", () => json(page([])))
   panel.on("GET /api/v1/task-types", () => json(page(baseTaskTypes)))
 })
 
 describe("the server parity pages", () => {
-  it("shows schedules, databases, mounts, startup, notifications, and activity on their routes", {
+  it("shows schedules, databases, mounts, startup, and activity on their routes", {
     timeout: 60_000,
   }, async () => {
     panel.on(`GET /api/v1/servers/${server.id}/schedules`, () =>
@@ -243,13 +220,12 @@ describe("the server parity pages", () => {
     panel.on(`GET /api/v1/servers/${server.id}/databases`, () =>
       json(page([database])),
     )
+    panel.on(`GET /api/v1/servers/${server.id}/volumes`, () => json(page([])))
+    panel.on(`GET /api/v1/servers/${server.id}/disks`, () => json(page([])))
     panel.on(`GET /api/v1/servers/${server.id}/mounts`, () =>
       json(page([mount])),
     )
     panel.on(`GET /api/v1/servers/${server.id}/startup`, () => json(startup))
-    panel.on(`GET /api/v1/servers/${server.id}/notification-preferences`, () =>
-      json({ manual_backup: false, scheduled_backup: true }),
-    )
     panel.on(`GET /api/v1/servers/${server.id}/activity`, () =>
       json(page([activity])),
     )
@@ -267,20 +243,15 @@ describe("the server parity pages", () => {
     await userEvent.click(within(nav).getByRole("link", { name: "Databases" }))
     expect(await screen.findByText("s1_app")).toBeInTheDocument()
 
-    await userEvent.click(within(nav).getByRole("link", { name: "Mounts" }))
+    await userEvent.click(
+      within(nav).getByRole("link", { name: "Volumes & Disks" }),
+    )
     expect(await screen.findByText("Shared data")).toBeInTheDocument()
 
     await userEvent.click(within(nav).getByRole("link", { name: "Startup" }))
     expect(
       (await screen.findAllByText(/java -jar server.jar/)).length,
     ).toBeGreaterThan(0)
-
-    await userEvent.click(
-      within(nav).getByRole("link", { name: "Notifications" }),
-    )
-    expect(
-      await screen.findByText("Scheduled backup completion notifications"),
-    ).toBeInTheDocument()
 
     await userEvent.click(
       within(nav).getByRole("link", { name: "Activity Log" }),
@@ -493,11 +464,13 @@ describe("the server parity pages", () => {
     })
   })
 
-  it("attaches and detaches a mount", {
+  it("attaches and detaches a mount on the Volumes & Disks page", {
     timeout: 60_000,
   }, async () => {
     let attached: unknown
     let detached = false
+    panel.on(`GET /api/v1/servers/${server.id}/volumes`, () => json(page([])))
+    panel.on(`GET /api/v1/servers/${server.id}/disks`, () => json(page([])))
     panel.on(`GET /api/v1/servers/${server.id}/mounts`, () =>
       json(page([mount])),
     )
@@ -512,10 +485,10 @@ describe("the server parity pages", () => {
       return new Response(null, { status: 204 })
     })
 
-    renderApp(`/servers/${server.id}/mounts`)
+    renderApp(`/servers/${server.id}/storage`)
 
     expect(
-      await screen.findByRole("heading", { name: "Mounts", level: 1 }, SLOW),
+      await screen.findByRole("heading", { name: "Volumes & Disks" }, SLOW),
     ).toBeInTheDocument()
     expect(await screen.findByText("Shared data")).toBeInTheDocument()
 
@@ -542,11 +515,10 @@ describe("the server parity pages", () => {
     })
   })
 
-  it("creates a schedule and saves notification and startup settings", {
+  it("creates a schedule and saves startup settings", {
     timeout: 60_000,
   }, async () => {
     let createdSchedule: unknown
-    let savedPreferences: unknown
     let savedVariable: unknown
     panel.on(`GET /api/v1/servers/${server.id}/schedules`, () =>
       json(page([schedule])),
@@ -556,17 +528,6 @@ describe("the server parity pages", () => {
 
       return json(schedule, 201)
     })
-    panel.on(`GET /api/v1/servers/${server.id}/notification-preferences`, () =>
-      json({ manual_backup: false, scheduled_backup: true }),
-    )
-    panel.on(
-      `PUT /api/v1/servers/${server.id}/notification-preferences`,
-      async (request) => {
-        savedPreferences = await request.json()
-
-        return json({ manual_backup: false, scheduled_backup: false })
-      },
-    )
     panel.on(`GET /api/v1/servers/${server.id}/startup`, () => json(startup))
     panel.on(
       `PUT /api/v1/servers/${server.id}/startup/variable`,
@@ -607,32 +568,6 @@ describe("the server parity pages", () => {
     })
 
     scheduleView.unmount()
-    const notificationsView = renderApp(`/servers/${server.id}/notifications`)
-    expect(
-      await screen.findByRole(
-        "heading",
-        { name: "Notifications", level: 1 },
-        SLOW,
-      ),
-    ).toBeInTheDocument()
-    const scheduled = await screen.findByRole("switch", {
-      name: "Scheduled backup completion notifications",
-    })
-    await waitFor(() => {
-      expect(scheduled).toHaveAttribute("aria-checked", "true")
-    })
-    await userEvent.click(scheduled)
-    await userEvent.click(
-      screen.getByRole("button", { name: "Save preferences" }),
-    )
-    await waitFor(() => {
-      expect(savedPreferences).toMatchObject({
-        manual_backup: false,
-        scheduled_backup: false,
-      })
-    })
-
-    notificationsView.unmount()
     renderApp(`/servers/${server.id}/startup`)
     expect(
       await screen.findByRole("heading", { name: "Startup", level: 1 }, SLOW),
@@ -660,139 +595,44 @@ describe("the server parity pages", () => {
     })
   })
 
-  it("starts and cancels a transfer and manages server webhooks", {
+  it("shows the Notifications placeholder in Server Settings", {
     timeout: 60_000,
   }, async () => {
-    let active = false
-    let started: unknown
-    let cancelled = false
-    let createdWebhook: unknown
-    let testedWebhook = false
-    let deletedWebhook = false
+    renderApp(`/servers/${server.id}/settings`)
 
-    panel.on("GET /api/v1/nodes/placement", () =>
-      json(page([{ id: "node-2", name: "target-node", status: "online" }])),
-    )
-    panel.on(`GET /api/v1/servers/${server.id}/transfer`, () =>
-      active ? json(transfer) : problem(404, "no transfer"),
-    )
-    panel.on(`POST /api/v1/servers/${server.id}/transfer`, async (request) => {
-      started = await request.json()
-      active = true
-
-      return json(transfer, 202)
-    })
-    panel.on(`DELETE /api/v1/servers/${server.id}/transfer`, () => {
-      cancelled = true
-      active = false
-
-      return json(transfer)
-    })
-    panel.on("GET /api/v1/webhooks", () => json(page([webhook])))
-    panel.on("POST /api/v1/webhooks", async (request) => {
-      createdWebhook = await request.json()
-
-      return json(webhook, 201)
-    })
-    panel.on("POST /api/v1/webhooks/webhook-1/test", () => {
-      testedWebhook = true
-
-      return json({}, 202)
-    })
-    panel.on("DELETE /api/v1/webhooks/webhook-1", () => {
-      deletedWebhook = true
-
-      return new Response(null, { status: 204 })
-    })
-
-    const transfersView = renderApp(`/servers/${server.id}/transfers`)
-
+    const nav = await screen.findByRole("navigation", { name: "Server" }, SLOW)
+    for (const label of [
+      "Firewall",
+      "Allocations",
+      "Mounts",
+      "Notifications",
+      "Transfers",
+      "Webhooks",
+    ]) {
+      expect(
+        within(nav).queryByRole("link", { name: label }),
+      ).not.toBeInTheDocument()
+    }
     expect(
-      await screen.findByRole("heading", { name: "Transfers", level: 1 }, SLOW),
+      await screen.findByRole("heading", { name: "Notifications" }, SLOW),
     ).toBeInTheDocument()
-    expect(await screen.findByText("No active transfer.")).toBeInTheDocument()
-    await userEvent.click(
-      screen.getByRole("button", { name: "Start transfer" }),
-    )
-    const transferSheet = await screen.findByRole("dialog")
-    await userEvent.click(
-      within(transferSheet).getByRole("combobox", { name: "Target node" }),
-    )
-    await userEvent.click(
-      await screen.findByRole("option", { name: "target-node" }),
-    )
-    await userEvent.click(
-      within(transferSheet).getByRole("button", { name: "Start transfer" }),
-    )
-    await waitFor(() => {
-      expect(started).toMatchObject({ target_node: "node-2" })
-    })
+    const blurred = document.querySelector('[data-slot="table-placeholder"]')
+    expect(blurred).not.toBeNull()
+    expect(blurred?.querySelector("table")).not.toBeNull()
+    const placeholder = await screen.findByText("To be constructed")
+    expect(placeholder).toBeInTheDocument()
+    const overlay = placeholder.closest('[data-slot="empty-state"]')
+    const cell = overlay?.parentElement
+    expect(cell).not.toHaveClass("absolute")
+    expect(cell?.parentElement).toHaveClass("grid")
     expect(
-      await screen.findByText("Status: pending from node-1 to node-2"),
-    ).toBeInTheDocument()
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "Cancel transfer" }),
-    )
-    const cancelDialog = await screen.findByRole("alertdialog")
-    await userEvent.click(
-      within(cancelDialog).getByRole("button", { name: "Cancel transfer" }),
-    )
-    await waitFor(() => {
-      expect(cancelled).toBe(true)
-    })
-
-    transfersView.unmount()
-    renderApp(`/servers/${server.id}/webhooks`)
+      cell?.parentElement?.querySelector('[data-slot="table-placeholder"]'),
+    ).not.toBeNull()
     expect(
-      await screen.findByRole("heading", { name: "Webhooks", level: 1 }, SLOW),
+      screen.getByText("Server notifications and webhooks are being built."),
     ).toBeInTheDocument()
-    expect(await screen.findByText("Power events")).toBeInTheDocument()
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "Create webhook" }),
-    )
-    const webhookSheet = await screen.findByRole("dialog")
-    await userEvent.type(within(webhookSheet).getByLabelText("Name"), "Events")
-    await userEvent.type(
-      within(webhookSheet).getByLabelText("Endpoint URL"),
-      "https://hooks.example.com/events",
-    )
-    await userEvent.type(
-      within(webhookSheet).getByLabelText("Signing secret"),
-      "secret",
-    )
-    await userEvent.click(
-      within(webhookSheet).getByRole("button", { name: "Create webhook" }),
-    )
-    await waitFor(() => {
-      expect(createdWebhook).toMatchObject({
-        name: "Events",
-        endpoint: "https://hooks.example.com/events",
-        secret: "secret",
-        scope: "server",
-        server_id: server.id,
-      })
-    })
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "Actions for Power events" }),
-    )
-    await userEvent.click(screen.getByRole("menuitem", { name: "Test" }))
-    await waitFor(() => {
-      expect(testedWebhook).toBe(true)
-    })
-
-    await userEvent.click(
-      screen.getByRole("button", { name: "Actions for Power events" }),
-    )
-    await userEvent.click(screen.getByRole("menuitem", { name: "Delete" }))
-    const deleteDialog = await screen.findByRole("alertdialog")
-    await userEvent.click(
-      within(deleteDialog).getByRole("button", { name: "Delete" }),
-    )
-    await waitFor(() => {
-      expect(deletedWebhook).toBe(true)
-    })
+    expect(
+      screen.queryByRole("button", { name: "Create webhook" }),
+    ).not.toBeInTheDocument()
   })
 })

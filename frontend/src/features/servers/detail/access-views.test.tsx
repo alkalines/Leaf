@@ -7,7 +7,7 @@ import type {
   ServerView,
   UserView,
 } from "@/client"
-import { installPanel, json, type Panel, problem } from "@/test/panel"
+import { installPanel, json, type Panel } from "@/test/panel"
 import { renderApp } from "@/test/render"
 
 const page = <T,>(items: T[]) => ({
@@ -117,20 +117,6 @@ const activity = {
   subjects: [{ kind: "server", id: server.id }],
 } satisfies ActivityView
 
-const webhook = {
-  id: "webhook-1",
-  name: "Power events",
-  description: null,
-  endpoint: "https://hooks.example.com/leaf",
-  events: ["server:power.start"],
-  type: "generic",
-  payload_template: null,
-  headers: {},
-  scope: "server",
-  server_id: server.id,
-  deleted: false,
-}
-
 function openServer(
   viewer: UserView,
   access: unknown,
@@ -168,6 +154,13 @@ beforeEach(() => {
     json(page([])),
   )
   panel.on(`GET /api/v1/servers/${server.id}/addresses`, () => json(page([])))
+  panel.on(`GET /api/v1/servers/${server.id}/sftp/credentials`, () =>
+    json(null),
+  )
+  panel.on("GET /api/v1/webhooks", () => json(page([])))
+  panel.on(`GET /api/v1/servers/${server.id}/firewall`, () =>
+    json({ rules: [] }),
+  )
   panel.on(`GET /api/v1/servers/${server.id}/allocations`, () =>
     json(page([allocation])),
   )
@@ -187,20 +180,25 @@ describe("the server detail pages for each kind of caller", () => {
       "Files",
       "Schedules",
       "Databases",
-      "Mounts",
-      "Allocations",
+      "Network",
       "Startup",
-      "Notifications",
+      "Volumes & Disks",
       "Activity Log",
     ]) {
       expect(within(nav).getByRole("link", { name: label })).toBeInTheDocument()
     }
-    expect(
-      within(nav).queryByRole("link", { name: "Transfers" }),
-    ).not.toBeInTheDocument()
-    expect(
-      within(nav).queryByRole("link", { name: "Webhooks" }),
-    ).not.toBeInTheDocument()
+    for (const label of [
+      "Firewall",
+      "Allocations",
+      "Mounts",
+      "Notifications",
+      "Transfers",
+      "Webhooks",
+    ]) {
+      expect(
+        within(nav).queryByRole("link", { name: label }),
+      ).not.toBeInTheDocument()
+    }
   })
 
   it("opens allocations from the sidebar and lets the owner manage them", {
@@ -239,9 +237,12 @@ describe("the server detail pages for each kind of caller", () => {
     await userEvent.click(
       within(
         await screen.findByRole("navigation", { name: "Server" }),
-      ).getByRole("link", { name: "Allocations" }),
+      ).getByRole("link", { name: "Network" }),
     )
 
+    expect(
+      await screen.findByRole("heading", { name: "Firewall", level: 2 }),
+    ).toBeInTheDocument()
     expect(await screen.findByText("203.0.113.10:25565")).toBeInTheDocument()
     expect(
       screen.getByRole("button", { name: "Add allocation" }),
@@ -307,25 +308,23 @@ describe("the server detail pages for each kind of caller", () => {
     for (const label of [
       "Schedules",
       "Databases",
-      "Mounts",
+      "Volumes & Disks",
       "Startup",
-      "Transfers",
-      "Webhooks",
       "Access Control",
       "Server settings",
+      "Firewall",
+      "Allocations",
     ]) {
       expect(
         within(nav).queryByRole("link", { name: label }),
       ).not.toBeInTheDocument()
     }
     expect(
-      within(nav).getByRole("link", { name: "Allocations" }),
+      within(nav).getByRole("link", { name: "Network" }),
     ).toBeInTheDocument()
     expect(within(nav).getByRole("link", { name: "Files" })).toBeInTheDocument()
 
-    await userEvent.click(
-      within(nav).getByRole("link", { name: "Allocations" }),
-    )
+    await userEvent.click(within(nav).getByRole("link", { name: "Network" }))
     expect(await screen.findByText("203.0.113.10:25565")).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Add allocation" })).toBeNull()
     expect(
@@ -333,45 +332,51 @@ describe("the server detail pages for each kind of caller", () => {
         name: "Actions for 203.0.113.10:25565",
       }),
     ).toBeNull()
+    expect(screen.queryByRole("group", { name: "Firewall mode" })).toBeNull()
+    expect(
+      panel.calls.some(
+        (call) =>
+          new URL(call.url).pathname ===
+          `/api/v1/servers/${server.id}/firewall`,
+      ),
+    ).toBe(false)
   })
 
-  it("gives an administrator the transfers and webhooks pages", {
+  it("shows the webhooks card in Server Settings for an administrator", {
     timeout: 60_000,
   }, async () => {
-    panel.on("GET /api/v1/nodes/placement", () =>
-      json(page([{ id: "node-1", name: "agent", status: "online" }])),
-    )
-    panel.on(`GET /api/v1/servers/${server.id}/transfer`, () =>
-      problem(404, "no transfer"),
-    )
-    panel.on("GET /api/v1/webhooks", () => json(page([webhook])))
     openServer(admin, { full_access: true, permissions: [] })
 
     expect(
       await screen.findByRole("heading", { name: "game-server" }, SLOW),
     ).toBeInTheDocument()
     const nav = await screen.findByRole("navigation", { name: "Server" })
-    for (const label of ["Transfers", "Webhooks", "Allocations"]) {
+    for (const label of ["Volumes & Disks", "Network"]) {
       expect(within(nav).getByRole("link", { name: label })).toBeInTheDocument()
     }
+    for (const label of [
+      "Firewall",
+      "Allocations",
+      "Transfers",
+      "Webhooks",
+      "Notifications",
+      "Mounts",
+    ]) {
+      expect(
+        within(nav).queryByRole("link", { name: label }),
+      ).not.toBeInTheDocument()
+    }
 
-    await userEvent.click(within(nav).getByRole("link", { name: "Transfers" }))
+    await userEvent.click(
+      within(nav).getByRole("link", { name: "Server settings" }),
+    )
     expect(
-      await screen.findByRole("heading", { name: "Transfers", level: 1 }),
+      await screen.findByRole("heading", { name: "Notifications" }),
     ).toBeInTheDocument()
+    expect(screen.getByText("To be constructed")).toBeInTheDocument()
     expect(
-      screen.getByRole("button", { name: "Start transfer" }),
-    ).toBeInTheDocument()
-    expect(await screen.findByText("No active transfer.")).toBeInTheDocument()
-
-    await userEvent.click(within(nav).getByRole("link", { name: "Webhooks" }))
-    expect(
-      await screen.findByRole("heading", { name: "Webhooks", level: 1 }),
-    ).toBeInTheDocument()
-    expect(await screen.findByText("Power events")).toBeInTheDocument()
-    expect(
-      screen.getByRole("button", { name: "Create webhook" }),
-    ).toBeInTheDocument()
+      screen.queryByRole("button", { name: "Create webhook" }),
+    ).not.toBeInTheDocument()
   })
 
   it("omits the port from an allocation whose port display is disabled", {
@@ -383,7 +388,7 @@ describe("the server detail pages for each kind of caller", () => {
     openServer(
       owner,
       { full_access: true, permissions: [] },
-      `/servers/${server.id}/allocations`,
+      `/servers/${server.id}/network`,
     )
 
     expect((await screen.findAllByText("203.0.113.10")).length).toBeGreaterThan(

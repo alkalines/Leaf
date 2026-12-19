@@ -3,12 +3,9 @@ import {
   Activity,
   Archive,
   ArrowLeft,
-  ArrowLeftRight,
-  Bell,
   CalendarClock,
   Database,
   Files,
-  FolderOpen,
   HardDrive,
   LifeBuoy,
   Monitor,
@@ -16,9 +13,7 @@ import {
   Rocket,
   ScrollText,
   Settings2,
-  Shield,
   Users,
-  Webhook,
 } from "lucide-react"
 import type { ReactNode } from "react"
 import { hasAnyPermission, hasPermission } from "@/components/admin/permissions"
@@ -52,20 +47,13 @@ export function ServerShell({
   const detail = server.data
   const access = accessQuery.data
   const account = session.data
-  const canAdmin = account
-    ? hasAnyPermission(account, [
-        "server update",
-        "server delete",
-        "server power",
-      ])
-    : false
   const canManageBackups = account
     ? hasAnyPermission(account, ["backup list", "backup create"])
     : false
   const canUpdateServers = account
     ? hasPermission(account, "server update")
     : false
-  const canWebhooks = account ? hasPermission(account, "log list") : false
+
   const backTo =
     detail?.kind === "container" ? "/servers/containers" : "/servers/vms"
   const pages = [
@@ -91,11 +79,13 @@ export function ServerShell({
       allowed: access?.can("activity.read") ?? false,
     },
     {
-      to: "/servers/$serverId/firewall",
-      label: "Firewall",
-      icon: Shield,
+      to: "/servers/$serverId/network",
+      label: "Network",
+      icon: Network,
       exact: false,
-      allowed: access?.fullAccess ?? false,
+      allowed:
+        (access?.fullAccess ?? false) ||
+        (access?.can("allocation.read") ?? false),
     },
     {
       to: "/servers/$serverId/access-control",
@@ -126,39 +116,20 @@ export function ServerShell({
       allowed: access?.can("database.read") ?? false,
     },
     {
-      to: "/servers/$serverId/mounts",
-      label: "Mounts",
-      icon: FolderOpen,
-      exact: false,
-      allowed: access?.can("mount.read") ?? false,
-    },
-    {
-      to: "/servers/$serverId/allocations",
-      label: "Allocations",
-      icon: Network,
-      exact: false,
-      allowed: access?.can("allocation.read") ?? false,
-    },
-    {
       to: "/servers/$serverId/startup",
       label: "Startup",
       icon: Rocket,
       exact: false,
       allowed: access?.can("startup.read") ?? false,
     },
-    {
-      to: "/servers/$serverId/notifications",
-      label: "Notifications",
-      icon: Bell,
-      exact: false,
-      allowed: true,
-    },
+
     {
       to: "/servers/$serverId/storage",
       label: "Volumes & Disks",
       icon: HardDrive,
       exact: false,
-      allowed: access?.fullAccess ?? false,
+      allowed:
+        (access?.fullAccess ?? false) || (access?.can("mount.read") ?? false),
     },
     {
       to: "/servers/$serverId/backups",
@@ -183,20 +154,6 @@ export function ServerShell({
       icon: LifeBuoy,
       exact: false,
       allowed: detail?.kind === "vm" && (access?.fullAccess ?? false),
-    },
-    {
-      to: "/servers/$serverId/transfers",
-      label: "Transfers",
-      icon: ArrowLeftRight,
-      exact: false,
-      allowed: canAdmin,
-    },
-    {
-      to: "/servers/$serverId/webhooks",
-      label: "Webhooks",
-      icon: Webhook,
-      exact: false,
-      allowed: canWebhooks,
     },
   ] as const
 

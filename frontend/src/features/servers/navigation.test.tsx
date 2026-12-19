@@ -107,6 +107,10 @@ beforeEach(() => {
   panel.on(`GET /api/v1/servers/${server("vm").id}/sftp/credentials`, () =>
     json(null),
   )
+  panel.on(`GET /api/v1/servers/${server("vm").id}/mounts`, () =>
+    json(page([])),
+  )
+  panel.on("GET /api/v1/webhooks", () => json(page([])))
 })
 
 describe("the server sidebar", () => {
@@ -121,23 +125,30 @@ describe("the server sidebar", () => {
       "Console",
       "Monitoring",
       "Activity Log",
-      "Firewall",
+      "Network",
       "Access Control",
       "Files",
       "Schedules",
       "Databases",
-      "Mounts",
-      "Allocations",
       "Startup",
-      "Notifications",
       "Volumes & Disks",
       "Backups",
       "Server settings",
       "Rescue",
+    ]) {
+      expect(within(nav).getByRole("link", { name: label })).toBeInTheDocument()
+    }
+    for (const label of [
+      "Firewall",
+      "Allocations",
+      "Mounts",
+      "Notifications",
       "Transfers",
       "Webhooks",
     ]) {
-      expect(within(nav).getByRole("link", { name: label })).toBeInTheDocument()
+      expect(
+        within(nav).queryByRole("link", { name: label }),
+      ).not.toBeInTheDocument()
     }
     expect(
       within(nav).queryByRole("link", { name: "Containers" }),
@@ -219,15 +230,19 @@ describe("the server sidebar", () => {
       expect(within(nav).getByRole("link", { name: label })).toBeInTheDocument()
     }
     for (const label of [
+      "Network",
       "Firewall",
+      "Allocations",
       "Access Control",
       "Schedules",
       "Volumes & Disks",
+      "Mounts",
+      "Notifications",
+      "Transfers",
+      "Webhooks",
       "Backups",
       "Server settings",
       "Rescue",
-      "Transfers",
-      "Webhooks",
     ]) {
       expect(
         within(nav).queryByRole("link", { name: label }),
@@ -256,11 +271,12 @@ describe("the server sidebar", () => {
     const vm = server("vm")
     panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
     panel.on(`GET /api/v1/servers/${vm.id}/firewall`, () => json({ rules: [] }))
+    panel.on(`GET /api/v1/servers/${vm.id}/allocations`, () => json(page([])))
 
-    renderApp(`/servers/${vm.id}/firewall`)
+    renderApp(`/servers/${vm.id}/network`)
 
     expect(
-      await screen.findByRole("heading", { name: "Firewall" }),
+      await screen.findByRole("heading", { name: "Network" }),
     ).toBeInTheDocument()
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument()
   })
@@ -595,6 +611,18 @@ const disk = (serverId: string) => ({
   server_id: serverId,
   node_id: node.id,
 })
+const mount = (serverId: string) => ({
+  id: "6a1c1f1e-0000-4000-8000-0000000000e1",
+  name: "Shared data",
+  description: null,
+  source: "/srv/shared",
+  target: "/mnt/shared",
+  read_only: false,
+  user_mountable: true,
+  nodes: [],
+  eggs: [],
+  servers: [serverId],
+})
 
 const backup = (serverId: string) => ({
   id: "6a1c1f1e-0000-4000-8000-0000000000d1",
@@ -621,7 +649,7 @@ const destination = {
 }
 
 describe("the server settings page", () => {
-  it("shows only the server details, SFTP credentials, and danger zone cards in order", async () => {
+  it("shows the server details, SFTP credentials, notifications, and danger zone cards in order", async () => {
     const vm = server("vm")
     panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
     panel.on(`GET /api/v1/servers/${vm.id}/addresses`, () =>
@@ -646,7 +674,16 @@ describe("the server settings page", () => {
       screen
         .getAllByRole("heading", { level: 2 })
         .map((heading) => heading.textContent),
-    ).toEqual(["Server details", "SFTP Credentials", "Danger zone"])
+    ).toEqual([
+      "Server details",
+      "SFTP Credentials",
+      "Notifications",
+      "Danger zone",
+    ])
+    expect(screen.getByText("To be constructed")).toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Create webhook" }),
+    ).not.toBeInTheDocument()
     expect(screen.getByLabelText("Name")).toHaveValue(vm.name)
     expect(screen.getByLabelText("Description")).toHaveValue(vm.notes)
     expect(screen.getByLabelText("Tags (comma separated)")).toHaveValue("")
@@ -756,6 +793,10 @@ describe("the server settings page", () => {
     ).toBeInTheDocument()
     expect(
       screen.getByRole("heading", { name: "SFTP Credentials" }),
+    ).toBeInTheDocument()
+    expect(screen.getByText("To be constructed")).toBeInTheDocument()
+    expect(
+      screen.getByRole("heading", { name: "Notifications" }),
     ).toBeInTheDocument()
     expect(
       screen.queryByRole("heading", { name: "Reinstall OS" }),
@@ -1030,7 +1071,7 @@ describe("the server settings page", () => {
 })
 
 describe("the server Volumes & Disks page", () => {
-  it("lists volumes and disks together and detaches a volume", async () => {
+  it("lists volumes, disks, and mounts together and detaches a volume", async () => {
     const vm = server("vm")
     const attachedVolume = volume(vm.id)
     panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
@@ -1039,6 +1080,9 @@ describe("the server Volumes & Disks page", () => {
     )
     panel.on(`GET /api/v1/servers/${vm.id}/disks`, () =>
       json(page([disk(vm.id)])),
+    )
+    panel.on(`GET /api/v1/servers/${vm.id}/mounts`, () =>
+      json(page([mount(vm.id)])),
     )
     panel.on(`POST /api/v1/volumes/${attachedVolume.id}/detach`, () =>
       json({ ...attachedVolume, server_id: null }),
@@ -1052,8 +1096,10 @@ describe("the server Volumes & Disks page", () => {
     expect(await screen.findByText("data-vol")).toBeInTheDocument()
     const table = screen.getByRole("table")
     expect(within(table).getByText("root-disk")).toBeInTheDocument()
+    expect(within(table).getByText("Shared data")).toBeInTheDocument()
     expect(within(table).getByText("Volume")).toBeInTheDocument()
     expect(within(table).getByText("Disk")).toBeInTheDocument()
+    expect(within(table).getByText("Mount")).toBeInTheDocument()
     await userEvent.click(
       screen.getByRole("button", { name: "Actions for data-vol" }),
     )
@@ -1094,6 +1140,86 @@ describe("the server Volumes & Disks page", () => {
           `/api/v1/servers/${container.id}/disks`,
       ),
     ).toBe(false)
+  })
+  it("lets a mount-only subuser manage mounts without volume or disk requests", async () => {
+    const owner = {
+      id: "6a1c1f1e-0000-4000-8000-000000000002",
+      email: "owner@example.com",
+      is_admin: false,
+      two_factor_active: false,
+    }
+    const vm = server("vm")
+    const attachedMount = mount(vm.id)
+    panel.on("GET /api/v1/users/me", () => json(owner))
+    panel.on(`GET /api/v1/servers/${vm.id}`, () => json(vm))
+    panel.on(`GET /api/v1/servers/${vm.id}/access`, () =>
+      json({
+        full_access: false,
+        permissions: ["mount.read", "mount.update"],
+      }),
+    )
+    panel.on(`GET /api/v1/servers/${vm.id}/mounts`, () =>
+      json(page([attachedMount])),
+    )
+    panel.on(
+      `POST /api/v1/servers/${vm.id}/mounts`,
+      () => new Response(null, { status: 204 }),
+    )
+    panel.on(
+      `DELETE /api/v1/servers/${vm.id}/mounts/${attachedMount.id}`,
+      () => new Response(null, { status: 204 }),
+    )
+
+    renderApp(`/servers/${vm.id}/storage`)
+
+    expect(await screen.findByText("Shared data")).toBeInTheDocument()
+    expect(
+      panel.calls.some(
+        (call) =>
+          new URL(call.url).pathname === `/api/v1/servers/${vm.id}/volumes`,
+      ),
+    ).toBe(false)
+    expect(
+      panel.calls.some(
+        (call) =>
+          new URL(call.url).pathname === `/api/v1/servers/${vm.id}/disks`,
+      ),
+    ).toBe(false)
+
+    await userEvent.click(screen.getByRole("button", { name: "Attach mount" }))
+    const sheet = await screen.findByRole("dialog")
+    await userEvent.type(within(sheet).getByLabelText("Mount id"), "mount-2")
+    await userEvent.click(
+      within(sheet).getByRole("button", { name: "Attach mount" }),
+    )
+    await waitFor(() => {
+      expect(
+        panel.calls.some(
+          (call) =>
+            call.method === "POST" &&
+            new URL(call.url).pathname === `/api/v1/servers/${vm.id}/mounts`,
+        ),
+      ).toBe(true)
+    })
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Actions for Shared data" }),
+    )
+    await userEvent.click(screen.getByRole("menuitem", { name: "Detach" }))
+    const dialog = await screen.findByRole("alertdialog")
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Detach" }),
+    )
+    await waitFor(() => {
+      expect(
+        panel.calls.some(
+          (call) =>
+            call.method === "DELETE" &&
+            new URL(call.url).pathname ===
+              `/api/v1/servers/${vm.id}/mounts/${attachedMount.id}`,
+        ),
+      ).toBe(true)
+    })
   })
 })
 

@@ -403,7 +403,7 @@ A server SHALL be in a conflict state while suspended, installing, uninstalled, 
 - **THEN** the response is 409
 
 ### Requirement: Server detail interface covers the new operations
-The server detail interface SHALL offer routed sidebar pages for console, monitoring, activity, files, firewall, access control, schedules, databases, mounts, allocations, startup, notifications, backups, volumes and disks, settings, rescue, and admin-only transfers and webhooks, exposing the operations the API allows. Controls and pages the caller lacks permission for SHALL be hidden by the caller's server access and server-side refusals SHALL be shown as errors.
+The server detail interface SHALL offer routed sidebar pages for console, monitoring, activity, files, network, access control, schedules, databases, startup, backups, volumes and disks, settings, and rescue. Network combines firewall and allocations as stacked cards, volumes and disks include mounts, and Server settings includes the Notifications placeholder card. Controls the caller lacks permission for SHALL be hidden.
 
 #### Scenario: Owner sees file browser
 - **WHEN** the owner opens the files page
@@ -414,7 +414,7 @@ The server detail interface SHALL offer routed sidebar pages for console, monito
 - **THEN** the backups page link is absent
 
 #### Scenario: Server pages are routes
-- **WHEN** the owner opens files, schedules, databases, mounts, allocations, startup, notifications, transfers, or webhooks
+- **WHEN** the owner opens files, schedules, databases, startup, volumes and disks, network, or settings
 - **THEN** each opens at its own server route without a tab bar
 
 ### Requirement: Caller access on a server

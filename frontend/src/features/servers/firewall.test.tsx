@@ -128,23 +128,27 @@ beforeEach(() => {
   panel.on(`GET /api/v1/servers/${server.id}/access`, () =>
     json({ full_access: true, permissions: [] }),
   )
+  panel.on(`GET /api/v1/servers/${server.id}/allocations`, () => json(page([])))
 })
 
 describe("the server firewall page", () => {
   it("starts in simple mode and adds a port from a sheet preset", async () => {
     const readRules = mockFirewall([])
-    renderApp(`/servers/${server.id}/firewall`)
+    renderApp(`/servers/${server.id}/network`)
 
     expect(
-      await screen.findByRole("heading", { name: "Firewall" }),
+      await screen.findByRole("heading", { name: "Network" }),
     ).toBeInTheDocument()
-    const header = document.querySelector(
-      '[data-slot="page-header"]',
-    ) as HTMLElement | null
-    expect(header).not.toBeNull()
-    const modeGroup = within(header as HTMLElement).getByRole("group", {
-      name: "Firewall mode",
+    const firewallHeading = await screen.findByRole("heading", {
+      name: "Firewall",
+      level: 2,
     })
+    expect(firewallHeading).toBeInTheDocument()
+    expect(firewallHeading.closest('[data-slot="card"]')).not.toBeNull()
+    expect(
+      await screen.findByRole("heading", { name: "Allocations", level: 2 }),
+    ).toBeInTheDocument()
+    const modeGroup = screen.getByRole("group", { name: "Firewall mode" })
     const simple = within(modeGroup).getByRole("button", { name: "Simple" })
     expect(simple).toHaveAttribute("aria-pressed", "true")
     expect(simple.querySelector("svg")).not.toBeNull()
@@ -154,9 +158,7 @@ describe("the server firewall page", () => {
     expect(advanced).toHaveAttribute("aria-pressed", "false")
     expect(advanced.querySelector("svg")).not.toBeNull()
     expect(
-      within(header as HTMLElement).getByRole("button", {
-        name: "Disable firewall",
-      }),
+      screen.getByRole("button", { name: "Disable firewall" }),
     ).toBeInTheDocument()
     expect(
       screen.queryByRole("combobox", { name: "Action" }),
@@ -194,7 +196,7 @@ describe("the server firewall page", () => {
     panel.on(`PUT /api/v1/servers/${server.id}/firewall/rules`, () =>
       problem(422, "not a port"),
     )
-    renderApp(`/servers/${server.id}/firewall`)
+    renderApp(`/servers/${server.id}/network`)
 
     await userEvent.click(
       await screen.findByRole("button", { name: "Add rule" }),
@@ -216,7 +218,7 @@ describe("the server firewall page", () => {
       rule({ ports: "80" }),
       rule({ ports: "443" }),
     ])
-    renderApp(`/servers/${server.id}/firewall`)
+    renderApp(`/servers/${server.id}/network`)
 
     await screen.findByText("443")
     await userEvent.click(
@@ -234,7 +236,7 @@ describe("the server firewall page", () => {
 
   it("disables the firewall after an Are you sure? confirmation", async () => {
     const readRules = mockFirewall([rule({ ports: "80" })])
-    renderApp(`/servers/${server.id}/firewall`)
+    renderApp(`/servers/${server.id}/network`)
 
     await screen.findByText("80")
     await userEvent.click(
@@ -264,7 +266,7 @@ describe("the server firewall page", () => {
 
   it("disables the firewall from advanced mode", async () => {
     const readRules = mockFirewall([rule({ ports: "22" })])
-    renderApp(`/servers/${server.id}/firewall`)
+    renderApp(`/servers/${server.id}/network`)
 
     await screen.findByText("22")
     await userEvent.click(screen.getByRole("button", { name: "Advanced" }))
@@ -295,7 +297,7 @@ describe("the server firewall page", () => {
 
   it("edits rule fields inline in advanced mode and saves with Save", async () => {
     const readRules = mockFirewall([rule({ ports: "22" })])
-    renderApp(`/servers/${server.id}/firewall`)
+    renderApp(`/servers/${server.id}/network`)
 
     await screen.findByText("22")
     await userEvent.click(screen.getByRole("button", { name: "Advanced" }))
@@ -352,7 +354,7 @@ describe("the server firewall page", () => {
       rule({ ports: "443" }),
       rule({ ports: "8080" }),
     ])
-    renderApp(`/servers/${server.id}/firewall`)
+    renderApp(`/servers/${server.id}/network`)
 
     await screen.findByText("443")
     await userEvent.click(screen.getByRole("button", { name: "Advanced" }))
@@ -386,7 +388,7 @@ describe("the server firewall page", () => {
     panel.on(`PUT /api/v1/servers/${server.id}/firewall/rules`, () =>
       problem(422, "not a port"),
     )
-    renderApp(`/servers/${server.id}/firewall`)
+    renderApp(`/servers/${server.id}/network`)
 
     await screen.findByText("22")
     await userEvent.click(screen.getByRole("button", { name: "Advanced" }))

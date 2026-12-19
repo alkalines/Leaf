@@ -10,7 +10,7 @@ function ServerStorageRoute() {
   const { serverId } = Route.useParams()
   const access = useServerAccess()
 
-  if (!access.fullAccess) {
+  if (!access.fullAccess && !access.can("mount.read")) {
     return <Navigate to="/servers/$serverId" params={{ serverId }} replace />
   }
 

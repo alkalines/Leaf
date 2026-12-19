@@ -29,7 +29,7 @@ import {
   SlidersHorizontal,
   X,
 } from "lucide-react"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react"
 import {
   DataGrid,
   DataGridContainer,
@@ -130,6 +130,11 @@ export type ResourceTableProps<TData extends object> = {
   /// Cells render inline editors instead of truncated text: the grid skips
   /// cell truncation so controls keep their focus ring and popover anchors.
   editable?: boolean
+  /// Replaces the interactive table body with a placeholder over blurred rows;
+  /// the card header and title stay visible.
+  placeholder?: ReactNode
+  /// Extra controls rendered in the card header beside the table toolbar.
+  headerActions?: ReactNode
 }
 
 type DraftRule = FilterRule & { id: number }
@@ -279,6 +284,8 @@ export function ResourceTable<TData extends object>({
   initialPageSize = 50,
   refetchInterval,
   editable = false,
+  placeholder,
+  headerActions,
 }: ResourceTableProps<TData>) {
   const [pagination, setPagination] = useState<PaginationState>({
     pageIndex: 0,
@@ -625,277 +632,285 @@ export function ResourceTable<TData extends object>({
               <CardDescription>{description}</CardDescription>
             ) : null}
           </div>
-          <CardAction className="flex flex-wrap items-center gap-2 self-center">
-            {searchOpen ? (
-              <Input
-                type="search"
-                autoFocus
-                aria-label={`Search ${title}`}
-                placeholder={searchPlaceholder}
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                className="w-48"
-              />
-            ) : null}
-            <ButtonGroup aria-label="Table actions">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setSearchOpen((current) => !current)}
-              >
-                <Search className="size-3.5" />
-                Search
-              </Button>
-              {filterFields.length > 0 ? (
-                <Popover
-                  open={advancedOpen}
-                  onOpenChange={(open) => {
-                    if (open) {
-                      openAdvancedSearch()
-                    } else {
-                      setAdvancedOpen(false)
-                    }
-                  }}
+          {placeholder ? null : (
+            <CardAction className="flex flex-wrap items-center gap-2 self-center">
+              {headerActions}
+              {searchOpen ? (
+                <Input
+                  type="search"
+                  autoFocus
+                  aria-label={`Search ${title}`}
+                  placeholder={searchPlaceholder}
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  className="w-48"
+                />
+              ) : null}
+              <ButtonGroup aria-label="Table actions">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setSearchOpen((current) => !current)}
                 >
-                  <PopoverTrigger asChild>
-                    <Button variant="outline" size="sm">
-                      <SlidersHorizontal className="size-3.5" />
-                      Advanced search
-                    </Button>
-                  </PopoverTrigger>
-                  <PopoverContent
-                    align="end"
-                    className="w-[min(34rem,calc(100vw-2rem))] p-4"
+                  <Search className="size-3.5" />
+                  Search
+                </Button>
+                {filterFields.length > 0 ? (
+                  <Popover
+                    open={advancedOpen}
+                    onOpenChange={(open) => {
+                      if (open) {
+                        openAdvancedSearch()
+                      } else {
+                        setAdvancedOpen(false)
+                      }
+                    }}
                   >
-                    <div className="flex flex-col gap-3">
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div className="flex flex-col gap-0.5">
-                          <h3 className="text-sm font-medium">
-                            Advanced search
-                          </h3>
-                          <p className="text-xs text-muted-foreground">
-                            Narrow the current table
-                          </p>
-                        </div>
-                        <ButtonGroup aria-label="Filter combinator">
-                          <Button
-                            size="xs"
-                            variant={
-                              draftCombinator === "and" ? "default" : "outline"
-                            }
-                            onClick={() => setDraftCombinator("and")}
-                          >
-                            All
-                          </Button>
-                          <Button
-                            size="xs"
-                            variant={
-                              draftCombinator === "or" ? "default" : "outline"
-                            }
-                            onClick={() => setDraftCombinator("or")}
-                          >
-                            Any
-                          </Button>
-                        </ButtonGroup>
-                      </div>
-
-                      {draftRules.map((rule, index) => {
-                        const field =
-                          filterFields.find(
-                            (entry) => entry.key === rule.field,
-                          ) ?? filterFields[0]
-                        if (!field) {
-                          return null
-                        }
-                        const operators =
-                          field.operators ?? DEFAULT_OPERATORS[field.type]
-
-                        return (
-                          <div
-                            key={rule.id}
-                            className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.2fr)_auto]"
-                          >
-                            <Select
-                              value={rule.field}
-                              onValueChange={(value) => {
-                                const nextField =
-                                  filterFields.find(
-                                    (entry) => entry.key === value,
-                                  ) ?? field
-                                const nextOperators =
-                                  nextField.operators ??
-                                  DEFAULT_OPERATORS[nextField.type]
-                                updateDraftRule(rule.id, {
-                                  field: value,
-                                  op: nextOperators[0],
-                                  value: "",
-                                })
-                              }}
-                            >
-                              <SelectTrigger
-                                size="sm"
-                                aria-label={`Field ${index + 1}`}
-                              >
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {filterFields.map((entry) => (
-                                  <SelectItem key={entry.key} value={entry.key}>
-                                    {entry.label}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-
-                            <Select
-                              value={rule.op}
-                              onValueChange={(value) =>
-                                updateDraftRule(rule.id, {
-                                  op: value as FilterOperator,
-                                })
-                              }
-                            >
-                              <SelectTrigger
-                                size="sm"
-                                aria-label={`Operator ${index + 1}`}
-                              >
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                {operators.map((operator) => (
-                                  <SelectItem key={operator} value={operator}>
-                                    {OPERATOR_LABELS[operator]}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-
-                            <FilterValueControl
-                              field={field}
-                              value={rule.value}
-                              index={index}
-                              onChange={(value) =>
-                                updateDraftRule(rule.id, { value })
-                              }
-                            />
-
+                    <PopoverTrigger asChild>
+                      <Button variant="outline" size="sm">
+                        <SlidersHorizontal className="size-3.5" />
+                        Advanced search
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent
+                      align="end"
+                      className="w-[min(34rem,calc(100vw-2rem))] p-4"
+                    >
+                      <div className="flex flex-col gap-3">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="flex flex-col gap-0.5">
+                            <h3 className="text-sm font-medium">
+                              Advanced search
+                            </h3>
+                            <p className="text-xs text-muted-foreground">
+                              Narrow the current table
+                            </p>
+                          </div>
+                          <ButtonGroup aria-label="Filter combinator">
                             <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              aria-label={`Remove rule ${index + 1}`}
-                              onClick={() => removeDraftRule(rule.id)}
+                              size="xs"
+                              variant={
+                                draftCombinator === "and"
+                                  ? "default"
+                                  : "outline"
+                              }
+                              onClick={() => setDraftCombinator("and")}
                             >
-                              <X className="size-4" />
+                              All
+                            </Button>
+                            <Button
+                              size="xs"
+                              variant={
+                                draftCombinator === "or" ? "default" : "outline"
+                              }
+                              onClick={() => setDraftCombinator("or")}
+                            >
+                              Any
+                            </Button>
+                          </ButtonGroup>
+                        </div>
+
+                        {draftRules.map((rule, index) => {
+                          const field =
+                            filterFields.find(
+                              (entry) => entry.key === rule.field,
+                            ) ?? filterFields[0]
+                          if (!field) {
+                            return null
+                          }
+                          const operators =
+                            field.operators ?? DEFAULT_OPERATORS[field.type]
+
+                          return (
+                            <div
+                              key={rule.id}
+                              className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.2fr)_auto]"
+                            >
+                              <Select
+                                value={rule.field}
+                                onValueChange={(value) => {
+                                  const nextField =
+                                    filterFields.find(
+                                      (entry) => entry.key === value,
+                                    ) ?? field
+                                  const nextOperators =
+                                    nextField.operators ??
+                                    DEFAULT_OPERATORS[nextField.type]
+                                  updateDraftRule(rule.id, {
+                                    field: value,
+                                    op: nextOperators[0],
+                                    value: "",
+                                  })
+                                }}
+                              >
+                                <SelectTrigger
+                                  size="sm"
+                                  aria-label={`Field ${index + 1}`}
+                                >
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {filterFields.map((entry) => (
+                                    <SelectItem
+                                      key={entry.key}
+                                      value={entry.key}
+                                    >
+                                      {entry.label}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+
+                              <Select
+                                value={rule.op}
+                                onValueChange={(value) =>
+                                  updateDraftRule(rule.id, {
+                                    op: value as FilterOperator,
+                                  })
+                                }
+                              >
+                                <SelectTrigger
+                                  size="sm"
+                                  aria-label={`Operator ${index + 1}`}
+                                >
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {operators.map((operator) => (
+                                    <SelectItem key={operator} value={operator}>
+                                      {OPERATOR_LABELS[operator]}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+
+                              <FilterValueControl
+                                field={field}
+                                value={rule.value}
+                                index={index}
+                                onChange={(value) =>
+                                  updateDraftRule(rule.id, { value })
+                                }
+                              />
+
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                aria-label={`Remove rule ${index + 1}`}
+                                onClick={() => removeDraftRule(rule.id)}
+                              >
+                                <X className="size-4" />
+                              </Button>
+                            </div>
+                          )
+                        })}
+
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="w-fit border-dashed"
+                          onClick={() => {
+                            const first = filterFields[0]
+                            if (first) {
+                              setDraftRules((current) => [
+                                ...current,
+                                createDraftRule(first),
+                              ])
+                            }
+                          }}
+                        >
+                          <Plus className="size-3.5" />
+                          Add rule
+                        </Button>
+
+                        <p className="text-xs text-muted-foreground">
+                          Fields and operators are allowlisted by the endpoint.
+                          Values are bound on the server; scope never widens.
+                        </p>
+
+                        <div className="flex items-center justify-between gap-2">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={clearFilters}
+                          >
+                            <Eraser className="size-3.5" />
+                            Clear
+                          </Button>
+                          <div className="flex items-center gap-2">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setAdvancedOpen(false)}
+                            >
+                              <X className="size-3.5" />
+                              Cancel
+                            </Button>
+                            <Button size="sm" onClick={applyDraft}>
+                              <Check className="size-3.5" />
+                              Apply filters
                             </Button>
                           </div>
-                        )
-                      })}
-
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="w-fit border-dashed"
-                        onClick={() => {
-                          const first = filterFields[0]
-                          if (first) {
-                            setDraftRules((current) => [
-                              ...current,
-                              createDraftRule(first),
-                            ])
-                          }
-                        }}
-                      >
-                        <Plus className="size-3.5" />
-                        Add rule
-                      </Button>
-
-                      <p className="text-xs text-muted-foreground">
-                        Fields and operators are allowlisted by the endpoint.
-                        Values are bound on the server; scope never widens.
-                      </p>
-
-                      <div className="flex items-center justify-between gap-2">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={clearFilters}
-                        >
-                          <Eraser className="size-3.5" />
-                          Clear
-                        </Button>
-                        <div className="flex items-center gap-2">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => setAdvancedOpen(false)}
-                          >
-                            <X className="size-3.5" />
-                            Cancel
-                          </Button>
-                          <Button size="sm" onClick={applyDraft}>
-                            <Check className="size-3.5" />
-                            Apply filters
-                          </Button>
                         </div>
                       </div>
-                    </div>
-                  </PopoverContent>
-                </Popover>
-              ) : null}
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="outline" size="sm">
-                    <Columns3 className="size-3.5" />
-                    Columns
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuLabel>Columns</DropdownMenuLabel>
-                  {table
-                    .getAllColumns()
-                    .filter((column) => column.getCanHide())
-                    .map((column) => {
-                      const raw = getColumnHeaderLabel(column)
-                      const label =
-                        raw === column.id
-                          ? raw.charAt(0).toUpperCase() +
-                            raw.slice(1).replaceAll("_", " ")
-                          : raw
+                    </PopoverContent>
+                  </Popover>
+                ) : null}
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="outline" size="sm">
+                      <Columns3 className="size-3.5" />
+                      Columns
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuLabel>Columns</DropdownMenuLabel>
+                    {table
+                      .getAllColumns()
+                      .filter((column) => column.getCanHide())
+                      .map((column) => {
+                        const raw = getColumnHeaderLabel(column)
+                        const label =
+                          raw === column.id
+                            ? raw.charAt(0).toUpperCase() +
+                              raw.slice(1).replaceAll("_", " ")
+                            : raw
 
+                        return (
+                          <DropdownMenuCheckboxItem
+                            key={column.id}
+                            checked={column.getIsVisible()}
+                            onSelect={(event) => event.preventDefault()}
+                            onCheckedChange={(value) =>
+                              column.toggleVisibility(!!value)
+                            }
+                          >
+                            {label}
+                          </DropdownMenuCheckboxItem>
+                        )
+                      })}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                {actions && actions.length > 0
+                  ? actions.map((action) => {
+                      const Icon = action.icon
                       return (
-                        <DropdownMenuCheckboxItem
-                          key={column.id}
-                          checked={column.getIsVisible()}
-                          onSelect={(event) => event.preventDefault()}
-                          onCheckedChange={(value) =>
-                            column.toggleVisibility(!!value)
-                          }
+                        <Button
+                          key={action.label}
+                          variant={action.variant ?? "outline"}
+                          size="sm"
+                          disabled={action.disabled}
+                          onClick={action.onClick}
                         >
-                          {label}
-                        </DropdownMenuCheckboxItem>
+                          <Icon className="size-3.5" />
+                          {action.label}
+                        </Button>
                       )
-                    })}
-                </DropdownMenuContent>
-              </DropdownMenu>
-              {actions && actions.length > 0
-                ? actions.map((action) => {
-                    const Icon = action.icon
-                    return (
-                      <Button
-                        key={action.label}
-                        variant={action.variant ?? "outline"}
-                        size="sm"
-                        disabled={action.disabled}
-                        onClick={action.onClick}
-                      >
-                        <Icon className="size-3.5" />
-                        {action.label}
-                      </Button>
-                    )
-                  })
-                : null}
-            </ButtonGroup>
-          </CardAction>
+                    })
+                  : null}
+              </ButtonGroup>
+            </CardAction>
+          )}
         </CardHeader>
         {appliedFilter.rules.length > 0 ? (
           <div className="flex flex-wrap items-center gap-2 px-4 pb-3">
@@ -932,23 +947,47 @@ export function ResourceTable<TData extends object>({
             {errorMessage(result.error)}
           </p>
         ) : null}
-        <div ref={containerRef} className="w-full min-w-0">
-          <DataGridContainer className="border-y">
-            <DataGridScrollArea
-              orientation="vertical"
-              className="[&_[data-slot=scroll-area-viewport]]:overflow-x-hidden"
-            >
-              <DataGridTable />
-            </DataGridScrollArea>
-          </DataGridContainer>
+        <div ref={containerRef} className="relative grid w-full min-w-0">
+          {placeholder ? (
+            <>
+              <div
+                aria-hidden
+                data-slot="table-placeholder"
+                className="pointer-events-none col-start-1 row-start-1 opacity-60 blur-sm select-none"
+              >
+                <DataGridContainer className="border-y">
+                  <DataGridScrollArea
+                    orientation="vertical"
+                    className="[&_[data-slot=scroll-area-viewport]]:overflow-x-hidden"
+                  >
+                    <DataGridTable />
+                  </DataGridScrollArea>
+                </DataGridContainer>
+              </div>
+              <div className="col-start-1 row-start-1 flex min-h-48 items-center justify-center p-4">
+                {placeholder}
+              </div>
+            </>
+          ) : (
+            <DataGridContainer className="border-y">
+              <DataGridScrollArea
+                orientation="vertical"
+                className="[&_[data-slot=scroll-area-viewport]]:overflow-x-hidden"
+              >
+                <DataGridTable />
+              </DataGridScrollArea>
+            </DataGridContainer>
+          )}
         </div>
-        <CardFooter className="border-none bg-transparent! px-4 py-2.5">
-          <DataGridPagination
-            sizes={PAGE_SIZES}
-            allowCustomSize
-            className="w-full py-0"
-          />
-        </CardFooter>
+        {placeholder ? null : (
+          <CardFooter className="border-none bg-transparent! px-4 py-2.5">
+            <DataGridPagination
+              sizes={PAGE_SIZES}
+              allowCustomSize
+              className="w-full py-0"
+            />
+          </CardFooter>
+        )}
       </Card>
     </DataGrid>
   )

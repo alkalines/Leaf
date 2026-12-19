@@ -9,7 +9,6 @@ import {
   updateServerAllocation,
 } from "@/client"
 import { ErrorAlert } from "@/components/admin/common"
-import { PageHeader } from "@/components/interface/primitives"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
 import {
@@ -37,7 +36,7 @@ function addressLabel(allocation: AllocationView): string {
 }
 
 /// The network allocations bound to one server.
-export function AllocationsPage({ serverId }: { serverId: string }) {
+export function AllocationsSection({ serverId }: { serverId: string }) {
   const access = useServerAccess()
   const queryClient = useQueryClient()
   const server = useServer(serverId)
@@ -131,7 +130,6 @@ export function AllocationsPage({ serverId }: { serverId: string }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader title="Allocations" description={description} />
       <ErrorAlert error={add.error ?? makePrimary.error ?? release.error} />
       <ResourceTable
         title="Allocations"

@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
+import { Construction } from "lucide-react"
 import { useState } from "react"
 import {
   removeServer,
@@ -10,6 +11,8 @@ import {
   updateServer,
 } from "@/client"
 import { ErrorAlert } from "@/components/admin/common"
+import { hasPermission } from "@/components/admin/permissions"
+import { EmptyState } from "@/components/interface/primitives"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -32,14 +35,16 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { useServerAccess } from "@/features/servers/access"
-import { errorMessage } from "@/features/sessions/hooks"
+import { errorMessage, useSession } from "@/features/sessions/hooks"
 import { keys } from "@/lib/api"
 import { useServer } from "./server"
 import { SftpCredentialsCard } from "./sftp-card"
+import { ServerWebhooksCard } from "./webhooks"
 
 /// The server settings page: a Server details card, an SFTP Credentials card,
-/// and a Danger zone card for suspend and delete. Cloning and migration are
-/// deferred to the future `add-user-server-clone-migration` change.
+/// a to-be-constructed Notifications card for permitted administrators, and a
+/// Danger zone card for suspend and delete. Cloning and migration are deferred
+/// to the future `add-user-server-clone-migration` change.
 export function SettingsPage({ serverId }: { serverId: string }) {
   const server = useServer(serverId)
 
@@ -58,8 +63,29 @@ export function SettingsPage({ serverId }: { serverId: string }) {
   return <ServerSettings server={server.data} />
 }
 
+/// The Notifications card is a to-be-constructed placeholder until the unified
+/// notification system lands: the card header stays visible while the data
+/// rows blur under the empty state.
+function NotificationsPlaceholder({ serverId }: { serverId: string }) {
+  return (
+    <ServerWebhooksCard
+      serverId={serverId}
+      placeholder={
+        <EmptyState
+          icon={Construction}
+          title="To be constructed"
+          description="Server notifications and webhooks are being built."
+        />
+      }
+    />
+  )
+}
+
 function ServerSettings({ server }: { server: ServerView }) {
   const access = useServerAccess()
+  const session = useSession()
+  const account = session.data
+  const canWebhooks = account ? hasPermission(account, "log list") : false
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const [name, setName] = useState(server.name)
@@ -177,6 +203,7 @@ function ServerSettings({ server }: { server: ServerView }) {
       </Card>
 
       <SftpCredentialsCard serverId={server.id} />
+      {canWebhooks ? <NotificationsPlaceholder serverId={server.id} /> : null}
 
       <Card>
         <CardHeader>

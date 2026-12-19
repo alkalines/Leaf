@@ -22,15 +22,15 @@ The servers area SHALL split lists by server kind: `/servers/vms` lists virtual 
 - **THEN** the dialog has no kind control and creates the list's kind
 
 ### Requirement: Server pages
-The server detail SHALL present routed pages reached from a server-scoped sidebar: Console at the index, Monitoring, Activity Log, Firewall, Access Control, Files, Schedules, Databases, Mounts, Allocations, Startup, Notifications, Volumes & Disks, Backups, Server settings, Rescue for virtual machines, and Transfers and Webhooks for permitted administrators.
+The server detail SHALL present routed pages reached from a server-scoped sidebar: Console at the index, Monitoring, Activity Log, Network, Access Control, Files, Schedules, Databases, Startup, Volumes & Disks, Backups, Server settings, and Rescue for virtual machines. Network SHALL combine Firewall and Allocations, Volumes & Disks SHALL include mounts, and Server settings SHALL carry the Notifications placeholder card for permitted administrators.
 
 #### Scenario: Virtual machine pages
 - **WHEN** a user opens a virtual machine
-- **THEN** the sidebar offers Console, Monitoring, Activity Log, Firewall, Access Control, Files, Schedules, Databases, Mounts, Allocations, Startup, Notifications, Volumes & Disks, Backups, Server settings, and Rescue, and does not offer Containers
+- **THEN** the sidebar offers Console, Monitoring, Activity Log, Network, Access Control, Files, Schedules, Databases, Startup, Volumes & Disks, Backups, Server settings, and Rescue, and does not offer Containers, Firewall, Allocations, Mounts, Notifications, Transfers, or Webhooks
 
 #### Scenario: Container pages
 - **WHEN** a user opens a container
-- **THEN** the sidebar offers Console, Monitoring, Activity Log, Firewall, Access Control, Files, Schedules, Databases, Mounts, Allocations, Startup, Notifications, Volumes & Disks, Backups, and Server settings, and does not offer Containers or Rescue
+- **THEN** the sidebar offers Console, Monitoring, Activity Log, Network, Access Control, Files, Schedules, Databases, Startup, Volumes & Disks, Backups, and Server settings, and does not offer Containers, Rescue, Firewall, Allocations, Mounts, Notifications, Transfers, or Webhooks
 
 #### Scenario: Access Control replaces Subusers
 - **WHEN** a user opens the server's Access Control page
@@ -40,9 +40,9 @@ The server detail SHALL present routed pages reached from a server-scoped sideba
 - **WHEN** a subuser lacks the permission for a server page
 - **THEN** the page link and its controls are hidden
 
-#### Scenario: Admin-only server pages
-- **WHEN** a caller lacks administrator permissions
-- **THEN** Transfers and Webhooks are not offered
+#### Scenario: Removed server pages are not offered
+- **WHEN** a user opens a server
+- **THEN** Firewall, Allocations, Mounts, Notifications, Transfers, and Webhooks are not offered as sidebar pages or routes
 
 #### Scenario: Wrong kind returns to Console
 - **WHEN** a container is opened at the Rescue route
@@ -90,7 +90,7 @@ The Monitoring page SHALL stack CPU, RAM, Disk usage, and Network in/out charts 
 - **THEN** the console renders without usage charts or a specification summary
 
 ### Requirement: Server settings page
-The Server settings page SHALL show a Server details card, an SFTP Credentials card, and a Danger zone card in that order for both kinds, without tabs. The Server details card SHALL edit the server name, description, and tags in one form and save them through the server and notes endpoints. The Danger zone card SHALL suspend, unsuspend, or delete the server for the owner or an administrator, with Delete confirmed by a dialog. Delete SHALL NOT appear in the server header.
+The Server settings page SHALL show a Server details card, an SFTP Credentials card, a to-be-constructed Notifications card for permitted administrators, and a Danger zone card in that order for both kinds, without tabs. The Notifications card appears only with `log list` and blurs its data rows under a To be constructed empty state. The Server details card edits the name, description, and tags; the Danger zone card suspends or deletes with confirmation.
 
 #### Scenario: Server details card saves identity
 - **WHEN** a user edits the name, description, and tags and saves
@@ -103,6 +103,14 @@ The Server settings page SHALL show a Server details card, an SFTP Credentials c
 #### Scenario: Admin-only clone stays off the settings page
 - **WHEN** a non-administrator opens Server settings
 - **THEN** no Clone or Migration controls appear
+
+#### Scenario: Notifications placeholder sits between SFTP Credentials and Danger zone
+- **WHEN** an administrator holding `log list` opens Server settings
+- **THEN** the Server details, SFTP Credentials, Notifications, and Danger zone cards appear in that order, and the Notifications card keeps its header visible and shows a To be constructed empty state over the blurred data rows with no interactive webhook controls
+
+#### Scenario: Notifications card hidden without log permission
+- **WHEN** a caller without `log list` opens Server settings
+- **THEN** the Notifications card and its webhooks request do not appear
 
 ### Requirement: SFTP credentials card
 The SFTP Credentials card SHALL show IP, Username, and Password in three boxes, with a URL box below showing the sftp:// URL and a Connect to SFTP button on its side; values SHALL be blurred until credentials are generated. When credentials exist, the card SHALL mask the username and password by default, and a ButtonGroup in the card header SHALL hold a loop-icon Generate/Regenerate button and an eye-icon Show/Hide toggle.
@@ -124,18 +132,26 @@ Server settings SHALL NOT show Clone, Migration, Reinstall OS, Resize, Self-shut
 
 #### Scenario: Removed sections are absent
 - **WHEN** a user opens Server settings for a virtual machine or a container
-- **THEN** only the Server details, SFTP Credentials, and Danger zone cards appear and none of the removed settings sections or their requests appear
+- **THEN** the Server details, SFTP Credentials, and Danger zone cards appear, plus the Notifications placeholder card only when the caller holds `log list`, and none of the removed settings sections or their requests appear
 
 ### Requirement: Server Volumes & Disks page
-The Volumes & Disks page SHALL show a server's volumes and disks together in one ResourceTable with name, kind, pool, size, and format columns, and SHALL let the user detach a volume from its row actions. The page SHALL request disks only when the caller holds `storage view`.
+The Volumes & Disks page SHALL show a server's volumes, disks, and mounts in one ResourceTable with name, kind, pool, size, and format columns, and SHALL let the user detach a volume. A caller with `mount.update` SHALL attach a mount from the header action and detach a mount with confirmation. Volumes and mounts SHALL be requested only for callers with full access or `mount.read`; disks only when the caller also holds `storage view`.
 
-#### Scenario: Volumes and disks listed together
+#### Scenario: Volumes, disks, and mounts listed together
 - **WHEN** an administrator opens Volumes & Disks
-- **THEN** the table shows each attached volume and disk with its kind and a Detach action on volumes
+- **THEN** the table shows each attached volume, disk, and mount with its kind, a Detach action on volumes, and a Detach action on mounts
+
+#### Scenario: Mount attach and detach
+- **WHEN** a caller with `mount.update` attaches a mount and then detaches it from its row actions
+- **THEN** the mount is attached through the server mount endpoint and detached after confirmation
 
 #### Scenario: Disks skipped without permission
 - **WHEN** a caller without `storage view` opens Volumes & Disks
-- **THEN** volumes are listed and no disks request is made
+- **THEN** volumes and mounts are listed and no disks request is made
+
+#### Scenario: Mount-only subuser
+- **WHEN** a subuser holds only `mount.read` and opens Volumes & Disks
+- **THEN** the page lists mounts and makes no volume or disk request
 
 ### Requirement: Server Backups page
 The Backups page SHALL show the server's backups in a ResourceTable with type, status, created, and size columns and a Restore row action. A caller permitted to manage backups SHALL create a manual backup from a sheet that chooses a destination and backup type.
@@ -148,12 +164,23 @@ The Backups page SHALL show the server's backups in a ResourceTable with type, s
 - **WHEN** a permitted caller chooses a destination and submits the Create backup sheet
 - **THEN** the backup is created for the server and the table refreshes
 
+
+### Requirement: Server Network page
+The Network page SHALL show the server's firewall rules and network allocations as stacked cards without tabs. The Firewall section SHALL render only for callers with full server access, and the Allocations section SHALL render only for callers with `allocation.read`. A caller holding either permission SHALL reach the page.
+
+#### Scenario: Administrator sees both sections
+- **WHEN** an administrator opens Network
+- **THEN** the Firewall and Allocations cards appear stacked and the page has no tabs
+
+#### Scenario: Allocation-only subuser sees allocations only
+- **WHEN** a subuser holding `allocation.read` without full access opens Network
+- **THEN** the Allocations section appears, the Firewall section and its firewall request do not appear, and allocation controls stay hidden without the allocation write permissions
 ### Requirement: Server firewall modes
-The server Firewall page SHALL offer Simple and Advanced modes through a button group with icons and without tabs. Simple mode SHALL let an administrator add a port through an Add rule sheet with a port field and presets for SSH, Standard HTTP, Standard HTTPS, RDP, MySQL, and PostgreSQL. Disable firewall SHALL appear beside the mode button group in both modes and ask for an Are you sure? confirmation before clearing the firewall.
+The Firewall card on the Network page SHALL offer Simple and Advanced modes through a button group with icons and without tabs. Simple mode SHALL let an administrator add a port through an Add rule sheet with a port field and presets for SSH, Standard HTTP, Standard HTTPS, RDP, MySQL, and PostgreSQL. Disable firewall SHALL appear beside the mode button group in both modes and ask for an Are you sure? confirmation before clearing the firewall.
 
 #### Scenario: Simple mode adds a port from a preset
 - **WHEN** an administrator opens Add rule in Simple mode, picks the Standard HTTP preset, and submits
-- **THEN** the sheet closes, the page saves an allow TCP rule from 0.0.0.0/0 to 0.0.0.0/0 on port 80, and the port is listed
+- **THEN** the sheet closes, the section saves an allow TCP rule from 0.0.0.0/0 to 0.0.0.0/0 on port 80, and the port is listed
 
 #### Scenario: Simple mode sheet keeps the API refusal
 - **WHEN** saving a port from the Add rule sheet fails
@@ -165,18 +192,18 @@ The server Firewall page SHALL offer Simple and Advanced modes through a button 
 
 #### Scenario: Simple mode disables the firewall
 - **WHEN** an administrator chooses Disable firewall in Simple mode and confirms the Are you sure? dialog
-- **THEN** the page clears the server's firewall rules and the ports table is empty
+- **THEN** the section clears the server's firewall rules and the ports table is empty
 
 #### Scenario: Advanced mode disables the firewall
 - **WHEN** an administrator chooses Disable firewall in Advanced mode and confirms the Are you sure? dialog
-- **THEN** the page clears the server's firewall rules and the table is empty
+- **THEN** the section clears the server's firewall rules and the table is empty
 
 ### Requirement: Advanced firewall rule editing
-Advanced mode SHALL show Action, Source, Destination, Ports, and Protocol read-only with an Edit action. Edit SHALL switch the cells to inline editors with Action and Protocol as selects offering Allow, Deny, TCP, UDP, ICMP, and Any, and Save SHALL persist the rule list without a sheet. Add rule and Remove SHALL stage changes until Save.
+Advanced mode in the Firewall section SHALL show Action, Source, Destination, Ports, and Protocol read-only with an Edit action. Edit SHALL switch the cells to inline editors with Action and Protocol as selects offering Allow, Deny, TCP, UDP, ICMP, and Any, and Save SHALL persist the rule list without a sheet. Add rule and Remove SHALL stage changes until Save.
 
 #### Scenario: Advanced mode edits and saves a rule inline
 - **WHEN** an administrator chooses Edit, changes a rule's Action, Source, and Protocol in the table, and chooses Save
-- **THEN** the page sends the updated rule list without opening a sheet, Action and Protocol are selects, and the table returns to read-only
+- **THEN** the section sends the updated rule list without opening a sheet, Action and Protocol are selects, and the table returns to read-only
 
 #### Scenario: Advanced mode stages adds and removes until Save
 - **WHEN** an administrator chooses Edit, adds or removes rules, and chooses Save
