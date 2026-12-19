@@ -63,7 +63,7 @@ test("an administrator brings a node online and a user runs a server on it", asy
   await allocationSheet.locator("#allocation-port").fill("25565")
   await allocationSheet.getByRole("button", { name: "Add allocation" }).click()
   await expect(
-    page.getByRole("cell", { name: "10.0.0.11:25565" }),
+    page.getByRole("cell", { name: "10.0.0.11:25565", exact: true }),
   ).toBeVisible()
 
   await page.getByRole("button", { name: "Account menu" }).click()

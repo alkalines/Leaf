@@ -158,7 +158,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
 
         <nav
           aria-label="Administration"
-          className="no-scrollbar flex items-center gap-1 overflow-x-auto md:flex-col md:items-stretch md:overflow-visible"
+          className="no-scrollbar flex items-center gap-1 overflow-x-auto md:min-h-0 md:flex-1 md:flex-col md:items-stretch md:overflow-x-hidden md:overflow-y-auto"
         >
           {categories.map((category) => {
             const CategoryIcon = categoryIcons[category.key]
