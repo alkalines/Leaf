@@ -51,9 +51,10 @@ build-images: build-panel
     {{docker-cmd}} compose build --build-arg DEV_UID=$(id -u) --build-arg DEV_GID=$(id -g) backend
     {{docker-cmd}} compose --profile node build node
 
-# Build every Docker image, start the backend dev stack, and start the frontend
-# dev server.
+# Build every Docker image, start the backend dev stack, apply the migrations,
+# and start the frontend dev server.
 dev: build-images dev-up
+    just migrate
     just web
 
 # Start Postgres for local development.

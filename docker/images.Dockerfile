@@ -37,6 +37,9 @@ WORKDIR /workspace/backend
 COPY backend/ /workspace/backend/
 RUN cargo build --release --locked \
         -p leaf-api -p leaf-agent -p leaf-worker -p db-migration
+# The panel runtime image runs as the unprivileged DEV_UID user; create the
+# default `./data` directory after the build so the cargo layer stays cached.
+RUN mkdir -p /out/data
 
 FROM golang:1.27.4-bookworm AS wings-build
 WORKDIR /src
@@ -54,6 +57,7 @@ COPY --from=rust-build /workspace/backend/target/release/leaf-api /usr/local/bin
 COPY --from=rust-build /workspace/backend/target/release/leaf-agent /usr/local/bin/leaf-agent
 COPY --from=rust-build /workspace/backend/target/release/leaf-worker /usr/local/bin/leaf-worker
 COPY --from=rust-build /workspace/backend/target/release/db-migration /usr/local/bin/db-migration
+COPY --chown=${DEV_UID}:${DEV_GID} --from=rust-build /out/data /var/lib/leaf/data
 USER ${DEV_UID}:${DEV_GID}
 CMD ["/usr/local/bin/leaf-api"]
 
