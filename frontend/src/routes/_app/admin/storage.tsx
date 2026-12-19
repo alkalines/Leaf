@@ -20,6 +20,8 @@ import {
 } from "@/client"
 import { AdminPageHeader, ErrorAlert } from "@/components/admin/common"
 import { requireAdminPermission } from "@/components/admin/guard"
+import { MountsSection } from "@/components/admin/mounts"
+import { hasPermission } from "@/components/admin/permissions"
 import type { DataGridFeatures } from "@/components/reui/data-grid/data-grid"
 import { DataGridColumnHeader } from "@/components/reui/data-grid/data-grid-column-header"
 import {
@@ -41,12 +43,15 @@ import {
 } from "@/features/admin/kit"
 import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
+import { useSession } from "@/features/sessions/hooks"
 
 export const Route = createFileRoute("/_app/admin/storage")({
   beforeLoad: async ({ context }) => {
     await requireAdminPermission(context.queryClient, [
       "storage list",
       "volume list",
+      "mount list",
+      "mount view",
     ])
   },
   component: StorageScreen,
@@ -83,6 +88,15 @@ const emptyVolumeDraft: VolumeDraft = {
 }
 
 function StorageScreen() {
+  const account = useSession().data
+  const canStorage = account ? hasPermission(account, "storage list") : false
+  const canVolumes = account
+    ? hasPermission(account, "volume list") || canStorage
+    : false
+  const canMounts = account
+    ? hasPermission(account, "mount list") ||
+      hasPermission(account, "mount view")
+    : false
   const invalidate = [
     ["storage", "pools"],
     ["storage", "servers"],
@@ -447,165 +461,175 @@ function StorageScreen() {
     <div className="flex flex-col gap-4">
       <AdminPageHeader
         title="Storage"
-        description="Storage pools, servers, volumes, and orphaned disks."
+        description="Storage pools, servers, volumes, orphaned disks, and mounts."
       />
       <ErrorAlert error={failure} />
 
-      <ResourceTable
-        title="Storage pools"
-        columns={poolColumns}
-        getRowId={(pool) => pool.id}
-        getRowLabel={(pool) => pool.name}
-        queryKey={["storage", "pools"]}
-        query={(request) =>
-          fetchPage<PoolView>("/api/v1/storage/pools", request)
-        }
-        searchPlaceholder="Search pools…"
-        filters={[
-          { key: "name", label: "Name", type: "text" },
-          { key: "kind", label: "Kind", type: "text" },
-          { key: "path", label: "Path", type: "text" },
-          { key: "used_bytes", label: "Used", type: "text" },
-          { key: "total_bytes", label: "Total", type: "text" },
-        ]}
-        rowActions={(pool) => [
-          {
-            label: "Delete",
-            icon: Trash2,
-            destructive: true,
-            onSelect: () => setDeletingPool(pool),
-          },
-        ]}
-        actions={[
-          {
-            label: "Add pool",
-            icon: Plus,
-            onClick: () => {
-              setPoolDraft(emptyPoolDraft)
-              setCreatingPool(true)
+      {canStorage ? (
+        <ResourceTable
+          title="Storage pools"
+          columns={poolColumns}
+          getRowId={(pool) => pool.id}
+          getRowLabel={(pool) => pool.name}
+          queryKey={["storage", "pools"]}
+          query={(request) =>
+            fetchPage<PoolView>("/api/v1/storage/pools", request)
+          }
+          searchPlaceholder="Search pools…"
+          filters={[
+            { key: "name", label: "Name", type: "text" },
+            { key: "kind", label: "Kind", type: "text" },
+            { key: "path", label: "Path", type: "text" },
+            { key: "used_bytes", label: "Used", type: "text" },
+            { key: "total_bytes", label: "Total", type: "text" },
+          ]}
+          rowActions={(pool) => [
+            {
+              label: "Delete",
+              icon: Trash2,
+              destructive: true,
+              onSelect: () => setDeletingPool(pool),
             },
-          },
-        ]}
-      />
-
-      <ResourceTable
-        title="Storage servers"
-        columns={serverColumns}
-        getRowId={(server) => server.id}
-        queryKey={["storage", "servers"]}
-        query={(request) =>
-          fetchPage<StorageServerView>("/api/v1/storage/servers", request)
-        }
-        searchPlaceholder="Search storage servers…"
-        filters={[
-          { key: "name", label: "Name", type: "text" },
-          { key: "kind", label: "Kind", type: "text" },
-          { key: "address", label: "Address", type: "text" },
-          { key: "has_credentials", label: "Credentials", type: "text" },
-        ]}
-        showRowActions={false}
-        actions={[
-          {
-            label: "Add storage server",
-            icon: Plus,
-            onClick: () => {
-              setServerDraft(emptyServerDraft)
-              setCreatingServer(true)
+          ]}
+          actions={[
+            {
+              label: "Add pool",
+              icon: Plus,
+              onClick: () => {
+                setPoolDraft(emptyPoolDraft)
+                setCreatingPool(true)
+              },
             },
-          },
-        ]}
-      />
+          ]}
+        />
+      ) : null}
 
-      <ResourceTable
-        title="Volumes"
-        columns={volumeColumns}
-        getRowId={(volume) => volume.id}
-        getRowLabel={(volume) => volume.name}
-        queryKey={["storage", "volumes"]}
-        query={(request) => fetchPage<VolumeView>("/api/v1/volumes", request)}
-        searchPlaceholder="Search volumes…"
-        filters={[
-          { key: "name", label: "Name", type: "text" },
-          { key: "pool_id", label: "Pool", type: "text" },
-          { key: "size_gb", label: "Size GB", type: "text" },
-          { key: "format", label: "Format", type: "text" },
-          { key: "server_id", label: "Server", type: "text" },
-        ]}
-        rowActions={(volume) => {
-          const actions: RowAction[] = []
-          if (volume.server_id) {
+      {canStorage ? (
+        <ResourceTable
+          title="Storage servers"
+          columns={serverColumns}
+          getRowId={(server) => server.id}
+          queryKey={["storage", "servers"]}
+          query={(request) =>
+            fetchPage<StorageServerView>("/api/v1/storage/servers", request)
+          }
+          searchPlaceholder="Search storage servers…"
+          filters={[
+            { key: "name", label: "Name", type: "text" },
+            { key: "kind", label: "Kind", type: "text" },
+            { key: "address", label: "Address", type: "text" },
+            { key: "has_credentials", label: "Credentials", type: "text" },
+          ]}
+          showRowActions={false}
+          actions={[
+            {
+              label: "Add storage server",
+              icon: Plus,
+              onClick: () => {
+                setServerDraft(emptyServerDraft)
+                setCreatingServer(true)
+              },
+            },
+          ]}
+        />
+      ) : null}
+
+      {canVolumes ? (
+        <ResourceTable
+          title="Volumes"
+          columns={volumeColumns}
+          getRowId={(volume) => volume.id}
+          getRowLabel={(volume) => volume.name}
+          queryKey={["storage", "volumes"]}
+          query={(request) => fetchPage<VolumeView>("/api/v1/volumes", request)}
+          searchPlaceholder="Search volumes…"
+          filters={[
+            { key: "name", label: "Name", type: "text" },
+            { key: "pool_id", label: "Pool", type: "text" },
+            { key: "size_gb", label: "Size GB", type: "text" },
+            { key: "format", label: "Format", type: "text" },
+            { key: "server_id", label: "Server", type: "text" },
+          ]}
+          rowActions={(volume) => {
+            const actions: RowAction[] = []
+            if (volume.server_id) {
+              actions.push({
+                label: "Detach",
+                icon: Unlink,
+                disabled: detach.isPending,
+                onSelect: () => detach.mutate(volume.id),
+              })
+            } else {
+              actions.push({
+                label: "Attach",
+                icon: Link2,
+                disabled: attach.isPending,
+                onSelect: () => {
+                  setAttachServer("")
+                  setAttaching(volume)
+                },
+              })
+            }
             actions.push({
-              label: "Detach",
-              icon: Unlink,
-              disabled: detach.isPending,
-              onSelect: () => detach.mutate(volume.id),
-            })
-          } else {
-            actions.push({
-              label: "Attach",
-              icon: Link2,
-              disabled: attach.isPending,
+              label: "Resize",
+              icon: Scaling,
+              disabled: resize.isPending,
               onSelect: () => {
-                setAttachServer("")
-                setAttaching(volume)
+                setResizeSize("")
+                setResizing(volume)
               },
             })
-          }
-          actions.push({
-            label: "Resize",
-            icon: Scaling,
-            disabled: resize.isPending,
-            onSelect: () => {
-              setResizeSize("")
-              setResizing(volume)
+            actions.push({
+              label: "Delete",
+              icon: Trash2,
+              destructive: true,
+              onSelect: () => setDeletingVolume(volume),
+            })
+            return actions
+          }}
+          actions={[
+            {
+              label: "Add volume",
+              icon: Plus,
+              onClick: () => {
+                setVolumeDraft(emptyVolumeDraft)
+                setCreatingVolume(true)
+              },
             },
-          })
-          actions.push({
-            label: "Delete",
-            icon: Trash2,
-            destructive: true,
-            onSelect: () => setDeletingVolume(volume),
-          })
-          return actions
-        }}
-        actions={[
-          {
-            label: "Add volume",
-            icon: Plus,
-            onClick: () => {
-              setVolumeDraft(emptyVolumeDraft)
-              setCreatingVolume(true)
-            },
-          },
-        ]}
-      />
+          ]}
+        />
+      ) : null}
 
-      <ResourceTable
-        title="Orphaned disks"
-        columns={orphanColumns}
-        getRowId={(orphan) => orphan.id}
-        getRowLabel={(orphan) => orphan.name}
-        queryKey={["storage", "orphans"]}
-        query={(request) =>
-          fetchPage<OrphanView>("/api/v1/storage/orphans", request)
-        }
-        searchPlaceholder="Search orphaned disks…"
-        filters={[
-          { key: "name", label: "Name", type: "text" },
-          { key: "node_id", label: "Node", type: "text" },
-          { key: "pool_id", label: "Pool", type: "text" },
-          { key: "size_gb", label: "Size GB", type: "text" },
-          { key: "format", label: "Format", type: "text" },
-        ]}
-        rowActions={(orphan) => [
-          {
-            label: "Remove",
-            icon: Trash2,
-            destructive: true,
-            onSelect: () => setRemovingOrphan(orphan),
-          },
-        ]}
-      />
+      {canStorage ? (
+        <ResourceTable
+          title="Orphaned disks"
+          columns={orphanColumns}
+          getRowId={(orphan) => orphan.id}
+          getRowLabel={(orphan) => orphan.name}
+          queryKey={["storage", "orphans"]}
+          query={(request) =>
+            fetchPage<OrphanView>("/api/v1/storage/orphans", request)
+          }
+          searchPlaceholder="Search orphaned disks…"
+          filters={[
+            { key: "name", label: "Name", type: "text" },
+            { key: "node_id", label: "Node", type: "text" },
+            { key: "pool_id", label: "Pool", type: "text" },
+            { key: "size_gb", label: "Size GB", type: "text" },
+            { key: "format", label: "Format", type: "text" },
+          ]}
+          rowActions={(orphan) => [
+            {
+              label: "Remove",
+              icon: Trash2,
+              destructive: true,
+              onSelect: () => setRemovingOrphan(orphan),
+            },
+          ]}
+        />
+      ) : null}
+
+      {canMounts ? <MountsSection /> : null}
 
       <FormSheet
         open={creatingPool}

@@ -28,12 +28,12 @@ import { fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { useSession } from "@/features/sessions/hooks"
 import { toApiError } from "@/lib/api"
-import { AdminPageHeader, ErrorAlert } from "./common"
+import { ErrorAlert } from "./common"
 import { hasPermission } from "./permissions"
 
 /// Panel log files: listing with level counts, tail, download, delete, and
 /// support upload.
-export function LogsScreen() {
+export function PanelLogsSection() {
   const account = useSession().data
   const canView = account ? hasPermission(account, "log view") : false
   const canDelete = account ? hasPermission(account, "log delete") : false
@@ -126,16 +126,12 @@ export function LogsScreen() {
   const failure = remove.error ?? download.error ?? upload.error
 
   return (
-    <div className="flex flex-col gap-6">
-      <AdminPageHeader
-        title="Logs"
-        description="Panel log files, recent lines, downloads, deletion, and support uploads."
-      />
-
+    <div className="flex flex-col gap-4">
       <ErrorAlert error={failure} />
 
       <ResourceTable
-        title="Log files"
+        title="Panel logs"
+        description="Panel log files, recent lines, downloads, deletion, and support uploads."
         columns={columns}
         getRowId={(row) => row.name}
         getRowLabel={(row) => row.name}

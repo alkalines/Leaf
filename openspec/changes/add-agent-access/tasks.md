@@ -32,12 +32,24 @@
 - [ ] 5.1 Add the permission-aware MCP settings screen in the admin area with enable switch, key list, create, rotate, and revoke actions, one-time secret copy control, and client configuration; verify frontend tests cover secret shown once, rotation, hidden section without permission, and API error surfacing
 - [ ] 5.2 Verify the frontend build and admin screen browser tests pass for the MCP screen with `bun run build` and the browser suite
 
-## 6. Documentation and integration verification
+## 6. Extensions administration and agent integration
 
-- [ ] 6.1 Update `docs/agents/rest-api.md` with the MCP management routes and MCP endpoint and auth summary, update `docs/agents/architecture.md` with the MCP crates and CLI package, and update the agent skill references; verify documented commands and routes match the catalogs and OpenAPI
-- [ ] 6.2 Run `just verify` and verify formatting, lint, unit, database, API E2E, and browser suites are green
-- [ ] 6.3 Run `openspec validate --all --strict` and verify the change and all specs are valid
+- [ ] 6.1 Rebuild the permission-aware Extensions entry and screen under Settings using the shared admin primitives, gated by extension read and panel settings read permissions, with mutation controls gated by `ExtensionCreate`, `ExtensionUpdate`, `ExtensionDelete`, and `SettingsUpdate`; verify navigation visibility, route refusal, read-only sessions, Root Admin access, and API error surfacing
+- [ ] 6.2 Rebuild the extension host settings section with safe mode, development mode, and import size limit over the panel settings API, honoring read-only and demo-mode locks; verify saving and reload, read-only explanation, safe-mode refusal of enabling an extension, development-mode error display, and import limit rejection
+- [ ] 6.3 Rebuild the extension hub configuration section with hub URL, username, and write-only token state; verify stored-token indicator, blank field preserving the stored token, new token replacement, unconfigured-hub prompt, and hub requests using the configured endpoint and credentials
+- [ ] 6.4 Rebuild installed extension management with a searchable, category-filtered table and lifecycle actions for import archive with optional checksum, install from URL, enable, disable, update from source, update from archive, settings form view and save, reorder, and uninstall confirmation; verify each action, update indicator, failure handling, and permission gating
+- [ ] 6.5 Rebuild hub browsing with category and tag filters, install for uninstalled entries, update for installed entries, and failure handling that leaves installations unchanged; verify hub browse, search, install, update, and failure scenarios
+- [ ] 6.6 Restore extension admin screens and render hooks through `/api/v1/extensions/points`; verify permission-filtered navigation, route refusal, unknown-route fallback, all eight render hook positions, and no contribution loading without a session
+- [ ] 6.7 Wire extension-contributed capabilities and extension lifecycle operations into the shared MCP/CLI operation catalog using the existing extension services and `Extension*` permissions; verify owner extension-permission checks, key allowlist not granting permissions, disabled-extension and safe-mode removal, uninstall cleanup, and that extension screens and render hooks stay out of agent catalogs
+- [ ] 6.8 Verify extension administrative changes write the expected audit events for import, install, enable, disable, update, hub install, hub update, reorder, settings update, and uninstall, and that hub tokens never appear in responses, the interface, audit entries, or application logs
+- [ ] 6.9 Update `docs/agents/interface.md` with the rebuilt Extensions screen and extension point consumption, and update `docs/agents/rest-api.md` with extension permissions and agent catalog coverage; verify the docs match the routes, permissions, and screen behavior
+
+## 7. Documentation and integration verification
+
+- [ ] 7.1 Update `docs/agents/rest-api.md` with the MCP management routes and MCP endpoint and auth summary, update `docs/agents/architecture.md` with the MCP crates and CLI package, and update the agent skill references; verify documented commands and routes match the catalogs and OpenAPI
+- [ ] 7.2 Run `just verify` and verify formatting, lint, unit, database, API E2E, and browser suites are green
+- [ ] 7.3 Run `openspec validate --all --strict` and verify the change and all specs are valid
 
 ## Workflow follow-up
 
-- Archive the change after review and update `docs/agents/base.md` with the `mcp` and `agent-cli` capability map entries.
+- Archive the change after review and update `docs/agents/base.md` with the `mcp`, `agent-cli`, and `extensions` capability map entries.

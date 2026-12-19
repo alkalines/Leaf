@@ -193,3 +193,12 @@
 - [x] 30.1 Replace the Server settings Notifications card with a to-be-constructed placeholder: keep the card header visible and blur the data rows under a To be constructed empty state, and update the settings tests, servers delta spec, design, and agent docs.
 - [x] 30.2 Unify the Firewall and Allocations pages into one Network server page with stacked Firewall and Allocations cards gated by full access and `allocation.read`, place the Firewall mode controls and Disable firewall in the Firewall card header, remove both sidebar entries and routes, and update the firewall, navigation, and access tests, delta specs, design, and agent docs.
 - [x] 30.3 Run the frontend tests, `bun run lint`, `bun run build`, and `openspec validate --all --strict`.
+
+## 31. Admin consolidation
+
+- [x] 31.1 Fix the admin sidebar so the active category can be collapsed after toggling and navigating only opens the destination category; write the red shell test first, then verify it passes.
+- [x] 31.2 Unify Logs, Activity, Operations, and Audit Logs into one Activity Logs screen under Monitoring with permission-gated stacked sections and redirects from the old routes; remove the root Audit Logs link and write the red component tests first.
+- [x] 31.3 Merge Mounts into the admin Storage screen with permission-gated sections, remove the Mounts section and route with a redirect, and write the red component tests first.
+- [x] 31.4 Remove the Extensions screen, route, Settings entry, and dead hub/management/settings components and tests, redirect `/admin/extensions` to Panel Settings, and have a subagent record the future Extensions capability in `add-agent-access`.
+- [x] 31.5 Record the admin Webhooks leftovers in the `add-server-notifications` change.
+- [x] 31.6 Update the interface, admin-console, and audit-logs delta specs, design, and agent docs, then run the frontend tests, `bun run lint`, `bun run build`, and `openspec validate --all --strict`.

@@ -318,35 +318,33 @@ describe("the admin navigation", () => {
       await within(nav).findByRole("link", { name: "Nodes" }),
     ).toHaveAttribute("href", "/admin/nodes")
 
-    for (const [label, href] of [
-      ["Databases", "/admin/databases"],
-      ["Mounts", "/admin/mounts"],
-    ]) {
-      expect(within(nav).getByRole("link", { name: label })).toHaveAttribute(
-        "href",
-        href,
-      )
-    }
+    expect(
+      within(nav).getByRole("link", { name: "Databases" }),
+    ).toHaveAttribute("href", "/admin/databases")
+    expect(
+      within(nav).queryByRole("link", { name: "Mounts" }),
+    ).not.toBeInTheDocument()
     await userEvent.click(within(nav).getByRole("button", { name: "Settings" }))
     for (const [label, href] of [
       ["Panel Settings", "/admin/settings"],
       ["Virtualization Settings", "/admin/settings/virtualization"],
       ["Container Settings", "/admin/settings/containers"],
       ["Access Controls", "/admin/settings/access-controls"],
-      ["Extensions", "/admin/extensions"],
     ]) {
       expect(within(nav).getByRole("link", { name: label })).toHaveAttribute(
         "href",
         href,
       )
     }
+    expect(
+      within(nav).queryByRole("link", { name: "Extensions" }),
+    ).not.toBeInTheDocument()
     await userEvent.click(
       within(nav).getByRole("button", { name: "Monitoring" }),
     )
     for (const [label, href] of [
-      ["Activity", "/admin/activity"],
+      ["Activity Logs", "/admin/activity-logs"],
       ["Health", "/admin/health"],
-      ["Logs", "/admin/logs"],
       ["Webhooks", "/admin/webhooks"],
     ]) {
       expect(within(nav).getByRole("link", { name: label })).toHaveAttribute(
@@ -369,8 +367,8 @@ describe("the admin navigation", () => {
       within(nav).queryByRole("button", { name: "Media" }),
     ).not.toBeInTheDocument()
     expect(
-      within(nav).getByRole("link", { name: "Audit Logs" }),
-    ).toHaveAttribute("href", "/admin/audit-logs")
+      within(nav).queryByRole("link", { name: "Audit Logs" }),
+    ).not.toBeInTheDocument()
   })
 
   it("shows only the administration categories the caller may use", async () => {
@@ -1477,9 +1475,21 @@ const securityEntry = {
   changes: [],
 } satisfies AuditEntryView
 
+/// The reads the unified Activity Logs screen makes for a root administrator.
+function mockActivityLogsReads() {
+  panel.on("GET /api/v1/admin/activity", () => json(page([])))
+  panel.on("GET /api/v1/tasks", () => json(page([])))
+  panel.on("GET /api/v1/alerts", () => json(page([])))
+  panel.on("GET /api/v1/panel/logs", () => json(page([])))
+  panel.on("GET /api/v1/logs", () =>
+    json({ data: [], meta: { next_cursor: null } }),
+  )
+}
+
 describe("the admin audit logs screen", () => {
   it("lists entries, exposes its navigation link, and filters on the server", async () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
+    mockActivityLogsReads()
     panel.on("GET /api/v1/logs", (request) => {
       const category = new URL(request.url).searchParams.get("category")
 
@@ -1492,18 +1502,25 @@ describe("the admin audit logs screen", () => {
     renderApp("/admin/audit-logs")
 
     expect(
-      await screen.findByRole("heading", { name: "Audit Logs" }),
+      await screen.findByRole("heading", { name: "Activity Logs" }),
     ).toBeInTheDocument()
     const nav = await screen.findByRole("navigation", {
       name: "Administration",
     })
     expect(
-      within(nav).getByRole("link", { name: "Audit Logs" }),
-    ).toHaveAttribute("href", "/admin/audit-logs")
+      within(nav).getByRole("link", { name: "Activity Logs" }),
+    ).toHaveAttribute("href", "/admin/activity-logs")
+    const auditHeading = await screen.findByRole("heading", {
+      name: "Audit Logs",
+    })
+    const auditCard = auditHeading.closest('[data-slot="card"]')
+    expect(auditCard).not.toBeNull()
     expect(await screen.findByText("server.updated")).toBeInTheDocument()
 
     await userEvent.click(
-      screen.getByRole("button", { name: "Advanced search" }),
+      within(auditCard as HTMLElement).getByRole("button", {
+        name: "Advanced search",
+      }),
     )
     const filters = await screen.findByRole("dialog")
     await userEvent.type(
@@ -1527,6 +1544,7 @@ describe("the admin audit logs screen", () => {
 
   it("loads the next page with the cursor", async () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
+    mockActivityLogsReads()
     panel.on("GET /api/v1/logs", (request) => {
       const cursor = new URL(request.url).searchParams.get("cursor")
 
@@ -1543,7 +1561,7 @@ describe("the admin audit logs screen", () => {
       })
     })
 
-    renderApp("/admin/audit-logs")
+    renderApp("/admin/activity-logs")
 
     expect(await screen.findByText("server.updated")).toBeInTheDocument()
     await userEvent.click(screen.getByRole("button", { name: "Load more" }))
@@ -1558,12 +1576,13 @@ describe("the admin audit logs screen", () => {
 
   it("shows the entry detail with actor, subjects, changes, and outcome", async () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
+    mockActivityLogsReads()
     panel.on("GET /api/v1/logs", () =>
       json({ data: [auditEntry], meta: { next_cursor: null } }),
     )
     panel.on(`GET /api/v1/logs/${auditEntry.id}`, () => json(auditEntry))
 
-    renderApp("/admin/audit-logs")
+    renderApp("/admin/activity-logs")
 
     expect(await screen.findByText("server.updated")).toBeInTheDocument()
     await userEvent.click(
@@ -1606,11 +1625,12 @@ describe("the admin audit logs screen", () => {
 
   it("renders no delete, prune, or edit controls", async () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
+    mockActivityLogsReads()
     panel.on("GET /api/v1/logs", () =>
       json({ data: [auditEntry], meta: { next_cursor: null } }),
     )
 
-    renderApp("/admin/audit-logs")
+    renderApp("/admin/activity-logs")
 
     expect(await screen.findByText("server.updated")).toBeInTheDocument()
     expect(
@@ -1637,10 +1657,10 @@ describe("the admin audit logs screen", () => {
       await within(nav).findByRole("link", { name: "Nodes" }),
     ).toBeInTheDocument()
     expect(
-      within(nav).queryByRole("button", { name: "Operations" }),
+      within(nav).queryByRole("button", { name: "Monitoring" }),
     ).not.toBeInTheDocument()
     expect(
-      within(nav).queryByRole("link", { name: "Audit Logs" }),
+      within(nav).queryByRole("link", { name: "Activity Logs" }),
     ).not.toBeInTheDocument()
   })
 
@@ -1654,7 +1674,7 @@ describe("the admin audit logs screen", () => {
     panel.on("GET /api/v1/nodes", () => json(page([])))
     panel.on("GET /api/v1/notices", () => json(page([])))
 
-    renderApp("/admin/audit-logs")
+    renderApp("/admin/activity-logs")
 
     expect(
       await screen.findByRole("heading", { name: "Administration" }),
@@ -1665,9 +1685,10 @@ describe("the admin audit logs screen", () => {
   })
 })
 
-describe("the admin operations screen", () => {
-  it("shows tasks and alerts without an audit table or prune form", async () => {
+describe("the admin activity logs operations section", () => {
+  it("shows tasks and alerts without prune controls", async () => {
     panel.on("GET /api/v1/users/me", () => json(admin))
+    mockActivityLogsReads()
     panel.on("GET /api/v1/tasks", () =>
       json(
         page([
@@ -1699,20 +1720,14 @@ describe("the admin operations screen", () => {
     renderApp("/admin/operations")
 
     expect(
-      await screen.findByRole("heading", { name: "Operations" }),
+      await screen.findByRole("heading", { name: "Activity Logs" }),
     ).toBeInTheDocument()
     expect(await screen.findByText("provision")).toBeInTheDocument()
     expect(await screen.findByText("High load")).toBeInTheDocument()
     expect(
-      screen.queryByRole("heading", { name: "Audit logs" }),
-    ).not.toBeInTheDocument()
-    expect(
       screen.queryByRole("button", { name: /prune/i }),
     ).not.toBeInTheDocument()
     expect(screen.queryByText("Prune before")).not.toBeInTheDocument()
-    expect(panel.calls.some((call) => call.url.includes("/api/v1/logs"))).toBe(
-      false,
-    )
   })
 })
 

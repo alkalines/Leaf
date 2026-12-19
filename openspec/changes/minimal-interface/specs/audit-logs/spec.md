@@ -36,6 +36,21 @@ The server detail SHALL provide an Activity Log page backed by the server's oper
 - **WHEN** a user without activity read access opens the server
 - **THEN** the Activity Log page link is not offered
 
+### Requirement: Audit Logs section in Activity Logs
+The administration audit ledger SHALL render as the Audit Logs section of the unified Activity Logs screen at `/admin/activity-logs` under Monitoring, gated by `log list` for the list and `log view` for entry details, and `/admin/audit-logs` SHALL redirect to `/admin/activity-logs`. The section SHALL keep server-side filters, cursor paging, the shared data grid, entry detail, and no delete, prune, or edit controls.
+
+#### Scenario: Administrator opens the audit ledger
+- **WHEN** an administrator holding `log list` opens `/admin/activity-logs`
+- **THEN** the Audit Logs section lists entries newest first with filters, cursor paging, and entry details
+
+#### Scenario: Old audit route redirects
+- **WHEN** an administrator opens `/admin/audit-logs`
+- **THEN** the interface redirects to `/admin/activity-logs`
+
+#### Scenario: Audit section hidden without log list
+- **WHEN** an administrator lacks `log list`
+- **THEN** the Audit Logs section and Activity Logs navigation entry are not offered and the audit endpoint is not requested
+
 ## MODIFIED Requirements
 
 ### Requirement: Audit query endpoints

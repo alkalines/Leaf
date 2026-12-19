@@ -262,6 +262,17 @@ Monitoring and the sidebar usage tiles read the shared `useServerMonitoring` que
 - **Why:** the previous always-visible `FormRow` stacked five text fields above a read-only table and forced every rule change through a replace-all form. Inline cells behind Edit and Save keep the table as the single source of truth, make Action a real choice instead of free text, and let the administrator review staged adds and removes before persisting them.
 - **Alternative rejected:** opening a side sheet per rule or saving every cell on change. A per-rule sheet adds a modal round trip for a small rule set and hides row context; saving on every change makes multi-field edits and add/remove sequences send partial rule lists.
 
+### 18. Admin consolidation
+
+- **Sidebar collapse:** the admin shell derived the active category as a fresh object every render and re-opened it in an effect keyed on that object, so collapsing the active category immediately reopened it. The effect is now keyed on the active category key and pathname and only opens a category when the route moves into it; the red shell test covers collapsing the active category while another category is open.
+- **Activity Logs:** Logs, Activity, Operations, and Audit Logs become one Monitoring section at `/admin/activity-logs`. The screen stacks the global activity feed, operations (tasks and alerts), audit ledger, and panel log files as permission-gated `ResourceTable` sections (`log list` for activity and audit, `monitoring view` or `log list` for operations, `log list` or `log view` for panel logs) with one `PageHeader`, no page-level tabs, and the shared data grid. `/admin/logs`, `/admin/activity`, `/admin/operations`, and `/admin/audit-logs` redirect there, and the root `ADMIN_ROOT_SECTIONS` list is removed.
+- **Storage mounts:** the admin Mounts screen becomes a `MountsSection` inside `/admin/storage` after storage pools, storage servers, volumes, and orphaned disks. The Storage route guard and nav entry accept `mount list` and `mount view`, and each table renders only when the caller holds its permission so a mount-only administrator does not trigger storage requests. `/admin/mounts` redirects to `/admin/storage`.
+- **Extensions removed:** the Settings > Extensions screen, route, hub/management/settings components, and their tests are removed; `/admin/extensions` redirects to `/admin/settings`. The extension points API, render hooks, and extension admin screens remain. The future Extensions capability and its admin surface are specified in the active `add-agent-access` change so extensions are rebuilt together with agent access instead of keeping a half-finished settings page.
+- **Admin Webhooks leftovers:** the admin Webhooks screen, route, Monitoring entry, parity tests, E2E navigation checks, and runtime webhook retention/timeout settings are recorded in the active `add-server-notifications` change for the unified global-channel rebuild; this change leaves the screen in place until that change lands.
+- **Why:** the admin sidebar should have one home per domain: one Activity Logs screen for logs and audit, mounts beside storage, and no half-removed management pages while their capabilities are deferred.
+- **Alternative rejected:** keeping Logs, Activity, Operations, and Audit Logs as four sidebar entries over overlapping feeds, and keeping Mounts as a separate Infrastructure section.
+- **Supersedes:** this consolidation replaces the Mounts, Operations, Activity, Logs, root Audit Logs link, and Extensions entries in the section 8 navigation table.
+
 ## Risks / Trade-offs
 
 - [Re-adding shadcn components overwrites `components/ui` restyles] → Keep the styling in tokens where possible, note in `docs/agents/interface.md` that `components/ui` is customized, and install the ReUI chart components from `add-node-monitoring` after this base lands, re-checking the token mapping.
@@ -274,6 +285,8 @@ Monitoring and the sidebar usage tiles read the shared `useServerMonitoring` que
 - [Route moves break bookmarks] → Redirect stubs for every moved route.
 - [Range add can create thousands of rows] → Enforce the 5000-address cap, validate bounds, and make range add idempotent by filling only missing addresses.
 - [Media group artwork override needs a schema/API change] → Add the optional field with a migration and regenerate the client; fall back to distribution artwork and then the generic image.
+- [Merged Activity Logs becomes a long page] → Keep permission-gated stacked sections with clear ResourceTable titles; no tabs per the interface spec.
+- [Removing Extensions leaves extension admin screens without a management page] → Extension points, render hooks, and extension admin screens keep working; the `add-agent-access` change owns the rebuilt Extensions management surface.
 
 ## Open Questions
 

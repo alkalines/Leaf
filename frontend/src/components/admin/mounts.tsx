@@ -33,7 +33,7 @@ import { Field, useAction, useList } from "@/features/admin/kit"
 import { fetchAllPages, fetchPage } from "@/features/admin/query"
 import { ResourceTable, type RowAction } from "@/features/admin/resource-table"
 import { useSession } from "@/features/sessions/hooks"
-import { AdminPageHeader, ErrorAlert } from "./common"
+import { ErrorAlert } from "./common"
 import { hasPermission } from "./permissions"
 
 type MountDraft = {
@@ -55,7 +55,7 @@ const emptyMountDraft: MountDraft = {
 }
 
 /// Shared mounts, their paths, flags, and node, egg, and server associations.
-export function MountsScreen() {
+export function MountsSection() {
   const account = useSession().data
   const canCreate = account ? hasPermission(account, "mount create") : false
   const canUpdate = account ? hasPermission(account, "mount update") : false
@@ -254,12 +254,7 @@ export function MountsScreen() {
   const failure = create.error ?? remove.error ?? toggleReadOnly.error
 
   return (
-    <div className="flex flex-col gap-6">
-      <AdminPageHeader
-        title="Mounts"
-        description="Shared volumes attached to nodes, eggs, and servers."
-      />
-
+    <div className="flex flex-col gap-4">
       <ErrorAlert error={failure} />
 
       <ResourceTable

@@ -1,10 +1,9 @@
-import { createFileRoute } from "@tanstack/react-router"
-import { AdminActivityScreen } from "@/components/admin/activity"
-import { requireAdminPermission } from "@/components/admin/guard"
+import { createFileRoute, redirect } from "@tanstack/react-router"
 
+/// The activity feed now lives in Monitoring > Activity Logs.
 export const Route = createFileRoute("/_app/admin/activity")({
-  beforeLoad: async ({ context }) => {
-    await requireAdminPermission(context.queryClient, ["log list"])
+  beforeLoad: () => {
+    throw redirect({ to: "/admin/activity-logs" })
   },
-  component: AdminActivityScreen,
+  component: () => null,
 })

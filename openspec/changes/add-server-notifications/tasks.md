@@ -22,13 +22,13 @@
 ## 4. Delivery records, retries, and worker
 
 - [ ] 4.1 Replace inline retries with durable delivery work claimed by the worker, recording every attempt and retrying with backoff up to the type limit; add tests for retry counts, backoff scheduling, and terminal failure.
-- [ ] 4.2 Add test delivery (`202` plus queued delivery), manual retry, endpoint-host-only failure logging, and retention pruning of unified deliveries; add tests for each.
+- [ ] 4.2 Add test delivery (`202` plus queued delivery), manual retry, endpoint-host-only failure logging, and retention pruning of unified deliveries driven by the runtime retention and timeout settings; add tests for each.
 - [ ] 4.3 Verify worker and service tests pass, and that a delivery failure leaves the triggering action successful.
 
 ## 5. HTTP API and permissions
 
 - [ ] 5.1 Add server notification endpoints for channels (list, create, update, delete, test), event catalog, delivery history, manual retry, and the caller's per-event preferences; enforce owner/administrator channel permission, subuser own-preference access, `403`/`404` behavior, and session-derived identity with router tests.
-- [ ] 5.2 Keep global webhook routes behind the log permission and connect them to the unified delivery history; add tests for the permission boundary.
+- [ ] 5.2 Keep global webhook routes behind the log permission, route them through the unified channel and delivery service, and add tests for the permission boundary.
 - [ ] 5.3 Regenerate the OpenAPI document and frontend client and verify generated files match the generators.
 
 ## 6. Audit and activity integration
@@ -41,13 +41,14 @@
 
 - [ ] 7.1 Build the Notifications card on the Server settings page with a `ResourceTable` of channels (name, kind, events, status, last delivery), create/edit sheet, test and delete actions, and delivery history view, with permission gating and no page-level tabs; add component tests for listing, create, test, delete, and history.
 - [ ] 7.2 Add the signed-in user's per-event email preferences to the card with tests for saving preferences and hiding channel controls from unauthorized callers.
-- [ ] 7.3 Remove the server Notifications and Webhooks routes and sidebar entries, keep the admin Webhooks screen for global webhooks, and update navigation and server detail tests accordingly.
-- [ ] 7.4 Verify frontend tests and the interface style guard (`bun run lint`) pass.
+- [ ] 7.3 Remove the server Notifications and Webhooks routes and sidebar entries and update navigation and server detail tests accordingly.
+- [ ] 7.4 Rebuild the admin Webhooks screen as global-channel management on the unified API (list global channels, create/edit/test/delete, unified delivery history and manual retry), remove the leftover server-scope selector and server-scoped controls, keep the Monitoring > Webhooks navigation entry, and update the parity component test and E2E navigation checks.
+- [ ] 7.5 Verify frontend tests and the interface style guard (`bun run lint`) pass.
 
 ## 8. Migration, cleanup, and integration
 
 - [ ] 8.1 Retire the legacy server preference endpoint and server-scoped webhook paths after the unified routes and client are in place, and remove dead backend code with no remaining callers.
-- [ ] 8.2 Update affected docs and specs references, including reconciling the active `minimal-interface` server page list, and verify no stale Notifications/Webhooks page references remain.
+- [ ] 8.2 Update affected docs and specs references, including reconciling the active `minimal-interface` server page list and admin Monitoring navigation (Activity Logs, Health, Webhooks), and verify no stale server or admin Webhooks leftovers remain.
 - [ ] 8.3 Run `just verify` and verify all backend, frontend, and E2E suites are green, including a seeded migration scenario that delivers through a migrated server webhook.
 
 ## Workflow follow-up

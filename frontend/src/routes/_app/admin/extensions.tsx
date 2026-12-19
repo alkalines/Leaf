@@ -1,13 +1,9 @@
-import { createFileRoute } from "@tanstack/react-router"
-import { ExtensionsScreen } from "@/components/admin/extensions"
-import { requireAdminPermission } from "@/components/admin/guard"
+import { createFileRoute, redirect } from "@tanstack/react-router"
 
+/// Extensions management is deferred to the add-agent-access change.
 export const Route = createFileRoute("/_app/admin/extensions")({
-  beforeLoad: async ({ context }) => {
-    await requireAdminPermission(context.queryClient, [
-      "settings view",
-      "settings list",
-    ])
+  beforeLoad: () => {
+    throw redirect({ to: "/admin/settings" })
   },
-  component: ExtensionsScreen,
+  component: () => null,
 })

@@ -428,7 +428,6 @@ describe("the administration shell", () => {
       ["Nodes", "/admin/nodes"],
       ["Backups", "/admin/backups"],
       ["Databases", "/admin/databases"],
-      ["Mounts", "/admin/mounts"],
     ]) {
       expect(
         within(adminNav).getByRole("link", { name: label }),
@@ -451,10 +450,8 @@ describe("the administration shell", () => {
     expect(monitoring).toHaveAttribute("aria-expanded", "true")
     for (const [label, href] of [
       ["Monitoring", "/admin/monitoring"],
-      ["Operations", "/admin/operations"],
-      ["Activity", "/admin/activity"],
+      ["Activity Logs", "/admin/activity-logs"],
       ["Health", "/admin/health"],
-      ["Logs", "/admin/logs"],
       ["Webhooks", "/admin/webhooks"],
     ]) {
       expect(
@@ -471,7 +468,6 @@ describe("the administration shell", () => {
       ["Virtualization Settings", "/admin/settings/virtualization"],
       ["Container Settings", "/admin/settings/containers"],
       ["Access Controls", "/admin/settings/access-controls"],
-      ["Extensions", "/admin/extensions"],
     ]) {
       expect(
         within(adminNav).getByRole("link", { name: label }),
@@ -509,8 +505,8 @@ describe("the administration shell", () => {
     ).not.toBeInTheDocument()
 
     expect(
-      within(adminNav).getByRole("link", { name: "Audit Logs" }),
-    ).toHaveAttribute("href", "/admin/audit-logs")
+      within(adminNav).queryByRole("link", { name: "Audit Logs" }),
+    ).not.toBeInTheDocument()
 
     expect(
       screen.getAllByRole("banner").every(
@@ -520,6 +516,33 @@ describe("the administration shell", () => {
           }) === null,
       ),
     ).toBe(true)
+  })
+
+  it("keeps the active category collapsed after it is toggled closed", async () => {
+    panel.on("GET /api/v1/users/me", () => json(admin))
+    panel.on("GET /api/v1/nodes", () => json(page([node])))
+
+    renderApp("/admin/nodes")
+
+    const adminNav = await screen.findByRole(
+      "navigation",
+      { name: "Administration" },
+      { timeout: 30_000 },
+    )
+    const infrastructure = within(adminNav).getByRole("button", {
+      name: "Infrastructure",
+    })
+    expect(infrastructure).toHaveAttribute("aria-expanded", "true")
+    await userEvent.click(
+      within(adminNav).getByRole("button", { name: "Settings" }),
+    )
+    expect(
+      within(adminNav).getByRole("button", { name: "Settings" }),
+    ).toHaveAttribute("aria-expanded", "true")
+
+    await userEvent.click(infrastructure)
+
+    expect(infrastructure).toHaveAttribute("aria-expanded", "false")
   })
 
   it("adds extension administrative screens to the administration navigation", async () => {

@@ -3,11 +3,11 @@
 ## ADDED Requirements
 
 ### Requirement: Administration navigation categories
-The administration navigation SHALL show permission-filtered categories as collapsible buttons with nested section links. A category with no permitted sections SHALL be hidden. The categories SHALL be Infrastructure, Monitoring, Servers, Directory, Settings, and Billing, and Audit Logs SHALL appear as a root navigation link outside any category.
+The administration navigation SHALL show permission-filtered categories as collapsible buttons with nested section links. A category with no permitted sections SHALL be hidden. The categories SHALL be Infrastructure, Monitoring, Servers, Directory, Settings, and Billing, and no section SHALL render as a root link outside a category.
 
 #### Scenario: Admin categories are collapsible buttons
 - **WHEN** an administrator opens the administration navigation
-- **THEN** categories are buttons that expand and collapse their nested section links, and the active section's category is open
+- **THEN** categories are buttons that expand and collapse their nested section links, the active section's category is open, and any category can be collapsed after it is opened
 
 #### Scenario: Related sections share a category
 - **WHEN** an administrator opens the Settings category
@@ -15,22 +15,22 @@ The administration navigation SHALL show permission-filtered categories as colla
 
 #### Scenario: Servers category groups server sections
 - **WHEN** an administrator opens the Servers category
-- **THEN** VMs, Containers, Docker Images, and Operating Systems are listed together
+- **THEN** VMs, Containers, Eggs, and Operating Systems are listed together
 
 #### Scenario: Section gated by permission
 - **WHEN** an administrator lacks permission for a section
 - **THEN** that section is not offered in navigation, and a category with no permitted sections is hidden
 
-#### Scenario: Audit Logs is a root link
-- **WHEN** an administrator holds `log list`
-- **THEN** Audit Logs appears outside the categories
+#### Scenario: No root navigation links
+- **WHEN** an administrator opens the administration navigation
+- **THEN** every section appears inside a category and no Audit Logs root link is rendered
 
 ### Requirement: Infrastructure category sections
-The Infrastructure category SHALL contain Network, Firewalls, Storage, Nodes, Backups, Databases, and Mounts. Servers SHALL NOT appear under Infrastructure, and DNS SHALL NOT be a separate administration section. Nodes SHALL open a node detail screen at `/admin/nodes/$nodeId`.
+The Infrastructure category SHALL contain Network, Firewalls, Storage, Nodes, Backups, and Databases. Servers SHALL NOT appear under Infrastructure, DNS SHALL NOT be a separate administration section, and Mounts SHALL NOT be a separate section because mounts live in Storage. Nodes SHALL open a node detail screen at `/admin/nodes/$nodeId`.
 
 #### Scenario: Infrastructure lists low-level resources
 - **WHEN** an administrator opens the Infrastructure category
-- **THEN** Network, Firewalls, Storage, Nodes, Backups, Databases, and Mounts appear as its sections
+- **THEN** Network, Firewalls, Storage, Nodes, Backups, and Databases appear as its sections and Mounts does not
 
 #### Scenario: Node opens its detail screen
 - **WHEN** an administrator chooses a node from the Nodes list
@@ -43,6 +43,25 @@ The Infrastructure category SHALL contain Network, Firewalls, Storage, Nodes, Ba
 #### Scenario: DNS is not a separate section
 - **WHEN** an administrator opens the Infrastructure category
 - **THEN** no DNS section appears and DNS management is reached from Network
+
+### Requirement: Storage screen includes mounts
+The admin Storage screen SHALL list storage pools, storage servers, volumes, orphaned disks, and mounts as stacked ResourceTables without page-level tabs, gate each section by its permission, and manage mounts with create, association, read-only toggle, and delete actions. `/admin/mounts` SHALL redirect to `/admin/storage`.
+
+#### Scenario: Storage lists mounts with its resources
+- **WHEN** an administrator with storage and mount permissions opens Storage
+- **THEN** Storage pools, Storage servers, Volumes, Orphaned disks, and Mounts appear as stacked sections without a tab bar
+
+#### Scenario: Mounts are managed from Storage
+- **WHEN** an administrator with mount permissions chooses Create mount in Storage
+- **THEN** a side sheet creates the mount and the Mounts table refreshes
+
+#### Scenario: Mounts follow permissions
+- **WHEN** an administrator holds only mount permissions and opens Storage
+- **THEN** the Mounts section renders and the storage sections that require storage permissions are not requested
+
+#### Scenario: Old Mounts path redirects
+- **WHEN** an administrator opens `/admin/mounts`
+- **THEN** the interface redirects to `/admin/storage`
 
 ### Requirement: Servers category sections
 The Servers category SHALL contain VMs, Containers, Eggs, and Operating Systems. Containers SHALL be a to-be-constructed placeholder; Eggs SHALL replace the Docker Images placeholder with the game-server template catalog.
@@ -71,11 +90,11 @@ The Directory category SHALL contain only Users and Organizations. It SHALL NOT 
 - **THEN** Access Control is not listed
 
 ### Requirement: Settings category sections
-The Settings category SHALL contain Panel Settings, Virtualization Settings, Container Settings, Access Controls, and Extensions. No System category SHALL be offered.
+The Settings category SHALL contain Panel Settings, Virtualization Settings, Container Settings, and Access Controls. Extensions SHALL NOT be offered until its capability is rebuilt in the `add-agent-access` change. No System category SHALL be offered.
 
 #### Scenario: Settings lists configuration sections
 - **WHEN** an administrator opens the Settings category
-- **THEN** Panel Settings, Virtualization Settings, Container Settings, Access Controls, and Extensions appear as its sections
+- **THEN** Panel Settings, Virtualization Settings, Container Settings, and Access Controls appear as its sections and Extensions does not
 
 #### Scenario: System category is gone
 - **WHEN** an administrator opens the administration navigation
@@ -92,31 +111,50 @@ The Billing category SHALL list Invoices, Expenses, Products, Payment Gateways, 
 - **WHEN** an administrator opens a Billing section
 - **THEN** a to-be-constructed empty state appears without API calls or controls
 
-### Requirement: Audit Logs root navigation
-Audit Logs SHALL be a root administration navigation link outside every category, gated by the `log list` permission.
+### Requirement: Activity Logs navigation
+Activity Logs SHALL be a section of the Monitoring category gated by `log list`, `log view`, or `monitoring view`, and Audit Logs SHALL NOT appear as a root link outside every category.
 
-#### Scenario: Audit Logs is a root link
-- **WHEN** an administrator holds `log list`
-- **THEN** Audit Logs appears outside the categories and opens the audit log screen
+#### Scenario: Activity Logs appears under Monitoring
+- **WHEN** an administrator holds a log or monitoring permission
+- **THEN** Activity Logs appears under Monitoring and opens `/admin/activity-logs`
 
-#### Scenario: Audit Logs hidden without permission
-- **WHEN** an administrator lacks `log list`
-- **THEN** the Audit Logs link is not offered
+#### Scenario: Activity Logs hidden without permission
+- **WHEN** an administrator lacks `log list`, `log view`, and `monitoring view`
+- **THEN** Activity Logs is not offered and Monitoring is hidden when it has no permitted sections
 
 ### Requirement: Monitoring category sections
-The Monitoring category SHALL contain Monitoring, Operations, Activity, Health, Logs, and Webhooks. Monitoring SHALL render a to-be-constructed empty state until the detailed monitoring capability is integrated; Operations, Activity, Health, Logs, and Webhooks SHALL remain reachable under their permissions.
+The Monitoring category SHALL contain Monitoring, Activity Logs, Health, and Webhooks. Monitoring SHALL render a to-be-constructed empty state until the detailed monitoring capability is integrated; Activity Logs, Health, and Webhooks SHALL remain reachable under their permissions.
 
 #### Scenario: Monitoring placeholder
 - **WHEN** an administrator opens Monitoring
 - **THEN** a to-be-constructed empty state appears without API calls or controls
 
-#### Scenario: Operations remains reachable
-- **WHEN** an administrator opens Operations under Monitoring
-- **THEN** the tasks and alerts screen renders
+#### Scenario: Activity Logs remains reachable
+- **WHEN** an administrator opens Activity Logs under Monitoring
+- **THEN** the unified Activity Logs screen renders
 
 #### Scenario: Panel operations screens are reachable
 - **WHEN** an administrator holds the matching permission
-- **THEN** Activity, Health, Logs, and Webhooks appear under Monitoring and open their screens
+- **THEN** Health and Webhooks appear under Monitoring and open their screens
+
+### Requirement: Unified Activity Logs screen
+The Activity Logs screen at `/admin/activity-logs` SHALL unify the global activity feed, operations (tasks and alerts), audit log, and panel log files as stacked permission-gated sections without page-level tabs. `/admin/logs`, `/admin/activity`, `/admin/operations`, and `/admin/audit-logs` SHALL redirect to `/admin/activity-logs`.
+
+#### Scenario: Sections stack on one screen
+- **WHEN** an administrator holding `log list` and `monitoring view` opens Activity Logs
+- **THEN** the Activity, Tasks, Alerts, Audit Logs, and Panel logs tables appear as stacked sections without a tab bar
+
+#### Scenario: Sections follow permissions
+- **WHEN** an administrator holds only `monitoring view`
+- **THEN** the Operations section renders and the Activity, Audit Logs, and Panel logs sections are not requested
+
+#### Scenario: Old log paths redirect
+- **WHEN** an administrator opens `/admin/logs`, `/admin/activity`, `/admin/operations`, or `/admin/audit-logs`
+- **THEN** the interface redirects to `/admin/activity-logs`
+
+#### Scenario: Audit log has no prune controls
+- **WHEN** an administrator opens the Audit Logs section
+- **THEN** the shared data grid renders with filters and entry details and no delete, prune, or edit controls
 
 ### Requirement: To-be-constructed navigation entries
 Declared to-be-constructed navigation entries SHALL render only an empty state explaining that the area is under construction, SHALL NOT call an API or expose controls, and SHALL be permission-gated. An entry SHALL be removed or replaced when its capability lands.
@@ -253,7 +291,7 @@ Administration list screens SHALL manage their resources through the shared serv
 - **THEN** the add button and the action are not rendered
 
 ### Requirement: Parity administration screens
-The administration area SHALL expose the parity screens through the shared `ResourceTable` and `FormSheet` patterns: Activity, Databases, Eggs, Extensions, Health, Logs, Mounts, Webhooks, and node detail. Each list SHALL page and search through its own endpoint, hide controls the caller lacks permission for, and render an inert error or empty state instead of fake data.
+The administration area SHALL expose the parity screens through the shared `ResourceTable` and `FormSheet` patterns: Activity Logs, Databases, Eggs, Health, Webhooks, and node detail, with mounts inside Storage. Each list SHALL page and search through its own endpoint, hide controls the caller lacks permission for, and render an inert error or empty state instead of fake data.
 
 #### Scenario: Database hosts manage through a sheet
 - **WHEN** an administrator adds a database host
@@ -263,9 +301,13 @@ The administration area SHALL expose the parity screens through the shared `Reso
 - **WHEN** an administrator opens a webhook's row actions
 - **THEN** the permitted actions appear, with Delete last and confirmed by a dialog
 
-#### Scenario: Extension management follows permissions
-- **WHEN** an administrator without `settings update` opens Extensions
-- **THEN** the extension list renders without install, update, or settings controls
+#### Scenario: Mounts manage inside Storage
+- **WHEN** an administrator opens Storage with mount permissions
+- **THEN** the Mounts ResourceTable offers Create mount and row actions for associations, read-only toggle, and delete
+
+#### Scenario: Extensions screen is deferred
+- **WHEN** an administrator opens `/admin/extensions`
+- **THEN** the interface redirects to `/admin/settings` and no Extensions section is offered
 
 ## MODIFIED Requirements
 

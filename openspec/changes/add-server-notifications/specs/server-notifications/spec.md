@@ -137,7 +137,7 @@ A failed webhook delivery SHALL retry with backoff up to the channel type's atte
 
 ### Requirement: Notification permissions
 
-The server owner or an administrator SHALL manage server notification channels, subscriptions, and delivery history for that server. A user with access to a server SHALL read and update only their own preferences. An administrator with the log permission SHALL manage global webhooks. A caller without permission SHALL receive 403, a caller who cannot see the server SHALL receive 404, and identity SHALL come from the verified session.
+The server owner or an administrator SHALL manage server notification channels, subscriptions, and delivery history for that server. A user with access to a server SHALL read and update only their own preferences. An administrator with the log permission SHALL manage global webhooks from the admin Webhooks screen through the unified channel API. A caller without permission SHALL receive 403, a caller who cannot see the server SHALL receive 404, and identity SHALL come from the verified session.
 
 #### Scenario: Owner manages server channels
 
@@ -166,7 +166,7 @@ The server owner or an administrator SHALL manage server notification channels, 
 
 ### Requirement: Notification management interface
 
-The Server settings page SHALL include a Notifications card that lists the server's notification channels in a ResourceTable with name, channel, events, status, and last delivery columns, with create, edit, test, delete, and delivery history actions. The card SHALL also show the signed-in user's per-event email preferences. Controls SHALL be permission-gated and SHALL NOT use page-level tabs. The server sidebar SHALL NOT offer separate Notifications or Webhooks pages.
+The Server settings page SHALL include a Notifications card listing the server's channels in a ResourceTable with create, edit, test, delete, and delivery history actions, plus the signed-in user's per-event email preferences. Controls SHALL be permission-gated, page-level tabs SHALL NOT be used, the sidebar SHALL NOT offer separate Notifications or Webhooks pages, and the admin Webhooks screen SHALL manage only global channels through the same API.
 
 #### Scenario: Card lists server channels
 
@@ -188,6 +188,10 @@ The Server settings page SHALL include a Notifications card that lists the serve
 - **WHEN** a user opens a server
 - **THEN** the sidebar offers no Notifications or Webhooks page and Server settings holds the Notifications card
 
+#### Scenario: Admin screen manages global channels
+- **WHEN** an administrator opens the admin Webhooks screen
+- **THEN** only global channels are listed with unified delivery history, test, and retry actions and no server-scoped controls
+
 ### Requirement: Notification audit and activity
 
 Creating, updating, deleting, and testing a notification channel SHALL record an audit entry carrying only changed fields, with secrets, signing keys, headers, and endpoint paths redacted. Notification delivery SHALL be driven from the same recorded activity event emission, so one event appears in the activity log and triggers matching channels.
@@ -204,7 +208,7 @@ Creating, updating, deleting, and testing a notification channel SHALL record an
 
 ### Requirement: Existing server notifications preserved
 
-Existing server-scoped webhook configurations SHALL remain available as webhook channels after migration with the same endpoint, events, type, template, headers, and secret. Existing per-user backup notification preferences SHALL remain in effect. Global webhook configurations SHALL continue to be managed by administrators.
+Existing server-scoped webhook configurations SHALL remain available as webhook channels after migration with the same endpoint, events, type, template, headers, and secret. Existing per-user backup notification preferences SHALL remain in effect. Global webhook configurations SHALL continue to be managed by administrators from the admin Webhooks screen through the unified channel API.
 
 #### Scenario: Migrated server webhook delivers
 
@@ -219,4 +223,4 @@ Existing server-scoped webhook configurations SHALL remain available as webhook 
 #### Scenario: Global webhook stays administrator-managed
 
 - **WHEN** an administrator opens the admin Webhooks screen
-- **THEN** global webhook configurations remain listed and editable there
+- **THEN** global webhook configurations remain listed and editable there through the unified channel API, and no server-scoped webhook controls are offered

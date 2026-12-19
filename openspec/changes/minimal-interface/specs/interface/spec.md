@@ -37,7 +37,7 @@ Interface text SHALL be concise and direct: titles and labels name the thing or 
 - **THEN** the empty state states the reason and the next action without promotional wording
 
 ### Requirement: Administration shell navigation
-Administration routes SHALL render a dedicated shell replacing the normal sidebar and organization switcher. Its sidebar SHALL show the brand home link, the dashboard link directly below it, permission-filtered collapsible category buttons with nested section links, and a root Audit Logs link outside any category. It SHALL NOT show an Overview entry or put the back link in the topbar. A non-administrator SHALL be kept out.
+Administration routes SHALL render a dedicated shell replacing the normal sidebar and organization switcher. Its sidebar SHALL show the brand home link, the dashboard link directly below it, and permission-filtered collapsible category buttons with nested section links, with no root links outside categories. It SHALL NOT show an Overview entry or put the back link in the topbar. A non-administrator SHALL be kept out.
 
 #### Scenario: Administration replaces the normal shell
 - **WHEN** an administrator opens an administration screen
@@ -53,7 +53,7 @@ Administration routes SHALL render a dedicated shell replacing the normal sideba
 
 #### Scenario: Categories are collapsible buttons
 - **WHEN** an administrator opens the administration navigation
-- **THEN** categories are buttons that expand and collapse their nested section links, and the active section's category is open
+- **THEN** categories are buttons that expand and collapse their nested section links, the active section's category is open, and any open category can be collapsed even when it holds the active section
 
 #### Scenario: Categories group related sections
 - **WHEN** an administrator opens the Settings category
@@ -61,15 +61,15 @@ Administration routes SHALL render a dedicated shell replacing the normal sideba
 
 #### Scenario: Servers category groups server sections
 - **WHEN** an administrator opens the Servers category
-- **THEN** VMs, Containers, Docker Images, and Operating Systems appear as its sections
+- **THEN** VMs, Containers, Eggs, and Operating Systems appear as its sections
 
 #### Scenario: Categories follow permissions
 - **WHEN** an administrator lacks permission for every section of a category
 - **THEN** that category is not offered, and categories only list the sections the caller may use
 
-#### Scenario: Audit Logs is a root link
-- **WHEN** an administrator holds `log list`
-- **THEN** Audit Logs appears as a navigation link outside every category
+#### Scenario: No root links outside categories
+- **WHEN** an administrator opens the administration navigation
+- **THEN** Activity Logs appears inside the Monitoring category and no root Audit Logs link appears outside the categories
 
 #### Scenario: Non-admin kept out
 - **WHEN** a non-administrator navigates to an administration route
@@ -314,6 +314,10 @@ Screens SHALL NOT use tab bars for page-level navigation. Settings and organizat
 - **WHEN** an administrator opens Operating Systems
 - **THEN** OS Templates and ISOs are reachable without a tab bar and Media Groups open in a dialog
 
+#### Scenario: Activity Logs has no tabs
+- **WHEN** an administrator opens Activity Logs
+- **THEN** the Activity, Operations, Audit Logs, and Panel logs sections are reachable as stacked sections without a tab bar
+
 #### Scenario: Server pages are sidebar links
 - **WHEN** a user opens a server
 - **THEN** Console, Monitoring, Activity Log, Firewall, Access Control, Volumes & Disks, Backups, and Server settings appear as sidebar links instead of a tab bar
@@ -348,5 +352,5 @@ Administration data lists SHALL use the shared ReUI data grid instead of ad hoc 
 ## REMOVED Requirements
 
 ### Requirement: Dedicated administration shell
-**Reason**: Replaced by the Administration shell navigation requirement with the reorganized administration categories and the root Audit Logs link.
-**Migration**: Use the new administration categories and route redirects; the shell behavior is unchanged apart from the categories and root Audit Logs link.
+**Reason**: Replaced by the Administration shell navigation requirement with the reorganized administration categories and the Activity Logs section under Monitoring.
+**Migration**: Use the new administration categories, the unified Activity Logs screen at `/admin/activity-logs`, and the route redirects; the shell behavior is unchanged apart from the categories.

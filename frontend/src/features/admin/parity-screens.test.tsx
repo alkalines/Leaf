@@ -9,7 +9,6 @@ import type {
   HealthReportView,
   MountView,
   PanelLogView,
-  PanelSettingsResponse,
   PublicBrandingView,
   UserView,
   WebhookView,
@@ -170,60 +169,6 @@ const logFile = {
   levels: { trace: 0, debug: 0, info: 10, warning: 1, error: 0 },
 } satisfies PanelLogView
 
-const runtimeSettings = {
-  general: {
-    display_units: "binary",
-    display_width: "normal",
-    navigation_layout: "side",
-    default_language: "en-US",
-    client_allocations_enabled: true,
-    client_databases_enabled: true,
-    client_databases_allow_random: true,
-    allocation_creation_enabled: false,
-    allocation_port_range: { start: 20000, end: 30000 },
-    editable_server_descriptions: true,
-    file_edit_limit_bytes: 1048576,
-    transfer_batch_timeout_minutes: 60,
-  },
-  mail: {
-    enabled: true,
-    account_created: true,
-    subuser_added: true,
-    subuser_removed: true,
-    install_completed: true,
-    reinstall_completed: true,
-    backup_completed: true,
-    restore_completed: true,
-    restore_failed: true,
-  },
-  backup: { backup_throttle_limit: 0, backup_throttle_period_minutes: 0 },
-  miscellaneous: {
-    avatar_provider: "initials",
-    avatar_uploads_enabled: false,
-    captcha_enabled: false,
-    captcha_provider: "none",
-    avatar_providers: ["initials"],
-    captcha_providers: ["none"],
-  },
-  operations: {
-    activity_retention_days: 30,
-    activity_hide_admin: false,
-    webhook_retention_days: 7,
-    webhook_timeout_seconds: 10,
-    rate_limits: {},
-    dashboard_update_entry: true,
-  },
-  extensions: {
-    safe_mode: false,
-    development_mode: false,
-    import_size_limit_bytes: 1048576,
-    hub_url: "",
-    hub_username: "",
-    hub_token_set: false,
-  },
-  locks: { read_only: false, demo_mode: false, locked_fields: [] },
-} satisfies PanelSettingsResponse
-
 beforeEach(() => {
   panel = installPanel()
   panel.on("GET /api/v1/branding", () => json(branding))
@@ -233,6 +178,16 @@ beforeEach(() => {
   )
   panel.on("GET /api/v1/users/me", () => json(admin))
 })
+/// The reads the unified Activity Logs screen makes for a root administrator.
+function mockActivityLogsReads() {
+  panel.on("GET /api/v1/admin/activity", () => json(page([])))
+  panel.on("GET /api/v1/tasks", () => json(page([])))
+  panel.on("GET /api/v1/alerts", () => json(page([])))
+  panel.on("GET /api/v1/panel/logs", () => json(page([])))
+  panel.on("GET /api/v1/logs", () =>
+    json({ data: [], meta: { next_cursor: null } }),
+  )
+}
 
 describe("the admin eggs screen", () => {
   it("lists eggs and creates one", { timeout: 60_000 }, async () => {
@@ -272,9 +227,15 @@ describe("the admin eggs screen", () => {
   })
 })
 
-describe("the admin mounts screen", () => {
-  it("lists mounts and creates one", { timeout: 60_000 }, async () => {
+describe("the admin storage screen includes mounts", () => {
+  it("redirects /admin/mounts and creates a mount", {
+    timeout: 60_000,
+  }, async () => {
     let created: unknown
+    panel.on("GET /api/v1/storage/pools", () => json(page([])))
+    panel.on("GET /api/v1/storage/servers", () => json(page([])))
+    panel.on("GET /api/v1/volumes", () => json(page([])))
+    panel.on("GET /api/v1/storage/orphans", () => json(page([])))
     panel.on("GET /api/v1/mounts", () => json(page([mount])))
     panel.on("POST /api/v1/mounts", async (request) => {
       created = await request.json()
@@ -283,6 +244,9 @@ describe("the admin mounts screen", () => {
 
     renderApp("/admin/mounts")
 
+    expect(
+      await screen.findByRole("heading", { name: "Storage" }, SLOW),
+    ).toBeInTheDocument()
     expect(await screen.findByText("Shared data", {}, SLOW)).toBeInTheDocument()
     await userEvent.click(screen.getByRole("button", { name: "Create mount" }))
     const sheet = await screen.findByRole("dialog")
@@ -424,8 +388,9 @@ describe("the admin health screen", () => {
   })
 })
 
-describe("the admin logs screen", () => {
-  it("lists logs and views a file tail", async () => {
+describe("the admin activity logs panel logs section", () => {
+  it("redirects /admin/logs and views a file tail", async () => {
+    mockActivityLogsReads()
     panel.on("GET /api/v1/panel/logs", () => json(page([logFile])))
     panel.on("GET /api/v1/panel/logs/app.log/tail", () =>
       json({ name: "app.log", lines: ["line one", "line two"] }),
@@ -433,6 +398,9 @@ describe("the admin logs screen", () => {
 
     renderApp("/admin/logs")
 
+    expect(
+      await screen.findByRole("heading", { name: "Activity Logs" }),
+    ).toBeInTheDocument()
     expect(await screen.findByText("app.log")).toBeInTheDocument()
     await userEvent.click(
       screen.getByRole("button", { name: "Actions for app.log" }),
@@ -443,43 +411,18 @@ describe("the admin logs screen", () => {
   })
 })
 
-describe("the admin activity screen", () => {
-  it("lists the global activity feed", async () => {
+describe("the admin activity logs activity section", () => {
+  it("redirects /admin/activity and lists the global activity feed", async () => {
+    mockActivityLogsReads()
     panel.on("GET /api/v1/admin/activity", () => json(page([activity])))
 
     renderApp("/admin/activity")
 
+    expect(
+      await screen.findByRole("heading", { name: "Activity Logs" }),
+    ).toBeInTheDocument()
     expect(await screen.findByText("server:power.start")).toBeInTheDocument()
     expect(screen.getByText("started the server")).toBeInTheDocument()
-  })
-})
-
-describe("the admin extensions screen", () => {
-  it("saves extension host settings", async () => {
-    let saved: Record<string, unknown> | undefined
-    panel.on("GET /api/v1/extensions", () => json(page([])))
-    panel.on("GET /api/v1/settings", () => json(runtimeSettings))
-    panel.on("PUT /api/v1/settings", async (request) => {
-      saved = (await request.json()) as Record<string, unknown>
-      return json({
-        ...runtimeSettings,
-        extensions: { ...runtimeSettings.extensions, safe_mode: true },
-      })
-    })
-
-    renderApp("/admin/extensions")
-
-    expect(
-      await screen.findByRole("heading", { name: "Extensions" }),
-    ).toBeInTheDocument()
-    await userEvent.click(await screen.findByLabelText("Safe mode"))
-    await userEvent.click(
-      screen.getByRole("button", { name: "Save extension settings" }),
-    )
-
-    await waitFor(() => {
-      expect(saved).toMatchObject({ extension_safe_mode: true })
-    })
   })
 })
 

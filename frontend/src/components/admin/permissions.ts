@@ -77,12 +77,9 @@ export type AdminSection = {
     | "nodes"
     | "backups"
     | "databases"
-    | "mounts"
     | "monitoring"
-    | "operations"
-    | "activity"
+    | "activity-logs"
     | "health"
-    | "logs"
     | "webhooks"
     | "vms"
     | "containers"
@@ -94,13 +91,11 @@ export type AdminSection = {
     | "virtualization-settings"
     | "container-settings"
     | "access-controls"
-    | "extensions"
     | "billing-invoices"
     | "billing-expenses"
     | "billing-products"
     | "billing-payment-gateways"
     | "billing-integrations"
-    | "audit-logs"
   label: string
   to:
     | "/admin/network"
@@ -109,12 +104,9 @@ export type AdminSection = {
     | "/admin/nodes"
     | "/admin/backups"
     | "/admin/databases"
-    | "/admin/mounts"
     | "/admin/monitoring"
-    | "/admin/operations"
-    | "/admin/activity"
+    | "/admin/activity-logs"
     | "/admin/health"
-    | "/admin/logs"
     | "/admin/webhooks"
     | "/admin/servers/vms"
     | "/admin/servers/containers"
@@ -126,13 +118,11 @@ export type AdminSection = {
     | "/admin/settings/virtualization"
     | "/admin/settings/containers"
     | "/admin/settings/access-controls"
-    | "/admin/extensions"
     | "/admin/billing/invoices"
     | "/admin/billing/expenses"
     | "/admin/billing/products"
     | "/admin/billing/payment-gateways"
     | "/admin/billing/integrations"
-    | "/admin/audit-logs"
   permissions: readonly string[]
 }
 
@@ -169,7 +159,7 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     key: "storage",
     label: "Storage",
     to: "/admin/storage",
-    permissions: ["storage list", "volume list"],
+    permissions: ["storage list", "volume list", "mount list", "mount view"],
   },
   {
     key: "nodes",
@@ -190,40 +180,22 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     permissions: ["database list", "database view"],
   },
   {
-    key: "mounts",
-    label: "Mounts",
-    to: "/admin/mounts",
-    permissions: ["mount list", "mount view"],
-  },
-  {
     key: "monitoring",
     label: "Monitoring",
     to: "/admin/monitoring",
     permissions: ["monitoring view"],
   },
   {
-    key: "operations",
-    label: "Operations",
-    to: "/admin/operations",
-    permissions: ["monitoring view", "log list"],
-  },
-  {
-    key: "activity",
-    label: "Activity",
-    to: "/admin/activity",
-    permissions: ["log list"],
+    key: "activity-logs",
+    label: "Activity Logs",
+    to: "/admin/activity-logs",
+    permissions: ["log list", "log view", "monitoring view"],
   },
   {
     key: "health",
     label: "Health",
     to: "/admin/health",
     permissions: ["health view"],
-  },
-  {
-    key: "logs",
-    label: "Logs",
-    to: "/admin/logs",
-    permissions: ["log list", "log view"],
   },
   {
     key: "webhooks",
@@ -312,12 +284,6 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     permissions: ["role list"],
   },
   {
-    key: "extensions",
-    label: "Extensions",
-    to: "/admin/extensions",
-    permissions: ["settings view", "settings list"],
-  },
-  {
     key: "billing-invoices",
     label: "Invoices",
     to: "/admin/billing/invoices",
@@ -347,12 +313,6 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
     to: "/admin/billing/integrations",
     permissions: [ROOT_ADMIN_PERMISSION],
   },
-  {
-    key: "audit-logs",
-    label: "Audit Logs",
-    to: "/admin/audit-logs",
-    permissions: ["log list"],
-  },
 ]
 
 function section(key: AdminSection["key"]): AdminSection {
@@ -377,7 +337,6 @@ export const ADMIN_CATEGORIES: readonly AdminCategory[] = [
       section("nodes"),
       section("backups"),
       section("databases"),
-      section("mounts"),
     ],
   },
   {
@@ -385,10 +344,8 @@ export const ADMIN_CATEGORIES: readonly AdminCategory[] = [
     label: "Monitoring",
     sections: [
       section("monitoring"),
-      section("operations"),
-      section("activity"),
+      section("activity-logs"),
       section("health"),
-      section("logs"),
       section("webhooks"),
     ],
   },
@@ -415,7 +372,6 @@ export const ADMIN_CATEGORIES: readonly AdminCategory[] = [
       section("virtualization-settings"),
       section("container-settings"),
       section("access-controls"),
-      section("extensions"),
     ],
   },
   {
@@ -431,21 +387,9 @@ export const ADMIN_CATEGORIES: readonly AdminCategory[] = [
   },
 ]
 
-/// Sections rendered outside every category, as root navigation links.
-export const ADMIN_ROOT_SECTIONS: readonly AdminSection[] = [
-  section("audit-logs"),
-]
-
 /// The sections the session may see in navigation.
 export function visibleSections(session: AdminSession): AdminSection[] {
   return ADMIN_SECTIONS.filter((section) =>
-    hasAnyPermission(session, section.permissions),
-  )
-}
-
-/// The root sections the session may see in navigation.
-export function visibleRootSections(session: AdminSession): AdminSection[] {
-  return ADMIN_ROOT_SECTIONS.filter((section) =>
     hasAnyPermission(session, section.permissions),
   )
 }

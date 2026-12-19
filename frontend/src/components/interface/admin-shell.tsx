@@ -12,12 +12,10 @@ import {
   CreditCard,
   Database,
   Egg,
-  FolderInput,
   HardDrive,
   HeartPulse,
   KeyRound,
   LayoutGrid,
-  ListChecks,
   Monitor,
   Network,
   Package,
@@ -38,7 +36,6 @@ import {
   type AdminSection,
   hasPermission,
   visibleCategories,
-  visibleRootSections,
 } from "@/components/admin/permissions"
 import { UserButton } from "@/components/auth/user/user-button"
 import { useSession } from "@/features/sessions/hooks"
@@ -53,12 +50,9 @@ const sectionIcons: Record<AdminSection["key"], typeof Shield> = {
   nodes: Cpu,
   backups: Archive,
   databases: Database,
-  mounts: FolderInput,
   monitoring: Activity,
-  operations: ListChecks,
-  activity: Activity,
+  "activity-logs": ScrollText,
   health: HeartPulse,
-  logs: ScrollText,
   webhooks: Webhook,
   vms: Server,
   containers: Container,
@@ -70,13 +64,11 @@ const sectionIcons: Record<AdminSection["key"], typeof Shield> = {
   "virtualization-settings": LayoutGrid,
   "container-settings": Container,
   "access-controls": KeyRound,
-  extensions: Puzzle,
   "billing-invoices": Receipt,
   "billing-expenses": Wallet,
   "billing-products": Package,
   "billing-payment-gateways": CreditCard,
   "billing-integrations": Plug,
-  "audit-logs": ScrollText,
 }
 
 const categoryIcons: Record<AdminCategory["key"], typeof Shield> = {
@@ -100,7 +92,6 @@ export function AdminShell({ children }: { children: ReactNode }) {
   const { branding } = useBranding()
   const { adminScreens } = useExtensionPoints()
   const categories = session.data ? visibleCategories(session.data) : []
-  const rootSections = session.data ? visibleRootSections(session.data) : []
   const screens = adminScreens.filter(
     (screen) =>
       !screen.required_permission ||
@@ -111,27 +102,28 @@ export function AdminShell({ children }: { children: ReactNode }) {
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   })
-  const activeCategory = categories.find((category) =>
+  const activeCategoryKey = categories.find((category) =>
     category.sections.some(
       (section) =>
         pathname === section.to || pathname.startsWith(`${section.to}/`),
     ),
-  )
+  )?.key
   const [openCategories, setOpenCategories] = useState<Record<string, boolean>>(
-    () => (activeCategory ? { [activeCategory.key]: true } : {}),
+    () => (activeCategoryKey ? { [activeCategoryKey]: true } : {}),
   )
 
   // Navigating to a section opens its category without collapsing the others
-  // the administrator already opened.
+  // the administrator already opened. Keying the effect by category and path
+  // keeps a manual collapse from being reopened until the next navigation.
   useEffect(() => {
-    if (!activeCategory) return
+    if (!activeCategoryKey || !pathname) return
 
     setOpenCategories((previous) =>
-      previous[activeCategory.key]
+      previous[activeCategoryKey]
         ? previous
-        : { ...previous, [activeCategory.key]: true },
+        : { ...previous, [activeCategoryKey]: true },
     )
-  }, [activeCategory])
+  }, [activeCategoryKey, pathname])
 
   function toggle(category: AdminCategory) {
     setOpenCategories((previous) => ({
@@ -206,24 +198,6 @@ export function AdminShell({ children }: { children: ReactNode }) {
               </div>
             )
           })}
-
-          {rootSections.length > 0 ? (
-            <div className="flex flex-col gap-0.5 border-t pt-2 md:mt-2">
-              {rootSections.map((section) => {
-                const SectionIcon = sectionIcons[section.key]
-                return (
-                  <Link
-                    key={section.key}
-                    to={section.to}
-                    className={subnavClass}
-                  >
-                    <SectionIcon className="size-4" />
-                    {section.label}
-                  </Link>
-                )
-              })}
-            </div>
-          ) : null}
 
           {screens.length > 0 ? (
             <div className="flex flex-col gap-0.5 border-t pt-2 md:mt-2">

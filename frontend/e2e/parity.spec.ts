@@ -29,20 +29,9 @@ test("an administrator manages media, storage, backups, and sees the parity sect
   for (const [category, links] of [
     [
       "Infrastructure",
-      [
-        "Network",
-        "Firewalls",
-        "Storage",
-        "Nodes",
-        "Backups",
-        "Databases",
-        "Mounts",
-      ],
+      ["Network", "Firewalls", "Storage", "Nodes", "Backups", "Databases"],
     ],
-    [
-      "Monitoring",
-      ["Monitoring", "Operations", "Activity", "Health", "Logs", "Webhooks"],
-    ],
+    ["Monitoring", ["Monitoring", "Activity Logs", "Health", "Webhooks"]],
     ["Servers", ["VMs", "Containers", "Eggs", "Operating Systems"]],
     ["Directory", ["Users", "Organizations"]],
     [
@@ -52,7 +41,6 @@ test("an administrator manages media, storage, backups, and sees the parity sect
         "Virtualization Settings",
         "Container Settings",
         "Access Controls",
-        "Extensions",
       ],
     ],
     [
@@ -71,9 +59,6 @@ test("an administrator manages media, storage, backups, and sees the parity sect
       await expect(page.getByRole("link", { name, exact: true })).toBeVisible()
     }
   }
-  await expect(
-    page.getByRole("link", { name: "Audit Logs", exact: true }),
-  ).toBeVisible()
 
   // Operating Systems: a template created through the screen appears in the
   // grid, with the architecture wire value the API accepts.
@@ -148,16 +133,11 @@ test("an administrator manages media, storage, backups, and sees the parity sect
   for (const [link, heading] of [
     ["Firewalls", "Firewall"],
     ["Network", "Network"],
-    ["Operations", "Operations"],
-    ["Activity", "Activity"],
+    ["Activity Logs", "Activity Logs"],
     ["Health", "Health"],
-    ["Logs", "Logs"],
     ["Webhooks", "Webhooks"],
     ["Databases", "Databases"],
-    ["Mounts", "Mounts"],
     ["Eggs", "Eggs"],
-    ["Extensions", "Extensions"],
-    ["Audit Logs", "Audit Logs"],
   ] as const) {
     await page.getByRole("link", { name: link, exact: true }).click()
     await expect(
@@ -222,7 +202,7 @@ test("a non-root administrator without a grant sees only the permitted sections"
   await expect(page.getByRole("button", { name: "Settings" })).toHaveCount(0)
   await expect(page.getByRole("button", { name: "Billing" })).toHaveCount(0)
   await expect(
-    page.getByRole("link", { name: "Audit Logs", exact: true }),
+    page.getByRole("link", { name: "Activity Logs", exact: true }),
   ).toHaveCount(0)
   await page.getByRole("button", { name: "Servers" }).click()
   await expect(
